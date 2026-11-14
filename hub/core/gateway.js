@@ -26,23 +26,56 @@
 
 const http = require('http');
 const https = require('https');
+const path = require('path');
+const fs = require('fs');
+const { spawn } = require('child_process');
 const { URL } = require('url');
 // One-way dependency: the engine knows which file a torrent is, and only that makes it worth asking the
 // file what languages it carries. core/media.js never asks about the engine.
 const media = require('./media');
 const readahead = require('./readahead');
 
-const MODE = String(process.env.GATEWAY || 'off').toLowerCase();
-const ENGINE = String(process.env.TORR_URL || 'http://127.0.0.1:8090').replace(/\/+$/, '');
+/*
+ * `GATEWAY` chooses where the swarm lives, not whether torrents exist:
+ *   off   - no P2P here; torrent copies are handed to the client as links (the old default)
+ *   http  - an external engine must already be answering at TORR_URL (the TorrServer habit)
+ *   auto  - ask TORR_URL first; if nothing there answers *as this API*, run this hub's own engine
+ *           (`hub/engines/builtin/server.js`) as a supervised child process on loopback
+ * The default is auto because a household that installs the hub must get playable torrents without
+ * installing a second program, and an operator who already runs an engine keeps theirs: the probe runs
+ * before anything is spawned. Probing for the *API* rather than for an open port matters more than it
+ * sounds — the current TorrServer release moved its routes (`/torrents` → `/api/torrents`), so a live
+ * port can still be an engine that will never answer a file list, and the built-in engine is what saves
+ * that installation instead of inheriting it.
+ */
+const REQUESTED_MODE = String(process.env.GATEWAY || 'auto').toLowerCase();
+// Every caller downstream speaks in terms of "may I use an engine", so `auto` resolves into `http` here and
+// the distinction survives only as ENGINE_KIND, which is what /healthz shows an operator.
+const MODE = (REQUESTED_MODE === 'http' || REQUESTED_MODE === 'auto') ? 'http' : REQUESTED_MODE;
+const ENGINE_MODE = MODE === 'http';
+const EXTERNAL_ENGINE = String(process.env.TORR_URL || 'http://127.0.0.1:8090').replace(/\/+$/, '');
+let ENGINE = EXTERNAL_ENGINE;
 // Pick the client from the engine's own scheme. An https TORR_URL through http.get does not fail
 // politely — it throws ERR_INVALID_PROTOCOL and, with no supervisor, takes the hub down. readahead.js
 // already learned this lesson the hard way (prod outage, 2026-11-01); the engine URL is configurable,
 // so this file must not assume the habit of a plain http localhost default.
-const ELIB = /^https:/i.test(ENGINE) ? https : http;
+let ELIB = /^https:/i.test(ENGINE) ? https : http;
+/** Whose engine is live: the operator's, ours, or nobody's. */
+let ENGINE_KIND = ENGINE_MODE ? 'external' : null;
 /** Same format as the hub's own lines, so `grep 'PROXY TTFB' hub.log` reads across both files. */
 const log = (...a) => console.log(new Date().toISOString(), ...a);
 // Only needed when the engine is reached through something other than its own address.
 const PUBLIC_ENGINE = process.env.TORR_PUBLIC_URL ? String(process.env.TORR_PUBLIC_URL).replace(/\/+$/, '') : '';
+
+// The built-in engine runs as a separate process on purpose: its buffers stay out of the hub's heap, it can
+// be restarted without dropping a viewer's session, and it keeps the seam identical to an external engine —
+// the same four routes, the same tests, the same failure modes. A machine that cannot run it behaves exactly
+// like `GATEWAY=off` did: an honest refusal instead of a magnet pretending to be a stream.
+const BUILTIN_ENTRY = process.env.BUILTIN_ENGINE || path.join(__dirname, '..', 'engines', 'builtin', 'server.js');
+const BUILTIN_CACHE = process.env.BUILTIN_CACHE_DIR ||
+  path.join(process.env.DATA_DIR || path.join(__dirname, '..', 'data'), 'engine-cache');
+const SPAWN_WAIT_MS = Number(process.env.GATEWAY_SPAWN_MS || 6000);
+const SPAWN_TRIES = Number(process.env.GATEWAY_SPAWN_TRIES || 3);
 
 // Metadata resolution is a round trip through the swarm; measured at ~3 s for a torrent this engine
 // has seen before and longer for one it has not. The Play button can afford seconds — a film that
@@ -583,7 +616,7 @@ async function prepareTorrent(source, hash, ckey, want) {
  * have. Fire and forget; results land in the same cache prepare() reads.
  */
 function prewarm(sources, want) {
-  if (MODE !== 'http') return;
+  if (!ENGINE_MODE) return;
   let primed = false;
   for (const s of (sources || []).slice(0, 4)) {
     if (s && s.kind === 'torrent') {
@@ -629,7 +662,7 @@ function parsePlayUrl(u) {
  * question the picker needs before it decides whether to wait for an addon round trip.
  */
 function holds(source) {
-  if (MODE !== 'http' || !source) return false;
+  if (!ENGINE_MODE || !source) return false;
   const hash = hashOf(source);
   if (!hash) return false;
   if (prepared.has(hash)) return true;
@@ -638,7 +671,7 @@ function holds(source) {
 }
 
 /** The prepared answer for a source, from the cache only: never asks the engine, never waits. */
-function peekPrepared(source, want) {  if (MODE !== 'http' || !source) return null;
+function peekPrepared(source, want) {  if (!ENGINE_MODE || !source) return null;
   const hash = hashOf(source);
   if (!hash) return null;
   const ws = Number(want && want.season);
@@ -700,8 +733,8 @@ function clientBaseUrl(clientOrigin) {
  * put bytes on the wire before a viewer finds out.
  */
 async function resolve(source, opts = {}) {
-  if (MODE === 'off') return { url: null, reason: 'gateway off' };
-  if (MODE !== 'http') return { url: null, reason: 'unknown GATEWAY value "' + MODE + '": expected off or http' };
+  if (REQUESTED_MODE === 'off') return { url: null, reason: 'gateway off' };
+  if (!ENGINE_MODE) return { url: null, reason: 'unknown GATEWAY value "' + REQUESTED_MODE + '": expected off, http or auto' };
   if (!source) return { url: null, reason: 'no source' };
   if (source.kind !== 'torrent') return { url: null, reason: 'not a P2P source' };
   if (!hashOf(source)) return { url: null, reason: 'addon gave no magnet or info hash' };
@@ -743,12 +776,16 @@ async function gatewayUrl(source, opts = {}) {
 }
 
 function statusNote() {
-  if (MODE === 'off') return 'gateway off: P2P copies are handed to the client as links';
-  if (MODE === 'http') {
-    return engineSeen.ok ? 'P2P copies served as seekable HTTP by the engine'
-      : 'gateway on, engine not answering at ' + ENGINE + (engineSeen.note ? ' (' + engineSeen.note + ')' : '');
+  if (REQUESTED_MODE === 'off') return 'gateway off: P2P copies are handed to the client as links';
+  if (ENGINE_MODE) {
+    if (engineSeen.ok) {
+      return ENGINE_KIND === 'builtin'
+        ? 'P2P copies served as seekable HTTP by this hub\'s own engine at ' + ENGINE
+        : 'P2P copies served as seekable HTTP by the engine at ' + ENGINE;
+    }
+    return 'no engine answering' + (engineSeen.note ? ' (' + engineSeen.note + ')' : '');
   }
-  return 'unknown GATEWAY value "' + MODE + '": expected off or http';
+  return 'unknown GATEWAY value "' + REQUESTED_MODE + '": expected off, http or auto';
 }
 
 /** Facts for /healthz, so an operator sees a dead engine instead of guessing. */
@@ -757,9 +794,14 @@ function status() {
   let coldCount = 0;
   for (const [, c] of cold) if (c.until > now) coldCount++;
   return {
-    mode: MODE,
-    enabled: MODE === 'http',
-    engine: MODE === 'http' ? ENGINE : null,
+    mode: REQUESTED_MODE,
+    enabled: ENGINE_MODE,
+    engine: ENGINE_MODE ? ENGINE : null,
+    // Which engine a viewer's bytes are actually going through — theirs or ours — and where ours keeps its
+    // pieces, because "the hub is streaming slowly" is answered by different commands in each case.
+    engineKind: ENGINE_MODE ? ENGINE_KIND : null,
+    builtinCache: BUILTIN_CACHE,
+    builtinTries,
     reachable: Date.now() - engineSeen.at < CHECK_TTL_MS ? engineSeen.ok : null,
     note: statusNote(),
     prepared: prepared.size,
@@ -774,12 +816,195 @@ function status() {
   };
 }
 
+/**
+ * Is this address an engine in the shape this file speaks?
+ *
+ * A listening port is not enough. The current TorrServer release answers `/` with a redirect to its own
+ * web UI and moved the torrent API under `/api/`, so "something is on 8090" is true of an engine that can
+ * never return a file list — and a hub that trusts that answer hands viewers a copy that fails after the
+ * first byte. Asking for a file list of a hash we do not care about costs one round trip and answers the
+ * only question that matters: will this engine talk to us.
+ */
+async function probeAt(base, timeoutMs) {
+  if (!base) return 'no address';
+  const hello = await new Promise((resolve) => {
+    const lib = /^https:/i.test(base) ? https : http;
+    const req = lib.get(base + '/', { timeout: timeoutMs || PROBE_TIMEOUT_MS }, (res) => {
+      res.resume();
+      resolve(res.statusCode >= 400 ? 'HTTP ' + res.statusCode : 'ok');
+    });
+    req.on('timeout', () => { req.destroy(); resolve('timeout'); });
+    req.on('error', (e) => resolve(e.code || e.message));
+  });
+  if (hello !== 'ok') return hello;
+  const listed = await new Promise((resolve) => {
+    const lib = /^https:/i.test(base) ? https : http;
+    const payload = Buffer.from(JSON.stringify({ action: 'get', hash: '0'.repeat(40) }));
+    const req = lib.request(base + '/torrents', {
+      method: 'POST', timeout: timeoutMs || PROBE_TIMEOUT_MS,
+      headers: { 'content-type': 'application/json', 'content-length': payload.length },
+    }, (res) => {
+      const chunks = [];
+      res.on('data', (c) => chunks.push(c));
+      res.on('end', () => {
+        if (res.statusCode >= 400) return resolve('HTTP ' + res.statusCode);
+        try { JSON.parse(Buffer.concat(chunks).toString('utf8')); resolve('ok'); }
+        catch (e) { resolve('answered but not as a torrent engine'); }
+      });
+    });
+    req.on('timeout', () => { req.destroy(); resolve('timeout'); });
+    req.on('error', (e) => resolve(e.code || e.message));
+    req.end(payload);
+  });
+  return listed === 'ok' ? null : listed;
+}
+
+let builtinProc = null;
+let builtinUrl = '';
+let builtinTries = 0;
+let builtinNote = '';
+let builtinStarting = null;
+
+function adoptEngine(url, kind) {
+  const next = String(url || '').replace(/\/+$/, '');
+  const changed = next !== ENGINE || kind !== ENGINE_KIND;
+  ENGINE = next;
+  ELIB = /^https:/i.test(ENGINE) ? https : http;
+  ENGINE_KIND = kind;
+  // A copy prepared against the old address cannot be played by the new one: the metadata the engine loaded
+  // and the `/play/{hash}/{fileId}` URL both live in that process. Without this, the first press after a
+  // switch reuses a prepared entry pointing at an engine that is gone, every read returns zero bytes, and
+  // the viewer is told — truthfully but uselessly — that the copy "has not handed the hub a single byte".
+  if (changed && (prepared.size || warm.size)) {
+    log('GATEWAY SWITCH', 'engine=' + (ENGINE || 'none'), 'kind=' + (ENGINE_KIND || 'none'),
+      'dropping prepared=' + prepared.size + ' warm=' + warm.size + ' from the previous engine');
+    prepared.clear();
+    warm.clear();
+  }
+}
+
+/** Remember why our engine stopped, and whether starting it again is worth the attempt. */
+function noteBuiltinExit(code, signal) {
+  const proc = builtinProc;
+  const ran = proc && proc.startedAt ? Date.now() - proc.startedAt : 0;
+  // An engine that ran a while and then died is worth another try; one that dies on startup is a fact
+  // about this machine, and hammering it every 30 s would put noise in the log forever.
+  if (ran > 5 * 60 * 1000) builtinTries = 0;
+  builtinNote = 'the built-in engine exited with ' + (signal || code);
+  ENGINE_KIND = null;
+  // A viewer pressing Play two seconds after a crash must not be told the engine is fine because the last
+  // probe said so a minute ago.
+  engineSeen = { ok: false, at: Date.now(), note: builtinNote };
+}
+
+function killBuiltin() {
+  const proc = builtinProc;
+  if (!proc) return;
+  try { proc.kill('SIGTERM'); } catch (e) { /* already gone */ }
+}
+
+process.on('exit', () => { try { builtinProc && builtinProc.kill('SIGTERM'); } catch (e) { /* dying anyway */ } });
+
+/** Start our own engine and wait until it reports a port. Concurrent callers share one attempt. */
+function startBuiltin() {
+  if (builtinStarting) return builtinStarting;
+  if (builtinTries >= SPAWN_TRIES) {
+    if (!builtinNote) builtinNote = 'built-in engine failed to start ' + builtinTries + ' times already';
+    return Promise.resolve(false);
+  }
+  if (!fs.existsSync(BUILTIN_ENTRY)) {
+    builtinNote = 'this hub has no built-in engine at ' + BUILTIN_ENTRY;
+    builtinTries = SPAWN_TRIES;
+    return Promise.resolve(false);
+  }
+  builtinTries++;
+  builtinStarting = new Promise((resolve) => {
+    let proc;
+    try {
+      fs.mkdirSync(BUILTIN_CACHE, { recursive: true });
+      proc = spawn(process.execPath, [BUILTIN_ENTRY, '--port', '0', '--cache', BUILTIN_CACHE],
+        { stdio: ['ignore', 'pipe', 'pipe'] });
+    } catch (e) {
+      builtinNote = 'could not start the built-in engine: ' + e.message;
+      builtinStarting = null;
+      return resolve(false);
+    }
+    proc.startedAt = Date.now();
+    builtinProc = proc;
+    let settled = false;
+    const finish = (ok, note) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      builtinStarting = null;
+      if (!ok) { builtinNote = note || builtinNote; killBuiltin(); }
+      resolve(Boolean(ok));
+    };
+    const timer = setTimeout(() => finish(false, 'the built-in engine did not report a port within '
+      + SPAWN_WAIT_MS + 'ms'), SPAWN_WAIT_MS);
+    let buffered = '';
+    proc.stdout.on('data', (d) => {
+      buffered += d;
+      const m = /BUILTIN ENGINE LISTENING (https?:\/\/\S+)/.exec(buffered);
+      if (m) {
+        builtinUrl = m[1].replace(/\/+$/, '');
+        adoptEngine(builtinUrl, 'builtin');
+        log('GATEWAY BUILTIN UP', 'engine=' + builtinUrl, 'cache=' + BUILTIN_CACHE,
+          'try=' + builtinTries + '/' + SPAWN_TRIES);
+        finish(true);
+      }
+    });
+    proc.stderr.on('data', (d) => {
+      const text = String(d).trim();
+      if (text) log('BUILTIN ENGINE', text.slice(0, 300));
+    });
+    proc.on('error', (e) => finish(false, 'the built-in engine could not start: ' + (e.code || e.message)));
+    proc.on('exit', (code, signal) => {
+      if (builtinProc === proc) { builtinProc = null; builtinUrl = ''; }
+      noteBuiltinExit(code, signal);
+      finish(false, builtinNote);
+    });
+  });
+  return builtinStarting;
+}
+
 /** Refresh engine reachability in the background; callers read the cache, never block on it. */
 async function checkEngine() {
-  if (MODE !== 'http') { engineSeen = { ok: false, at: Date.now(), note: 'off' }; return false; }
-  const r = await engineGet('/', PROBE_TIMEOUT_MS);
-  engineSeen = { ok: !r.error, at: Date.now(), note: r.error || '' };
-  return engineSeen.ok;
+  if (!ENGINE_MODE) { engineSeen = { ok: false, at: Date.now(), note: 'off' }; return false; }
+  if (REQUESTED_MODE !== 'auto') {
+    // `GATEWAY=http` is an explicit promise from the operator that TORR_URL is their engine, so it keeps
+    // its old meaning: one cheap probe, no process management, no second guessing.
+    const r = await engineGet('/', PROBE_TIMEOUT_MS);
+    adoptEngine(EXTERNAL_ENGINE, 'external');
+    engineSeen = { ok: !r.error, at: Date.now(), note: r.error || '' };
+    return engineSeen.ok;
+  }
+  // auto: somebody else's engine first, ours second, nothing third.
+  const external = await probeAt(EXTERNAL_ENGINE);
+  if (external === null) {
+    if (ENGINE_KIND !== 'external') log('GATEWAY ENGINE FOUND', 'using TORR_URL ' + EXTERNAL_ENGINE);
+    adoptEngine(EXTERNAL_ENGINE, 'external');
+    engineSeen = { ok: true, at: Date.now(), note: '' };
+    return true;
+  }
+  if (builtinProc && builtinUrl) {
+    const mine = await probeAt(builtinUrl);
+    if (mine === null) { engineSeen = { ok: true, at: Date.now(), note: '' }; return true; }
+    log('GATEWAY BUILTIN LOST', builtinUrl, mine);
+    killBuiltin();
+    builtinProc = null; builtinUrl = '';
+  }
+  const started = await startBuiltin();
+  if (started) {
+    const mine = await probeAt(builtinUrl, PROBE_TIMEOUT_MS * 2);
+    if (mine === null) { engineSeen = { ok: true, at: Date.now(), note: '' }; return true; }
+    builtinNote = 'the built-in engine answered on ' + builtinUrl + ' but not as an engine: ' + mine;
+  }
+  engineSeen = { ok: false, at: Date.now(), note: 'no engine here — TORR_URL ' + EXTERNAL_ENGINE + ': ' + external +
+    (builtinNote ? '; ' + builtinNote : '') };
+  // Nothing is serving bytes; say so instead of leaving "external" printed beside `reachable:false`.
+  adoptEngine(EXTERNAL_ENGINE, null);
+  return false;
 }
 
 /**
@@ -791,7 +1016,7 @@ async function checkEngine() {
  * offer someone a film can afford the one round trip it takes to know.
  */
 async function ready() {
-  if (MODE !== 'http') return false;
+  if (!ENGINE_MODE) return false;
   if (!engineSeen.ok && Date.now() - engineSeen.at > CHECK_TTL_MS) await checkEngine().catch(() => {});
   return engineSeen.ok === true;
 }
@@ -803,7 +1028,7 @@ async function ready() {
  */
 async function peers(hash) {
   const h = String(hash || '').trim();
-  if (!h || MODE !== 'http') return null;
+  if (!h || !ENGINE_MODE) return null;
   const r = await enginePost('/torrents', { action: 'get', hash: h }, 900);
   if (!r || !r.json) return null;
   const n = Number(r.json.total_peers);
@@ -812,7 +1037,7 @@ async function peers(hash) {
 
 /** Whether the ranking rules may treat torrents as play-ready HTTP. Cheaper, cached, never throws. */
 function available() {
-  if (MODE !== 'http') return false;
+  if (!ENGINE_MODE) return false;
   if (Date.now() - engineSeen.at > CHECK_TTL_MS) checkEngine().catch(() => {});
   return engineSeen.ok !== false;
 }
@@ -823,6 +1048,8 @@ checkEngine().catch(() => {}); // warm the answer before the first Play press ne
 
 module.exports = {
   MODE,
+  engineKind: () => ENGINE_KIND,
+  probeAt,
   status,
   available,
   ready,

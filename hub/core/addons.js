@@ -384,14 +384,31 @@ function withinTimeout(promise, timeoutMs, message) {
 const DNS_CACHE_MS = Number(process.env.ADDON_DNS_CACHE_MS || 60 * 1000);
 const dnsAnswers = new Map(); // host -> { at, answers } - IPv4-first, briefly trusted.
 
+// The public-address wall exists so a catalogue someone pastes into the Add-ons screen cannot make this
+// hub knock on its own network: no localhost printers, no cloud metadata endpoint, no LAN share that was
+// never meant to be a catalogue. That is the right default for a product sold to households. It is also
+// the wrong rule for the common owner who runs their own add-on server beside the hub, or points the hub
+// at a second hub on the LAN, which is exactly what Stremio users do with a self-hosted addon.
+// `ADDON_ALLOW_PRIVATE=1` turns the wall into a same-network permission: an add-on on loopback or a
+// private address mounts, and the operator has said they meant it. Keep the flag in the environment (and
+// in Settings once the add-on screen grows one) rather than per-URL, so the SSRF surface stays a single
+// documented switch instead of something each URL can argue its way through.
+const ALLOW_PRIVATE_ADDONS = /^(1|true|yes)$/i.test(String(process.env.ADDON_ALLOW_PRIVATE || '').trim());
+
 async function resolvePublicAddresses(value, timeoutMs = FETCH_TIMEOUT_MS) {
   const parsed = httpUrlFor(value);
   const host = parsed.hostname.replace(/^\[|\]$/g, '').replace(/\.$/, '').toLowerCase();
-  if (!host || host === 'localhost' || /\.(localhost|local|internal|home|lan)$/.test(host)) {
+  const privateHost = !host || host === 'localhost' || /\.(localhost|local|internal|home|lan)$/.test(host) ||
+    (net.isIP(host) ? !isPublicAddress(host) : false);
+  if (privateHost && !ALLOW_PRIVATE_ADDONS) {
     throw blockedAddonUrl('addon host is not public');
   }
+  if (!host) throw blockedAddonUrl('addon host is not public');
   if (net.isIP(host)) {
-    if (!isPublicAddress(host)) throw blockedAddonUrl('addon host is not public');
+    if (!isPublicAddress(host)) {
+      if (!ALLOW_PRIVATE_ADDONS) throw blockedAddonUrl('addon host is not public');
+      return [{ address: host, family: net.isIP(host) }];
+    }
     return [{ address: host, family: net.isIP(host) }];
   }
   // DNS results are cached briefly and served IPv4-first. Cloudflare-fronted add-on hosts rotate
@@ -407,7 +424,12 @@ async function resolvePublicAddresses(value, timeoutMs = FETCH_TIMEOUT_MS) {
   } catch (e) {
     throw blockedAddonUrl('addon host did not resolve to a public address');
   }
-  if (!Array.isArray(answers) || !answers.length || answers.some((answer) => !isPublicAddress(answer.address))) {
+  if (!Array.isArray(answers) || !answers.length) {
+    throw blockedAddonUrl('addon host did not resolve to a public address');
+  }
+  // A hostname that resolves into the LAN (`nas.home`, a second hub) is only mountable when the operator
+  // opened the same-network permission above; otherwise the wall stays exactly where it was.
+  if (!ALLOW_PRIVATE_ADDONS && answers.some((answer) => !isPublicAddress(answer.address))) {
     throw blockedAddonUrl('addon host did not resolve to a public address');
   }
   const ordered = answers

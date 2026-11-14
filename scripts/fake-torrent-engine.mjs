@@ -1,0 +1,243 @@
+#!/usr/bin/env node
+'use strict';
+/*
+ * scripts/fake-torrent-engine.mjs — a torrent engine that is really a local file.
+ *
+ * Why this exists: the hub's P2P seam (`hub/core/gateway.js`) talks HTTP to an engine, and until now the
+ * only way to exercise that seam was a real swarm plus a real TorrServer binary — which makes a playback
+ * test depend on peers that are not ours, on a GPL binary we do not ship, and on a network a CI runner may
+ * not have. This file replaces the swarm with a local file and speaks the same four routes the hub already
+ * speaks to TorrServer (the MatriX-era API): `GET /` as the reachability probe, `POST /torrents` with
+ * `{action:'add'}` / `{action:'get'}`, and `GET /play/{hash}/{fileId}` as the seekable byte stream.
+ *
+ * Because it is ours, it can also do things a real swarm will not do on request: answer metadata late
+ * (`--metadata-ms`), serve at a fixed rate no matter how fast the disk is (`--mbps`), or refuse to send a
+ * single byte (`--silent`) — which is how a test proves the hub's cushioning and its honest failure paths
+ * instead of hoping a swarm behaves one afternoon.
+ *
+ * It also carries a second role: `--addon-port` serves a two-title fixture add-on over the Stremio addon
+ * protocol, so a whole play decision can be tested with nothing but this process.
+ */
+
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+
+const arg = (name, dflt) => {
+  const i = process.argv.indexOf('--' + name);
+  return i > -1 ? process.argv[i + 1] : dflt;
+};
+const flag = (name) => process.argv.includes('--' + name);
+
+const ENGINE_PORT = Number(arg('engine-port', arg('port', 8090)));   // `--port` is how the hub's supervisor launches it
+const ADDON_PORT = Number(arg('addon-port', 0));
+const FILE = path.resolve(arg('file', 'hub/media/sample.mp4'));
+const METADATA_MS = Number(arg('metadata-ms', 0));      // pretend the swarm is slow to hand over names
+const MBPS = Number(arg('mbps', 0));                    // 0 = as fast as the loopback allows
+const SILENT = flag('silent');                          // headers answer, bytes never do
+const SEEDERS = Number(arg('seeders', 12));
+const SIZE_MB = Number(arg('size-mb', 24));              // the fake torrent's advertised size
+
+// One file stands in for every torrent anyone asks about, big enough that the hub's own "is this a real
+// video file" filter (gateway.pickFile ignores anything under 10 MB) still agrees it is worth playing.
+function fixtureFile() {
+  const head = fs.readFileSync(FILE);
+  const want = Math.max(SIZE_MB, 12) * 1024 * 1024;
+  const chunks = [];
+  let n = 0;
+  while (n < want) { chunks.push(head); n += head.length; }
+  return Buffer.concat(chunks, want);
+}
+let DATA = null;
+const data = () => (DATA = DATA || fixtureFile());
+
+const FILES = [
+  { id: 0, path: 'Fixture.Film.720p.mkv', size: 0 },   // filled in on first read of `data()`
+  { id: 1, path: 'Fixture.Film.480p.mkv', size: 0 },
+];
+function fileStats() {
+  const d = data();
+  FILES[0].size = d.length;
+  FILES[1].size = Math.floor(d.length / 3);
+  return FILES;
+}
+
+const added = new Map();   // hash -> when it was added, so metadata can be made to arrive late
+const log = (...a) => console.log('[fake-engine]', ...a);
+
+function json(res, code, obj) {
+  const body = JSON.stringify(obj);
+  res.writeHead(code, { 'content-type': 'application/json', 'content-length': Buffer.byteLength(body) });
+  res.end(body);
+}
+
+/** The byte stream: Range-correct, because every real client of this route seeks with headers. */
+function servePlay(req, res, hash, fileId) {
+  if (SILENT) {
+    // Answer the request like a host that is alive but has nothing to send, and then hold the socket.
+    res.writeHead(200, { 'content-type': 'video/x-matroska', 'accept-ranges': 'bytes' });
+    return;
+  }
+  const d = data();
+  const total = d.length;
+  const range = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range || '');
+  let start = 0;
+  let end = total - 1;
+  if (range) {
+    if (range[1] === '' && range[2] === '') return json(res, 416, { error: 'bad range' });
+    start = range[1] === '' ? Math.max(0, total - Number(range[2])) : Number(range[1]);
+    if (range[2] !== '') end = Math.min(total - 1, Number(range[2]));
+    if (start > end || start >= total) {
+      res.writeHead(416, { 'content-range': `bytes */${total}` });
+      return res.end();
+    }
+    res.writeHead(206, {
+      'content-type': 'video/x-matroska',
+      'accept-ranges': 'bytes',
+      'content-range': `bytes ${start}-${end}/${total}`,
+      'content-length': end - start + 1,
+    });
+  } else {
+    res.writeHead(200, {
+      'content-type': 'video/x-matroska',
+      'accept-ranges': 'bytes',
+      'content-length': total,
+    });
+  }
+  // Written in chunks with an optional rate cap: a real swarm is never instantaneous, and the hub's
+  // speed rules only get exercised when something can be measured over time.
+  const chunk = 64 * 1024;
+  const perChunkMs = MBPS > 0 ? (chunk * 8) / (MBPS * 1e6) : 0;
+  let at = start;
+  const pump = () => {
+    while (at <= end) {
+      const take = Math.min(chunk, end - at + 1);
+      const slice = d.subarray(at, at + take);
+      at += take;
+      if (!res.write(slice)) break;
+    }
+    if (at > end) return res.end();
+    setTimeout(pump, perChunkMs);
+  };
+  if (perChunkMs > 0) setTimeout(pump, 0); else pump();
+  req.on('close', () => res.destroy());
+}
+
+function engineServer() {
+  return http.createServer((req, res) => {
+    const u = new URL(req.url, 'http://x');
+    if (u.pathname === '/' && req.method === 'GET') return json(res, 200, { version: 'fake-torrent-engine' });
+    if (u.pathname === '/torrents' && req.method === 'POST') {
+      let body = '';
+      req.on('data', (c) => { body += c; });
+      req.on('end', () => {
+        let j = {};
+        try { j = JSON.parse(body || '{}'); } catch (e) { /* keep {} */ }
+        if (j.action === 'add') {
+          added.set(String(j.link || ''), Date.now());
+          log('add', String(j.link || '').slice(0, 60));
+          return json(res, 200, {});
+        }
+        if (j.action === 'get') {
+          const hash = String(j.hash || '');
+          const at = added.get(hash) || added.get([...added.keys()].find((k) => k.includes(hash)) || '');
+          // Metadata is what the hub waits for. Making it arrive late is how a test distinguishes
+          // "the hub retries honestly" from "the hub gave up and blacklisted a good copy".
+          if (at === undefined || (METADATA_MS > 0 && Date.now() - at < METADATA_MS)) {
+            return json(res, 200, {
+              name: 'resolving', stat_string: 'connecting to peers', total_peers: 0,
+              torrent_size: 0, file_stats: [],
+            });
+          }
+          return json(res, 200, {
+            name: 'Fixture.Film.720p.mkv',
+            stat_string: 'seeding',
+            total_peers: SEEDERS,
+            connected_seeders: SEEDERS,
+            torrent_size: data().length,
+            file_stats: fileStats(),
+          });
+        }
+        return json(res, 400, { error: 'unknown action ' + j.action });
+      });
+      return;
+    }
+    const play = /^\/play\/([0-9a-fA-F]{20,64})\/(\d+)$/.exec(u.pathname);
+    if (play && req.method === 'GET') return servePlay(req, res, play[1], Number(play[2]));
+    return json(res, 404, { error: 'fake engine has no ' + u.pathname });
+  });
+}
+
+/** A two-title Stremio-protocol add-on, so a hub decision can be tested with no internet at all. */
+function addonServer() {
+  const meta = {
+    tt0000001: { id: 'tt0000001', type: 'movie', name: 'Fixture Film', year: '2026',
+      genres: ['drama'], poster: '', background: '', overview: 'A film made of bytes.',
+      imdbRating: '7.7', runtime: '95 min' },
+    tt0000002: { id: 'tt0000002', type: 'movie', name: 'Fixture Two', year: '2025',
+      genres: ['comedy'], poster: '', background: '', overview: 'The second one.',
+      imdbRating: '6.1', runtime: '88 min' },
+  };
+  const streamFor = (id) => ({
+    streams: [{
+      infoHash: '0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c',
+      fileIdx: 0,
+      title: 'Fixture 720p · 24 GB swarm',
+      name: '720p · 24 MB',
+      behaviorHints: { notWebReady: false, bingeGroup: 'fixture-720p' },
+      videoSize: String(data().length),
+    }].map((s) => (id === 'tt0000002' ? { ...s, quality: '720p' } : s)),
+  });
+  return http.createServer((req, res) => {
+    const u = new URL(req.url, 'http://x');
+    if (u.pathname === '/manifest.json') {
+      return json(res, 200, {
+        id: 'community.fixture', types: ['movie', 'series'],
+        resources: ['catalog', 'meta', 'stream'], name: 'Fixture add-on', version: '1.0.0',
+      });
+    }
+    const m = /^\/(stream|meta|catalog)\/([a-z]+)\/([^/]+)\.json$/.exec(u.pathname);
+    if (!m) return json(res, 404, { error: 'no such route' });
+    const [, resource, type, idRaw] = m;
+    const id = decodeURIComponent(idRaw);
+    if (resource === 'stream') return json(res, 200, streamFor(id));
+    if (resource === 'meta') {
+      const meta = meta_for(id, type);
+      return meta ? json(res, 200, { meta }) : json(res, 404, {});
+    }
+    return json(res, 200, { metas: Object.values(metaForType(type)) });
+  });
+}
+
+const metaForType = (type) => Object.fromEntries(
+  Object.entries({ tt0000001: 'movie', tt0000002: 'movie' })
+    .filter(([, t]) => t === type)
+    .map(([id]) => [id, meta_for(id, type)]),
+);
+
+function meta_for(id, type) {
+  const m = { tt0000001: { name: 'Fixture Film', year: '2026', imdbRating: '7.7', runtime: '95 min',
+    genres: ['drama'], overview: 'A film made of bytes.' },
+  tt0000002: { name: 'Fixture Two', year: '2025', imdbRating: '6.1', runtime: '88 min',
+    genres: ['comedy'], overview: 'The second one.' } }[id];
+  if (!m) return null;
+  return { id, type: type || 'movie', ...m, poster: '', background: '' };
+}
+
+if (!fs.existsSync(FILE)) {
+  console.error('fake engine: fixture media not found at ' + FILE);
+  process.exit(2);
+}
+
+// `--engine-port 0` means "bind a free loopback port and tell whoever launched me which one". That is the
+// contract hub/core/gateway.js uses when GATEWAY=auto starts this repo's own engine, so the fixture can be
+// swapped in as the built-in engine and the supervisor — spawn, readiness line, adopt, restart — gets tested
+// in CI without a swarm or a GPL binary.
+const engineSrv = engineServer();
+engineSrv.listen(ENGINE_PORT, '127.0.0.1', () => {
+  const url = 'http://127.0.0.1:' + engineSrv.address().port;
+  if (ENGINE_PORT === 0) console.log('BUILTIN ENGINE LISTENING ' + url);
+  log('engine on ' + url);
+});
+if (ADDON_PORT) addonServer().listen(ADDON_PORT, '127.0.0.1', () => log('addon on http://127.0.0.1:' + ADDON_PORT));
+process.on('SIGTERM', () => process.exit(0));

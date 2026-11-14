@@ -1,0 +1,285 @@
+#!/usr/bin/env node
+'use strict';
+/*
+ * scripts/check-gateway-seam.mjs — proves the P2P seam without a swarm, an internet link or a GPL binary.
+ *
+ * What it asserts, in order:
+ *   1. a hub with no engine at all says so honestly (404 `torrents-need-gateway`) instead of pretending a
+ *      magnet is a stream — the answer every fresh install gives today;
+ *   2. with an engine answering TORR_URL, the same press returns 200 `mode:"gateway"` whose URL is the
+ *      hub's own proxy, not the engine's address — the TV must never learn the engine exists;
+ *   3. bytes actually move through that proxy with correct Range semantics, at both the head of the file
+ *      and a point 12 MB into it, which is what a seek is;
+ *   4. read-ahead reports the copy as cushioned, because "playable" is not the bar — never buffering is.
+ *
+ * Nothing here touches the network: the add-on and the engine are both this repo's own fixture processes
+ * (scripts/fake-torrent-engine.mjs), so the test runs in CI and on a plane.
+ */
+
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import http from 'node:http';
+
+const ROOT = path.resolve(import.meta.dirname, '..');
+const ENGINE_PORT = Number(process.env.GS_ENGINE_PORT || 8401);
+const ADDON_PORT = Number(process.env.GS_ADDON_PORT || 8402);
+const HUB_PORT = Number(process.env.GS_HUB_PORT || 8403);
+const IDLE_MS = Number(process.env.GS_TIMEOUT_MS || 60000);
+
+const results = [];
+const record = (name, ok, detail) => {
+  results.push({ name, ok, detail });
+  console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? '  — ' + detail : ''}`);
+};
+
+function spawnProc(cmd, args, env, label) {
+  const p = spawn(cmd, args, { cwd: ROOT, env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
+  p.stdout.on('data', (d) => process.env.GS_VERBOSE && process.stdout.write(`[${label}] ${d}`));
+  p.stderr.on('data', (d) => process.stderr.write(`[${label}] ${d}`));
+  return p;
+}
+
+const get = (url, opts = {}) => new Promise((resolve, reject) => {
+  const at = Date.now();
+  const req = http.get(url, { headers: opts.headers || {}, timeout: opts.timeout || 30000 }, (res) => {
+    const chunks = [];
+    res.on('data', (c) => chunks.push(c));
+    res.on('end', () => resolve({
+      status: res.statusCode, headers: res.headers, bytes: Buffer.concat(chunks).length, ms: Date.now() - at,
+      json: (() => { try { return JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch (e) { return null; } })(),
+    }));
+  });
+  req.on('timeout', () => req.destroy(new Error('timeout')));
+  req.on('error', reject);
+});
+
+const post = (url, body) => new Promise((resolve, reject) => {
+  const payload = JSON.stringify(body);
+  const req = http.request(url, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'content-length': Buffer.byteLength(payload) },
+    timeout: 40000,
+  }, (res) => {
+    const chunks = [];
+    res.on('data', (c) => chunks.push(c));
+    res.on('end', () => {
+      let json = null;
+      try { json = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch (e) { /* not json */ }
+      resolve({ status: res.statusCode, json });
+    });
+  });
+  req.on('timeout', () => req.destroy(new Error('timeout')));
+  req.on('error', reject);
+  req.end(payload);
+});
+
+async function waitForHealth(port, proc, label) {
+  const deadline = Date.now() + IDLE_MS;
+  while (Date.now() < deadline) {
+    if (proc.exitCode !== null) throw new Error(`${label} exited early with ${proc.exitCode}`);
+    try {
+      const r = await get(`http://127.0.0.1:${port}/healthz`, { timeout: 2000 });
+      if (r.status === 200) return r.json;
+    } catch (e) { /* not up yet */ }
+    await new Promise((r) => setTimeout(r, 250));
+  }
+  throw new Error(`${label} never became healthy on port ${port}`);
+}
+
+function tempDataDir(addonUrl) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'scenix-seam-'));
+  fs.writeFileSync(path.join(dir, 'addons.json'), JSON.stringify([{
+    id: 'community.fixture', name: 'Fixture add-on', url: addonUrl, enabled: true,
+    priority: 10, provenance: { kind: 'manual' },
+  }], null, 2));
+  return dir;
+}
+
+async function main() {
+  const sample = path.join(ROOT, 'hub/media/sample.mp4');
+  if (!fs.existsSync(sample)) {
+    record('fixture media present', false, `${sample} is needed to stand in for a torrent; it is untracked local state`);
+    return finish();
+  }
+
+  // The engine and the two-title add-on are one process; the hub is started twice, once with an engine and
+  // once without, because the "no engine" answer is part of the contract we are protecting.
+  const fx = spawnProc(process.execPath, ['scripts/fake-torrent-engine.mjs',
+    '--engine-port', String(ENGINE_PORT), '--addon-port', String(ADDON_PORT),
+    '--file', sample, '--mbps', '60', '--seeders', '18'], {}, 'fixture');
+  await new Promise((r) => setTimeout(r, 400));
+  if (fx.exitCode !== null) { record('fixture engine started', false, 'exited with ' + fx.exitCode); return finish([fx]); }
+  record('fixture engine started', true, `engine :${ENGINE_PORT}, add-on :${ADDON_PORT}`);
+
+  const procs = [fx];
+  const addonUrl = `http://127.0.0.1:${ADDON_PORT}/manifest.json`;
+
+  // --- 1. no engine at all -------------------------------------------------------------------------
+  const dirA = tempDataDir(addonUrl);
+  // ADDON_ALLOW_PRIVATE is the hub's documented escape from its SSRF wall (addons.js:382-394): a hub on a
+  // private network mounts its own add-ons by name, not by URL. A loopback fixture needs it, and so does a
+  // user running their own add-on server — today that is environment-only, which is recorded as a launch gap.
+  const hubA = spawnProc(process.execPath, ['hub/index.js'],
+    { PORT: String(HUB_PORT + 1), DATA_DIR: dirA, GATEWAY: 'off', LOG_REQUESTS: '', ADDON_ALLOW_PRIVATE: '1' }, 'hub-no-gw');
+  procs.push(hubA);
+  try {
+    await waitForHealth(HUB_PORT + 1, hubA, 'hub-no-gw');
+    const r = await post(`http://127.0.0.1:${HUB_PORT + 1}/app/v1/play`,
+      { identity: 'imdb:tt0000001', profile: 'adult-1', type: 'movie', container: 'any' });
+    record('no engine: honest 404 instead of a magnet pretending to be a stream',
+      r.status === 404 && r.json && r.json.code === 'torrents-need-gateway',
+      `status=${r.status} code=${r.json && r.json.code}`);
+  } catch (e) {
+    record('no-engine hub ran', false, e.message);
+  } finally { hubA.kill('SIGTERM'); }
+
+  // --- 2..4 with an engine -------------------------------------------------------------------------
+  const dirB = tempDataDir(addonUrl);
+  // GS_GATEWAY=http is the explicit-operator case; GS_GATEWAY=auto is what a fresh install gets, where the
+  // hub must find this fixture engine on its own rather than waiting for someone to configure it.
+  const gwMode = process.env.GS_GATEWAY || 'http';
+  const hubB = spawnProc(process.execPath, ['hub/index.js'], {
+    PORT: String(HUB_PORT), DATA_DIR: dirB, GATEWAY: gwMode,
+    TORR_URL: `http://127.0.0.1:${ENGINE_PORT}`, LOG_REQUESTS: '', PLAY_DEBUG: '1',
+    ADDON_ALLOW_PRIVATE: '1',
+  }, 'hub-gw');
+  procs.push(hubB);
+  try {
+    const health = await waitForHealth(HUB_PORT, hubB, 'hub-gw');
+    record('engine reaches the hub health report', Boolean(health && health.gateway && health.gateway.reachable),
+      health && health.gateway && `mode=${health.gateway.mode} kind=${health.gateway.engineKind} reachable=${health.gateway.reachable} note=${health.gateway.note}`);
+
+    const play = await post(`http://127.0.0.1:${HUB_PORT}/app/v1/play`, {
+      identity: 'imdb:tt0000001', profile: 'adult-1', type: 'movie', container: 'any', codecs: ['h264'],
+    });
+    const body = play.json || {};
+    let proxyPath = '';
+    try { proxyPath = new URL(body.url).pathname; } catch (e) { /* reported by the next assertion */ }
+    record('press with an engine answers 200 mode:"gateway"',
+      play.status === 200 && body.mode === 'gateway', `status=${play.status} mode=${body.mode} err=${body.error || ''}`);
+    // The engine address legitimately appears *inside* the proxied request as the encoded `u=` parameter;
+    // what must never leak is the origin the player connects to.
+    record('the URL handed to the client is the hub proxy, never the engine address',
+      proxyPath.startsWith('/app/v1/proxy') && new URL(body.url).port === String(HUB_PORT),
+      String(body.url).slice(0, 60) + '…');
+    record('torrent facts ride along for the UI (hash/seeders/label)',
+      Boolean(body.torrent && body.torrent.hash) && body.torrent.fileId != null,
+      body.torrent && `hash=${String(body.torrent.hash).slice(0, 10)} file=${body.torrent.fileId} seeders=${body.torrent.seeders}`);
+
+    // The absolute form of the answer is what the player fetches.
+    const abs = /^https?:/.test(body.url || '') ? body.url : `http://127.0.0.1:${HUB_PORT}${body.url}`;
+    const head = await get(abs, { headers: { Range: 'bytes=0-1048575' } });
+    record('head of the file streams through the proxy', head.status === 206 && head.bytes > 900000,
+      `status=${head.status} bytes=${head.bytes} in ${head.ms}ms → ${(head.bytes * 8 / Math.max(head.ms, 1) / 1000).toFixed(1)} Mbps`);
+
+    const mid = await get(abs, { headers: { Range: `bytes=${12 * 1024 * 1024}-${13 * 1024 * 1024}` } });
+    record('a mid-file seek is served (this is what a seek is)', mid.status === 206 && mid.bytes > 800000,
+      `status=${mid.status} bytes=${mid.bytes} range=${mid.headers['content-range'] || 'none'} in ${mid.ms}ms`);
+
+    const again = await get(abs, { headers: { Range: 'bytes=0-262143' } });
+    record('re-reading a buffered window is faster than the first read',
+      again.status === 206 && again.bytes >= 262144 && again.ms <= Math.max(head.ms, 500),
+      `first=${head.ms}ms again=${again.ms}ms`);
+
+    // The part that decides whether a viewer ever sees a spinner: while someone is reading, the hub must be
+    // sitting on more media than the player has asked for, and it must still be sitting on it when the
+    // player pauses to decode. A long open read plus polling /healthz is how that is observed, because the
+    // alternative is waiting for a real swarm to stall at the wrong moment.
+    const watch = get(abs, { headers: { Range: `bytes=0-${20 * 1024 * 1024}` }, timeout: 90000 });
+    let cushion = null;
+    for (let i = 0; i < 16 && !cushion; i++) {
+      await new Promise((r) => setTimeout(r, 250));
+      const h = await get(`http://127.0.0.1:${HUB_PORT}/healthz`);
+      const rb = h.json && h.json.readahead;
+      if (rb && Array.isArray(rb.buffer) && rb.buffer.length) cushion = rb.buffer[0];
+    }
+    record('read-ahead holds media underneath an active reader', Boolean(cushion),
+      cushion ? `heldMB=${cushion.heldMB} boundMB=${cushion.boundMB} runway=${cushion.runway} needMbps=${cushion.needMbps}` : 'no read-ahead buffer entry during a 20 MB read');
+    const watching = await watch;
+    record('a 20 MB window arrives in one request', watching.status === 206 && watching.bytes > 19 * 1024 * 1024,
+      `bytes=${watching.bytes} in ${watching.ms}ms range=${watching.headers['content-range'] || 'none'} probe=${watching.headers['x-hub-probe'] || 'no'}`);
+
+    const after = await get(`http://127.0.0.1:${HUB_PORT}/healthz`);
+    const rb2 = after.json && after.json.readahead;
+    record('the cushion survives after the reader pauses',
+      Boolean(rb2 && Number(rb2.copies) >= 1),
+      rb2 && `copies=${rb2.copies} heldMB=${rb2.heldMB} idleMs=${rb2.limits && rb2.limits.readAheadIdleMs}`);
+  } catch (e) {
+    record('engine-backed hub ran', false, e.message);
+  } finally { hubB.kill('SIGTERM'); }
+
+  // --- 5. auto: no external engine, so the hub must start its own ------------------------------------
+  // This is what a fresh install does. Nothing is listening where TORR_URL points, and the "built-in
+  // engine" is this repo's fixture behind the spawn contract (`--port 0`, readiness line on stdout). When
+  // engine-builtin lands, only BUILTIN_ENGINE changes; everything asserted here is the supervisor.
+  const dirC = tempDataDir(addonUrl);
+  const hubC = spawnProc(process.execPath, ['hub/index.js'], {
+    PORT: String(HUB_PORT + 2), DATA_DIR: dirC, GATEWAY: 'auto',
+    TORR_URL: 'http://127.0.0.1:1',                       // a port nothing can answer on
+    BUILTIN_ENGINE: path.join(ROOT, 'scripts', 'fake-torrent-engine.mjs'),
+    LOG_REQUESTS: '', ADDON_ALLOW_PRIVATE: '1',
+  }, 'hub-auto');
+  procs.push(hubC);
+  try {
+    const health = await waitForHealth(HUB_PORT + 2, hubC, 'hub-auto');
+    const gw = health && health.gateway;
+    record('auto mode starts its own engine when TORR_URL answers nothing',
+      Boolean(gw && gw.reachable === true && gw.engineKind === 'builtin'),
+      gw && `kind=${gw.engineKind} engine=${gw.engine} tries=${gw.builtinTries} cache=${gw.builtinCache} note=${gw.note}`);
+    // G1's actual bar: picture within 30 s of the press on a machine that had no engine a minute ago. The
+    // hub is allowed to answer 503 `warming` while the fresh engine pulls metadata — both clients retry on
+    // that (`PlayerActivity.kt:1004-1033`) — but it must stop being warm inside the budget, not forever.
+    let play = null;
+    const pressBy = Date.now() + 30000;
+    do {
+      play = await post(`http://127.0.0.1:${HUB_PORT + 2}/app/v1/play`, {
+        identity: 'imdb:tt0000001', profile: 'adult-1', type: 'movie', container: 'any',
+      });
+      if (play.status === 200) break;
+      const wait = Math.min(4000, Number((play.json && play.json.retryAfterMs) || 2000));
+      await new Promise((r) => setTimeout(r, wait));
+    } while (Date.now() < pressBy);
+    let proxyPath = '';
+    try { proxyPath = new URL(play.json.url).pathname; } catch (e) { /* asserted below */ }
+    record('a fresh install plays a torrent with no extra software installed, within 30 s',
+      play.status === 200 && play.json.mode === 'gateway' && proxyPath.startsWith('/app/v1/proxy'),
+      `status=${play.status} mode=${play.json && play.json.mode} err=${(play.json && (play.json.error || play.json.code)) || ''}`);
+    if (play.status === 200) {
+      const url = /^https?:/.test(play.json.url || '') ? play.json.url : `http://127.0.0.1:${HUB_PORT + 2}${play.json.url}`;
+      const first = await get(url, { headers: { Range: 'bytes=0-262143' } });
+      record('the bytes the spawned engine produced reach the player',
+        first.status === 206 && first.bytes >= 262144, `status=${first.status} bytes=${first.bytes} in ${first.ms}ms`);
+    } else {
+      record('the bytes the spawned engine produced reach the player', false, `press never became ready: ${play.status}`);
+    }
+    // A child engine left listening on loopback after the hub exits is an orphan the user cannot find, and
+    // two hubs started in sequence would fight over its cache directory. So the death of the hub must be the
+    // death of the engine it spawned.
+    const engineAddr = gw && gw.engineKind === 'builtin' ? gw.engine : '';
+    hubC.kill('SIGTERM');
+    let stillAnswering = true;
+    for (let i = 0; i < 12 && stillAnswering; i++) {
+      await new Promise((r) => setTimeout(r, 250));
+      try { const p = await get(engineAddr + '/', { timeout: 300 }); stillAnswering = p.status < 500; }
+      catch (e) { stillAnswering = false; }
+    }
+    record('the spawned engine dies with its hub instead of orphaning on loopback',
+      !stillAnswering, engineAddr);
+  } catch (e) {
+    record('auto-spawn hub ran', false, e.message);
+  } finally { try { hubC.kill('SIGKILL'); } catch (err) { /* already gone */ } }
+
+  return finish(procs);
+}
+
+function finish(procs = []) {
+  for (const p of procs) { try { p.kill('SIGTERM'); } catch (e) { /* already gone */ } }
+  const failed = results.filter((r) => !r.ok);
+  console.log(`\n${results.length - failed.length}/${results.length} gateway-seam checks passed`);
+  if (failed.length) console.log('failed: ' + failed.map((f) => f.name).join(' | '));
+  process.exit(failed.length ? 1 : 0);
+}
+
+main().catch((e) => { console.error('gateway seam harness died:', e); process.exit(2); });
