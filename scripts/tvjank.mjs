@@ -165,7 +165,7 @@ function logStats() {
     // does not depend on how many frames happened to be sampled — which is why a janky percentage over 16
     // frames was useless for Settings. FrameMetrics also cannot see work done before the first frame exists
     // (inflate, QR encode), and this line can.
-    const dm = line.match(/Displayed ([\w./$]+): \+(?:(\d+)s)?(\d+)ms/);
+    const dm = line.match(/Displayed ([\w./$]+)(?: for user \d+)?: \+(?:(\d+)s)?(\d+)ms/);
     if (dm) displayed.push({ activity: dm[1], ms: parseInt(dm[2] || '0', 10) * 1000 + parseInt(dm[3], 10) });
   }
   return { skippedFrameLines: lines, skippedWorst: worst, daveyLines: (out.match(/Davey! duration=/g) || []).length, displayed };
@@ -181,6 +181,7 @@ function perfReport(limit = 12) {
   let framesOverBudget = 0;
   const worstFrames = [];
   const gaps = [];
+  const waits = [];   // app-side named waits, priced before any frame exists
 
   for (const line of out.split('\n')) {
     const sp = line.match(/span (.+?) ([\d.]+)ms$/);
@@ -216,6 +217,8 @@ function perfReport(limit = 12) {
         open: gp[5] || '',
       });
     }
+    const wt = line.match(/wait ([\w.]+) ([\d.]+)ms$/);
+    if (wt) waits.push({ label: wt[1], ms: parseFloat(wt[2]) });
     const st = line.match(/step ([\w.]+) ([\d.]+)ms$/);
     if (st) {
       const cur = steps.get(st[1]) || { label: st[1], count: 0, totalMs: 0, maxMs: 0 };
@@ -266,6 +269,9 @@ function perfReport(limit = 12) {
     for (const x of list) console.log(`     ${x.totalMs.toFixed(0).padStart(6)}ms  x${String(x.count).padStart(4)}  max ${x.maxMs.toFixed(1).padStart(7)}ms  ${x.label}`);
   }
   gaps.sort((a, b) => b.ms - a.ms);
+  if (waits.length) {
+    console.log(`  probe   named wait(s) reported by the app itself (before any frame exists, so no stage column can show them): ${waits.map((w) => `${w.label} ${w.ms}ms`).join(', ')}`);
+  }
   if (gaps.length) {
     const nBusy = gaps.filter((x) => x.kind === 'busy').length;
     console.log(`  probe   ${gaps.length} main-thread stall(s): ${gaps.length - nBusy} callback(s) started behind their vsync, ${nBusy} stretch(es) of work between callbacks — worst (this is what delay= never explains):`);
@@ -283,7 +289,7 @@ function perfReport(limit = 12) {
     spanCount: [...spans.values()].reduce((a, x) => a + x.count, 0),
     framesOverBudget,
     worstFrames: worstFrames.slice(0, 6),
-    gaps: gaps.slice(0, 8),
+    gaps: gaps.slice(0, 8), waits,
     spans, steps, rows, summaries,
   };
 }
@@ -423,6 +429,59 @@ if (PHASES.includes('search')) phase('search', () => {
   key('KEYCODE_BACK', 900);
 });
 
+/* ------------------------------------------------- pixel-side entry sampling ---- */
+// `Displayed +Nms` prices a window's FIRST DRAW, not the first pixels a viewer can read. app-update's ablation on
+// emulator-5554 held the page INVISIBLE through 1.2 s of hub wait and ActivityTaskManager still reported +32 ms over
+// frames that sampled pure black (mean 0.00). The frame listener cannot see it either: there is no frame to be late.
+// So --reveal <ms> samples the actual screen across an entry and reports when it stopped being black. Resolution is
+// bounded by screencap itself (~115 ms per sample on the emulator, slower over network adb), which is fine when the
+// thing being priced is around a second — and it is why the answer is reported as a range, never a point.
+const REVEAL = parseInt(flag('reveal', '0'), 10) || 0;
+function revealSample(windowMs, tPress, dir) {
+  if (existsSync(dir)) fs.rmSync(dir, { recursive: true, force: true });
+  mkdirSync(dir, { recursive: true });
+  let n = 0;
+  while (Date.now() - tPress < windowMs) {
+    const t = Date.now() - tPress;
+    const r = spawnSync(ADB, ['-s', DEV, 'exec-out', 'screencap', '-p'], { maxBuffer: 64 * 1024 * 1024 });
+    if (r.stdout && r.stdout.length) writeFileSync(`${dir}/${String(t).padStart(6, '0')}.png`, r.stdout);
+    n++;
+  }
+  return n;
+}
+function revealReport(dir) {
+  // p99 of a 96x54 grayscale downscale is what decides "visible": a mean can stay under a dark veil while real
+  // text exists on screen, and the whole question is whether a viewer can read anything yet.
+  const py = [
+    'import sys, os',
+    'from PIL import Image',
+    'for f in sorted(os.listdir(sys.argv[1])):',
+    '    im = Image.open(os.path.join(sys.argv[1], f)).convert("L").resize((96, 54))',
+    '    px = sorted(im.getdata())',
+    '    print(f.split(".")[0], round(sum(px)/len(px), 2), px[int(len(px)*0.99)])',
+  ].join('\n');
+  const out = spawnSync('python3', ['-c', py, dir], { encoding: 'utf8' });
+  if (out.status !== 0) return `  reveal   pixel sampling unavailable: ${(out.stderr || '').trim().split('\n').pop()}`;
+  const rows = out.stdout.trim().split('\n').map((l) => l.trim().split(/\s+/).map(Number)).filter((r) => r.length === 3);
+  if (!rows.length) return '  reveal   no frames captured';
+  const first = rows.find((r) => r[2] > 24);
+  const step = rows.findIndex((r, i) => i > 0 && Math.abs(r[1] - rows[i - 1][1]) > 3);
+  const cadence = rows.length > 1 ? Math.round((rows[rows.length - 1][0] - rows[0][0]) / (rows.length - 1)) : 0;
+  const lines = [];
+  lines.push(`  reveal   pixels: ${rows.length} sample(s) over ${rows[rows.length - 1][0]}ms (~${cadence}ms/sample screencap resolution)`);
+  lines.push(`  reveal   first readable frame at +${first ? first[0] + 'ms' : `never within ${rows[rows.length - 1][0]}ms`}; first visible change at +${step >= 0 ? rows[step][0] + 'ms' : 'n/a'}; max mean ${Math.max(...rows.map((r) => r[1]))}`);
+  for (const [t, mean, p99] of rows.filter((r, i) => i % 3 === 0 || r === first)) {
+    lines.push(`             +${String(t).padStart(5)}ms  mean ${String(mean).padStart(6)}  p99 ${String(p99).padStart(4)}`);
+  }
+  return lines.join('\n');
+}
+function displayedFor(act) {
+  const out = adb('shell', 'logcat -d -s ActivityTaskManager:I', '*:S');
+  const re = new RegExp(`Displayed [^ ]*\\.${act.split('.').pop()}(?: for user \\d+)?: \\+(?:(\\d+)s)?(\\d+)ms`);
+  const hits = out.split('\n').map((l) => re.exec(l)).filter(Boolean);
+  return hits.length ? `+${hits[hits.length - 1][1] ? hits[hits.length - 1][1] + 's' : ''}${hits[hits.length - 1][2]}ms` : 'not reported';
+}
+
 if (PHASES.includes('settings')) phase('settings (panel entry + short walk)', () => {
   // Settings is a NATIVE screen (SettingsActivity.kt builds LinearLayouts, not a WebView over the hub), so
   // gfxinfo and the frame probe both describe it — unlike Search, which is a hub-rendered page where these
@@ -438,7 +497,21 @@ if (PHASES.includes('settings')) phase('settings (panel entry + short walk)', ()
   }
   const stop = walkToStop(/setting/i);
   if (!stop) console.log('  NOTE: no settings entry found in the top bar — this phase measured whatever had focus');
-  key('KEYCODE_DPAD_CENTER', 2600);                    // panel inflates and draws here
+  // Press and sample in one motion: the whole question is what happens in the ~1.3 s after this key reaches the app,
+  // so the sampler has to start before the settle sleep, not after it. Total settle stays 2600 ms either way.
+  const tPress = Date.now();
+  shell('input keyevent KEYCODE_DPAD_CENTER');           // panel inflates and draws here
+  if (REVEAL > 0) {
+    const dir = `/tmp/scenix-reveal-${Date.now()}`;
+    revealSample(REVEAL, tPress, dir);
+    console.log(revealReport(dir));
+    // The sampling window is not the settle: without this floor the phase read `entered`/`Displayed` while the
+    // transition was still in flight and reported the previous activity. Same total wait as the non-reveal path.
+    sleep(Math.max(0, 2600 - (Date.now() - tPress)));
+    console.log(`  reveal   ActivityTaskManager said Displayed ${displayedFor(topActivity())} for this entry`);
+  } else {
+    sleep(2600);
+  }
   // Say which activity the frames belong to. gfxinfo is per-package, so without this the numbers could be
   // Home's and still look like a panel measurement.
   console.log(`  entered  ${topActivity()}`);

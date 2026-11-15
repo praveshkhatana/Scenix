@@ -20,6 +20,12 @@ const FIXTURES = [
   // occupancy between callbacks — the shape that a huge resynced frame produces and lateness never does
   ['late', 'I ScenixPerf: busy 632.3ms inside=settings.rows cat=0 115.3ms, settings.rows.later cat=0 202.3ms covered=317.6ms uncovered=314.7ms',
     (g) => g[1] === '632.3' && g[2].startsWith('settings.rows') && g[3] === '317.6' && g[4] === '314.7'],
+  // Displayed comes in two shapes and the panel-only one used to be all the harness accepted; the emulator's
+  // "for user 0" clause made the metric silently report nothing.
+  ['display', 'I ActivityTaskManager: Displayed com.scenix.tv.debug/com.scenix.tv.SettingsActivity for user 0: +411ms', (g) => /SettingsActivity$/.test(g[1]) && g[3] === '411'],
+  ['display', 'I ActivityTaskManager: Displayed com.scenix.tv/com.scenix.tv.BrowseActivity: +656ms', (g) => /BrowseActivity$/.test(g[1]) && g[3] === '656'],
+  // a wait the app names itself, because hub latency hides in no frame stage at all
+  ['wait', 'I ScenixPerf: wait settings.data 1223.6ms', (g) => g[1] === 'settings.data' && g[2] === '1223.6'],
   ['span', 'I ScenixPerf: span card.create moodboard style=poster 46.2ms', (g) => g[1].includes('card.create') && g[2] === '46.2'],
   ['step', 'I ScenixPerf: step settings.enter 512.0ms', (g) => g[1] === 'settings.enter'],
   // per-window stage totals, and the platform-appended trace suffix
@@ -30,7 +36,7 @@ const FIXTURES = [
 // Each fixture is matched by the harness regex of the same name, lifted straight out of tvjank.mjs instead of being
 // restated here: a copy of the pattern in this file could stay green while the one that actually runs rotted.
 const HARNESS = readFileSync(new URL('./tvjank.mjs', import.meta.url), 'utf8');
-const ASSIGN = { late: 'gp', span: 'sp', step: 'st', summary: 'sm' };
+const ASSIGN = { late: 'gp', span: 'sp', step: 'st', summary: 'sm', wait: 'wt', display: 'dm' };
 const PATTERNS = {};
 for (const [name, varName] of Object.entries(ASSIGN)) {
   const grab = new RegExp(`const ${varName} = line\\.match\\((/.*/)[^)]*\\);`).exec(HARNESS);
@@ -53,9 +59,13 @@ for (const [name, line, check] of FIXTURES) {
 const PROBE = readFileSync(new URL('../app/src/main/java/com/scenix/tv/core/PerfProbe.kt', import.meta.url), 'utf8');
 // The blockage line's leading word is now a parameter (`late` for a callback behind its vsync, `busy` for
 // occupancy between callbacks), so the probe is checked for the interpolation plus both words it can render.
+// `wait` is emitted from SettingsActivity through PerfProbe.on(), so it is checked in that file.
 for (const token of ['"$kind ', '"span ', '"step ', '"summary ', '"late"', '"busy"']) {
   if (!PROBE.includes(token)) { console.log(`FAIL  PerfProbe.kt no longer emits a line starting with ${token.trim()}`); failed++; }
 }
+
+const SETTINGS = readFileSync(new URL('../app/src/main/java/com/scenix/tv/SettingsActivity.kt', import.meta.url), 'utf8');
+if (!SETTINGS.includes('"wait settings.data')) { console.log('FAIL  SettingsActivity.kt no longer emits the named hub wait the harness reports'); failed++; }
 
 console.log(failed ? `probe-line contract: ${failed} mismatch(es)` : `probe-line contract: ${FIXTURES.length} fixture lines parse as the harness expects`);
 process.exit(failed ? 1 : 0);
