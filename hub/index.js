@@ -4039,6 +4039,50 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
       continue;
     }
     let m = null;
+    // A copy this engine has prepared *and* this hub's cushion is already full of needs no re-timing.
+    // The sustain window below always waits out its budget watching bytes that landed before the press
+    // began: measured on the same fixture, an unopened copy answered in 10,336 ms and the same copy after
+    // warming in 1,537 ms, and the difference was not the swarm - it was four seconds of standing still in
+    // front of bytes already sitting in RAM. Skipping is only free when the bytes are demonstrably there
+    // right now, so all of these have to hold: the gateway does not consider this torrent cold, the engine
+    // still reports it held (files or peers), readahead says this exact hash:fileId is holding a full
+    // pre-roll, and nothing live says the cushion is draining (a starve counter, a slow run, or a slow
+    // memo). "Full pre-roll" is readahead's own definition rather than a new number: the byte cushion it
+    // promises (cfg().preMB, named in bytes) or the seconds of playback that cushion already covers
+    // (cfg().preSec), whichever the copy satisfies - a primed copy holds 24 MB, under the byte floor and
+    // over a minute of a 3 Mbps film, which is why the seconds rule is what makes a title page's warm
+    // count. The safety net for getting this wrong is not a measurement but the byte deadline the panel
+    // enforces (core/StallBudget.kt): a source that promises and delivers nothing is failed over inside
+    // 15 s, not two minutes.
+    const buffered = readahead.statsFor({ hash: r.hash, fileId: r.fileId });
+    const raLim = readahead.cfg();
+    const readyFloorMB = Math.max((raLim.preMB || 0) / (1024 * 1024), 8);
+    const readySec = Math.max(raLim.preSec || 0, 15);
+    const readyVia = !buffered ? null
+      : Number(buffered.bufferedMB) >= readyFloorMB ? 'bytes'
+        : (Number.isFinite(Number(buffered.bufferedSec)) && Number(buffered.bufferedSec) >= readySec
+          ? 'seconds' : null);
+    const memoSaysSlow = !!(memo && Number.isFinite(needs) && memo.mbps < needs * GATEWAY_FIT);
+    if (!frozen && buffered && readyVia && heldNow(cand) && !memoSaysSlow
+        && !buffered.starved && !(buffered.slowRun > 0)) {
+      m = { ok: true, cached: true, mbps: buffered.mbps, real: false, bytes: 0, ms: 0,
+        bufferedMB: buffered.bufferedMB, preparedBuffered: true };
+      clock.mark('measure', 0);
+      log('PLAY SEAT', identity, labelOf(cand), 'evidence=prepared-buffered', 'lookMs=0',
+        'via=' + readyVia, 'bufferedMB=' + buffered.bufferedMB,
+        'bufferedSec=' + (buffered.bufferedSec == null ? '?' : buffered.bufferedSec),
+        'readyFloorMB=' + readyFloorMB.toFixed(0), 'readySec=' + readySec,
+        'need=' + (needs == null ? '?' : needs.toFixed(1)),
+        'lastMbps=' + (buffered.mbps == null ? 'never' : buffered.mbps.toFixed(1)));
+      tried.push(labelOf(cand) + ': the engine holds it and ' + buffered.bufferedMB
+        + ' MB are already in this hub\u2019s buffer \u2014 seated without re-timing a number that has not had time to change');
+    } else {
+      if (buffered) log('PLAY SEAT HELD', identity, labelOf(cand),
+        'why=' + (!heldNow(cand) ? 'engine-not-holding' : memoSaysSlow ? 'memo-says-slow'
+          : buffered.starved ? 'starved' : (buffered.slowRun > 0 ? 'slow-run'
+            : 'buffered-' + buffered.bufferedMB + 'MB/' + (buffered.bufferedSec == null ? '?' : buffered.bufferedSec)
+              + 's-under-ready-' + readyFloorMB.toFixed(0) + 'MB-or-' + readySec + 's')),
+        'bufferedMB=' + buffered.bufferedMB, 'need=' + (needs == null ? '?' : needs.toFixed(1)));
     // Before measuring, give this file the torrent's whole pipe: the title page's warm, an earlier
     // press and this one can all be holding readers on the same torrent at different files, and a
     // sample taken while the swarm is feeding those sees nothing arrive and calls a working copy dead.
@@ -4099,6 +4143,7 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
         ms: Number(p.ms) || 0,
         probe: p,
       };
+    }
     }
     if (m && m.ok === false) {
       tried.push(labelOf(cand) + ': engine served nothing (' + m.error + ')');
