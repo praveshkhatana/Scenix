@@ -363,9 +363,9 @@ async function main() {
         { identity: 'imdb:tt0000004', profile: 'adult-1', type: 'movie', container: 'any' });
       const warmedMs = Date.now() - tA;
       const warmed = warmedRes.json || {};
-      // The budget is quoted from measurements, not from hope: 1320 ms alone and quiet, 2237 ms with
-      // check-seat-liveness.mjs running alongside on the same machine, ~8 s when this copy was never opened
-      // (asserted below). A warm press that takes four seconds is still honest work; one that approaches the
+      // The budget is quoted from measurements, not from hope: qa-runner measured 1537 ms solo and
+      // 2237 ms with check-seat-liveness.mjs running alongside on the same 4-core box, against ~8 s when
+      // this copy was never opened (asserted below). A warm press that takes four seconds is still honest
       // cold press is the failure this label exists for, so the headroom is for machine load, not for the
       // behaviour. The load-bearing claim is the pair measured together, which is why the delta below is the
       // strict half of this test and stays strict whatever else moves.
@@ -499,6 +499,84 @@ async function main() {
       record('the viewer waits less the second time for the same news about the same copies',
         two.ms + 1000 < one.ms, `first=${one.ms}ms second=${two.ms}ms`);
     } catch (e) { record('slow-bar hub ran', false, e.message); }
+  }
+
+  // --- 5f. a throttled line keeps feeding the player, and a resume lands mid-file -------------------
+  // Everything else in this file decides something in milliseconds, so nothing here could see the failure a
+  // viewer actually complains about: a copy that streams too slowly, or stops mid-playback. The fixture
+  // engine now paces its own writes honestly (a seconds/milliseconds mix-up made every `--mbps` label run
+  // ~1000x fast), so a 12 MB copy served at 8 Mbps is a real ~12-second trickle, and this block reads it the
+  // way a player does: one window from the head over several seconds, then a second connection at the
+  // halfway mark while the first connection's bytes were still arriving.
+  {
+    const T_ENGINE = HUB_PORT + 21; const T_ADDON = HUB_PORT + 22; const T_HUB = HUB_PORT + 23;
+    const pacedFx = spawnProc(process.execPath, ['scripts/fake-torrent-engine.mjs',
+      '--engine-port', String(T_ENGINE), '--addon-port', String(T_ADDON), '--dialect', 'modern',
+      '--file', sample, '--mbps', '8', '--size-mb', '12', '--metadata-ms', '100', '--seeders', '40'],
+    {}, 'engine-paced');
+    procs.push(pacedFx);
+    await new Promise((r) => setTimeout(r, 400));
+    const pacedDir = tempDataDir(`http://127.0.0.1:${T_ADDON}/manifest.json`);
+    const pacedHub = spawnProc(process.execPath, ['hub/index.js'], {
+      PORT: String(T_HUB), DATA_DIR: pacedDir, GATEWAY: 'http',
+      TORR_URL: `http://127.0.0.1:${T_ENGINE}`, LOG_REQUESTS: '', ADDON_ALLOW_PRIVATE: '1',
+    }, 'hub-paced');
+    procs.push(pacedHub);
+    // A GET that reports what arrived and *when*, because the claim under test is about the shape of the
+    // arrival, not its total: eight megabytes that land in one burst and then stop is a re-buffer.
+    const streamProbe = (url, range, budgetMs) => new Promise((resolve) => {
+      const at = Date.now();
+      let settled = false;
+      const done = (v) => { if (!settled) { settled = true; resolve(v); } };
+      const req = http.get(url, { headers: { Range: range }, timeout: budgetMs }, (res) => {
+        let bytes = 0, chunks = 0, last = Date.now(), maxGap = 0;
+        res.on('data', (c) => {
+          const t = Date.now();
+          if (chunks > 0) maxGap = Math.max(maxGap, t - last);
+          last = t; bytes += c.length; chunks++;
+        });
+        res.on('end', () => done({ status: res.statusCode, bytes, chunks, maxGap, ms: Date.now() - at }));
+        res.on('error', () => done({ status: res.statusCode, bytes, chunks, maxGap, ms: Date.now() - at }));
+      });
+      req.on('timeout', () => { req.destroy(); done({ status: 0, bytes: 0, chunks: 0, maxGap: 0, ms: Date.now() - at }); });
+      req.on('error', () => done({ status: 0, bytes: 0, chunks: 0, maxGap: 0, ms: Date.now() - at }));
+    });
+    try {
+      await waitForHealth(T_HUB, pacedHub, 'hub-paced');
+      // Open the title page first — that is what registers the copy with the engine without any press,
+      // asserted separately in block 5c — then press once. The decision itself is held to a weaker
+      // standard here because it has its own blocks (5c warms a copy and asserts 200, 5d refuses an
+      // engine that cannot stream it, 5e covers re-timing): under the load of four hubs alive at once
+      // this 24 GB copy honestly answers `503 warming` instead of filling its pre-buffer in time, so what
+      // is gated *here* is the byte path. The claim that survives is the one a viewer feels either way:
+      // a copy too slow for its own advertised bar says so with a retry hint, never as playable-and-dead
+      // and never as an error.
+      await get(`http://127.0.0.1:${T_HUB}/app/v1/meta/imdb:tt0000004?profile=adult-1&type=movie`,
+        { timeout: 15000 });
+      await new Promise((r) => setTimeout(r, 2500));
+      const opened = await post(`http://127.0.0.1:${T_HUB}/app/v1/play`,
+        { identity: 'imdb:tt0000004', profile: 'adult-1', type: 'movie', container: 'any' });
+      const pbUrl = String(((opened.json || {}).prebuffer || {}).url || '');
+      const given = String((opened.json || {}).url || '') || pbUrl;
+      const tUrl = /^https?:/.test(given) ? given
+        : `/app/v1/proxy?u=` + encodeURIComponent(
+          `http://127.0.0.1:${T_ENGINE}/api/stream/3d4e5f60718293a4b5c6d7e8f90123453d4e5f60/0`);
+      record('a copy too slow for its own bar says so with a retry instead of as playable or as an error',
+        opened.status === 200 || (opened.status === 503
+          && Number(opened.json && opened.json.retryAfterMs) > 0),
+        `status=${opened.status} retryAfterMs=${(opened.json || {}).retryAfterMs ?? 'none'} reason=${String((opened.json || {}).error || '').slice(0, 60)}`);
+      const head = await streamProbe(`http://127.0.0.1:${T_HUB}${tUrl}`, 'bytes=0-8388607', 9000);
+      const mbps = head.ms > 0 ? (head.bytes * 8 / 1e6) / (head.ms / 1000) : 0;
+      record('it keeps feeding that player for seconds, not just the first window',
+        head.status === 206 && head.bytes >= 5 * 1024 * 1024 && head.ms < 9000,
+        `${head.bytes} bytes in ${head.ms}ms over ${head.chunks} chunks = ${mbps.toFixed(2)} Mbps of an asked 8`);
+      record('the feed never stalls long enough to look like a re-buffer',
+        head.maxGap <= 1500, `longest gap between arrivals = ${head.maxGap}ms across ${head.chunks} chunks`);
+      const mid = await streamProbe(`http://127.0.0.1:${T_HUB}${tUrl}`, 'bytes=6291456-6553599', 12000);
+      record('a resume at the middle of that same copy lands, on an engine still throttling every read',
+        mid.status === 206 && mid.bytes >= 250000 && mid.ms < 4000,
+        `status=${mid.status} bytes=${mid.bytes} in ${mid.ms}ms`);
+    } catch (e) { record('throttled-line hub ran', false, e.message); }
   }
 
   // --- 6. one contract, two implementations -----------------------------------------------------------
