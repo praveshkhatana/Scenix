@@ -101,6 +101,17 @@ const SKIPPED = new Map([
     needsEnv: 'WEB_PARITY',
     args: () => ['--no-hub', '--themes', 'scenix-dark,scenix-glass', '--views', '390x844'],
   }],
+  ['check-web-dpad-walk.mjs', {
+    reason: 'Drives headless Chrome over CDP like check-web-parity.mjs — every probe asks a page to take a key and report focus. ' +
+      'qa-runner caught it exiting red inside --full with one line (`walk broke: Runtime.evaluate timed out`) while passing 17/17 solo: ' +
+      'that is six harnesses plus Chrome competing for clocks, not a broken focus ring, and a quick-tier gate that fails under load makes ' +
+      'a green branch look broken. web-parity raised the page-evaluate budget to 90s (SCENIX_CDP_EVAL_MS) and measured 17/17 with a hub ' +
+      'being hammered, which closes the dishonest-timeout half; this entry takes the gate out of default parallelism so the remaining ' +
+      'half cannot redden a run by accident. WEB_PARITY=1 runs it strict, next to the matrix.',
+    needsDeviceLike: true,
+    tierLabel: 'browser-or-device', // the thing it waits for is Chrome, not someone's household hub
+    needsEnv: 'WEB_PARITY',
+  }],
 ]);
 
 // Device gates are named here so `--list` states them out loud even though they are not discovered by
