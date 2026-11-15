@@ -17,7 +17,7 @@ its tests use Node built-ins only.
 | --- | --- | --- |
 | Instant contract gates (`scripts/check-*`) | addon boundary, origin policy, theme registry, JS syntax | `.github/workflows/test.yml`, node job — `test-all --full` |
 | Slow gates that boot a hub (≈4–90 s) | `check-play-startup-cost.js`, `check-cold-copy-wait.js`, `check-gateway-seam.mjs`, `hub/test/play-decision-ladder.mjs` | `--full` only; `--quick` skips them and says why |
-| Device / emulator gates | `scripts/tvsweep.mjs`, `tvsweep-full.mjs`, `tvjank.mjs` (adb); `check-web-parity.mjs` (headless Chrome, opt-in with `WEB_PARITY=1`) | never in CI; run by hand or on a self-hosted runner |
+| Device / emulator gates | `scripts/tvsweep.mjs`, `tvsweep-full.mjs`, `tvjank.mjs` (adb); `check-web-parity.mjs` and `check-web-dpad-walk.mjs` (headless Chrome, both opt-in with `WEB_PARITY=1`) | never in CI; run by hand or on a self-hosted runner |
 | Live-swarm measurement (real peers, ~4 min) | `check-builtin-engine.mjs` — Debian magnets over BEP 9, first byte in budget, mid-file seek on a 350 MB image, SIGTERM resume flush | release checklist, opt-in with `LIVE_SWARM=1`; **not in CI** — real swarm numbers are not reproducible enough to gate a PR on |
 | JVM unit tests | `app/src/test/java/com/scenix/tv/**` | `android` job: `./gradlew assembleDebug test lintDebug` |
 | Swift tests | `macos/ScenixMac/Tests/ScenixMacTests/` | not wired yet (no Swift toolchain step in CI); run with `swift test` in that directory |
@@ -89,7 +89,7 @@ no registration step anywhere.
 | `scripts/check-tv-settings-control-center.mjs` | quick | native Settings keeps its density and safety contract through redesigns |
 | `scripts/check-update-path.mjs` | quick | this tree can actually update itself, headless and offline |
 | `scripts/check-web-community-source-directory.js` | quick | web community rows stay unreviewed and separately trusted |
-| `scripts/check-web-dpad-walk.mjs` | quick | every screen walks with a remote, so mouse work cannot break the TV |
+| `scripts/check-web-dpad-walk.mjs` | browser-or-device | every screen walks with a remote, so mouse work cannot break the TV — same Chrome dependency as the parity matrix, so it is opted in the same way (`0b0abe9`) |
 | `scripts/check-web-parity.mjs` | browser-or-device | every theme at TV and phone width, mouse and remote (needs Chrome) |
 | `scripts/check-web-reviewed-source-directory.js` | quick | the Hub owns catalogue and install policy, the page only renders it |
 | `scripts/check-web-settings-control-centre.js` | quick | browser Settings stays a control centre, not API buckets |
@@ -277,7 +277,8 @@ mechanism is the first thing to check, and the measurement to reproduce it is `-
 | Gate | Why it is skipped in `test-all` | How to run it |
 | --- | --- | --- |
 | `check-adult-playback.js` | presses Play on adult shelves, which no fixture reproduces | `node scripts/check-adult-playback.js --hub http://127.0.0.1:8788` with a real household hub |
-| `check-web-parity.mjs` | needs headless Chrome over CDP (:9343); a CI runner has no browser to install | `WEB_PARITY=1 node scripts/test-all.mjs --quick` (or `--full`) runs the quick subset strict (`--no-hub --themes scenix-dark,scenix-glass --views 390x844`, 10 probes ≈30 s). The whole matrix is 76 probes ≈3 min: `node scripts/check-web-parity.mjs` |
+| `check-web-dpad-walk.mjs` | drives the same Chrome-over-CDP harness as the matrix; it exited red once inside `--full` with a single line, `walk broke: Runtime.evaluate timed out`, while passing 17/17 solo — six harnesses plus Chrome competing for clocks, not a broken focus ring | `WEB_PARITY=1 node scripts/test-all.mjs --quick` runs the walk **and** the parity subset (17 + 10 probes ≈60 s). Walk alone: `node scripts/check-web-dpad-walk.mjs`. Page evaluates now get an honest 90 s budget (`SCENIX_CDP_EVAL_MS`) per `75b143b`, so a slow page reports as slow |
+| `check-web-parity.mjs` | needs headless Chrome over CDP (:9343); a CI runner has no browser to install | `WEB_PARITY=1 node scripts/test-all.mjs --quick` (or `--full`) runs the quick subset strict (`--no-hub --themes scenix-dark,scenix-glass --views 390x844`, 10 probes ≈30 s). The whole matrix is 76 probes ≈3 min: `node scripts/check-web-parity.mjs` | Measured while a `--full --jobs 15` suite hammered the machine: **75/76 probes**, and the one red was a real layout fact, not a timeout — `scenix-kids @ 390x844`: *home: 1 control(s) a finger cannot hit: r trailer at 35,438x44x44 answered to feature-play-disc*. The same pack passed at 1280x800 and 1920x1080, and `scenix-glass @ 390x844` passed, so it is pack-and-width specific.
 | `check-builtin-engine.mjs` | its numbers are a property of the swarm, not of the code: zero reachable peers reads identically to a broken engine, so an honest failure here is not a PR blocker | `LIVE_SWARM=1 node scripts/test-all.mjs --only check-builtin-engine` (~4 min) — part of the release checklist. The offline half (`check-builtin-engine-offline.mjs`, 76 assertions over a hand-driven Swarm tick, no sockets) stays in `--quick`, so engine logic is still gated per PR |
 | `tvsweep.mjs`, `tvsweep-full.mjs`, `tvjank.mjs` | adb + a running emulator (they default to `emulator-5558`) | boot the AVD below and pass `-s emulator-5554` |
 | `webshot.mjs`, `webthemes.mjs`, `playproof.mjs` | Google Chrome at `/Applications/Google Chrome.app/…` and CDP 9333/9345 | launch Chrome with `--headless=new --remote-debugging-port=9333` |
