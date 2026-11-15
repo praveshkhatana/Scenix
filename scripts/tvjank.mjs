@@ -154,11 +154,19 @@ function gpuNote(stats) {
 function logStats() {
   const out = adb('shell', 'logcat', '-d');
   let lines = 0, worst = 0;
+  const displayed = [];
   for (const line of out.split('\n')) {
     const m = line.match(/Skipped (\d+) frames!/);
     if (m) { lines++; worst = Math.max(worst, parseInt(m[1], 10)); }
+    // ActivityTaskManager prices one screen appearing: "Displayed com.scenix.tv.debug/...SettingsActivity:
+    // +1s234ms". For a screen entered ONCE that is the number a person feels, and unlike frame statistics it
+    // does not depend on how many frames happened to be sampled — which is why a janky percentage over 16
+    // frames was useless for Settings. FrameMetrics also cannot see work done before the first frame exists
+    // (inflate, QR encode), and this line can.
+    const dm = line.match(/Displayed ([\w./$]+): \+(?:(\d+)s)?(\d+)ms/);
+    if (dm) displayed.push({ activity: dm[1], ms: parseInt(dm[2] || '0', 10) * 1000 + parseInt(dm[3], 10) });
   }
-  return { skippedFrameLines: lines, skippedWorst: worst, daveyLines: (out.match(/Davey! duration=/g) || []).length };
+  return { skippedFrameLines: lines, skippedWorst: worst, daveyLines: (out.match(/Davey! duration=/g) || []).length, displayed };
 }
 
 /* ------------------------------------------------------------ probe parsing ---- */
@@ -197,8 +205,24 @@ function perfReport(limit = 12) {
     }
     if (/ frame /.test(line) && / total=/.test(line)) {
       framesOverBudget++;
-      const t = parseFloat((line.match(/total=([\d.]+)ms/) || [0, 0])[1]);
-      worstFrames.push({ t, line: (line.match(/total=.*/) || [''])[0] });
+      const grab = (k) => { const m = line.match(new RegExp(k + '=([\\d.]+)ms')); return m ? parseFloat(m[1]) : null; };
+      const t = grab('total') || 0;
+      // Keep the bucket split as numbers, not just the printed line. Whether a lost frame went to
+      // layout/draw (inflating views) or to none of the buckets (CPU work the frame listener cannot
+      // attribute — encoding a QR, building a model) is exactly what an A/B of deferrals has to move,
+      // and it is not recoverable from the printed line once the logcat buffer rolls over.
+      const f = { t, line: (line.match(/total=.*/) || [''])[0] };
+      // delay and gpu are recorded but NOT summed into the attributed total: they are what the frame was
+      // waiting for and what the GPU spent, not stages of this process's CPU work.
+      for (const k of ['input', 'anim', 'layout', 'draw', 'sync', 'issue', 'swap', 'delay', 'gpu']) {
+        const m = line.match(new RegExp(' ' + k + '=([\\d.]+)ms'));
+        if (m) f[k] = parseFloat(m[1]);
+      }
+      // delay is queue wait before this frame began, not work by us — subtract it too, or
+      // "unattributed" just re-reports the delay number and looks like a finding.
+      const attributed = ['input', 'anim', 'layout', 'draw', 'sync', 'issue', 'swap', 'delay'].reduce((a, k) => a + (f[k] || 0), 0);
+      f.unattributed = +(t - attributed).toFixed(1);
+      worstFrames.push(f);
     }
   }
   if (summaries.length) {
@@ -230,6 +254,7 @@ function perfReport(limit = 12) {
   return {
     spanCount: [...spans.values()].reduce((a, x) => a + x.count, 0),
     framesOverBudget,
+    worstFrames: worstFrames.slice(0, 6),
     spans, steps, rows, summaries,
   };
 }
@@ -272,6 +297,10 @@ function reportPhase(name, perf, stats) {
   stats.worstRow = rowList[0] || null;
   stats.rowPopIn = rowList.slice(0, 12);
   stats.spanTop = [...spansTop(perf)].slice(0, 8);
+  stats.worstFrames = perf.worstFrames || [];
+  if (stats.displayed && stats.displayed.length) {
+    for (const d of stats.displayed) console.log(`  display  ${String(d.activity).split('/').pop()} shown in ${d.ms}ms (ActivityTaskManager, whole-screen one-shot cost)`);
+  }
   console.log(`\n== ${name} ===`);
   console.log(`  screen   ${stats.screenBefore}${stats.screenBefore === stats.screen ? '' : ' -> ' + stats.screen}`);
   console.log(`  frames   ${stats.frames}   janky ${stats.janky} (${stats.jankyPct.toFixed(1)}%)   deadline-missed ${stats.deadlineMissed}`);
