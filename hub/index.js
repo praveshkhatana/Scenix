@@ -220,6 +220,12 @@ const PLAY_NOBYTE_WINDOW_MS = Number(process.env.PLAY_NOBYTE_WINDOW_MS || 90000)
 // was carrying ~1.0. The swarm can gain a peer at any moment, so this is a short memory and it never
 // refuses a copy; it only declines to spend another window proving a number the viewer is still waiting on.
 const PLAY_RATE_MEMORY_MS = Number(process.env.PLAY_RATE_MEMORY_MS || 120000);
+// How long one press may spend opening timed windows at all. Measured on this box with six torrent seats
+// none of which clears its own bitrate bar: the walk paid `measure=8413ms` — a 1 s window on every seat in
+// turn — and the viewer stood there for ten seconds before anything appeared on screen. One copy having
+// been judged is enough to answer honestly about the rest, so after this much measuring the remaining
+// copies keep their place in Quality and are named in `tried[]` without being re-probed.
+const PLAY_MEASURE_BUDGET_MS = Number(process.env.PLAY_MEASURE_BUDGET_MS || 4000);
 // A television that carries its own BitTorrent engine — the installed Android app does, and standalone
 // has played magnets with it for months — does not need this box to turn a magnet into an address. It
 // mints a loopback one for itself. `torrentClient: true` is that client saying it owns an engine, and
@@ -3486,6 +3492,7 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
   let labelOverride = null; // set when a named pick plays despite its own release name
   let reminted = false; // one throw-away of the cached stream answer per play press
   const walkAt = Date.now();
+  let windowsPaid = 0; // timed measurement windows this press has paid for
   for (const cand of queue) {
     clock.counts.tries++;
     const addon = addonOf(cand);
@@ -3972,6 +3979,20 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
       slowGateway = slowGateway || { o, cand };
       continue;
     }
+    // One press may not spend the viewer’s whole patience timing every copy. After this much measuring,
+    // and at least one window actually paid, the copies still unjudged keep their seat in Quality and are
+    // named in tried[] — the walk simply stops opening new windows over them.
+    if (windowsPaid >= 1 && clock.counts.tries > 1
+      && Date.now() - walkAt > PLAY_MEASURE_BUDGET_MS) {
+      tried.push(labelOf(cand) + ': not timed in this press — ' + windowsPaid
+        + ' other ' + (windowsPaid === 1 ? 'copy was' : 'copies were')
+        + ' measured and this press has spent its ' + PLAY_MEASURE_BUDGET_MS + 'ms of measuring');
+      o.checked = true;
+      o.slow = true;
+      o.neededMbps = Number.isFinite(needs) ? Number(needs.toFixed(2)) : null;
+      slowGateway = slowGateway || { o, cand };
+      continue;
+    }
     // The engine has recently failed to answer for this torrent at all. Asking it again on the very next
     // press spends the viewer's whole patience budget finding that out again, so while any other copy is
     // on the list this one waits for its turn.
@@ -4002,6 +4023,7 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
     if (buf) {
       readahead.noteNeed({ hash: r.hash, fileId: r.fileId }, needs);
       const susAt = Date.now();
+      windowsPaid++;
       m = await readahead.sustain(buf, {
         needMbps: needs,
         // The head of the file, not the byte the resume sits on: the same lesson the direct path
