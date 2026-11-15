@@ -54,11 +54,11 @@ const get = (url, opts = {}) => new Promise((resolve, reject) => {
   req.on('error', reject);
 });
 
-const post = (url, body) => new Promise((resolve, reject) => {
+const post = (url, body, opts = {}) => new Promise((resolve, reject) => {
   const payload = JSON.stringify(body);
   const req = http.request(url, {
     method: 'POST',
-    headers: { 'content-type': 'application/json', 'content-length': Buffer.byteLength(payload) },
+    headers: Object.assign({ 'content-type': 'application/json', 'content-length': Buffer.byteLength(payload) }, opts.headers || {}),
     timeout: 40000,
   }, (res) => {
     const chunks = [];
@@ -384,6 +384,26 @@ async function main() {
         ? await get(wUrl, { headers: { Range: 'bytes=0-1048575' }, timeout: 20000 }) : { status: 0, bytes: 0, ms: 0 };
       record('media arrives at the address the player was given',
         wHead.status === 206 && wHead.bytes > 900000, `status=${wHead.status} bytes=${wHead.bytes} in ${wHead.ms}ms`);
+      // The address we hand the client and the address the hub fetches are two different facts, and
+      // conflating them is why hub mode had no picture on hardware: the emulator reached the hub through
+      // an address that exists only inside its own network (10.0.2.2), the client-facing rewrite moved the
+      // *engine* onto that address too, and the proxy then tried to open it from this host — refused after
+      // 30 s, while keep-warm was streaming the same copy through the real address without complaint.
+      const far = await post(`http://127.0.0.1:${W_HUB}/app/v1/play`,
+        { identity: 'imdb:tt0000004', profile: 'adult-1', type: 'movie', container: 'any' },
+        { headers: { Host: `10.0.2.2:${W_HUB}` } });
+      const fUrl = String((far.json && far.json.url) || '');
+      const fInner = (() => { try { return new URL(fUrl).searchParams.get('u') || ''; } catch (e) { return fUrl; } })();
+      record('a client calling through an address only it can see still gets the engine address this hub configured',
+        fUrl.startsWith(`http://10.0.2.2:${W_HUB}/app/v1/proxy`)
+          && fInner.startsWith(`http://127.0.0.1:${W_ENGINE}/api/stream/`),
+        `outer=${fUrl.slice(0, 50)} engine=${fInner.slice(0, 60)}`);
+      const fRel = (() => { try { const x = new URL(fUrl); return x.pathname + (x.search || ''); } catch (e) { return ''; } })();
+      const fHead = fRel
+        ? await get(`http://127.0.0.1:${W_HUB}${fRel}`, { headers: { Range: 'bytes=0-262143' }, timeout: 20000 })
+        : { status: 0, bytes: 0, ms: 0 };
+      record('and that proxied address really streams when opened from the host it runs on',
+        fHead.status === 206 && fHead.bytes > 200000, `status=${fHead.status} bytes=${fHead.bytes} in ${fHead.ms}ms`);
       const tB = Date.now();
       const coldRes = await post(`http://127.0.0.1:${W_HUB}/app/v1/play`,
         { identity: 'imdb:tt0000005', profile: 'adult-1', type: 'movie', container: 'any' });

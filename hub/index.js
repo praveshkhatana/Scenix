@@ -4517,7 +4517,19 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
     out.proxied = true;
   } else if (/^https?:\/\//i.test(out.url)) {
     const h = Object.entries(out.headers || {}).map(([k, v]) => k + ':' + v).join('||');
-    out.proxiedUrl = '/app/v1/proxy?u=' + encodeURIComponent(out.url)
+    // The proxy opens this address *from the hub*, so it must be the address the hub configured, not the
+    // one we would hand a client. Measured on an emulator against a TorrServer sharing the hub's box: the
+    // client-facing rewrite turned the loopback engine into http://10.0.2.2:8090, keep-warm streamed
+    // 262144 bytes through the real address, and the byte path the player then used spent 30 s being
+    // refused by an address that exists only inside the emulator (`PROXY FAIL cause=upstream-refused`).
+    // Two sides of one copy disagreed about where the engine lives; this is the line where they split.
+    const gwRef = out.torrent || out;
+    const proxyTarget = (out.mode === 'gateway'
+      && typeof gwRef.hash === 'string' && gwRef.hash
+      && gwRef.fileId !== undefined && gwRef.fileId !== null)
+      ? gateway.enginePlayUrl(gwRef.hash, gwRef.fileId)
+      : out.url;
+    out.proxiedUrl = '/app/v1/proxy?u=' + encodeURIComponent(proxyTarget)
       + (h ? '&h=' + encodeURIComponent(h) : '')
       // What this copy has to sustain, carried on the address the player will use, so a reconnect an
       // hour later still knows what "slow" is supposed to mean for this file.
