@@ -52,6 +52,9 @@ import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
 import com.scenix.tv.core.HubEndpoint
+import com.scenix.tv.core.LocalServer
+import com.scenix.tv.core.TorrentEngine
+import com.scenix.tv.core.TorrentHandoff
 import com.scenix.tv.core.AppContext
 import com.scenix.tv.core.Focus
 import com.scenix.tv.core.Item
@@ -628,6 +631,17 @@ class PlayerActivity : Activity() {
                     updatePlayLabel()
                 }
                 Player.STATE_READY -> {
+                    // The one line that says whether a Play press actually produced a moving image, and how
+                    // long the viewer waited for it. Every other number in these logs is about a decision —
+                    // which copy was seated, what it measured — while the promise on the box is about this one.
+                    if (pictureAskedAt != 0L && pictureTimedGen != requestGen) {
+                        pictureTimedGen = requestGen
+                        Log.i(
+                            TAG, "PICTURE +" + (System.currentTimeMillis() - pictureAskedAt) +
+                                "ms after asking for this copy" +
+                                if (currentSourceLabel.isBlank()) "" else " ($currentSourceLabel)",
+                        )
+                    }
                     bufferingSince = 0L
                     handler.removeCallbacks(stallCheck)
                     finishPreloader()
@@ -738,6 +752,13 @@ class PlayerActivity : Activity() {
         if (spec.season > 0 && spec.episode > 0) {
             body.put("season", spec.season).put("episode", spec.episode)
         }
+        // This screen runs its own peer-to-peer engine (core/TorrentEngine.kt), so a hub with no gateway of
+        // its own can name the copy it would have served and hand the magnet here instead of answering 404
+        // "no playable source". The room number is read off the UI thread when a copy is opened and kept for
+        // the next press; while unknown it is simply omitted, and the hub ranks without it rather than
+        // guessing at this panel's disk.
+        body.put("torrentClient", true)
+        if (engineFreeMB >= 0L) body.put("engineFreeMB", engineFreeMB)
         if (source != null) body.put("source", source)
         if (exclude.isNotEmpty()) body.put("exclude", JSONArray(exclude.toList()))
         // The donor is on by default; the Audio menu's "Original audio" turns it off for this title.
@@ -956,13 +977,25 @@ class PlayerActivity : Activity() {
         warmTries: Int,
         source: JSONObject?,
         extra: JSONObject? = null,
+        // The instant the viewer pressed Play, carried through every warming retry of the same press so the
+        // time-to-picture line measures the wait the viewer felt, not just the last ask that happened to win.
+        pressAt: Long = System.currentTimeMillis(),
     ) {
         val gen = ++requestGen
+        pictureAskedAt = pressAt
         val body = bodyFor(spec, positionMs, source, emptySet())
         extra?.let { for (key in it.keys()) body.put(key, it.get(key)) }
         api.play(body) { reply, status, transport ->
             if (gen != requestGen || isFinishing || isDestroyed) return@play
             val url = str(reply, "url")
+            // Branch on the MODE before the address gate below. A hub with no P2P gateway answers a torrent
+            // press from this device with mode:"client-torrent" and a magnet in `url`; the http(s) test read
+            // that magnet as an unusable address and sent the title to the failure card, which is exactly how
+            // a television that can fetch its own swarm kept being told there was nothing playable.
+            if (status in 200..299 && TorrentHandoff.MODE.equals(str(reply, "mode"), ignoreCase = true)) {
+                takeClientTorrent(reply!!, positionMs, gen)
+                return@play
+            }
             // Only an answer that says it is warming earns another ask. A 503 used to qualify on the
             // status alone, so a terminal "no playable source" (the hub's 404, or an older hub's 503
             // carrying a magnet) bought seven retries and a minute of spinner before the card.
@@ -977,7 +1010,7 @@ class PlayerActivity : Activity() {
                 showCenter("The hub is preparing this copy…", true)
                 handler.postDelayed({
                     if (gen == requestGen && !isFinishing) {
-                        resolvePlay(spec, positionMs, warmTries - 1, source, extra)
+                        resolvePlay(spec, positionMs, warmTries - 1, source, extra, pressAt = pressAt)
                     }
                 }, wait)
                 return@play
@@ -997,6 +1030,148 @@ class PlayerActivity : Activity() {
             sameCopyRetries = 0
             recoveryScheduled = false
             start(reply!!, positionMs, playWhenReady = true)
+        }
+    }
+
+    /**
+     * When this panel last asked for a copy — the first press of a title, or a failover ask. Paired with the
+     * PICTURE line in the state listener, this is how time-to-picture gets measured on a real panel instead of
+     * inferred from a hub's walk log: the two clocks are one process, so the number needs no correction, and a
+     * launch gate that promises a moving image in half a minute has to be able to say when one appeared.
+     */
+    @Volatile private var pictureAskedAt = 0L
+
+    /** The request generation whose picture has already been timed, so the line prints once per copy. */
+    private var pictureTimedGen = -1
+
+    /** Free space this panel could write a torrent into, in megabytes, as last measured off the UI thread. */
+    @Volatile private var engineFreeMB = -1L
+
+    /** True while the device engine is resolving a handed-off copy, for Back and status lines. */
+    @Volatile private var engineWait = false
+
+    /**
+     * Measure the room the P2P engine has, away from the interface: StatFs plus a walk of the cached torrents
+     * costs a few milliseconds of file listing that has no business inside a 16 ms frame on the panels this
+     * ships to, where Home alone runs 72.7 % janky.
+     */
+    private fun refreshEngineRoom() {
+        Thread({
+            engineFreeMB = TorrentEngine.freeBytes(this)
+                .coerceAtMost(64L * 1024L * 1024L) / (1024L * 1024L)
+            Log.i("ScenixPlayer", "engine room on this panel: ${engineFreeMB} MB free")
+        }, "scenix-engine-room").apply { isDaemon = true; start() }
+    }
+
+    /**
+     * Take a copy the hub handed to this device's own peer-to-peer engine: resolve the magnet, put its opening
+     * bytes on disk, then point ExoPlayer at the loopback address that serves them with Range support — the
+     * route standalone already uses, so seeking works and there is one engine path, not two.
+     *
+     * Everything slow happens on one worker thread. libtorrent needs tens of seconds for the metadata of a
+     * swarm this TV has never met, and nothing about that belongs on the UI thread; what comes back to the
+     * interface is the progress line, which is the difference between a cold first press and a hang. A second
+     * Play press or Back moves [requestGen], and every step below checks it before feeding the player, so the
+     * abandoned copy cannot arrive late and replace the one the viewer asked for instead.
+     */
+    private fun takeClientTorrent(reply: JSONObject, positionMs: Long, gen: Int) {
+        val wanted = spec ?: return
+        val label = str(reply, "label").ifBlank { "this copy" }
+        engineWait = true
+        refreshEngineRoom()
+        showCenter("Starting $label from its peers…", true)
+        Thread({
+            val free = TorrentEngine.freeBytes(this).coerceAtMost(64L * 1024L * 1024L)
+            val offer = TorrentHandoff.accept(
+                mode = TorrentHandoff.MODE,
+                url = str(reply, "url"),
+                sizeBytes = reply.optLong("sizeBytes", 0L),
+                freeBytes = free,
+                evictableBytes = TorrentEngine.evictableBytes(this),
+                engineReady = TorrentEngine.hasSession(),
+            )
+            var outcome: TorrentHandoff.Outcome? = null
+            when (offer) {
+                is TorrentHandoff.Offer.Take -> outcome = TorrentHandoff.open(
+                    this, offer.magnet,
+                    if (wanted.season > 0) wanted.season else 0,
+                    if (wanted.episode > 0) wanted.episode else 0,
+                    TorrentEngine.METADATA_WAIT_MS,
+                    TorrentEngine.CHUNK_WAIT_MS,
+                ) { p ->
+                    if (gen == requestGen && !isFinishing) {
+                        handler.post {
+                            if (gen == requestGen && !isFinishing) showCenter(progressText(label, p), true)
+                        }
+                    }
+                }
+                else -> Unit
+            }
+            val finished = outcome
+            handler.post {
+                if (gen != requestGen || isFinishing || isDestroyed) return@post
+                engineWait = false
+                if (finished is TorrentHandoff.Outcome.Playing) {
+                    val port = runCatching { LocalServer.portFor(this) }.getOrNull()
+                    if (port == null) {
+                        showError("This TV's own player could not open its loopback address for this copy.")
+                        return@post
+                    }
+                    // The player is handed ordinary seekable HTTP from this television: the magnet never reaches
+                    // ExoPlayer and nothing turns the answer into a hub proxy it cannot seek.
+                    reply.put("url", "http://127.0.0.1:$port${TorrentHandoff.pathFor(finished.prepared)}")
+                    reply.put("mode", "gateway")
+                    reply.put("kind", "http")
+                    reply.put("proxied", true)
+                    reply.put("sizeBytes", finished.prepared.size)
+                    val torrent = reply.optJSONObject("torrent") ?: JSONObject()
+                    torrent.put("hash", finished.prepared.hash)
+                    torrent.put("fileId", finished.prepared.fileId)
+                    torrent.put("fileName", finished.prepared.name)
+                    torrent.put("fileSize", finished.prepared.size)
+                    reply.put("torrent", torrent)
+                    Log.i(
+                        "ScenixPlayer",
+                        "client torrent playing hash=${finished.prepared.hash.take(12)} " +
+                            "file=${finished.prepared.fileId} warmed=${finished.warmedBytes}B",
+                    )
+                    hideCenter()
+                    start(reply, positionMs, playWhenReady = true)
+                } else {
+                    // Say which copy this device already fetched itself, so the next ask names a different swarm
+                    // instead of handing back the one that just failed here.
+                    str(reply, "id").takeIf { it.isNotBlank() }?.let { tried.add(it) }
+                    tried.add(label)
+                    val why = when {
+                        offer is TorrentHandoff.Offer.NoEngine ->
+                            "This title's copies are peer-to-peer, and the P2P engine on this TV did not start."
+                        offer is TorrentHandoff.Offer.NoRoom ->
+                            "$label needs ${(offer.sizeBytes / (1024L * 1024L))} MB and this TV has " +
+                                "${(offer.freeBytes / (1024L * 1024L))} MB free, even after dropping older cached copies."
+                        finished is TorrentHandoff.Outcome.Waiting -> "$label — ${finished.reason}"
+                        finished is TorrentHandoff.Outcome.Failed -> "$label — ${finished.reason}"
+                        else -> "$label could not be fetched by this TV"
+                    }
+                    Log.i("ScenixPlayer", "client torrent hand-off ended: $why")
+                    if (!failOverToAlternative(reply, positionMs)) {
+                        showError(why, title = "This copy cannot be fetched here")
+                    }
+                }
+            }
+        }, "scenix-client-torrent").apply { isDaemon = true; start() }
+    }
+
+    /** What the engine knows right now, in one line a viewer can read from the couch. */
+    private fun progressText(label: String, p: TorrentHandoff.Progress): String {
+        val swarm = if (p.peers == 1) "1 peer" else "${p.peers} peers"
+        return if (p.stage == "metadata") {
+            "Finding $label among its peers…" + if (p.peers > 0) " ($swarm)" else ""
+        } else {
+            val got = p.doneBytes / (1024L * 1024L)
+            val want = p.wantBytes / (1024L * 1024L)
+            "Buffering $label" +
+                (if (want > 0) " — $got of $want MB" else "") +
+                " · $swarm · ${p.bps / 1024} kB/s"
         }
     }
 
@@ -1859,9 +2034,16 @@ class PlayerActivity : Activity() {
         quiet: Boolean = false,
     ) {
         val gen = ++requestGen
+        pictureAskedAt = System.currentTimeMillis()
         api.switchSource(body) { reply, status, transport ->
             if (gen != requestGen || isFinishing || isDestroyed) return@switchSource
             val url = str(reply, "url")
+            // Same mode branch as the first press: a hand-off on the second ask runs the engine here rather
+            // than being read as a malformed address and reported as "that copy would not open".
+            if (status in 200..299 && TorrentHandoff.MODE.equals(str(reply, "mode"), ignoreCase = true)) {
+                takeClientTorrent(reply!!, positionMs, gen)
+                return@switchSource
+            }
             // Same rule as the first press: only a reply that says it is warming is worth another
             // ask. A terminal no-source answer must not masquerade as progress.
             val cooldown = hubCooldownMs(reply)
@@ -5170,6 +5352,13 @@ class PlayerActivity : Activity() {
             if (panel != null) {
                 closeMenu()
                 return true
+            }
+            if (engineWait) {
+                // Back out of a copy still being fetched from its peers. The generation guard is what keeps
+                // those bytes from starting playback behind the viewer's back a few seconds later; without it
+                // the detail screen ends up with a player that began on its own.
+                Log.i("ScenixPlayer", "left a copy mid-fetch from its peers")
+                requestGen++
             }
             finishToDetail()
             return true

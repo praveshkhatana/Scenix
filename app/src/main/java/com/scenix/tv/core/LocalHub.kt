@@ -1317,18 +1317,46 @@ class LocalHub private constructor(context: Context) {
                     (provider.isNotBlank() && src.provider.equals(provider, true))
             }
         }
-        val torrentRoom = TorrentEngine.freeBytes(appContext) - 300L * 1024 * 1024
+        // Room for a torrent is not only what is free this second: the engine drops the oldest cached
+        // copies before it refuses a new one, and seating on the bare free number pushed a 2.7 GB 1080p
+        // copy behind every 480p one on a television with 3.8 GB free, so the better copy was never tried.
+        val roomFree = TorrentEngine.freeBytes(appContext).coerceAtMost(64L * 1024 * 1024 * 1024)
+        val torrentRoom = roomFree + TorrentEngine.evictableBytes(appContext) -
+            TorrentHandoff.CACHE_RESERVE_BYTES
         // Seat the copies the way the hub seats them: the named pick first, then direct files, then a
         // torrent that fits this TV's free space, then the rest. A 2160p copy that cannot fit never
         // holds the front seat while a working 720p copy waits behind it.
         val queue = ArrayList<Source>()
         if (named != null) queue.add(named)
         val rest = if (named != null) fresh.filter { it !== named } else fresh
-        // A torrent whose swarm failed to answer on the last press drops behind the fresh ones this
-        // press: its magnet keeps resolving in the background, but the next seat may be a livelier
-        // swarm of the same episode, and finding out is faster than waiting on one dead torrent.
+        // Which copy can play at all is decided by how many peers answer it; resolution only decides what
+        // playing it looks like. Measured twice on the same class of title: on a hub whose shelf held 218
+        // copies, six seats went to the best quality/size pairs, every copy tried had no peer, and a release
+        // stating 3,340 seeders sat untried in the same answer; on a panel with 156 copies of another film,
+        // the walk spent its whole 35 s budget on three cold seats at 12 s each while the magnets that had
+        // actually started resolving were demoted to last, where the budget never reached them. So the swarm
+        // is the first key and quality breaks ties between copies equally able to answer. The count comes from
+        // the two places that can know: the row's own "👤 N", and this engine's status for that hash. Unknown
+        // stays neutral — a shelf that reports no peers says nothing about the torrent.
+        //
+        // A seat this press already left resolving (the warming mark) drops behind an equally live fresh seat
+        // but no further: it is the copy whose metadata is closest to arriving, and demoting it outright is
+        // what made every press on that panel start over from zero.
+        val swarmTier = HashMap<String, Int>()
+        fun tierFor(src: Source): Int = swarmTier.getOrPut(srcKey(src)) {
+            val magnet = torrentFor(address, src) ?: ""
+            val hash = if (magnet.isNotBlank()) TorrentEngine.hashOf(magnet) ?: "" else ""
+            val holds = hash.isNotBlank() && TorrentEngine.pending(magnet)
+            val counted = if (hash.isNotBlank()) {
+                (TorrentEngine.progressOf(hash)["seeds"] as? Int) ?: SeatLiveness.UNKNOWN
+            } else SeatLiveness.UNKNOWN
+            SeatLiveness.tier(src.seeds, counted, holds)
+        }
         fun torrentSeats(pred: (Source) -> Boolean) =
-            rest.filter(pred).sortedBy { if (warmingSeat(address, it)) 1 else 0 }
+            rest.filter(pred)
+                .map { it to SeatLiveness.seatKeys(tierFor(it), warmingSeat(address, it)) }
+                .sortedWith(compareBy({ it.second.first }, { it.second.second }))
+                .map { it.first }
         queue.addAll(rest.filter { it.mode == "direct" })
         queue.addAll(torrentSeats { it.mode == "torrent" && it.sizeBytes > 0 && it.sizeBytes <= torrentRoom })
         queue.addAll(torrentSeats { it.mode == "torrent" && it.sizeBytes == 0L })
@@ -1356,46 +1384,48 @@ class LocalHub private constructor(context: Context) {
                 if (token.isNotBlank() && magnet != null) {
                     val d = Debrid.resolveMagnet(magnet, season, episode, token)
                     if (d.url != null) {
-                        return playAnswer(debrid = d, cand = cand, season = season, episode = episode, tried = tried)
+                        return playAnswer(debrid = d, cand = cand, season = season, episode = episode, tried = tried, alternates = sources)
                     }
                 }
                 if (magnet == null) { tried.add("$label: this copy has no magnet the local engine can use"); continue }
                 if (cand.sizeBytes > 0 && cand.sizeBytes > torrentRoom) {
                     tried.add("$label: this copy is larger than the free space on this TV"); continue
                 }
-                // A magnet this engine has never seen gets a short look — long enough for a tracker
-                // announce, short enough that the walk still reaches the next seat inside the
-                // player's patience. A magnet already resolving in the background gets the engine's
-                // real patience, because its metadata is usually seconds away now.
-                val wait = if (TorrentEngine.pending(magnet)) minOf(left, 30_000L) else minOf(left, 10_000L)
-                val prepared = TorrentEngine.prepare(appContext, magnet, season, episode, wait)
-                if (prepared == null) {
-                    tried.add("$label: the P2P engine on this TV could not prepare this copy")
-                    // A running engine does not forget a magnet: it keeps resolving in the background.
-                    // Note the seat as "warming" — the next press tries it last, while fresh seats
-                    // get their first look — and answer `warming` when the walk runs out.
-                    if (TorrentEngine.hasSession()) {
-                        coldWarm = true
-                        warmingNote(address, magnet)
+                // One engine path, shared with hub mode (PlayerActivity hands the same work to the same
+                // helper when the hub answers `mode:"client-torrent"`).
+                // Patience follows the swarm, not the seat number. A copy this engine is already resolving, or
+                // one whose row states a real swarm, gets the engine's full metadata patience; a copy nobody
+                // has evidence for gets a short look so the walk can still reach the next seat. Measured on a
+                // panel with 156 copies of one film: every cold seat was given 12 s, three of them spent the
+                // whole budget, and the magnets that had actually started resolving were demoted to last by the
+                // warming rule — so nothing ever finished and the viewer watched a spinner on a title that plays.
+                val worthWaiting = TorrentEngine.pending(magnet) || tierFor(cand) <= 0
+                val wait = if (worthWaiting) minOf(left, TorrentEngine.METADATA_WAIT_MS)
+                           else minOf(left, 12_000L)
+                val openAt = System.currentTimeMillis()
+                when (val handed = TorrentHandoff.open(appContext, magnet, season, episode, wait)) {
+                    is TorrentHandoff.Outcome.Playing -> return playAnswer(
+                        prepared = handed.prepared, cand = cand, season = season, episode = episode,
+                        tried = tried, alternates = sources,
+                        warmMs = System.currentTimeMillis() - openAt,
+                        warmedBytes = handed.warmedBytes.toLong(),
+                    )
+                    is TorrentHandoff.Outcome.Waiting -> {
+                        tried.add("$label: ${handed.reason}")
+                        // A running engine does not forget a magnet: it keeps resolving in the background.
+                        // Note the seat as "warming" — the next press tries it last, while fresh seats
+                        // get their first look — and answer `warming` when the walk runs out.
+                        if (TorrentEngine.hasSession()) {
+                            coldWarm = true
+                            warmingNote(address, magnet)
+                        }
+                        continue
                     }
-                    continue
+                    is TorrentHandoff.Outcome.Failed -> {
+                        tried.add("$label: ${handed.reason}")
+                        continue
+                    }
                 }
-                // Hand ExoPlayer a copy whose FIRST bytes already exist. A cold torrent answers the
-                // gateway's opening Range with "wait 45 s", and the player's own HTTP timeout fires
-                // before that does — the loop that read "Still loading this copy…" forever on a
-                // standalone TV. Pull the opening block here (the engine caches it), and if even that
-                // doesn't arrive, let the walk move on instead of minting a URL that will stall.
-                val target = TorrentEngine.find(prepared.hash, prepared.fileId)
-                val warmed = target != null && TorrentEngine.read(
-                    target, 0L, TORRENT_FIRST_CHUNK, minOf(deadline - System.currentTimeMillis(), 25_000L)
-                ) != null
-                if (!warmed) {
-                    tried.add("$label: this copy has no peers answering yet")
-                    coldWarm = true
-                    warmingNote(address, magnet)
-                    continue
-                }
-                return playAnswer(prepared = prepared, cand = cand, season = season, episode = episode, tried = tried)
             }
             // A hoster page the addon handed over is not a media file, but a debrid account can turn
             // it into one. Direct files are left alone: they already play and must not spend a provider call.
@@ -1404,19 +1434,20 @@ class LocalHub private constructor(context: Context) {
                 if (hoster != null && hoster.startsWith("http")) {
                     val d = Debrid.unrestrict(hoster, token)
                     if (d.url != null) {
-                        return playAnswer(debrid = d, cand = cand, season = season, episode = episode, tried = tried)
+                        return playAnswer(debrid = d, cand = cand, season = season, episode = episode, tried = tried, alternates = sources)
                     }
                 }
             }
             val url = urlFor(address, cand)
             if (url == null) { tried.add("$label: stream link expired, open the title again"); continue }
-            return playAnswer(url = url, cand = cand, season = season, episode = episode, tried = tried)
+            return playAnswer(url = url, cand = cand, season = season, episode = episode, tried = tried, alternates = sources)
         }
-        if (coldWarm) return warmingAnswer(address, tried)
+        if (coldWarm) return warmingAnswer(address, tried, sources)
         return JSONObject()
             .put("error", if (sources.isNotEmpty() && fresh.isEmpty()) "every copy here was already tried"
                 else "nothing here is a file this TV can open on its own")
             .put("sources", JSONArray(sources.map { sourceJson(it) }))
+            .put("alternatives", alternativesJson(sources, null, tried))
             .put("tried", JSONArray(tried))
             .also { Log.i("ScenixLocalHub", "play $address failed: ${JSONArray(tried)}") }
     }
@@ -1426,12 +1457,17 @@ class LocalHub private constructor(context: Context) {
      * opening bytes yet. That is preparation, not refusal: the client retries /play on its own
      * clock, the magnets keep resolving in the background, and a later try mints almost at once.
      */
-    private fun warmingAnswer(address: String, tried: List<String>): JSONObject =
+    private fun warmingAnswer(
+        address: String,
+        tried: List<String>,
+        alternates: List<Source> = emptyList(),
+    ): JSONObject =
         JSONObject()
             .put("warming", true)
             .put("retryAfterMs", 6000L)
             .put("message", "this copy is still finding its first peers")
             .put("error", "the peer-to-peer copies on this TV had not started sending bytes yet")
+            .put("alternatives", alternativesJson(alternates, null, tried))
             .put("tried", JSONArray(tried))
             .also { Log.i("ScenixLocalHub", "play $address warming: ${JSONArray(tried)}") }
 
@@ -1457,7 +1493,10 @@ class LocalHub private constructor(context: Context) {
 
     /**
      * One seat that answered, in the shape the player expects. `tried` rides along so the Quality
-     * menu and the next press know what was already ruled out on this walk.
+     * menu and the next press know what was already ruled out on this walk. The key set matches the hub's
+     * gateway answer on purpose — `torrent` and `prebuffer` included — so PlayerActivity never has to know
+     * whether a hub or this TV's own engine produced the stream; `scripts/check-gateway-seam.mjs` fails when
+     * the two drift apart.
      */
     private fun playAnswer(
         url: String? = null,
@@ -1467,6 +1506,9 @@ class LocalHub private constructor(context: Context) {
         season: Int,
         episode: Int,
         tried: List<String>,
+        alternates: List<Source> = emptyList(),
+        warmMs: Long = -1L,
+        warmedBytes: Long = -1L,
     ): JSONObject {
         val episodeJson = if (season > 0 && episode > 0) JSONObject()
             .put("season", season).put("episode", episode) else JSONObject.NULL
@@ -1477,14 +1519,52 @@ class LocalHub private constructor(context: Context) {
             .put("episode", episodeJson)
             .put("nextEpisode", nextJson)
         when {
-            prepared != null -> out
-                .put("url", "/app/v1/torrent/${prepared.hash}/${prepared.fileId}")
-                .put("kind", "http")
-                .put("mode", "gateway") // libtorrent streams it; the player sees ordinary HTTP
-                .put("proxied", true)
-                .put("sizeBytes", prepared.size)
-                .put("sourceName", prepared.name)
-                .put("why", JSONArray(cand.why))
+            prepared != null -> {
+                // What this device's own engine can say about the copy at the moment the answer is minted.
+                // The hub answers these same two blocks for a stream it serves itself (`torrent` in
+                // hub/index.js is what the title screen prints and attributes a peer count to; `prebuffer`
+                // is how much film is already in RAM before the player opens the file). Minting them here
+                // too is what lets one renderer drive both modes instead of the client branching on which
+                // backend it happens to be talking to.
+                val live = try {
+                    TorrentEngine.progressOf(prepared.hash, prepared.fileId)
+                } catch (t: Throwable) {
+                    emptyMap()
+                }
+                val have = maxOf(0L, maxOf(warmedBytes, (live["doneBytes"] as? Long) ?: -1L))
+                val seeds = (live["seeds"] as? Int)
+                // The cushion this TV asked the swarm for before promising a stream. It is counted in bytes,
+                // not seconds, because nothing on this side knows the film's bitrate — so `sec`, `neededSec`
+                // and `neededMbps` stay null rather than being invented from `size / something`, which is the
+                // guess that cost the hub a working copy (see PREBUFFER_MIN_BYTES in core/readahead.js).
+                val ask = minOf(TorrentHandoff.FIRST_CHUNK_BYTES.toLong(),
+                    if (prepared.size > 0) prepared.size else Long.MAX_VALUE)
+                out
+                    .put("url", "/app/v1/torrent/${prepared.hash}/${prepared.fileId}")
+                    .put("kind", "http")
+                    .put("mode", "gateway") // libtorrent streams it; the player sees ordinary HTTP
+                    .put("proxied", true)
+                    .put("sizeBytes", prepared.size)
+                    .put("sourceName", prepared.name)
+                    .put("why", JSONArray(cand.why))
+                    .put("torrent", JSONObject()
+                        .put("hash", prepared.hash)
+                        .put("fileId", prepared.fileId)
+                        .put("fileName", prepared.name)
+                        .put("fileSize", prepared.size)
+                        // The engine's live seed count for this torrent. Null when the session cannot say:
+                        // an addon's seeder figure is a cached claim about a swarm, this number is a
+                        // measurement of the peers this TV is holding right now, and mixing the two under one
+                        // key would make the peer chip mean something different in each mode.
+                        .put("seeders", seeds ?: JSONObject.NULL))
+                    .put("prebuffer", JSONObject()
+                        .put("bytes", have)
+                        .put("sec", JSONObject.NULL)
+                        .put("neededSec", JSONObject.NULL)
+                        .put("neededMbps", JSONObject.NULL)
+                        .put("complete", have >= ask)
+                        .put("ms", if (warmMs >= 0L) warmMs else 0L))
+            }
             debrid != null -> out
                 .put("url", debrid.url)
                 .put("kind", debrid.kind)
@@ -1500,6 +1580,44 @@ class LocalHub private constructor(context: Context) {
                 .put("why", JSONArray(cand.why))
         }
         if (tried.isNotEmpty()) out.put("tried", JSONArray(tried))
+        val alts = alternativesJson(alternates, cand, tried)
+        if (alts.length() > 0) out.put("alternatives", alts)
+        return out
+    }
+
+    /**
+     * The copies this TV could try next, in the shape the player's failover reads. A standalone panel
+     * answered a failed press with `tried[]` alone; the player drives "next copy" from `alternatives[]`, so
+     * a stalled first copy left the viewer with one dead title where the hub shows six live copies and a
+     * button for each. `id` is the label here because that is what this hub's own exclusion filter
+     * compares against — the player sends back exactly what the list handed it.
+     */
+    private fun alternativesJson(
+        all: List<Source>,
+        chosen: Source?,
+        tried: List<String> = emptyList(),
+    ): JSONArray {
+        val out = JSONArray()
+        val seen = HashSet<String>()
+        for (src in all) {
+            if (chosen != null && src === chosen) continue
+            // A copy this press already walked and refused is not a next step; the player's own exclusion
+            // list is built from what the answer says, so naming a dead copy again costs a whole press.
+            if (tried.any { it.startsWith("${src.label}:") || it.startsWith("${src.provider}:") }) continue
+            val key = "${src.label}\u0000${src.quality}\u0000${src.provider}"
+            if (!seen.add(key)) continue
+            out.put(JSONObject()
+                .put("id", src.label.ifBlank { src.provider })
+                .put("provider", src.provider)
+                .put("label", src.label)
+                .put("kind", src.kind)
+                .put("quality", src.quality)
+                .put("mode", src.mode)
+                .put("sizeBytes", src.sizeBytes)
+                .put("score", src.score)
+                .put("why", JSONArray(src.why)))
+            if (out.length() >= ALT_LIST_MAX) break
+        }
         return out
     }
 
@@ -1847,9 +1965,36 @@ class LocalHub private constructor(context: Context) {
      * is stored the way a hub stores it, with the manifest file named, so the same URL means the same addon on
      * either backend.
      */
-    fun addAddon(url: String, name: String = ""): JSONObject = synchronized(lock) {
-        val address = manifestAddress(url)
-            ?: return JSONObject().put("error", "source must use a public HTTP(S) address")
+    fun addAddon(url: String, name: String = ""): JSONObject {
+        // The launcher hands `--es addon_url` to this function on the main thread. Reading a manifest is a
+        // network call and the old form resolved the host first, so a cold resolver cost the interface a
+        // stall measured in seconds before the shelf had even drawn — and when the lookup failed the
+        // install was refused with "must use a public HTTP(S) address", about an address that was fine.
+        // Off the main thread the same work runs unchanged; on it, the answer is "installing" and the log
+        // line says what actually happened.
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+            Thread({
+                val r = addAddonNow(url, name)
+                Log.i("ScenixAddon", "background install of ${url.trim()}: " +
+                    r.optString("error", "added"))
+            }, "scenix-addon-install").apply { isDaemon = true; start() }
+            return JSONObject().put("installing", true).put("url", url.trim())
+        }
+        return addAddonNow(url, name)
+    }
+
+    private fun addAddonNow(url: String, name: String = ""): JSONObject = synchronized(lock) {
+        val verdict = AddonClient.manifestAddressVerdict(url)
+        val address = AddonClient.manifestAddress(url)
+            ?: return JSONObject().put("error", when (verdict) {
+                AddonClient.Companion.AddressVerdict.MALFORMED -> "source is not a usable HTTP(S) address"
+                else -> "source is on a private or reserved network this TV will not fetch from"
+            })
+        if (verdict == AddonClient.Companion.AddressVerdict.UNRESOLVED) {
+            // Say which it was, because the distinction is the whole point: the address is accepted and
+            // its every request is still resolved and re-checked before a socket opens.
+            Log.i("ScenixAddon", "address for $address could not be resolved right now; accepting and verifying on first fetch")
+        }
         val arr = settings().optJSONArray("addons") ?: JSONArray()
         for (i in 0 until arr.length()) {
             val o = arr.optJSONObject(i) ?: continue
@@ -1868,8 +2013,12 @@ class LocalHub private constructor(context: Context) {
         JSONObject().put("addon", addonStats(spec))
     }
 
-    /** An add-on address is accepted only when it resolves to public HTTP(S) before persistence. */
-    private fun manifestAddress(url: String): String? = AddonClient.publicManifestUrl(url)
+    /**
+     * An add-on address is judged by its shape and its host — no lookup, because a lookup here used to run
+     * on the main thread at startup and reported a cold resolver as an invalid source. The first fetch
+     * resolves and checks every answer again before it opens a socket.
+     */
+    private fun manifestAddress(url: String): String? = AddonClient.manifestAddress(url)
 
     /** Internal source mutations use this narrow writer; generic Settings writes cannot smuggle URLs. */
     private fun writeAddonEntries(entries: JSONArray) = synchronized(lock) {
@@ -2369,6 +2518,10 @@ class LocalHub private constructor(context: Context) {
         .put("provider", src.provider).put("label", src.label).put("kind", src.kind)
         .put("quality", src.quality).put("sizeBytes", src.sizeBytes).put("risk", src.risk)
         .put("mode", src.mode).put("score", src.score).put("why", JSONArray(src.why))
+        // Same key the hub's sources[] carry, and the same honesty: null means nobody stated a swarm, 0 means
+        // someone stated a dead one. A client that reads this list must not have to guess which backend made
+        // it. See scripts/check-gateway-seam.mjs, which compares the two answers key by key.
+        .put("seeders", if (src.seeds < 0) JSONObject.NULL else src.seeds)
 
     // ---- streams ------------------------------------------------------------------------------
 
@@ -2523,6 +2676,11 @@ class LocalHub private constructor(context: Context) {
                 else -> 0.0
             },
             why = why,
+            // The swarm count the row states for itself. Parsed here because the seat order needs it: a
+            // 2 GB 1080p copy whose swarm is silent used to take the front seat while a 480p copy stating
+            // thousands of peers waited behind it, and each dead seat costs this TV up to 12 s of metadata
+            // wait. Same reading the hub's addon host applies (`hub/core/addons.js`).
+            seeds = SeatLiveness.statedSeeders(desc),
         )
     }
 
@@ -3126,6 +3284,10 @@ class LocalHub private constructor(context: Context) {
         private const val PLAY_TOTAL_BUDGET_MS = 35_000L
         // The opening block a torrent must have in hand before its URL goes to the player.
         private const val TORRENT_FIRST_CHUNK = 256 * 1024
+
+        // How many sibling copies one answer names, matching the hub0027s own list ceiling so a failover
+        // walk costs the same number of presses on either backend.
+        private const val ALT_LIST_MAX = 9
         // How long a seat that failed to answer stays demoted behind fresh swarms.
         private const val WARMING_DEMOTE_MS = 5 * 60_000L
         // Public announce servers, percent-encoded, added to every magnet that lacks its own `tr=`.
