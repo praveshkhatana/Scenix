@@ -397,6 +397,170 @@ function swarmTick() {
     'pokes=' + pokes.length);
 }
 
+/**
+ * An honest peer, driven by hand over a loopback socket. No internet, no time-of-day: this is the gate that
+ * answers "is `unchoked=0` other people's fault or ours?" by making a peer behave exactly the way BEP 3 says
+ * and asserting what our client does in response — declares interest with the message id real clients read as
+ * interest, asks only for pieces the peer claimed to hold, pays for downloads by answering the peer's own
+ * REQUEST from its store, notices an UNCHOKE when one arrives, and stops stampeding a choked non-fast peer
+ * once it has been rejected enough times. Swapping INTERESTED and UNCHOKE in the message table passed every
+ * other check in this file, because both directions read the same wrong table; only a peer speaking the spec's
+ * numbers can see it.
+ */
+async function honestPeerRoundtrip() {
+  const net = require('net');
+  const swarmMod = require(path.join(ENG, 'swarm.js'));
+  const peerwire = require(path.join(ENG, 'peerwire.js'));
+  const M = peerwire.MSG;
+  ok('the wire uses BEP 3 message numbers (0 choke, 1 unchoke, 2 interested, 3 not interested, 4 have, '
+    + '5 bitfield, 6 request, 7 piece, 8 cancel)',
+    M.CHOKE === 0 && M.UNCHOKE === 1 && M.INTERESTED === 2 && M.NOT_INTERESTED === 3 && M.HAVE === 4
+    && M.BITFIELD === 5 && M.REQUEST === 6 && M.PIECE === 7 && M.CANCEL === 8, JSON.stringify(M));
+
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const until = async (cond, ms) => { const end = Date.now() + ms; while (Date.now() < end) { if (cond()) return true; await sleep(50); } return cond(); };
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'scenix-engine-peer-'));
+  const pieces = 8, pieceLen = 65536;
+  const built = buildSyntheticTorrent([{ size: pieces * pieceLen, seed: 31 }], pieceLen);
+  const map = piecemap.build(built.info);
+  const engine = { dir, backgroundMB: 0, backgroundPieces: 0, listenPort: 6881, trackerKey: 1, dht: null, makeRoomFor() {}, liveSwarmCount() { return 1; } };
+  const hash = 'ef'.repeat(20);
+  const t = new enginefs.Torrent(engine, 'magnet:?xt=urn:btih:' + hash, { hash, trackers: [], webseeds: [], peerHints: [], dn: 'pack' });
+  t.state = 'ready'; t.map = map;
+  t.store = new diskcache.DiskCache(hash, map, dir);
+  t.store.open(null);
+  // Hold pieces 0-2 so there is something to upload: a client with nothing to give is what tit-for-tat chokes.
+  for (let i = 0; i < 3; i++) t.store.writePiece(i, built.stream.slice(i * pieceLen, (i + 1) * pieceLen));
+  // Demand sits at piece 3 — the peer will claim only pieces 3 and 4.
+  t.select(0, 3 * pieceLen + 100, { windowEndFileOffset: 5 * pieceLen });
+
+  const frame = (id, payload) => {
+    const p = payload || Buffer.alloc(0);
+    const b = Buffer.allocUnsafe(5 + p.length);
+    b.writeUInt32BE(p.length + 1, 0); b[4] = id; p.copy(b, 5);
+    return b;
+  };
+
+  /** One scripted peer. `fast` sets BEP 6's reserved bit; the rest is plain BEP 3. */
+  async function session(fast) {
+    const got = { ids: [], requests: [], pieces: [] };
+    let hs = null, sk = null;
+    const server = net.createServer((sock) => {
+      sk = sock;
+      // Accumulate by hand: mixing read()/consume() with a 'data' listener leaves the stream's internal
+      // buffer empty and the handshake invisible, which reads as "the engine never sent a handshake".
+      let buf = Buffer.alloc(0);
+      sock.write(ourHandshake(fast));
+      sock.on('data', (chunk) => {
+        buf = Buffer.concat([buf, chunk]);
+        if (!hs) {
+          if (buf.length < 68) return;
+          hs = Buffer.from(buf.subarray(0, 68)); buf = buf.subarray(68);
+        }
+        while (buf.length >= 4) {
+          const len = buf.readUInt32BE(0);
+          if (len === 0) { buf = buf.subarray(4); continue; }   // keepalive
+          if (buf.length < 4 + len) break;
+          const body = Buffer.from(buf.subarray(4, 4 + len)); buf = buf.subarray(4 + len);
+          got.ids.push(body[0]);
+          if (body[0] === M.REQUEST) got.requests.push({ index: body.readUInt32BE(1), begin: body.readUInt32BE(5), length: body.readUInt32BE(9) });
+          if (body[0] === M.PIECE) got.pieces.push({ index: body.readUInt32BE(1), begin: body.readUInt32BE(5), data: body.slice(9) });
+        }
+      });
+      sock.on('error', () => {});
+    });
+    function ourHandshake(withFast) {
+      // BEP 3 layout: pstrlen, pstr, 8 reserved bytes (so offsets 20..27), info hash at 28, peer id at 48.
+      // Putting the hash at 20 is the mistake a test makes when it reads the spec as "after the string".
+      const b = Buffer.alloc(68);
+      b[0] = 19; b.write('BitTorrent protocol', 1);
+      if (withFast) { b[25] |= 0x10; b[27] |= 0x04; }   // BEP 10 pext, BEP 6 fast
+      Buffer.from(hash, 'hex').copy(b, 28);
+      Buffer.from('-SE0001-testpeer-').copy(b, 48);
+      return b;
+    }
+    await new Promise((r) => server.listen(0, '127.0.0.1', r));
+    const port = server.address().port;
+
+    const s = new swarmMod.Swarm(t);
+    s.stopped = false;
+    s.candidates = [{ ip: '127.0.0.1', port, at: Date.now() }];
+    s._tick();
+    await until(() => hs !== null, 4000);
+    ok(`a peer sees a BitTorrent handshake from us on a loopback dial (${fast ? 'fast' : 'plain'})`,
+      !!hs && hs.length === 68 && hs[0] === 19 && hs.subarray(1, 20).toString() === 'BitTorrent protocol'
+      && hs.subarray(28, 48).equals(Buffer.from(hash, 'hex')) && hs.subarray(48, 68).length === 20,
+    hs ? 'len=' + hs.length + ' pstr=' + (hs && hs.subarray(1, 20).toString())
+      + ' hashMatch=' + (!!hs && hs.subarray(28, 48).equals(Buffer.from(hash, 'hex'))) : 'no handshake in 4s');
+
+    // The peer claims pieces 3 and 4 (BEP 3 bit numbering: byte bit 7 = index 0).
+    sk.write(frame(M.BITFIELD, Buffer.from([0b00011000])));
+    let peer = null;
+    await until(() => { peer = Array.from(s.peers.values())[0] || null; return !!peer; }, 3000);
+    const startedAt = got.ids.length;
+    const interestedSeen = await until(() => got.ids.slice(startedAt).includes(M.INTERESTED), 3000);
+    ok('we declare interest with the id an honest client reads as INTERESTED — without it tit-for-tat never unchokes us',
+      interestedSeen, 'ids from us after bitfield=' + got.ids.slice(startedAt).join(','));
+    const asked = await until(() => got.requests.length > 0, 3000);
+    ok('and we ask for pieces inside the bitfield the peer advertised, never beyond it',
+      asked && got.requests.every((r) => r.index === 3 || r.index === 4),
+      'requests=' + got.requests.map((r) => r.index + ':' + r.begin).slice(0, 6).join(','));
+
+    // Tit-for-tat needs us to pay: answer the peer's own REQUEST out of the store.
+    sk.write(frame(M.REQUEST, (() => { const b = Buffer.allocUnsafe(12); b.writeUInt32BE(0, 0); b.writeUInt32BE(0, 4); b.writeUInt32BE(pieceLen, 8); return b; })()));
+    const paidFor = await until(() => got.pieces.some((x) => x.index === 0 && x.begin === 0), 3000);
+    ok('we upload a piece a peer asks us for, so an honest client has a reason to unchoke us',
+      paidFor && got.pieces[0].data.subarray(0, 64).equals(built.stream.subarray(0, 64)),
+      'pieces=' + got.pieces.map((x) => x.index + ':' + x.begin + ':' + x.data.length).join(','));
+
+    // BEP 3 choke discipline, only meaningful for a peer without BEP 6: once it has rejected us while we are
+    // choked, keep asking is how a client gets itself dropped, so the scheduler must stop.
+    if (!fast && peer) {
+      sk.write(frame(M.CHOKE));
+      const before = got.requests.length;
+      for (let i = 0; i <= peerwire.MAX_REJECTS_WHILE_CHOKED + 2 && i < got.requests.length + 40; i++) {
+        const r = got.requests[i] || got.requests[got.requests.length - 1];
+        if (r) sk.write(frame(M.REJECT, (() => { const b = Buffer.allocUnsafe(12); b.writeUInt32BE(r.index, 0); b.writeUInt32BE(r.begin, 4); b.writeUInt32BE(r.length, 8); return b; })()));
+        await sleep(20);
+      }
+      const atThreshold = got.requests.length;
+      await sleep(1500);   // two scheduler ticks
+      const grew = got.requests.length - atThreshold;
+      ok('a choked peer without the fast extension stops being asked after it rejects MAX_REJECTS_WHILE_CHOKED times',
+        peer.rejected > peerwire.MAX_REJECTS_WHILE_CHOKED && grew === 0,
+        'rejected=' + peer.rejected + ' limit=' + peerwire.MAX_REJECTS_WHILE_CHOKED + ' newRequestsAfter=' + grew
+        + ' (asked ' + before + ' before)');
+    }
+
+    // A real UNCHOKE (id 1) must be believed: our scheduler resumes on it.
+    if (peer) {
+      const before = peer.peerChoked;
+      sk.write(frame(M.UNCHOKE));
+      await sleep(150);
+      ok('their UNCHOKE flips our view of the connection instead of being read as interest',
+        before === true && peer.peerChoked === false,
+        'peerChoked went ' + before + ' -> ' + peer.peerChoked);
+      sk.write(frame(M.INTERESTED));
+      await sleep(150);
+      ok('their INTERESTED is recorded as interest, which is what our own unchoke rotation selects on',
+        peer.peerInterested === true, 'peerInterested=' + peer.peerInterested);
+    }
+    s.stop('test');
+    await new Promise((r) => server.close(r));
+    return { got, peer };
+  }
+
+  await session(true);
+  const plain = await session(false);
+
+  // Choke discipline for a peer without BEP 6: after enough REJECTs while choked we stop asking it.
+  ok('the keepalive interval is shorter than the idle window that would otherwise kill the link',
+    peerwire.KEEPALIVE_MS < peerwire.PEER_IDLE_MS,
+    'keepalive=' + peerwire.KEEPALIVE_MS + 'ms idle=' + peerwire.PEER_IDLE_MS + 'ms');
+  fs.rmSync(dir, { recursive: true, force: true });
+}
+
 /* ---------------- run ---------------- */
 
 bencodeRoundTrip();
@@ -693,6 +857,7 @@ function truncatedPeerLists() {
     trk.compactPeers(null).length === 0 && trk.compactPeers(undefined).length === 0);
 }
 truncatedPeerLists();
+await honestPeerRoundtrip();
 
 const failed = results.filter((r) => !r.ok);
 console.log(`\n${results.length - failed.length}/${results.length} checks passed`

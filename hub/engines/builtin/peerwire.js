@@ -33,7 +33,15 @@ const KEEPALIVE_FRAME = Buffer.from([0, 0, 0, 0]);
 
 /** Standard message ids. */
 const MSG = {
-  CHOKE: 0, UNCHOKE: 2, INTERESTED: 1, NOT_INTERESTED: 3,
+  // BEP 3 fixes these numbers: 0 choke, 1 unchoke, 2 interested, 3 not interested, 4 have, 5 bitfield,
+  // 6 request, 7 piece, 8 cancel. INTERESTED and UNCHOKE were swapped here, and because both directions
+  // read the same table nothing internal noticed: our "interested" arrived at peers as *unchoke*, so a
+  // tit-for-tat client never recorded us as interesting and left us choked (measured: `unchoked=0` across
+  // ~950 handshake attempts on a 55-peer swarm), while their real UNCHOKE landed on us as "interested" —
+  // we kept believing we were choked and their INTERESTED made us think we had been unchoked, so we sent
+  // REQUESTs they were entitled to reject (measured: `rejected=324`, `pieceIn=0`). Only fast-capable peers
+  // (BEP 6) ever answered, which is exactly what the counters looked like from the outside.
+  CHOKE: 0, UNCHOKE: 1, INTERESTED: 2, NOT_INTERESTED: 3,
   HAVE: 4, BITFIELD: 5, REQUEST: 6, PIECE: 7, CANCEL: 8, PORT: 9,
   // BEP 10's envelope is message id 20 (BEP 6's fast-extension frames are 16/17). Sending or reading 14 makes
   // both sides blind to each other's extension handshake: every peer then closes within ~250 ms and BEP 9
@@ -502,8 +510,12 @@ class Peer {
   }
 
   sendPiece(index, begin, dataBuf) {
-    const head = Buffer.allocUnsafe(9);
-    head.writeUInt32BE(index, 0); head.writeUInt32BE(begin, 4); head.writeUInt32BE(dataBuf.length, 8);
+    // BEP 3's piece payload is index, begin, then the bytes — the block length comes from the frame, not a
+    // third field. Writing one at offset 8 of a 9-byte header threw ERR_OUT_OF_RANGE on every upload, which
+    // is why `uploaded` stayed 0 and why an honest peer asking us for a block killed the process inside the
+    // socket data handler (measured: the first REQUEST from a scripted peer took the engine down).
+    const head = Buffer.allocUnsafe(8);
+    head.writeUInt32BE(index, 0); head.writeUInt32BE(begin, 4);
     this._frame(MSG.PIECE, Buffer.concat([head, dataBuf]));
     this.uploadedBytes += dataBuf.length;
   }
