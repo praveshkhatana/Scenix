@@ -315,3 +315,27 @@ Two lessons worth keeping, both measured while building it: an option segment ca
   is data loss, not an upgrade.
 - Every fix ships with the check that proves it, runnable headless. Device-only checks say so out loud
   instead of silently passing.
+
+## Evidence ledger (as of 2026-11-15, late)
+
+Written because the same three numbers have been repeated in three forms tonight, and the difference between
+*fixed* and *proven* is the only thing that matters for a launch decision. Device: Sony BRAVIA VU1, Android 11,
+2 GB, hub mode against an external TorrServer on the LAN. Headless gates run through `scripts/test-all.mjs`.
+
+| claim | status | evidence |
+|---|---|---|
+| cold torrent press reaches picture in seconds, not a minute | **proven on device** | `PICTURE +6106ms` (was `+57687ms` earlier the same evening), soak log `/tmp/hub-ext2.log` |
+| …attributable to the seat-skip | **not proven** | that build carried the pre-fix readiness floor, which compared `bufferedMB` against `cfg().preMB` in bytes and demanded 33,554,432 MB; `PLAY SEAT` fired **0 times** in the run. Attribution tonight is `7811c6f` (evidence-based warm extension) plus failover/watchdog |
+| no re-buffer events during a 3-minute soak | **proven on device, with a caveat** | 0 events, `never started` fired 0 times -- but one mid-soak press took `+114312ms` to first frame, and that was a fresh walk seating a 6.65 Mbps copy on a link measured at 0.13 Mbps ("nothing fits" currently picks the *largest* claim). Two rules pending: bind `need` when nothing fits, and hold a live cushion instead of re-walking in that same case |
+| built-in engine can carry a real stream | **proven offline + one live sample** | 0.0 → **12.1 Mbps sustained** after the BEP 3 id fix (`b495d09`); offline suite 222/222 on loopback sockets. Live gate honestly **not green**: 9/14, 8/14, 9/14 across runs, swing explained by DHT bootstrap (`found_dht 110 → 0`, 150.3 MiB → 4.8 MiB verified at t=80 s), not by bytes |
+| PEX helps | **measured, switched off** | `found_pex = 0` in six fresh-cache arms; honouring BEP 11's `dropped` list hurt (pool 54→2, 0 MiB). The short axis is reachability of known addresses (0/8 outbound connects) → μTP above PEX |
+| a clipped copy can no longer look like a clean play | **proven** | `PROXY CUT … cause=short-body promised=…` + destroyed response (`0ed8a6f`), and qa-runner's armed-once variant proves the *recovery*, not just the report (`066b478`) |
+| one refused range is not the end of the file | **proven** | premature `eof` from any 416 poisoned small copies whose extra range plans ran past EOF (`HOLEDBG … eof=true, held=0` at byte 196,608 of 300,000); fixed and gated in `b96682e` |
+| a stale throughput memo cannot exile a prepared copy | **fixed, not yet proven by a gate** | engine-epoch stamping + `PLAY RATE MEMO DROPPED` (`f4792ed`); seam block 5e confirms reuse still happens where it should, nothing yet forces memo-then-reprepare |
+| Settings is fast on the launch panel | **not true today** | 19 frames on entry, all janky, cpu p95 **600 ms**, GPU idle at 6/15 ms -- main-thread one-shot construction (theme wall, pairing-QR rail, eager row plates; the catalogue loop is microseconds). AVD prices it ~5x optimistic. task-8 |
+| suite health | **45/49 quick, gateway seam green** | reds: `phone-pairing`, `profile-editor-focus`, `sources-entrypoint` (device gates) and `play-decision-ladder` (red at clean HEAD; open question whether the fixture's 256 KiB ranged answer or the gate's expectation should move) |
+
+Two process notes for whoever picks this branch up. Uncommitted work is *volatile* here: pegi's
+`games-foundation` stash applied at 18:26 plus the resets that followed destroyed in-flight edits twice (mine and
+stream-handoff's), and the only reason either survived is that both authors kept a copy outside the tree. Nothing
+is pushed, and the branch has no upstream, so "up to date" is not yet a statement the hub can make honestly.
