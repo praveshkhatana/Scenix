@@ -14,15 +14,41 @@ const source = await readFile(
   'utf8',
 );
 
+// The property this used to assert by literal call order -- safe content painted before the household lock --
+// is now carried structurally: every locked panel goes through `guarded { … }`, and the unguarded first tab
+// paints the safe groups. Call order across a paged layout stopped meaning "safe first", so pinning the
+// adjacency was pinning the old layout, not the safety rule (it went red when task-2's control centre moved
+// panels into tabs, while the lock itself was untouched).
 assert.match(
   source,
-  /paintSafeGroups\(p\)\s*\n\s*paintGuardedGroups\(\)/,
-  'every render must paint the safe groups first and the guarded shelf last',
+  /0 -> paintSafeGroups\(p\)/,
+  'the first page of Settings must stay outside the household lock',
+);
+for (const panel of ['paintNetworkRows', 'paintAdvancedRows', 'addSourcesRows', 'paintHomeLibraryRows']) {
+  const offenders = source.split('\n').filter((line, i, all) => {
+    if (!new RegExp(`\\b${panel}\\(\\)`).test(line)) return false;
+    if (new RegExp(`fun ${panel}\\(`).test(line)) return false;   // the definition, not a call
+    if (/guarded\s*\{/.test(line)) return false;                   // wrapped in the lock on this line
+    const prev = (all[i - 1] || '') + line;
+    return !/guarded\s*\(/.test(prev);
+  });
+  assert.equal(offenders.length, 0,
+    `household-locked panel painted outside the lock: ${offenders.map((l) => l.trim()).join(' | ')}`);
+}
+assert.match(
+  source,
+  /contentScroll\.addView\(rows\)/,
+  'the scrolling column must contain only the rows container, so a focus trap inside it cannot hold the phone QR',
 );
 assert.match(
   source,
-  /body\.addView\(contentScroll[\s\S]*?phoneRail = buildPhoneRail\(\)[\s\S]*?body\.addView\(phoneRail/,
-  'the phone rail must remain outside the scrolling controls',
+  /phoneRail = buildPhoneRail\(\)[\s\S]{0,900}addView\(phoneRail/,
+  'the phone rail must be attached outside the scrolling controls',
+);
+assert.doesNotMatch(
+  source,
+  /contentScroll\.addView\(phoneRail/,
+  'the phone rail must never live inside the scrolling column',
 );
 assert.match(
   source,
@@ -39,11 +65,17 @@ assert.doesNotMatch(
   /showPickTheme|requireAdmin \{ pickTheme\(\) \}/,
   'Appearance must not ask for the household PIN',
 );
-assert.match(
-  source,
-  /private fun paintGuardedGroups\(\) \{[\s\S]*?addGroup\("Household & sources"\)[\s\S]*?if \(!isSourcesUnlocked\(\)\)[\s\S]*?requireSources \{ paint\(\) \}/,
-  'the guarded shelf must be one locked row until its PIN is proved',
-);
+// "One locked row until the PIN is proved" used to be a literal shelf function; the control-centre pass
+// spread those panels across tabs behind a single `guarded { … }` helper, which is the same promise in a
+// shape a page split cannot break. Pin the helper's decision order rather than its name.
+const guardStart = source.indexOf('private fun guarded(build: () -> Unit): Boolean {');
+assert.ok(guardStart > 0,
+  'household-locked panels must all go through one guarded helper, not per-panel PIN checks');
+const guardBody = source.slice(guardStart, guardStart + 3000);
+const unlockedCheck = guardBody.indexOf('isSourcesUnlocked()');
+const builds = guardBody.indexOf('build()');
+assert.ok(unlockedCheck > 0 && builds > unlockedCheck,
+  'the guarded helper must settle the household lock before it paints anything the PIN protects');
 assert.match(
   source,
   /private fun addRow\([\s\S]*?firstRow == null[\s\S]*?registerControl\("row:\$label", row\)/,
