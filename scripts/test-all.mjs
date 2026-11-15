@@ -1,0 +1,469 @@
+#!/usr/bin/env node
+/*
+ * scripts/test-all.mjs — one entry point for every gate that can run without a screen attached.
+ *
+ * Nothing here is a framework. The repository already had ~33 self-checks written in plain Node with
+ * `node:assert`; what it did not have was a way to answer "did all of them pass?" in one command, or a
+ * CI job that asks. This is that command. It discovers checks by naming convention instead of keeping a
+ * list that rots:
+ *
+ *   scripts/check-*.mjs|cjs|js     every gate in the repo's own shape
+ *   hub/test/*.{mjs,cjs,js}        server-bound tests that boot the hub on a spare port
+ *   (a leading `_` in hub/test is a helper, not a test)
+ *
+ * Adding a check means naming it that way. There is nothing to register here, and that is deliberate:
+ * a checklist someone has to remember to update is a checklist that silently stops covering anything.
+ *
+ *   node scripts/test-all.mjs --quick    sub-second gates only, for a pre-commit hook
+ *   node scripts/test-all.mjs --full     quick + the slow headless gates (what CI runs)
+ *   node scripts/test-all.mjs --only check-stall,play-decision-ladder
+ *   node scripts/test-all.mjs --list     print the tiers and the skip list, run nothing
+ *
+ * Anything that needs an emulator (`adb`), a browser (headless Chrome over CDP) or somebody's real
+ * household hub is skipped — never silently: every skip is a line in SKIPPED below with the reason, and
+ * the reasons are printed at the end of every run. `--only` runs any of them anyway, on purpose.
+ *
+ * Exits non-zero when anything failed, and reprints the failed names so a human reading the top of a
+ * CI log does not have to scroll. Node built-ins only, like everything else in this repo.
+ */
+
+import { spawn } from 'node:child_process';
+import { readdirSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const argv = process.argv.slice(2);
+const has = (flag) => argv.includes(flag);
+
+// ----------------------------------------------------------------------------- what runs, and what does not
+//
+// Two decisions live here rather than in a growing list of names, because they are policy decisions and
+// should read like ones: what is too slow for a pre-commit hook, and what cannot run headless at all.
+
+/** Headless but more than a couple of seconds: excluded from --quick, included in --full. */
+const SLOW = new Map([
+  ['check-play-startup-cost.js', '~9 s: it waits out a deliberately slow fake engine to price one cold Play press.'],
+  ['check-cold-copy-wait.js', '~4 s: the warming/blacklist clock has to actually pass for the answer to mean anything.'],
+  ['play-decision-ladder.mjs', '~20 s: boots a real hub over a throwaway DATA_DIR and presses Play against it, twice.'],
+  ['addon-url-validation.mjs', '~15 s: same isolated-hub boot, then 21 hostile installs plus the media-root probes.'],
+  // Measured alone on a 16-core Mac at 244 s, not under load: this gate drives two engine processes end to
+  // end and waits out their own restart clocks. Out of --quick on purpose; watch it in --full, where it is
+  // close to the 300 s per-gate timeout when other gates are competing for CPU.
+  ['check-gateway-seam.mjs', '~25-90 s cold: three hubs plus scripts/fake-torrent-engine.mjs, plus the auto-spawn supervision path.'],
+]);
+
+/**
+ * Gates that need longer than the tier default before they are killed. A timeout reports as TIMEOUT with only
+ * partial output, which hides what the gate was asserting, so a gate whose clocks are legitimately long gets
+ * its own number rather than a raised global cap.
+ */
+const LIMITS = new Map([
+  // check-builtin-engine.mjs spawns the real engine and waits out restart/resume clocks: measured 244 s alone
+  // and 285 s inside a 6-job --full run on a 16-core Mac — 15 s under the 300 s default. It is opt-in now
+  // (LIVE_SWARM), but when somebody does run it the red must name the assertion, not read as "TIMEOUT".
+  ['check-builtin-engine.mjs', 600_000],
+]);
+
+/** Environment a gate needs set explicitly so CI drives the same code path a developer does. */
+const GATE_ENV = new Map([
+  // GATEWAY defaults to auto now; naming it anyway means a future default change cannot quietly turn the
+  // spawned-engine half of the seam check off in CI.
+  ['check-gateway-seam.mjs', { GS_GATEWAY: 'auto' }],
+]);
+
+/** Not runnable on a machine with no TV, no browser or no household hub. Skipped with the reason printed. */
+const SKIPPED = new Map([
+  ['check-adult-playback.js', {
+    reason: 'Needs a running household hub with real catalogues (default http://127.0.0.1:8788): it presses Play on adult shelves, which no fixture reproduces.',
+    // Set TEST_HUB_URL and --full will drive that hub instead; the check already takes the flag.
+    needsEnv: 'TEST_HUB_URL',
+    args: (env) => ['--hub', env.TEST_HUB_URL],
+  }],
+  ['check-builtin-engine.mjs', {
+    reason: 'Real swarms, not fixtures: two Debian magnets resolved over BEP 9, first byte inside TTFB_BUDGET_MS, ' +
+      'sequential order near the play head, a mid-file seek on a 350 MB image, then SIGTERM flushing resume state. ' +
+      'Measurably ~244 s here, and its numbers depend on peers answering right now — zero reachable peers reads ' +
+      'identically to a broken engine. LIVE_SWARM=1 runs it anyway; unreachable is reported as not run, never as passed. ' +
+      'The offline half (check-builtin-engine-offline.mjs, 76 assertions over a hand-driven Swarm tick with no sockets) ' +
+      'stays in --quick, so engine logic is still gated per PR.',
+    tierLabel: 'live-swarm', // neither quick nor full: it belongs to the release checklist
+    needsEnv: 'LIVE_SWARM',
+  }],
+  ['check-web-parity.mjs', {
+    reason: 'Needs headless Chrome over CDP (:9343) plus a test hub on :8793 — no browser exists on a CI runner that has not installed one. ' +
+      'WEB_PARITY=1 runs the quick subset (10 probes, ~30 s); the whole matrix is 76 probes (~3 min).',
+    needsDeviceLike: true,
+    tierLabel: 'browser-or-device', // not live-hub: the thing it waits for is Chrome, not someone's household hub
+    // Opt-in: WEB_PARITY=1 makes it run, strict, in whichever tier was asked for. The full matrix is the
+    // documented manual command below, not something --quick should spend three minutes on.
+    needsEnv: 'WEB_PARITY',
+    args: () => ['--no-hub', '--themes', 'scenix-dark,scenix-glass', '--views', '390x844'],
+  }],
+]);
+
+// Device gates are named here so `--list` states them out loud even though they are not discovered by
+// convention: scripts/tvsweep.mjs, scripts/tvsweep-full.mjs and scripts/tvjank.mjs all drive `adb`.
+const DEVICE_GATES = [
+  ['tvsweep.mjs', 'Playtests game titles one by one on an attached AVD (`adb -s emulator-5558`).'],
+  ['tvsweep-full.mjs', 'The full catalogue sweep against an attached device, with resumable receipts.'],
+  ['tvjank.mjs', 'Frame-timing probe against a connected device.'],
+];
+
+/**
+ * Gates that are knowingly red, run anyway, and reported as XFAIL instead of counted against the suite.
+ * This is the difference between a suite people trust and a suite people mute: the failure is printed with
+ * its owner and the finding it belongs to, so nobody has to remember why the run is red — and the entry
+ * says exactly which assertions may fail, so a NEW failure in the same gate is still a real failure. When
+ * one of these flips green the entry is deleted and the gate becomes strict; that deletion is what closes
+ * the finding.
+ *
+ *   expectedFail: [...]  only these labelled failures are tolerated
+ *   expectedFail: null   the whole gate is quarantined (it is being built; anything red is expected)
+ */
+const QUARANTINE = new Map([
+  // check-gateway-seam.mjs was quarantined here for R7/R8/R11, then for R14 and R16. All of them closed —
+  // `GS_GATEWAY=auto node scripts/check-gateway-seam.mjs` reports 24/24 green end to end — so it now runs
+  // strict in --full, engine-dialect detection (29ee7c5) and the hub/standalone parity block included. If
+  // any of those goes red later it is a regression, not load. Its GS_GATEWAY=auto moved to GATE_ENV below;
+  // what the fixture still does not prove is written up in docs/testing.md (finding R18: cached add-on
+  // copies with no live peers stall at 503 warming on a real title).
+  // check-web-parity.mjs was quarantined here while the matrix sat at 8/73 probes (finding G5). It reached
+  // 76/76 and shipped in 3d3539d, so it is not a known-red gate any more — it is a gate that cannot run
+  // headless. Those are different statements, and the runner distinguishes them: quarantine means "red, and
+  // here is who owns making it green"; a tier label plus an opt-in variable means "green, and here is how to
+  // ask for a browser". It now sits in SKIPPED as browser-or-device with WEB_PARITY=1, and runs strict when
+  // opted in (measured PASS 30.15s on the quick subset).
+  // check-no-personal-identity.mjs was quarantined when it was wired (one label, the personal GitHub Pages
+  // add-on default at LocalHub.kt:109) and went green within five minutes of stream-handoff's edit. The
+  // entry was deleted on the spot, which is the whole point: it now runs strict in --quick.
+]);
+
+/** Labelled failures this gate printed, whatever shape the gate reports them in. */
+function failLabels(output) {
+  const labels = new Set();
+  const lines = String(output).split('\n');
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    let match = /^FAIL\s+(.+?)(?:\s+[—-]\s+.*)?$/.exec(line);
+    if (match) { labels.add(match[1].trim()); continue; }
+    match = /^failed:\s*(.+)$/i.exec(line);
+    if (match) {
+      for (const part of match[1].split('|')) if (part.trim()) labels.add(part.trim());
+      continue;
+    }
+    // The other house style in this repo: a header ending in "failed:" and then indented findings, e.g.
+    // scripts/check-no-personal-identity.mjs. Without this the gate looks like it failed with no reason,
+    // which is exactly how a quarantine entry loses its ability to tell red-from-owner apart from red-new.
+    if (!/fail(?:ed)?\s*:?\s*$/i.test(line.trim())) continue;
+    const indent = /^\s*/.exec(line)[0].length;
+    for (let j = i + 1; j < lines.length; j++) {
+      if (!lines[j].trim()) continue;
+      if (/^\s*/.exec(lines[j])[0].length <= indent) break;
+      labels.add(lines[j].replace(/^\s+[-*]\s*/, '').trim());
+    }
+  }
+  return [...labels];
+}
+
+function tolerate(quarantine, labels) {
+  if (!quarantine) return false;
+  if (quarantine.expectedFail === null) return true;
+  if (!Array.isArray(quarantine.expectedFail) || !labels.length) return false;
+  const expected = quarantine.expectedFail.map((text) => text.toLowerCase());
+  return labels.every((label) => {
+    const got = label.toLowerCase();
+    return expected.some((want) => got === want || got.includes(want) || want.includes(got));
+  });
+}
+
+/** Trace helper: shows what a hub-booting gate was actually handed. */
+function mergedGsGateway(env) { return env.GS_GATEWAY || '(unset)'; }
+
+/** Directories scanned for gates, and the naming rule each one honours. */
+const SOURCES = [
+  { dir: 'scripts', pattern: /^check-[A-Za-z0-9._-]+\.(?:mjs|cjs|js)$/ },
+  { dir: 'hub/test', pattern: /^(?![_-])[A-Za-z0-9._-]+\.(?:mjs|cjs|js)$/ },
+];
+
+function discover() {
+  const found = [];
+  for (const source of SOURCES) {
+    let names = [];
+    try {
+      names = readdirSync(path.join(ROOT, source.dir));
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+      continue; // a branch without hub/test yet is not an error
+    }
+    for (const name of names.sort()) {
+      if (!source.pattern.test(name)) continue;
+      const file = path.join(source.dir, name);
+      found.push({ name, file, tier: tierOf(name) });
+    }
+  }
+  return found;
+}
+
+function tierOf(name) {
+  const quarantine = QUARANTINE.get(name);
+  if (quarantine && quarantine.tier) return quarantine.tier;
+  const skip = SKIPPED.get(name);
+  // A gate may be skipped because it needs a device, a browser or somebody's running hub. needsEnv alone does
+  // not say which, so gates state their own label; it is what --list prints and what the tier filters match on.
+  if (skip) return typeof skip === 'string' ? 'skipped' : (skip.tierLabel || (skip.needsEnv ? 'live-hub' : 'browser-or-device'));
+  if (SLOW.has(name)) return 'slow';
+  return 'quick';
+}
+
+/** Why this gate is not running, in one line — used by --list and by the end-of-run summary. */
+function whyNot(name) {
+  const entry = SKIPPED.get(name) || SLOW.get(name);
+  if (entry) return typeof entry === 'object' ? entry.reason : entry;
+  const q = QUARANTINE.get(name);
+  if (q && q.tier === 'slow') return `${q.note || 'slow gate'} — runs with --full, never with --quick.`;
+  return 'not selected';
+}
+
+// ----------------------------------------------------------------------------- arguments
+const sourceish = (source) => `${source.dir}/${source.pattern.source}`;
+const flagValue = (flag) => {
+  const i = argv.indexOf(flag);
+  return i >= 0 && argv[i + 1] ? argv[i + 1] : null;
+};
+
+if (has('-h') || has('--help')) {
+  console.log(`usage: node scripts/test-all.mjs [--quick | --full] [--only NAME[,NAME]] [--list]
+                 [--jobs N] [--timeout MS]
+
+discovered from: ${SOURCES.map((s) => `${sourceish(s)}`).join(', ')}
+
+  --quick   instant gates only (pre-commit; keeps the whole run under a few seconds)
+  --full    quick + slow headless gates (what CI runs on every pull request)
+  --only    run exactly these gates by name or substring, ignoring tiers and skips
+  --list    show what would run, what is skipped and why
+`);
+  process.exit(0);
+}
+
+// --only may be repeated and/or comma separated: `--only check-stall --only play-decision-ladder,x`.
+const only = argv.flatMap((value, i) => {
+  if (value === '--only') return String(argv[i + 1] || '').split(',');
+  if (value.startsWith('--only=')) return value.slice('--only='.length).split(',');
+  return [];
+}).map((name) => name.trim()).filter(Boolean);
+const listOnly = has('--list');
+const quick = has('--quick');
+const full = has('--full') || (!quick && only.length === 0); // default is the CI set
+const jobs = Math.max(1, Math.min(16, Number(flagValue('--jobs')) || Math.max(2, os.cpus().length - 1)));
+const defaultTimeout = quick ? 60_000 : 300_000;
+const timeoutOverride = Number(flagValue('--timeout')) || 0; // --timeout beats every per-gate limit
+
+// ----------------------------------------------------------------------------- running
+function run(check, index) {
+  const port = 8800 + (index % 20); // tests that boot the hub take their port from here
+  return new Promise((resolve) => {
+    const started = Date.now();
+    let stdout = '';
+    let stderr = '';
+    const skip = SKIPPED.get(check.name);
+    const quarantine = QUARANTINE.get(check.name);
+    const extraArgs = typeof skip === 'object' && typeof skip.args === 'function' && process.env[skip.needsEnv]
+      ? skip.args(process.env)
+      : [];
+    if (process.env.TEST_TRACE) {
+      const merged = Object.assign({}, process.env, GATE_ENV.get(check.name) || {}, (quarantine && quarantine.env) || {});
+      console.error(`trace ${check.file} port=${port} GS_GATEWAY=${mergedGsGateway(merged)} GATEWAY=${merged.GATEWAY || '(default)'}`);
+    }
+    const child = spawn(process.execPath, [path.join(ROOT, check.file), ...extraArgs], {
+      cwd: ROOT,
+      env: {
+        ...process.env,
+        ...(GATE_ENV.get(check.name) || {}),
+        ...(quarantine && quarantine.env ? quarantine.env : {}),
+        TEST_PORT: String(port),
+        TEST_ALL: '1',
+      },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    child.stdout.setEncoding('utf8');
+    child.stderr.setEncoding('utf8');
+    child.stdout.on('data', (chunk) => { stdout += chunk; if (stdout.length > 400_000) stdout = stdout.slice(-200_000); });
+    child.stderr.on('data', (chunk) => { stderr += chunk; if (stderr.length > 400_000) stderr = stderr.slice(-200_000); });
+
+    // A gate's own limit (LIMITS) only applies to --full: in --quick a gate that takes minutes is itself the
+    // bug being reported, so the short cap stays short.
+    const limit = timeoutOverride || (!quick && LIMITS.get(check.name)) || defaultTimeout;
+    let killedBy = null;
+    const timer = setTimeout(() => {
+      killedBy = `timeout ${Math.round(limit / 1000)}s`;
+      child.kill('SIGKILL');
+    }, limit);
+
+    child.on('error', (error) => {
+      clearTimeout(timer);
+      resolve({ check, status: 'ERROR', seconds: (Date.now() - started) / 1000, code: null, output: String(error.stack || error), killedBy });
+    });
+    child.on('close', (code, signal) => {
+      clearTimeout(timer);
+      const output = (stdout.trim() ? stdout.trim() + '\n' : '') + (stderr.trim() ? stderr.trim() + '\n' : '');
+      const labels = quarantine ? failLabels(output) : [];
+      let status = code === 0 ? 'PASS' : 'FAIL';
+      if (code !== 0 && !killedBy && tolerate(quarantine, labels)) status = 'XFAIL';
+      if (code === 0 && quarantine && Array.isArray(quarantine.expectedFail) && quarantine.expectedFail.length) {
+        status = 'XPASS'; // the finding closed itself; delete the QUARANTINE entry and this gate turns strict
+      }
+      resolve({
+        check,
+        status,
+        seconds: (Date.now() - started) / 1000,
+        code: killedBy ? null : code,
+        signal,
+        labels,
+        output: output.trim(),
+        killedBy,
+      });
+    });
+  });
+}
+
+const pad = (text, width) => String(text).padEnd(width);
+const tail = (text, lines) => {
+  const all = String(text || '').split('\n').filter((line) => line.trim());
+  return all.length <= lines ? all.join('\n') : [...all.slice(0, 3), `… ${all.length - lines} lines omitted …`, ...all.slice(-lines)].join('\n');
+};
+
+async function main() {
+  const found = discover();
+  const wanted = found.filter((check) => {
+    if (only.length) return only.some((needle) => check.name.includes(needle) || check.file.includes(needle));
+    // A skipped gate always runs when its own opt-in variable is set — TEST_HUB_URL names a household hub,
+    // WEB_PARITY asks for the browser matrix. Opting in beats the tier filter, because asking for a gate by
+    // name out loud is exactly the case the tier budgets are meant to keep out.
+    const skip = SKIPPED.get(check.name);
+    if (skip?.needsEnv && process.env[skip.needsEnv]) return true;
+    if (skip) return false; // skipped gates never run unasked, whatever their tier label says
+    if (quick) return check.tier === 'quick';
+    // --full: everything headless that answers without a device, a browser or somebody's swarm.
+    if (check.tier === 'browser-or-device' || check.tier === 'live-hub') return false;
+    return true;
+  });
+  const skipped = found.filter((check) => !wanted.includes(check));
+
+  if (listOnly) {
+    for (const check of found) {
+      const q = QUARANTINE.get(check.name);
+      console.log(`${pad(check.tier, 18)} ${check.file}${q ? `   [quarantine: ${q.owner}/${q.findings}]` : ''}`);
+    }
+    console.log('\nskipped by default:');
+    for (const check of skipped) console.log(`  ${check.file} — ${whyNot(check.name)}`);
+    console.log('\nquarantined (runs, but its known-red assertions are reported as XFAIL):');
+    if (!QUARANTINE.size) console.log('  (none — every discovered gate is strict right now)');
+    for (const [name, entry] of QUARANTINE) {
+      console.log(`  scripts/${name} — owner ${entry.owner}, findings ${entry.findings}`);
+      for (const label of entry.expectedFail || ['(every failure it prints until the finding closes)']) {
+        console.log(`      may fail: ${label}`);
+      }
+      if (entry.note) console.log(`      note: ${entry.note}`);
+    }
+    console.log('\nnot discovered (need a device or a browser, run them by hand):');
+    for (const [name, reason] of DEVICE_GATES) console.log(`  scripts/${name} — ${reason}`);
+    return 0;
+  }
+
+  if (!wanted.length) {
+    console.error('test-all: no checks matched. --only named nothing that exists.');
+    for (const check of found) console.error(`  available: ${check.file}`);
+    return 2;
+  }
+
+  const startedAll = Date.now();
+  const width = Math.min(46, Math.max(...wanted.map((check) => check.name.length)) + 2);
+  console.log(`test-all: ${wanted.length} gate(s), ${jobs} at a time, node ${process.version}, ${new Date().toISOString()}`);
+  console.log(`${pad('GATE', width)}${pad('TIER', 15)}${pad('RESULT', 8)}WALL`);
+
+  const results = [];
+  const queue = wanted.slice();
+  const workers = Array.from({ length: Math.min(jobs, queue.length) }, async () => {
+    while (queue.length) {
+      const check = queue.shift();
+      const result = await run(check, results.length + queue.length);
+      results.push(result);
+      const mark = `${result.status}${result.killedBy ? ` (${result.killedBy})` : ''}`;
+      // 18 wide: 'browser-or-device' is the longest tier label and a cramped column hides it behind a name.
+      console.log(`${pad(result.check.name, width)}${pad(result.check.tier, 18)}${pad(mark, 8)}${result.seconds.toFixed(2)}s`);
+    }
+  });
+  await Promise.all(workers);
+
+  results.sort((a, b) => a.check.name.localeCompare(b.check.name));
+  const okStatuses = new Set(['PASS', 'XFAIL', 'XPASS']);
+  const quarantined = results.filter((result) => result.status === 'XFAIL' || result.status === 'XPASS');
+  const failed = results.filter((result) => !okStatuses.has(result.status));
+  const wall = ((Date.now() - startedAll) / 1000).toFixed(2);
+  const github = process.env.GITHUB_ACTIONS === 'true';
+
+  for (const result of quarantined) {
+    const entry = QUARANTINE.get(result.check.name) || {};
+    const label = `${result.check.name} ${result.status} (owner: ${entry.owner || '?'}, findings: ${entry.findings || '?'})`;
+    if (github) console.log(`\n::warning title=quarantined ${label}::${entry.note || ''}`);
+    else console.log(`\n--- ${label} ---`);
+    if (result.status === 'XPASS') {
+      console.log(`  it passed. Delete its QUARANTINE entry in scripts/test-all.mjs — that is what closes ${entry.findings || 'the finding'}.`);
+      continue;
+    }
+    if (result.status === 'PASS' && entry.expectedFail === null) {
+      // The entry tolerates everything this gate prints, and today it printed nothing red. Keep saying so: an
+      // unbounded entry is the one most likely to outlive its finding.
+      console.log('  it ran clean under a whole-gate entry — if that was the last red, delete the entry.');
+    }
+    for (const text of result.labels) console.log(`  expected red: ${text}`);
+    // Registered as red but green this run. Some quarantined assertions are intermittent under parallel load
+    // (the seam's auto-spawn pair is one), and some get fixed quietly; saying which ones went quiet keeps
+    // the entry honest instead of letting it look permanent.
+    if (Array.isArray(entry.expectedFail)) {
+      const got = result.labels.map((text) => text.toLowerCase());
+      const quiet = entry.expectedFail.filter((want) => {
+        const w = want.toLowerCase();
+        return !got.some((have) => have === w || have.includes(w) || w.includes(have));
+      });
+      for (const want of quiet) console.log(`  registered as red, green in this run: ${want}`);
+    }
+    if (!result.labels.length) console.log(`  exit ${result.code ?? `signal ${result.signal}`} with no labelled failures printed`);
+    console.log(`  not tolerated by this entry (would fail the run): any other assertion in the same gate`);
+  }
+
+  for (const result of failed) {
+    const detail = tail(result.output, 25) || '(no output)';
+    if (github) console.log(`\n::error title=${result.check.name} failed::exit ${result.code ?? result.signal} ${result.killedBy || ''}`.trim());
+    else console.log(`\n--- ${result.check.file} exited ${result.code ?? `signal ${result.signal}`} ---`);
+    if (github) console.log(`::group::${result.check.file} output`);
+    console.log(detail);
+    if (github) console.log('::endgroup::');
+  }
+
+  if (skipped.length) {
+    console.log(`\nskipped here (${skipped.length}): ${skipped.map((check) => `${check.name} [${check.tier}]`).join(', ')}`);
+    for (const check of skipped) console.log(`  ${check.name}: ${whyNot(check.name)}`);
+  }
+
+  const strict = results.filter((result) => result.status === 'PASS').length;
+  const xfail = results.filter((result) => result.status === 'XFAIL').length;
+  console.log(`\ntest-all: ${results.length - failed.length}/${results.length} passed in ${wall}s (wall)` +
+    ` — ${strict} strict, ${xfail} quarantined XFAIL`);
+  if (quarantined.length) {
+    console.log(`test-all: ${quarantined.length} gate(s) reported as quarantined, not as failures; ` +
+      `see QUARANTINE in scripts/test-all.mjs for who owns each.`);
+  }
+  if (failed.length) {
+    console.log(`test-all FAILED:\n${failed.map((result) => `  ${result.check.file}  ${result.killedBy || `exit ${result.code}`}`).join('\n')}`);
+    return 1;
+  }
+  return 0;
+}
+
+main().then((code) => process.exit(code)).catch((error) => {
+  console.error('test-all crashed:', error?.stack || error);
+  process.exit(2);
+});
