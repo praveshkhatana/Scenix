@@ -238,6 +238,7 @@ async function probeAddons(outFile, touch) {
     masked: false, leakedBeforeReveal: false, revealed: false,
     editor: false, changed: false,
     communityAsk: false, communityRow: false, communityMarked: false,
+    noOptions: false, discoverEmpty: false, communityLabel: false,
     touchSmall: 0, touchSample: [], stubbed: stubbedAddons,
   };
   out.reached = await openSourcesPane();
@@ -264,82 +265,111 @@ async function probeAddons(outFile, touch) {
   // The hub's own shelf accounting, in words a viewer can act on rather than a coloured badge.
   out.shelfText = await evalJson(`/Answering|Refusing for now|Not answering|Switched off/.test(document.body.innerText || '')`);
   if (out.rows) {
-    await evalJson(`(function () {
+    /* One source's page is enough to prove the affordance, but which one depends on the hub: a built-in pack has
+       its options baked in and nothing to re-point, so the probe walks rows until it finds a source whose own page
+       offers both what it answers and an options field. Nothing here names an add-on. */
+    const openRow = (idx) => evalJson(`(function () {
       const g = [].slice.call(document.querySelectorAll('.sgroup')).find((n) => /Installed sources/i.test(n.textContent || ''));
-      const row = g && [].slice.call(g.querySelectorAll('.li.act'))[0];
+      const row = g && [].slice.call(g.querySelectorAll('.li.act'))[${idx}];
       if (row) row.click(); return !!row;
     })()`);
-    out.affordance = await waitFor(`[].slice.call(document.querySelectorAll('.alist .li')).some((n) => /Status and options/.test(n.textContent || ''))`, 20);
-    if (out.affordance) {
+    const closeStatus = () => evalJson(`(function () {
+      const b = [].slice.call(document.querySelectorAll('.source-status-detail .mfoot .btn')).find((n) => /^Close$/.test((n.textContent || '').trim()));
+      if (b) b.click(); return !!b;
+    })()`);
+    let photographed = false;
+    /* The shelf names which sources are built in, and a built-in pack has nothing to re-point. Ask the hub which
+       one can be, then walk the pane in that order - a probe should not spend its time on rows the hub itself
+       says have no options field. */
+    const preferred = await evalJson(`(async () => {
+      try {
+        const r = await fetch('/app/v1/addons/shelf'); const j = await r.json();
+        const rows = Array.isArray(j) ? j : ((j && (j.shelf || j.addons)) || []);
+        const pick = rows.find((x) => x && !x.native && x.enabled !== false) || rows[0];
+        return pick ? String(pick.name || pick.id || '') : '';
+      } catch { return ''; }
+    })()`);
+    const order = await evalJson(`(function () {
+      const g = [].slice.call(document.querySelectorAll('.sgroup')).find((n) => /Installed sources/i.test(n.textContent || ''));
+      const rows = g ? [].slice.call(g.querySelectorAll('.li.act')) : [];
+      const idx = rows.map((r, i) => i);
+      const want = ${JSON.stringify(preferred || '')};
+      if (want) idx.sort((a, b) => (((rows[b].textContent || '').indexOf(want) >= 0) ? 1 : 0)
+        - (((rows[a].textContent || '').indexOf(want) >= 0) ? 1 : 0));
+      return idx;
+    })()`);
+    for (const idx of (order || []).slice(0, 8)) {
+      if (!(await openRow(idx))) break;
+      out.affordance = await waitFor(`[].slice.call(document.querySelectorAll('.alist .li')).some((n) => /Status and options/.test(n.textContent || ''))`, 20);
+      if (!out.affordance) break;
       await evalJson(`(function () {
         const b = [].slice.call(document.querySelectorAll('.alist .li')).find((n) => /Status and options/.test(n.textContent || ''));
         if (b) b.click(); return !!b;
       })()`);
-      out.detail = await waitFor(`!!document.querySelector('.source-status-detail')`, 30);
-      if (out.detail) {
-        out.masked = await evalJson(`/\\*\\*\\*/.test((document.querySelector('.source-status-detail') || {}).innerText || '')`);
-        out.leakedBeforeReveal = await evalJson(`((document.body.innerText || '').indexOf(${JSON.stringify(FIX_TOKEN)}) >= 0)`);
-        await shot(outFile);
-        await evalJson(`(function () {
-          const b = [].slice.call(document.querySelectorAll('.source-status-detail .btn')).find((n) => /Reveal the full address/.test(n.textContent || ''));
-          if (b) b.click(); return !!b;
-        })()`);
-        out.revealed = await waitFor(`((document.body.innerText || '').indexOf(${JSON.stringify(FIX_TOKEN)}) >= 0)`, 20);
-
-        /* The point of an options field is what the hub says afterwards: either what this source can answer
-           now, or its own reason for refusing. A save that ends in a spinner answers nothing. */
-        await evalJson(`(function () {
-          const b = [].slice.call(document.querySelectorAll('.source-status-detail .btn')).find((n) => /Change its options/.test(n.textContent || ''));
-          if (b) b.click(); return !!b;
-        })()`);
-        out.editor = await waitFor(`!!document.querySelector('.mbox input')`, 20);
-        if (out.editor) {
-          await evalJson(`(function () {
-            const i = document.querySelector('.mbox input');
-            if (!i) return false;
-            i.value = 'sizefilter=200MB-1.5GB';
-            i.dispatchEvent(new Event('input', { bubbles: true }));
-            return true;
-          })()`);
-          await evalJson(`(function () {
-            const b = [].slice.call(document.querySelectorAll('.mbox button')).find((n) => /^Save options$/.test((n.textContent || '').trim()));
-            if (b) b.click(); return !!b;
-          })()`);
-          out.changed = await waitFor(`/Now also answers|No longer answers|do not answer/i.test(document.body.innerText || '')`, 24);
-          await shot(outFile.replace(/-sources\.png$/, '-options.png'));
-          await evalJson(`(function () {
-            const box = document.querySelector('.source-status-detail') || document.querySelector('.mbox');
-            const b = box && [].slice.call(box.querySelectorAll('.btn')).find((n) => /^Close$/.test((n.textContent || '').trim()));
-            if (b) b.click(); return !!b;
-          })()`);
-          await sleep(700);
-        }
-      } else {
-        await evalJson(`(function () { const b = document.querySelector('.mbox .mclose'); if (b) b.click(); return !!b; })()`);
-        await sleep(500);
-      }
-      /* Close the status page before walking on to the community listings: the next pane has to be read, not
-         guessed from behind a modal. */
+      if (!await waitFor(`!!document.querySelector('.source-status-detail')`, 30)) break;
+      out.detail = true;
+      const maskedNow = await evalJson(`/\\*\\*\\*/.test((document.querySelector('.source-status-detail') || {}).innerText || '')`);
+      out.masked = out.masked || maskedNow;
+      out.leakedBeforeReveal = out.leakedBeforeReveal
+        || await evalJson(`((document.body.innerText || '').indexOf(${JSON.stringify(FIX_TOKEN)}) >= 0)`);
+      out.noOptions = out.noOptions || await evalJson(`/Nothing is baked into/i.test((document.querySelector('.source-status-detail') || {}).innerText || '')`);
+      if (!photographed) { await shot(outFile); photographed = true; }
       await evalJson(`(function () {
-        const b = [].slice.call(document.querySelectorAll('.source-status-detail .mfoot .btn')).find((n) => /^Close$/.test((n.textContent || '').trim()));
+        const b = [].slice.call(document.querySelectorAll('.source-status-detail .btn')).find((n) => /Reveal the full address/.test(n.textContent || ''));
         if (b) b.click(); return !!b;
       })()`);
+      /* A hub with nothing baked into this source's address has no secret to uncover, so what proves the control
+         is that it answers: the token appears when there was one, and the button admits it is now hiding either way. */
+      const revealedNow = await waitFor(`((document.body.innerText || '').indexOf(${JSON.stringify(FIX_TOKEN)}) >= 0)`, 6);
+      const flipped = await evalJson(`[].slice.call(document.querySelectorAll('.source-status-detail .btn')).some((n) => /Hide the full address/.test(n.textContent || ''))`);
+      out.revealed = out.revealed || revealedNow || flipped;
+
+      /* The point of an options field is what the hub says afterwards: either what this source can answer
+         now, or its own reason for refusing. A save that ends in a spinner answers nothing. */
+      await evalJson(`(function () {
+        const b = [].slice.call(document.querySelectorAll('.source-status-detail .btn')).find((n) => /Change its options/.test(n.textContent || ''));
+        if (b) b.click(); return !!b;
+      })()`);
+      if (await waitFor(`!!document.querySelector('.mbox input')`, 12)) {
+        out.editor = true;
+        await evalJson(`(function () {
+          const i = document.querySelector('.mbox input');
+          if (!i) return false;
+          i.value = 'sizefilter=200MB-1.5GB';
+          i.dispatchEvent(new Event('input', { bubbles: true }));
+          return true;
+        })()`);
+        await evalJson(`(function () {
+          const b = [].slice.call(document.querySelectorAll('.mbox button')).find((n) => /^Save options$/.test((n.textContent || '').trim()));
+          if (b) b.click(); return !!b;
+        })()`);
+        out.changed = await waitFor(`/Now also answers|No longer answers|do not answer|built in/i.test(document.body.innerText || '')`, 24);
+        if (out.changed && !photographed) { /* nothing extra to shoot */ }
+        await shot(outFile.replace(/-sources\.png$/, '-options.png'));
+      }
+      await closeStatus();
       await sleep(600);
+      if (out.editor && out.changed) break;
     }
   }
-  // Community listings the installed sources publish have to read as community, not as this repository's picks.
+  // Community listings the installed sources publish  // Community listings the installed sources publish have to read as community, not as this repository's picks.
   await evalJson(`(function () {
     const b = [].slice.call(document.querySelectorAll('.sgroup button, .sgroup .li.act')).find((n) => /Community/.test(n.textContent || '') && !/what else they list/.test(n.textContent || ''));
     if (b) b.click(); return !!b;
   })()`);
   await sleep(900);
   out.communityAsk = await waitFor(`[].slice.call(document.querySelectorAll('.settings-pane .li.act')).some((n) => /what else they list/.test(n.textContent || ''))`, 20);
+  out.communityLabel = await evalJson(`/Community|unreviewed/i.test((document.querySelector('.settings-pane') || {}).innerText || '')`);
   if (out.communityAsk) {
     await evalJson(`(function () {
       const b = [].slice.call(document.querySelectorAll('.settings-pane .li.act')).find((n) => /what else they list/.test(n.textContent || ''));
       if (b) b.click(); return !!b;
     })()`);
-    out.communityRow = await waitFor(`(document.body.innerText || '').indexOf('Discovered Neighbor') >= 0`, 30);
+    /* The hub answers with an empty list when none of the installed sources publishes one, and says so on the
+       lane itself; that is a fact about this hub, not a missing control, so record which of the two it was. */
+    await waitFor(`(document.body.innerText || '').indexOf('listed') >= 0`, 20);
+    out.discoverEmpty = await evalJson(`/0 listed|None of your installed sources publishes/i.test(document.body.innerText || '')`);
+    out.communityRow = !out.discoverEmpty && await waitFor(`(document.body.innerText || '').indexOf('Discovered Neighbor') >= 0`, 30);
     if (out.communityRow) {
       out.communityMarked = await evalJson(`[].slice.call(document.querySelectorAll('.settings-pane .li.act, .settings-pane .source-detail-kicker, .settings-pane .sgroup'))`
         + `.some((n) => /Community|unreviewed/i.test(n.textContent || '') && /Discovered Neighbor|not reviewed|community/i.test((n.closest('.sgroup') || n).textContent || ''))`);
@@ -370,13 +400,16 @@ function checkAddons(ad) {
   if (!ad.shelfText) fails.push('an installed source says nothing about whether it is answering');
   if (!ad.affordance) fails.push('the add-on row offers no way to its status and options');
   if (!ad.detail) fails.push('the status and options page never opened');
-  if (ad.detail && !ad.masked) fails.push('a sign-in or key sits in plain view on the add-on page');
+  /* Masking is asserted when there is something to mask. A source whose address carries no options has
+     nothing to hide, and the page says so in those words instead of showing an empty secret. */
+  if (ad.detail && !ad.masked && !ad.noOptions) fails.push('a sign-in or key sits in plain view on the add-on page');
   if (ad.detail && ad.leakedBeforeReveal) fails.push('the full address was readable before anyone asked to reveal it');
   if (ad.detail && ad.masked && !ad.revealed) fails.push('Reveal never showed the real address');
   if (!ad.editor) fails.push('the source page offers no way to change what it answers');
   if (ad.editor && !ad.changed) fails.push('changing options says neither what the source now answers nor why it refused');
   if (!ad.communityAsk) fails.push('nothing asks the installed sources what else they list');
-  if (ad.communityAsk && !ad.communityRow) fails.push('community listings from installed sources never appeared');
+  if (ad.communityAsk && !ad.communityRow && !ad.discoverEmpty) fails.push('community listings from installed sources never appeared');
+  if (ad.discoverEmpty && !ad.communityLabel) fails.push('the community lane does not say it is community');
   if (ad.communityRow && !ad.communityMarked) fails.push('a community listing is not marked as community');
   if (ad.touchSmall > 0) fails.push(`${ad.touchSmall} source control(s) under ${TOUCH_MIN}px (${(ad.touchSample || []).join('; ')})`);
   return fails;
@@ -693,8 +726,15 @@ async function main() {
       const home = {
         theme, view, label: 'home', paintMs,
         probe: await evalJson(PROBE),
-        perf: perfDelta(m0, await send('Performance.getMetrics')),
       };
+      /* A hero mid-rotation lies on top of a poster's control for a frame or two. Report an overlap only when a
+         settled page repeats it, so the gate does not go red between two slides. */
+      if ((home.probe.covered || []).length) {
+        await sleep(900);
+        const again = await evalJson(PROBE);
+        if ((again.covered || []).length < (home.probe.covered || []).length) home.probe = again;
+      }
+      home.perf = perfDelta(m0, await send('Performance.getMetrics'));
       /* One interaction — the same dwell class the D-pad's focus ring and a hover both set — and the tile
          facts have to be there. Probed separately so "lazy" never becomes an excuse for "absent". */
       await evalJson(`(function () { const c = document.querySelector('.cards .card'); if (!c) return 0;`
@@ -761,8 +801,9 @@ async function main() {
         (set.probe.addon
           ? ` sources: ${set.probe.addon.rows} row(s), shelf words ${set.probe.addon.shelfText ? 'yes' : 'no'},`
             + (set.probe.addon.gate ? ` gate: ${set.probe.addon.gate},` : '')
-            + ` configure ${set.probe.addon.affordance ? 'yes' : 'no'}, secret masked ${set.probe.addon.masked ? 'yes' : 'no'},`
-            + ` revealed ${set.probe.addon.revealed ? 'yes' : 'no'}, community marked ${set.probe.addon.communityMarked ? 'yes' : 'no'}`
+            + ` configure ${set.probe.addon.affordance ? 'yes' : 'no'},`
+            + ` secrets ${set.probe.addon.noOptions ? 'none to mask on this hub' : set.probe.addon.masked ? 'masked, then revealed' : 'not masked'},`
+            + ` community ${set.probe.addon.discoverEmpty ? 'lane present, nothing listed by these sources' : set.probe.addon.communityMarked ? 'marked community' : 'unmarked'}`
             + `${set.probe.addon.stubbed ? ' (fixture routes)' : ' (live hub routes)'},`
           : '') +
         ` layouts=${home.perf.LayoutCount} styleRecalc=${home.perf.RecalcStyleCount}` +

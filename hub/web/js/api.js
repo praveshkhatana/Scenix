@@ -233,10 +233,22 @@ export const api = {
    * Settings screenshot carries a debrid token as easily as it carries a title name, and discovery rows
    * arrive marked unreviewed — they answer to whoever runs the host, not to this repository.
    */
-  addonShelf: () => request('/app/v1/addons/shelf', { timeout: 9000 }),
-  addonConfigure: (id, { reveal = false } = {}) => request(
-    `/app/v1/addons/${encodeURIComponent(id)}/configure${reveal ? '?reveal=1' : ''}`, { timeout: 9000 },
-  ),
+  /* The hub answers these two under a wrapper of its own choosing - `{ shelf: [...] }` and `{ addon: {...} }` -
+     so the unwrapping happens once, here, where every screen agrees on what came back. A hub that answers with
+     the rows at the top level still works; a screen should never fail because an extra name got in the way. */
+  addonShelf: async () => {
+    const j = await request('/app/v1/addons/shelf', { timeout: 9000 });
+    const rows = Array.isArray(j) ? j
+      : (j && Array.isArray(j.shelf)) ? j.shelf
+        : (j && Array.isArray(j.addons)) ? j.addons : [];
+    return { addons: rows };
+  },
+  addonConfigure: async (id, { reveal = false } = {}) => {
+    const j = await request(
+      `/app/v1/addons/${encodeURIComponent(id)}/configure${reveal ? '?reveal=1' : ''}`, { timeout: 9000 },
+    );
+    return (j && j.addon) || j || null;
+  },
   setAddonConfig: (id, config) => request(`/app/v1/addons/${encodeURIComponent(id)}/configure`,
     { method: 'POST', body: { config: String(config == null ? '' : config) }, timeout: 25000 }),
   discoverAddons: (q = '') => request(`/app/v1/addons/discover${q ? `?q=${encodeURIComponent(q)}` : ''}`,

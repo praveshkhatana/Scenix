@@ -885,6 +885,12 @@
   :root[data-web-pack="curated"][data-theme="scenix-kids"] .feature-hero { margin-top: calc(108px * var(--s)); }
   :root[data-web-pack="curated"][data-theme="scenix-glass"] .feature-copy,
   :root[data-web-pack="curated"][data-theme="scenix-kids"] .feature-copy { max-width: 68%; }
+  /* At phone width the glass hero anchors both its verbs and its Play control to the bottom-left of one short
+     band, so the Play disc lands on top of the trailer button and a thumb aiming for a clip starts playback.
+     Play moves to the right-hand corner and the verbs keep a clear line of their own; nothing is hidden, both
+     stay in the tab order and above the touch floor. */
+  :root[data-web-pack="curated"][data-theme="scenix-glass"] .feature-play { left: auto; right: calc(18px * var(--s)); }
+  :root[data-web-pack="curated"][data-theme="scenix-glass"] .feature-acts { padding-right: calc(96px * var(--s)); }
   :root[data-web-pack="curated"][data-theme="scenix-ps5"] .bb-thumbs { display: none; }
   :root[data-web-pack="curated"][data-theme="scenix-ps5"] .billboard .bb { bottom: calc(50px * var(--s)); }
   .screen.home[data-home-hero="focused-hub"] .home-billboard .bb-thumbs { display: none; }

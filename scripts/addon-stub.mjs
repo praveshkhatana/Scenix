@@ -78,13 +78,21 @@ function scenixAddonFixtures(FIX) {
       path = u.pathname; search = u.search || '';
     } catch { path = String(url); }
     const method = String((init && init.method) || (typeof input === 'object' && input && input.method) || 'GET').toUpperCase();
-    if (/\/addons\/shelf$/.test(path)) return Promise.resolve(json({ addons: FIX.shelf }));
-    if (/\/addons\/discover$/.test(path)) return Promise.resolve(json({ addons: FIX.discover }));
+    /* Same wrappers hub/index.js answers with, so a fixture run and a live-hub run exercise the same client. */
+    if (/\/addons\/shelf$/.test(path)) return Promise.resolve(json({ shelf: FIX.shelf }));
+    if (/\/addons\/discover$/.test(path)) return Promise.resolve(json({ addons: FIX.discover, curated: false }));
     const conf = path.match(/\/addons\/([^/]+)\/configure$/);
     if (conf) {
       if (method === 'POST') {
         let config = '';
         try { config = String(JSON.parse((init && init.body) || '{}').config || ''); } catch { /* read as empty */ }
+        const asked = decodeURIComponent(conf[1]);
+        const row = (FIX.shelf || []).find((r) => String(r.id) === asked);
+        if (row && row.native) {
+          return Promise.resolve(json({
+            ok: false, status: 400, error: 'this source is built in; it has options, not an address',
+          }, 400));
+        }
         if (!config || /broken/i.test(config)) {
           return Promise.resolve(json({
             ok: false, status: 422, error: 'those options do not answer as an add-on manifest',
@@ -96,7 +104,7 @@ function scenixAddonFixtures(FIX) {
           addon: configure(decodeURIComponent(conf[1]), true),
         }));
       }
-      return Promise.resolve(json(configure(decodeURIComponent(conf[1]), /[?&]reveal=1/.test(search))));
+      return Promise.resolve(json({ addon: configure(decodeURIComponent(conf[1]), /[?&]reveal=1/.test(search)) }));
     }
     return real(input, init);
   };
@@ -112,7 +120,11 @@ export async function routeLive(base, pathname) {
  * stubbing is active, so a green run always says whether it measured live routes or these payloads.
  */
 export async function installAddonFixtures(send, base) {
-  if (await routeLive(base, '/app/v1/addons/shelf') && await routeLive(base, '/app/v1/addons/discover')) return false;
+  /* A hub that mounts the routes is the product path, so it wins by default. SCENIX_ADDON_FIXTURES=force puts the
+     fixtures over the top of it anyway, which is how a run can still assert what a masked key looks like on a hub
+     whose installed sources happen to carry none. */
+  const forced = /^(1|force|yes)$/i.test(String(process.env.SCENIX_ADDON_FIXTURES || ''));
+  if (!forced && await routeLive(base, '/app/v1/addons/shelf') && await routeLive(base, '/app/v1/addons/discover')) return false;
   const sources = await listSources(base);
   const fix = { shelf: shelfRows(sources), discover: discoverRows(sources), token: FIX_TOKEN };
   await send('Page.addScriptToEvaluateOnNewDocument', {
