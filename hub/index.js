@@ -2829,7 +2829,6 @@ function recallRate(who) {
   if (hit.at + PLAY_RATE_MEMORY_MS < Date.now()) { rateMemory.delete(k); return null; }
   return hit;
 }
-
 function listAlternatives(candidates, source, title, ep = null) {
   const others = candidates.filter((s) => s !== source);
   // A copy whose parenthetical names a different title, or whose own SxxEyy is another episode,
@@ -3379,6 +3378,10 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
   // one is known to stall. A source that is not a torrent gets the same standing as one that fits,
   // because it is the 70 Mbps HTTP path rather than the 1 Mbps BitTorrent one. The viewer asked for top
   // quality and gets the top quality that plays — which is what "Auto" means in a paid app.
+  // What this pipe can carry, for the purpose of seating. Only a measurement of the swarm path counts:
+  // measured tonight, the panel's read of this hub ran at 23 Mbps through loopback while the swarm behind
+  // the hub carried 0.7, so a client's own downlink number describes a different pipe and seats nothing.
+  const seatLinkMbps = () => swarmMbps;
   const fitRank = (s) => {
     // On this device a copy larger than its free cache minus the reserve it keeps for everything else
     // does not fit, whatever the swarm says: its own engine refuses it, after the press has spent its
@@ -3386,7 +3389,18 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
     // the player discover it twenty seconds later.
     if (engineRoom != null && s && s.kind === 'torrent' && Number(s.sizeBytes) > 0
         && Number(s.sizeBytes) > engineRoom - CLIENT_ENGINE_RESERVE_BYTES) return Number(s.sizeBytes);
-    if (!swarmMbps || !s || s.kind !== 'torrent') return -1;
+    const link = seatLinkMbps();
+    if (!s || s.kind !== 'torrent') return -1;
+    // Nothing has been measured through this engine yet - the first press of a session. An unknown pipe is
+    // not a wide one: measured on the household hub (TorrServer :8090, imdb:tt7526136), the first walk of
+    // a session seated 2160p/4.6 GB ahead of everything because quality was the only remaining tiebreak,
+    // then spent the press on copies its 0.7 Mbps could never feed. Until the pipe is known, the copy with
+    // the smallest claim on it takes the seat. This is seating only; the ladder the viewer reads is still
+    // quality then size, and the first measurement replaces this guess from the next press onward.
+    if (link == null) {
+      const blind = s._streamId ? null : ranking.estimateMbps(s, kept);
+      return blind == null ? -1 : blind;
+    }
     // A season pack's `sizeBytes` is the whole season, while this press plays one file inside it.
     // Judged on that number a 2.4 GB pack needs 45 Mbps against this swarm's 2 and sorts behind every
     // per-episode copy — which is how the pack the engine already had open never took a seat. The
@@ -3397,7 +3411,7 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
       ? ranking.estimateMbps({ ...s, sizeBytes: inside }, kept)
       : (s._streamId ? null : ranking.estimateMbps(s, kept));
     if (!need) return -1; // an adaptive ladder has no fixed bitrate; it adjusts itself
-    return need <= swarmMbps * fitCeiling ? 0 : need;
+    return need <= link * fitCeiling ? 0 : need;
   };
   // The seats keep their known-bad order under the fit pass: fitRank reorders WITHIN a rankDown tier,
   // it may not promote past one. Reordering by fit alone let a dead hoster link and an aggregator's
@@ -3405,9 +3419,14 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
   // led every time, while five working torrent copies waited below the 5-second budget.
   queue.sort((a, b) => (rankDown(a) - rankDown(b)) || (fitRank(a) - fitRank(b)));
   if (process.env.PLAY_DEBUG) {
+    const seenLink = seatLinkMbps();
     log('PLAY QUEUE', identity, queue.length + ' seats: '
       + queue.map((s) => (s._addon || '?') + '/' + rankDown(s) + '/' + fitRank(s)
-        + ':' + String(labelOf(s)).slice(0, 22)).join(' | ').slice(0, 700));
+        + ':' + String(labelOf(s)).slice(0, 22)).join(' | ').slice(0, 700)
+      // Which number ordered this walk, so "why did the 2160p lose" is answered from the log rather than
+      // argued about. Copies demoted by the margin are never tried, so they never appear in tried[].
+      + ' | link=' + (seenLink == null ? 'unknown' : seenLink.toFixed(2))
+      + ' fits-under=' + (seenLink == null ? '?' : (seenLink * fitCeiling).toFixed(2)));
   }
   // An explicit copy is the only copy this press may start: "try this copy" is a person's decision,
   // and the answer is either that copy or an honest refusal. Copies past the first seats are only

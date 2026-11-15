@@ -58,6 +58,12 @@ const SHELVES = {
     { infoHash: 'bbbb2222bbbb2222bbbb2222bbbb2222bbbb0002', name: '720p', videoSize: 900000000 },
     { infoHash: 'bbbb2222bbbb2222bbbb2222bbbb2222bbbb0009', name: '480p', videoSize: 500000000 },
   ],
+  // A pipe nobody has measured yet, two copies of one film, the shelf saying the same thing about both.
+  // Only the size of the claim on the link can order these; quality alone seated the 4.3 GB copy first.
+  tt0000024: [
+    { infoHash: 'dddd4444dddd4444dddd4444dddd4444dddd0009', name: '2160p', videoSize: 4300000000, people: '👤 900' },
+    { infoHash: 'dddd4444dddd4444dddd4444dddd4444dddd0008', name: '1080p', videoSize: 900000000, people: '👤 900' },
+  ],
   // Nothing alive: the walk must still stop and say so.
   tt0000023: [
     { infoHash: 'cccc3333cccc3333cccc3333cccc3333cccc0001', name: '1080p', videoSize: 2000000000, people: '👤 1' },
@@ -70,6 +76,8 @@ const SHELVES = {
 const LIVE = new Set([
   'aaaa1111aaaa1111aaaa1111aaaa1111aaaa0009', // stated by the shelf as 3,340 seeders
   'bbbb2222bbbb2222bbbb2222bbbb2222bbbb0009', // stated nowhere: only the engine knows it is warm
+  'dddd4444dddd4444dddd4444dddd4444dddd0009',
+  'dddd4444dddd4444dddd4444dddd4444dddd0008',
 ]);
 const ENGINE_HELD = new Set(['bbbb2222bbbb2222bbbb2222bbbb2222bbbb0009']);
 
@@ -241,6 +249,17 @@ async function main() {
     String((health.gateway || {}).engine || '') === engineUrl,
     `api=${(health.gateway || {}).api} engine=${(health.gateway || {}).engine}`);
 
+  // ---- Nobody has measured this pipe yet (first press of a session). ----
+  const blind = await press(port, 'tt0000024');
+  const queueLine = (title) => (hub.getLog().split('\n').filter((l) => l.includes('PLAY QUEUE') && l.includes(title)).pop() || '');
+  const blindLine = queueLine('tt0000024');
+  record('an unmeasured pipe seats the copy that asks least of it, not the biggest one',
+    /seats: [^|]*1080p/.test(blindLine),
+    blindLine.replace(/^.*seats: /, '').slice(0, 170));
+  record('and says out loud that it is seating without a measurement',
+    /link=unknown/.test(blindLine),
+    blindLine.slice(-90));
+
   // ---- The shelf states peers: the alive copy must be seated first. ----
   const live = await press(port, 'tt0000021');
   const chosenHash = String((live.json.torrent || {}).hash || '');
@@ -248,7 +267,10 @@ async function main() {
     live.status === 200 && chosenHash === SHELVES.tt0000021[2].infoHash,
     `${live.status} mode=${live.json.mode} hash=${chosenHash.slice(0, 8)} in ${live.ms}ms ` +
     `(tried: ${(live.json.tried || []).join(' | ').slice(0, 160)})`);
-  const queueLine = (title) => (hub.getLog().split('\n').filter((l) => l.includes('PLAY QUEUE') && l.includes(title)).pop() || '');
+  record('the seating states its link instead of guessing one when nothing judgeable was read',
+    /link=unknown fits-under=\?/.test(queueLine('tt0000021'))
+      || /link=\d/.test(queueLine('tt0000021')),
+    queueLine('tt0000021').slice(-60));
   record('the first copy the walk asked its engine about was the live one',
     /480p/.test(String((live.json.tried || [])[0] || '')),
     `first asked: ${String((live.json.tried || [])[0] || '(nothing)').slice(0, 90)}`);
