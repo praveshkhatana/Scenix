@@ -11,7 +11,9 @@ import { el, clear, posterImg, toast } from '/ui/js/dom.js';
 import * as focus from '/ui/js/focus.js';
 import { icon } from '/ui/js/icons.js';
 import { token } from '/ui/js/theme.js';
-import { billboard, rowFor, cardFor, lazyMount, dropMountedRows } from '/ui/js/plugins.js';
+import { billboard, rowFor, cardFor, lazyMount, dropMountedRows, reactionControl, castNames,
+  ratingOf, openTrailer } from '/ui/js/plugins.js';
+import { feature } from '/ui/js/features.js';
 import { startPreview, stopPreview } from '/ui/js/video.js';
 import { session, rememberFocus } from '/ui/js/state.js';
 import { paintAvatar } from '/ui/js/avatars.js';
@@ -295,8 +297,13 @@ export function screen(ctx) {
     });
     items.forEach((item, index) => {
       const title = String(item.title || 'Selected title');
-      const plate = el('button', {
-        class: 'feature-card', type: 'button',
+      /* The plate used to be one <button>, which left no legal place for anything else a featured title can
+         do — so Glass and Kids pages showed a title, a year and Play, and every other pack's hero carried
+         the trailer, the score and the names. It is a role="button" surface now: the plate still plays on a
+         click or an OK (the focus engine activates whatever the ring stands on with .click()), and the
+         trailer and reaction controls are real buttons inside it that stop the press from reaching the play. */
+      const plate = el('div', {
+        class: 'feature-card', role: 'button',
         dataset: { identity: item.identity || '', i: String(index) },
         'aria-label': `Play ${title}`,
         onclick: () => ctx.play(item),
@@ -307,17 +314,38 @@ export function screen(ctx) {
       if (item.match) facts.push(`${item.match}% match`);
       if (item.year) facts.push(String(item.year));
       if (item.maturity) facts.push(String(item.maturity));
+      /* The same registry the billboard consults: a pack that never mentions these gets them anyway, and a
+         pack that says off is the only thing that removes one (js/features.js). */
+      const rating = feature('heroRating') ? ratingOf(item) : null;
+      const cast = feature('heroCast') ? castNames(item, 3) : [];
+      const acts = [];
+      if (!item.live && feature('heroTrailer')) {
+        acts.push(el('button', {
+          class: 'r trailer', type: 'button', dataset: { act: 'trailer' },
+          title: 'Play trailer', 'aria-label': `Play the trailer for ${title}`,
+          onclick: (e) => { e.stopPropagation(); openTrailer(item, ctx); },
+        }, icon('film')));
+      }
+      if (feature('heroRate')) acts.push(reactionControl(item, { label: title }));
       plate.append(
         art,
         el('span', { class: 'feature-wash', 'aria-hidden': 'true' }),
         el('span', { class: 'feature-copy' },
           el('span', { class: 'feature-title', text: title }),
-          facts.length ? el('span', { class: 'feature-meta', text: facts.join(' · ') }) : null),
+          facts.length ? el('span', { class: 'feature-meta', text: facts.join(' · ') }) : null,
+          rating ? el('span', { class: 'feature-rating rate-readout' },
+            el('b', { text: `★ ${rating.value.toFixed(1)}` }), el('small', { text: rating.source })) : null,
+          cast.length ? el('span', { class: 'feature-cast bb-cast' },
+            el('span', { class: 'lbl', text: 'With' }), el('b', { text: cast.join(', ') })) : null,
+          acts.length ? el('span', { class: 'feature-acts exp-acts' }, ...acts) : null),
         el('span', { class: 'feature-play', 'aria-hidden': 'true' },
           el('span', { class: 'feature-play-disc' }, icon('play', { solid: true })),
           el('span', { text: 'Play' })));
       plate.addEventListener('focus', () => prewarm(item));
       focus.focusable(plate);
+      // The verbs are stops in the same band the plate belongs to, so a remote reaches them without
+      // leaving the hero; a pointer reaches them without any walk at all.
+      for (const b of plate.querySelectorAll('.feature-acts button')) focus.focusable(b);
       host.appendChild(plate);
     });
     host.__items = items;
@@ -415,8 +443,10 @@ export function screen(ctx) {
     }, ms);
   }
 
-  async function previewBillboard(slot) {
-    if (!previewsAreEnabled()) return;
+  async function previewBillboard(slot, { force = false } = {}) {
+    // `preview.enabled` decides whether a clip starts on its own while the ring walks past. Pressing
+    // Trailer is a request, not an autoplay, so it is not governed by that flag.
+    if (!force && !previewsAreEnabled()) return;
     const item = slot.__items[slot.__index()];
     if (!item || dead) return;
     const trailer = await getTrailer(item.identity, session.profile && session.profile.id);

@@ -624,7 +624,7 @@ export function screen(ctx) {
     addShortcut('sources', 'Sources', 'Discover, install, and manage the sources this Hub can use.', 'Open');
     addShortcut('household', 'Household', 'Profiles, kids safety, and household-wide account choices.', 'Open');
     addShortcut('access', 'Access & safety', 'Protect settings and profile changes with the household PIN.', 'Open');
-    addShortcut('hub', 'This Hub', 'Hub identity, cache, maintenance, and diagnostics.', 'Open');
+    addShortcut('hub', 'This Hub', 'Who this hub is, what it has stored, and how to keep it running.', 'Open');
     if (shortcutCount) parent.appendChild(shortcuts);
   }
 
@@ -653,8 +653,8 @@ export function screen(ctx) {
 
   function buildAppearance(parent) {
     if (themeChoices.length) {
-      const g = group('Theme', 'Choose a look this browser and connected TV both ship. TV-only layouts stay on that television.');
-      pickRow(g, 'Theme', 'Only layouts with synchronized shared tokens appear here. Changing it reloads the browser.', themeChoices.map((theme) => theme.id),
+      const g = group('Theme', 'Choose how the app looks. Every theme carries the same controls and information; a look made only for televisions stays on that television.');
+      pickRow(g, 'Theme', 'Applies to every screen, on this browser and on TVs connected to this hub. The page reloads after you choose.', themeChoices.map((theme) => theme.id),
         (setting && setting.theme) || 'scenix-dark',
         (id) => { const theme = themeChoices.find((choice) => choice.id === id); return theme ? theme.name : id; },
         async (id) => {
@@ -2371,14 +2371,14 @@ export function screen(ctx) {
     if (includeSourcePacks && setting && caps.addonAdmin) {
       const packs = [
         {
-          key: 'igc', title: 'IGC source pack',
+          key: 'igc', title: 'Picture sources you added',
           note: 'Your own picture sources. The address may contain {title}, {year}, {type}, {season}, {episode}, {identity} and {lang} — a template with {lang} becomes one row per language.',
           addLabel: 'Add a picture source',
           addNote: 'Type a name, an address, and the languages it carries. The hub lists it beside the copies from every other source; nothing about it is written into the app.',
           urlNote: 'The direct address of a copy, or a template like https://example.org/play?name={title}&year={year}&lang={lang}.',
         },
         {
-          key: 'audio', title: 'Audio-only pack',
+          key: 'audio', title: 'Audio-only sources you added',
           note: 'Rows that carry only audio: a dub in another language, a separate commentary track. The hub mixes one of these into a picture that lacks your language; they are never offered as the picture themselves.',
           addLabel: 'Add an audio source',
           addNote: 'One language per row is the useful shape: the hub picks the row that matches the language you asked for.',
@@ -2462,7 +2462,7 @@ export function screen(ctx) {
 
     // The readout is for whoever fixes the box, not for whoever watches: it stays one deliberate step
     // behind a switch, so a viewer walking the pane never reads a wall of capability jargon.
-    if (includeDiagnostics) toggle(parent, 'Show advanced', 'What this hub reports about itself right now: the address it was reached on, what it can do, and what it last tried.',
+    if (includeDiagnostics) toggle(parent, 'Hub details', 'The technical readout: the address this page reached the hub on, what the hub said it can do, and whether it answers. Nothing here needs changing to watch something.',
       diagOpen, async (v) => {
         diagOpen = v;
         if (v) {
@@ -2486,7 +2486,7 @@ export function screen(ctx) {
   function buildDiag() {
     const canPrefs = !!caps.prefsEdit;
     const canHub = !!caps.settingsAdmin;
-    const d = el('div', { class: 'diag' }, el('h4', { text: 'Diagnostics' }));
+    const d = el('div', { class: 'diag' }, el('h4', { text: 'What this hub reports' }));
     const row = (k, v, cls) => d.appendChild(el('div', { class: 'dr' }, el('b', { text: k }), el('span', { class: cls || '', text: String(v) })));
     row('Address used', apiBase());
     row('Player in use', backendName() === 'native' ? 'TV shell player' : 'Browser video');

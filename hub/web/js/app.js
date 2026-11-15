@@ -92,7 +92,13 @@ const ctx = {
   toast,
   px,
   token,
-  open(item) { if (item && item.identity) navigate('detail', item.identity); },
+  open(item, opts) {
+    if (!item || !item.identity) return;
+    // A surface that asks for the trailer is not asking for a different page, it is asking this one to
+    // arrive already playing the clip, which the title page can do and a tile cannot.
+    const q = opts && opts.trailer ? new URLSearchParams({ trailer: '1' }) : null;
+    navigate('detail', item.identity, q);
+  },
   play(item, opts) {
     if (!item || !item.identity) return;
     if (item.type === 'channel' || item.live) state.session.zapping = item.identity;
@@ -129,7 +135,7 @@ const ctx = {
     const on = state.toggleMyList(item.identity);
     toast(on ? `${item.title} is in your list` : `Removed from your list`);
     document.querySelectorAll(`.card[data-identity="${cssEscape(item.identity)}"]`).forEach((n) => {
-      const plus = n.querySelector('.exp .r:nth-child(2) .ico');
+      const plus = n.querySelector('.exp [data-act="list"] .ico');
       if (plus) plus.replaceWith(icon(on ? 'check' : 'plus'));
     });
   },
@@ -887,6 +893,11 @@ let splashAt = Date.now();
  * paint the profile grid in a fallback font and re-lay it out when the real face arrives.
  */
 async function hideBoot() {
+  /* The intro is a beat, not a lock on the page. The landing screen is already mounted underneath, so from
+     this moment the splash stops being an input surface: a full-screen layer that swallows the first
+     tap/OK for `boot.minMs` reads as a hub that does not answer. */
+  const early = bootEl();
+  if (early) early.classList.add('clickthrough');
   const min = Number(token('boot', 'minMs', 1500));
   const left = min - (Date.now() - splashAt);
   if (left > 0) await new Promise((r) => setTimeout(r, left));

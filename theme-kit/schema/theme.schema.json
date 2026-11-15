@@ -91,7 +91,8 @@
         "focus": { "$ref": "#/$defs/tokenGroup" },
         "anim": { "$ref": "#/$defs/tokenGroup" },
         "player": { "$ref": "#/$defs/tokenGroup" },
-        "pack": { "$ref": "#/$defs/tokenGroup" }
+        "pack": { "$ref": "#/$defs/tokenGroup" },
+        "features": { "$ref": "#/$defs/featuresGroup" }
       }
     },
     "assets": {
@@ -163,6 +164,13 @@
           }
         ]
       }
+    },
+    "featuresGroup": {
+      "type": "object",
+      "description": "The facts and verbs a screen draws by default - the clip, the reaction, the cast line, the score. A pack lists only what it turns off: an absent key means shown, which is the normal case. Only these keys are legal and each takes on or off, so a typo cannot delete a feature; a value that is neither is rejected here and drawn anyway at runtime, with a warning.",
+      "minProperties": 1,
+      "propertyNames": { "enum": ["heroTrailer", "heroRate", "heroCast", "heroRating", "heroPreview", "cardTrailer", "cardRate", "cardRating", "cardCast", "cardMatch", "cardPreview", "detailTrailer", "detailRate", "detailCast", "detailRating"] },
+      "additionalProperties": { "enum": [true, false, "on", "off"] }
     },
     "typeRamp": {
       "type": "object",

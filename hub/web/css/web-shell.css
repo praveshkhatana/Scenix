@@ -172,3 +172,105 @@
     transition-duration: 1ms;
   }
 }
+
+/* ==========================================================================
+   A mouse is not a remote, and a finger is not a mouse.
+
+   The layer above adapts the shell to a fine pointer on a wide screen, which left two whole classes of
+   device with nothing: a laptop user who never touches a D-pad (no hover state on the content itself),
+   and every phone and tablet (no cursor, no hover, TV-sized targets scaled down again by `--s`).
+   These blocks are additive state layers and hit-target sizes only. They never change what a theme
+   composes, and the sizing block is width-gated so a TV browser that reports a coarse pointer still
+   gets the authored 10-foot geometry.
+   ========================================================================== */
+
+/* Hover reveals the decisions a tile carries, for the one input that can hover without pressing.
+   Nothing moves: the strip appears inside the tile's own edges, so a sweeping mouse cannot reflow a row. */
+@media (hover: hover) {
+  .card:hover .cap,
+  .card:hover .exp { opacity: 1; transition-delay: 0ms; }
+  .bb-thumb:hover { opacity: 1; }
+  .bb-dot:hover { background: var(--ink2); }
+}
+
+/* A touchscreen laptop is a fine-pointer machine that also gets tapped: it keeps discoverable scrollbars
+   wherever it has them, independent of which input the media query happens to call "primary". */
+@media (any-pointer: fine) {
+  .screen, .settings-rail, .settings-pane, .mbox.source-detail, .wlist {
+    scrollbar-width: thin;
+    scrollbar-color: var(--line) transparent;
+  }
+}
+
+/* Finger ergonomics. Measured reason this exists: at 390x844 the scale floor puts `--s` at 0.72, so a
+   control authored at 42 TV pixels arrives at 30 px, and the browser had no rule anywhere that said
+   "a thumb needs 44". These are minimums, not new proportions — the theme still decides what a button
+   looks like. The width ceiling keeps a 10-foot canvas on the authored remote geometry; a television
+   browser is also the one device class that reports an emulated fine pointer rather than a coarse one, so
+   in practice this layer reaches phones and tablets and stops there. */
+@media (pointer: coarse) and (max-width: 1440px) {
+  :root { --touch-min: 44px; }
+
+  /* No double-tap zoom on every press, and no grey flash over a poster the theme just drew. */
+  button, a, input, select, textarea, [role="button"], [data-f] {
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  /* `min-*` rather than `width/height`: a pack may size a control for its own composition, and the thumb
+     minimum is a floor under that, not a replacement for it. */
+  .nav-item { min-height: var(--touch-min); display: inline-flex; align-items: center; }
+  .nav-icon, .nav .avatar-chip, .avatar-chip { min-width: var(--touch-min); min-height: var(--touch-min); }
+  /* The glass/kids header sizes its own profile pill, so the floor has to out-specify that pack rule to
+     be a floor at all — same for the brand button, which is the shortest thing in the bar. */
+  .screen.home .home-owned-nav .home-owned-profile.avatar-chip { min-width: var(--touch-min); height: auto; }
+  .avatar .pedit { min-width: 40px; min-height: 40px; }
+
+  /* A strip of six round buttons inside a 150 px tile has to stop shrinking to fit, or the target the
+     finger aims at is 24 px wide no matter what the rule says. */
+  .exp .exp-acts { flex-wrap: wrap; }
+  .exp .exp-acts > * { flex: none; }
+  .exp .r { min-width: var(--touch-min); min-height: var(--touch-min); }
+  .exp .r .ico { width: 22px; height: 22px; }
+
+  .bb-btns .btn { min-height: var(--touch-min); }
+  .bb-btns .round, .bb-btns .rate .r { min-width: var(--touch-min); min-height: var(--touch-min); }
+  .bb-btns .rate .r .ico { width: 24px; height: 24px; }
+
+  .detail-actions .btn, .detail-actions .round { min-height: var(--touch-min); min-width: var(--touch-min); }
+  .detail-actions .rate .r { min-width: var(--touch-min); min-height: var(--touch-min); }
+
+  /* A shelf's own verbs are text buttons, and text buttons are where a small screen forgets a finger. */
+  .explore, .row-head button, .sect-title button { min-height: var(--touch-min); display: inline-flex; align-items: center; }
+  .feature-card .feature-acts .r { min-width: var(--touch-min); min-height: var(--touch-min); }
+  .brand { min-height: var(--touch-min); min-width: var(--touch-min); }
+  .nav-item { min-width: var(--touch-min); }
+  /* The hero's pager is a row of 8px marks on a phone. They stay marks — the button around each one grows
+     to a thumb and paints its own dot, so nothing about the layout moves and every dot is still tappable.
+     A finger should not have to aim at a dot smaller than a fingernail. */
+  .bb-dots { gap: 0; }
+  .bb-dot {
+    width: var(--touch-min); height: var(--touch-min); min-width: var(--touch-min); min-height: var(--touch-min);
+    display: inline-flex; align-items: center; justify-content: center;
+    background: none; border: 0; border-radius: 0; transform: none;
+  }
+  .bb-dot::after {
+    content: ""; display: block; width: calc(11px * var(--s)); height: calc(11px * var(--s));
+    border-radius: 999px; background: rgba(255, 255, 255, .22); border: 1px solid rgba(255, 255, 255, .28);
+  }
+  .bb-dot.on::after { background: var(--brand); border-color: transparent; transform: scaleX(2.4); }
+
+  /* Settings is where a finger spends the most time: rows are the target, so rows get the height. */
+  .sitem { min-height: var(--touch-min); }
+  .settings-pane .li { min-height: calc(var(--touch-min) + 12px); }
+  .settings-pane .chip { min-height: 40px; }
+  .keys .key, .p9 .key { min-height: var(--touch-min); }
+
+  /* A scroll region with no visible bar reads as a page that does not scroll. */
+  .screen, .settings-rail, .settings-pane, .wlist { scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
+}
+
+/* The intro holds for `boot.minMs` while the landing screen mounts underneath it. Once it is lifting it
+   must be out of the pointer path entirely, not merely transparent — an invisible full-screen layer is
+   exactly what a phone tap lands on. */
+.boot.gone { visibility: hidden; pointer-events: none; }

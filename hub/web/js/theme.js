@@ -11,6 +11,8 @@
 
 const TOKEN_PATH = '/ui/assets/theme.json';
 
+import { applyFlags } from '/ui/js/features.js';
+
 let T = {};
 
 /*
@@ -200,6 +202,10 @@ function applyPack() {
     if (typeof value === 'number' && lengthKey.test(key)) setLen(name, value);
     else if (typeof value === 'number' || typeof value === 'boolean' || typeof value === 'string') setVar(name, String(value));
   }
+  /* Which facts a surface must carry is resolved here, once per pack, and mirrored onto the document:
+     a pack that says nothing about a feature keeps it, and the harness can read `data-fx-*` to prove that
+     anything missing was switched off on purpose. See js/features.js. */
+  applyFlags(root);
 }
 
 /**

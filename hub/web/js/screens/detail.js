@@ -22,12 +22,13 @@ import { icon } from '/ui/js/icons.js';
 import { api } from '/ui/js/api.js';
 import { session, rememberMeta, metaCache, inMyList } from '/ui/js/state.js';
 import { clock, runtime, langList, since, episodeLabel, seasonLabel, maturityLabel, timeLeft, initials } from '/ui/js/format.js';
-import { rowFor, lazyMount, dropMountedRows } from '/ui/js/plugins.js';
+import { rowFor, lazyMount, dropMountedRows, reactionControl } from '/ui/js/plugins.js';
 import { startPreview, stopPreview } from '/ui/js/video.js';
 import { pushHandler, popHandler } from '/ui/js/input.js';
 import { token } from '/ui/js/theme.js';
+import { feature } from '/ui/js/features.js';
 
-export function screen(ctx, identity) {
+export function screen(ctx, identity, route) {
   const root = el('div', { class: 'screen detail' });
   const cached = metaCache.get(identity);
   let item = cached || null;
@@ -96,6 +97,15 @@ export function screen(ctx, identity) {
     if (Array.isArray(item.sources) && item.sources.some((s) => /1080|2160|4k|uhd/i.test(String(s.quality || '')))) {
       mat.appendChild(el('span', { class: 'hdbadge', text: 'HD' }));
     }
+    /* The hub's own score, whenever the hub has one. It used to be listed in "What this hub knows" and
+       nowhere a viewer looks, which is where eight of the "this theme hides the rating" reports came from. */
+    const rraw = item.rating;
+    const rval = rraw && typeof rraw === 'object' ? Number(rraw.value) : Number(rraw);
+    if (feature('detailRating') && Number.isFinite(rval) && rval > 0) {
+      mat.appendChild(el('span', { class: 'dh-rating' },
+        el('b', { text: `★ ${rval.toFixed(1)}` }),
+        el('small', { text: (rraw && rraw.source) ? String(rraw.source) : 'on this hub' })));
+    }
     if (Number(item.match) > 0) mat.appendChild(el('span', { class: 'tagq g', text: `${item.match}% match` }));
     if (mat.childNodes.length) dh.appendChild(mat);
 
@@ -112,7 +122,7 @@ export function screen(ctx, identity) {
 
     /* Actions: Play, or Resume with the time actually left; the list; and what the hub really has. */
     const prog = item.progress || null;
-    playBtn = el('button', { class: 'btn big red', type: 'button', onclick: () => play() },
+    playBtn = el('button', { class: 'btn big red', type: 'button', dataset: { act: 'play' }, onclick: () => play() },
       icon('play', { solid: true }),
       el('span', { text: prog && prog.positionMs > 5000 ? 'Resume' : (item.live ? 'Watch live' : 'Play') }));
     if (prog && prog.positionMs > 5000 && Number(item.durationMs) > 0) {
@@ -121,7 +131,7 @@ export function screen(ctx, identity) {
     focus.focusable(playBtn);
 
     const on = inMyList(item.identity);
-    const listBtn = el('button', { class: 'btn big ghost', type: 'button',
+    const listBtn = el('button', { class: 'btn big ghost', type: 'button', dataset: { act: 'list' },
       'aria-label': on ? 'Remove from your list' : 'Add to your list',
       onclick: () => {
         ctx.list(item);
@@ -138,7 +148,7 @@ export function screen(ctx, identity) {
     // is the exact thing people ask for mid-film. It rewinds the hub's record, then plays.
     let restartBtn = null;
     if (prog && prog.positionMs > 5000) {
-      restartBtn = el('button', { class: 'btn big ghost', type: 'button',
+      restartBtn = el('button', { class: 'btn big ghost', type: 'button', dataset: { act: 'restart' },
         'aria-label': 'Start over from the beginning',
         onclick: () => {
           api.resetProgress({ profile: session.profile && session.profile.id, identity: item.identity })
@@ -155,12 +165,33 @@ export function screen(ctx, identity) {
       focus.focusable(restartBtn);
     }
 
-    const infoBtn = el('button', { class: 'round', type: 'button', 'aria-label': 'What this hub knows',
+    const infoBtn = el('button', { class: 'round', type: 'button', dataset: { act: 'info' },
+      'aria-label': 'What this hub knows',
       title: 'What this hub knows', onclick: () => showRecord() }, icon('info'));
     focus.focusable(infoBtn);
 
-    dh.appendChild(el('div', { class: 'detail-actions' },
-      ...(restartBtn ? [playBtn, restartBtn, listBtn, infoBtn] : [playBtn, listBtn, infoBtn])));
+    /* The verb set a title page owes a viewer: play it, see the clip, say what you think, keep it. Trailer
+       and reaction used to exist only inside the episode strip (series) or not at all, so a film's page —
+       or any theme that never mentioned them — looked like a theme that had lost features. */
+    const acts = [playBtn];
+    if (restartBtn) acts.push(restartBtn);
+    if (!item.live && feature('detailTrailer')) {
+      const trailerBtn = el('button', {
+        class: 'btn big ghost', type: 'button', dataset: { act: 'trailer' },
+        'aria-label': 'Play trailer', onclick: () => playTrailer(),
+      }, icon('film'), 'Trailer');
+      focus.focusable(trailerBtn);
+      acts.push(trailerBtn);
+    }
+    acts.push(listBtn);
+    if (feature('detailRate')) {
+      const rate = reactionControl(item, { label: item.title || 'this title' });
+      rate.classList.add('big');
+      rate.querySelectorAll('.r').forEach((b) => focus.focusable(b));
+      acts.push(rate);
+    }
+    acts.push(infoBtn);
+    dh.appendChild(el('div', { class: 'detail-actions' }, ...acts));
 
     // Netflix shows where you stopped right under the buttons: a thin track with the watched part filled
     // in brand red. The Play button already says "Resume · N left"; this is the wordless version of it.
@@ -550,6 +581,15 @@ export function screen(ctx, identity) {
   const offs = [];
   let handler = null;
 
+  /* A tile's Trailer button does not send the viewer to a different page, it sends them here already asked
+     for the clip (`#/detail/<id>?trailer=1`). Quiet when there is none: the page they wanted is up. */
+  function maybeTrailer() {
+    const q = route && route.query;
+    const wants = q && typeof q.get === 'function' ? q.get('trailer') === '1' : /trailer=1/.test(String(q || ''));
+    if (!wants || !item || item.live || !feature('detailTrailer')) return;
+    playTrailer(true);
+  }
+
   async function load() {
     const pid = session.profile && session.profile.id;
     // Asked for beside the record so the first paint can already quote the hub's shelves. Arriving from
@@ -565,6 +605,7 @@ export function screen(ctx, identity) {
     };
     pushHandler(handler);
     focus.focusDefault(root.querySelector('.detail-actions .btn'));
+    maybeTrailer();
   }
 
   if (item) {
@@ -572,6 +613,7 @@ export function screen(ctx, identity) {
     handler = (e, key) => ((key === 'MediaPlayPause' || key === 'PlayPause') ? (play(), true) : false);
     pushHandler(handler);
     focus.focusDefault(root.querySelector('.detail-actions .btn'));
+    maybeTrailer();
   } else {
     load();
   }

@@ -341,6 +341,10 @@
   inset: 0;
   width: 100%;
   height: 100%;
+  /* The still is decoration inside a plate that already answers to a click. It fills the plate and is
+     painted after the copy, so on a phone - where the art covers everything - it swallowed taps aimed at
+     Trailer and the thumbs next to it. The wash beside it is already inert for the same reason. */
+  pointer-events: none;
 }
 :root[data-web-pack="curated"][data-home-layout="glass"] .feature-art img,
 :root[data-web-pack="curated"][data-home-layout="kids"] .feature-art img { object-fit: cover; }
@@ -359,6 +363,14 @@
   max-width: 72%;
   pointer-events: none;
 }
+/* The text column of a plate is inert so the plate itself reads as one target. That also switched off the
+   verbs living inside it: on the glass and kids plates a mouse or a thumb could not press Trailer, like or
+   dislike at all - only the D-pad ring could reach them, because the focus engine presses the element
+   directly. Text stays inert; the controls answer to a pointer again. */
+.feature-copy .feature-acts,
+.feature-copy .feature-acts > *,
+.feature-play,
+.feature-play * { pointer-events: auto; }
 .feature-title {
   font-size: clamp(20px, calc(34px * var(--s)), 38px);
   font-weight: 800;
@@ -372,6 +384,68 @@
   font-weight: 600;
   line-height: 1.25;
 }
+.feature-copy {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+}
+/* A featured plate is a pitch, not just a poster with a name on it: the score, the names and the clip are
+   what decide a watch. They live in the copy block, so a pack that wants them elsewhere moves the copy
+   block and nothing else. */
+.feature-rating {
+  display: inline-flex;
+  align-items: baseline;
+  gap: calc(6px * var(--s));
+  font-weight: 800;
+}
+.feature-rating b { font-size: clamp(14px, calc(19px * var(--s)), 22px); }
+.feature-rating small { font-size: clamp(10px, var(--t-meta), 14px); font-weight: 500; opacity: .7; }
+.feature-cast {
+  max-width: 88%;
+  overflow: hidden;
+  font-size: clamp(11px, calc(15px * var(--s)), 17px);
+  line-height: 1.3;
+  opacity: .85;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.feature-cast .lbl {
+  margin-right: calc(7px * var(--s));
+  font-size: clamp(9px, calc(11px * var(--s)), 12px);
+  letter-spacing: .07em;
+  text-transform: uppercase;
+  opacity: .65;
+}
+.feature-acts {
+  display: flex;
+  gap: calc(10px * var(--s));
+  align-items: center;
+  margin-top: calc(6px * var(--s));
+  z-index: 3;
+}
+/* A plate draws its art and its lettering as siblings of the row that carries the verbs, and whoever is
+   later in the markup wins the hit test. On a phone the poster fills the plate, so a thumb aimed at
+   Trailer was landing on artwork instead. Flex items take a stacking order without being moved, so the
+   interactive rows simply sit above the plate's own layers: a mouse, a finger and the ring now all reach
+   the same control. */
+.feature-copy > .feature-acts, .feature-acts, .bb-btns, .bb-thumbs, .bb-dots { position: relative; z-index: 3; }
+.feature-acts .r {
+  display: grid;
+  width: calc(44px * var(--s));
+  height: calc(44px * var(--s));
+  place-content: center;
+  border: calc(1px * var(--s)) solid currentColor;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, .28);
+  color: inherit;
+  cursor: pointer;
+  transition: transform var(--focus-ms) ease-out;
+}
+.feature-acts .r .ico { width: calc(21px * var(--s)); height: calc(21px * var(--s)); }
+.feature-acts .r.foc { transform: scale(1.08); }
+.feature-acts .r[aria-pressed="true"] { background: var(--brand); border-color: transparent; color: var(--on-brand, #000); }
+.feature-acts .rate { display: inline-flex; gap: calc(8px * var(--s)); }
+
 .feature-play {
   position: absolute;
   z-index: 3;
@@ -975,7 +1049,16 @@
   }
   .screen.home[data-home-navigation="none"] .home-owned-brand,
   .screen.home[data-home-navigation="none"] .home-owned-profile-name { display: none; }
-  .screen.home[data-home-navigation="none"] .home-owned-sections { max-width: none; }
+  /* The wordmark is hidden at phone width, which used to slide every item one track left: the section
+     strip took the first column's max-content width and ran underneath the household controls, so "Games"
+     sat behind the profile face and a thumb tapped whichever happened to be on top. With the brand gone
+     there are exactly two columns, and each half of the header is told which one it owns. The strip keeps
+     its own scroll, so a phone can reach every destination without any of them hiding. */
+  .screen.home[data-home-navigation="none"] .home-owned-nav { grid-template-columns: minmax(0, 1fr) auto; }
+  .screen.home[data-home-navigation="none"] .home-owned-sections {
+    grid-column: 1; max-width: none; min-width: 0; overflow-x: auto;
+  }
+  .screen.home[data-home-navigation="none"] .home-owned-utilities { grid-column: 2; }
   .screen.home[data-home-navigation="none"] .home-owned-section { flex: none; }
   .screen.home[data-home-navigation="none"] .feature-hero { margin-top: calc(18px * var(--s)); }
   .screen.home[data-home-navigation="utility"] .home-owned-nav { min-height: calc(122px * var(--s)); }

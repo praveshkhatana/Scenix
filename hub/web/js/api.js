@@ -169,6 +169,11 @@ export const api = {
   myList: (profile) => request(`/app/v1/list?profile=${encodeURIComponent(profile)}`, { timeout: 6000 }),
   setMyList: (profile, identity, add) => request('/app/v1/list',
     { method: 'POST', body: { profile, identity, add }, timeout: 6000 }),
+  /* What the viewer thinks of a title. The hub keeps one record per profile, so a like pressed on the
+     television is standing there when the same title is opened in a browser. `none` clears it. */
+  reactions: (profile) => request(`/app/v1/reaction?profile=${encodeURIComponent(profile)}`, { timeout: 6000 }),
+  setReaction: (profile, identity, reaction) => request('/app/v1/reaction',
+    { method: 'POST', body: { profile, identity, reaction }, timeout: 6000 }),
   prefs: (profile) => request(`/app/v1/prefs?profile=${encodeURIComponent(profile)}`, { timeout: 6000 }),
   // The hub's POST reads the profile from the body (the native client has always sent it there); the
   // query is for a reader. Sending only the query made every write from this page answer `400 profile

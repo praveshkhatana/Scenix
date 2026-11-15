@@ -114,6 +114,26 @@
 .bb-btns { margin-top: calc(26px * var(--s)); }
 .bb-btns .btn.ghost { border: calc(1px * var(--s)) solid rgba(255, 255, 255, .22); }
 
+/* Like and dislike on the hero, in the same round family as the info button and inside the same walked
+   band. A press leaves the button filled, because a reaction the viewer cannot see is a reaction they
+   will press twice. */
+.bb-btns .rate { display: inline-flex; gap: calc(10px * var(--s)); align-items: center; }
+.bb-btns .rate .r {
+  width: calc(52px * var(--s)); height: calc(52px * var(--s)); border-radius: 50%;
+  border: calc(2px * var(--s)) solid rgba(255, 255, 255, .3); background: rgba(0, 0, 0, .35); color: #fff;
+  display: grid; place-content: center; cursor: pointer;
+  transition: transform var(--focus-ms) ease-out, background var(--focus-ms) ease-out;
+}
+.bb-btns .rate .r .ico { width: calc(26px * var(--s)); height: calc(26px * var(--s)); }
+.bb-btns .rate .r.foc { transform: scale(1.08); box-shadow: 0 0 0 var(--ring-w) var(--focus-ring); }
+.bb-btns .rate .r[aria-pressed="true"] { background: var(--brand); border-color: transparent; color: #fff; }
+
+/* Who is in the title, one quiet line under the words. It is the same record the title page turns into a
+   grid of faces; on the hero it is a sentence, because the hero has seconds. */
+.bb-cast { font-size: var(--t-meta); color: var(--ink2); margin-top: calc(8px * var(--s)); }
+.bb-cast .lbl { color: var(--ink3); margin-right: calc(6px * var(--s)); }
+.bb-cast b { color: var(--ink1); font-weight: 600; }
+
 /* ==========================================================================
    Detail — the hero carries the lettering, the hub's line and the actions;
    the seasons and the episode strip sit under it; the columns carry the story,
@@ -160,6 +180,26 @@
 
 /* The actions are on the backdrop now, so the body starts under the hero instead of cutting into it. */
 .detail-actions { margin-bottom: 0; }
+
+/* Like and dislike on the title page: the same round family as "What this hub knows", because a verb that
+   looks like a different species of control reads as decoration. Pressed is filled — an unseen reaction is
+   a reaction the viewer presses twice. */
+.detail-actions .rate { display: inline-flex; gap: calc(10px * var(--s)); align-items: center; }
+.detail-actions .rate .r {
+  width: calc(56px * var(--s)); height: calc(56px * var(--s)); border-radius: 50%;
+  border: calc(2px * var(--s)) solid rgba(255, 255, 255, .3); background: rgba(0, 0, 0, .35); color: #fff;
+  display: grid; place-content: center; cursor: pointer;
+  transition: transform var(--focus-ms) ease-out, background var(--focus-ms) ease-out;
+}
+.detail-actions .rate .r .ico { width: calc(28px * var(--s)); height: calc(28px * var(--s)); }
+.detail-actions .rate .r.foc { transform: scale(1.06); box-shadow: 0 0 0 var(--ring-w) var(--focus-ring); }
+.detail-actions .rate .r[aria-pressed="true"] { background: var(--brand); border-color: transparent; color: #fff; }
+
+/* The hub's score, in the line a viewer actually reads. The number is the thing; the source stays small
+   enough that it can be doubted. */
+.dh-rating { display: inline-flex; align-items: baseline; gap: calc(7px * var(--s)); color: var(--ink); font-weight: 800; }
+.dh-rating b { font-size: calc(20px * var(--s)); }
+.dh-rating small { font-size: var(--t-meta); color: var(--ink3); font-weight: 400; }
 .detail-body { margin-top: calc(40px * var(--s)); }
 
 /* Chips inside the body would otherwise be padded to the gutter twice over. */

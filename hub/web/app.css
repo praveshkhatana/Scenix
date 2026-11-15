@@ -136,10 +136,13 @@
   Scenix Sans — the face the whole product is laid out against, and the reason the spec's pixel numbers
   (104px titles, 32px row headings, 208px rank numerals) land where they do.
 
-  LICENCE WARNING: the binaries in /ui/font are still a vendor's proprietary face, shipped as-is so the
-  layout can be measured against the mockup. They must be replaced with an open-licence equivalent
-  (same widths, same cap height, same figure set) before this is distributed. Renaming the family and the
-  files is the seam: swap the three files, change nothing else.
+  The three files in /ui/font are Inter (SIL Open Font License 1.1), regular/medium/bold, latin ranges,
+  kept under the local names this block asks for; their licence is /ui/font/LICENSE.txt, next to them.
+  This layout was originally measured against a vendor's proprietary face whose licence permitted only
+  personal, non-commercial use — it could not ship inside a sold app, so it was replaced by the closest
+  open metric match. Renaming the family and the files is the seam: the face can change again without a
+  theme, a screen file or a measurement moving. scripts/check-web-parity.mjs asserts all three weights
+  actually load, so a bad swap fails a build instead of quietly falling back to Helvetica.
 */
 @font-face { font-family: "Scenix Sans"; font-style: normal; font-weight: 400; font-display: block;
   src: url("/ui/font/ScenixSans-Regular.woff2") format("woff2"); }
@@ -180,6 +183,10 @@ ul { list-style: none; }
   background: var(--bg); transition: opacity 320ms ease;
 }
 .boot.gone { opacity: 0; pointer-events: none; }
+/* The intro fades over content that is already live. From the moment the lift starts the splash is a
+   picture, not a surface: an invisible-to-the-eye layer that still eats the first tap is what makes a
+   phone feel like the hub never answered. */
+.boot.clickthrough { pointer-events: none; }
 /*
   The intro is CSS, not a video file: a video costs a decode on a 1 GB panel before anything else is on
   screen, and it cannot be re-timed by the theme. The wordmark builds itself letter by letter — one path per
@@ -574,16 +581,32 @@ ul { list-style: none; }
 }
 .card .now { position: absolute; left: 0; right: 0; bottom: 0; padding: calc(10px * var(--s)) calc(12px * var(--s)); font-size: var(--t-meta); color: var(--ink1); background: linear-gradient(0deg, rgba(0, 0, 0, .85), rgba(0, 0, 0, 0)); }
 
-/* Quick actions that appear on the focused card: revealed inside the tile, never outside its edges. */
+/* Quick actions that appear on the focused card: revealed inside the tile, never outside its edges.
+   Two rows: what makes the title worth watching (score, who is in it), then the verbs. The strip is not
+   hit-testable while it is invisible — an `opacity: 0` layer that still eats clicks is how a phone tap
+   ended up somewhere the viewer could not see. */
 .exp {
-  position: absolute; inset: auto 0 0 0; padding: calc(14px * var(--s));
-  display: flex; gap: calc(12px * var(--s)); align-items: center;
+  position: absolute; inset: auto 0 0 0; padding: calc(12px * var(--s));
+  display: flex; flex-direction: column; align-items: stretch; gap: calc(8px * var(--s));
   background: rgba(0, 0, 0, .72); opacity: 0; transition: opacity var(--focus-ms);
+  pointer-events: none;
 }
+.exp .exp-acts { display: flex; gap: calc(12px * var(--s)); align-items: center; }
+.exp .cmeta {
+  display: flex; gap: calc(10px * var(--s)); align-items: baseline; font-size: var(--t-meta); color: var(--ink1);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.exp .cmeta .star { color: #fff; font-weight: 800; }
+.exp .rate { display: inline-flex; gap: calc(8px * var(--s)); }
 .exp .r {
   width: calc(42px * var(--s)); height: calc(42px * var(--s)); border-radius: 50%;
   border: calc(2px * var(--s)) solid rgba(255, 255, 255, .55); display: grid; place-content: center;
 }
+/* A like that is standing is a state the viewer can see and undo, not a fire-and-forget button. */
+.exp .r[aria-pressed="true"], .rate .r[aria-pressed="true"] {
+  background: var(--brand); border-color: var(--brand); color: var(--on-brand, #000);
+}
+.card.foc .exp, .card.dwell .exp, .card:hover .exp { pointer-events: auto; }
 .exp .r.w { background: #fff; border-color: #fff; color: #000; }
 .exp .r .ico { width: calc(22px * var(--s)); height: calc(22px * var(--s)); }
 

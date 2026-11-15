@@ -1,19 +1,119 @@
 ScenixSans-Regular.woff2 · ScenixSans-Medium.woff2 · ScenixSans-Bold.woff2
 
-These three files are local subsets of Netflix Sans — the typeface Netflix commissioned
-from Dalton Maag. Their own name table carries the line:
+These three files are Inter, by Rasmus Andersson and the Inter Project Authors, licensed under the SIL
+Open Font License 1.1 (full text below). They are the latin-subset instances Google Fonts serves for
+weights 400, 500 and 700, kept under the local names the shell already asks for:
 
-    Copyright (c) 2018. Netflix, Inc. and its affiliates. All rights reserved.
-    Dalton Maag, and DaMa are registered trademarks of Dalton Maag Ltd.
-    http://www.daltonmaag.com/eula
+    ScenixSans-Regular.woff2  Inter Regular 400   (U+0000-00FF and the latin ranges Google lists)
+    ScenixSans-Medium.woff2   Inter Medium 500
+    ScenixSans-Bold.woff2     Inter Bold 700
 
-What was done locally: subsetting (latin glyphs) and the three weights; the outline
-data is Netflix's. Netflix Sans is proprietary and free for personal, non-commercial
-use under its EULA (the URL above ships inside the files); this project is MIT-licensed
-software, and the font is carried here as the interface face under those terms.
+The family name in CSS is unchanged ("Scenix Sans", declared once in the @font-face block in
+hub/web/app.css); only the bytes behind it changed. That seam is why a face can be replaced without a
+theme, a screen file or a layout moving.
 
-Forking or commercialising? Replace the three files — the family name "ScenixSans" is
-declared in one place (the @font-face block in hub/web/app.css), so any OFL family
-(Inter, Manrope, Outfit…) drops straight in.
+Why these were swapped. Until now these files were local subsets of Netflix Sans, the face Netflix
+commissioned from Dalton Maag. Its licence permits personal, non-commercial use only — so a sold APK
+carrying hub/web/** could not ship it. Netflix Sans was the reference the interface was measured against,
+and it stays that; Inter is the closest open metric match among the candidates the repository listed
+(Inter, Manrope, Outfit) and moved the rail geometry least of the three. The Netflix Sans files are not
+distributed here any more.
 
-Everything else in this repository is MIT (see the project README).
+License obligations, in plain terms: the font may be used, bundled and redistributed with this app, and
+must keep the notice and licence text below. It may not be sold by itself, and the name "Inter" may not be
+used for a modified version of the face. Everything else in this repository is MIT (see the project README).
+
+
+Copyright 2020 The Inter Project Authors (https://github.com/rsms/inter)
+
+This Font Software is licensed under the SIL Open Font License, Version 1.1.
+This license is copied below, and is also available with a FAQ at:
+https://scripts.sil.org/OFL
+
+
+-----------------------------------------------------------
+SIL OPEN FONT LICENSE Version 1.1 - 26 February 2007
+-----------------------------------------------------------
+
+PREAMBLE
+The goals of the Open Font License (OFL) are to stimulate worldwide
+development of collaborative font projects, to support the font creation
+efforts of academic and linguistic communities, and to provide a free and
+open framework in which fonts may be shared and improved in partnership
+with others.
+
+The OFL allows the licensed fonts to be used, studied, modified and
+redistributed freely as long as they are not sold by themselves. The
+fonts, including any derivative works, can be bundled, embedded, 
+redistributed and/or sold with any software provided that any reserved
+names are not used by derivative works. The fonts and derivatives,
+however, cannot be released under any other type of license. The
+requirement for fonts to remain under this license does not apply
+to any document created using the fonts or their derivatives.
+
+DEFINITIONS
+"Font Software" refers to the set of files released by the Copyright
+Holder(s) under this license and clearly marked as such. This may
+include source files, build scripts and documentation.
+
+"Reserved Font Name" refers to any names specified as such after the
+copyright statement(s).
+
+"Original Version" refers to the collection of Font Software components as
+distributed by the Copyright Holder(s).
+
+"Modified Version" refers to any derivative made by adding to, deleting,
+or substituting -- in part or in whole -- any of the components of the
+Original Version, by changing formats or by porting the Font Software to a
+new environment.
+
+"Author" refers to any designer, engineer, programmer, technical
+writer or other person who contributed to the Font Software.
+
+PERMISSION & CONDITIONS
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of the Font Software, to use, study, copy, merge, embed, modify,
+redistribute, and sell modified and unmodified copies of the Font
+Software, subject to the following conditions:
+
+1) Neither the Font Software nor any of its individual components,
+in Original or Modified Versions, may be sold by itself.
+
+2) Original or Modified Versions of the Font Software may be bundled,
+redistributed and/or sold with any software, provided that each copy
+contains the above copyright notice and this license. These can be
+included either as stand-alone text files, human-readable headers or
+in the appropriate machine-readable metadata fields within text or
+binary files as long as those fields can be easily viewed by the user.
+
+3) No Modified Version of the Font Software may use the Reserved Font
+Name(s) unless explicit written permission is granted by the corresponding
+Copyright Holder. This restriction only applies to the primary font name as
+presented to the users.
+
+4) The name(s) of the Copyright Holder(s) or the Author(s) of the Font
+Software shall not be used to promote, endorse or advertise any
+Modified Version, except to acknowledge the contribution(s) of the
+Copyright Holder(s) and the Author(s) or with their explicit written
+permission.
+
+5) The Font Software, modified or unmodified, in part or in whole,
+must be distributed entirely under this license, and must not be
+distributed under any other license. The requirement for fonts to
+remain under this license does not apply to any document created
+using the Font Software.
+
+TERMINATION
+This license becomes null and void if any of the above conditions are
+not met.
+
+DISCLAIMER
+THE FONT SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO ANY WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT
+OF COPYRIGHT, PATENT, TRADEMARK, OR OTHER RIGHT. IN NO EVENT SHALL THE
+COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
+INCLUDING ANY GENERAL, SPECIAL, INDIRECT, INCIDENTAL, OR CONSEQUENTIAL
+DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
+OTHER DEALINGS IN THE FONT SOFTWARE.
