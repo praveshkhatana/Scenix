@@ -111,7 +111,7 @@ multi-file torrents), BEP 23 peer-id convention (`-SE0001-`), BEP 27 private fla
 inbound connections on the announced port, piece verification by SHA-1 in `node:crypto`, resume state via a
 length-prefixed `bitfield` file beside the data.
 
-Deliberately not implemented: μTP and TLS (TCP only — see measurements), PEX, local peer discovery, HTTP
+Deliberately not implemented: μTP and TLS (TCP only — see measurements), local peer discovery, HTTP
 seeding beyond a plain ranged GET, and IPv6 peers/trackers. Each is a documented gap, not an accident: they are
 the parts of a full client that a streaming box can lose without losing playback, and adding them would have
 delayed everything else.
@@ -262,21 +262,59 @@ head window); the far seek to 356 MB answered 502 at 13.0 s for that copy — la
 media3 sends before it knows the file length, answers 200 direct and 206 through the proxy, streaming from
 byte 0 — no 416 in either path.
 
+### BEP 11 peer exchange: built, gated, and left switched off
+
+PEX (`hub/engines/builtin/pex.js`, wired through the BEP 10 extension handshake) looked like the answer to the
+acquisition problem above — the swarm case where 48 connections produced `withBitfield=0`, so nothing was
+requestable and a read died at 13.0 s with `reqOut=0`. It is now implemented, negotiated per peer, refused on
+private swarms (BEP 27), capped at BEP 11's 50 added peers per message, sent no more than once a minute, and its
+decoders survive truncated and mistyped dictionaries (a class of crash that took this engine down twice).
+
+It ships **off** (`ENGINE_PEX=on` to try it), because the measurement did not support it. Four 80-second samples,
+engine-direct, fresh cache each arm, `found_pex` = net-new peers actually queued from PEX:
+
+| swarm | arm | verified at t=80 s | `found_pex` | `found_tracker` / `found_dht` | candidate queue |
+| --- | --- | --- | --- | --- | --- |
+| Debian netinst | PEX off | 150.3 MiB (601/3,024 pieces) | 0 | 293 / 110 | 27 left |
+| Debian netinst | PEX on | 106.5 MiB (426/3,024) | 0 | 298 / 51 | 39 left |
+| YTS movie (4 MiB pieces) | PEX on, `dropped` honoured | 0.0 MiB | 0 | 196 / 35 | empty by t=40 s; pool decayed 54 → 2 |
+| YTS movie | PEX off vs on, `dropped` advisory | 48.0 vs 68.0 MiB | 0 both | 345 / 90 vs 356 / 93 | both refilled by the tracker re-announce |
+
+What that says: **not one address PEX offered was new.** Trackers and DHT were already handing 200-360 addresses
+per announce, and the queue ran dry on its own long before discovery was the limit — the bottleneck is that most
+of those endpoints are un-dialable home addresses (measured earlier: 0 of 8 outbound connects succeeded), not
+that we do not know enough of them. Honouring BEP 11's `dropped` list actively hurt: it retired links another
+client believed were dead, thinning the pool from 54 to 2 inside a minute while the same torrent moved 72 MiB
+without that behaviour, so `dropped` is now parsed and counted (`pexDroppedSeen`) but never kills a connection;
+our own idle window and handshake strikes decide that.
+
+Offline coverage for all of this is in the per-PR suite: encoding keeps only valid IPv4 pairs, a message never
+offers more than 50 peers, eight malformed dictionaries are survivable, a loopback peer that advertises `ut_pex`
+sees us advertise it on our side too (`m={"ht":1,"ut_metadata":2,"ut_pex":3}`), we send on *their* negotiated id
+and read theirs on ours, inbound answers land in the candidate queue as `src=pex`, `dropped` is understood but
+non-destructive, and a private swarm neither sends nor accepts. The suite also pins the shipped default off, with
+the table above as its justification. **183 → 205 checks.**
+
+If μTP lands, PEX becomes worth re-measuring: μTP changes reachability, which is the axis these numbers say we
+are actually short on.
+
 ### How the live half of this is gated
 
-The socket-free suite (`scripts/check-builtin-engine-offline.mjs`, 183 checks, loopback sockets only — no internet, no time-of-day luck) is the per-PR gate: it is
+The socket-free suite (`scripts/check-builtin-engine-offline.mjs`, 205 checks, loopback sockets only — no internet, no time-of-day luck) is the per-PR gate: it is
 deterministic, needs no network, and covers the parser, teardown, budget and routing regressions that a live run
 cannot see. `scripts/check-builtin-engine.mjs` is opt-in (`LIVE_SWARM=1`) and is deliberately **not** in the
 per-PR gate, because an evening swarm on this box degrades by an order of magnitude hour over hour — one run
 served the head in 1.7 ms, another pressed the same title four times and got `bytes=0 mbps=0.0` each time. Its
 numbers go into this plan only after **two consecutive passes**, and each entry names the swarm it was measured
 against (`peers / attempted / hsOk / bad / silences`), so a figure can never be read as an engine property when it
-is a property of who answered the announce that hour. The remaining transport win is μTP (BEP 15 data channel);
+is a property of who answered the announce that hour. The remaining transport win is μTP (BEP 52 data channel over UDP; BEP 15 is the tracker protocol — named here
+  because the two are easy to confuse);
 naming it here is not scheduling it.
 
 ## Known limits, stated plainly
 
-* Throughput is bounded by peers this engine can reach: TCP only, no μTP, no PEX, and inbound connections only
+* Throughput is bounded by peers this engine can reach: TCP only, no μTP (PEX is built but switched off, with
+  the measurement in the section below), and inbound connections only
   on a port the operator can forward. On a residential connection behind NAT without forwarding, expect to rely
   on outbound dials plus DHT.
 * One torrent's download rate is capped at 2.62 MB/s soft / 3.67 MB/s hard by default, shared across live

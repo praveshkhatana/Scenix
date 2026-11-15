@@ -25,6 +25,7 @@
 
 const util = require('./util');
 const peerwire = require('./peerwire');
+const pex = require('./pex.js');
 
 const BLOCK = peerwire.BLOCK_LEN;
 
@@ -37,6 +38,14 @@ const SILENT_REQUESTS = util.num('ENGINE_SILENT_REQUESTS', 8, 1, 64);
 const THIN_REANNOUNCE_MS = util.num('ENGINE_THIN_REANNOUNCE_MS', 30000, 5000, 600000);
 // How long outbound dials stop after a peer dies over a process-wide descriptor shortage.
 const FD_BACKOFF_MS = util.num('ENGINE_FD_BACKOFF_MS', 10000, 1000, 120000);
+// BEP 11 says a PEX message must not go out more than once a minute. The feature ships switched off, and the
+// reason is measured rather than stylistic: across four 80-second samples on two live swarms it produced
+// `found_pex=0` every time — not one address we did not already have from tracker+DHT (`found_tracker` 179-362,
+// `found_dht` 51-110), while the dial budget had already emptied the candidate queue (`cand=0` by t=40-60 s).
+// The constraint on this box is reachability of the addresses we already hold, not supply of new ones, so the
+// extra traffic buys nothing until something changes it. ENGINE_PEX=on turns it on for experimentation.
+const PEX_ON = process.env.ENGINE_PEX === 'on';
+const PEX_INTERVAL_MS = util.num('ENGINE_PEX_INTERVAL_MS', 60000, 15000, 900000);
 // Public trackers offer the same dead addresses back on every announce; without this the engine re-dials them
 // forever, paying a socket and a peer slot each time. A slow handshake alone does not set it — one measured run
 // with a ban on first failure lost the Debian swarm's good peers and took the head read from 1.5 s to 12.8 s.
@@ -119,6 +128,7 @@ class Swarm {
     this._every(1000, () => this._tick());
     this._every(250, () => this._refillBudget());
     this._every(UNCHOKE_INTERVAL_MS, () => this._rotateUploads());
+    if (PEX_ON) this._every(PEX_INTERVAL_MS, () => this._sendPex());
     return this;
   }
 
@@ -256,6 +266,7 @@ class Swarm {
       handlers: {
         onReady: (p) => this._onReady(p),
         onExtended: (p) => { this.stats.extSeen = (this.stats.extSeen || 0) + 1; },
+        onPex: (p, dict) => this._onPex(p, dict),
 
         onBitfield: (p) => this._onBitfield(p),
         onHave: (p, i) => this._onHave(p, i),
@@ -274,6 +285,9 @@ class Swarm {
     peer.createdAt = Date.now();
     // Metadata is the thing a magnet copy needs first: ask for it before any piece selection happens.
     if (t.wantMetadataOnPeers) peer.wantMetadata(t.metadataSize);
+    // Peer exchange is off for a private swarm by BEP 27: its announce list is authoritative, and handing
+    // its peers to strangers is the leak that rule exists to stop.
+    if (PEX_ON && !t.privateSwarm) peer.wantPex(true);
     this.peers.set(peer.key(), peer);
     return peer;
   }
@@ -551,6 +565,51 @@ class Swarm {
       if (part.complete()) { this.verifyAndStore(p.index); stored++; } else { part.touchedAt = Date.now(); }
     }
     return stored;
+  }
+
+  /* ---------------- BEP 11 peer exchange ---------------- */
+
+  _pexAllowed() { return PEX_ON && !this.t.privateSwarm && !this.stopped && !this.dead; }
+
+  /**
+   * Tell every ut_pex-capable peer who else we know. The list is deliberately small — BEP 11 caps a message
+   * at 50 added peers and a peer that receives more tends to discard it whole — and it excludes the recipient's
+   * own address so a swarm does not bounce an endpoint back at itself.
+   */
+  _sendPex() {
+    if (!this._pexAllowed()) return 0;
+    const known = [];
+    for (const p of this.peers.values()) if (p.handshakeDone) known.push({ ip: p.ip, port: p.port });
+    for (const c of this.candidates) known.push({ ip: c.ip, port: c.port });
+    let sent = 0;
+    for (const p of this.peers.values()) {
+      if (!p.utPex) continue;
+      try { if (p.sendPex(pex.encodeAdded(known.filter((x) => x.ip !== p.ip)))) sent++; }
+      catch (e) { /* one peer's list must not cost the others theirs */ }
+    }
+    if (sent) this.stats.pexSent = (this.stats.pexSent || 0) + sent;
+    return sent;
+  }
+
+  /**
+   * Consume a peer's exchange. Addresses land in the same candidate queue as tracker and DHT answers, so they
+   * pass the same bad-address strikes and the same dial budget; `dropped` only retires idle connections, since
+   * killing one that is mid-transfer punishes both ends for somebody else's routing-table snapshot.
+   */
+  _onPex(p, dict) {
+    if (!this._pexAllowed() || !dict) return 0;
+    let msg;
+    try { msg = pex.decode(dict); } catch (e) { return 0; }
+    const added = this.addPeers(msg.added, 'pex');
+    this.stats.pexRounds = (this.stats.pexRounds || 0) + 1;
+    if (msg.dropped.length) {
+      // Advisory only, and deliberately so: acting on it thinning the pool was measured, not theorised. With
+      // `dropped` honoured, a movie swarm's connections decayed 54 -> 2 in 80 s while the same arm without it
+      // sat at 24, and the torrent verified 0.0 MiB against 72.0 MiB. Somebody else's routing-table snapshot
+      // is not evidence that *our* link is dead — our own idle and handshake-strike rules already decide that.
+      this.stats.pexDroppedSeen = (this.stats.pexDroppedSeen || 0) + msg.dropped.length;
+    }
+    return added;
   }
 
   /* ---------------- upload side ---------------- */

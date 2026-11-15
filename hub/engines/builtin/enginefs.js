@@ -132,6 +132,7 @@ class Torrent {
     // beats pool saturation as long as silent sockets stop occupying slots, which is what the handshake deadline
     // and the strike model in swarm.js are for.
     this.injectedTrackers = [];
+    this.privateSwarm = !!this.magnetInfo.private;    // BEP 27 scope: also decides whether BEP 11 PEX applies
     this.extrasPending = !!this.magnetInfo.private;   // a private swarm is never rescued with strangers
     if (!this.magnetInfo.private) this._appendExtras();
     this.webseeds = this.magnetInfo.webseeds.slice();
@@ -450,6 +451,7 @@ class Torrent {
   enforcePrivateScope(info) {
     if (!info || Number(info.private) !== 1 || !this.injectedTrackers.length) return false;
     // BEP 27: stop announcing a private swarm to the public trackers we injected.
+    this.privateSwarm = true;
     this.trackers = this.trackers.filter((u) => this.injectedTrackers.indexOf(u) < 0);
     this.injectedTrackers = [];
     if (this.trackersClient) this.trackersClient.setUrls(this.trackers);

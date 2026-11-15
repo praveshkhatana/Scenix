@@ -117,13 +117,18 @@ class Peer {
     this.peerChoked = true;
     this.peerInterested = false;
     this.bitfield = null;            // null until BITFIELD arrives (a peer may send it exactly once)
-    this.ext = { dht: false, fast: false, extended: false, utMetadata: false, reqext: false };
+    this.ext = { dht: false, fast: false, extended: false, utMetadata: false, reqext: false, pex: false };
 
     // BEP 10 extension handshake: our local ids for each supported extension, and the peer's.
     this.extIds = { ht: 1 };
     this.extNames = { 1: 'ht' };
     this.peerExtIds = {};
     this.utMetadata = 0;             // peer's id for ut_metadata, 0 = not available
+    // BEP 11 peer exchange, negotiated in the same `m` map. It is asked for only on public swarms (BEP 27)
+    // and only while the caller wants it; a private copy's peer list stays the tracker's business.
+    this.utPex = 0;
+    this.pexWanted = false;
+    this.pexIn = 0;
     this.metadataSize = 0;
     // Wire-level counters: without them "the swarm is empty" and "our BEP 9 handling is broken" look the
     // same from the outside.
@@ -221,6 +226,7 @@ class Peer {
         // so anyone speaking BEP 10 can speak ut_metadata and the map decides per peer.
         this.ext.utMetadata = this.ext.extended;
         this.ext.reqext = (rsv[BIT_REQEXT] & 0x01) !== 0;
+        this.ext.pex = this.ext.extended && this.pexWanted;
         this.in = this.in.slice(HANDSHAKE_LEN);
         this.handshakeDone = true;
         this.readyAt = Date.now();
@@ -322,6 +328,7 @@ class Peer {
     // already have gets a smaller handshake and no incoming metadata requests.
     const m = { ht: 1 };
     if (this.ext.utMetadata && this.metadataWanted) m.ut_metadata = 2;
+    if (this.ext.pex) m.ut_pex = 3;
     this.extIds = m;
     this.extNames = {};
     for (const k of Object.keys(m)) this.extNames[m[k]] = k;
@@ -330,6 +337,9 @@ class Peer {
   }
 
   /** Turn BEP 9 on for this peer and (re)send the extended handshake. Called before connecting. */
+  /** Offer BEP 11 peer exchange to this peer (public swarms only; the caller decides). */
+  wantPex(on) { this.pexWanted = on !== false; return this; }
+
   wantMetadata(metadataSize) {
     this.metadataWanted = true;
     if (metadataSize) this.metadataSize = metadataSize;
@@ -350,6 +360,7 @@ class Peer {
       this.peerExtIds = {};
       for (const k of Object.keys(mm)) this.peerExtIds[k] = Number(mm[k]);
       this.utMetadata = this.peerExtIds.ut_metadata || 0;
+      this.utPex = this.peerExtIds.ut_pex || 0;
       if (dict && dict.metadata_size) this.metadataSize = Number(dict.metadata_size) || this.metadataSize;
       if (this.handlers.onExtended) this.handlers.onExtended(this);
       if (this.metadataWanted && this.utMetadata) {
@@ -363,6 +374,13 @@ class Peer {
     }
     const name = this.extNames[code];
     if (name === 'ut_metadata') this._onUtMetadata(body, dict);
+    else if (name === 'ut_pex') {
+      // A PEX payload is a bencoded dictionary from somebody else's routing table: fields can be missing,
+      // short, or the wrong type. pex.decode tolerates all of that; a throw here would sit inside the socket
+      // data handler and take the process down, which is how two earlier parsers behaved.
+      this.pexIn++;
+      if (this.handlers.onPex && dict) this.handlers.onPex(this, dict);
+    }
   }
 
   _onUtMetadata(body, dict) {
@@ -507,6 +525,13 @@ class Peer {
     this.pending.clear();
     this.inflight = 0;
     void reason;
+  }
+
+  /** Send our peer list to a peer that offered ut_pex. Returns false when it never did. */
+  sendPex(payload) {
+    if (!this.utPex || !payload) return false;
+    this._sendExtended(this.utPex, bencode.encode(payload));
+    return true;
   }
 
   sendPiece(index, begin, dataBuf) {

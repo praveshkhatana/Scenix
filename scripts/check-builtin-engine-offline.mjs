@@ -857,7 +857,204 @@ function truncatedPeerLists() {
     trk.compactPeers(null).length === 0 && trk.compactPeers(undefined).length === 0);
 }
 truncatedPeerLists();
+
+/* ---------- BEP 11 peer exchange: encoding, tolerance, and a live loopback exchange ---------- */
+async function pexRoundtrip() {
+  const net = require('net');
+  // PEX_ON is read when swarm.js loads, so the feature has to be switched on before the module is required —
+  // and the shipped default (off, with the reason measured in the source comment) is asserted separately below.
+  process.env.ENGINE_PEX = 'on';
+  delete require.cache[require.resolve(path.join(ENG, 'swarm.js'))];
+  const swarmMod = require(path.join(ENG, 'swarm.js'));
+  const peerwire = require(path.join(ENG, 'peerwire.js'));
+  const pexMod = require(path.join(ENG, 'pex.js'));
+  const M = peerwire.MSG;
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const until = async (cond, ms) => { const end = Date.now() + ms; while (Date.now() < end) { if (cond()) return true; await sleep(50); } return cond(); };
+  const compact = (ips) => Buffer.concat(ips.map((ip) => Buffer.from(ip.split('.').map(Number))));
+
+  // encode/decode round trip through the same bencode the wire uses.
+  const enc = pexMod.encodeAdded([
+    { ip: '203.0.113.7', port: 6881 }, { ip: '198.51.100.4', port: 51234 },
+    { ip: '2001:db8::1', port: 6881 },          // IPv6: no outbound route here, must not be half-encoded
+    { ip: '300.1.2.3', port: 7 },               // not an address at all
+    { ip: '192.0.2.9', port: 0 },               // port 0 is not a peer
+  ]);
+  eq('BEP 11 encoding keeps only valid IPv4 endpoints', enc.added.length, 8);
+  eq('...and pairs them with one port each', enc.added_ports.join(','), '6881,51234');
+  const back = pexMod.decode({ added: enc.added, added_ports: enc.added_ports });
+  eq('a PEX message round-trips through bencode intact',
+    back.added.map((x) => x.ip + ':' + x.port).join(','), '203.0.113.7:6881,198.51.100.4:51234');
+
+  let capIn = [];
+  for (let i = 0; i < 80; i++) capIn.push({ ip: '203.0.113.' + (i % 200 + 1), port: 6881 + i });
+  eq('a PEX message never offers more than BEP 11\u2019s 50 added peers', pexMod.encodeAdded(capIn).added.length, 200);
+
+  // Tolerance: every one of these arrives from somebody else\u2019s routing table and must cost a peer, not a process.
+  for (const [label, junk] of [['null', null], ['empty', {}], ['added truncated mid-octet', { added: Buffer.from([1, 2, 3]), added_ports: [1] }],
+    ['ports missing', { added: compact(['203.0.113.7']) }], ['ports not an array', { added: compact(['203.0.113.7']), added_ports: 'x' }],
+    ['added not a buffer', { added: '203.0.113.7', added_ports: [6881] }], ['dropped odd length', { dropped: Buffer.from([9, 9, 9]) }],
+    ['truncated with ports to zip', { added: compact(['203.0.113.7', '192.0.2.8']), added_ports: [6881, 27600, 1] }]]) {
+    let r = null, threw = null;
+    try { r = pexMod.decode(junk); } catch (e) { threw = e.message; }
+    ok('a malformed PEX dictionary is survivable (' + label + ')',
+      !threw && r && Array.isArray(r.added) && Array.isArray(r.dropped),
+      threw ? 'threw: ' + threw : 'added=' + JSON.stringify(r.added) + ' dropped=' + JSON.stringify(r.dropped));
+  }
+
+  // Now the wire behaviour: an honest peer that offers ut_pex.
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'scenix-engine-pex-'));
+  const pieces = 8, pieceLen = 65536;
+  const built = buildSyntheticTorrent([{ size: pieces * pieceLen, seed: 31 }], pieceLen);
+  const map = piecemap.build(built.info);
+  const engine = { dir, backgroundMB: 0, backgroundPieces: 0, listenPort: 6881, trackerKey: 1, dht: null, makeRoomFor() {}, liveSwarmCount() { return 1; } };
+  const hash = 'cd'.repeat(20);
+  const t = new enginefs.Torrent(engine, 'magnet:?xt=urn:btih:' + hash, { hash, trackers: [], webseeds: [], peerHints: [], dn: 'pexpack' });
+  t.state = 'ready'; t.map = map;
+  t.store = new diskcache.DiskCache(hash, map, dir);
+  t.store.open(null);
+  for (let i = 0; i < 3; i++) t.store.writePiece(i, built.stream.slice(i * pieceLen, (i + 1) * pieceLen));
+  t.select(0, 3 * pieceLen + 100, { windowEndFileOffset: 5 * pieceLen });
+
+  const frame = (id, payload) => {
+    const p = payload || Buffer.alloc(0);
+    const b = Buffer.allocUnsafe(5 + p.length);
+    b.writeUInt32BE(p.length + 1, 0); b[4] = id; p.copy(b, 5);
+    return b;
+  };
+  // BEP 10 is advertised by reserved byte 5 bit 0x10, i.e. handshake offset 25 (the 8 reserved bytes start at 20).
+  const hsOut = () => {
+    const b = Buffer.alloc(68);
+    b[0] = 19; b.write('BitTorrent protocol', 1); b[25] |= 0x10;
+    Buffer.from(hash, 'hex').copy(b, 28);
+    Buffer.from('-SE0001-pexpeer-0-').copy(b, 48);
+    return b;
+  };
+  const got = { extHandshake: null, pexBodies: [], ourPexId: 0 };
+  let sk = null;
+  const server = net.createServer((sock) => {
+    sk = sock;
+    let buf = Buffer.alloc(0), hs = null;
+    sock.write(hsOut());
+    sock.on('data', (chunk) => {
+      buf = Buffer.concat([buf, chunk]);
+      if (!hs) { if (buf.length < 68) return; hs = Buffer.from(buf.subarray(0, 68)); buf = buf.subarray(68); }
+      while (buf.length >= 4) {
+        const len = buf.readUInt32BE(0);
+        if (len === 0) { buf = buf.subarray(4); continue; }
+        if (buf.length < 4 + len) break;
+        const body = Buffer.from(buf.subarray(4, 4 + len)); buf = buf.subarray(4 + len);
+        if (body[0] === M.EXTENDED && body.length > 1) {
+          const sub = body[1];
+          let dict = null;
+          try { dict = bencode.decode(body.slice(2)).value; } catch (e) { /* their problem */ }
+          if (sub === 0) got.extHandshake = dict;
+          else got.pexBodies.push({ sub, dict });
+        }
+      }
+    });
+    sock.on('error', () => {});
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const port = server.address().port;
+
+  const s = new swarmMod.Swarm(t);
+  s.stopped = false;   // a Swarm is built stopped; the tick that dials belongs to start() in production
+  s.candidates = [{ ip: '127.0.0.1', port, at: Date.now() }];
+  s._tick();
+  let peer = null;
+  await until(() => { peer = [...s.peers.values()][0] || null; return !!peer && peer.handshakeDone; }, 4000);
+  // The peer introduces itself with ut_pex before our extended handshake goes out, so push it in first.
+  // BEP 10: the extended handshake always travels on sub-id 0; the `m` map is where each side names its own
+  // receiving ids. Using a non-zero sub-id here makes the frame an unknown extension and it is dropped.
+  if (sk) sk.write(frame(M.EXTENDED, Buffer.concat([Buffer.from([0]), bencode.encode({ m: { ut_pex: 5 } })])));
+  ok('a peer that speaks BEP 10 gets a BitTorrent handshake from us on a loopback dial', !!peer, peer ? 'peer=' + peer.key() : 'no peer');
+  await until(() => got.extHandshake, 3000);
+  const ourMap = (got.extHandshake && got.extHandshake.m) || {};
+  got.ourPexId = Number(ourMap.ut_pex) || 0;
+  ok('we advertise ut_pex in the BEP 10 extension handshake, which is how a peer learns to expect it',
+    got.ourPexId > 0, 'm=' + JSON.stringify(ourMap));
+
+  ok('peer exchange is live for a public swarm when ENGINE_PEX=on', s._pexAllowed() === true,
+    'privateSwarm=' + t.privateSwarm + ' stopped=' + s.stopped);
+  // Outbound exchange: our known peers must reach the ut_pex channel with paired addresses and ports.
+  // Wait for *their* extension handshake to be parsed first — the id we send on belongs to their map, and a
+  // peer that has not introduced itself yet has no id to send to.
+  await until(() => !!peer && peer.utPex > 0, 3000);
+  s.candidates.push({ ip: '203.0.113.7', port: 6881, at: Date.now() }, { ip: '198.51.100.4', port: 51234, at: Date.now() });
+  const sentCount = s._sendPex();
+  await until(() => got.pexBodies.length > 0, 2000);
+  // We send on *their* advertised id; they send to us on ours. Getting this backwards is a classic BEP 10 bug.
+  const mine = got.pexBodies.find((x) => x.sub === 5);
+  const decoded = mine ? pexMod.decode(mine.dict) : { added: [] };
+  ok('we send our known peers to a ut_pex-capable peer on the id they negotiated, not our own',
+    sentCount === 1 && !!mine && decoded.added.length >= 2,
+    'sent=' + sentCount + ' subId=' + (mine && mine.sub) + ' theirId=5 ours=' + got.ourPexId
+    + ' added=' + decoded.added.map((x) => x.ip + ':' + x.port).join(','));
+  ok('the exchange never offers a peer its own address back',
+    !!mine && decoded.added.every((x) => x.ip !== '127.0.0.1'),
+    decoded.added.map((x) => x.ip).join(','));
+
+  // Inbound exchange: addresses must land in the same queue as tracker and DHT answers.
+  const beforeQ = s.candidates.length, beforeFound = s.stats.found_pex || 0;
+  if (sk && got.ourPexId) sk.write(frame(M.EXTENDED, Buffer.concat([Buffer.from([got.ourPexId]), bencode.encode({
+    added: compact(['203.0.113.9', '192.0.2.10']), added_ports: [6881, 27600], dropped: compact(['192.0.2.11']),
+  })])));
+  await until(() => (s.stats.found_pex || 0) >= beforeFound + 2, 2000);
+  const foundNew = (s.stats.found_pex || 0) - beforeFound;
+  const hasBoth = ['203.0.113.9:6881', '192.0.2.10:27600'].every((k) => s.candidates.some((c) => c.ip + ':' + c.port === k));
+  ok('a peer\u2019s PEX answer is queued for dialing like any other source, counted as src=pex',
+    foundNew >= 2 && hasBoth, 'found_pex +' + foundNew + ' queue ' + beforeQ + '->' + s.candidates.length
+    + ' stats=' + JSON.stringify(Object.fromEntries(Object.entries(s.stats).filter(([k]) => k.startsWith('pex') || k.startsWith('found')))));
+
+  // A malformed dictionary from a stranger must not take the swarm down.
+  let threwOnJunk = null;
+  try { s._onPex(peer, { added: Buffer.from([1, 2, 3]), added_ports: [] }); s._onPex(peer, null); } catch (e) { threwOnJunk = e.message; }
+  ok('a malformed inbound PEX message costs the peers, not the swarm', !threwOnJunk, threwOnJunk ? 'threw: ' + threwOnJunk : 'survived');
+
+  // A `dropped` entry is somebody else's routing-table snapshot: it may retire an idle link, but killing a
+  // connection with requests outstanding loses in-flight blocks and looks like a stalled torrent.
+  const aliveBefore = s.peers.size;
+  const droppedSeenBefore = s.stats.pexDroppedSeen || 0;
+  if (sk && peer) {
+    // A `dropped` entry is another client's routing-table snapshot. Honouring it was measured to be a net
+    // loss on a movie swarm (connections 54 -> 2 in 80 s, verified 0.0 MiB, while the same torrent with the
+    // field ignored verified 72.0 MiB), so the engine parses and counts it but keeps its own links; our idle
+    // window and handshake strikes are what retire connections here.
+    sk.write(frame(M.EXTENDED, Buffer.concat([Buffer.from([got.ourPexId || 3]), bencode.encode({ dropped: compact(['127.0.0.1', '192.0.2.5']) })])));
+    await sleep(600);
+    ok('a PEX dropped list is understood and counted, but never kills a connection we hold',
+      s.peers.size === aliveBefore && !peer.dead && (s.stats.pexDroppedSeen || 0) >= droppedSeenBefore + 2,
+      'peers ' + aliveBefore + '->' + s.peers.size + ' pexDroppedSeen=' + (s.stats.pexDroppedSeen || 0));
+  }
+
+  // BEP 27: a private swarm does not exchange peers in either direction.
+  t.privateSwarm = true;
+  const qBefore = s.candidates.length;
+  if (sk) sk.write(frame(M.EXTENDED, Buffer.concat([Buffer.from([got.ourPexId || 5]), bencode.encode({
+    added: compact(['203.0.113.77']), added_ports: [6881],
+  })])));
+  await sleep(400);
+  const suppressedSend = s._sendPex();
+  ok('a private swarm neither sends nor accepts peer exchange (BEP 27 keeps its list authoritative)',
+    suppressedSend === 0 && s.candidates.length === qBefore,
+    'outbound=' + suppressedSend + ' queue ' + qBefore + '->' + s.candidates.length);
+
+  s.stop('test');
+  delete process.env.ENGINE_PEX;
+  delete require.cache[require.resolve(path.join(ENG, 'swarm.js'))];
+  const offSwarmMod = require(path.join(ENG, 'swarm.js'));
+  const offSwarm = new offSwarmMod.Swarm(t);
+  ok('and it ships off, because four live samples produced found_pex=0 while the candidate queue ran dry on its own',
+    offSwarm._pexAllowed() === false && offSwarm._sendPex() === 0,
+    '_pexAllowed=' + offSwarm._pexAllowed() + ' sendPex=' + offSwarm._sendPex());
+  await new Promise((r) => server.close(r));
+  try { fs.rmSync(dir, { recursive: true, force: true }); } catch (e) { /* temp dir */ }
+}
+
+
 await honestPeerRoundtrip();
+await pexRoundtrip();
 
 const failed = results.filter((r) => !r.ok);
 console.log(`\n${results.length - failed.length}/${results.length} checks passed`
