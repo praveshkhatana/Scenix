@@ -1,0 +1,180 @@
+# Built-in BitTorrent streaming engine (`hub/engines/builtin/`)
+
+Status: implemented, zero dependencies outside the Node standard library, speaks the TorrServer HTTP subset
+`hub/core/gateway.js` already consumes. Nothing else in the hub had to change for it to exist.
+
+## Why this exists
+
+With the shipped defaults (`GATEWAY=off`, `TORR_URL=http://127.0.0.1:8090`) a press on a torrent source answers
+404 `{"code":"torrents-need-gateway"}`: the hub knows how to proxy a P2P stream but nothing on the machine can
+produce one. The usual answer — install TorrServer — means asking a home user to fetch, run and keep updated a
+separate Go daemon. This engine is the version where `node hub/index.js` is the whole installation.
+
+It is also a **streaming** engine, not a downloader, which changes the ordering rules: pieces are fetched
+sequentially around where the viewer is sitting, with a critical band immediately ahead of the play head and a
+cheaper play-ahead band behind it, rather than rarest-first from byte 0. That single difference is what makes
+the difference between "starts in two seconds and never buffers" and "buffers twice a minute".
+
+## Licensing stance
+
+* **The built-in engine is MIT**, like the rest of Scenix. It is a reimplementation from the public BitTorrent
+  specification documents (BEP 3 wire protocol, BEP 5 DHT, BEP 9 extension protocol / metadata transfer,
+  BEP 10, BEP 15 UDP tracker announce, BEP 19 web seeds, BEP 23 peer id convention, BEP 27 private flag) plus
+  bencode as described in that same spec. No source file, translation unit or embedded resource from any GPL
+  BitTorrent program is present in this repository; nothing here links against, FFI's into, or embeds a torrent
+  library. Speaking a documented wire protocol to third-party peers creates no derivative-work relationship.
+* Consequence worth having: because it is MIT, the engine may run **in the same process** as the hub later (the
+  HTTP server is a thin shell around `EngineFS`, which is a plain CommonJS module). Today it runs as a child
+  process purely so that a protocol bug cannot take the hub down with it.
+* **TorrServer MatriX stays optional and out-of-process.** It is GPL-3 and written in Go; the hub talks to it
+  over its HTTP API, on a socket, exactly as it talks to this engine. Nothing GPL is linked, imported or shipped
+  inside this repository — installing it is the user's choice, and the hub's licence is unaffected either way.
+* The numeric defaults (`btMaxConnections 55`, request timeout 4000 ms, soft cap 2621440 B/s, hard cap
+  3670016 B/s, `btMinPeersForStable 5`, …) are the values published in stremio-server's own configuration. They
+  were taken as *numbers*, since a tuning constant is not copyrightable expression; no source from that project
+  was copied into these files, and the code here shares no structure with it beyond what the BEPs describe.
+
+## Running each mode
+
+### 1. Built-in, spawned by the hub (what a fresh install gets)
+
+```
+GATEWAY=auto node hub/index.js
+```
+
+The supervisor starts `node hub/engines/builtin/server.js --port 0 --cache <DATA_DIR>/engine-cache`, reads the
+one machine-readable readiness line (`BUILTIN ENGINE LISTENING http://127.0.0.1:<port>`), and points the gateway
+at that address. `--port 0` means an ephemeral loopback port, so several hubs on one machine never fight over
+8090. If the child exits before announcing readiness, the hub records "this machine has no built-in engine" and
+stops retrying rather than crash-looping. Cache state lives under `DATA_DIR/engine-cache`, never `$HOME`.
+
+### 2. Built-in, run by hand (the mode used for measurement and debugging)
+
+```
+node hub/engines/builtin/server.js --port 8090 --cache /tmp/engine-cache
+GATEWAY=http TORR_URL=http://127.0.0.1:8090 node hub/index.js
+```
+
+Flags: `--port` (default 8090, `0` = ephemeral), `--cache <dir>`, `--host` (default `127.0.0.1` — this is not a
+public service and binds loopback by default), `--bt-port` (the BitTorrent listen port advertised to trackers
+and DHT, default 6881). Unknown flags exit non-zero instead of being ignored. Exit codes: `3` cache directory
+unwritable, `4` volume short on space — both are startup failures the supervisor should surface, not retry.
+
+### 3. External TorrServer (unchanged, still supported)
+
+```
+GATEWAY=http TORR_URL=http://127.0.0.1:8090 node hub/index.js
+# …with TorrServer MatriX started separately by the operator.
+```
+
+Useful when the box already runs it, when someone wants its DHT/PEX maturity, or as a comparison baseline. The
+hub cannot tell the two engines apart except through `GET /`, which answers `"build":"builtin"` here.
+
+## Engine tuning (all optional, all read from the environment)
+
+| Variable | Default | What it changes |
+| --- | --- | --- |
+| `ENGINE_PLAYAHEAD_MB` | 32 | how far past the play head pieces are fetched |
+| `ENGINE_CRITICAL_MB` | 4 | the band immediately ahead of the head that outranks everything |
+| `ENGINE_MAX_CONNECTIONS` / `ENGINE_MIN_CONNECTIONS` | 55 / 35 | peer pool size |
+| `ENGINE_RATE_SOFT_BPS` / `ENGINE_RATE_HARD_BPS` | 2621440 / 3670016 | per-torrent download ceilings; the hard cap is split across live torrents so a background copy cannot starve a viewer |
+| `ENGINE_WINDOW_KB` | 512 | the chunk a reader is served at a time — also the read granularity of the HTTP proxy |
+| `ENGINE_MAX_LIVE` | 3 | torrents kept connected at once (LRU beyond that go idle, resume preserved) |
+| `ENGINE_MAX_MB` / `ENGINE_MIN_FREE_MB` / `ENGINE_MAX_AGE_HOURS` | 8192 / 1024 / 336 | cache directory cap, free-space floor, and LRU age sweep |
+| `ENGINE_DHT` | on | `off` disables BEP 5 entirely |
+| `ENGINE_LISTEN_TIMEOUT_MS`, `ENGINE_REQUEST_TIMEOUT_MS`, `ENGINE_DEAD_PEER_MS` | 20000 / 4000 / 45000 | peer liveness budgets |
+| `ENGINE_KEEPALIVE_MS` | 45000 | how long a connection may go without us sending anything before we send a BEP 3 keepalive; a choked peer with nothing to give is otherwise silent both ways and the link dies mid-play |
+| `ENGINE_SILENT_REQUESTS` | 8 | requests one peer can take and still return no bytes before it is dropped and replaced from the candidate queue |
+| `ENGINE_MAX_REJECTS_WHILE_CHOKED` | 12 | REJECT frames from one non-fast peer before we stop asking it while it has us choked (see the BEP 6 note under Protocol coverage) |
+| `ENGINE_THIN_REANNOUNCE_MS` | 20000 | minimum gap between re-announces forced by a torrent that has run out of addresses to try; this ignores the tracker's own published interval, which is 900 s on Debian |
+| `ENGINE_TRACKER_EMPTY_RETRY_MS` | 15000 | retry delay when an announce succeeded but returned no peers; without it the tracker's interval pins a cold copy for up to 15 minutes |
+| `ENGINE_EXTRA_TRACKERS` | six public trackers | comma-separated list injected into magnets that arrive with no `tr=`, which is how hub copies reach the engine; set empty to disable |
+| `ENGINE_MAX_TRACKERS` | 8 | cap on trackers announced per torrent, so injected extras plus an announce-list cannot stampede |
+| `ENGINE_DHT_RESEED_MS` / `ENGINE_DHT_MIN_TABLE_NODES` | 30000 / 60 | a routing table below the node floor is re-seeded from the bootstrap nodes on that interval; four nodes cannot route a `get_peers` usefully |
+| `BE_VERBOSE` | off | per-peer wire trace (`WIRE IN/OUT`, `HS PEER`, `EXT IN/OUT`, `META IN`, `PEER GONE`). Readable for one connection at a time, not for a 55-peer swarm |
+
+## Protocol coverage
+
+Implemented: BEP 3 (wire protocol, choke/interested/bitfield, strict MSB bit order), BEP 5 DHT (bootstrap,
+routing-table maintenance, `get_peers`/`announce`, `node_id` lookups for bare-hash magnets), BEP 9 + BEP 10
+(extension handshake and `ut_metadata`, so a magnet gets metadata without any torrent file — `total_size` is
+optional in the extended handshake, so piece 0 is requested blind and the size is learned from the reply), BEP 6
+fast extension (advertised, ALLOWED_FAST and REJECT handled), BEP 15 UDP
+trackers, HTTP/HTTPS trackers with compact peer lists, BEP 19 web seeds (GET with `Range`, per-file spans for
+multi-file torrents), BEP 23 peer-id convention (`-SE0001-`), BEP 27 private flag (honoured: no DHT, no PEX),
+inbound connections on the announced port, piece verification by SHA-1 in `node:crypto`, resume state via a
+length-prefixed `bitfield` file beside the data.
+
+Deliberately not implemented: μTP and TLS (TCP only — see measurements), PEX, local peer discovery, HTTP
+seeding beyond a plain ranged GET, and IPv6 peers/trackers. Each is a documented gap, not an accident: they are
+the parts of a full client that a streaming box can lose without losing playback, and adding them would have
+delayed everything else.
+
+One protocol choice departs from the letter of BEP 3 on purpose: REQUEST frames are sent even while the peer has
+us choked. A strict reading — ask only after UNCHOKE, or only with BEP 6's fast extension — measured **zero bytes
+in 30 s** on Debian netinst with 19 peers connected, because those peers hold a fresh leecher choked until an
+optimistic-unchoke timer of 30-60 s fires, which is past the hub's play budget. Asking anyway costs a REJECT
+frame or one closed connection, both of which rotate the pool in seconds instead of ending the play at 502.
+`ENGINE_MAX_REJECTS_WHILE_CHOKED` stops asking the minority of peers that genuinely mind.
+
+## What was measured
+
+Measured on this machine on 2026-11-15 with `node scripts/check-builtin-engine.mjs` (engine started by the
+script itself on an ephemeral port, cache in `/tmp`, home connection behind NAT, no port forwarding reached).
+
+Debian 13.7 amd64 netinst — `7acf8fb590b2060dd9c3146ef770169d593433b0`, 792,723,456 B, 3024 pieces of 256 KiB,
+single file, one HTTP tracker (`bttracker.debian.org:6969`) which answers with 100 peers and 0-92 seeders per
+run:
+
+| quantity | run A | run B |
+| --- | --- | --- |
+| time to metadata (magnet → file list) | 3.5 s | 4.0 s |
+| first byte at offset 0, cold | 6.8 s | 8.0 s |
+| the whole 1 MiB window at offset 0 | 10.9 s → 0.8 Mbps | 10.9 s → 0.8 Mbps |
+| pieces fetched after that read | 4, all adjacent to the head | 9, all adjacent to the head |
+| mid-file seek to 416 MiB, cold | 3.8 s to first byte, then 4.0 MB in 5.7 s → 5.9 Mbps | **gave up at 30 s (502)**, torrent still healthy at 36 peers |
+| re-read of an already-watched window | 1 MiB in 1 ms | 1 MiB in 1 ms |
+| sustained while a reader kept pulling | 28.8 MB in 46.0 s → **5.0 Mbps** at 46 peers | 67.1 MB in 28.6 s → **18.8 Mbps** at 54 peers |
+
+Read the two columns as one distribution, not as progress: what changes between runs is which peers the tracker
+hands back. Every swarm on this box is reached over outbound TCP only, and the number that decides playback is
+how many of the ~50 connected peers both hold the pieces around the play head *and* answer a request from an
+unknown client that has uploaded nothing. Where that goes right the engine sustains 5-19 Mbps, which is well
+above any stream the hub serves; where it goes wrong the viewer waits 30 s and gets a 502, which is the honest
+failure the check script reports rather than a smoothed average.
+
+For comparison, upstream TorrServer on the same machine reading the same 1 MiB head window of a 3,340-seeder
+1.65 GB copy took 11.2 s (0.7 Mbps). The builtin engine's cold head read of 8.0 s to first byte / 10.9 s for the
+whole window is the same order, so the engine is not the reason a press would feel slow; the reason is that no
+engine gets many useful peers in the first ten seconds on a NATed link. What the builtin does better is the
+second time: already-watched bytes come off the disk cache in 1 ms, so a rewind or a re-play is instant, and a
+torrent whose pieces are cached never touches the network again.
+
+Two swarms measured and reported as failures, because they were:
+
+* Debian 13.7 amd64 DVD-1 (`793a0e3d7ac2…`, 3.99 GB): metadata in 3.0 s, up to 55 connections, but only 2-5 of
+  them ever sent a bitfield and none held the pieces at the play head — 1,206 requests produced 1,174 REJECT
+  frames and 0 bytes, so `/play` returned 502 after the 30 s read budget. Tracker-side seed counts for this hash
+  were 8-21 across six trackers. Thin-and-partial from this vantage point, not a wire bug: the same code path
+  served netinst minutes earlier on the same process.
+* A torrentio 4K copy (`c3da9a3dc2ce…`) announced with **no** `tr=` at all: 0 peers found in 45 s. Bare magnets
+  depend on DHT, and this box's routing table reached only 17 nodes inside that window, which is not enough to
+  route a `get_peers` into a large swarm. `ENGINE_EXTRA_TRACKERS` (six public trackers injected when a magnet
+  carries none) does not help a hash those trackers do not know.
+
+## Known limits, stated plainly
+
+* Throughput is bounded by peers this engine can reach: TCP only, no μTP, no PEX, and inbound connections only
+  on a port the operator can forward. On a residential connection behind NAT without forwarding, expect to rely
+  on outbound dials plus DHT.
+* One torrent's download rate is capped at 2.62 MB/s soft / 3.67 MB/s hard by default, shared across live
+  torrents at the hard cap. That is ~21–29 Mbps, far above any stream the hub serves, and it exists so three
+  concurrent copies cannot saturate a home link.
+* Cold seeks are the weak point, not cold starts: the head of a file benefits from every peer in the swarm
+  wanting the same early pieces, while a seek to 416 MiB needs peers that hold *that* region and have not already
+  filled their upload slots. Measured 3.8 s in one run and 30 s timeout in another with 36 peers connected. A
+  hub-side pre-roll that starts fetching at press time (which the hub does) narrows but does not close this.
+* A torrent whose trackers are all dead and which is absent from the DHT cannot be started; the engine says so
+  in `stat_string` rather than hanging. Bare-hash magnets depend on DHT, which is why BEP 5 is not optional.
+* Cache eviction is per-torrent (whole `.data` files), never piecewise, because a half-file has no value for
+  resume.
