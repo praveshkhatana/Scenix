@@ -347,3 +347,38 @@ the properties it arms when it exits (`--keep-props` opts out). And a janky perc
 count beside it, is not comparable between runs of the same build: state the `--steps` count every time, and prefer
 ActivityTaskManager's own `Displayed +NNNms`, which `34fa3ff` now records per phase. Any device figure quoted here
 without those two qualifiers should be re-taken before it carries a launch decision.
+
+## Owner product decisions recorded 21:05 (these are requirements, not preferences)
+
+Audio. The language order is **user data**: this household reads `Hindi -> English -> default
+content language`, and no rung may be hardcoded. Preference has to be applied **before the first
+frame** (`TrackSelectionParameters`/`setPreferredAudioLanguage`), because applying it as a manual
+override afterwards is what makes "select Hindi" look like "the app changed my source". A track
+change inside the playing copy must not re-resolve the stream; a source change happens only when that
+copy cannot satisfy the request and must be announced. task-9 (hub half, stream-handoff) + task-13
+(player half, audio-pref).
+
+Quality. `auto` may move resolution up or down on measured speed by itself. An **explicitly chosen
+tier is honoured absolutely and buffers there until the viewer switches -- never a silent downgrade**.
+Within one tier, copies order by smaller file size first, then higher peers, and may swap mid-playback
+on those two signals. Low grades (CAM/TS/SCREENER/DVD/DVDSCR/WEB/BluRay) stay visible, ranked last,
+each labelled; nothing hidden. Every seated copy shows peers / resolution / grade / languages, with
+unknown peers printed as unknown, never 0. Initialization gets real time: throughput ramps slowly, so a
+slow first window is not a verdict -- which is also why the built-in engine's cold-start behaviour is
+still the gating unknown for shipping without extra software. task-10 (playback-map).
+
+Discovery. Rows must behave like the major apps rather than like Stremio's add-on dump: category pages
+that reach **all** titles in the category, sub-rows inside a category, home rails derived from data we
+hold, per-household control to reorder or mute a rail type, and every rail declaring where its content
+came from. Still plugin-declared -- no hand-written rail list in `hub/index.js`. task-11.
+
+## Device and build policy for this session
+
+The BRAVIA (`192.168.0.45:5555`) is the owner's tonight -- **emulator only** for all agents
+(`emulator-5554`/`-5556`). Emulator absolute frame costs are an order of magnitude below the panel's
+(Settings entry ~33 ms of construction vs 270 ms), so emulator runs are mechanism checks, and panel
+numbers stay labelled as panel numbers. Shared-output trap, learned expensively: an incremental
+`assembleDebug` can succeed in ~0.5 s handing back the *previous* APK, and another agent's build
+overwrites `app/build/outputs/apk/debug/app-debug.apk` between your build and your install
+(`INSTALL_PARSE_FAILED_NOT_APK`). So: build -> `cp` to a private path -> `md5` -> install from the
+copy, `--rerun-tasks` when toggling a constant, and prove the arm is live by a span line's presence.
