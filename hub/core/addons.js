@@ -54,6 +54,11 @@ const TTL_MS = Number(process.env.ADDON_TTL_MS || 6 * 60 * 60 * 1000); // freshn
  * kept short so the next press re-asks; a non-empty one still rides the long TTL.
  */
 const EMPTY_TTL_MS = Number(process.env.ADDON_EMPTY_TTL_MS || 3 * 60 * 1000);
+// How long a stream answer may be replayed before the source is asked again. Deliberately far shorter than
+// the catalog rule above: an available-copy list describes a swarm that dies. Set high enough that one Play
+// press does not re-probe every source, low enough that "the copies I was offered have no peers" is not the
+// state of a household for six hours.
+const STREAM_TTL_MS = Number(process.env.ADDON_STREAM_TTL_MS || 45 * 60 * 1000);
 // Remote add-ons are untrusted network peers. Keep every wait bounded even when a deployment has a
 // malformed environment value, and leave enough headroom for a slow but otherwise healthy TV network.
 const FETCH_TIMEOUT_MS = boundedInteger(process.env.ADDON_TIMEOUT_MS, 8000, 250, 30000);
@@ -932,8 +937,55 @@ function answerIsShrug(body) {
   return Object.keys(body).length === 0;
 }
 
-function ttlFor(body) {
-  return answerIsShrug(body) ? Math.min(TTL_MS, EMPTY_TTL_MS) : TTL_MS;
+function ttlFor(body, key) {
+  // A stream answer is a photograph of a swarm, not a fact about a film. The catalog entry for a title
+  // stays true for months; which copies have peers does not. Measured here: one aggregator answered
+  // `{"streams":[]}` live while the hub still offered nine copies from a cache written hours earlier, and
+  // every one of those hashes had since lost its peers — the viewer's complaint was "nothing plays" and
+  // nothing in the pipe was broken. Stream answers therefore age out on their own clock, and an empty
+  // answer ages out fastest of all, whichever kind it is.
+  const byAnswer = answerIsShrug(body) ? Math.min(TTL_MS, EMPTY_TTL_MS) : TTL_MS;
+  return /\/stream\//.test(String(key || '')) ? Math.min(byAnswer, STREAM_TTL_MS) : byAnswer;
+}
+
+/**
+ * One row per installed source: whether it is answering, refusing, or unreachable right now, and how old
+ * the answers we are serving from it are. "Almost all content is not playable" has two causes that feel
+ * identical on a TV — the swarm died, or the only source carrying torrents went quiet and we are reading
+ * our own memory — and this is the difference, in numbers an operator can act on.
+ */
+function shelfReport() {
+  const now = Date.now();
+  const rows = [];
+  for (const a of installed.values()) {
+    const e = (a && a.entry) ? a.entry : a;
+    if (!e) continue;
+    let host = '';
+    try { host = new URL(String(e.url || '')).host; } catch (err) { host = '(local/native)'; }
+    const refuseUntil = Number(rateLimited.get(host) || 0);
+    const failUntil = Number(failing.get(host) || 0);
+    let answers = 0, streamAnswers = 0, oldest = 0, newest = 0;
+    for (const [k, v] of cache) {
+      if (host !== '(local/native)' && !String(k).includes(host)) continue;
+      answers++;
+      if (/\/stream\//.test(String(k))) streamAnswers++;
+      const at = Number(v && v.at) || 0;
+      if (!oldest || at < oldest) oldest = at;
+      if (!newest || at > newest) newest = at;
+    }
+    rows.push({
+      id: String(e.id || ''), name: String(e.name || e.id || ''), host,
+      enabled: e.enabled !== false, native: Boolean(a && a.native),
+      state: refuseUntil > Date.now() ? 'refusing'
+        : failUntil > Date.now() ? 'unreachable' : 'answering',
+      quietMs: Math.max(0, Math.max(refuseUntil, failUntil) - Date.now()),
+      cachedAnswers: answers, cachedStreamAnswers: streamAnswers,
+      oldestAnswerMin: oldest ? Math.round((Date.now() - oldest) / 60000) : null,
+      freshestAnswerMin: newest ? Math.round((Date.now() - newest) / 60000) : null,
+      streamTtlMin: Math.round(Math.min(TTL_MS, STREAM_TTL_MS) / 60000),
+    });
+  }
+  return rows;
 }
 
 /**
@@ -1018,7 +1070,7 @@ function getJson(url, {
   const policy = normalizeRedirectPolicy(requestedPolicy || redirectPolicy);
   const key = addonCacheKey(url, policy);
   const hit = cache.get(key);
-  if (hit && Date.now() - hit.at < ttlFor(hit.body)) return Promise.resolve(hit.body);
+  if (hit && Date.now() - hit.at < ttlFor(hit.body, key)) return Promise.resolve(hit.body);
   // Rate-limit by endpoint host, but retain redirect-policy cache partitioning. A reviewed source can
   // therefore never consume a response fetched through the public redirect policy, even while a host
   // is cooling down after a 429. A host already in its failure cooldown gets no new fetch either -
@@ -2584,7 +2636,7 @@ function byId(id) {
 
 module.exports = {
   init, list, add, remove, setEnabled, byId, entries, resyncSeeds, seedAddons, clearCache,
-  pendingFor, episodeAddress, forgetStreams,
+  pendingFor, episodeAddress, forgetStreams, shelfReport,
   // Background cache fill for every genre each mounted addon declares. `installed` holds the live objects -
   // `entries()` is the saved config and has no methods to call, which is the kind of mistake that makes a
   // warm-up look like it ran while it fetched nothing at all. Native providers sit in the same map wrapped
@@ -2601,14 +2653,14 @@ module.exports = {
   // A getter, so a client reading its limits sees the owner's current choices rather than the values this
   // process happened to have when it started.
   get limits() {
-    return { TTL_MS, EMPTY_TTL_MS, FETCH_TIMEOUT_MS, META_WAIT_MS,
+    return { TTL_MS, EMPTY_TTL_MS, STREAM_TTL_MS, FETCH_TIMEOUT_MS, META_WAIT_MS,
       MAX_SOURCES: maxSources(), MIN_SIZE_BYTES: minSizeBytes(), WARM_STREAMS };
   },
   util: {
     langCodes, humanSize, parseStream, sourcesFromStreams, identityFor, remoteIdFor, mapType,
     manifestUrlFor, httpUrlFor, isPublicAddress, resolvePublicAddresses, redirectAllowed,
     normalizeProvenance, redirectPolicyFor, publicAddonError, publicStats, publicExternalRow,
-    persistProvenance, addonCacheKey,
+    persistProvenance, addonCacheKey, ttlFor,
     get,
     normalizeSubtitleFormat, detectSubtitleFormat, subtitleFormatFromName, withSubtitleExtension,
     getHeadText, sniffSubtitleFormat, sniffSubtitleFormats, clearSubFormatCache,
