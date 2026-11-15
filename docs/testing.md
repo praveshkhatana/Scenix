@@ -238,6 +238,34 @@ here so nobody reads a green seam run as "a real title starts". The add-on-cache
 stream-handoff's. Playback on live peers is priced by `check-play-startup-cost.js`,
 `check-client-torrent-handoff.mjs` and the device gates, not by the fixture.
 
+### Pacing, and who gates it
+
+Until `1ebb7de` the fixture's `--mbps` label was a lie: the pause between chunks was computed as
+`bytes * 8 / bits_per_second` — a number of **seconds** — and handed to `setTimeout`, which wanted
+milliseconds, and a drain-until-false loop pushed the rest into the socket buffer regardless. Every
+"throttled" fixture ran ~1000× faster than its label, so any slow-link threshold written before that commit
+was tuned against an effectively unlimited pipe. Two consequences worth knowing while tuning:
+
+- The advertised size is not the served file's size. `fixtureFile()` pads whatever `--file` you pass up to
+  `Math.max(SIZE_MB, 12) MiB` (`scripts/fake-torrent-engine.mjs:47-59`), default `--size-mb 24`. A "slow"
+  block over `hub/media/sample.mp4` (604 KB) still streams 12–24 MiB.
+- Rate alone never proved mid-playback shape. Until `5a997ed` every fixture block decided something within
+  milliseconds, so "streams too slowly" and "stops mid-file" were ungated regardless of payload size. Seam
+  block **5f** now closes it: an engine paced at 8 Mbps over a 12 MB copy, read the way a player reads —
+  one window from the head over several seconds, then a second connection at the halfway mark while the
+  first was still arriving. Measured here: *it keeps feeding that player for seconds, not just the first
+  window — 8388608 bytes in 8659ms over 169 chunks = 7.75 Mbps of an asked 8*; *the feed never stalls long
+  enough to look like a re-buffer — longest gap between arrivals = 53ms across 169 chunks*; *a resume at the
+  middle of that same copy lands, on an engine still throttling every read — status=206 bytes=262144 in
+  262ms*. The seam is **41/41** with those in.
+
+Related load sensitivity, by construction: a copy whose *advertised* size is huge (the fixture labels read
+`1080p · 4.6 GB`) needs a pre-buffer the hub can only fill if it is not competing for clocks. Under four hubs
+alive at once, a Play press on such a copy answers `503 warming retryAfterMs=2000` instead — honest, and
+asserted as honest, but it means any play-decision gate with a big advertised size can flip on a busy runner.
+If `check-play-startup-cost.js` or `check-gateway-seam.mjs` goes red on CI without a code change near it, that
+mechanism is the first thing to check, and the measurement to reproduce it is `--jobs 6`, not `--jobs 15`.
+
 ## Skipped here, run by hand
 
 | Gate | Why it is skipped in `test-all` | How to run it |
