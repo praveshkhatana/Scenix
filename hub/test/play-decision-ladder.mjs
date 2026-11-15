@@ -173,12 +173,25 @@ async function main() {
     // 2. It seeks. Asked first — the way a player that resumes from a bookmark asks — a Range request on
     //    a cold copy has to answer exactly that window, because a hub that answers "the rest of the file"
     //    makes the native player freeze on the seek.
+    // One invariant holds whichever way the reopen case is fixed (playback-map's ask, and it is the one that makes
+    // "silently empty" impossible in either design): a response that states a Content-Length must deliver exactly
+    // that many bytes. Reopen-and-answer-from-0 satisfies it; an honest truncation that shortens its own headers
+    // satisfies it; a 206 promising 300000 and carrying 0 does not.
+    const headerAgreement = (label, res) => {
+      const stated = res.headers['content-length'];
+      if (stated === undefined || stated === null || stated === '') return;
+      assert.equal(Number(stated), res.body.length,
+        `HEADER AGREEMENT — ${label} states Content-Length=${stated} but delivered ${res.body.length} bytes. A promise `
+        + 'the body does not keep is how a player ends up with a finished-looking read of nothing.');
+    };
+
     at('ranged read');
     const ranged = await fetchRaw(play.json.url, { Range: 'bytes=100-199' });
     assert.equal(ranged.status, 206, `a Range request must be answered 206, got ${ranged.status}`);
     assert.equal(ranged.body.length, 100, 'exactly the window asked for');
     assert.ok(ranged.body.equals(FIXTURE_BYTES.subarray(100, 200)), 'at the offset asked for');
     assert.match(String(ranged.headers['content-range']), /^bytes 100-199\/300000$/, 'and the range is stated honestly');
+    headerAgreement('explicit bytes=100-199', ranged);
 
     // 3. The URL the app opens also carries the whole file when asked plainly — that is what "we can serve
     //    this copy" claims, and byte equality is the only way to check it without a television.
@@ -221,6 +234,7 @@ async function main() {
     assert.ok(againWhole.complete, 'and the body must actually end, not stop mid-promise');
     assert.equal(againWhole.body.length, FIXTURE_BYTES.length, 'with the whole file, not a fragment');
     assert.ok(againWhole.body.equals(FIXTURE_BYTES), 'byte for byte, or the screen shows garbage');
+    headerAgreement('plain GET on the promised URL', againWhole);
 
     // 3c. An open-ended Range is a satisfiable range. Measured here on b96682e: after the copy has been served
     //     end to end once, `bytes=0-`, `bytes=1000-` and `bytes=<a third>− all come back **416** with
@@ -252,6 +266,7 @@ async function main() {
         + `(promising ${FIXTURE_BYTES.length - o.from} bytes) but carried ${o.res.body.length}. Headers and bytes `
         + 'disagree; the hub says which door closed below.\nhub said:\n' + trail);
       assert.ok(o.res.body.equals(FIXTURE_BYTES.subarray(o.from)), `${o.spec} has to carry the right bytes`);
+      headerAgreement(`open-ended ${o.spec}`, o.res);
     }
 
     // 7. Measured rather than asserted: what a screen gets when it opens the address in the same instant the

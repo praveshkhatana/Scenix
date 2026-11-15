@@ -423,18 +423,29 @@ deterministic at 206. Treat that as an unexplained measurement, not a mechanism:
 the cause; what a single Copy carries after a finished pass (`eof`, its end reason, `fileSize`) or `cfg().copies`
 eviction are the places left to look.
 
-Where that bug stands, measured at `13b1293`: the **range half is closed** — someone landed the fall-through in the
-body loop (hub/core/readahead.js:1632-1655) and all three open spellings now answer 206 with the correct
-`content-range` and `content-length`. The **body half is still open**: `content-length=300000 body=0/300000`, with
-the hub logging `READAHEAD REOPEN … held=0` then `PROXY CUT … cause=short-body endedBy=plan-start-past-end bytes=0`
-one millisecond later, which is too fast for a real refill. The stated contract for whoever lands it (playback-map):
-*"reopen after EOF answers from 0"*, and a 206 behind well-formed headers that carries no bytes is never a
-legitimate answer — an honest truncation is. [hub/test/play-decision-ladder.mjs](hub/test/play-decision-ladder.mjs)
-§3c reports the two halves as separate assertions (`RANGE HALF` / `BODY HALF`) so a partial fix reads as progress
-instead of an unchanged red; its `OPEN-TAIL NOTE` lines print status, content-range, content-length and actual body
-size every run. One trap inside the trail itself: `seekTo()` clears `eof` and `givenUp`
-(hub/core/readahead.js:284-290) but not the end-reason field `bb32f6e` added, so the next verdict line can reprint
-the *previous* state's `endedBy=plan-start-past-end` even when the plan now reads `start=0 < fileSize=300000`.
+Where that bug stands: the **range half is closed** — the fall-through in the body loop
+(hub/core/readahead.js:1632-1655) makes all three open spellings answer 206 with the correct `content-range` and
+`content-length`; the **byte half is still open**, `content-length=300000 body=0/300000`, with the hub logging
+`READAHEAD REOPEN … held=0` then `PROXY CUT … cause=short-body endedBy=plan-start-past-end bytes=0` one millisecond
+later — too fast for a refill that costs a round trip. Root cause, measured by playback-map on fresh-vs-reopen
+trails: a **first** pass plans with `fileSize` unknown, so it queues 8 MB-offset chunks, gets a 416 for them, learns
+the size from `READAHEAD 416 PAST END` and finishes; a **reopen** already knows `fileSize=300000`, so the planning
+loop at [readahead.js:463-472](hub/core/readahead.js#L463-L472) queues one chunk for the whole file, sets
+`start = 300000`, and on the next iteration reaches [readahead.js:466](hub/core/readahead.js#L466) which calls
+`markEof("plan-start-past-end")` **while that chunk is still in flight**. The consumer's wait condition is
+`copy.find(offset) !== null || copy.eof || copy.givenUp` (:1736-1737), so it returns immediately with nothing
+delivered. In other words the copy declares itself finished when it has *asked* for the last byte, not when the
+bytes landed — which is exactly why this gate's untouched-copy control answers correctly every time and the drained
+copy never does. It also explains the misleading stamp without needing a separate reset: `seekTo()` clears `eof` and
+`givenUp` (:284-290), then :466 fires again in the new pass. The proposed minimal change is to break out of the
+planning loop without `markEof` while bytes are still owed, leaving `eof` to the paths that know bytes arrived
+(`pos-reached-known-end`, and the `asked-past-known-end` guard at :304).
+
+The gate pins the invariant that makes "silently empty" illegal under **either** design — reopen-from-0 or an honest
+truncation that shortens its own headers: any response stating a `Content-Length` must deliver exactly that many
+bytes, checked on the explicit `bytes=100-199` read, on the plain GET, and on all three open tails. Reading this
+gate after a fix: the two `OPEN-TAIL NOTE` lines should go from `content-length=300000 body=0/300000` to matching
+numbers for all three spellings, with `RANGE HALF` already green and no `HEADER AGREEMENT` line appearing.
 
 `--quick` hides slow-tier reds. Gates marked `slow` are skipped by `node scripts/test-all.mjs --quick`, so a
 branch report of "48/53" says nothing about them: `play-decision-ladder.mjs` was 100% red across four solo runs
