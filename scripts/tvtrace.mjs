@@ -29,10 +29,15 @@ const HUB = process.env.HUB_URL || 'http://10.0.2.2:8791';
 const ADB = process.env.ADB || 'adb';
 const flag = (n, d) => { const i = process.argv.indexOf('--' + n); return i >= 0 ? process.argv[i + 1] : d; };
 const RAW = flag('raw');                       // analyse an existing capture instead of taking one
+const OUT = flag('out', '/tmp/tvtrace.log');   // a fixed path silently destroyed the launch-panel dump when an
+                                               // emulator run followed it, and the panel costs ten minutes per
+                                               // attempt — every capture needs its own file to be re-analysable
 const SCREEN = flag('screen', 'settings');     // which entry to drive: settings | home | detail
 const DRIVE_KEY = flag('key', 'KEYCODE_DPAD_CENTER');
-const CATS = flag('cats', 'sched gfx view input freq idle app');   // 'app' is what lets the traced program's own
-                                                                     // Trace.beginSection names reach the dump
+// No `app` category: this launch panel runs Android 11, whose atrace has no such category, and asking for one
+// aborts the whole start (`error: unknown tracing category "app"`) so the stop returns 0 kB. What carries an
+// application's own Trace.beginSection names here is `-a <pkg>` in the start line instead.
+const CATS = flag('cats', 'sched gfx view input freq idle');
 
 const run = (...a) => (spawnSync(ADB, ['-s', DEV, ...a], { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 }).stdout || '');
 const sleep = (ms) => spawnSync('/bin/sleep', [(ms / 1000).toFixed(3)]);
@@ -73,9 +78,9 @@ function capture() {
   const wallMs = Date.now() - t0;
   // No -z — that gzips the dump, which is why an 87 kB-looking capture parsed as 0 slices.
   const log = run('shell', 'atrace --async_stop');
-  writeFileSync('/tmp/tvtrace.log', log);
+  writeFileSync(OUT, log);
   for (const pr of ['debug.scenix.perf']) run('shell', `setprop ${pr} ""`);
-  console.log(`captured ${(log.length / 1024).toFixed(0)} kB of atrace for pid ${pid} over a ${wallMs} ms entry -> /tmp/tvtrace.log`);
+  console.log(`captured ${(log.length / 1024).toFixed(0)} kB of atrace for pid ${pid} over a ${wallMs} ms entry -> ${OUT}`);
   return { log, pid };
 }
 
@@ -153,6 +158,22 @@ const rows = [...other].sort((a, b) => b[1] - a[1]).slice(0, 6);
 if (rows.length) {
   console.log(`other threads in the same process (RenderThread work is billed by the frame listener, not here):`);
   for (const [n, d] of rows) console.log(`  ${(d / 1e6).toFixed(1).padStart(7)}ms  ${n}`);
+}
+
+// A ranked list of durations says which pass was expensive; it does not say what the program was doing when the
+// pass ran. --context expands the largest non-wrapper main-thread slice into everything that started inside it, so
+// `measure 210.7 ms` can be tied to the construction that made the hierarchy expensive instead of left as a bucket.
+if (process.argv.includes('--context')) {
+  const mine = slices.filter((x) => x.tid === target && !/^Choreographer#doFrame/.test(x.name)).sort((a, b) => b.dur - a.dur);
+  for (const b of mine.slice(0, 3)) {
+    console.log(`\n${b.name} ${(b.dur / 1e6).toFixed(1)}ms — main-thread slices starting inside it:`);
+    const inside = slices.filter((x) => x.tid === target && x.start >= b.start && x.start <= b.start + b.dur && x !== b)
+      .sort((a, c) => a.start - c.start).slice(0, 25);
+    if (!inside.length) console.log('  (nothing else opened inside: the cost is this pass itself, not a child of it)');
+    for (const x of inside) console.log(`  +${((x.start - b.start) / 1e6).toFixed(1).padStart(7)}ms ${(x.dur / 1e6).toFixed(1).padStart(7)}ms  ${x.name}`);
+    const gapBefore = switches.filter((w) => w.kind === 'off' && w.at >= b.start && w.at <= b.start + b.dur);
+    if (gapBefore.length) console.log(`  (${gapBefore.length} times the thread left the cpu during it)`);
+  }
 }
 
 // Was the thread computing or waiting? Attribute each off-cpu stretch to the state it left the cpu in.
