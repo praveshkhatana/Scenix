@@ -5,7 +5,8 @@ set -u
 ADB=/opt/homebrew/bin/adb
 D=${DEV:-emulator-5556}
 PKG=com.scenix.tv.debug
-HUB=http://10.0.2.2:${HUBPORT:-8795}
+# HUB can be overridden for a panel that is not an emulator (a BRAVIA reaches this host by LAN IP).
+HUB=${HUB:-http://10.0.2.2:${HUBPORT:-8795}}
 ID=${IDENTITY:-imdb:tt7526136}
 PROF=${PROFILE:-1000}
 

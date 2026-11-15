@@ -199,7 +199,8 @@ function startHub(addonUrl, engineUrl) {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'scenix-seat-'));
     fs.writeFileSync(path.join(dir, 'addons.json'), JSON.stringify(
       [{ id: 'community.fixture', name: 'Fixture add-on', url: addonUrl, enabled: true, priority: 10, provenance: { kind: 'manual' } }]));
-    const PORT = 8431;
+    // SEAT_HUB_PORT so two CI jobs can run this gate at the same time instead of one dying on EADDRINUSE.
+    const PORT = Number(process.env.SEAT_HUB_PORT || 8431);
     const child = spawn(process.execPath, [path.join(ROOT, 'hub', 'index.js')], {
       cwd: path.join(ROOT, 'hub'),
       env: {
