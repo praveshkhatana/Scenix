@@ -2939,6 +2939,11 @@ function qualityBody(q) {
     asked: q.asked || null,
     unavailable: q.chosen && !q.applied ? q.chosen : null,
     offered: q.offered || [],
+    // The pairing a pinned press settled on, so the sheet can say "picture 1080p, Hindi sound from the
+    // 720p copy" instead of leaving the viewer to notice the language silently is not theirs.
+    mixedFrom: q.mixedFrom || null,
+    // And when that pairing was impossible: why, in machine-readable form, rather than a band that moved.
+    mixBlocked: q.mixBlocked || null,
   };
 }
 
@@ -2948,7 +2953,15 @@ function tierAdvice(q) {
   const others = q.offered.filter((t) => t.band !== q.applied);
   if (!others.length) return null;
   return 'The ' + q.applied + ' copies you chose are the only ones this press will try. Other levels this'
-    + ' title has: ' + others.map((t) => t.name + ' (' + t.count + ')').join(', ') + '.';
+    + ' title has: ' + others.map((t) => t.name + ' (' + t.count + ')').join(', ') + '.'
+    // A pinned level that had to borrow its sound from another copy says so here too: the other levels
+    // listed are NOT a suggestion to drop down, and a viewer who sees "Hindi from the 720p" must be able
+    // to tell that from "the picture went to 720p".
+    + (q.mixedFrom
+      ? ' Sound stays paired: ' + (ranking.LANG_NAMES[q.mixedFrom.language] || q.mixedFrom.language)
+        + ' comes from ' + (q.mixedFrom.band ? q.mixedFrom.band + ' ' : '')
+        + (q.mixedFrom.label || 'another copy') + ' while the picture keeps ' + q.applied + '.'
+      : '');
 }
 
 /**
@@ -5206,6 +5219,27 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
       break;
     }
   }
+  // A pinned level that cannot carry the household's language and found no donor is the moment where a
+  // hub is most tempted to move the picture down a band to get the sound. The owner ruled that out twice:
+  // the chosen level is honoured absolutely, so what the answer must do instead is name why the pairing
+  // failed. Without this field the viewer gets 1080p English and no way to tell "no Hindi exists" from
+  // "this box cannot mix" from "the copy was handed to my own engine, which does not mix".
+  if (desiredLang && !donor && !pictureHasTrack && mixRequested) {
+    const blocked = remux.status().binFound !== true ? 'no-mix-binary'
+      : clientHanded ? 'handed-to-device-engine'
+        // The picture row claimed the language in its name but the file does not carry it, so the donor
+        // search never ran at all unless the viewer forced the mix. Saying so beats a silent downgrade.
+        : (primaryHas && !forcedMix) ? 'claimed-not-proven'
+          : 'no-donor-for-that-language';
+    if (clock.quality) clock.quality.mixBlocked = blocked;
+    log('AUDIO MIX BLOCKED', identity,
+      'lang=' + desiredLang, 'why=' + blocked,
+      'picture=' + ((clock.quality && clock.quality.applied) || 'auto') + ' ' + labelOf(source),
+      'band=' + (source.band || '?'));
+    extraWhy.push('audio: ' + (ranking.LANG_NAMES[desiredLang] || desiredLang)
+      + ' is not on this copy and could not be mixed in (' + blocked
+      + ') — the picture stayed where you put it');
+  }
   let audioUrl = null;
   let audioOrd = null;
   let audioPlan = null;
@@ -5252,6 +5286,24 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
       driftMs: (donor.target.durationMs && pictureMs)
         ? donor.target.durationMs - pictureMs : null,
     };
+    // The same facts on the quality answer, because a pinned press that borrows its sound is exactly the
+    // case where "did it drop my resolution?" is the question. `band` is what the donor row draws, never a
+    // guess from its label; `confirmed` says whether the language was measured in the file or claimed by
+    // its name, which is the difference between "this plays Hindi" and "someone called a file Hindi".
+    if (clock.quality) {
+      clock.quality.mixedFrom = {
+        band: donor.source.band || qualityCore.bandOf(donor.source),
+        label: donor.source.label || donor.source.provider || null,
+        language: desiredLang,
+        plan: audioPlan,
+        confirmed: audioEvidence(donor.source, desiredLang).fromTracks,
+      };
+    }
+    log('AUDIO MIX', identity,
+      'picture=' + ((clock.quality && clock.quality.applied) || 'auto') + ' ' + labelOf(source),
+      'sound=' + (donor.source.band || '?') + ' ' + (donor.source.label || donor.source.provider || '?'),
+      'lang=' + desiredLang, 'plan=' + audioPlan,
+      'proven=' + (audioEvidence(donor.source, desiredLang).fromTracks ? 'track' : 'name'));
     extraWhy.push('audio: mixed ' + (ranking.LANG_NAMES[desiredLang] || desiredLang)
       + ' from ' + (donor.source.label || donor.source.provider || 'a donor')
       + ' while keeping the picture copy');

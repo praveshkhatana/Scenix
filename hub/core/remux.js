@@ -782,6 +782,11 @@ checkBin();
 module.exports = {
   serve, subtitle, hlsUrl, hlsServe, mp4Url, status, checkBin,
   parseEngineUrl, streamIndex, planFor,
+  // The ffmpeg argument list, exposed so a gate can assert what a donor mix actually asks for — one video
+  // stream from the picture, audio from the second input, nothing that would pull a second picture. The
+  // owner's ruling behind task-22 is a bandwidth claim; this is the only place it can be proven without
+  // spawning ffmpeg.
+  baseArgs,
   // `FIRST_BYTE_MS` travels in the manifest: a client that decides whether a silent
   // stream is still warming or already dead should ask the hub how long it waits, not guess.
   limits: { MAX_CHILDREN, STALL_MS, AUDIO_KBPS, FIRST_BYTE_MS },
