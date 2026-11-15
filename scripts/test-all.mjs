@@ -44,10 +44,13 @@ const has = (flag) => argv.includes(flag);
 // should read like ones: what is too slow for a pre-commit hook, and what cannot run headless at all.
 
 /** Headless but more than a couple of seconds: excluded from --quick, included in --full. */
+// Tier membership is a measurement, not a feeling. play-decision-ladder.mjs was filed here at "~20 s", and that label
+// is what kept a 4/4 red out of every --quick sweep on this box tonight. Re-measured green at 1.03-1.20 s solo (the
+// fixture is a 300 KB local file and the cold-open phase waits on response headers, not on a clock), so it runs in
+// --quick now. If it drifts back toward tens of seconds, re-file it with the measured number rather than a guess.
 const SLOW = new Map([
   ['check-play-startup-cost.js', '~9 s: it waits out a deliberately slow fake engine to price one cold Play press.'],
   ['check-cold-copy-wait.js', '~4 s: the warming/blacklist clock has to actually pass for the answer to mean anything.'],
-  ['play-decision-ladder.mjs', '~20 s: boots a real hub over a throwaway DATA_DIR and presses Play against two titles in it.'],
   ['addon-url-validation.mjs', '~15 s: same isolated-hub boot, then 21 hostile installs plus the media-root probes.'],
   // Measured alone on a 16-core Mac at 244 s, not under load: this gate drives two engine processes end to
   // end and waits out their own restart clocks. Out of --quick on purpose; watch it in --full, where it is
