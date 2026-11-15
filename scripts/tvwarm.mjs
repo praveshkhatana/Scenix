@@ -37,9 +37,11 @@ function toSettings() {
   for (let i = 0; i < 14; i++) { if (/setting/i.test(focusLabel())) break; key('KEYCODE_DPAD_RIGHT', 320); }
   key('KEYCODE_DPAD_CENTER', 3200);
 }
-// `dumpsys activity activities` closes its pipe early on this build (Broken pipe) and returns nothing, so read the
-// focused window instead; either way this line is a sanity check on where the presses actually landed.
-const topActivity = () => { const s = sh('dumpsys window windows 2>/dev/null | grep -m1 mCurrentFocus') + sh('dumpsys activity activities 2>/dev/null | grep -m2 mResumedActivity'); return (s.match(/(\w+Activity)/) || [])[1] || '?'; };
+// Which activity is in front. Three paths exist on this build and only one answers:
+//   dumpsys window windows | grep mCurrentFocus   -> prints nothing
+//   dumpsys activity activities | grep mResumedActivity -> empty pipe (Broken pipe warning)
+//   dumpsys window | grep mCurrentFocus           -> answers, so this is what we use
+const topActivity = () => (sh('dumpsys window | grep -m1 mCurrentFocus').match(/([A-Za-z]+Activity)/) || [])[1] || '?';
 
 function tally(lines) {
   const names = new Map(); let total = 0; let calls = 0;
