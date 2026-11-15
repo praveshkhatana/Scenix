@@ -24,6 +24,7 @@ import android.widget.TextView
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.scenix.tv.core.AppContext
+import com.scenix.tv.core.PerfProbe
 import com.scenix.tv.core.TopNav
 import com.scenix.tv.core.CardActionSheet
 import com.scenix.tv.core.CardActions
@@ -752,9 +753,12 @@ class BrowseActivity : Activity() {
         fullWall?.let { content.background = it }
         val root: View = if (stageMode) {
             val frame = FrameLayout(this).apply { setBackgroundColor(app.theme.bg) }
-            val s = Stage()
+            // `debug.scenix.abl=stage` removes the full-screen room image; `veil` keeps it but drops
+            // the gradient layer over it. Both exist so scripts/tvjank.mjs can attribute a 15 ms GPU
+            // frame to a specific layer instead of guessing which one the panel cannot pay for.
+            val s = if (PerfProbe.ablate("stage")) null else Stage()
             stage = s
-            frame.addView(s.frame, FrameLayout.LayoutParams(
+            if (s != null) frame.addView(s.frame, FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
             ))
             frame.addView(content, FrameLayout.LayoutParams(
@@ -889,9 +893,9 @@ class BrowseActivity : Activity() {
             frame.addView(b, FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
             ))
-            frame.addView(veil, FrameLayout.LayoutParams(
+            if (!PerfProbe.ablate("veil")) frame.addView(veil, FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
-            ))
+            )) else veil.alpha = 0f
         }
 
         fun show(url: String?) {
@@ -1485,7 +1489,11 @@ class BrowseActivity : Activity() {
         return panel
     }
 
-    private fun present(shelves: List<BrowseRow>) {
+    private fun present(incoming: List<BrowseRow>) {
+        // `debug.scenix.abl=rows=4` puts fewer shelves on Home. Same page, same tiles, fewer rows —
+        // it is how the per-frame cost of the composition gets measured against its row count.
+        val cap = PerfProbe.ablateInt("rows", 0)
+        val shelves = if (cap > 0) incoming.take(cap) else incoming
         // A reachable backend with nothing in it is not a black page. Standalone with no add-ons
         // is the common case for a first install, so it explains itself and offers the one useful
         // action instead of leaving the viewer on an unexplained empty Home.
@@ -1792,7 +1800,10 @@ class BrowseActivity : Activity() {
         override fun getItemViewType(position: Int): Int =
             if (hero != null && position == 0) TYPE_HERO else TYPE_SHELF
 
-        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder {
+        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder =
+            PerfProbe.span("browse.createVH type=$viewType", 3.0) { createVH(parent, viewType) }
+
+        private fun createVH(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder {
             val theme = app.theme
             return if (viewType == TYPE_HERO) {
                 // The typed pack contract selects a complete structural surface, not merely a
@@ -1891,7 +1902,17 @@ class BrowseActivity : Activity() {
                 val rail = RailView(this@BrowseActivity).apply {
                     layoutManager = LinearLayoutManager(this@BrowseActivity, LinearLayoutManager.HORIZONTAL, false)
                     setHasFixedSize(true)
-                    setItemViewCacheSize(16)
+                    // `abl=norecycle` puts the page back the way it ran before this fix: every rail
+                    // keeps its own private tile pool and a deep off-screen cache, and bindVH below
+                    // throws its adapter away on each pass. One build, both behaviours, so the panel
+                    // can be measured with one variable changed at a time.
+                    // `abl=ownpool` puts every rail back on its OWN tile pool instead of the shared
+                    // one. Sharing is what lets a tile built for one rail serve another without being
+                    // rebuilt — but it also means a rail entering a tile re-binds a holder that was
+                    // showing a different row, and the panel measured that as rail-scroll jank going
+                    // up. Both shapes are kept measurable until the numbers say which wins.
+                    if (!noRecycle && !ownPool) setRecycledViewPool(railPool)
+                    setItemViewCacheSize(PerfProbe.ablateInt("railcache", if (noRecycle) 16 else 4))
                     itemAnimator = null
                     isNestedScrollingEnabled = false
                     // 44px of clear space lets a lifted, glowing lockup remain fully visible;
@@ -1914,7 +1935,10 @@ class BrowseActivity : Activity() {
             }
         }
 
-        override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {
+        override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) =
+            PerfProbe.span("browse.bindVH pos=$position", 3.0) { bindVH(holder, position) }
+
+        private fun bindVH(holder: RecyclerView.ViewHolder, position: Int) {
             if (holder is HeroHolder) {
                 if (slides.isEmpty()) return
                 heroHolder = holder
@@ -1931,7 +1955,35 @@ class BrowseActivity : Activity() {
             } else if (holder is ShelfHolder) {
                 val row = shelves[position - (if (hero != null) 1 else 0)]
                 holder.head.text = row.title
-                val cards = ShelfAdapter(this@BrowseActivity, object : ShelfHost {
+                // One adapter per rail, re-pointed at whatever shelf lands in this holder. Building
+                // a fresh ShelfAdapter (and the ShelfHost behind it) on every bind threw away the
+                // rail's layout and its recycled tiles each time a row scrolled back into view, which
+                // on the panel was measured as a 25-132 ms construction burst inside the frame.
+                val cards = holder.cards?.takeUnless { noRecycle }
+                    ?: ShelfAdapter(this@BrowseActivity, shelfHost, row).also {
+                        holder.cards = it
+                        holder.rail.adapter = it
+                    }
+                if (!noRecycle && cards.currentRow() !== row) PerfProbe.span("rail.rebind ${row.id}", 3.0) {
+                    cards.bindRow(row)
+                } else Unit
+                holder.rail.recycledViewPool.setMaxRecycledViews(
+                    cards.tileShape(), if (noRecycle) 24 else railTileCap)
+            }
+        }
+
+        /** The rails' shared tile pool: identical tile shapes are recycled across rows, not just
+         *  within one row, so a page of ten poster shelves builds a tile once per shape that fits. */
+        private val railPool = RecyclerView.RecycledViewPool()
+        private val railTileCap: Int = PerfProbe.ablateInt("tilecap", 14)
+        /** Ablation switch only (`debug.scenix.abl=norecycle`): restores the pre-fix per-bind adapter
+         *  and per-rail pool so the fix can be measured against itself on one build. */
+        private val noRecycle: Boolean = PerfProbe.ablate("norecycle")
+    private val ownPool: Boolean = PerfProbe.ablate("ownpool")
+
+        /** The page a rail belongs to, told to the rail as a stable interface. Nothing in it depends
+         *  on which shelf is showing, so every rail in the app shares this one instance. */
+        private val shelfHost = object : ShelfHost {
                     override fun app() = this@BrowseActivity.app
                     override fun api() = this@BrowseActivity.api
                     override fun profileId() = this@BrowseActivity.profileId
@@ -1947,14 +1999,7 @@ class BrowseActivity : Activity() {
                     // groupings of one pool of titles, and their ids are not the hub's row ids.
                     override fun managesRows() = section.isEmpty()
                     override fun onRowHidden(rowId: String) = this@BrowseActivity.rowHidden(rowId)
-                }, row)
-                holder.rail.adapter = cards
-                // The default recycling depth keeps five tiles of a shape, while one row of this
-                // pack shows seven: every tile past the fifth in a fling was being built - six
-                // views, two drawables, an outline - inside a frame. Keep a row and a half deep.
-                holder.rail.recycledViewPool.setMaxRecycledViews(cards.getItemViewType(0), 24)
-            }
-        }
+                }
 
         /** Render the active title inside the selected structural surface. */
         private fun renderHero(holder: HeroHolder) {
@@ -1967,7 +2012,10 @@ class BrowseActivity : Activity() {
 
     private inner class ShelfHolder(
         view: View, val head: TextView, val rail: RecyclerView,
-    ) : RecyclerView.ViewHolder(view)
+    ) : RecyclerView.ViewHolder(view) {
+        /** The rail's adapter, built once for this holder and rebound to whatever shelf arrives. */
+        var cards: ShelfAdapter? = null
+    }
 
     companion object {
         const val EXTRA_PROFILE = "profile"
