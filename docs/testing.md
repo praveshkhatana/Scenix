@@ -167,7 +167,7 @@ these at once and an overlap reddens the suite with no clue in the diff:
 
 | Owner | Ports | Env escape |
 | --- | --- | --- |
-| `check-gateway-seam.mjs` (fixtures + its hubs) | 8401–8406, 8415–8423 | `GS_ENGINE_PORT`, `GS_ADDON_PORT`, `GS_HUB_PORT` |
+| `check-gateway-seam.mjs` (fixtures + its hubs) | 8401–8406, 8415–8426 | `GS_ENGINE_PORT`, `GS_ADDON_PORT`, `GS_HUB_PORT` |
 | `check-addon-config.mjs` | 8407 | `GS_ADDON_FIXTURE_PORT` |
 | `check-client-torrent-handoff.mjs` | 8411–8413 | `CTH_PORT_A`, `CTH_PORT_B`, `CTH_ENGINE_PORT` |
 | `check-seat-liveness.mjs` | 8431 | none — hardcoded at `scripts/check-seat-liveness.mjs:202`, so a second concurrent instance gets `EADDRINUSE` |
