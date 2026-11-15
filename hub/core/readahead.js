@@ -498,10 +498,33 @@ class Copy {
         this.fileSize = Number(res.headers['content-length']);
       }
       if (res.statusCode === 416) {
-        // Past the end of the file: everything is read.
-        this.eof = true;
+        // Two different answers wear the same status. A range that starts **past** the end of the file says
+        // the file is smaller than we planned -- learn the size from the reply, keep planning inside it, and
+        // call it the end only when the bytes we still owe are beyond it. Reading any 416 as "everything is
+        // read" poisoned copies whose four sockets were planned before the size was known: three landed past
+        // the end of a 300 KB file, the cushion stopped at the first hole, and the screen starved 192 KB into
+        // a 300 KB title while the copy believed itself finished.
+        const crm = /\/(\d+)\s*$/.exec(String((res.headers && res.headers['content-range']) || ''));
+        const known = crm ? Number(crm[1]) : this.fileSize;
+        if (Number.isFinite(known) && known > 0 && known !== this.fileSize) this.fileSize = known;
+        const pastEnd = Number.isFinite(this.fileSize) && this.fileSize > 0 && start >= this.fileSize;
         res.resume();
         this.inflight.delete(start);
+        if (pastEnd) {
+          if (this.pos >= this.fileSize) this.eof = true;
+          else {
+            log('READAHEAD 416 PAST END', this.tag(), 'range=' + start + '-' + end,
+              'size=' + this.fileSize, 'note=that range is past the end, not the end of the file');
+            this.planFetch(cfg());
+          }
+          this.wake();
+          return;
+        }
+        // A 416 for a range that sits *inside* the file keeps the meaning it always had here: this copy is not
+        // going to give us bytes, and the consumer needs an end-of-copy verdict rather than patience. Retrying
+        // that refusal was tried tonight and turned one small fixture into sixty identical reads in a second,
+        // because a success anywhere resets the failure counter and `givenUp` never arrives.
+        this.eof = true;
         this.wake();
         return;
       }
