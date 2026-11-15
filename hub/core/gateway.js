@@ -907,6 +907,10 @@ function status() {
     api: ENGINE_MODE && ENGINE_KIND ? DIALECT : null,
     builtinCache: BUILTIN_CACHE,
     builtinTries,
+    // How many probes in a row our own engine has missed without being called lost, and when we last spent
+    // the budget to start it. Without these two the log shows `exited with 0` and nothing about why.
+    builtinMisses,
+    builtinGaveUpAt: builtinGaveUpAt ? new Date(builtinGaveUpAt).toISOString() : null,
     reachable: Date.now() - engineSeen.at < CHECK_TTL_MS ? engineSeen.ok : null,
     note: statusNote(),
     prepared: prepared.size,
@@ -988,6 +992,20 @@ let builtinUrl = '';
 let builtinTries = 0;
 let builtinNote = '';
 let builtinStarting = null;
+// Consecutive probes a live built-in engine may fail before we call it lost, and when we are allowed to try
+// starting one again after giving up. Both exist for the same reason: an engine under load can miss a probe
+// it would otherwise answer, and a supervisor that treats one miss as death sends SIGTERM to a process that
+// is still serving bytes, then spends its spawn budget on a resurrection it will refuse to attempt again for
+// the rest of the hub's life. Measured on a forced-builtin run: misses arrived every ~30 s (the probe
+// interval), each producing `exited with 0` -- our own signal -- and every later press answered 503.
+const MISSES_BEFORE_LOST = Number(process.env.GATEWAY_BUILTIN_MISSES || 2);
+const SPAWN_RETRY_AFTER_MS = Number(process.env.GATEWAY_SPAWN_RETRY_MS || 120e3);
+let builtinMisses = 0;
+let builtinGaveUpAt = 0;
+// How long our own engine has to have been running for its death to count as an accident rather than a fact
+// about this machine. The old rule required five minutes, which meant a supervisor that had killed a busy but
+// healthy engine on one missed probe had no budget left to bring it back for the rest of the evening.
+const BUILTIN_EARNED_RETRY_MS = Number(process.env.GATEWAY_BUILTIN_EARNED_MS || 60e3);
 
 function adoptEngine(url, kind, dialect) {
   const next = String(url || '').replace(/\/+$/, '');
@@ -1016,7 +1034,7 @@ function noteBuiltinExit(code, signal) {
   const ran = proc && proc.startedAt ? Date.now() - proc.startedAt : 0;
   // An engine that ran a while and then died is worth another try; one that dies on startup is a fact
   // about this machine, and hammering it every 30 s would put noise in the log forever.
-  if (ran > 5 * 60 * 1000) builtinTries = 0;
+  if (ran > BUILTIN_EARNED_RETRY_MS) { builtinTries = 0; builtinGaveUpAt = 0; }
   builtinNote = 'the built-in engine exited with ' + (signal || code);
   ENGINE_KIND = null;
   // A viewer pressing Play two seconds after a crash must not be told the engine is fine because the last
@@ -1036,8 +1054,19 @@ process.on('exit', () => { try { builtinProc && builtinProc.kill('SIGTERM'); } c
 function startBuiltin() {
   if (builtinStarting) return builtinStarting;
   if (builtinTries >= SPAWN_TRIES) {
-    if (!builtinNote) builtinNote = 'built-in engine failed to start ' + builtinTries + ' times already';
-    return Promise.resolve(false);
+    // The budget exists so a machine with no working engine is not hammered every 30 s forever. It must not
+    // become a life sentence: an engine that came up, served for a while, and died should be started again
+    // after a pause, or one bad half-hour leaves every later press answering 503 until somebody restarts
+    // the hub.
+    if (builtinGaveUpAt && Date.now() - builtinGaveUpAt > SPAWN_RETRY_AFTER_MS) {
+      log('GATEWAY BUILTIN RETRY', 'budget reopened after ' + Math.round((Date.now() - builtinGaveUpAt) / 1000) + 's',
+        'last=' + (builtinNote || 'unknown'));
+      builtinTries = 0; builtinGaveUpAt = 0; builtinNote = '';
+    } else {
+      if (!builtinNote) builtinNote = 'built-in engine failed to start ' + builtinTries + ' times already';
+      if (!builtinGaveUpAt) builtinGaveUpAt = Date.now();
+      return Promise.resolve(false);
+    }
   }
   if (!fs.existsSync(BUILTIN_ENTRY)) {
     builtinNote = 'this hub has no built-in engine at ' + BUILTIN_ENTRY;
@@ -1122,8 +1151,23 @@ async function checkEngine() {
   }
   if (builtinProc && builtinUrl) {
     const mine = await probeAt(builtinUrl);
-    if (mine.ok) { engineSeen = { ok: true, at: Date.now(), note: '' }; return true; }
-    log('GATEWAY BUILTIN LOST', builtinUrl, mine.note);
+    if (mine.ok) {
+      builtinMisses = 0;
+      engineSeen = { ok: true, at: Date.now(), note: '' };
+      return true;
+    }
+    // One missed probe is not evidence of death. The engine answers on the same event loop that is busy
+    // fetching pieces, so a probe can time out while the process is healthy and still serving a viewer.
+    // Killing it there sends SIGTERM to something that works -- which reads in the log as `exited with 0`,
+    // our own signal, and looks exactly like an engine crash to whoever is chasing a playback failure.
+    if (++builtinMisses < MISSES_BEFORE_LOST) {
+      log('GATEWAY BUILTIN UNANSWERED', builtinUrl, mine.note,
+        'miss=' + builtinMisses + '/' + MISSES_BEFORE_LOST, 'process alive, not stopping it');
+      engineSeen = { ok: true, at: Date.now(), note: '' };
+      return true;
+    }
+    log('GATEWAY BUILTIN LOST', builtinUrl, mine.note, 'misses=' + builtinMisses);
+    builtinMisses = 0;
     killBuiltin();
     builtinProc = null; builtinUrl = '';
   }
