@@ -1629,17 +1629,29 @@ async function serve(req, res, who, opts = {}) {
     }));
     return true;
   }
-  if (copy.eof && want.ranged && !copy.find(offset)) {
-    // The read ran off the end of the file: an empty body for a range past EOF, which is what a player
-    // asking for the last few bytes of a finished file expects. A request that never asked for a range is
-    // different: 416 describes an unsatisfiable *range*, and inventing one for a plain GET is illegal HTTP
-    // and reads at the player as a dead source. qa-runner caught exactly this after a seek to EOF -- the
-    // cushion parked at the end, a plain GET arriving, and 416 answering a request whose offset (byte zero)
-    // was always satisfiable. Fall through instead: the loop below rewinds the window to the front and
-    // streams the whole copy with a 200, which is what a viewer restarting a title needs.
-    res.writeHead(416, { 'content-range': 'bytes */' + (copy.fileSize || offset) });
-    res.end();
-    return true;
+  if (copy.eof && !copy.find(offset)) {
+    // The window has run to the end of the file and no longer holds the byte this request starts at. That is
+    // NOT the same as an unsatisfiable range, and answering 416 to a satisfiable one is what a player reads
+    // as a dead source.
+    //
+    // 416 belongs to exactly one case: the requested start is at or past the end of a file whose size we
+    // actually know. Two separate censuses caught the other case being mislabelled -- a plain GET after a
+    // cushion parked at the end (qa-runner: byte zero was always satisfiable), and `bytes=0-` / `bytes=1000-`
+    // on a 300 KB fixture that had just been served end to end (play-decision-ladder 3c, red 4/4; media3
+    // sends this form as its first request on some paths). The cushion had released the whole file as read,
+    // so `find()` failed and the copy's own `eof` flag was read as the request's verdict.
+    //
+    // Fall through instead: `end` is derived from the real file size, the headers promise the bytes that
+    // exist, and the body loop below rewinds (`seekTo(cursor)` when the window has moved past us, and the
+    // once-per-body READAHEAD REOPEN when a finished copy must re-read a gap it evicted). An unknown size
+    // also falls through, because "we have not learned how big this is" cannot justify calling a range
+    // unsatisfiable. A range genuinely past the end still answers 416 with the size stated.
+    const known = Number(copy.fileSize) > 0;
+    if (known && offset >= copy.fileSize) {
+      res.writeHead(416, { 'content-range': 'bytes */' + copy.fileSize });
+      res.end();
+      return true;
+    }
   }
 
   const end = want.end != null ? want.end
