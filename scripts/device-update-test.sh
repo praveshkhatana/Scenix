@@ -11,12 +11,14 @@
 #
 #   usage:  SERIAL=<adb serial> scripts/device-update-test.sh
 #           e.g.  SERIAL=emulator-5558 scripts/device-update-test.sh
-#                 SERIAL=192.168.0.45:5555 HUB_HOST=192.168.0.24 scripts/device-update-test.sh
-#           (the second form is the household BRAVIA panel: the serial and the hub address the TV must
-#           dial are BOTH arguments, never baked in below — the default HUB_HOST is only meaningful to an
-#           emulator, and hardcoding somebody's television or LAN would make the next runner's result mean
-#           nothing); needs: a running emulator or adb-connected TV this machine can install to; the debug
-#           APK built (cd app && ./gradlew assembleDebug); nothing else.
+#                 SERIAL=<tv address>:5555 HUB_HOST=<this machine's LAN address> \
+#                   scripts/device-update-test.sh
+#           (the second form is a physical television — docs/testing.md names which panel is the
+#           device-evidence device and on which port slice. The serial and the hub address the TV must
+#           dial are BOTH arguments, never baked in below: a script that hardcodes somebody's set is a
+#           script whose result means nothing to the next runner); needs: a running emulator or
+#           adb-connected TV this machine can install to; the debug APK built (cd app && ./gradlew
+#           assembleDebug); nothing else.
 #
 # What it does, in order, all of it reversible and confined to $SERIAL and /tmp:
 #   1  starts a throwaway hub from THIS checkout on an unused port with DATA_DIR under /tmp, so the

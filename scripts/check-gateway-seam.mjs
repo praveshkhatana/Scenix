@@ -579,6 +579,40 @@ async function main() {
     } catch (e) { record('throttled-line hub ran', false, e.message); }
   }
 
+  // --- 5g. Reveal is a real request, not a label the client flips by itself -------------------------
+  // The core has always understood `{ reveal }` and masks a credential-bearing segment by default; the route
+  // dropped the flag, so on a live hub the Settings page could only ever promise "show" — the string under
+  // the button never changed, and a household that lost track of its own debrid key had no way to read it
+  // back. A fixture add-on with a token-shaped segment in its address is enough to prove both directions.
+  {
+    const V_ENGINE = HUB_PORT + 24; const V_ADDON = HUB_PORT + 25; const V_HUB = HUB_PORT + 26;
+    const tokFx = spawnProc(process.execPath, ['scripts/fake-torrent-engine.mjs',
+      '--engine-port', String(V_ENGINE), '--addon-port', String(V_ADDON), '--dialect', 'modern',
+      '--file', sample, '--metadata-ms', '100'], {}, 'engine-token');
+    procs.push(tokFx);
+    await new Promise((r) => setTimeout(r, 400));
+    const TOKEN = 'abcdEFGH0123456789abcdEFGH';
+    const vDir = tempDataDir(`http://127.0.0.1:${V_ADDON}/token=${TOKEN}/manifest.json`);
+    const vHub = spawnProc(process.execPath, ['hub/index.js'], {
+      PORT: String(V_HUB), DATA_DIR: vDir, GATEWAY: 'http',
+      TORR_URL: `http://127.0.0.1:${V_ENGINE}`, LOG_REQUESTS: '', ADDON_ALLOW_PRIVATE: '1',
+    }, 'hub-token');
+    procs.push(vHub);
+    try {
+      await waitForHealth(V_HUB, vHub, 'hub-token');
+      const conf = await get(`http://127.0.0.1:${V_HUB}/app/v1/addons/community.fixture/configure`, { timeout: 8000 });
+      const shown = JSON.stringify(((conf.json || {}).addon || {}).options || []);
+      const revRes = await get(`http://127.0.0.1:${V_HUB}/app/v1/addons/community.fixture/configure?reveal=1`, { timeout: 8000 });
+      const revealed = JSON.stringify(((revRes.json || {}).addon || {}).options || []);
+      record('a configured credential is never handed to the shell in the clear by default',
+        conf.status === 200 && shown.includes('token=***') && !shown.includes(TOKEN),
+        `status=${conf.status} options=${shown.slice(0, 90)}`);
+      record('?reveal=1 answers with the value the owner typed, on a running hub',
+        revRes.status === 200 && revealed.includes(TOKEN) && revealed !== shown,
+        `status=${revRes.status} options=${revealed.replace(TOKEN, '<the key>').slice(0, 90)}`);
+    } catch (e) { record('credential-bearing hub ran', false, e.message); }
+  }
+
   // --- 6. one contract, two implementations -----------------------------------------------------------
   // Standalone mode is the same `/app/v1` answered by `core/LocalHub.kt` on loopback, and the client must not
   // have to know which mode it is in. A field added on one side only forces that branch somewhere in
