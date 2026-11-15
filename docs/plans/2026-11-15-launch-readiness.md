@@ -277,6 +277,20 @@ Levers, in order of value: seat candidates by known-live seeder count before qua
 `status()` on a cold module says `"note": "no engine answering (not checked)"` and `available()` resolves `false`, then ~1.5 s later the same process reports `reachable:true, api:"modern"`. Adoption is asynchronous, and the walk's first press can therefore be told there is no gateway when a probe was in flight. The hub survives this because every press re-checks, and the seam proves a press 1.2 s after boot gets an honest `503 warming` — but any new caller that treats `available() === false` as final will misreport the machine to the viewer. Awaiting the in-flight probe inside `available()` is the fix; it is deliberately not bundled with the dialect work so the regression test stays legible.
 
 
+### R20 — Stremio-grade add-on control: the hub half exists, the screens and routes do not (owner: lead for `addons.js`, stream-handoff for routes, web-parity + task-2 for UI)
+
+The user's complaint was that custom add-ons are only paste-a-URL, while Stremio lets a person install from a community list, configure options per source, and see what a source is doing. Hub-side, that surface is now in `hub/core/addons.js` and tested rather than described:
+
+- `configureInfo(id)` reports whether a source declares itself configurable (`behaviorHints.configurable`), the author's own `/configure` landing page, the option segments currently baked into its address, its `idPrefixes`, and the resources it actually answers for;
+- `setConfig(id, options)` rewrites those segments the way a configure page hands them back, **probes the result first**, and refuses (`422`) without touching the installed source when the new path does not answer as a manifest — a typo used to leave a mounted, mute source whose shelves simply went empty. It returns a capability diff so the UI can show whether the option did anything;
+- credentials never leak on the way out: an option segment holding a debrid token is masked in `options` **and** in the configure page URL unless the caller asks to `reveal`. (Both halves needed fixing; masking the list while returning the raw page link leaked the token into a Settings screenshot.)
+- `discoverAddons()` reads the protocol's `addon_catalog` extension off the sources already installed and marks every row `reviewed:false`, because `hub/registry/reviewed-addons.json` answers to this repository and a discovered row answers to whoever runs its host. An address the hub already has is filtered out. Explicit install of a discovered row goes through the existing reviewed/manual paths, which now probe with `force` — the automatic circuit breaker exists to stop background traffic hammering a dead host, not to refuse a change the owner just asked for.
+- `shelfReport()` gives per-source state (`answering` / `refusing` / `unreachable`), how long it has been quiet, and the age of what we are serving from it.
+
+Covered by `scripts/check-addon-config.mjs` (13 assertions, ~2 s, no network) against the fixture add-on in `scripts/fake-torrent-engine.mjs`, which now answers manifests at `/<options>/manifest.json`, changes its copy list when the options say so, and 404s one option path so the refusal is provable.
+
+Two lessons worth keeping, both measured while building it: an option segment carrying a secret must be masked everywhere it can appear, not only where it is labelled; and the fixture caught a class of real-world failure by accident — declaring catalogs the fixture answered only in one spelling put the add-on host into its failure cooldown, after which the play path saw **zero sources** and answered "no playable source" for a title whose copies were perfectly reachable. A hub that goes silent about a source for a minute can therefore look exactly like a dead torrent, which is what `shelfReport()` is for.
+
 ## Work packages (owners in the session that produced this branch)
 
 

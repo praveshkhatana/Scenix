@@ -227,7 +227,10 @@ function addonServer() {
       genres: ['comedy'], poster: '', background: '', overview: 'The second one.',
       imdbRating: '6.1', runtime: '88 min' },
   };
-  const streamFor = (id) => ({
+  const streamFor = (id, opt) => ({
+    // The configured path is the add-on's own settings, so the fixture can answer differently depending on
+    // them: no options and `only720p=1` give one copy, `two=1` gives two. That is what makes "did my option
+    // do anything" testable rather than something a user finds out by watching an empty shelf.
     streams: [{
       infoHash: '0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c',
       fileIdx: 0,
@@ -235,21 +238,57 @@ function addonServer() {
       name: '720p · 24 MB',
       behaviorHints: { notWebReady: false, bingeGroup: 'fixture-720p' },
       videoSize: String(data().length),
-    }].map((s) => (id === 'tt0000002' ? { ...s, quality: '720p' } : s)),
+    }, ...(opt && /^two=/.test(opt) ? [{
+      infoHash: '1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d',
+      fileIdx: 0,
+      title: 'Fixture 1080p 👤 3340 💾 4.6 GB',
+      name: '1080p · 24 MB',
+      behaviorHints: { notWebReady: false, bingeGroup: 'fixture-1080p' },
+      videoSize: String(data().length),
+    }] : [])].map((s) => (id === 'tt0000002' ? { ...s, quality: '720p' } : s)),
   });
   return http.createServer((req, res) => {
     const u = new URL(req.url, 'http://x');
-    if (u.pathname === '/manifest.json') {
+    // An add-on's options live in the path of its own address, so the fixture answers a manifest at
+    // `/manifest.json` and at `/<options>/manifest.json`, and refuses one path that does not exist —
+    // which is exactly the two outcomes a configure form has to distinguish.
+    const cfg = /^\/(?:([^/]+)\/)?manifest\.json$/.exec(u.pathname);
+    if (cfg) {
+      const opt = cfg[1] || '';
+      if (/broken/i.test(opt)) return json(res, 404, { error: 'no such configuration' });
       return json(res, 200, {
         id: 'community.fixture', types: ['movie', 'series'],
         resources: ['catalog', 'meta', 'stream'], name: 'Fixture add-on', version: '1.0.0',
+        behaviorHints: { configurable: true },
+        catalogs: [
+          { type: 'movie', id: 'top' },
+          { type: 'addon', id: 'top', name: 'Community add-ons', extra: [{ name: 'search', isRequired: false }] },
+        ],
       });
     }
-    const m = /^\/(stream|meta|catalog)\/([a-z]+)\/([^/]+)\.json$/.exec(u.pathname);
+    if (/^\/(?:([^/]+)\/)?catalog\/addon\//.test(u.pathname)) {
+      return json(res, 200, {
+        metas: [{
+          id: 'community.neighbor', type: 'addon', name: 'Discovered Neighbor', version: '2.1.0',
+          description: 'A source listed by an installed source, not by this repository.',
+          types: ['movie', 'series'],
+          url: 'http://127.0.0.1:' + ADDON_PORT + '/configured/manifest.json',
+        }, {
+          id: 'community.fixture', type: 'addon', name: 'Fixture add-on', version: '1.0.0',
+          description: 'Already installed here, so discovery must not offer it twice.',
+          types: ['movie'],
+          url: 'http://127.0.0.1:' + ADDON_PORT + '/manifest.json',
+        }],
+      });
+    }
+    // Catalogs come in both spellings the protocol allows — `/catalog/movie/top.json` and
+    // `/catalog/movie/top/default.json` — and answering only one is how a hub ends up marking a healthy
+    // fixture host as down and reporting "no playable source" for a title it can serve.
+    const m = /^\/(?:([^/]+)\/)?(stream|meta|catalog)\/([a-z]+)\/([^/]+?)(?:\/([^/]+?))?\.json$/.exec(u.pathname);
     if (!m) return json(res, 404, { error: 'no such route' });
-    const [, resource, type, idRaw] = m;
+    const [, opt, resource, type, idRaw] = m;
     const id = decodeURIComponent(idRaw);
-    if (resource === 'stream') return json(res, 200, streamFor(id));
+    if (resource === 'stream') return json(res, 200, streamFor(id, opt));
     if (resource === 'meta') {
       const meta = meta_for(id, type);
       return meta ? json(res, 200, { meta }) : json(res, 404, {});

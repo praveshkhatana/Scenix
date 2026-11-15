@@ -1065,7 +1065,7 @@ function noteFailing(url) {
 
 function getJson(url, {
   wait = false, staleOk = false, timeoutMs = FETCH_TIMEOUT_MS, tag = '', ok404 = false,
-  redirectPolicy = DEFAULT_REDIRECT_POLICY, policy: requestedPolicy,
+  redirectPolicy = DEFAULT_REDIRECT_POLICY, policy: requestedPolicy, force = false,
 } = {}) {
   const policy = normalizeRedirectPolicy(requestedPolicy || redirectPolicy);
   const key = addonCacheKey(url, policy);
@@ -1078,7 +1078,9 @@ function getJson(url, {
   // cold copy's peer-warming: the saturated line made strem.io time out again at every probe, and
   // the earlier "only keys with nothing cached fall silent" reading re-probed it on every request
   // that carried stale data - each probe paying another full timeout while viewers watched a spinner.
-  if (!inflight.has(key) && !rateLimitedHost(url) && !failingHost(url)) {
+  // An explicit install or configure is different in kind: the owner just typed an address and wants to know
+  // whether it works, so `force` asks the host directly instead of being answered by the circuit breaker.
+  if (!inflight.has(key) && (force || (!rateLimitedHost(url) && !failingHost(url)))) {
     const p = get(url, timeoutMs, ok404, { redirectPolicy: policy })
       .then((body) => {
         const parsed = JSON.parse(body);
@@ -1702,9 +1704,9 @@ class External {
     return !!(await this.loadManifest({ wait: true }));
   }
 
-  async loadManifest({ wait = false } = {}) {
+  async loadManifest({ wait = false, force = false } = {}) {
     const body = await this.fetchJson(this.manifestUrl,
-      { wait, staleOk: true, timeoutMs: MANIFEST_WAIT_MS, tag: this.id });
+      { wait, staleOk: true, force, timeoutMs: MANIFEST_WAIT_MS, tag: this.id });
     if (!body || typeof body !== 'object') {
       this.lastError = 'manifest unavailable';
       return null;
@@ -2541,7 +2543,7 @@ async function add(url, name, options) {
     }
   }
   const probe = new External({ id: 'probe', url: manifestUrl, provenance, redirectPolicy });
-  const manifest = await probe.loadManifest({ wait: true });
+  const manifest = await probe.loadManifest({ wait: true, force: true });
   if (!manifest) return { ok: false, status: 502, error: 'manifest not reachable' };
   if (!manifest.id && !manifest.name && !manifest.catalogs && !manifest.resources) {
     return { ok: false, status: 422, error: 'not an addon manifest' };
@@ -2634,9 +2636,217 @@ function byId(id) {
   return known && !known.native ? known : null;
 }
 
+/*
+ * ---- configuring an installed add-on the way its author intends ----
+ *
+ * Stremio does not give the user a form that it interprets: the add-on itself decides what its options
+ * are and encodes them in the path of its own address (`/sizefilter=200MB-1.5GB,1.5GB-8GB/manifest.json`,
+ * `/debrid=real-debrid:TOKEN/manifest.json`). That is why a household could install torrentio but never
+ * narrow its sizes, and why "add a custom add-on" stopped at pasting a raw manifest URL. The three
+ * functions below are the missing control surface: read what an installed source's options are, change
+ * them with the answer verified before anything is written, and ask the sources we already have for the
+ * sources they list. Options may carry a debrid token, so nothing here hands a raw value back unless the
+ * caller asked to reveal it.
+ */
+const SECRET_OPTION = /(key|token|secret|pass|auth|login|cred|apikey)/i;
+const MAX_DISCOVER = Number(process.env.ADDON_DISCOVER_LIMIT || 60);
+
+function optionSegments(manifestUrl) {
+  let u;
+  try { u = new URL(String(manifestUrl)); } catch (e) { return []; }
+  return String(u.pathname).split('/').filter((s) => s && !/\.json$/i.test(s));
+}
+
+/**
+ * Hide the value but keep the shape, because a screenshot of a configured add-on ends up in a README and
+ * a debrid token pasted into a bug report is a paid account. A segment with no `=` is only masked when the
+ * whole thing looks like a credential, and a long opaque run always is.
+ */
+function redactSegment(seg) {
+  const s = String(seg);
+  const eq = s.indexOf('=');
+  const name = eq < 0 ? s : s.slice(0, eq);
+  const value = eq < 0 ? '' : s.slice(eq + 1);
+  const opaque = /[A-Za-z0-9+/_-]{24,}/.test(value || s);
+  if (!SECRET_OPTION.test(name) && !SECRET_OPTION.test(value) && !opaque) return s;
+  if (eq < 0) return s.split(':')[0] + ':***';
+  return name + '=***';
+}
+
+/**
+ * Rebuild an add-on address from its non-option path plus new option segments — the shape a configure page
+ * hands back. Only the option part changes; the host and any directory prefix stay where the author put them.
+ */
+function withOptions(url, segs) {
+  let u;
+  try { u = new URL(String(url)); } catch (e) { return String(url); }
+  const base = String(u.pathname).split('/').filter((s) => s && !/\.json$/i.test(s))
+    .filter((s) => !s.includes('=') && !s.includes(':'));
+  u.pathname = '/' + [...base, ...segs, 'manifest.json'].join('/');
+  u.search = '';
+  return u.toString();
+}
+
+/** Everything the Settings screen needs to show about one source: its state, its options, what it can do. */
+function configureInfo(id, { reveal = false } = {}) {
+  const entry = entries().find((e) => e.id === id);
+  const addon = byId(id);
+  if (!entry && !addon) return null;
+  const url = String((addon && addon.manifestUrl) || (entry && entry.url) || '');
+  const manifest = (addon && addon.manifest) || null;
+  const hints = (manifest && manifest.behaviorHints) || {};
+  const segs = optionSegments(url);
+  // The configure page lives under the configured address, so it carries the same option segments — which
+  // is how a debrid token leaked into a Settings screenshot once before: options masked, page link not.
+  let safeUrl = url;
+  try { safeUrl = reveal ? url : withOptions(url, segs.map(redactSegment)); } catch (e) { /* keep raw */ }
+  let host = '';
+  let configPage = '';
+  try {
+    host = new URL(url).host;
+    configPage = new URL('configure', safeUrl).href;
+  } catch (e) { /* no address to describe */ }
+  return {
+    id,
+    name: String((entry && entry.name) || (manifest && manifest.name) || id),
+    host,
+    enabled: !entry || entry.enabled !== false,
+    native: Boolean(entry && entry.native),
+    // `configurable` is the protocol's own flag; a source the owner chose by hand can still be re-pointed,
+    // so it counts as configurable too. A source with neither gives the UI nothing to offer.
+    configurable: Boolean(hints.configurable) || Boolean(entry && entry.configured) || !entry?.native,
+    configPage: configPage || null,
+    options: reveal ? segs : segs.map(redactSegment),
+    secretsHidden: !reveal,
+    idPrefixes: (manifest && manifest.idPrefixes) || [],
+    resources: addon ? Object.keys(addon.resources || {}) : [],
+    lastError: (addon && addon.lastError) || null,
+  };
+}
+
+/**
+ * Replace the option part of an installed add-on's address — the same URL a Stremio configure page hands
+ * back. The new address is probed first and the row only changes when it answers as a manifest, because a
+ * typo in a configure string used to leave the source mounted and mute: every shelf it fed went empty with
+ * no explanation. Returns what changed in capability terms, which is the only honest feedback for "did my
+ * filter do anything".
+ */
+async function setConfig(id, config) {
+  const list0 = entries();
+  const entry = list0.find((e) => e.id === id);
+  if (!entry) return { ok: false, status: 404, error: 'no such addon' };
+  if (entry.native) {
+    return { ok: false, status: 400, error: 'this source is built in; it has options, not an address' };
+  }
+  const before = String(entry.url);
+  const raw = String(config == null ? '' : config).trim();
+  let candidate;
+  try {
+    candidate = /^https?:\/\//i.test(raw)
+      ? raw
+      : new URL(before).origin + (raw ? '/' + raw.replace(/^\/+|\/+$/g, '') : '') + '/manifest.json';
+    const checked = manifestUrlFor(candidate).toString();
+    await resolvePublicAddresses(checked, MANIFEST_WAIT_MS);
+    candidate = checked;
+  } catch (e) {
+    return { ok: false, status: 400, error: 'options must build a public HTTP(S) add-on manifest address' };
+  }
+  const probe = new External({
+    id: 'probe-' + String(id), name: 'probe', url: candidate,
+    provenance: entry.provenance, redirectPolicy: entry.redirectPolicy,
+  });
+  const manifest = await probe.loadManifest({ wait: true, force: true });
+  if (!manifest || (!manifest.id && !manifest.name && !manifest.catalogs && !manifest.resources)) {
+    // Nothing was written and nothing was remounted, so the source keeps working exactly as it was.
+    return { ok: false, status: 422, error: 'those options do not answer as an add-on manifest' };
+  }
+  const wasMounted = installed.get(id);
+  const beforeCaps = wasMounted ? Object.keys(wasMounted.resources || {}) : [];
+  entry.url = candidate;
+  entry.configured = true;
+  writeEntries(list0);
+  unmount(id);
+  mount(entry);
+  log('ADDON CONFIGURED', id, publicEndpoint(before), '->', publicEndpoint(candidate));
+  const after = byId(id);
+  return {
+    ok: true,
+    changed: before !== candidate,
+    before: redactSegmentUrl(before),
+    after: redactSegmentUrl(candidate),
+    capabilities: { before: beforeCaps, after: Object.keys(probe.resources || {}) },
+    addon: configureInfo(id, { reveal: true }),
+  };
+}
+
+/** Same masking rule for a full address, so a token in a path never reaches a log line or a screenshot. */
+function redactSegmentUrl(url) {
+  let u;
+  try { u = new URL(String(url)); } catch (e) { return String(url); }
+  u.pathname = u.pathname.split('/').map((s) => (s ? redactSegment(s) : s)).join('/');
+  return u.toString();
+}
+
+/**
+ * The community half of Stremio's model: an installed add-on may publish catalogs of type `addon`, which
+ * is where the lists people actually share live. These are kept visibly unreviewed — the curated directory
+ * in hub/registry answers to this repository, a discovered row answers to whoever runs its host — and an
+ * address already installed is filtered out so the list does not offer the same source twice.
+ */
+async function discoverAddons({ query = '', limit = MAX_DISCOVER } = {}) {
+  const found = [];
+  const seenUrls = new Set();
+  for (const a of installed.values()) {
+    if (!a || a.native) continue;
+    try { seenUrls.add(new URL(a.manifestUrl).href); } catch (e) { /* unsalvageable address */ }
+  }
+  const asks = [];
+  for (const addon of installed.values()) {
+    if (!addon || addon.native) continue;
+    await addon.ensureManifest();
+    for (const cat of (addon.cats || []).filter((c) => c.type === 'addon')) {
+      const searchable = (cat.extra || []).includes('search');
+      const qs = query && searchable ? 'search=' + encodeURIComponent(query) : 'default';
+      const url = addon.url + '/catalog/addon/' + cat.remoteId + '/' + qs + '.json';
+      asks.push(addon.fetchJson(url, { wait: true, staleOk: true, tag: addon.id })
+        .then((body) => ({ addon, body }))
+        .catch(() => ({ addon, body: null })));
+    }
+  }
+  const settled = await Promise.all(asks.slice(0, 12));
+  for (const { addon, body } of settled) {
+    for (const item of (body && Array.isArray(body.metas) ? body.metas : [])) {
+      const manifestUrl = String(item.url || '');
+      if (!/\/manifest\.json$/i.test(manifestUrl)) continue;
+      let host = '';
+      try {
+        const u = new URL(manifestUrl);
+        host = u.host;
+        if (u.protocol !== 'https:' && u.protocol !== 'http:') continue;
+      } catch (e) { continue; }
+      const href = manifestUrlFor(manifestUrl).toString();
+      if (seenUrls.has(href)) continue;
+      seenUrls.add(href);
+      found.push({
+        id: String(item.id || href),
+        name: String(item.name || host),
+        version: item.version ? String(item.version) : null,
+        description: String(item.description || '').slice(0, 300),
+        manifestUrl,
+        reviewed: false,
+        discoveredFrom: addon.id,
+        types: Array.isArray(item.types) ? item.types.map(String) : [],
+      });
+      if (found.length >= limit) return found;
+    }
+  }
+  return found;
+}
+
 module.exports = {
   init, list, add, remove, setEnabled, byId, entries, resyncSeeds, seedAddons, clearCache,
   pendingFor, episodeAddress, forgetStreams, shelfReport,
+  configureInfo, setConfig, discoverAddons, optionSegments, redactSegment,
   // Background cache fill for every genre each mounted addon declares. `installed` holds the live objects -
   // `entries()` is the saved config and has no methods to call, which is the kind of mistake that makes a
   // warm-up look like it ran while it fetched nothing at all. Native providers sit in the same map wrapped

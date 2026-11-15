@@ -595,6 +595,11 @@ async function prepareTorrent(source, hash, ckey, want) {
   let lastError = 'metadata not resolved';
   let sawFiles = 0;        // did the engine ever show us the contents of this torrent
   let answered = false;    // did the engine reply to any question about this torrent at all
+  // What the engine says about its own swarm while it works (`scenix.swarm`, stable across both API
+  // dialects in this repo's engine). Without it, "the copy never played" has two completely different
+  // causes — the engine never looked, or trackers answered and nobody holds the pieces — and the R18
+  // post-mortem had to guess between them from a log line that said `0 files`.
+  let swarm = null;
   let engineFailed = false; // did the engine itself stop answering mid-prepare
   do {
     // An entry in `prepared` can outlive what the engine remembers (a restart between two presses).
@@ -603,6 +608,7 @@ async function prepareTorrent(source, hash, ckey, want) {
     const r = await engineStatus(hash, GET_POLL_MS);
     if (r.json) {
       answered = true;
+      if (r.json.scenix && r.json.scenix.swarm) swarm = r.json.scenix.swarm;
       const files = filesOf(r.json);
       sawFiles = Math.max(sawFiles, files.length);
       const chosen = pickFile(files, want);
@@ -649,6 +655,15 @@ async function prepareTorrent(source, hash, ckey, want) {
     return { hash, error: 'the engine is busy and said nothing about this copy', kind: 'busy' };
   }
   // Classify before caching, because the cache entry decides whether the next press even tries.
+  // Attribution rather than a verdict: peers found, handshakes completed, requests sent, pieces received.
+  // A copy that ends here with peers=0 has a supply problem; one with peers=40 and `requests` climbing while
+  // `pieces` stays at zero has a wire problem. Those need different fixes and used to look identical here.
+  if (swarm && !sawFiles) {
+    log('GATEWAY NO PEERS', 'hash=' + String(hash).slice(0, 12),
+      'peers=' + (swarm.peers || 0), 'handshakes=' + (swarm.handshakeOk || 0),
+      'requests=' + (swarm.reqOut || 0), 'pieces=' + (swarm.pieceIn || 0),
+      'rejected=' + (swarm.rejected || 0), 'candidates=' + (swarm.candidates || 0));
+  }
   const kind = engineFailed ? 'engine' : (sawFiles === 0 ? 'waiting' : 'dead');
   if (kind === 'waiting') {
     // The engine answered, it simply has not read the file list out of the swarm yet. That is the
