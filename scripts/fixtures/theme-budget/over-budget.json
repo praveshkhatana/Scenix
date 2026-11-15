@@ -1,0 +1,5 @@
+{ "id": "over-budget-fixture",
+  "layers": [
+    { "id": "billboard", "kind": "bitmap", "fullscreen": true },
+    { "id": "wallpaper", "kind": "bitmap", "fullscreen": true },
+    { "id": "dim", "kind": "veil", "fullscreen": true, "animated": true } ] }

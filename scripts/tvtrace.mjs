@@ -47,6 +47,10 @@ const pidOf = () => parseInt((run('shell', `pidof ${PKG}`) || '').trim().split(/
 /* ------------------------------------------------------------ capture ---- */
 function capture() {
   run('shell', 'setprop debug.scenix.perf 1');
+  // Span reporting budget: on an emulator individual rows cost ~1ms, so the app's own names stay silent unless the
+  // threshold is lowered. Only panel-scale builds show them at the default 16ms.
+  const spanMs = flag('ms', '');
+  if (spanMs) run('shell', `setprop debug.scenix.perf.ms ${spanMs}`);
   run('shell', 'am', 'force-stop', PKG); sleep(800);
   run('shell', 'am', 'start', '-n', `${PKG}/com.scenix.tv.MainActivity`, '--es', 'hub_url', HUB);
   sleep(8000);
@@ -79,7 +83,7 @@ function capture() {
   // No -z — that gzips the dump, which is why an 87 kB-looking capture parsed as 0 slices.
   const log = run('shell', 'atrace --async_stop');
   writeFileSync(OUT, log);
-  for (const pr of ['debug.scenix.perf']) run('shell', `setprop ${pr} ""`);
+  for (const pr of ['debug.scenix.perf', 'debug.scenix.perf.ms']) run('shell', `setprop ${pr} ""`);
   console.log(`captured ${(log.length / 1024).toFixed(0)} kB of atrace for pid ${pid} over a ${wallMs} ms entry -> ${OUT}`);
   return { log, pid };
 }

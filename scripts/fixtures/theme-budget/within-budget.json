@@ -1,0 +1,3 @@
+{ "id": "within-budget-fixture",
+  "layers": [ { "id": "stage", "kind": "bitmap", "fullscreen": true },
+               { "id": "veil", "kind": "veil", "fullscreen": true } ] }
