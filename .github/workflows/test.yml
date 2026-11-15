@@ -1,0 +1,174 @@
+name: Test
+
+# Every PR has to carry its tests, and a rule people have to remember is a rule that gets broken.
+# This workflow is the mechanical version: nothing here is clever, it runs the repository's own gates
+# on the two build roots the monorepo actually has.
+#
+#   app/  Android TV client (the Gradle wrapper lives in app/, not at the repo root)
+#   hub/  Node.js hub + web shell (built-ins only, no package.json, nothing to install)
+#
+# Two jobs, both required, both failing the PR:
+#   Hub + scripts   node scripts/check-js-syntax.js  then node scripts/test-all.mjs --full
+#   Android JVM     ./gradlew assembleDebug, then ./gradlew test lintDebug
+#
+# There is deliberately no npm/pnpm install step for job A: the hub has no runtime dependencies, so the
+# only thing CI needs there is a Node binary. That is also why these gates are cheap enough to run on
+# every push.
+#
+# Device work is not here on purpose. `scripts/tvsweep*.mjs` and `scripts/tvjank.mjs` need a running
+# Android TV emulator, and an emulator does not fit in a free CI minute; they stay a local/QA tool and
+# docs/testing.md says how to boot one. Same for scripts/check-web-parity.mjs, which wants headless Chrome.
+#
+# Triggers match security.yml: every pull request, pushes to main and games-mode, and manual dispatch.
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+      - games-mode
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A new push to the same PR/branch cancels the previous run; a gate that is already superseded adds
+# nothing except a queue slot.
+concurrency:
+  group: test-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  node-gates:
+    name: Hub + scripts (node)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      # The hub tests bind their own throwaway hubs inside this range so they cannot collide with
+      # anything else on the runner. See hub/test/_hub.mjs.
+      TEST_PORT_MIN: "8800"
+      TEST_PORT_MAX: "8819"
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      # One place decides the Node version: .nvmrc if the repository declares one, otherwise the
+      # current LTS. The hub uses only built-ins and no transpilation, so a newer Node is fine and an
+      # older one is the thing that would actually surprise us.
+      - name: Resolve the Node version
+        id: node
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -f .nvmrc ]; then
+            version="$(tr -d '[:space:]' < .nvmrc)"
+            echo "using .nvmrc -> ${version}"
+          else
+            version="22"
+            echo "no .nvmrc; using Node ${version} (current LTS)"
+          fi
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Node
+        uses: actions/setup-node@v5
+        with:
+          node-version: ${{ steps.node.outputs.version }}
+
+      # Syntax first: it costs about a second and turns "one of ~170 files does not parse" into a line
+      # naming the file instead of a stack trace from whichever gate happened to touch it. It runs
+      # `node --check` over every tracked .js/.mjs/.cjs, with an extension swap for browser ES modules,
+      # which an older Node would otherwise read as CommonJS and report as broken.
+      - name: Parse every tracked JavaScript file
+        run: node scripts/check-js-syntax.js
+
+      # The entry point for everything else. It discovers scripts/check-*.{js,mjs} and hub/test/*.mjs,
+      # runs them in parallel, prints a pass/fail table with wall times, and exits non-zero naming each
+      # failure. --full includes the slow gates (multi-second timing probes); the gates that need a
+      # device, a browser, or somebody's real household hub are skipped and say so in its output.
+      - name: Run every testable gate
+        run: node scripts/test-all.mjs --full
+
+  android-jvm:
+    name: Android unit tests + lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Check for the app module
+        id: app
+        shell: bash
+        run: |
+          if [ -f app/settings.gradle ] && [ -f app/gradlew ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::No app/ Gradle module found; skipping Android tests."
+          fi
+
+      # Same toolchain steps as security.yml so the two workflows cannot drift apart.
+      # Locally these are the two variables people forget: a JDK 17 and the SDK. On an Apple Silicon Mac
+      # that is usually
+      #   export JAVA_HOME=/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home
+      #   export ANDROID_HOME=$HOME/Library/Android/sdk
+      # CI gets both from the setup steps below. If a runner ever cannot bring Gradle up, this job fails
+      # loudly rather than letting a green Test workflow be read as "the app was built".
+      - name: Set up JDK 17
+        if: steps.app.outputs.present == 'true'
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: gradle
+          cache-dependency-path: |
+            app/*.gradle*
+            app/gradle/wrapper/gradle-wrapper.properties
+
+      - name: Set up Android SDK
+        if: steps.app.outputs.present == 'true'
+        uses: android-actions/setup-android@v4
+        with:
+          packages: "platforms;android-34 build-tools;34.0.0 platform-tools"
+
+      # Compile is its own gate, and it comes first. Twice in one day a Kotlin compile error sat in the
+      # tree while everything else looked healthy — `Unresolved reference: BuildConfig` in Updates.kt, then
+      # `Unresolved reference: it` at TorrentEngine.kt:326-344 followed by 64 errors in ShelfAdapter.kt.
+      # Neither is a unit test, and lintDebug does not type-check Kotlin against the Android APIs the way a
+      # compile does, so both slipped through. A named step also means the failure reads as "the app does
+      # not build" instead of being buried in a task graph. No signing is required for debug packaging.
+      - name: Assemble debug APK
+        if: steps.app.outputs.present == 'true'
+        working-directory: app
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon --stacktrace
+
+      # `test` is the JVM unit-test task (app/src/test: AddonClientPinnedTransport, HubCandidatePolicy,
+      # PlaybackOriginPolicy, PhonePairing, QrCode, …). lintDebug stays here because several
+      # scripts/check-* gates assert on Kotlin/XML structure, and lint is where that structure shows up
+      # as a finding rather than as a red screen on somebody's television.
+      - name: Unit tests and lint
+        if: steps.app.outputs.present == 'true'
+        working-directory: app
+        run: |
+          chmod +x gradlew
+          ./gradlew test lintDebug --no-daemon --stacktrace
+
+      - name: Upload unit-test report
+        if: always() && steps.app.outputs.present == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: scenix-unit-tests
+          path: app/build/reports/tests/**
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Upload lint report
+        if: always() && steps.app.outputs.present == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: scenix-lint-debug
+          path: app/build/reports/lint-results-debug.*
+          if-no-files-found: ignore
+          retention-days: 14
