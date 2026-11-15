@@ -320,6 +320,58 @@ class LocalServer private constructor(
                 }
             }
 
+            // The four add-on control shapes a hub serves, over loopback: what one source's configuration
+            // is, what setting it would do, what the installed sources can discover, and how each source is
+            // behaving right now. Same paths, same keys, same honest refusals — the phone front end runs
+            // unchanged against either backend.
+            path == "/app/v1/addons/shelf" && method == "GET" ->
+                res.json(200, JSONObject().put("shelf", hub.shelfJson()))
+
+            path == "/app/v1/addons/discover" && method == "GET" ->
+                res.json(
+                    200,
+                    JSONObject()
+                        .put("addons", hub.discoverAddonsJson(
+                            query["q"] ?: "",
+                            (query["limit"]?.toIntOrNull() ?: 12).coerceIn(1, 50),
+                        ))
+                        .put("curated", false),
+                )
+
+            path.startsWith("/app/v1/addons/") && path.endsWith("/configure") && method == "GET" -> {
+                val which = decode(path.removePrefix("/app/v1/addons/").removeSuffix("/configure"))
+                val info = hub.addonConfigureJson(which)
+                if (info == null) res.json(404, JSONObject().put("error", "no such addon").put("id", which))
+                else res.json(200, JSONObject().put("addon", info))
+            }
+
+            path.startsWith("/app/v1/addons/") && path.endsWith("/configure") && method == "POST" -> {
+                if (!requireAdminSession(res)) return
+                val which = decode(path.removePrefix("/app/v1/addons/").removeSuffix("/configure"))
+                val o = parse(body)
+                // `options` is what the configure page sends; `config` is the older spelling the hub also
+                // accepts. An explicit empty string means "take the options off", so absence is the only 400.
+                val given = when {
+                    o == null -> null
+                    o.has("options") -> o.opt("options")
+                    o.has("config") -> o.opt("config")
+                    else -> null
+                }
+                if (given == null) {
+                    res.json(400, JSONObject()
+                        .put("error", "send the options to set, or an empty string to clear them"))
+                    return
+                }
+                val out = hub.setAddonConfig(which, given.toString())
+                if (!out.optBoolean("ok", false)) {
+                    res.json(out.optInt("status", 500), out.put("id", which))
+                } else {
+                    // setAddonConfig already re-mounted the source; a hub invalidates its row caches at the
+                    // same moment, and this backend has none — its cache is the on-device add-on answers.
+                    res.json(200, out)
+                }
+            }
+
             path.startsWith("/app/v1/addons/") && method == "POST" -> {
                 if (!requireAdminSession(res)) return
                 val rest = path.removePrefix("/app/v1/addons/")
@@ -486,8 +538,19 @@ class LocalServer private constructor(
         if (hash.isBlank() || fileId == null) {
             return res.json(400, JSONObject().put("error", "torrent and file are required"))
         }
-        val opened = TorrentEngine.find(hash, fileId)
-            ?: return res.json(404, JSONObject().put("error", "torrent not prepared").put("hash", hash))
+        var opened = TorrentEngine.find(hash, fileId)
+        if (opened == null) {
+            // This address outlives the process that minted it: the player keeps the URL across a pause, a
+            // crash, an app update and a resume tomorrow. The in-memory registry does not, while the swarm
+            // and most of the cached pieces do. Answering 404 at an address the screen is still holding is
+            // what made a resumed film look broken, so re-resolve the magnet remembered for this hash —
+            // normally instant, because the pieces are already on disk.
+            opened = TorrentEngine.reopen(hash)?.let { TorrentEngine.find(it.hash, it.fileId) }
+                ?: return res.json(404, JSONObject()
+                    .put("error", "torrent not prepared")
+                    .put("hash", hash)
+                    .put("detail", "this TV no longer has this copy open, and the swarm could not be found again"))
+        }
         val size = opened.prepared.size
         var start = 0L
         var end = size - 1

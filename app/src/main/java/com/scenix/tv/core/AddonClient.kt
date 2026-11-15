@@ -143,6 +143,10 @@ class AddonClient(context: Context) {
         Thread(r, "scenix-addon").apply { isDaemon = true }
     })
 
+    /** When each source last told this TV to stop asking, and when it last failed to answer at all. */
+    private val refusedUntil = HashMap<String, Long>()
+    private val silentUntil = HashMap<String, Long>()
+
     /** Fetch a manifest. `wait` = block this thread for the answer; otherwise cache-only. */
     fun manifest(spec: AddonSpec, wait: Boolean, ttlMs: Long): AddonManifest? {
         val o = json(spec.manifestUrl, wait, ttlMs) ?: return null
@@ -286,6 +290,12 @@ class AddonClient(context: Context) {
             }
             if (response.status !in 200..299) {
                 Log.w(TAG, "add-on returned HTTP ${response.status}")
+                // A source that answers 401/403/429 is telling us to stop asking, not that it is down.
+                // The hub keeps the same ledger (hub/core/addons.js `rateLimited`) and shows it on its
+                // shelf; this TV records its own so the shelf can say "refusing" rather than guess.
+                if (response.status == 429 || response.status == 401 || response.status == 403) {
+                    noteRefused(endpoint.uri.host.orEmpty(), System.currentTimeMillis() + REFUSAL_BACKOFF_MS)
+                }
                 return null
             }
             return try {
@@ -310,6 +320,7 @@ class AddonClient(context: Context) {
             val response = fetchPinnedAddress(endpoint.uri, address, timeout)
             if (response != null) return response
         }
+        noteSilent(endpoint.uri.host.orEmpty(), System.currentTimeMillis() + SILENCE_BACKOFF_MS)
         Log.w(TAG, "add-on request failed")
         return null
     }
@@ -503,6 +514,70 @@ class AddonClient(context: Context) {
         return cleared
     }
 
+    /**
+     * One row per answer this box is holding — whose address it is and when it arrived. The shelf report
+     * counts these per source so a viewer can see what the TV already knows before pressing Play, the same
+     * `cachedAnswers` / `cachedStreamAnswers` numbers a hub reports about its own memory. Only the head of
+     * each file is read: a stream answer for a popular title is hundreds of kilobytes and the two fields
+     * this needs are written first by [writeCache].
+     */
+    data class CacheRow(val url: String, val at: Long)
+
+    @Synchronized
+    fun cacheRows(): List<CacheRow> {
+        val out = ArrayList<CacheRow>()
+        try {
+            for (f in dir.listFiles() ?: return out) {
+                if (!f.isFile || !f.name.endsWith(".json")) continue
+                val head = try {
+                    // `readNBytes` is API 33; this box runs on older TVs, so read the cap by hand.
+                    f.inputStream().use { ins ->
+                        val buf = ByteArray(512)
+                        var got = 0
+                        while (got < buf.size) {
+                            val n = ins.read(buf, got, buf.size - got)
+                            if (n <= 0) break
+                            got += n
+                        }
+                        String(buf, 0, got, Charsets.UTF_8)
+                    }
+                } catch (t: Throwable) { "" }
+                val url = URL_FIELD.find(head)?.groupValues?.get(1) ?: continue
+                val at = AT_FIELD.find(head)?.groupValues?.get(1)?.toLongOrNull() ?: f.lastModified()
+                out += CacheRow(url, at)
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "add-on cache scan failed", t)
+        }
+        return out
+    }
+
+    /**
+     * Which sources last answered badly, and until when. This is the TV's equivalent of the hub's
+     * `rateLimited` / `failing` ledgers: 401/403/429 means the host asked us to back off, a connect that
+     * never completed means it is not there right now. The shelf report turns those into `refusing` /
+     * `unreachable` with the remaining wait in `quietMs`, so "this source is quiet" is a measured statement
+     * on both backends rather than a guess made from an empty screen.
+     */
+    @Synchronized
+    internal fun noteRefused(host: String, untilMs: Long) {
+        if (host.isEmpty()) return
+        refusedUntil[host] = maxOf(refusedUntil[host] ?: 0L, untilMs)
+    }
+
+    @Synchronized
+    internal fun noteSilent(host: String, untilMs: Long) {
+        if (host.isEmpty()) return
+        silentUntil[host] = maxOf(silentUntil[host] ?: 0L, untilMs)
+    }
+
+    /** host → (refuseUntil, silenceUntil), for the shelf report. */
+    @Synchronized
+    fun hostOutcomes(): Map<String, Pair<Long, Long>> {
+        val keys = HashSet<String>().apply { addAll(refusedUntil.keys); addAll(silentUntil.keys) }
+        return keys.associateWith { (refusedUntil[it] ?: 0L) to (silentUntil[it] ?: 0L) }
+    }
+
     private fun sha1(s: String): String = try {
         MessageDigest.getInstance("SHA-1").digest(s.toByteArray(Charsets.UTF_8))
             .joinToString("") { "%02x".format(it) }
@@ -519,6 +594,11 @@ class AddonClient(context: Context) {
         private const val MAX_REDIRECTS = 3
         private const val MAX_RESPONSE_BYTES = 2L * 1024L * 1024L
         private const val MAX_HEADER_BYTES = 16 * 1024
+        /** How long a source that refused us stays marked as refusing, and one that never answered. */
+        private const val REFUSAL_BACKOFF_MS = 60_000L
+        private const val SILENCE_BACKOFF_MS = 30_000L
+        private val URL_FIELD = Regex("\"url\"\\s*:\\s*\"([^\"]+)\"")
+        private val AT_FIELD = Regex("\"at\"\\s*:\\s*(\\d+)")
 
         /** A URI plus the exact public DNS answers this request is allowed to connect to. */
         private data class PublicEndpoint(val uri: URI, val addresses: List<InetAddress>)
@@ -539,11 +619,53 @@ class AddonClient(context: Context) {
             return rebuildUri(uri.scheme, uri.host, uri.port, path, uri.rawQuery)?.toString()
         }
 
-        /** A configuration candidate that currently resolves only to public addresses. */
+        /** A configuration candidate whose address is usable: public, or public-shaped and unverifiable. */
         fun publicManifestUrl(raw: String): String? {
             val normalized = canonicalManifestUrl(raw) ?: return null
-            return publicEndpoint(normalized)?.uri?.toString()
+            // Resolving first, because a name that answers publicly is settled and needs no caveats.
+            publicEndpoint(normalized)?.uri?.toString()?.let { return it }
+            return normalized.takeIf { manifestAddressVerdict(it) == AddressVerdict.UNRESOLVED }
         }
+
+        /**
+         * Why one add-on address was accepted or refused, said apart from the DNS step.
+         *
+         * A name this television cannot resolve at this moment is a network condition, not a malformed
+         * source. The old single answer conflated the two, so one failed lookup on the couch — wifi asleep,
+         * resolver cold, a route missing for a second — told the owner "source must use a public HTTP(S)
+         * address" about an address that was perfectly fine, and torrentio never installed on a standalone
+         * panel. Resolution also used to happen inside this check, which meant it happened on the main
+         * thread at startup. Nothing here connects to a network: names are judged by shape and reserved
+         * suffixes, numeric hosts by their literal bytes. The first real request still resolves and
+         * re-checks every IP before it opens a socket ([publicEndpoint]), so accepting an unverified name
+         * cannot smuggle a loopback host past the wall — and a rebinding host that answers privately fails
+         * there rather than being trusted once.
+         */
+        enum class AddressVerdict { PUBLIC, UNRESOLVED, NOT_PUBLIC, MALFORMED }
+
+        /** @JvmStatic so the launcher's own parsing can be asserted without a device or a resolver. */
+        @JvmStatic
+        fun manifestAddressVerdict(raw: String): AddressVerdict {
+            val normalized = canonicalManifestUrl(raw) ?: return AddressVerdict.MALFORMED
+            val uri = canonicalHttpUri(normalized) ?: return AddressVerdict.MALFORMED
+            val host = uri.host?.trim()?.removePrefix("[")?.removeSuffix("]")?.trimEnd('.')?.lowercase().orEmpty()
+            if (host.isBlank()) return AddressVerdict.MALFORMED
+            if (host == "localhost" || RESERVED_SUFFIXES.any { host.endsWith(it) }) return AddressVerdict.NOT_PUBLIC
+            // A written-out address can be judged exactly, with no lookup at all.
+            if (isIpLiteral(host)) {
+                val parsed = try { InetAddress.getByName(host) } catch (_: Throwable) { null }
+                    ?: return AddressVerdict.MALFORMED
+                return if (isPublicAddress(parsed)) AddressVerdict.PUBLIC else AddressVerdict.NOT_PUBLIC
+            }
+            return AddressVerdict.UNRESOLVED
+        }
+
+        /** The accepted form of an add-on address, or null when the address itself is unusable. */
+        @JvmStatic
+        fun manifestAddress(raw: String): String? =
+            canonicalManifestUrl(raw)?.let { if (manifestAddressVerdict(it) == AddressVerdict.MALFORMED) null else it }
+
+        private val RESERVED_SUFFIXES = listOf(".localhost", ".local", ".internal", ".home", ".lan")
 
         /** A request endpoint must be HTTP(S), credential-free, and connected only to checked IPs. */
         private fun publicEndpoint(raw: String): PublicEndpoint? {

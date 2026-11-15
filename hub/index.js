@@ -6565,6 +6565,44 @@ async function handle(req, res) {
         ? send(res, 200, { ok: true, addon: st })
         : send(res, 404, { error: 'no such addon', id: m[1] });
     }
+    // How a source the owner already installed is tuned, discovered, and audited. Three things a support
+    // conversation needs and the list route cannot answer: what can be configured on this source without
+    // printing its token, whether the community add-on catalogues can name another source for the thing
+    // being asked about, and whether the sources that are installed are answering or have gone quiet.
+    // Same four shapes in standalone mode (core/LocalHub.kt), because one Settings screen serves both.
+    if (path === '/app/v1/addons/shelf') {
+      return send(res, 200, { shelf: addons.shelfReport() });
+    }
+    if (path === '/app/v1/addons/discover') {
+      const found = await addons.discoverAddons({
+        query: u.searchParams.get('q') || '',
+        limit: Math.max(1, Math.min(50, Number(u.searchParams.get('limit') || 12))),
+      });
+      return send(res, 200, { addons: found, curated: false });
+    }
+    m = /^\/app\/v1\/addons\/([^/]+)\/configure$/.exec(path);
+    if (m && req.method === 'GET') {
+      const info = addons.configureInfo(m[1]);
+      return info
+        ? send(res, 200, { addon: info })
+        : send(res, 404, { error: 'no such addon', id: m[1] });
+    }
+    if (m && req.method === 'POST') {
+      if (rejectPreviewSourceMutation(res)) return;
+      if (!requireAdminSession(req, res)) return;
+      const body = await readBody(req);
+      // `options` is the path segment(s) a configure page hands back — `stream/200MB-1.5GB` for a size
+      // filter, `debrid provider/token` for a premium link — or a whole manifest address. An empty value
+      // means "take the options off", which is a real setting, not an absent one.
+      const given = body && (body.options !== undefined ? body.options : body.config);
+      if (given === undefined) {
+        return send(res, 400, { error: 'send the options to set, or an empty string to clear them' });
+      }
+      const out = await addons.setConfig(m[1], given);
+      if (!out.ok) return send(res, out.status || 500, { error: out.error, id: m[1] });
+      invalidateCaches();
+      return send(res, 200, out);
+    }
     // ---- faces ---------------------------------------------------------------------------
     // Character pictures, cached here, plus a proxy for whatever generated-avatar service the owner
     // configured. A TV asks its own hub for both and never learns a third-party hostname.

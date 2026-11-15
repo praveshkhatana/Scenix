@@ -1653,6 +1653,189 @@ class LocalHub private constructor(context: Context) {
             it.id == which || it.manifestUrl.trim() == which.trim() || slug(it.manifestUrl) == which
         }?.let { addonStats(it) }
 
+    // ---- add-on control surface ----------------------------------------------------------------
+    // The four shapes a hub serves over /app/v1/addons — configureInfo, setConfig, discoverAddons and
+    // shelfReport (hub/core/addons.js:2691-2849) — answered here from what this TV can see, so one front end
+    // manages sources whichever box is answering. Key names match the hub exactly
+    // (scripts/check-addon-control-parity.mjs fails when either side drifts); the values stay honest, because
+    // a television has no built-in sources to mark and no hours-old rate-limit ledger to read.
+
+    private fun findSpec(which: String): AddonSpec? =
+        addonSpecs(includeDisabled = true).firstOrNull {
+            it.id == which || it.manifestUrl.trim() == which.trim() || slug(it.manifestUrl) == which
+        }
+
+    private fun hostOfSpec(url: String): String = try { java.net.URI(url).host.orEmpty() } catch (e: Exception) { "" }
+
+    /**
+     * What configuring this source would involve: its host, the options it currently carries (masked, because
+     * a screenshot of Settings travels), the page that would produce new ones, and what it can answer for.
+     */
+    fun addonConfigureJson(which: String): JSONObject? {
+        val spec = findSpec(which) ?: return null
+        val segs = AddonConfig.optionSegments(spec.manifestUrl)
+        val masked = segs.map { AddonConfig.redactSegment(it) }
+        val am = addons.manifest(spec, wait = false, ttlMs = ttlMs())
+        val prefixes = am?.body?.optJSONArray("idPrefixes") ?: JSONArray()
+        return JSONObject()
+            .put("id", spec.id)
+            .put("name", publicAddonName(spec))
+            .put("host", hostOfSpec(spec.manifestUrl))
+            .put("enabled", spec.enabled)
+            .put("native", false)          // every source on a TV was typed by a person
+            .put("configurable", true)
+            .put("configPage", configPageAddress(spec.manifestUrl, segs))
+            .put("options", JSONArray(masked))
+            .put("secretsHidden", masked != segs)
+            .put("idPrefixes", prefixes)
+            .put("resources", JSONArray(resourceNames(am)))
+            .put("lastError", if (am == null) "manifest not fetched yet" else JSONObject.NULL)
+    }
+
+    /** `https://host/<options>/configure` — the page that hands back the option path. */
+    private fun configPageAddress(manifestUrl: String, segs: List<String>): String = try {
+        val u = java.net.URI(manifestUrl)
+        val joined = segs.joinToString("/")
+        java.net.URI(u.scheme, u.authority, (if (joined.isEmpty()) "" else "/$joined") + "/configure", null, null).toString()
+    } catch (e: Exception) {
+        ""
+    }
+
+    /**
+     * Point one installed source at a new configuration. Nothing is written until the rebuilt address answers
+     * as an add-on manifest, because the source that was working is on the shelf right now and a typo in a
+     * configure box would take it away. The hub's rule, mirrored exactly: build the candidate, probe it, and
+     * refuse with 422 rather than half-apply.
+     */
+    fun setAddonConfig(which: String, options: String?): JSONObject {
+        val spec = findSpec(which)
+            ?: return JSONObject().put("ok", false).put("status", 404).put("error", "no such addon").put("id", which)
+        val before = spec.manifestUrl
+        val built = AddonConfig.buildAddress(before, options)
+        val verdict = if (built == null) AddonClient.Companion.AddressVerdict.MALFORMED
+            else AddonClient.manifestAddressVerdict(built)
+        val address = built?.let { AddonClient.manifestAddress(it) }
+        if (address == null) {
+            return JSONObject().put("ok", false).put("status", 400)
+                .put("error", when (verdict) {
+                    AddonClient.Companion.AddressVerdict.UNRESOLVED ->
+                        "options build an address whose host is not reachable from this TV yet"
+                    else -> "options must build a public HTTP(S) add-on manifest address"
+                })
+        }
+        val beforeCaps = JSONArray(resourceNames(addons.manifest(spec, wait = false, ttlMs = ttlMs())))
+        val probe = AddonSpec(spec.id + "-probe", "probe", address, true)
+        val manifest = addons.manifest(probe, wait = true, ttlMs = 0)
+        if (manifest == null || (manifest.body.optString("id", "").isEmpty() &&
+                manifest.body.optString("name", "").isEmpty() &&
+                manifest.catalogs.isEmpty() && manifest.resources.isEmpty())) {
+            // Nothing was written, so the source keeps answering exactly as it was.
+            return JSONObject().put("ok", false).put("status", 422)
+                .put("error", "those options do not answer as an add-on manifest")
+        }
+        if (!editAddon(which) { it.put("url", address) }) {
+            return JSONObject().put("ok", false).put("status", 404).put("error", "no such addon").put("id", which)
+        }
+        refreshAddons()
+        val after = findSpec(which)?.manifestUrl ?: address
+        return JSONObject()
+            .put("ok", true)
+            .put("changed", before != after)
+            .put("before", AddonConfig.redactUrl(before))
+            .put("after", AddonConfig.redactUrl(after))
+            .put("capabilities", JSONObject()
+                .put("before", beforeCaps)
+                .put("after", JSONArray(resourceNames(addons.manifest(
+                    AddonSpec(spec.id, spec.name, after, spec.enabled), wait = false, ttlMs = 0)))))
+            .put("addon", addonConfigureJson(which))
+    }
+
+    /**
+     * The community half of the protocol: installed sources may publish catalogs of type `addon`, and those
+     * lists are where the sources people actually share live. Rows are marked unreviewed because they answer
+     * to whoever runs that host — a hub's curated registry answers to a repository, and this TV has no such
+     * thing. Addresses already installed are filtered out so the list does not offer the same source twice.
+     */
+    fun discoverAddonsJson(query: String, limit: Int): JSONArray {
+        val found = JSONArray()
+        val seen = HashSet<String>()
+        for (spec in addonSpecs()) AddonClient.canonicalManifestUrl(spec.manifestUrl)?.let { seen += it }
+        var asks = 0
+        for (spec in addonSpecs()) {
+            val am = addons.manifest(spec, wait = true, ttlMs = ttlMs()) ?: continue
+            for (cat in am.catalogs.filter { s(it, "type", "") == "addon" }) {
+                if (asks++ >= 12) break
+                val searchable = cat.optJSONArray("extra")?.let { extra ->
+                    (0 until extra.length()).any { extra.optString(it) == "search" }
+                } == true
+                val extra = if (query.isNotBlank() && searchable) "search=$query" else ""
+                val metas = addons.catalog(am, "addon", cat.optString("id", ""), extra, wait = true, ttlMs = ttlMs())
+                    ?: continue
+                for (i in 0 until metas.length()) {
+                    val item = metas.optJSONObject(i) ?: continue
+                    val manifestUrl = s(item, "url", "")
+                    if (!Regex("/manifest\\.json$", RegexOption.IGNORE_CASE).containsMatchIn(manifestUrl)) continue
+                    val canonical = AddonClient.canonicalManifestUrl(manifestUrl) ?: continue
+                    if (seen.contains(canonical)) continue
+                    seen += canonical
+                    found.put(JSONObject()
+                        .put("id", s(item, "id", canonical))
+                        .put("name", s(item, "name", hostOfSpec(manifestUrl)))
+                        .put("version", if (s(item, "version", "").isBlank()) JSONObject.NULL else s(item, "version", ""))
+                        .put("description", s(item, "description", "").take(300))
+                        .put("manifestUrl", manifestUrl)
+                        .put("reviewed", false)
+                        .put("discoveredFrom", spec.id)
+                        .put("types", item.optJSONArray("types") ?: JSONArray()))
+                    if (found.length() >= limit) return found
+                }
+            }
+        }
+        return found
+    }
+
+    /**
+     * What each source is doing right now and what this box already holds for it — the shelf a viewer reads
+     * before pressing Play. `state` comes from the last thing the host actually said to this TV: 401/403/429 is
+     * `refusing`, a connect that never completed is `unreachable`, anything else with a manifest behind it is
+     * `answering`. A television keeps no hours-long ledger, so `quietMs` is the backoff that refusal bought,
+     * not a promise about the rest of the evening.
+     */
+    fun shelfJson(): JSONArray {
+        val now = System.currentTimeMillis()
+        val rows = addons.cacheRows()
+        val outcomes = addons.hostOutcomes()
+        val out = JSONArray()
+        for (spec in addonSpecs(includeDisabled = true)) {
+            val host = hostOfSpec(spec.manifestUrl)
+            val mine = rows.filter { host.isNotEmpty() && it.url.contains(host) }
+            val am = addons.manifest(spec, wait = false, ttlMs = ttlMs())
+            val refused = outcomes[host]?.first ?: 0L
+            val silent = outcomes[host]?.second ?: 0L
+            out.put(JSONObject()
+                .put("id", spec.id)
+                .put("name", publicAddonName(spec))
+                .put("host", host)
+                .put("enabled", spec.enabled)
+                .put("native", false)
+                .put("state", when {
+                    refused > now -> "refusing"
+                    am == null && silent > now -> "unreachable"
+                    am == null -> "unreachable"      // nothing has ever answered for this source
+                    else -> "answering"
+                })
+                .put("quietMs", maxOf(0L, maxOf(refused, silent) - now))
+                .put("cachedAnswers", mine.size)
+                .put("cachedStreamAnswers", mine.count { it.url.contains("/stream/") })
+                .put("oldestAnswerMin", if (mine.isEmpty()) JSONObject.NULL
+                    else ((now - mine.minOf { it.at }) / 60000L))
+                .put("freshestAnswerMin", if (mine.isEmpty()) JSONObject.NULL
+                    else ((now - mine.maxOf { it.at }) / 60000L))
+                .put("streamTtlMin", minOf(ttlMs(), AddonClient.TTL_MS) / 60000L))
+        }
+        return out
+    }
+
     // ---- the owner's addons -------------------------------------------------------------------
     // Same verbs as the hub's own addon routes, answered here from the settings file: an installed
     // addon is a URL the owner typed, and nothing about it is decided by a build.
