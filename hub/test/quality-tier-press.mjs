@@ -18,9 +18,11 @@
  *
  *   node hub/test/quality-tier-press.mjs
  *
- * GATEWAY is off, so the press ends in the honest `torrents-need-gateway` 404: what is under test is which
- * copies were seated and what the answer said about them, not whether bytes flowed. A real swarm measurement
- * belongs to the seat-liveness gate (scripts/check-seat-liveness.mjs), which already owns that.
+ * GATEWAY is off, so a torrent copy is answered either by the panel's own engine (`client-torrent`, the
+ * device fetching the swarm itself) or by the honest `torrents-need-gateway` 404 when no copy could be
+ * handed over: what is under test is which copies were seated and what the answer said about them, not
+ * whether bytes flowed. A real swarm measurement belongs to the seat-liveness gate
+ * (scripts/check-seat-liveness.mjs), which already owns that.
  */
 
 import assert from 'node:assert/strict';
@@ -31,7 +33,10 @@ import path from 'node:path';
 import { bootHub, die, finish } from './_hub.mjs';
 
 const ID = 'imdb:tt0000123';
-const HASH = (n) => 'aaaa1111'.repeat(4) + n;
+// A v1 info hash is 40 hex characters and the hand-off mints one from the magnet: a shorter string reads
+// as "its magnet states no hash a client engine can resolve", so every copy of a fixture with a decorative
+// hash ends in a 404 no matter how well it is ranked. Keep these 40 hex, and keep them distinct.
+const HASH = (n) => 'aaaa1111bbbb2222cccc3333dddd4444' + String(n).padStart(8, '0');
 
 // One film, three prints. Sizes and peer counts differ enough that the automatic pick would NOT choose the
 // 720p copy, so a press that lands on it can only have obeyed the explicit level.
@@ -107,18 +112,52 @@ const ok = (m) => { group++; console.log('  ok  ' + m); };
     provenance: { kind: 'manual' },
   }]));
 
+  // Name the household this press belongs to. With `profile: {}` the answer came from whichever record
+  // store.profile() lists first, so the ceiling below was inherited from a seed rather than declared here.
+  const PROFILE_ID = 'gate-quality-adult';
   const hub = await bootHub({
     label: 'quality-tier-press',
+    // The ceiling this gate is about, declared instead of inherited: a household that asks for 4K and caps files
+    // at 12 GB (core/prefs.js derives 25 GB from qualityCap unless maxSizeGB is stated; rules/size_cap.js then
+    // reads maxSizeGB). Pressing with `profile: {}` used to mean "no household at all", which silently skipped
+    // the cap lookup entirely — that is why naming the household changed the row count before I pinned it here.
+    profiles: [{ id: PROFILE_ID, name: 'Gate Quality', kind: 'adult', age: 18, languages: [],
+      prefs: { qualityCap: '4k', maxSizeGB: 12 } }],
     env: { ADDONS_FILE: file, ADDON_ALLOW_PRIVATE: '1', PLAY_DEBUG: '1', GATEWAY: 'off' },
   });
   const press = async (extra = {}) => {
     const answer = await hub.post('/app/v1/play', {
-      identity: ID, type: 'movie', profile: {}, torrentClient: true, ...extra,
+      identity: ID, type: 'movie', profile: PROFILE_ID, torrentClient: true, ...extra,
     });
     return answer;
   };
-  const queueLine = () => (hub.log().split('\n')
-    .filter((l) => l.includes('PLAY QUEUE') && l.includes('tt0000123')).pop() || '');
+  // Measured tonight: this test passes solo and went red inside `test-all --quick` (15 gates at once,
+  // load1min 9.6) at the very first request, because a cold hub answers 404 for a title whose add-on
+  // registry has not resolved yet - the same fact stream-handoff wrote down for their seat gate. Contention
+  // moves that moment by seconds; it does not change the ranking. So every wait here is bounded and reports
+  // the last answer it saw, instead of asserting on whatever the millisecond happened to bring.
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const queueLines = () => hub.log().split('\n')
+    .filter((l) => l.includes('PLAY QUEUE') && l.includes('tt0000123'));
+  const queueLine = () => queueLines().pop() || '';
+  const nextQueueLine = async (before, budgetMs = 15000) => {
+    const t0 = Date.now();
+    for (;;) {
+      const lines = queueLines();
+      if (lines.length > before) return lines[lines.length - 1];
+      if (Date.now() - t0 > budgetMs) return lines[lines.length - 1] || '';
+      await sleep(250);
+    }
+  };
+  const metaFor = async (budgetMs = 20000) => {
+    const t0 = Date.now();
+    let answer = null;
+    for (;;) {
+      answer = await hub.get('/app/v1/meta/' + encodeURIComponent(ID) + '?type=movie');
+      if (answer.status === 200 || Date.now() - t0 > budgetMs) return answer;
+      await sleep(300);
+    }
+  };
   // `seats: <addon>/<fileIdx>:<label> | link=? fits-under=? | langs=… , <next seat> …` — take each seat's
   // label and nothing after it, so an annotation never reads as a copy.
   const seatLabels = (line) => ((line.split('seats:')[1] || '').split(/,(?=\S)/)
@@ -126,7 +165,7 @@ const ok = (m) => { group++; console.log('  ok  ' + m); };
     .filter(Boolean).map((l) => l.trim()));
 
   // ---- 1. The sheet states band, grade and peers on every copy it lists. ----
-  const meta = await hub.get('/app/v1/meta/' + encodeURIComponent(ID) + '?type=movie');
+  const meta = await metaFor();
   assert.equal(meta.status, 200, 'the fixture title resolved: ' + JSON.stringify(meta.json).slice(0, 200));
   const rows = (meta.json.sources || []);
   if (process.env.QUALITY_TEST_DEBUG) {
@@ -155,16 +194,19 @@ const ok = (m) => { group++; console.log('  ok  ' + m); };
   ok('every listed copy carries band + grade + peers, and the title lists its offered levels');
 
   // ---- 2. Auto: the hub decides, and the answer says so. ----
+  const seenBeforeAuto = queueLines().length;
   const auto = await press();
-  assert.equal(queueLine().includes('seats:'), true, 'the press logged its seats: ' + queueLine());
+  const autoLine = await nextQueueLine(seenBeforeAuto);
+  assert.equal(autoLine.includes('seats:'), true, 'the press logged its seats: ' + autoLine);
   assert.ok(auto.json.quality && auto.json.quality.auto === true && auto.json.quality.current === null,
     'an unpinned press reports itself as automatic: ' + JSON.stringify(auto.json.quality));
   assert.ok(!/\bcam\b/i.test(auto.json.detail || ''), 'auto is not a verdict on grades, only an order');
   ok('an auto press states that it chose by itself');
 
   // ---- 3. Pinned to 720p: only 720p gets a seat, and the refusal names the other levels. ----
+  const seenBeforePin = queueLines().length;
   const pinned = await press({ quality: '720p' });
-  const line = queueLine();
+  const line = await nextQueueLine(seenBeforePin);
   // One seat per row of the log line, each ending in its own "link=… fits-under=…" annotation; the copy is
   // named before that, as `<addon>/<fileIdx>:<label>`. So the labels are everything up to ` link=`.
   const labels = seatLabels(line);
@@ -175,11 +217,10 @@ const ok = (m) => { group++; console.log('  ok  ' + m); };
   assert.deepEqual(pinned.json.quality.offered.map((t) => t.band), ['2160p', '1080p', '720p']);
   assert.equal(pinned.json.quality.offered[2].count, 2,
     'and it counts the two copies this title really has at 720p');
-  assert.ok(/900 MB/.test(seatLabels(queueLine())[0] || ''),
-    'the first seat is the smaller file of the two: ' + seatLabels(queueLine()).join(' | '));
-  // GATEWAY is off, so this press ends in the capability refusal; what matters here is that the refusal
-  // speaks about the level it stayed inside — every copy it tried was a 720p one, and it names the other
-  // levels the title offers instead of pretending there were none.
+  assert.ok(/900 MB/.test(seatLabels(line)[0] || ''),
+    'the first seat is the smaller file of the two: ' + seatLabels(line).join(' | '));
+  // What matters here is that the walk stayed inside the level: every copy it touched was a 720p one, and
+  // the answer still names the other levels the title offers instead of pretending there were none.
   assert.ok((pinned.json.tried || []).length > 0 && (pinned.json.tried || [])
     .every((t) => /720p/.test(t)), 'the walk only ever touched the chosen level: ' + JSON.stringify(pinned.json.tried));
   assert.ok((pinned.json.quality.offered || []).some((t) => t.band === '2160p' && t.count >= 1),
@@ -187,24 +228,27 @@ const ok = (m) => { group++; console.log('  ok  ' + m); };
   ok('quality=720p seats 720p copies only and reports the other levels without touching them');
 
   // ---- 4. Remembered per title: a later press that says nothing about quality keeps the choice. ----
+  const seenBeforeAgain = queueLines().length;
   const again = await press();
   assert.equal(again.json.quality.current, '720p', 'the pin survived a press that never mentioned it');
-  const againSeats = seatLabels(queueLine());
+  const againSeats = seatLabels(await nextQueueLine(seenBeforeAgain));
   assert.ok(againSeats.length > 0 && againSeats.every((l) => /720p/.test(l)),
     'and it still decides the seats: ' + againSeats.join(' | '));
   ok('the level is stored against this title, so the next press honours it without being asked');
 
   // ---- 5. Spellings resolve to one ladder; a level with no copies under the ceiling is reported. ----
+  const seenBeforeUhd = queueLines().length;
   const uhd = await press({ quality: '4k' });
   assert.equal(uhd.json.quality.current, '2160p', '"4k" and "uhd" are the same shelf as 2160p');
-  const uhdSeats = seatLabels(queueLine());
+  const uhdSeats = seatLabels(await nextQueueLine(seenBeforeUhd));
   assert.ok(uhdSeats.length > 0 && uhdSeats.every((l) => /2160p/.test(l)),
     'and it seats 2160p copies: ' + uhdSeats.join(' | '));
 
+  const seenBeforeBogus = queueLines().length;
   const bogus = await press({ quality: '480p' });
   assert.equal(bogus.json.quality.current, null, 'an unofferable level is not pretend-applied');
   assert.equal(bogus.json.quality.unavailable, '480p');
-  const bogusSeats = seatLabels(queueLine());
+  const bogusSeats = seatLabels(await nextQueueLine(seenBeforeBogus));
   assert.ok(bogusSeats.length > 0, 'asking for a tier nobody uploaded leaves the real copies seatable');
   assert.ok(/PLAY TIER UNAVAILABLE/.test(hub.log()),
     'and the hub logs that the ask had no copies behind it');
@@ -219,6 +263,50 @@ const ok = (m) => { group++; console.log('  ok  ' + m); };
   assert.ok(order.indexOf('2160p/bluray') < order.indexOf('1080p/cam'),
     'a BluRay outranks a CAM print of a smaller file, listed together: ' + order.join(' '));
   ok('quality=auto hands the ladder back, with the CAM still on the list and labelled');
+
+  // ---- 7. What this device can hold is a seat question, not a ranking preference. ----
+  // `engineFreeMB: 1200` against CLIENT_ENGINE_RESERVE_MB (300) leaves 900 MiB of usable room. Every copy
+  // here is bigger than that except one 720p WEB-Rip, so a press that seats two copies is a press that sat
+  // an unstorable file in front of the panel's own player. This was decided by fitRank before, and fitRank
+  // prices the LINK and abstains when it is unmeasured (`link=unknown`), which is why a 2.68 GB torrent was
+  // handed to a 900 MB panel twice tonight.
+  const ROOM_MB = 1200;
+  const roomBytes = (ROOM_MB - 300) * 1024 * 1024;
+  const seenBeforeSnug = queueLines().length;
+  const snug = await press({ engineFreeMB: ROOM_MB });
+  assert.equal(snug.status, 200, 'a panel with room for exactly one copy still gets an answer: '
+    + JSON.stringify(snug.json.error || snug.json.code || ''));
+  const snugSeats = seatLabels(await nextQueueLine(seenBeforeSnug));
+  assert.ok(snugSeats.length === 1 && /900 MB/.test(snugSeats[0]),
+    'only the copy this panel can store took a seat: ' + snugSeats.join(' | '));
+  assert.ok(Number(snug.json.sizeBytes) <= roomBytes,
+    'the handed copy fits the free space it was told about: ' + snug.json.sizeBytes + ' > ' + roomBytes);
+  assert.deepEqual((snug.json.quality.offered || []).map((t) => t.band), ['2160p', '1080p', '720p'],
+    'and the levels that could not fit are still listed, so the switch can offer them');
+
+  // A pinned level with nothing fittable inside it does NOT quietly become another level: the viewer set
+  // 1080p for this film, and the honest answer is a refusal that says what is wrong and what would work.
+  const noRoom = await press({ quality: '1080p', engineFreeMB: ROOM_MB });
+  assert.equal(noRoom.status, 409, 'a pin this device cannot hold is refused, not played: '
+    + JSON.stringify(noRoom.json.error || ''));
+  assert.equal(noRoom.json.code, 'pinned-tier-no-room');
+  assert.equal(noRoom.json.quality.current, null, 'nothing is pretend-applied');
+  assert.equal(noRoom.json.quality.unavailable, '1080p', 'the refusal quotes the level that was asked for');
+  assert.ok((noRoom.json.quality.offered || []).some((t) => t.band === '720p' && t.count >= 1),
+    'and names the levels that do exist here: ' + JSON.stringify(noRoom.json.quality.offered));
+  assert.ok(/1049 MB/.test(String(noRoom.json.detail)) && /900 MB/.test(String(noRoom.json.detail)),
+    'it states both numbers rather than blaming the swarm: ' + noRoom.json.detail);
+  assert.ok(Array.isArray(noRoom.json.alternatives) && noRoom.json.alternatives.length > 0,
+    'the copies it could have played stay in the answer, so nothing is hidden from the sheet');
+
+  // Freeing the choice is one press away, and the pin must be gone afterwards — otherwise a refusal would
+  // leave a title stuck on a level this device cannot hold.
+  const released = await press({ quality: 'auto' });
+  assert.equal(released.json.quality.current, null, 'quality=auto releases a pin the device could not honour');
+  const seenBeforeFree = queueLines().length;
+  const freeAgain = await press({ engineFreeMB: ROOM_MB });
+  assert.equal(freeAgain.status, 200, 'and the next press plays again instead of repeating the refusal');
+  ok('a copy the device cannot store holds no seat, and a pinned level with none fittable refuses with the ladder in hand');
 
   for (const stop of children) stop();
   await hub.close();

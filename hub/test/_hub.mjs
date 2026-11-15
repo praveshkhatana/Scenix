@@ -185,10 +185,14 @@ export function fixtureBytes(sizeBytes) {
  * `profiles` matters more than it looks: a `profile` in a play body is an **ID** resolved by
  * `store.profile(id)` (hub/index.js:7181), and an unknown ID — including a made-up one like `'default'`, or an
  * inline object stringifying to `[object Object]` — falls back to `list[0]` of the store's profiles
- * (hub/core/store.js:312). The store is not moved by DATA_DIR: hub/index.js:81 passes the custom dataDir to the
- * store only under OFFLINE_PREVIEW, so a gate that never seeds profiles is ranking for whoever's machine this
- * checkout lives on (on the box where this was measured, `Adult 1`, Hindi/English). Pass `profiles` and the
- * gate answers for a household it names.
+ * (hub/core/store.js:312). DATA_DIR does move the store now (hub/index.js:82), which is a change from the
+ * state this helper was written against: a gate that never seeds profiles used to rank for whoever's machine
+ * the checkout lives on (measured: `Adult 1`, Hindi/English) because every test hub shared hub/data with the
+ * developer's own hub. Two consequences worth knowing. A test that pins a title writes into its own throwaway
+ * directory now, so a pin cannot leak into the next run of another gate — that leak is what made
+ * scripts/check-client-torrent-handoff.mjs's free-space record look non-deterministic. And a gate that still
+ * wants a specific household must name one: pass `profiles`, or seed `profiles.json` in DATA_DIR, because the
+ * fallback is now the repo's own profiles file rather than somebody's living data.
  */
 export async function bootHub({ env = {}, timeoutMs = 20000, deadlineMs = 60000, label = 'hub/test', profiles, seedFiles = {} } = {}) {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), `scenix-${label}-data-`));
