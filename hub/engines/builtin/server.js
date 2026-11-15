@@ -257,7 +257,15 @@ async function route(engine, req, res) {
 function resolveRoute(method, p) {
   const legacy = p === '/torrents' || p === '/tor';
   const modern = p === '/api/torrents';
-  if (legacy || modern) return { kind: 'torrents' };
+  // In the REST form the verb *is* the action: gateway.js adds with `POST /api/torrents {link}` and lists
+  // with `GET /api/torrents`, sending no `action` field at all (gateway.js:155 and :177). Answering those
+  // with "unsupported action" would adopt fine and then fail the first add.
+  if (legacy) return { kind: 'torrents' };
+  if (modern) {
+    if (method === 'POST') return { kind: 'torrents', action: 'add' };
+    if (method === 'GET') return { kind: 'torrents', action: 'list' };
+    return null;
+  }
   const rest = /^\/api\/torrents\/([a-fA-F0-9]{40})$/.exec(p);
   if (rest) {
     if (method === 'GET') return { kind: 'torrents', action: 'get', hash: rest[1].toLowerCase() };
@@ -278,6 +286,8 @@ async function handleTorrents(engine, req, res, url, pathHash, forcedAction) {
     try { body = JSON.parse(raw || '{}'); } catch (e) { return json(res, 400, { error: 'body is not JSON' }); }
   } else if (req.method === 'GET') {
     body = { action: url.searchParams.get('action'), link: url.searchParams.get('link'), hash: url.searchParams.get('hash') };
+  } else if (req.method === 'DELETE' && forcedAction) {
+    body = {};   // the REST dialect puts everything it means in the verb and the path
   } else return json(res, 405, { error: 'method not allowed' });
 
   const action = String(forcedAction || body.action || (req.method === 'GET' ? 'get' : '')).toLowerCase();

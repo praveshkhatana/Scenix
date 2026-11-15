@@ -140,6 +140,21 @@ function stallReason(rec) {
     + `{peers:${sw.peers || 0} candidates:${sw.candidates || 0} attempted:${sw.attempted || 0} hsOk:${sw.handshakeOk || 0}}`;
 }
 
+/**
+ * Every number this file prints belongs to a swarm, not to the engine. An evening run on the same magnet can
+ * differ by an order of magnitude hour over hour, so each torrent gets its peer situation printed at every
+ * measurement point — a figure without its `peers/attempted/hsOk/bad/silences` cannot be read as an engine
+ * property later, and that is exactly how a healthy engine got blamed for a dead announce before.
+ */
+function swarmLabel(label, rec) {
+  const sw = ((rec && rec.scenix) || {}).swarm;
+  if (!sw) { console.log(`      ${'SWARM ' + label} (no live swarm: the torrent had gone idle)`); return; }
+  console.log(`      SWARM ${label.padEnd(12)} peers=${sw.peers || 0} attempted=${sw.attempted || 0}`
+    + ` hsOk=${sw.handshakeOk || 0} bad=${sw.badAddresses || 0} silences=${sw.handshakeSilences || 0}`
+    + ` unchoked=${sw.unchoked || 0} reqOut=${sw.reqOut || 0} pieceIn=${sw.pieceIn || 0}`
+    + ` rejected=${sw.rejected || 0} downloaded=${Math.round((sw.downloaded || 0) / 1048576)}MiB`);
+}
+
 async function main() {
   if (!fs.existsSync(SERVER)) { record('engine entry point exists', false, SERVER); process.exitCode = 1; return; }
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'scenix-engine-live-'));
@@ -175,6 +190,7 @@ async function main() {
     const added = await postJSON(`${base}/torrents`, { action: 'add', link: magnet, save_to_db: true });
     const meta = await waitForMetadata(base, hash, META_BUDGET_MS);
     measure('time to metadata', `${meta.ms}ms` + (meta.timedOut ? ' TIMED OUT' : '') + (meta.failed ? ' FAILED' : ''));
+    swarmLabel('metadata', meta.rec);
     if (!meta.rec || !(meta.rec.file_stats || []).length) {
       record(`${label}: metadata resolved from the swarm`, false, `add=${added.status} ${stallReason(meta.rec)}`);
       continue;
@@ -197,6 +213,7 @@ async function main() {
 
     const st = (await postJSON(`${base}/torrents`, { action: 'get', hash })).json || {};
     const sc = st.scenix || {};
+    swarmLabel('head read', st);
     // Sequentiality is observable from the engine's own counters: everything it has fetched must sit near the
     // play head. An engine doing rarest-first from byte 0 would have pieces scattered across the file here.
     const fetchedBytes = (sc.havePieces || 0) * (sc.pieceLen || 0);
@@ -215,6 +232,7 @@ async function main() {
       seek.status === 206 && seek.bytes > 0 && seek.firstByte <= SEEK_STALL_MS,
       `status=${seek.status} ttfb=${seek.firstByte}ms stall_limit=${SEEK_STALL_MS}ms target=${SEEK_BUDGET_MS}ms`);
     const afterSeek = (await postJSON(`${base}/torrents`, { action: 'get', hash })).json || {};
+    swarmLabel('after seek', afterSeek);
     record(`${label}: the torrent is still alive and progressing after the seek`,
       !/error/i.test(String(afterSeek.stat_string || '')), `state="${afterSeek.stat_string}" peers=${afterSeek.total_peers}`);
 
@@ -227,7 +245,9 @@ async function main() {
     /* ---- 6: sustained throughput, then stop reading and demand an honest number ---- */
     const sustained = await req(url, { headers: { Range: `bytes=${seekTo}-` }, limitBytes: 64 * 1048576, timeoutMs: THROUGHPUT_SECS * 1000 });
     measure(`sustained over ${THROUGHPUT_SECS}s`, `${Mbps(sustained.bytes, sustained.ms / 1000)} Mbps (${sustained.bytes} bytes in ${sustained.ms}ms, connection closed by reader)`);
-    measure('peers at that moment', `${st.total_peers || afterSeek.total_peers || '?'} peers`);
+    const stEnd = (await postJSON(`${base}/torrents`, { action: 'get', hash })).json || {};
+    measure('peers at that moment', `${stEnd.total_peers || st.total_peers || afterSeek.total_peers || '?'} peers`);
+    swarmLabel('sustained', stEnd);
     await sleep(1500);   // let the engine's own completion line land
     const lines = engineLog.join('').split('\n').filter((l) => /PLAY DONE/.test(l));
     const mbpsSeen = lines.map((l) => Number(/mbps=([0-9.]+)/.exec(l)[1]));

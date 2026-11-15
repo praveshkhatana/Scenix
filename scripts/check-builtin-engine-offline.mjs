@@ -650,6 +650,10 @@ function apiDialectRoutes() {
   const getRest = srv.resolveRoute('GET', '/api/torrents/' + H);
   const delRest = srv.resolveRoute('DELETE', '/api/torrents/' + H);
   const addRest = srv.resolveRoute('POST', '/api/torrents');
+  const listRest = srv.resolveRoute('GET', '/api/torrents');
+  ok('the REST dialect carries its action in the verb, so POST adds and GET lists',
+    addRest && addRest.action === 'add' && listRest && listRest.action === 'list',
+    'post=' + JSON.stringify(addRest) + ' get=' + JSON.stringify(listRest));
   ok('REST-style torrent routes carry their action in the method and path',
     getRest && getRest.action === 'get' && getRest.hash === H &&
       delRest && delRest.action === 'delete' && addRest && addRest.kind === 'torrents',
