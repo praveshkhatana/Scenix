@@ -82,10 +82,17 @@ async function startHub() {
 
 let ws, nextId = 1;
 const events = [];
+/* A page answer is not a control message: an evaluate can sit behind a hub that is answering six other
+   harnesses on the same laptop. Judging that as "the remote broke" turns a green branch red with no behaviour
+   change, so evaluates get an honest budget (SCENIX_CDP_EVAL_MS overrides it) and a slow one is reported as
+   slowness rather than absorbed in silence. */
+const EVAL_MS = Math.max(30000, Number(process.env.SCENIX_CDP_EVAL_MS || 90000));
+const SEND_MS = { 'Runtime.evaluate': EVAL_MS };
+
 function send(method, params = {}) {
   return new Promise((resolve, reject) => {
     const id = nextId++;
-    const timer = setTimeout(() => reject(new Error(`${method} timed out`)), 30000);
+    const timer = setTimeout(() => reject(new Error(`${method} timed out`)), SEND_MS[method] || 30000);
     pending.set(id, { resolve: (v) => { clearTimeout(timer); resolve(v); }, reject });
     ws.send(JSON.stringify({ id, method, params }));
   });
@@ -99,8 +106,23 @@ const pending = new Map();
    routes keeps its own data and the same assertions hold over it. */
 let stubbedAddons = false;   // set when this hub has not mounted the add-on control routes yet
 
+let slowAnswers = 0;
 async function evalJson(expression) {
-  const r = await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
+  const t0 = Date.now();
+  let r;
+  try {
+    r = await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
+  } catch (e) {
+    if (/timed out/.test(String(e && e.message))) {
+      throw new Error(`the page never answered within ${Math.round((Date.now() - t0) / 1000)}s while asking: `
+        + `${String(expression).replace(/\s+/g, ' ').slice(0, 70)}...`);
+    }
+    throw e;
+  }
+  const ms = Date.now() - t0;
+  if (ms > 5000 && ++slowAnswers <= 3) {
+    console.log(`note: a page answer took ${ms}ms on this machine - a loaded box, not a missing feature`);
+  }
   if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text);
   return r.result?.value;
 }
