@@ -134,6 +134,15 @@ function sizingBps(needMbps) {
  * bytes. Without this floor the wait target was `preBufferSec × 0.04 Mbps` ≈ 75 KB, which printed as
  * `targetMB=0`, and the hub then declared a copy that was streaming fine "has not handed the hub a single
  * byte" after eight presses five seconds apart — the black screen on a fresh install.
+ *
+ * Kept at 8 MB deliberately, and the reason it is not lower: this number is a definition of "ready", never
+ * a wait. The press that calls preBuffer caps the wait with its own budget (index.js passes at most
+ * PLAY_PREROLL_LIVE_MS), so a smaller floor buys no speed — it only moves the line where a copy stops being
+ * called ready. Measured against the built-in engine on a real swarm, a cold head delivers 0.6-0.8 Mbps, so
+ * 8 MB is ~90 s of that swarm and ~3 s of a healthy HTTP link; no press waits for it, and `complete=false`
+ * alongside `bytes > 0` is a normal, honest answer that the play route already accepts. Lowering it to the
+ * size a short wait can actually collect (1.5 s × 0.7 Mbps ≈ 0.13 MB) would let a copy that has produced
+ * nothing answer as ready, which is the "This copy has not started moving yet" card on the television.
  */
 const PREBUFFER_MIN_BYTES = 8 * MB;
 

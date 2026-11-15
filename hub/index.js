@@ -192,6 +192,14 @@ const ENGINE_HOLD_CONFIRM_SEATS = Number(process.env.ENGINE_HOLD_CONFIRM_SEATS |
 // copy stating one or two is a coin toss that costs the press seconds of cold metadata to find out.
 const PLAY_LIVE_SEEDERS = Number(process.env.PLAY_LIVE_SEEDERS || 25);
 const PLAY_WEAK_SEEDERS = Number(process.env.PLAY_WEAK_SEEDERS || 3);
+// How long one press waits for the first bytes of the seat it chose, and the longer look a known-live seat
+// is owed. Measured against the built-in engine on a real swarm: a cold head delivers 0.6-0.8 Mbps, which
+// is ~0.1 MB in the 1.5 s this used to allow — usually not one byte inside the sample window, so the press
+// answered "still being prepared" over a swarm that was answering. Patience follows the same rule as seat
+// order (R18): spend it where the peers demonstrably are. A copy the shelf or the engine calls live gets
+// PLAY_PREROLL_LIVE_MS; every other seat keeps the short look so the walk can still reach its next try.
+const PLAY_PREROLL_MS = Number(process.env.PLAY_PREROLL_MS || 1500);
+const PLAY_PREROLL_LIVE_MS = Number(process.env.PLAY_PREROLL_LIVE_MS || 4000);
 // How long a warming title asks the player to wait before pressing again. The hub says it rather than
 // the client guessing, because only the hub knows whether it is talking to an engine that is awake.
 const PLAY_RETRY_AFTER_MS = Number(process.env.PLAY_RETRY_AFTER_MS || 2000);
@@ -4336,7 +4344,12 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
     if (buf) {
       // Enough to prove the copy is moving, not a six-second wait in front of a black screen. The
       // cushion keeps filling while the player reads it, so the rest of the pre-roll is free.
-      const leftMs = Math.max(0, Math.min(1500, deadline - Date.now() - 400));
+      // The look is as long as the evidence about this swarm justifies, never longer than what the press
+      // has left: one live seat waited on for 4 s plays; six seats waited on for 1.3 s each spin.
+      const liveSeat = gateway.MODE === 'http' &&
+        (heldNow(source) || Number(seedersOf(source)) >= PLAY_LIVE_SEEDERS);
+      const leftMs = Math.max(0, Math.min(
+        liveSeat ? PLAY_PREROLL_LIVE_MS : PLAY_PREROLL_MS, deadline - Date.now() - 400));
       const preAt = Date.now();
       const pb = await readahead.preBuffer(buf, { budgetMs: leftMs });
       clock.mark('prebuffer', Date.now() - preAt);
