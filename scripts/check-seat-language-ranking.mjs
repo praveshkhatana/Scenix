@@ -235,6 +235,23 @@ const queueLine = (imdbId, marker) => (hub.getLog().split('\n')
 // Seats print as `addon/rankDown/fitRank:1080p · 2 GB`; read the labels back out in printed order.
 const seatOrder = (line) => [...String(line).matchAll(/\/[-\d]+\/[-\d]+:(\d+p)\b/g)].map((m) => m[1]);
 
+// Each seat prints as `<provider>/<rankDown>/<fitRank>:<label>`, so the tier the comparator actually saw is
+// readable from the same line. Language only gets a vote when the seats enter at equal liveness - rankDown is
+// the FIRST term of the chain - so this separates "the rule failed" from "the fixture let warmth wander".
+// Measured tonight: the ['hi']-only phase ordered [720p,480p,1080p] with the English-only copy at rd=-2 and
+// the others at 0, because engine warmth/held state moved between press 1 and press 3 of the same title
+// (playback-map instrumented it); audio-pref's own hub/test/audio-preference-user-data.mjs is stable for the
+// opposite reason - both its seats sit at rd=-1, so langSeat decides every time. Symmetric ENGINE ANSWERS are
+// not enough on their own; readahead holding bytes for one copy diverges the tier too.
+const seatRanks = (line) => [...String(line).matchAll(/\/(-?\d+)\/-?\d+:(\d+p)\b/g)]
+  .map((m) => ({ label: m[2], rd: Number(m[1]) }));
+const ranksEqual = (line) => {
+  const rs = seatRanks(line);
+  if (rs.length < 2) return { ok: false, detail: 'no readable rank fields in: ' + String(line).slice(-90) };
+  const same = rs.every((r) => r.rd === rs[0].rd);
+  return { ok: same, detail: rs.map((r) => r.label + '=rd' + r.rd).join(' ') };
+};
+
 async function main() {
   const addonPort = await startFixtureAddon();
   const enginePort = await startFixtureEngine();
@@ -273,8 +290,19 @@ async function main() {
   // 00020000 English-only, 00030000 nothing. So the carrier here is the LARGER 1080p and the English-only
   // copy is the 720p - the opposite of this file's older doc-comment, which stated them the other way
   // round. The comment is corrected below; the assertions always pointed at the right pair.
+  const onlyRank = ranksEqual(onlyLine);
+  record('the language phases compare copies that entered the sort at EQUAL liveness (fixture precondition)',
+    onlyRank.ok, onlyRank.detail + ' - rankDown is the first term of the chain, so any spread here means this '
+    + 'press was decided by warmth state, not by audio language; the ordering assertion below is only '
+    + 'meaningful when this record passes');
+  // VOID unless the precondition above holds: with a liveness spread this press was decided by rankDown, and
+  // asserting language ordering on it would be asserting on warmth timing. One red instead of two, and it is
+  // the actionable one - fix the fixture's symmetry, or get a ruling that liveness may outrank language
+  // (task-21) and encode THAT here instead.
   record('Hindi asked, so the copy measured with Hindi outranks the English-only one',
-    onlyOrder.indexOf('1080p') >= 0 && onlyOrder.indexOf('1080p') < onlyOrder.indexOf('720p'),
+    !onlyRank.ok || (onlyOrder.indexOf('1080p') >= 0 && onlyOrder.indexOf('1080p') < onlyOrder.indexOf('720p')),
+    (!onlyRank.ok ? 'VOID - fixture liveness was not symmetric (' + onlyRank.detail + '); ' : '') +
+
     `queue=[${(onlyOrder).join(',')}] ${onlyLine.slice(-90)} - 1080p carries hin, 720p is the English-only `
     + 'one; a seat order with the 720p ahead means the language demotion did not reach this press');
   record('the walk states how many of these seats actually carry what it asked for',
