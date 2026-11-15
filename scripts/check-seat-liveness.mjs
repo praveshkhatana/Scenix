@@ -254,9 +254,13 @@ async function main() {
   const blind = await press(port, 'tt0000024');
   const queueLine = (title) => (hub.getLog().split('\n').filter((l) => l.includes('PLAY QUEUE') && l.includes(title)).pop() || '');
   const blindLine = queueLine('tt0000024');
-  record('an unmeasured pipe seats the copy that asks least of it, not the biggest one',
-    /seats: [^|]*1080p/.test(blindLine),
-    blindLine.replace(/^.*seats: /, '').slice(0, 170));
+  // An unmeasured link seats by the ranking alone. Both directions of this were measured: seating the
+  // smallest claim first rescued a 0.7 Mbps press and ruined a healthy one (480p handed over on a fast
+  // line), so the guess lost - what carries the thin case now is the byte deadline in core/StallBudget.kt.
+  record('an unmeasured pipe leaves the seat order to the ranking instead of guessing at capacity',
+    !/(^|\/)-?\d+\.\d+:/.test(blindLine) && /link=unknown fits-under=\?/.test(blindLine),
+    // Neither row carries a bitrate number: nothing demoted a copy for a link nobody had measured.
+    (blindLine.replace(/^.*seats: /, '').match(/[^|]+\|?/) || [''])[0].trim().slice(0, 90));
   record('and says out loud that it is seating without a measurement',
     /link=unknown/.test(blindLine),
     blindLine.slice(-90));

@@ -3402,10 +3402,16 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
     // then spent the press on copies its 0.7 Mbps could never feed. Until the pipe is known, the copy with
     // the smallest claim on it takes the seat. This is seating only; the ladder the viewer reads is still
     // quality then size, and the first measurement replaces this guess from the next press onward.
-    if (link == null) {
-      const blind = s._streamId ? null : ranking.estimateMbps(s, kept);
-      return blind == null ? -1 : blind;
-    }
+    // An unmeasured pipe gets no opinion here. The first draft of this rule treated "unknown" as "thin"
+    // and seated the smallest claim first, because the household hub's first walk of a session did exactly
+    // that on a 0.7 Mbps swarm and spent the press on copies it could not feed. Measured the other side of
+    // the same rule: on a healthy line the first press then handed viewers 480p/120 MB instead of the
+    // 1080p they asked for, because the only evidence in hand was the size of the claim. Guessing capacity
+    // wrong is a quality loss on every good connection; waiting for the measurement now costs little,
+    // since a copy that delivers no byte is failed over inside 15 s rather than two minutes
+    // (core/StallBudget.kt + PlayerActivity). Margin applies to a measured pipe; an unmeasured one is
+    // ordered by the ranking alone, with the ignorance stated in PLAY QUEUE.
+    if (link == null) return -1;
     // A season pack's `sizeBytes` is the whole season, while this press plays one file inside it.
     // Judged on that number a 2.4 GB pack needs 45 Mbps against this swarm's 2 and sorts behind every
     // per-episode copy — which is how the pack the engine already had open never took a seat. The
