@@ -34,8 +34,8 @@ $ADB -s "$D" shell am start -n "$PKG/com.scenix.tv.MainActivity" "--es hub_url $
 sleep 10
 $ADB -s "$D" shell input keyevent KEYCODE_DPAD_CENTER >/dev/null 2>&1   # step past the profile gate if it is up
 sleep 3
-$ADB -s "$D" logcat -d -v time | grep ScenixMain | tail -3 | sed 's/^/  /'
-PLAYS_BEFORE=$(grep -cE "POST /app/v1/play" "/tmp/${HUBLOG:-hub8795g.log}" 2>/dev/null || echo 0)
+$ADB -s "$D" logcat -d -v time | grep -E "ScenixActivity|ScenixHubWatch" | tail -3 | sed 's/^/  /'   # which backend this task will ask
+PLAYS_BEFORE=$(grep -cE "PLAY TIMING" "/tmp/${HUBLOG:-hub8795g.log}" 2>/dev/null || echo 0)
 echo "== plays served by this hub before the run: $PLAYS_BEFORE"
 
 $ADB -s "$D" logcat -c

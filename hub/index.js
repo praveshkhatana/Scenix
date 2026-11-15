@@ -198,6 +198,9 @@ const PLAY_WEAK_SEEDERS = Number(process.env.PLAY_WEAK_SEEDERS || 3);
 // answered "still being prepared" over a swarm that was answering. Patience follows the same rule as seat
 // order (R18): spend it where the peers demonstrably are. A copy the shelf or the engine calls live gets
 // PLAY_PREROLL_LIVE_MS; every other seat keeps the short look so the walk can still reach its next try.
+// The long look is also withheld from a seat this press *measured* below its own bitrate bar: a stated
+// seeder count says bytes are possible, a measurement says what the pipe is doing right now, and the
+// second outranks the first (see the pre-roll block in `pickMeasured`).
 const PLAY_PREROLL_MS = Number(process.env.PLAY_PREROLL_MS || 1500);
 const PLAY_PREROLL_LIVE_MS = Number(process.env.PLAY_PREROLL_LIVE_MS || 4000);
 // How long a warming title asks the player to wait before pressing again. The hub says it rather than
@@ -4420,14 +4423,23 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
       // cushion keeps filling while the player reads it, so the rest of the pre-roll is free.
       // The look is as long as the evidence about this swarm justifies, never longer than what the press
       // has left: one live seat waited on for 4 s plays; six seats waited on for 1.3 s each spin.
+      // A rate this press measured outranks a peer count some shelf stated. On the household hub
+      // (TorrServer at :8090, imdb:tt7526136, 2026-11-15) the chosen copy came back `PLAY RATE MEASURED
+      // mbps=0.5 need=3.0 over=4080ms`, and because its row stated thousands of seeders the live look
+      // then spent 3505 ms collecting 2.3 MB it already had — the press answered 9.1 s after the button,
+      // and the copy starved in front of the viewer regardless. A stated swarm says bytes are *possible*;
+      // a measurement says what this pipe is actually doing, and patience belongs with the second.
       const liveSeat = gateway.MODE === 'http' &&
         (heldNow(source) || Number(seedersOf(source)) >= PLAY_LIVE_SEEDERS);
-      const leftMs = Math.max(0, Math.min(
-        liveSeat ? PLAY_PREROLL_LIVE_MS : PLAY_PREROLL_MS, deadline - Date.now() - 400));
+      const need = ranking.estimateMbps(source, kept);
+      const measured = Number(out.measuredMbps);
+      const starving = Number.isFinite(measured) && Number.isFinite(Number(need)) && Number(need) > 0 &&
+        measured < Number(need) * GATEWAY_FIT;
+      const lookMs = liveSeat && !starving ? PLAY_PREROLL_LIVE_MS : PLAY_PREROLL_MS;
+      const leftMs = Math.max(0, Math.min(lookMs, deadline - Date.now() - 400));
       const preAt = Date.now();
       const pb = await readahead.preBuffer(buf, { budgetMs: leftMs });
       clock.mark('prebuffer', Date.now() - preAt);
-      const need = ranking.estimateMbps(source, kept);
       out.prebuffer = {
         ms: pb.ms,
         bytes: Math.round(pb.bytes || 0),
@@ -4438,7 +4450,11 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
       };
       log('PLAY PREBUFFER', identity, labelOf(source),
         'MB=' + pb.MB, 'sec=' + (pb.sec == null ? '?' : pb.sec), 'ms=' + pb.ms,
-        'complete=' + pb.complete, 'targetMB=' + (pb.targetMB == null ? '?' : pb.targetMB));
+        'complete=' + pb.complete, 'targetMB=' + (pb.targetMB == null ? '?' : pb.targetMB),
+        // Which evidence sized this wait, so a press can be argued about instead of guessed at.
+        'lookMs=' + leftMs, 'evidence=' + (
+          starving ? 'measured-' + measured + 'Mbps-below-' + (need == null ? '?' : need.toFixed(2))
+            : liveSeat ? 'swarm-live' : 'unproven'));
       // A gateway link that produced no byte at all is not a stream yet, however honest the ranking was
       // about its peers. Answer "preparing" and leave the reader open; the client asks again a beat later
       // and finds the head already in RAM. A 200 here is what produced "This copy has not started moving
