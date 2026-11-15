@@ -301,7 +301,7 @@ class Copy {
     if (this.ranges) {
       if (this.eof && !insideFile) return;
       const want = Math.max(0, at);
-      if (Number.isFinite(this.fileSize) && this.fileSize > 0 && want >= this.fileSize) { this.eof = true; return; }
+      if (Number.isFinite(this.fileSize) && this.fileSize > 0 && want >= this.fileSize) { this.markEof("asked-past-known-end"); return; }
       if (want < this.base || want > this.pos) { this.seekTo(want); return; }
       this.planFetch(cfg());
       return;
@@ -309,7 +309,7 @@ class Copy {
     if (this.req) return;
     if (this.eof && !insideFile) return;
     const want = Math.max(0, at);
-    if (Number.isFinite(this.fileSize) && this.fileSize > 0 && want >= this.fileSize) { this.eof = true; return; }
+    if (Number.isFinite(this.fileSize) && this.fileSize > 0 && want >= this.fileSize) { this.markEof("asked-past-known-end"); return; }
     if (want !== this.pos) { this.seekTo(want); return; }
     this.openReader(want);
   }
@@ -388,7 +388,7 @@ class Copy {
           log('READAHEAD EMPTY END', this.tag(), 'range=' + at + '-', 'url=' + this.url,
             'shortReads=' + this.shortReads, 'the host closed a read it had started, having sent nothing');
         } else if (!known || this.pos >= this.fileSize) {
-          this.eof = true;
+          this.markEof("host-closed-at-or-past-size");
         } else {
           this.shortReads = (this.shortReads || 0) + 1;
           this.shortEnd = true;
@@ -463,7 +463,7 @@ class Copy {
     let start = this.pos;
     let guard = 0;
     while (this.inflight.size < c.conns && guard++ < 16) {
-      if (Number.isFinite(this.fileSize) && this.fileSize > 0 && start >= this.fileSize) { this.eof = true; break; }
+      if (Number.isFinite(this.fileSize) && this.fileSize > 0 && start >= this.fileSize) { this.markEof("plan-start-past-end"); break; }
       const end = Number.isFinite(this.fileSize) && this.fileSize > 0
         ? Math.min(start + c.chunkBytes - 1, this.fileSize - 1)
         : start + c.chunkBytes - 1;
@@ -511,7 +511,7 @@ class Copy {
         res.resume();
         this.inflight.delete(start);
         if (pastEnd) {
-          if (this.pos >= this.fileSize) this.eof = true;
+          if (this.pos >= this.fileSize) this.markEof("pos-reached-known-end");
           else {
             log('READAHEAD 416 PAST END', this.tag(), 'range=' + start + '-' + end,
               'size=' + this.fileSize, 'note=that range is past the end, not the end of the file');
@@ -524,7 +524,7 @@ class Copy {
         // going to give us bytes, and the consumer needs an end-of-copy verdict rather than patience. Retrying
         // that refusal was tried tonight and turned one small fixture into sixty identical reads in a second,
         // because a success anywhere resets the failure counter and `givenUp` never arrives.
-        this.eof = true;
+        this.markEof("in-file-416-refusal");
         this.wake();
         return;
       }
@@ -562,7 +562,7 @@ class Copy {
         // Bytes arrived: whatever the host did a moment ago is no longer the truth about this copy.
         this.error = null;
         this.givenUp = false;
-        if (Number.isFinite(this.fileSize) && this.fileSize > 0 && this.pos >= this.fileSize) this.eof = true;
+        if (Number.isFinite(this.fileSize) && this.fileSize > 0 && this.pos >= this.fileSize) this.markEof("pos-reached-known-end");
         this.planFetch(cfg());
         this.wake();
       });
@@ -860,6 +860,15 @@ class Copy {
       const timer = setTimeout(() => finish(false), Math.max(0, ms));
       if (timer.unref) timer.unref();
     });
+  }
+
+  // Which door closed. Six paths can end a copy, and they mean different things to whoever is reading a
+  // short body: `pos-reached-known-end` is a finished file, `in-file-416-refusal` is one range refused
+  // inside the file, `host-closed-at-or-past-size` is the upstream hanging up. The log used to say only
+  // `cause=eof`, which made every truncation look like the same event.
+  markEof(reason) {
+    if (!this.eof) this.eofReason = reason;
+    this.eof = true;
   }
 
   wake() {
@@ -1459,6 +1468,7 @@ function sideRead(res, copy, want, t0) {
         if (!res.writableEnded) { try { res.end(); } catch (e) { /* gone */ } }
         const secs = Math.max(0.001, (Date.now() - t0) / 1000);
         log(cause === 'eof' ? 'PROXY END' : 'PROXY CUT', copy.tag(), 'phase=body', 'cause=' + cause,
+          ...(cause === 'eof' ? ['endedBy=' + (copy.eofReason || 'unset')] : []),
           'elapsed=' + Math.round(secs * 1000) + 'ms', 'bytes=' + bytes, 'note=probe',
           'windowMB=' + Math.round(copy.held() / MB));
         resolve(true);
@@ -1757,6 +1767,7 @@ async function serve(req, res, who, opts = {}) {
   const shortBody = promised != null && delivered < promised && cause !== 'client-disconnect';
   if (shortBody && cause === 'eof') cause = 'short-body';
   log(cause === 'eof' ? 'PROXY END' : 'PROXY CUT', tag, 'phase=body', 'cause=' + cause,
+    ...(cause === 'eof' || cause === 'short-body' ? ['endedBy=' + (copy.eofReason || 'unset')] : []),
     'elapsed=' + Math.round(secs * 1000) + 'ms', 'bytes=' + delivered,
     'mbps=' + mbps.toFixed(1), 'bufferedMB=' + Math.round(copy.held() / MB),
     'need=' + (Number.isFinite(copy.needMbps) ? copy.needMbps.toFixed(1) : '?'),
