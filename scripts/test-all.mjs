@@ -565,7 +565,18 @@ async function main() {
   }
 
   if (skipped.length) {
+    // A slow-tier gate is skipped by choice, not because the box can't run it: its pass/fail is simply unmeasured by
+    // this sweep. Say that separately from device/browser/live-hub skips, so "49/53 passed" cannot be read as
+    // "everything else is green" — measured tonight, play-decision-ladder.mjs was red in 4/4 solo runs while every
+    // --quick sweep on this box reported a clean sheet apart from four device gates.
+    const unmeasured = skipped.filter((check) => check.tier === 'slow');
+    const unavailable = skipped.filter((check) => check.tier !== 'slow');
     console.log(`\nskipped here (${skipped.length}): ${skipped.map((check) => `${check.name} [${check.tier}]`).join(', ')}`);
+    if (unmeasured.length) {
+      console.log(`  NOT RUN BY THIS SWEEP, status unknown (${unmeasured.length}): `
+        + `${unmeasured.map((check) => check.name).join(', ')}`);
+      console.log('  those are tier-skipped, not environment-skipped — `--full --only <name>` measures one of them.');
+    }
     for (const check of skipped) console.log(`  ${check.name}: ${whyNot(check.name)}`);
   }
 

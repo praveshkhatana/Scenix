@@ -405,8 +405,13 @@ a `200` rather than merely "an answer came back" — which is the general rule: 
 An open-ended Range stops being satisfiable once the copy has been served to the end. Measured in
 [hub/test/play-decision-ladder.mjs](hub/test/play-decision-ladder.mjs): press a 300 KB local copy, ask `bytes=0-`
 before anything has read it -> **206** with `content-range: bytes 0-299999/300000`; after one completed pass that
-URL answers `bytes=0-`, `bytes=1000-` and `bytes=100000-` with **416** `bytes */300000`, while the explicit
-`bytes=0-299999` on the same finished copy is still answered 206. The request shape is not the trigger; the plan's
+URL answers `bytes=0-`, `bytes=1000-` and `bytes=100000-` with **416** `bytes */300000` (3/3 runs of one
+arrangement) — or, with nothing in the tree changed, **206 carrying a 0-byte body** under the very same headers
+`bytes 0-299999/300000` (3/3 runs of the next arrangement, hub log: `PROXY CUT … cause=short-body
+endedBy=plan-start-past-end bytes=0 promised=200000`). The empty 206 is the nastier of the two: the client is
+told the range was served and receives nothing. Asserting only the status would have missed it, which is why
+this gate asserts status *and* byte-for-byte equality against the fixture; the explicit
+`bytes=0-299999` on the same finished copy is answered 206 with the whole file. The request shape is not the trigger; the plan's
 position is (`hub/core/readahead.js:466` hands a start equal to `total`, `parseRange` calls an open tail from there
 `{invalid:true}` at hub/index.js:1637, `serveLocalFile` emits the 416 at :1671-1675). Two consequences for gate
 authors: a range test placed *after* a full read tests a different state than a player's first request, so press

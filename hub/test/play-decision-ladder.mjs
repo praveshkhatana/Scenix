@@ -235,7 +235,8 @@ async function main() {
     // Every status up front: which spellings of the same window survive is the fact the fix needs, and a single
     // failing assertion would otherwise hide the other two.
     console.log(`OPEN-TAIL NOTE: after the copy has been served end to end — `
-      + openSpecs.map((o) => `${o.spec} -> ${o.res.status} (${o.res.headers['content-range'] || 'no content-range'})`).join('; ')
+      + openSpecs.map((o) => `${o.spec} -> ${o.res.status} body=${o.res.body.length}/${FIXTURE_BYTES.length - o.from} `
+        + `(${o.res.headers['content-range'] || 'no content-range'})`).join('; ')
       + `; explicit bytes=0-${FIXTURE_BYTES.length - 1} on that same copy is answered in section 2 above`);
     const trail = hub.log().split('\n').filter((line) => /416|PROXY|READAHEAD|CUT/.test(line)).slice(-8).join('\n');
     for (const o of openSpecs) {
