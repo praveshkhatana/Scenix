@@ -332,10 +332,19 @@ Written because the same three numbers have been repeated in three forms tonight
 | a clipped copy can no longer look like a clean play | **proven** | `PROXY CUT … cause=short-body promised=…` + destroyed response (`0ed8a6f`), and qa-runner's armed-once variant proves the *recovery*, not just the report (`066b478`) |
 | one refused range is not the end of the file | **proven** | premature `eof` from any 416 poisoned small copies whose extra range plans ran past EOF (`HOLEDBG … eof=true, held=0` at byte 196,608 of 300,000); fixed and gated in `b96682e` |
 | a stale throughput memo cannot exile a prepared copy | **fixed, not yet proven by a gate** | engine-epoch stamping + `PLAY RATE MEMO DROPPED` (`f4792ed`); seam block 5e confirms reuse still happens where it should, nothing yet forces memo-then-reprepare |
-| Settings is fast on the launch panel | **not true today** | 19 frames on entry, all janky, cpu p95 **600 ms**, GPU idle at 6/15 ms -- main-thread one-shot construction (theme wall, pairing-QR rail, eager row plates; the catalogue loop is microseconds). AVD prices it ~5x optimistic. task-8 |
+| Settings is fast on the launch panel | **not proven either way yet — the metric was wrong** | Two numbers were quoted for one screen: cpu p95 **600 ms** (tv-perf, more steps) vs **150 ms** (app-update, `--steps 4`, 84.9% janky, GPU 11/21 ms — CPU-bound, raster innocent, reproducing tv-perf's split). Over ~16–53 sampled frames a janky *percentage* is arithmetic noise and p95 moved 600→900 ms run to run for the same build, so `34fa3ff` now records ActivityTaskManager's own per-screen cost instead: **ProfilesActivity 604 ms → BrowseActivity 724 ms → SettingsActivity 396 ms**. That is the defensible entry-cost number and the only kind worth gating. Cause still unlocated: app-update's FrameMetrics breakdown shows the worst frame as `total=623ms [layout=184 delay=344 draw=61]`, and `delay` (UNKNOWN_DELAY) means the main thread was owned by something *before* that traversal — likely the data path in `load()`, not the 24-item `settingPlaces()` map+sort loop that the harness commit first
+named as the mechanism (it allocates, it inflates nothing). task-8 |
 | suite health | **45/49 quick, gateway seam green** | reds: `phone-pairing`, `profile-editor-focus`, `sources-entrypoint` (device gates) and `play-decision-ladder` (red at clean HEAD; open question whether the fixture's 256 KiB ranged answer or the gate's expectation should move) |
 
 Two process notes for whoever picks this branch up. Uncommitted work is *volatile* here: pegi's
 `games-foundation` stash applied at 18:26 plus the resets that followed destroyed in-flight edits twice (mine and
 stream-handoff's), and the only reason either survived is that both authors kept a copy outside the tree. Nothing
 is pushed, and the branch has no upstream, so "up to date" is not yet a statement the hub can make honestly.
+
+Device numbers on this branch carry two traps, both now fixed in the harness rather than in prose. A
+`debug.scenix.*` property armed by an earlier session silently changes what the next measurement sees, and two
+figures reported today were taken under an ablation left switched on -- `756215d` makes `scripts/tvjank.mjs` clear
+the properties it arms when it exits (`--keep-props` opts out). And a janky percentage, or a p95 with no frame
+count beside it, is not comparable between runs of the same build: state the `--steps` count every time, and prefer
+ActivityTaskManager's own `Displayed +NNNms`, which `34fa3ff` now records per phase. Any device figure quoted here
+without those two qualifiers should be re-taken before it carries a launch decision.

@@ -40,10 +40,20 @@ assert.match(
   /contentScroll\.addView\(rows\)/,
   'the scrolling column must contain only the rows container, so a focus trap inside it cannot hold the phone QR',
 );
+// Two facts about the rail, not one shape: it must be built by `buildPhoneRail()` (so the QR is generated for
+// real) and attached to something (so a phone-shaped panel can reach it). An adjacency window between the two
+// used to prove that, and it broke the moment app-update wrapped the build in a probe span while deferring the
+// attach -- legitimate restructuring of exactly the cost this task is about. Where it is attached is pinned by
+// the negative assertion below: never inside the scrolling column.
 assert.match(
   source,
-  /phoneRail = buildPhoneRail\(\)[\s\S]{0,900}addView\(phoneRail/,
-  'the phone rail must be attached outside the scrolling controls',
+  /phoneRail\s*=\s*(?:PerfProbe\.span\([^)]*\)\s*\{\s*)?buildPhoneRail\(\)/,
+  'the phone rail must still be produced by buildPhoneRail(), whatever measurement wraps it',
+);
+assert.match(
+  source,
+  /\baddView\(\s*phoneRail\b/,
+  'the phone rail must be attached, or the pairing QR has no place on screen at all',
 );
 assert.doesNotMatch(
   source,
