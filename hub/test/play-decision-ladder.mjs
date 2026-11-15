@@ -113,13 +113,14 @@ async function main() {
     const ids = (Array.isArray(seeded.json) ? seeded.json : seeded.json?.profiles || []).map((p) => p.id);
     assert.ok(ids.includes(GATE_PROFILE.id),
       `the profile this gate seeded has to be visible to the press (got ${JSON.stringify(ids)})`);
-    // Seeding adds a profile; it does not replace the household's. Measured here: a temp DATA_DIR still answered
-    // five profiles — this gate's plus `1000`…`1003` from `hub/data/`.
-    if (ids.length > 1) {
-      console.log(`NOTE: a hub over a throwaway DATA_DIR answered ${ids.length} profiles (${ids.join(', ')}) — the ` +
-        'store is not moved by DATA_DIR (hub/index.js:81 hands the custom dataDir to the store only under ' +
-        'OFFLINE_PREVIEW), so an unknown profile ID falls back to someone else\'s household, not to this gate');
-    }
+    // The store follows DATA_DIR now (playback-map, 1e9a8e0 — hub/index.js:82 used to hand the custom dataDir to
+    // the store only under OFFLINE_PREVIEW), so a seeded temp directory contains exactly the households it names.
+    // Measured before that fix: the same press answered five profiles — this gate's plus `1000`…`1003` read out of
+    // the repo's live `hub/data/progress.json`, which also meant one gate's pin was another gate's precondition.
+    // Asserting the count rather than noting it: if this ever answers more than one household, the leak is back.
+    assert.deepEqual(ids, [GATE_PROFILE.id],
+      `a hub over a throwaway DATA_DIR seeded with one household must answer exactly that household; anything else `
+      + 'means store state leaked in from outside DATA_DIR (the bug 1e9a8e0 removed)');
     // Both spellings of the question, because they are read differently: prefs resolves `profile`/`profileId`
     // from the **query** (hub/index.js:7176-7180), play resolves it from the **body** (:7206). Measured here, an
     // unknown ID is answered 200 by both and names somebody else's profile back — there is no refusal on either

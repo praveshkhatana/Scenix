@@ -96,7 +96,7 @@ no registration step anywhere.
 | `scripts/check-web-reviewed-source-directory.js` | quick | the Hub owns catalogue and install policy, the page only renders it |
 | `scripts/check-web-settings-control-centre.js` | quick | browser Settings stays a control centre, not API buckets |
 | `hub/test/addon-url-validation.mjs` | slow | the install route turns an arbitrary string into a safe source |
-| `hub/test/play-decision-ladder.mjs` | slow | a Play answer is one the player can act on end to end — including media3's open-ended `bytes=N-` form, which must be answered 206 with the rest of the file (it has been answered **416** under load, so the assertion stays), and a cold press of a title nothing has opened, which is measured and printed rather than asserted |
+| `hub/test/play-decision-ladder.mjs` | slow | a Play answer is one the player can act on end to end — including media3's open-ended `bytes=N-` form, which must be answered 206 with the rest of the file (answered **416** under load, and now deterministically — 3/3 solo runs at `1e9a8e0`, with the hub saying `status=206 … note=probe-open-tail windowMB=0` for the explicit `bytes=0-299999` of the same copy moments later, so the assertion stays), and a cold press of a title nothing has opened, which is measured and printed rather than asserted |
 | `hub/test/play-rate-memo.mjs` | slow | a remembered throughput number changes what Play does, not just what it prints — presses a ~1 Mbps fixture copy and asserts that a standing memo is obeyed (no second measurement, and the refusal appears in `tried[]`), then forces the opposite ordering through `POST /app/v1/gateway/forget` and requires exactly one `PLAY RATE MEMO DROPPED` reading `measured=… ago > prepared=… ago` followed by a fresh measurement. It pins the route itself in both spellings (body and `?hash=`) and its 400 for a malformed hash: without that route the ordering rule has no trigger reachable from outside the process |
 | `hub/test/readahead-buffer-math.mjs` | quick | the cushion in front of the player stays a cushion, and a request with no Range header is never answered as an unsatisfiable range (`c51e778`) — the gate parks the window past the end of a 20 MB copy and makes the host refuse every front-of-file chunk, which is the state that branch exists for; reverting only its `want.ranged &&` guard turns this gate red, deterministically. Block 5e forces the mirror-image state — the copy just delivered end to end, then an open-ended range that starts at byte zero — because the same bad answer appeared intermittently over HTTP and only deterministically here |
 Two cautions, both about the gap between "discovered" and "actually running in CI":
@@ -357,14 +357,18 @@ spellings of `/app/v1/prefs` answered `200` for `nope-not-a-profile` and named a
 place is not even asking the question it thinks it is.) Symptom in the wild: three phases that should have
 differed all printed the same `langs=`.
 
-`DATA_DIR` moves media, settings and the gateway caches, **not** the profile store: hub/index.js:81 hands a custom
-dataDir to the store only under `OFFLINE_PREVIEW`. Measured, a hub over a throwaway `DATA_DIR` answered five
-profiles — the one the gate seeded plus the household's own `1000`…`1003` out of `hub/data/` — and seeding
-**adds**, it does not replace. So several "isolated hub" gates read real household state today: anything pressing
-Play without seeding is ranking for whoever's machine this checkout sits on, and the fallback target depends on
-store ordering. `PROFILES_SEED_FILE` (honoured in every mode; a top-level array or `{profiles:[…]}`) is the
-reliable injection point, and `bootHub({ profiles: [...] })` passes it for you. Asserting that your seeded ID is
-in `/app/v1/profiles` is worth two lines in any gate that cares which household answered.
+`DATA_DIR` moves the store now — when this section was first written it did not, and that is why the wording
+changed. hub/index.js:82 used to hand a custom dataDir to the store only under `OFFLINE_PREVIEW`, so every
+"isolated hub" gate wrote into the repo's own `hub/data/progress.json`. Measured then: a hub over a throwaway
+`DATA_DIR` answered five profiles — the one the gate seeded plus the household's own `1000`…`1003` — because
+seeding **added** to living data instead of replacing it. Measured after playback-map's `1e9a8e0`: an unseeded temp
+`DATA_DIR` answers the repo's default `profiles.json` (`1000`…`1003`), and a seeded one answers exactly the
+households it names (measured: `["gate-x"]`). Two consequences for gate authors: a pin written by one press can no
+longer arrive as another run's precondition, and a gate that wants a particular household must **name** one, since
+the fallback is now the repo's default file rather than whoever's machine the checkout happens to sit on.
+`PROFILES_SEED_FILE` (honoured in every mode; a top-level array or `{profiles:[…]}`) is still the injection point
+and `bootHub({ profiles: [...] })` passes it for you; assert the seeded ID *and* the count, since "my profile is in
+the list" was true even while the leak was running.
 
 A fixture that answers too cheaply to be slow. On the fake engine's 95-minute film (`imdb:tt0000001`) the hub
 computes `need=0.0`, so a 1 Mbps measurement never fails the fit test at `hub/index.js:4230` and every rate
@@ -382,6 +386,21 @@ seeded id turned that into four rows plus an explicit `prefs: { qualityCap: '4k'
 gate was actually testing, now declared in the gate instead of inherited from whichever record `store.profile()`
 listed first. `check-gateway-seam.mjs`, `check-client-torrent-handoff.mjs` and `check-seat-liveness.mjs` were
 converted the same way (they pressed `adult-1`, which no seeded hub has).
+
+A shared default store turns one test's state write into another test's precondition. The symptom is a ranking
+assertion that flips only on the *second* run of a gate, with no code change between runs. Measured instance: one
+press of `quality:'1080p'` inside `check-client-torrent-handoff.mjs` pinned `imdb:tt0000009` to 1080p for two
+profiles in `hub/data/progress.json`; each later press started pre-pinned, `tierSeats` cut to a single 1080p seat,
+and the free-space record read as non-deterministic — three evenings diagnosed as flaky that were a leaked file
+(playback-map, `1e9a8e0`). Before widening any tolerance because a seat-order or ranking assertion "seems noisy",
+look for what an earlier press wrote outside its own `DATA_DIR`.
+
+An add-on fixture whose `infoHash` is not 40 lowercase hex never reaches the client hand-off at all, so a
+"client-torrent" press silently exercises the refusal path instead. The hub matches torrents to what an engine
+reports through `/^[0-9a-f]{40}$/` (hub/core/gateway.js:221), so a fixture hash like `abc123` is filtered out of
+the residency map and never becomes a candidate; the gate still sees a tidy answer and reports something about
+hand-off that was never attempted. This one hid inside playback-map's own gate until the press was made to assert
+a `200` rather than merely "an answer came back" — which is the general rule: assert the status you mean.
 
 A fixture engine whose list route answers nothing teaches warmth late. `gateway.resident()` filters hashes by
 `/^[0-9a-f]{40}$/` after lowercasing and asks the engine which torrents it holds; an engine answering
