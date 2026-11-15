@@ -64,10 +64,10 @@ const FILES = [
   { id: 0, path: 'Fixture.Film.720p.mkv', size: 0 },   // filled in on first read of `data()`
   { id: 1, path: 'Fixture.Film.480p.mkv', size: 0 },
 ];
-function fileStats() {
+function fileStats(scale = 1) {
   const d = data();
-  FILES[0].size = d.length;
-  FILES[1].size = Math.floor(d.length / 3);
+  FILES[0].size = Math.floor(d.length * scale);
+  FILES[1].size = Math.floor(d.length * scale / 3);
   return FILES;
 }
 
@@ -122,16 +122,25 @@ function servePlay(req, res, hash, fileId) {
   }
   // Written in chunks with an optional rate cap: a real swarm is never instantaneous, and the hub's
   // speed rules only get exercised when something can be measured over time.
-  const chunk = 64 * 1024;
-  const perChunkMs = MBPS > 0 ? (chunk * 8) / (MBPS * 1e6) : 0;
+  // Chunk size follows the requested rate: at 0.3 Mbps a 64 KB chunk means one write every 1.7 s, and a
+  // hub sampling for a second then sees no byte at all rather than a slow copy. Small steps make a trickle
+  // measurable instead of invisible.
+  const chunk = MBPS > 0
+    ? Math.min(65536, Math.max(256, Math.floor((MBPS * 1e6) / 8 / 20)))
+    : 64 * 1024;
+  // bytes*8 over bits-per-second is a number of SECONDS; setTimeout wants milliseconds, and reading
+  // it as milliseconds made every --mbps fixture 1000x faster than the label and no slow-link test in this
+  // repository ever exercised a slow link.
+  const perChunkMs = MBPS > 0 ? ((chunk * 8) / (MBPS * 1e6)) * 1000 : 0;
   let at = start;
+  // One write per timer tick when a rate was asked for: on loopback res.write() almost never signals
+  // backpressure, so a drain-until-false loop pushes the whole file into the socket buffer in one go and the
+  // cap measures 200 Mbps instead of the 0.3 the test asked for.
   const pump = () => {
-    while (at <= end) {
-      const take = Math.min(chunk, end - at + 1);
-      const slice = d.subarray(at, at + take);
-      at += take;
-      if (!res.write(slice)) break;
-    }
+    if (at > end) return res.end();
+    const take = Math.min(chunk, end - at + 1);
+    res.write(d.subarray(at, at + take));
+    at += take;
     if (at > end) return res.end();
     setTimeout(pump, perChunkMs);
   };
@@ -151,6 +160,11 @@ function servePlay(req, res, hash, fileId) {
 function engineServer() {
   const dialect = String(arg('dialect', 'matrix')).toLowerCase();
   const modern = dialect === 'modern';
+  // One of the two add-on copies is declared bigger than the fixture file it reads, so the play queue
+  // keeps both seats instead of folding two same-named same-size copies into one. Sizes are what the
+  // bitrate bar is worked out from, and this block needs two copies to prove that a copy already timed is
+  // not timed again while anything else is on the list.
+  const scaleFor = (key) => (String(key).includes('1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d') ? 4 : 1);
   const statusFor = (key) => {
     const at = added.get(key) || added.get([...added.keys()].find((k) => k.includes(key)) || '');
     // Metadata is what the hub waits for. Making it arrive late is how a test distinguishes
@@ -163,8 +177,8 @@ function engineServer() {
       stat_string: 'seeding',
       total_peers: SEEDERS,
       connected_seeders: SEEDERS,
-      torrent_size: data().length,
-      file_stats: fileStats(),
+      torrent_size: data().length * scaleFor(key),
+      file_stats: fileStats(scaleFor(key)),
     };
   };
   return http.createServer((req, res) => {
@@ -243,11 +257,18 @@ function addonServer() {
     tt0000005: { id: 'tt0000005', type: 'movie', name: 'Fixture Cold', year: '2026',
       genres: ['drama'], poster: '', background: '', overview: 'Never looked at.',
       imdbRating: '7.0', runtime: '90 min' },
+    // A short runtime over the same bytes is a copy that asks for more than the pipe: 24 MB in
+    // one minute needs ~3.2 Mbps, so an engine throttled to 0.4 can never clear its own bar. That is the
+    // situation where re-timing every seat on every press is pure latency for the viewer.
+    tt0000006: { id: 'tt0000006', type: 'movie', name: 'Fixture Slow Bar', year: '2026',
+      genres: ['drama'], poster: '', background: '', overview: 'Needs more than this engine carries.',
+      imdbRating: '7.0', runtime: '1 min' },
   };
   // Distinct info hashes per title, so warming one title cannot accidentally warm the other.
   const COPY_HASH = {
     tt0000004: '3d4e5f60718293a4b5c6d7e8f90123453d4e5f60',
     tt0000005: '4e5f60718293a4b5c6d7e8f90123456f4e5f6071',
+    tt0000006: '5f60718293a4b5c6d7e8f901234567895f607182',
   };
   const streamFor = (id, opt) => ({
     // The configured path is the add-on's own settings, so the fixture can answer differently depending on
@@ -264,9 +285,12 @@ function addonServer() {
       infoHash: '1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d',
       fileIdx: 0,
       title: 'Fixture 1080p 👤 3340 💾 4.6 GB',
-      name: '1080p · 24 MB',
+      // A different declared size on purpose: two copies of exactly the same byte count collapse into
+      // one seat in the play queue, and this block needs two seats to show that a measured seat is not
+      // re-measured while anything else is on the list.
+      name: '1080p · 96 MB',
       behaviorHints: { notWebReady: false, bingeGroup: 'fixture-1080p' },
-      videoSize: String(data().length),
+      videoSize: String(data().length * 4),
     }] : [])].map((s) => (id === 'tt0000002' ? { ...s, quality: '720p' } : s)),
   });
   return http.createServer((req, res) => {
@@ -335,7 +359,9 @@ function meta_for(id, type) {
   tt0000004: { name: 'Fixture Warmed', year: '2026', imdbRating: '7.0', runtime: '90 min',
     genres: ['drama'], overview: 'Opened before pressing.' },
   tt0000005: { name: 'Fixture Cold', year: '2026', imdbRating: '7.0', runtime: '90 min',
-    genres: ['drama'], overview: 'Never looked at.' } }[id];
+    genres: ['drama'], overview: 'Never looked at.' },
+  tt0000006: { name: 'Fixture Slow Bar', year: '2026', imdbRating: '7.0', runtime: '1 min',
+    genres: ['drama'], overview: 'Needs more than this engine carries.' } }[id];
   if (!m) return null;
   return { id, type: type || 'movie', ...m, poster: '', background: '' };
 }

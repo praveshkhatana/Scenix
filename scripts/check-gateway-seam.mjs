@@ -442,6 +442,45 @@ async function main() {
     } catch (e) { record('stale-engine hub ran', false, e.message); }
   }
 
+  // --- 5e. a copy this hub already timed is not re-timed in front of the viewer -------------------
+  // Measured on a live box against a real TorrServer: six seats all below their own bitrate bar paid
+  // walk=8420ms on the first press and walk=8417ms on the second, because nothing remembered the first
+  // press. The engine here is throttled to 0.4 Mbps over copies that ask for ~3.2 Mbps (24 MB in a
+  // one-minute runtime at 1.5 Mbps of actual pipe), so every seat fails its bar and every seat used to be
+  // re-probed, which is the shape of patience a viewer on a slow line pays twice.
+  {
+    const R_ENGINE = HUB_PORT + 18; const R_ADDON = HUB_PORT + 19; const R_HUB = HUB_PORT + 20;
+    const slowFx = spawnProc(process.execPath, ['scripts/fake-torrent-engine.mjs',
+      '--engine-port', String(R_ENGINE), '--addon-port', String(R_ADDON), '--dialect', 'modern',
+      '--file', sample, '--mbps', '0.3', '--metadata-ms', '300', '--seeders', '18'], {}, 'engine-slow');
+    procs.push(slowFx);
+    await new Promise((r) => setTimeout(r, 400));
+    const slowDir = tempDataDir(`http://127.0.0.1:${R_ADDON}/two=1/manifest.json`);
+    const slowHub = spawnProc(process.execPath, ['hub/index.js'], {
+      PORT: String(R_HUB), DATA_DIR: slowDir, GATEWAY: 'http',
+      TORR_URL: `http://127.0.0.1:${R_ENGINE}`, LOG_REQUESTS: '', ADDON_ALLOW_PRIVATE: '1',
+      PLAY_DEBUG: '1', PLAY_RATE_MEMORY_MS: '120000',
+    }, 'hub-slow');
+    procs.push(slowHub);
+    try {
+      await waitForHealth(R_HUB, slowHub, 'hub-slow');
+      const ask = async () => {
+        const t = Date.now();
+        const r = await post(`http://127.0.0.1:${R_HUB}/app/v1/play`,
+          { identity: 'imdb:tt0000006', profile: 'adult-1', type: 'movie', container: 'any' });
+        return { ms: Date.now() - t, json: r.json || {}, status: r.status };
+      };
+      const one = await ask();
+      const two = await ask();
+      const memoHit = JSON.stringify(two.json.tried || [])
+        .includes('not re-timed while that answer still stands');
+      record('a seat the hub already timed is answered from that measurement, not a second window',
+        memoHit, `press1=${one.ms}ms press2=${two.ms}ms tried=${JSON.stringify(two.json.tried || []).slice(0, 160)}`);
+      record('the viewer waits less the second time for the same news about the same copies',
+        two.ms + 1000 < one.ms, `first=${one.ms}ms second=${two.ms}ms`);
+    } catch (e) { record('slow-bar hub ran', false, e.message); }
+  }
+
   // --- 6. one contract, two implementations -----------------------------------------------------------
   // Standalone mode is the same `/app/v1` answered by `core/LocalHub.kt` on loopback, and the client must not
   // have to know which mode it is in. A field added on one side only forces that branch somewhere in

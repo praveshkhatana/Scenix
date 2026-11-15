@@ -213,6 +213,13 @@ const PLAY_NOBYTE_TRIES = Number(process.env.PLAY_NOBYTE_TRIES || 2);
 // Presses further apart than this are separate attempts rather than one retry loop, so each gets its
 // evidence again: a swarm can gain a peer at any moment.
 const PLAY_NOBYTE_WINDOW_MS = Number(process.env.PLAY_NOBYTE_WINDOW_MS || 90000);
+// How long one timed read of a copy counts as an answer about that copy. Measured on this box against a
+// live TorrServer: a title whose six copies had all just been measured paid `walk=8420ms measure=8413ms`
+// on the first press and `walk=8417ms measure=8410ms` on a second press two minutes later — the same
+// eight seconds twice, because nothing remembered that the 2160p seat needs ~6.1 Mbps while this engine
+// was carrying ~1.0. The swarm can gain a peer at any moment, so this is a short memory and it never
+// refuses a copy; it only declines to spend another window proving a number the viewer is still waiting on.
+const PLAY_RATE_MEMORY_MS = Number(process.env.PLAY_RATE_MEMORY_MS || 120000);
 // A television that carries its own BitTorrent engine — the installed Android app does, and standalone
 // has played magnets with it for months — does not need this box to turn a magnet into an address. It
 // mints a loopback one for itself. `torrentClient: true` is that client saying it owns an engine, and
@@ -2791,6 +2798,29 @@ function clearNoByte(who) {
   if (k) noByte.delete(k);
 }
 
+// One measured rate per file, for as long as it counts as an answer about that file. This is not a ranking
+// cache and it never promotes a copy: a seat that measured below its own bitrate bar stays on the list and
+// stays last-resort-eligible exactly as before. What it removes is the walk opening another 1 s window on
+// a copy this hub timed seconds ago, which is where a press on a marginal link spends its patience.
+const rateMemory = new Map(); // hash/fileId -> { mbps, needMbps, at }
+function noteRate(who, mbps, needMbps) {
+  const k = noByteKey(who);
+  if (!k || !Number.isFinite(mbps)) return;
+  rateMemory.set(k, {
+    mbps, needMbps: Number.isFinite(needMbps) ? needMbps : null, at: Date.now(),
+  });
+  if (rateMemory.size > 200) {
+    for (const [k2, v] of rateMemory) if (v.at + PLAY_RATE_MEMORY_MS < Date.now()) rateMemory.delete(k2);
+  }
+}
+function recallRate(who) {
+  const k = noByteKey(who);
+  const hit = k ? rateMemory.get(k) : null;
+  if (!hit) return null;
+  if (hit.at + PLAY_RATE_MEMORY_MS < Date.now()) { rateMemory.delete(k); return null; }
+  return hit;
+}
+
 function listAlternatives(candidates, source, title, ep = null) {
   const others = candidates.filter((s) => s !== source);
   // A copy whose parenthetical names a different title, or whose own SxxEyy is another episode,
@@ -3921,6 +3951,27 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
     const needs = ranking.estimateMbps(
       Number(r.fileSize) > 0 && (!Number(cand.sizeBytes) || Number(r.fileSize) < Number(cand.sizeBytes))
         ? { ...cand, sizeBytes: Number(r.fileSize) } : cand, kept);
+    // A window this hub already timed on this file counts as an answer about it, briefly. The copy stays on
+    // the list and stays last-resort-eligible exactly as a slow one does; what is skipped is spending
+    // another second of the viewer's patience re-timing a number that has not had time to change. When this
+    // is the only copy left standing — the usual shape of a torrentio movie once the size cap and language
+    // rules have spoken — the skip applies only while the buffer still holds that file open, because an open
+    // reader is live evidence and a closed one could have been re-added to a different swarm.
+    const memo = recallRate({ hash: r.hash, fileId: r.fileId });
+    if (memo && !explicit && Number.isFinite(needs) && memo.mbps < needs * GATEWAY_FIT
+      && (queue.length > 1 || heldNow(cand))) {
+      tried.push(labelOf(cand) + ': timed ' + memo.mbps.toFixed(1) + ' Mbps '
+        + Math.round((Date.now() - memo.at) / 1000) + 's ago against the ~' + needs.toFixed(1)
+        + ' Mbps this file needs — not re-timed while that answer still stands');
+      log('PLAY RATE MEMO', identity, labelOf(cand), 'mbps=' + memo.mbps.toFixed(2),
+        'need=' + needs.toFixed(1), 'age=' + Math.round((Date.now() - memo.at) / 1000) + 's');
+      o.checked = true;
+      o.slow = true;
+      o.measuredMbps = Number(memo.mbps.toFixed(2));
+      o.neededMbps = Number(needs.toFixed(2));
+      slowGateway = slowGateway || { o, cand };
+      continue;
+    }
     // The engine has recently failed to answer for this torrent at all. Asking it again on the very next
     // press spends the viewer's whole patience budget finding that out again, so while any other copy is
     // on the list this one waits for its turn.
@@ -4015,6 +4066,7 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
       clearNoByte({ hash: r.hash, fileId: r.fileId });
     } else if (rateIsReal) {
       swarmMbps = swarmMbps ? swarmMbps * 0.6 + got * 0.4 : got;
+      noteRate({ hash: r.hash, fileId: r.fileId }, got, needs);
       log('PLAY RATE MEASURED', identity, labelOf(cand),
         'mbps=' + got.toFixed(1), 'need=' + (needs == null ? '?' : needs.toFixed(1)),
         'avg=' + m.avgMbps, 'over=' + m.ms + 'ms', 'windows=' + JSON.stringify(m.windows || []),
