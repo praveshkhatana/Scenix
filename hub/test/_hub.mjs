@@ -179,8 +179,27 @@ export function fixtureBytes(sizeBytes) {
  * Boot one isolated hub. `dataDir`/`mediaDir` are created under the system temp directory and removed by
  * `close()`, so a failed test cannot leave a household's state behind.
  */
-export async function bootHub({ env = {}, timeoutMs = 20000, deadlineMs = 60000, label = 'hub/test' } = {}) {
+/**
+ * Boot a hub over a throwaway DATA_DIR.
+ *
+ * `profiles` matters more than it looks: a `profile` in a play body is an **ID** resolved by
+ * `store.profile(id)` (hub/index.js:7181), and an unknown ID — including a made-up one like `'default'`, or an
+ * inline object stringifying to `[object Object]` — falls back to `list[0]` of the store's profiles
+ * (hub/core/store.js:312). The store is not moved by DATA_DIR: hub/index.js:81 passes the custom dataDir to the
+ * store only under OFFLINE_PREVIEW, so a gate that never seeds profiles is ranking for whoever's machine this
+ * checkout lives on (on the box where this was measured, `Adult 1`, Hindi/English). Pass `profiles` and the
+ * gate answers for a household it names.
+ */
+export async function bootHub({ env = {}, timeoutMs = 20000, deadlineMs = 60000, label = 'hub/test', profiles } = {}) {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), `scenix-${label}-data-`));
+  // DATA_DIR moves media settings and the gateway caches, but not the profile store, so the household file has
+  // to be handed over explicitly. Honoured in every mode; a top-level array is fine.
+  const seedEnv = {};
+  if (Array.isArray(profiles) && profiles.length) {
+    const file = path.join(dataDir, 'gate-profiles.json');
+    fs.writeFileSync(file, JSON.stringify(profiles));
+    seedEnv.PROFILES_SEED_FILE = file;
+  }
   // Every hub in this repo answers /healthz with its own HUB_ID. Naming it makes "is this the hub I
   // started, or somebody else's dev hub on the same port?" a question with an answer.
   const hubId = `scenix-test-${process.pid}-${crypto.randomBytes(4).toString('hex')}`;
@@ -206,7 +225,7 @@ export async function bootHub({ env = {}, timeoutMs = 20000, deadlineMs = 60000,
         PROBE_ENABLED: '0',
         GATEWAY: 'off',
         LOG_REQUESTS: '0',
-      }, env),
+      }, seedEnv, env),
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     let log = '';

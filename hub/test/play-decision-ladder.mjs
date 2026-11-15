@@ -31,6 +31,11 @@ import path from 'node:path';
 import { bootHub, die, fetchRaw, finish, fixtureBytes } from './_hub.mjs';
 
 const FIXTURE_BYTES = fixtureBytes(300_000);
+// A play body's `profile` is an ID looked up in the store (hub/index.js:7181), not a description of one: an
+// unknown ID — including `'default'`, which is what this gate used to send — silently falls back to the first
+// profile of whichever household's `hub/data/` this checkout happens to sit in (hub/core/store.js:312). The
+// ladder does not care about language or age today, so it names one profile instead of inheriting someone else's.
+const GATE_PROFILE = { id: 'gate-play-ladder', name: 'Gate Ladder', kind: 'adult', age: 18, languages: [] };
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** One cold GET, cut off client-side at `capMs`, reporting how much of the promised body actually arrived. */
@@ -68,7 +73,7 @@ async function main() {
   const COLD_BYTES = Buffer.alloc(220_000, 11);
   fs.writeFileSync(path.join(mediaDir, 'Cold.Open.mkv'), COLD_BYTES);
 
-  const hub = await bootHub({ env: { MEDIA_DIR: mediaDir }, label: 'play-ladder' });
+  const hub = await bootHub({ env: { MEDIA_DIR: mediaDir }, label: 'play-ladder', profiles: [GATE_PROFILE] });
   // A cushion that never delivers is precisely what this file is for, so stop on our own clock and say so
   // with the hub's log lines attached, rather than letting the runner SIGKILL the process in silence.
   // Which step we were on when the clock ran out. The failure that matters here is "a press answer never
@@ -98,9 +103,46 @@ async function main() {
     const item = (search.json?.items || []).find((entry) => String(entry.identity).startsWith('local:'));
     assert.ok(item?.identity, `the local fixture must be searchable (got ${JSON.stringify(search.json).slice(0, 200)})`);
 
+    // 0. Who this answer is for, and the inconsistency that makes the question necessary. An unknown profile ID
+    //    is a hard error on /app/v1/prefs (hub/index.js:7135-7145 region) and a silent inheritance on
+    //    /app/v1/play — so a gate can rank for a household it never named and print three phases with identical
+    //    `langs=` without anything going red. Pinned as today's contract, not as an endorsement; whether play
+    //    should 4xx the same way prefs does is a product decision to make deliberately.
+    at('profile identity');
+    const seeded = await hub.get('/app/v1/profiles');
+    const ids = (Array.isArray(seeded.json) ? seeded.json : seeded.json?.profiles || []).map((p) => p.id);
+    assert.ok(ids.includes(GATE_PROFILE.id),
+      `the profile this gate seeded has to be visible to the press (got ${JSON.stringify(ids)})`);
+    // Seeding adds a profile; it does not replace the household's. Measured here: a temp DATA_DIR still answered
+    // five profiles — this gate's plus `1000`…`1003` from `hub/data/`.
+    if (ids.length > 1) {
+      console.log(`NOTE: a hub over a throwaway DATA_DIR answered ${ids.length} profiles (${ids.join(', ')}) — the ` +
+        'store is not moved by DATA_DIR (hub/index.js:81 hands the custom dataDir to the store only under ' +
+        'OFFLINE_PREVIEW), so an unknown profile ID falls back to someone else\'s household, not to this gate');
+    }
+    // Both spellings of the question, because they are read differently: prefs resolves `profile`/`profileId`
+    // from the **query** (hub/index.js:7176-7180), play resolves it from the **body** (:7206). Measured here, an
+    // unknown ID is answered 200 by both and names somebody else's profile back — there is no refusal on either
+    // route to catch a gate that invented an ID.
+    for (const [label, call] of [['prefs?profileId=', () => hub.get('/app/v1/prefs?profileId=nope-not-a-profile')],
+                                 ['prefs (body)', () => hub.post('/app/v1/prefs', { profile: 'nope-not-a-profile' })]]) {
+      const answer = await call();
+      console.log(`NOTE: ${label} with an unknown ID answered ${answer.status} profile=${answer.json?.profile}`);
+      assert.equal(answer.status, 200, `${label}: today an unknown profile ID is not refused (got ${answer.status})`);
+      assert.notEqual(String(answer.json?.profile || ''), 'nope-not-a-profile',
+        `${label} answers a different profile than was asked for — that is the silent inheritance this note exists for`);
+    }
+    const namedPick = await hub.post('/app/v1/play', { identity: item.identity, profile: GATE_PROFILE.id });
+    const bogusPlay = await hub.post('/app/v1/play', { identity: item.identity, profile: 'nope-not-a-profile' });
+    assert.equal(bogusPlay.status, 200,
+      'and the same unknown ID is accepted on /app/v1/play, which is the asymmetry this note exists for');
+    assert.equal(String(bogusPlay.json?.picked?.id || ''), String(namedPick.json?.picked?.id || ''),
+      'an unknown ID does not answer for nobody — it inherits a real profile, and the inherited choice is the same '
+      + `copy the named profile was given (${bogusPlay.json?.picked?.id})`);
+
     // 1. A copy that exists ends in a URL, not a promise.
     at('press');
-    const play = await hub.post('/app/v1/play', { identity: item.identity, profile: 'default' });
+    const play = namedPick;
     assert.equal(play.status, 200, `a playable local copy must return 200, got ${play.status}: ${play.text.slice(0, 300)}`);
     assert.match(String(play.json.url), /^https?:\/\//, 'the player needs an absolute URL');
     assert.match(String(play.json.proxiedUrl), /^\/app\/v1\//, 'and the hub-relative form for clients that rebuild it');
@@ -190,7 +232,7 @@ async function main() {
     try {
       const coldSearch = await hub.get('/app/v1/search?q=Cold');
       const coldItem = (coldSearch.json?.items || []).find((entry) => String(entry.identity).startsWith('local:'));
-      const again = await hub.post('/app/v1/play', { identity: coldItem?.identity, profile: 'default' });
+      const again = await hub.post('/app/v1/play', { identity: coldItem?.identity, profile: GATE_PROFILE.id });
       if (again.status === 200 && again.json?.url) {
         cold = await coldProbe(again.json.url);
         console.log(`COLD NOTE: phase=cold-open elapsed=${((Date.now() - clockStart) / 1000).toFixed(1)}s ` +

@@ -73,6 +73,7 @@ no registration step anywhere.
 | `scripts/check-profile-editor-focus.mjs` | quick | custom profile rows forward D-pad focus to the halo canvas |
 | `scripts/check-profile-pin.js` | quick | a PIN is 4–8 digits, hashed, and never echoed back |
 | `scripts/check-reviewed-source-registry.js` | quick | the reviewed-source registry boundary holds its shape |
+| `scripts/check-seat-language-ranking.mjs` | slow | the seat's own language preference reorders what Play offers — boots its hub on :8433 with seeded tracks and profiles over a fixture add-on |
 | `scripts/check-seat-liveness.mjs` | quick | a live swarm outranks a stale claim; a dead copy is never promoted |
 | `scripts/check-settings-rollback.js` | quick | a failed Settings write rolls back instead of half-saving |
 | `scripts/check-shelf-recycling.mjs` | quick | Home rails recycle tiles instead of rebuilding them per row |
@@ -146,7 +147,8 @@ baseline anyone should chase.
   kills the group on a timeout, because a SIGKILLed parent runs no cleanup hooks of its own. Both exist for the
   same feedback loop: a stranded hub holds a port out of the test band and adds load, which times out the next
   gate, which strands another hub.
-- Gates listed in `ISOLATED` (`scripts/test-all.mjs`) — today `check-gateway-seam.mjs` and `check-seat-liveness.mjs` — run **last, one at a time, with nothing else on the box**.
+- Gates listed in `ISOLATED` (`scripts/test-all.mjs`) — today `check-gateway-seam.mjs`, `check-seat-liveness.mjs` and `check-seat-language-ranking.mjs` — run **last, one at a time, with nothing else on the box**.
+  The newest entry is not timing-sensitive in its assertions; measured beside four other hubs it spent the whole 60 s quick ceiling re-pressing a `warming` shelf instead of judging anything, which reads as a timeout red and is really the machine. That is the same phantom-timeout class, arrived at from the other direction: isolation is for gates whose *wall budget* the machine can eat, whichever half of the gate that budget lives in.
   They are gates whose assertions name an absolute duration, and an absolute duration measures the machine as
   much as the product: the seam's *a copy the viewer had open answers Play without waiting on metadata* bar is
   2000 ms, and the same build reads **1530 ms** on a quiet laptop (its own record prints `load1min=9.39`) but
@@ -177,7 +179,7 @@ spawned-engine handoff). `hub/test/_hub.mjs` does the same job for the hub: `boo
 a free port under a throwaway `DATA_DIR`, verifies the `HUB_ID` nonce over `/healthz` so it never talks to a
 developer's own instance, and always kills the child and deletes the directory.
 
-Ports are reserved for this harness: **8800–8819** (`TEST_PORT_MIN`/`TEST_PORT_MAX`). The runner hands each
+Ports are reserved for this harness: **8800–8899** (`TEST_PORT_MIN`/`TEST_PORT_MAX`); the band was widened from 20 to 100 because a shared box accumulates stray hubs on its low end, and a gate handed an occupied port spends its first minute hunting. The runner hands each
 gate a `TEST_PORT` inside that band; `_hub.mjs` rotates its scan by pid so concurrent gates do not collide.
 Never bind 8788/8791/8795 — those belong to running developer hubs. The P2P fixtures sit below the band, and
 each gate owns a slice of it by hardcoded default (overridable only through the variable named beside it).
@@ -189,6 +191,7 @@ these at once and an overlap reddens the suite with no clue in the diff:
 | `check-gateway-seam.mjs` (fixtures + its hubs) | 8401–8406, 8415–8429 | `GS_ENGINE_PORT`, `GS_ADDON_PORT`, `GS_HUB_PORT` |
 | `check-addon-config.mjs` | 8407 | `GS_ADDON_FIXTURE_PORT` |
 | `check-client-torrent-handoff.mjs` | 8411–8413 | `CTH_PORT_A`, `CTH_PORT_B`, `CTH_ENGINE_PORT` |
+| `check-seat-language-ranking.mjs` | 8433 | `SEATLANG_HUB_PORT` |
 | `check-seat-liveness.mjs` | 8431 | none — hardcoded at `scripts/check-seat-liveness.mjs:202`, so a second concurrent instance gets `EADDRINUSE`; it also measures liveness intervals, so the runner gives it a quiet machine (`ISOLATED`) |
 | `check-gateway-warm-extension.cjs` | 8432 | `WARM_TEST_PORT` |
 | `check-addon-control-parity.mjs` | 8451 | `ACP_HUB_PORT` |
@@ -198,7 +201,7 @@ The seam uses 8401–8406 and 8415–8423 while hand-off sits in the 8407–8414
 today; a new seam block at `HUB_PORT + 8…+ 11` would land on hand-off's 8411–8413 instead. Blocks 5f and 5g added 8424–8426 and
 8427–8429 on the same base. A **manual** repro run never reuses a gate's defaults: take your own slice above them (8461+)
 and pass the env variable named in the table, so a stray `node hub/index.js` cannot be mistaken for a fixture.
-The free slice between fixtures is **8433–8440** — 8431 is seat-liveness and 8432 was claimed by `check-gateway-warm-extension.cjs`.
+The free slice between fixtures is **8434–8440** — 8431 is seat-liveness, 8432 `check-gateway-warm-extension.cjs`, 8433 `check-seat-language-ranking.mjs`.
 `check-web-parity.mjs` defaults its own hub to **:8793**, which is a developer-hub port: run it with `--no-hub`
 or point `HUB_PORT` somewhere else when somebody's hub is already listening there.
 
@@ -341,7 +344,26 @@ fails loudly rather than letting a green `Test` workflow be read as "the app was
 - Neither job runs device/browser gates; they are listed above so a reviewer knows what a green run does
   *not* cover.
 
-## Reading a failure
+## Two traps that make a hub gate lie quietly
+
+A play body's `profile` is an **ID**, resolved by `store.profile(id)` (hub/index.js:7181), and an unknown ID —
+including `'default'`, and including an inline object, which stringifies to `[object Object]` — falls back to
+`list[0]` (hub/core/store.js:312). Nothing refuses it: measured on `hub/test/play-decision-ladder.mjs`, both
+spellings of `/app/v1/prefs` answered `200` for `nope-not-a-profile` and named a real profile back, and
+`/app/v1/play` answered `200` with the same copy its named-profile press was given. (prefs reads the ID from the
+**query**, hub/index.js:7176-7180; play reads it from the **body**, :7206 — so a gate that puts it in the wrong
+place is not even asking the question it thinks it is.) Symptom in the wild: three phases that should have
+differed all printed the same `langs=`.
+
+`DATA_DIR` moves media, settings and the gateway caches, **not** the profile store: hub/index.js:81 hands a custom
+dataDir to the store only under `OFFLINE_PREVIEW`. Measured, a hub over a throwaway `DATA_DIR` answered five
+profiles — the one the gate seeded plus the household's own `1000`…`1003` out of `hub/data/` — and seeding
+**adds**, it does not replace. So several "isolated hub" gates read real household state today: anything pressing
+Play without seeding is ranking for whoever's machine this checkout sits on, and the fallback target depends on
+store ordering. `PROFILES_SEED_FILE` (honoured in every mode; a top-level array or `{profiles:[…]}`) is the
+reliable injection point, and `bootHub({ profiles: [...] })` passes it for you. Asserting that your seeded ID is
+in `/app/v1/profiles` is worth two lines in any gate that cares which household answered.
+
 
 `test-all` prints the offending gate's own output under its heading, so the `FAIL …` line is the diagnosis,
 not the stack. For hub-booting gates, set `TEST_TRACE=1` to see each step's timing
