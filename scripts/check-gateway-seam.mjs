@@ -371,7 +371,11 @@ async function main() {
       // strict half of this test and stays strict whatever else moves.
       record('a copy the viewer had open answers Play without waiting on metadata',
         warmedRes.status === 200 && warmedMs < 3500,
-        `status=${warmedRes.status} in ${warmedMs}ms mode=${warmed.mode} err=${warmed.error || ''}`);
+        `status=${warmedRes.status} in ${warmedMs}ms mode=${warmed.mode} err=${warmed.error || ''} ` +
+        // This bar is absolute on purpose — a warm press taking six seconds is the felt failure — but it is
+        // also the one budget in this file that a busy laptop can miss. Saying what the machine was doing
+        // turns "the seam went red" into "the seam went red while four other suites were running".
+        `load1min=${os.loadavg()[0].toFixed(2)}`);
       // The player fetches this absolute address, so on this dialect it must be `/api/stream/…` and it must
       // actually carry bytes — the pair of assertions that would have caught the hardcoded old-dialect path.
       const wUrl = String(warmed.url || '');
@@ -528,7 +532,7 @@ async function main() {
       const at = Date.now();
       let settled = false;
       const done = (v) => { if (!settled) { settled = true; resolve(v); } };
-      const req = http.get(url, { headers: { Range: range }, timeout: budgetMs }, (res) => {
+      const req = http.get(url, { headers: range ? { Range: range } : {}, timeout: budgetMs }, (res) => {
         let bytes = 0, chunks = 0, last = Date.now(), maxGap = 0;
         res.on('data', (c) => {
           const t = Date.now();
@@ -576,6 +580,15 @@ async function main() {
       record('a resume at the middle of that same copy lands, on an engine still throttling every read',
         mid.status === 206 && mid.bytes >= 250000 && mid.ms < 4000,
         `status=${mid.status} bytes=${mid.bytes} in ${mid.ms}ms`);
+      // A cushion parked at the end of a copy answers a past-EOF range with 416, and that is the correct HTTP
+      // for an unsatisfiable *range*: the fix that stopped a plain GET from being answered 416 must not stop
+      // this one. The plain-GET half is proven where the state can be forced small (qa-runner's
+      // readahead gate, which sets `readAheadMB: 8` and evicts byte zero); asking it here would stream the
+      // whole fixture again for an answer that cannot distinguish the two code paths on a 96 MB cushion.
+      const past = await streamProbe(`http://127.0.0.1:${T_HUB}${tUrl}`, 'bytes=999999999-', 4000);
+      record('a range past the end of the copy is still answered as an unsatisfiable range',
+        past.status === 416,
+        `asked bytes=999999999- of a 12 MiB fixture and got status=${past.status}`);
     } catch (e) { record('throttled-line hub ran', false, e.message); }
   }
 

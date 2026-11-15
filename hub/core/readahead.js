@@ -1589,9 +1589,14 @@ async function serve(req, res, who, opts = {}) {
     }));
     return true;
   }
-  if (copy.eof && !copy.find(offset)) {
+  if (copy.eof && want.ranged && !copy.find(offset)) {
     // The read ran off the end of the file: an empty body for a range past EOF, which is what a player
-    // asking for the last few bytes of a finished file expects.
+    // asking for the last few bytes of a finished file expects. A request that never asked for a range is
+    // different: 416 describes an unsatisfiable *range*, and inventing one for a plain GET is illegal HTTP
+    // and reads at the player as a dead source. qa-runner caught exactly this after a seek to EOF -- the
+    // cushion parked at the end, a plain GET arriving, and 416 answering a request whose offset (byte zero)
+    // was always satisfiable. Fall through instead: the loop below rewinds the window to the front and
+    // streams the whole copy with a 200, which is what a viewer restarting a title needs.
     res.writeHead(416, { 'content-range': 'bytes */' + (copy.fileSize || offset) });
     res.end();
     return true;
