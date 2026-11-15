@@ -138,8 +138,10 @@ function startFixtureEngine() {
 /**
  * The measured facts, written the way a hub that already probed these copies stores them: `hash:fileIdx` ->
  * entry with `audioTracks` in ISO-639-2 and `ok: true`, because a cached answer without that flag reads as a
- * failed probe. The 1080p states English only; the 720p states Hindi and English; the 480p is left unprobed so
- * its innocence can be checked separately.
+ * failed probe. As the hashes actually land (SHELF at :49-51 keys these by infoHash): the 1080p carries
+ * Hindi AND English, the 720p is English-only, the 480p is left unprobed so its innocence can be checked
+ * separately. An older revision of this comment had the first two swapped, which is how an inversion in the
+ * assertions looked like a ranking bug for a while.
  */
 function writeTracks(dir) {
   const now = Date.now();
@@ -266,9 +268,15 @@ async function main() {
   // ---- The household asks for Hindi, and nothing else. ----
   const onlyLine = await pressUntil(process.env.SEATLANG_SAME_TITLE ? TITLES.plain : TITLES.only, /langs=hin carry=\d\/[1-9]/, 'gate-hin');
   const onlyOrder = seatOrder(onlyLine);
+  // Which copy is which, straight from the fixture tables: SHELF (:49-51) maps 1080p -> H('00010000'),
+  // 720p -> H('00020000'), 480p -> H('00030000'), and writeTracks (:151-156) gives 00010000 Hindi+English,
+  // 00020000 English-only, 00030000 nothing. So the carrier here is the LARGER 1080p and the English-only
+  // copy is the 720p - the opposite of this file's older doc-comment, which stated them the other way
+  // round. The comment is corrected below; the assertions always pointed at the right pair.
   record('Hindi asked, so the copy measured with Hindi outranks the English-only one',
     onlyOrder.indexOf('1080p') >= 0 && onlyOrder.indexOf('1080p') < onlyOrder.indexOf('720p'),
-    `queue=[${(onlyOrder).join(',')}] ${onlyLine.slice(-90)}`);
+    `queue=[${(onlyOrder).join(',')}] ${onlyLine.slice(-90)} - 1080p carries hin, 720p is the English-only `
+    + 'one; a seat order with the 720p ahead means the language demotion did not reach this press');
   record('the walk states how many of these seats actually carry what it asked for',
     /carry=1\/\d/.test(onlyLine), onlyLine.slice(-90));
 
