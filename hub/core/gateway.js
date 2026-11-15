@@ -616,7 +616,17 @@ async function prepareTorrent(source, hash, ckey, want) {
 
   // The engine's clock, not the press's: this is where the metadata actually lands, and a Play press
   // that gave up two seconds ago should find the answer here rather than start a third add.
-  const deadline = Date.now() + WARM_BUDGET_MS;
+  const startedAt = Date.now();
+  let deadline = startedAt + WARM_BUDGET_MS;
+  // One extension of the clock, granted only on evidence that this swarm is arriving. Measured after the
+  // BEP 3 fixes: on a healthy swarm the first peer bitfield lands 12-14 s after the add and 8 MB of verified
+  // bytes exist by 12-20 s, while this budget expired at 15 s -- so the press answered "still warming", the
+  // panel retried, and the retry paid the whole ramp again (six refused seats is where a 57 s cold press
+  // comes from). A copy whose peers are handing over pieces gets one more window; a dead one still fails
+  // fast enough that the walk can move on to another source.
+  const WARM_EXTEND_MS = Number(process.env.GATEWAY_WARM_EXTEND_MS || 10000);
+  let extendedBy = 0;
+  let extended = false;
   let lastError = 'metadata not resolved';
   let sawFiles = 0;        // did the engine ever show us the contents of this torrent
   let answered = false;    // did the engine reply to any question about this torrent at all
@@ -629,13 +639,22 @@ async function prepareTorrent(source, hash, ckey, want) {
   do {
     // An entry in `prepared` can outlive what the engine remembers (a restart between two presses).
     // If the first polls show it has no file list, ask it to add the torrent after all — once.
-    if (!addFired && !sawFiles && Date.now() > deadline - WARM_BUDGET_MS + 1500) fireAdd();
+    if (!addFired && !sawFiles && Date.now() > startedAt + 1500) fireAdd();
     const r = await engineStatus(hash, GET_POLL_MS);
     if (r.json) {
       answered = true;
       if (r.json.scenix && r.json.scenix.swarm) swarm = r.json.scenix.swarm;
       const files = filesOf(r.json);
       sawFiles = Math.max(sawFiles, files.length);
+      if (!extended && WARM_EXTEND_MS > 0 && swarm && deadline - Date.now() < 3000
+          && ((swarm.pieceIn || 0) > 0 || (swarm.unchoked || 0) > 0 || (swarm.reqOut || 0) > 0)) {
+        extended = true;
+        extendedBy = WARM_EXTEND_MS;
+        deadline += extendedBy;
+        log('GATEWAY WARM EXTEND', 'hash=' + String(hash).slice(0, 12), 'by=' + extendedBy,
+          'peers=' + (swarm.peers || 0), 'unchoked=' + (swarm.unchoked || 0),
+          'pieces=' + (swarm.pieceIn || 0), 'metadata=' + (sawFiles ? 'landed' : 'pending'));
+      }
       const chosen = pickFile(files, want);
       if (chosen) {
         const sizeOf = (f) => Number(f.size !== undefined ? f.size : f.length) || 0;
@@ -676,7 +695,7 @@ async function prepareTorrent(source, hash, ckey, want) {
   // the engine was on its way to answering.
   if (!answered && !engineFailed) {
     log('GATEWAY SILENT', 'hash=' + String(hash).slice(0, 12),
-      'asked for ' + WARM_BUDGET_MS + 'ms and the engine said nothing', lastError);
+      'asked for ' + (WARM_BUDGET_MS + extendedBy) + 'ms and the engine said nothing', lastError);
     return { hash, error: 'the engine is busy and said nothing about this copy', kind: 'busy' };
   }
   // Classify before caching, because the cache entry decides whether the next press even tries.

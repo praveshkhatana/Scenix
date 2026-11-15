@@ -32,6 +32,7 @@ const flag = (name) => process.argv.includes('--' + name);
 const ENGINE_PORT = Number(arg('engine-port', arg('port', 8090)));   // `--port` is how the hub's supervisor launches it
 const ADDON_PORT = Number(arg('addon-port', 0));
 const FILE = path.resolve(arg('file', 'hub/media/sample.mp4'));
+const NO_SWARM = process.argv.includes('--no-swarm');   // a swarm that never starts handing pieces over
 const METADATA_MS = Number(arg('metadata-ms', 0));      // pretend the swarm is slow to hand over names
 const MBPS = Number(arg('mbps', 0));                    // 0 = as fast as the loopback allows
 const SILENT = flag('silent');                          // headers answer, bytes never do
@@ -170,12 +171,15 @@ function engineServer() {
     // Metadata is what the hub waits for. Making it arrive late is how a test distinguishes
     // "the hub retries honestly" from "the hub gave up and blacklisted a good copy".
     if (at === undefined || (METADATA_MS > 0 && Date.now() - at < METADATA_MS)) {
-      return { name: 'resolving', stat_string: 'connecting to peers', total_peers: 0, torrent_size: 0, file_stats: [] };
+      const ramping = NO_SWARM ? { peers: 0, unchoked: 0, reqOut: 0, pieceIn: 0 }
+        : { peers: Math.max(1, SEEDERS), unchoked: 1, reqOut: 40, pieceIn: Math.max(0, Math.floor((Date.now() - (at || Date.now())) / 1000)) };
+      return { name: 'resolving', stat_string: 'connecting to peers', total_peers: ramping.peers, torrent_size: 0, file_stats: [], scenix: { swarm: ramping } };
     }
     return {
       name: 'Fixture.Film.720p.mkv',
       stat_string: 'seeding',
       total_peers: SEEDERS,
+      scenix: { swarm: { peers: SEEDERS, unchoked: 1, reqOut: 120, pieceIn: 300 } },
       connected_seeders: SEEDERS,
       torrent_size: data().length * scaleFor(key),
       file_stats: fileStats(scaleFor(key)),
