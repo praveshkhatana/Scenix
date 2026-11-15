@@ -23,8 +23,16 @@
  * a dub is deliberately not evidence - these fixture rows say nothing about language at all, so only a measured
  * entry can move a seat.
  *
- * Two facts about driving this hub from a test cost an hour tonight, and either one turns a seat check into a
- * silent lie; both are written down at the code that depends on them (`press`, `writeProfiles`).
+ * Three facts about driving this hub from a test cost an hour tonight, and any one of them turns a seat check
+ * into a silent lie; all three are written down at the code that depends on them (`press`, `writeProfiles`,
+ * `forgetPrepared`):
+ *   - `profile` is an ID resolved against the household store, so a gate must name a household it seeded;
+ *   - the store only follows DATA_DIR because of a fix landed after this gate was written, so a fixture hub no
+ *     longer writes the repo's own progress file (see playback-map's `1e9a8e0`);
+ *   - the engine's `prepared` memory is per-hash and survives across presses, so a phase that presses the same
+ *     title twice seats the copy its own earlier press touched with rankDown -2 while its siblings sit at 0.
+ *     That is measurable, deliberate behaviour (a warm copy really does start sooner), and it means a seat
+ *     ordering can only be credited to language when the gateway starts each press from a neutral state.
  *
  * Run: node scripts/check-seat-language-ranking.mjs      (exit non-zero on any regression)
  *      SEATLANG_VERBOSE=1 ...                            (prints each answer and the hub log)
@@ -236,6 +244,20 @@ function startHub(addonUrl, engineUrl) {
  * uses its own title because a repeat press on one identity replays the cached walk and re-logs the previous
  * press's languages, which would make three phases look identical for harness reasons.
  */
+async function forgetPrepared(port) {
+  // The engine's `prepared` memory is what `engineHas` reads, and it persists across presses: a phase that
+  // presses one title repeatedly is really asking "does the copy my LAST press warmed outrank the others",
+  // which measures warmth, not language. POST /app/v1/gateway/forget (hub/index.js) drops those entries, so
+  // each press below starts from the same cold gateway and rankDown can only differ for a reason the shelf stated.
+  for (const c of SHELF) {
+    await fetch(`http://127.0.0.1:${port}/app/v1/gateway/forget`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ hash: c.infoHash }),
+    }).catch(() => null);
+  }
+}
+
 async function press(port, imdbId, profileId) {
   const res = await fetch(`http://127.0.0.1:${port}/app/v1/play`, {
     method: 'POST',
@@ -287,6 +309,7 @@ async function main() {
   async function pressUntil(imdbId, marker, profileId, tries = 6) {
     let line = '';
     for (let i = 0; i < tries && !(line = queueLine(imdbId, marker)); i++) {
+      await forgetPrepared(port); // so this press is decided by the shelf and the tracks, never by the last one
       await press(port, imdbId, profileId);
       if (!line) await new Promise((r) => setTimeout(r, 900));
     }
