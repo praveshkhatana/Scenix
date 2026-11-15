@@ -7,6 +7,7 @@ import android.os.Bundle
 import android.util.Log
 import com.scenix.tv.core.AppContext
 import com.scenix.tv.core.PhoneRemote
+import com.scenix.tv.core.PerfProbe
 import com.scenix.tv.core.Prefs
 import com.scenix.tv.core.Theme
 import java.io.File
@@ -49,13 +50,24 @@ class ScenixApp : Application() {
         theme = Theme.load(this, assets, w, h, Theme.assetFor(this, assets, prefs.theme()), prefs.uiZoom())
         ctx = AppContext(this, theme, prefs)
         phoneRemote = PhoneRemote(this, ctx)
+        // `adb shell setprop debug.scenix.perf 1` arms the frame profiler in this process. Nothing
+        // is installed on a release build, so a viewer never pays for the measurement (core/PerfProbe).
+        PerfProbe.arm(this)
         // The remote needs to know which screen is in front (keys are dispatched into it) and whether
         // the app has any screen at all (a backgrounded TV closes the pairing honestly).
         registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
-            override fun onActivityResumed(activity: Activity) = phoneRemote.noteResumed(activity)
+            override fun onActivityResumed(activity: Activity) {
+                phoneRemote.noteResumed(activity)
+                PerfProbe.install(activity)
+            }
             override fun onActivityPaused(activity: Activity) = phoneRemote.notePaused(activity)
             override fun onActivityStarted(activity: Activity) = phoneRemote.noteForeground(true)
-            override fun onActivityStopped(activity: Activity) = phoneRemote.noteForeground(false)
+            override fun onActivityStopped(activity: Activity) {
+                phoneRemote.noteForeground(false)
+                // Leave the foreground with the numbers the walk collected, not scattered through
+                // the log behind the next screen's traffic.
+                PerfProbe.dumpSummary()
+            }
             override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) = Unit
             override fun onActivityDestroyed(activity: Activity) = Unit
             override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) = Unit
