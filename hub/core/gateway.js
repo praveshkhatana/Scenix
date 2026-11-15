@@ -748,16 +748,27 @@ async function prepareTorrent(source, hash, ckey, want) {
 function prewarm(sources, want) {
   if (!ENGINE_MODE) return;
   let primed = false;
-  for (const s of (sources || []).slice(0, 4)) {
-    if (s && s.kind === 'torrent') {
-      // `want` is the season/episode the viewer is actually looking at. Without it a season pack resolves
-      // to whichever file the engine happens to list first — measured on a 7-season pack where the title
-      // page probed file 72 and Play then chose file 1, so every language fact the hub had learned
-      // belonged to a different episode than the one being offered.
+  // Metadata is the slow stage for the built-in engine, and it is a per-torrent conversation: peers have to
+  // be reached, BEP 9 has to complete, and the box shares one routing table that was itself cold when this
+  // started. Fanning out four conversations at once does not warm four copies in parallel -- measured on a
+  // real title against the built-in engine, all four sat at "Torrent getting info, 0 files" for the whole
+  // budget while the viewer's first two presses came back 503, and only the third press found a file list
+  // with bytes in it. So the queue holds its slots: the copies the ranking put first learn their file lists
+  // first, and the rest wait their turn instead of each being a little bit incomplete. The width itself is a
+  // knob (`GATEWAY_PREWARM_MAX`) because I have not yet priced which width is right.
+  // Default keeps today's fan-out width exactly, so nothing here is shipped on my one inconclusive A/B: both
+  // widths returned 503 on every press within the window I could give them, because each arm spent its presses
+  // inside a cold engine's metadata wait (`meta=` was 2.7-6.1 s of a 2.7-6.1 s press, `tries=6`). Lowering it
+  // to 1 or 2 is the experiment worth running against a *warm* engine -- see the note above about why four
+  // simultaneous BEP 9 conversations on one cold routing table looked like the thing to question.
+  const slots = Math.max(1, Number(process.env.GATEWAY_PREWARM_MAX || 4));
+  const ready = [];
+  let running = 0;
+  const pump = () => {
+    while (running < slots && ready.length) {
+      const s = ready.shift();
+      running++;
       prepare(s, WARM_BUDGET_MS, want)
-        // Learning which file is the episode costs seconds the Play button does not have; asking the file
-        // what languages it carries costs more still (core/media.js). Both are background work off the
-        // title page, and the track probe is only worth starting once the file inside is known.
         .then((r) => {
           if (r && r.hash && r.fileId !== undefined) {
             media.prewarm([{ hash: r.hash, fileId: r.fileId, url: enginePlayUrl(r.hash, r.fileId) }]);
@@ -767,9 +778,24 @@ function prewarm(sources, want) {
             if (!primed) { primed = true; readahead.prime({ hash: r.hash, fileId: r.fileId }); }
           }
         })
-        .catch(() => {});
+        .catch(() => {})
+        .finally(() => { running--; pump(); });
+    }
+  };
+  for (const s of (sources || []).slice(0, 4)) {
+    if (s && s.kind === 'torrent') {
+      // `want` is the season/episode the viewer is actually looking at. Without it a season pack resolves
+      // to whichever file the engine happens to list first -- measured on a 7-season pack where the title
+      // page probed file 72 and Play then chose file 1, so every language fact the hub had learned
+      // belonged to a different episode than the one being offered.
+      ready.push(s);
     }
   }
+  if (ready.length > slots) {
+    log('GATEWAY PREWARM QUEUE', 'copies=' + ready.length, 'slots=' + slots,
+      'note=metadata conversations are served in ranked order, not all at once');
+  }
+  pump();
 }
 
 /** The engine's own address for a copy: loopback, for processes running on this box (ffprobe, ffmpeg). */
