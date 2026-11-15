@@ -38,7 +38,11 @@ const OVERRIDE_FILE = path.join(DATA_DIR, 'characters.json');
 const FACE_DIR = path.join(DATA_DIR, 'avatar-faces');
 const CACHE_DIR = path.join(DATA_DIR, 'avatar-cache');
 
-const UA = 'ScenixHub/1.0 (self-hosted media hub; https://github.com/praveshkhatana/Scenix)';
+// Wikimedia's robot policy wants a declared client; it does not get to know who built this hub. The contact
+// URL is whatever the installer publishes, so `AVATAR_CONTACT_URL` appends one and an untouched install
+// introduces itself as Scenix and nothing else.
+const UA = 'ScenixHub/1.0 (self-hosted media hub' +
+  (String(process.env.AVATAR_CONTACT_URL || '').trim() ? '; ' + String(process.env.AVATAR_CONTACT_URL).trim() : '') + ')';
 const TIMEOUT_MS = Number(process.env.AVATAR_TIMEOUT_MS || 6000);
 // Wikipedia throttles a caller that arrives in a burst, and a throttled picture is simply a missing face on
 // the profile screen. One at a time, with a pause, plus one patient retry, is what an install does once.

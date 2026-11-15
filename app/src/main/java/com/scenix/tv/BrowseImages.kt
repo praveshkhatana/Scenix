@@ -277,11 +277,13 @@ object BrowseImages {
                 conn.connectTimeout = 10000
                 conn.readTimeout = 15000
                 conn.instanceFollowRedirects = false
-                // Wikimedia's robot policy 429s a bare client UA; a declared purpose + contact URL
-                // is what their image hosts accept. Other CDNs ignore it.
+                // Wikimedia's robot policy 429s a bare client UA; a declared purpose is what their image
+                // hosts accept. Other CDNs ignore it. No contact URL here on purpose: a shipped product
+                // must not advertise the author's personal repository from every poster fetch, and an
+                // installer who wants one publishes their own (same rule as the hub's avatar fetcher).
                 conn.setRequestProperty(
                     "User-Agent",
-                    "Scenix/0.2 (self-hosted media hub; https://github.com/praveshkhatana/Scenix)",
+                    "Scenix/" + BuildConfig.VERSION_NAME + " (self-hosted media hub)",
                 )
                 val code = conn.responseCode
                 if (code in 300..399) {

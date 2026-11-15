@@ -100,7 +100,6 @@ const FALLBACK_DEFAULT_ADDONS = [
   { id: 'cinemeta', name: 'Cinemeta', url: 'https://v3-cinemeta.strem.io/manifest.json', priority: 40 },
   { id: 'opensubtitles', name: 'OpenSubtitles v3', url: 'https://opensubtitles-v3.strem.io/manifest.json', priority: 41 },
   { id: 'watchhub', name: 'WatchHub', url: 'https://watchhub.strem.io/manifest.json', priority: 42 },
-  { id: 'scenix-games', name: 'Scenix Games', url: 'https://praveshkhatana.github.io/scenix-games-addon/manifest.json', priority: 43 },
   { id: 'local-files', name: 'Local Files', native: true },
   { id: 'public-domain', name: 'Public Domain Movies', native: true },
   { id: 'live-tv', name: 'Live TV playlists', native: true },

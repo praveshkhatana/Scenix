@@ -16,14 +16,14 @@ Test rig used for every measurement here:
 
 | # | gate | how it is measured | today |
 |---|---|---|---|
-| G1 | A torrentio title plays with **no extra software installed**, in hub mode | press Play on `imdb:tt7526136`, look for picture within 30 s and `PLAY TIMING … status=200` | **FAIL** — `status=404`, see R1. Hub side is fixed pending the engine: `GATEWAY` now defaults to `auto`, which probes TORR_URL for our API and otherwise runs this hub's own engine (see R12); the fixture-engine path passes end to end (`scripts/check-gateway-seam.mjs`: 200 `mode:"gateway"`, proxy URL, correct 206 at head and 12 MB deep) |
+| G1 | A torrentio title plays with **no extra software installed**, in hub mode | press Play on `imdb:tt7526136`, look for picture within 30 s and `PLAY TIMING … status=200` | **FAIL** — `status=404`, see R1. The hub side is proven: `GATEWAY` defaults to `auto`, probes TORR_URL for our API, otherwise spawns this hub's own engine, and scenario 5 of `scripts/check-gateway-seam.mjs` shows spawn → adopt → `healthz {reachable:true, engineKind:"builtin"}` → proxy bytes → child dies with the hub. The press still dies, now at the pre-roll gate rather than at configuration: see R14 |
 | G2 | Same title plays in standalone mode (TV is its own backend, no hub process) | `--ez standalone true`, install torrentio, press Play | **FAIL** — addon cannot be installed, see R2; even when it can, free-space/metadata gates, see R5 |
 | G3 | Playback never shows a spinner the viewer can feel | re-buffer count = 0 over 3 min of playback; seek resumes in < 2 s | **FAIL** — measured against the deterministic fixture: `scripts/check-gateway-seam.mjs` cannot get the read-ahead to hold media under an active 20 MB read, and a long viewer read is served 1 MB (`x-hub-probe:1`). See R7, R8, R11; the three assertions are left red until the cushion actually carries the picture |
 | G4 | Browse UI holds 60 fps on a 2 GB TV | `scripts/tvjank.mjs` + in-app `core/PerfProbe` FrameMetrics, scripted walk of boot/Home/shelf/detail on emulator-5554 **and the BRAVIA VU1 panel** (Android 11 / SDK 30, 1080p60) | **FAIL** — on the panel: boot 53.8 % janky (p95 101 ms), **home 72.7 % janky** (p50 20 / p90 40 / p95 200 ms, no slow-CPU counters → layout+issue+anim), shelf 36.7 %, detail 2.1 %. The same home walk reads 6.9 % on the emulator, so the rig hides the defect. Cause: shelf tile construction 25-132 ms each (~7 per row appearing), single frames with `layout=952.9 ms`, and raster scaling with mounted views (Home 391 views gpu p50 15 ms vs Detail 46 views 4 ms). See R13 |
 | G5 | The web client works with mouse and touch from a phone to a desktop, with every shipped theme showing the same information as the TV app | CDP render matrix (`scripts/check-web-parity.mjs`): 3 viewports × 8 packs × {home, detail, settings}, asserting poster/title/play/trailer/cast/rate exist and controls are ≥ 44 px | **FAIL** — baseline before this week's work: **8 of 73 probes passed**; play/trailer/like-dislike/rating absent on home *and* detail in all 8 curated packs, cast only on detail. With the new feature registry + plugins work, `scenix-glass @1920x1080` is green for all of it (5/9, remaining failures are 44 px sizing at 1280×800 and 390×844). Cause pinned: reveal driven only by `.card.foc/.dwell`, pointer focus short-circuited at `home.js:651`, and all coarse-pointer CSS behind `web-shell.css:10 @media (min-width:768px) and (hover:hover) and (pointer:fine)`. No horizontal overflow anywhere (`docOverflow=0`), so "not responsive" is ergonomics, not layout |
-| G6 | No credential, personal name, machine path or household data in tracked files | gitleaks + a manual pass (hygiene report) | in progress |
-| G7 | Every PR carries a check that would have caught its own bug | `.github/workflows/test.yml` + `scripts/test-all.mjs`, both runnable locally in under a minute (`--quick`) | **FAIL** — CI today is security scanning only |
-| G8 | The product updates itself without losing the household's settings | hub self-update + APK self-update on a device, then confirm `hub/data` survives | in progress; signing for release APKs is not configured on any machine, so `assembleRelease` refuses to package at all |
+| G6 | No credential, personal name, machine path or household data in tracked files | gitleaks + a manual pass (hygiene report) | partial — the full inventory exists ([2026-11-15-hygiene-inventory.md](2026-11-15-hygiene-inventory.md)) and one shipped-code site is still red (`LocalHub.kt:109`, a default add-on on the author's GitHub Pages); the runtime User-Agents and the hub-side default add-on lists are already clean, and `scripts/check-no-personal-identity.mjs` keeps shipped code closed. Remaining: the native default add-on at `LocalHub.kt:109`, an OFL font to replace the non-commercial Netflix Sans subsets, `THIRD-PARTY-LICENSES.md`, ~100.9 MB of tracked screenshots/design refs, and the history-free repack itself |
+| G7 | Every PR carries a check that would have caught its own bug | `.github/workflows/test.yml` + `scripts/test-all.mjs`, both runnable locally in under a minute (`--quick`) | partial — CI now runs `check-js-syntax` over every tracked JS file plus `test-all.mjs --full`, and Android runs `test lintDebug`; gates that need a device or a browser are excluded and say so. Missing: `assembleDebug` is not in CI (it broke twice today and no job would have seen it), and the known-red gates are quarantined by label rather than fixed |
+| G8 | The product updates itself without losing the household's settings | hub self-update + APK self-update on a device, then confirm `hub/data` survives | **much closer** — both paths carry device evidence and a repeatable check (`scripts/check-update-path.mjs`, ~9 s, no device); see R15 for what changed and what is left: stale copy in `SettingsActivity.kt:739-744`, release signing unconfigured on every machine, and a 368 MB APK that makes a TV update a minutes-long download |
 | G9 | A user can add, configure and disable their own add-ons the way Stremio lets them | install by URL, per-add-on options, community list, health per add-on | partial — install-by-URL exists, configuration is raw URLs only |
 
 ## R — what is actually broken, with the evidence
@@ -177,6 +177,61 @@ back, and that becomes single frames with `layout=952.9 ms`, `layout=658.5 ms`. 
 8 s**, so there is no perpetual-redraw bug; but Detail (46 views) runs gpu p50 4 ms against Home's 15 ms at
 391 views — per-frame raster scales with mounted view count. Any fix must be measured on the panel, because
 the rig that produced our earlier "home is fine" number is the one that cannot see the defect.
+
+
+### R14 — the pre-roll gate measures the hub's own bookkeeping, not the network (owner: stream-handoff)
+
+A copy that was demonstrably moving bytes was declared dead. With the supervisor having just started this
+hub's own engine, `scripts/check-gateway-seam.mjs` scenario 5 shows the engine answering through the proxy
+(`PROXY TTFB … bytes=262144 note=keepwarm`; a direct open-ended curl of the same process pulls all 24 MB in
+0.45 s) while the press says:
+
+```
+PLAY RATE WARMING imdb:tt0000001 over=1124ms seeders=? need=0.0
+PLAY PREBUFFER    MB=0 sec=0 ms=1 complete=false targetMB=0
+PLAY COPY SILENT  presses=2 ms=1  the hub has had this copy open and never received a byte of it
+→ 404 "this copy has not handed the hub a single byte, 8 presses in a row"
+```
+
+Mechanism, in `core/readahead.js:preBuffer`: `target = min(c.preMB, needBps(copy.needMbps) ? preSec*bps : Infinity,
+copy.bound(c))`. An unmeasured copy carries a `needMbps` derived from `videoSize/duration` with duration
+missing (R8), about 0.04 Mbps, so the target is ~75 KB — printed as `targetMB=0`. Then `done()` includes
+`!copy.isActive()`, which is true a millisecond after `ensureReader` because the upstream read has not
+attached yet, so `waitFor` returns in **1 ms** with `held()=0` and `complete=false`. `index.js` answers 503
+warming, counts strikes (`PLAY_NOBYTE_TRIES`), and after a handful of presses returns a terminal 404 for a
+copy that plays fine. This is why G1 fails even when an engine exists: a cold hub plus a cold engine produces
+eight presses in five seconds and a black screen. Two requirements: judge an unmeasured copy against an
+absolute byte floor rather than a bitrate-derived target, and make `isActive()` mean "this box has an open
+read on the host" instead of "a reader was attached at this instant". Strikes must not accumulate when the
+target itself was degenerate.
+
+### R15 — "The Hub is already current" was a guess, and it was usually wrong (fixed by app-update)
+
+`hub/core/update.js` reported `behind: 0` for every case it could not measure — no upstream, detached HEAD,
+dirty tree, non-git install, failed fetch — and `HubUpdate.kt` tested `behind <= 0`, so a hub on a branch with
+no upstream announced itself up to date. Measured before/after on this checkout:
+
+```
+before: {"git":true,"branch":"launch-readiness","commit":"82e6ac0","dirty":true,"behind":0,"canUpdate":false}
+after:  {"state":"no-upstream","behind":0,"ahead":0,"dirty":true,"canUpdate":false,
+         "blocked":"this branch has no upstream branch to pull from, so \"up to date\" would be a guess"}
+```
+
+Now the answer is a state machine (`current|behind|diverged|dirty|detached|no-upstream|fetch-failed|nogit`)
+and the client decides through one predicate instead of a bare count. Version identity moved out of git hashes
+into a tracked `VERSION` (`channel/hubVersion/appVersionName/appVersionCode`) that `app/build.gradle` reads, so
+a tarball install can still say what it is. Personal slug removed from `Updates.kt`: update source precedence
+is hub-published APK → releases feed at the hub's reported remote (only when its host is blank or `*.github.com`)
+→ build-time property → nothing, and *nothing* is stated on screen rather than guessed. Device evidence: an
+offer dialog for a hub-published build, `canRequestPackageInstalls()` opening the permission screen **instead
+of** downloading 350 MB, then the system installer. Guard added by testing: if `DATA_DIR` is inside git
+tracking, self-update refuses, because a pull would overwrite settings.
+
+Still open after this package: `SettingsActivity.kt:739-740` equates `state.behind == 0` with "The Hub is
+already current" (false reassurance; belongs to the Settings rework), `:744` promises a restart unconditionally
+while the hub now reports `restarts`, `assembleRelease` refuses without signing properties, and an APK of
+**368 MB** means an accepted update on a TV is a minutes-long download — worth a delta or channel policy before
+launch. `launch-readiness` has no upstream branch, so hub self-update correctly does nothing until it gets one.
 
 
 ## Work packages (owners in the session that produced this branch)
