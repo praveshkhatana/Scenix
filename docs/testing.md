@@ -416,9 +416,25 @@ position is (`hub/core/readahead.js:466` hands a start equal to `total`, `parseR
 `{invalid:true}` at hub/index.js:1637, `serveLocalFile` emits the 416 at :1671-1675). Two consequences for gate
 authors: a range test placed *after* a full read tests a different state than a player's first request, so press
 the control case before consuming anything (this gate writes a third fixture file for exactly that); and the
-poisoning is not confined to the file that was read — measured in an earlier arrangement of the same gate,
-probing a never-opened file *after* another title had been served answered **416** too, 2/2 runs, before the probe
-was moved ahead of every read and went deterministic at 206.
+poisoning looked like it was not confined to the file that was read — probing a never-opened file *after* another
+title had been served answered **416** too (2/2 runs), before the probe was moved ahead of every read and went
+deterministic at 206. Treat that as an unexplained measurement, not a mechanism: `keyOf` is per-copy
+(`hash:fileId`, else `'u:' + sha1(url)` truncated — hub/core/readahead.js:1008-1013), so a shared copies map was not
+the cause; what a single Copy carries after a finished pass (`eof`, its end reason, `fileSize`) or `cfg().copies`
+eviction are the places left to look.
+
+Where that bug stands, measured at `13b1293`: the **range half is closed** — someone landed the fall-through in the
+body loop (hub/core/readahead.js:1632-1655) and all three open spellings now answer 206 with the correct
+`content-range` and `content-length`. The **body half is still open**: `content-length=300000 body=0/300000`, with
+the hub logging `READAHEAD REOPEN … held=0` then `PROXY CUT … cause=short-body endedBy=plan-start-past-end bytes=0`
+one millisecond later, which is too fast for a real refill. The stated contract for whoever lands it (playback-map):
+*"reopen after EOF answers from 0"*, and a 206 behind well-formed headers that carries no bytes is never a
+legitimate answer — an honest truncation is. [hub/test/play-decision-ladder.mjs](hub/test/play-decision-ladder.mjs)
+§3c reports the two halves as separate assertions (`RANGE HALF` / `BODY HALF`) so a partial fix reads as progress
+instead of an unchanged red; its `OPEN-TAIL NOTE` lines print status, content-range, content-length and actual body
+size every run. One trap inside the trail itself: `seekTo()` clears `eof` and `givenUp`
+(hub/core/readahead.js:284-290) but not the end-reason field `bb32f6e` added, so the next verdict line can reprint
+the *previous* state's `endedBy=plan-start-past-end` even when the plan now reads `start=0 < fileSize=300000`.
 
 `--quick` hides slow-tier reds. Gates marked `slow` are skipped by `node scripts/test-all.mjs --quick`, so a
 branch report of "48/53" says nothing about them: `play-decision-ladder.mjs` was 100% red across four solo runs

@@ -235,15 +235,22 @@ async function main() {
     // Every status up front: which spellings of the same window survive is the fact the fix needs, and a single
     // failing assertion would otherwise hide the other two.
     console.log(`OPEN-TAIL NOTE: after the copy has been served end to end — `
-      + openSpecs.map((o) => `${o.spec} -> ${o.res.status} body=${o.res.body.length}/${FIXTURE_BYTES.length - o.from} `
-        + `(${o.res.headers['content-range'] || 'no content-range'})`).join('; ')
+      + openSpecs.map((o) => `${o.spec} -> status=${o.res.status} content-range=${o.res.headers['content-range'] || '-'} `
+        + `content-length=${o.res.headers['content-length'] || '-'} body=${o.res.body.length}/${FIXTURE_BYTES.length - o.from}`).join('; ')
       + `; explicit bytes=0-${FIXTURE_BYTES.length - 1} on that same copy is answered in section 2 above`);
     const trail = hub.log().split('\n').filter((line) => /416|PROXY|READAHEAD|CUT/.test(line)).slice(-8).join('\n');
     for (const o of openSpecs) {
-      assert.equal(o.res.status, 206, `${o.spec} on the promised URL is a satisfiable range and must answer 206, `
-        + `got ${o.res.status} (content-range=${o.res.headers['content-range']}); the same request against a copy `
-        + `nothing has read yet answered ${freshAnswer})\nhub said:\n${trail}`);
-      assert.equal(o.res.body.length, FIXTURE_BYTES.length - o.from, `${o.spec} has to carry the rest of the file`);
+      assert.equal(o.res.status, 206, `RANGE HALF — ${o.spec} on the promised URL is a satisfiable range and must `
+        + `answer 206, got ${o.res.status} (content-range=${o.res.headers['content-range']}); the same request against `
+        + `a copy nothing has read yet answered ${freshAnswer})\nhub said:\n${trail}`);
+      // The body half is a separate contract from the header half: per playback-map's stated intent, "reopen after
+      // EOF answers from 0" is what content-range already promises, and a 206 behind good headers that carries no
+      // bytes is never a legitimate answer — the honest alternative is a truncation a player can react to. Kept as
+      // its own assertion so a partial fix reads as progress in this line rather than as the same red.
+      assert.equal(o.res.body.length, FIXTURE_BYTES.length - o.from,
+        `BODY HALF — ${o.spec} was answered ${o.res.status} with content-range=${o.res.headers['content-range']} `
+        + `(promising ${FIXTURE_BYTES.length - o.from} bytes) but carried ${o.res.body.length}. Headers and bytes `
+        + 'disagree; the hub says which door closed below.\nhub said:\n' + trail);
       assert.ok(o.res.body.equals(FIXTURE_BYTES.subarray(o.from)), `${o.spec} has to carry the right bytes`);
     }
 
