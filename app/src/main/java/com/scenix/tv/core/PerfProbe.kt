@@ -40,7 +40,7 @@ object PerfProbe {
     const val TAG = "ScenixPerf"
 
     /** Frame budget in ns; frames over it get a line. Overridable for a 30 fps panel. */
-    private var budgetNs = 16_600_000L
+    @PublishedApi internal var budgetNs = 16_600_000L
 
     @PublishedApi internal var enabled = false
 
@@ -175,7 +175,10 @@ object PerfProbe {
         } finally {
             recClose(label, t0)
             val took = (System.nanoTime() - t0) / 1e6
-            if (took >= budgetMs) Log.i(TAG, "span $label ${String.format(java.util.Locale.US, "%.1fms", took)}")
+            // The caller's budget is only a floor. When debug.scenix.perf.ms arms a lower threshold, span names must
+            // surface there too: at emulator scale a settings plate costs ~1ms and would stay silent in logcat while
+            // the panel pays 20ms for the same view — the one number that scales is the one worth reading on both.
+            if (took >= minOf(budgetMs, budgetNs / 1e6)) Log.i(TAG, "span $label ${String.format(java.util.Locale.US, "%.1fms", took)}")
         }
         return out
     }
