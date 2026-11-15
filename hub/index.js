@@ -3530,6 +3530,22 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
     - (heldNow(s) && !engineHas(s) ? 1 : 0)
     + swarmTier(s)
     + (provenDead(s) ? 2 : 0);
+
+  // task-21, measured not argued: rankDown welds two kinds of fact together - a PENALTY (down, no seeders,
+  // undecodable codec, wrong release name, dead strikes) and a BONUS for copies the engine already read or is
+  // already holding (the two negative terms above, plus a held branch inside swarmTier). The owner thread that
+  // opened this started because the same wrong-language copy won twice in a row on warmth alone, so the bonus
+  // may deserve to stop outranking the household's audio language while the penalty stays first. SEAT_HOLD_BONUS
+  // selects where the bonus sits; `first` is tonight's behaviour exactly, and the other two orders move ONLY
+  // these two explicit terms - swarmTier's held component still rides inside the first tier and needs its own
+  // split by whoever owns that function. Numbers for all three orders are what the ruling needs; today's
+  // fixtures cannot separate `after-lang` from `after-fit`, because fitRank abstains (-1 for every seat) when
+  // the pipe was never measured through this hub.
+  const holdBonus = (s) => -(engineHas(s) ? 1 : 0) - (heldNow(s) && !engineHas(s) ? 1 : 0);
+  const HOLD_BONUS_ORDER = ['first', 'after-lang', 'after-fit'].includes(process.env.SEAT_HOLD_BONUS)
+    ? process.env.SEAT_HOLD_BONUS : 'first';
+  const rankBase = (x) => (HOLD_BONUS_ORDER === 'first' ? rankDown(x) : rankDown(x) - holdBonus(x));
+  const holdSeat = (x) => (HOLD_BONUS_ORDER === 'first' ? 0 : holdBonus(x));
   // When every copy measured down, the fallback is not the first one the walk happened to meet: it is
   // the copy that asks the least of the link. An adult HLS source hands the hub four separate rungs
   // (1080p/720p/480p/240p); the 1080p one needs ~8 Mbps, measured 0 in its window, and was handed to
@@ -3684,7 +3700,11 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
   // it may not promote past one. Reordering by fit alone let a dead hoster link and an aggregator's
   // wrong-title answer keep the two front seats of a 13-copy title - they are HTTP (fit -1) so they
   // led every time, while five working torrent copies waited below the 5-second budget.
-  queue.sort((a, b) => (rankDown(a) - rankDown(b)) || (langSeat(a) - langSeat(b)) || (fitRank(a) - fitRank(b))
+  queue.sort((a, b) => (rankBase(a) - rankBase(b))
+    || (HOLD_BONUS_ORDER === 'after-lang' ? (holdSeat(a) - holdSeat(b)) : 0)
+    || (langSeat(a) - langSeat(b))
+    || (HOLD_BONUS_ORDER === 'after-fit' ? (holdSeat(a) - holdSeat(b)) : 0)
+    || (fitRank(a) - fitRank(b))
     // Last, and only between two copies of the SAME level: the owner's order inside a tier is fewer bytes
     // first, then the healthier swarm. Ahead of it sit liveness, the household's audio language and what
     // the link can feed, because on this owner's list those outrank "fewer bytes" (their words: within one
@@ -3715,7 +3735,11 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
   // and the answer is either that copy or an honest refusal. Copies past the first seats are only
   // woken by an automatic walk.
   const spare = explicit ? [] : ranked.slice(PLAY_MAX_TRIES)
-    .sort((a, b) => (rankDown(a) - rankDown(b)) || (langSeat(a) - langSeat(b)) || (fitRank(a) - fitRank(b))
+    .sort((a, b) => (rankBase(a) - rankBase(b))
+      || (HOLD_BONUS_ORDER === 'after-lang' ? (holdSeat(a) - holdSeat(b)) : 0)
+      || (langSeat(a) - langSeat(b))
+      || (HOLD_BONUS_ORDER === 'after-fit' ? (holdSeat(a) - holdSeat(b)) : 0)
+      || (fitRank(a) - fitRank(b))
       || qualityCore.tierOrderCompare(a, b));
 
   const deadline = Date.now() + PLAY_TOTAL_BUDGET_MS;
