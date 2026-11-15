@@ -474,4 +474,11 @@ if (JSON_OUT) {
   console.log(`\nwrote ${JSON_OUT}${SHOTS ? `   screenshots in ${SHOTS}` : ''}`);
 }
 console.log(fail ? `\nRESULT: ${fail} phase(s) FAIL, ${warn} warn` : `\nRESULT: PASS (${warn} warn)`);
+// This harness runs against a device other agents are using, and the probe switches it arms are read-once
+// per process — leaving `debug.scenix.perf 1` armed made a later measurement by someone else look like mine.
+if (!process.argv.includes('--keep-props')) {
+  for (const pr of ['debug.scenix.perf', 'debug.scenix.perf.every', 'debug.scenix.perf.ms', 'debug.scenix.abl']) shell(`setprop ${pr} ""`);
+  console.log('props   debug.scenix.* cleared for the next user of this device (--keep-props to leave them armed)');
+}
+
 process.exit(fail ? 1 : 0);
