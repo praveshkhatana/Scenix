@@ -293,14 +293,30 @@ offers more than 50 peers, eight malformed dictionaries are survivable, a loopba
 sees us advertise it on our side too (`m={"ht":1,"ut_metadata":2,"ut_pex":3}`), we send on *their* negotiated id
 and read theirs on ours, inbound answers land in the candidate queue as `src=pex`, `dropped` is understood but
 non-destructive, and a private swarm neither sends nor accepts. The suite also pins the shipped default off, with
-the table above as its justification. **183 → 205 checks.**
+the table above as its justification. **183 → 205 → 222 checks** across this turn's three commits.
 
 If μTP lands, PEX becomes worth re-measuring: μTP changes reachability, which is the axis these numbers say we
 are actually short on.
 
+### Counters that survive their own connections
+
+`reqOut` and `pieceIn` are sums over the connections alive at the instant of the poll. On a scanner-heavy swarm
+that is a misleading instrument: two consecutive live samples printed `reqOut=0 pieceIn=0` while the same torrent
+had already moved 27-33 MiB, because every peer that had done the requesting had been replaced between samples.
+The swarm now keeps monotone totals beside them — `requestsSent`, `blocksReceived`, `rejectsSeen` — declared to
+zero in the constructor so the published shape never depends on which events have fired yet (same reasoning for
+the PEX counters, which ship switched off). Peerwire gained one notification line so REJECT reaches the swarm
+instead of dying with the connection. Measured with the new labels: `sent=270 got=43 rej=0 reqOut=0 pieceIn=0`.
+
+Four of these fields are now a cross-repo contract: `peers`, `unchoked`, `reqOut`, `pieceIn` are what
+`gateway.prepare` reads to decide whether a press gets one longer wait (`GATEWAY_WARM_EXTEND_MS`, landed as
+`7811c6f`), and `scripts/fake-torrent-engine.mjs` publishes the identical names. The suite asserts them through
+`Torrent.record()` — the object the hub actually polls — not merely `Swarm.health()`, so a rename cannot pass
+every internal test and still starve the readiness rule at a viewer's press.
+
 ### How the live half of this is gated
 
-The socket-free suite (`scripts/check-builtin-engine-offline.mjs`, 205 checks, loopback sockets only — no internet, no time-of-day luck) is the per-PR gate: it is
+The socket-free suite (`scripts/check-builtin-engine-offline.mjs`, 222 checks, loopback sockets only — no internet, no time-of-day luck) is the per-PR gate: it is
 deterministic, needs no network, and covers the parser, teardown, budget and routing regressions that a live run
 cannot see. `scripts/check-builtin-engine.mjs` is opt-in (`LIVE_SWARM=1`) and is deliberately **not** in the
 per-PR gate, because an evening swarm on this box degrades by an order of magnitude hour over hour — one run
