@@ -3497,11 +3497,14 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
     }
     await engineHoldings(want, identity, held);
   }
-  const seated = tierSeats.slice().sort((a, b) => rankDown(a) - rankDown(b)
-    // Inside one picture level the owner's own order decides who gets a seat: smaller file first, then
-    // the healthier swarm (core/quality.js). Bitrate ramps slowly at the start of a torrent, so the copy
-    // that has to move fewer bytes is the one that reaches playable first.
-    || qualityCore.withinTierCompare(a, b));
+  const seated = tierSeats.slice().sort((a, b) => rankDown(a) - rankDown(b));
+  // The seats arrive from the ranking rule already ordered inside each picture level — core/quality.js
+  // `withinTierCompare` is the last term of that rule's own sort, and this sort is stable, so "smaller
+  // file first, then the healthier swarm" survives into the cut without this line repeating it. It does
+  // NOT belong here as an active tiebreak: read across bands it hands a roomy link the 120 MB 480p copy
+  // instead of the 1080p one (measured: scripts/check-client-torrent-handoff.mjs went 21/22), and it also
+  // steps over a household's audio preference, which outranks picture size (scripts/check-seat-language-
+  // ranking.mjs, 5/6 when size was consulted across bands). Language and fit reorder this queue below.
   // The whole ranked walk is kept: an ordinary press only seats PLAY_MAX_TRIES copies, but a minted link
   // refused below may wake one more copy from further down the same ranking (bounded by the retry count).
   const ranked = explicit ? [source] : seated.slice();
@@ -3629,7 +3632,12 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
   // it may not promote past one. Reordering by fit alone let a dead hoster link and an aggregator's
   // wrong-title answer keep the two front seats of a 13-copy title - they are HTTP (fit -1) so they
   // led every time, while five working torrent copies waited below the 5-second budget.
-  queue.sort((a, b) => (rankDown(a) - rankDown(b)) || (langSeat(a) - langSeat(b)) || (fitRank(a) - fitRank(b)));
+  queue.sort((a, b) => (rankDown(a) - rankDown(b)) || (langSeat(a) - langSeat(b)) || (fitRank(a) - fitRank(b))
+    // Last, and only between two copies of the SAME level: the owner's order inside a tier is fewer bytes
+    // first, then the healthier swarm. Ahead of it sit liveness, the household's audio language and what
+    // the link can feed, because on this owner's list those outrank "fewer bytes" (their words: within one
+    // tier smaller first; and the language gate at scripts/check-seat-language-ranking.mjs).
+    || qualityCore.tierOrderCompare(a, b));
   if (process.env.PLAY_DEBUG) {
     const seenLink = seatLinkMbps();
     log('PLAY QUEUE', identity, queue.length + ' seats: '
@@ -3655,7 +3663,8 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
   // and the answer is either that copy or an honest refusal. Copies past the first seats are only
   // woken by an automatic walk.
   const spare = explicit ? [] : ranked.slice(PLAY_MAX_TRIES)
-    .sort((a, b) => (rankDown(a) - rankDown(b)) || (langSeat(a) - langSeat(b)) || (fitRank(a) - fitRank(b)));
+    .sort((a, b) => (rankDown(a) - rankDown(b)) || (langSeat(a) - langSeat(b)) || (fitRank(a) - fitRank(b))
+      || qualityCore.tierOrderCompare(a, b));
 
   const deadline = Date.now() + PLAY_TOTAL_BUDGET_MS;
   const tried = [];

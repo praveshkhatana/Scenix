@@ -32,6 +32,9 @@ const { URL, URLSearchParams } = require('url');
 
 const settings = require('./settings');
 const langdb = require('./langdb');
+// Aliased `qual`: `quality` is the name of the per-stream quality string inside parseStream, and a module
+// that shadows itself there would read as a string where a table is meant.
+const qual = require('./quality');
 
 const ROOT = path.join(__dirname, '..');
 const DATA_DIR = process.env.DATA_DIR || path.join(ROOT, 'data');
@@ -1288,7 +1291,9 @@ function riskOf(seeders) {
   return '0.9x';
 }
 
-const QUALITY_RANK = { '2160p': 5, '1080p': 4, '720p': 3, '480p': 2, '360p': 1 };
+// The picture ladder lives in core/quality.js — one table for the addon shelf, the ranking rule and the
+// clients, so `1440p` means the same ordinal in all three instead of being "unknown" here and "4K-ish"
+// there. `quality.rankOf(null)` is 0, which is what an unlabelled row has always scored.
 
 // What a fetchable media file looks like once you strip the addon's query string. Anything http that
 // does not match is a page the viewer has to open, not a stream the player can read.
@@ -1392,9 +1397,16 @@ function parseStream(entry) {
   const link = !torrent && Boolean(direct) && (!looksLikeMedia || (!entry.url && Boolean(entry.externalUrl)));
 
   const firstLine = (nameLines[0] || '').trim();
+  // The band this copy belongs to, resolved once here where every text is still in hand — the addon's own
+  // quality field, then the release name (`Titan.VII.2024.CAM.480p.x264`, `S01E05.1080p.HDTV`), which is
+  // what the projection below keeps. A row whose name states no size keeps `band: null`: an unstated size
+  // stays out of the band spread rather than becoming a fake "unknown" band of its own.
+  const releaseText = [tag, desc, hints.filename || ''].join(' · ');
+  const band = qual.bandOf(quality || '') || qual.bandOf(releaseText) || null;
+  const grade = qual.gradeOf(releaseText);
   const label = link
     ? (firstLine || 'watch on ' + (direct ? String(direct).split('/')[2] : 'service')).slice(0, 60)
-    : ([quality || (torrent ? 'torrent' : 'stream'), humanSize(sizeBytes)].filter(Boolean).join(' · ')
+    : ([band || quality || (torrent ? 'torrent' : 'stream'), humanSize(sizeBytes)].filter(Boolean).join(' · ')
       || firstLine.slice(0, 60) || 'stream');
 
   // Audio language is rarely stated in the stream name; when it is, the ranking rule can use it. A
@@ -1410,6 +1422,15 @@ function parseStream(entry) {
     link, // a service page, not a file: kept in the list, never picked by play()
     label,
     quality,
+    band,
+    bandRank: qual.rankOf(band),
+    // CAM / TS / SCREENER / DVD / WEB / BluRay, read off the release name (core/quality.js). Independent of
+    // `band`: a 1080p CAM is a sharpened camcorder print and a 720p BluRay beats it, and the owner reads
+    // both to choose. Null when the name states nothing — inventing a grade here is how a cam print gets
+    // presented as a decent rip.
+    grade: grade ? grade.grade : null,
+    gradeName: grade ? grade.gradeName : null,
+    gradeRank: grade ? grade.gradeRank : null,
     sizeBytes,
     risk: torrent ? riskOf(seeders) : null,
     langs,
@@ -1440,6 +1461,11 @@ function sourcesFromStreams(addonId, body) {
       kind: t.kind,
       link: t.link || null, // true = a link to a service page, not a file the player can open
       quality: t.quality,
+      band: t.band || null,
+      bandRank: t.bandRank || 0,
+      grade: t.grade || null,
+      gradeName: t.gradeName || null,
+      gradeRank: t.gradeRank || null,
       sizeBytes: t.sizeBytes,
       risk: t.risk,
       // The swarm count as the addon states it. `risk` is a lossy encoding of the same number, and the
@@ -1450,7 +1476,7 @@ function sourcesFromStreams(addonId, body) {
     });
     byLabel.set(t.label, t);
   }
-  sources.sort((a, b) => (QUALITY_RANK[b.quality] || 0) - (QUALITY_RANK[a.quality] || 0)
+  sources.sort((a, b) => qual.rankOf(b.band || b.quality) - qual.rankOf(a.band || a.quality)
     || ((byLabel.get(b.label) || {}).seeders || 0) - ((byLabel.get(a.label) || {}).seeders || 0));
   return { sources: spreadAcrossBands(sources), byLabel };
 }
@@ -1468,14 +1494,14 @@ const UNKNOWN_BAND_CAP = 2; // a band where quality is only guesswork never take
 
 function spreadAcrossBands(sources) {
   const MAX_SOURCES = maxSources(); // read once: the shares must add up to one number
-  const bands = new Map(); // quality -> that band's sources, healthiest swarm first
+  const bands = new Map(); // band -> that band's sources, healthiest swarm first
   for (const s of sources) {
-    const key = s.quality || 'unknown';
+    const key = s.band || s.quality || 'unknown';
     if (!bands.has(key)) bands.set(key, []);
     bands.get(key).push(s);
   }
   const known = [...bands.keys()].filter((k) => k !== 'unknown')
-    .sort((a, b) => (QUALITY_RANK[b] || 0) - (QUALITY_RANK[a] || 0));
+    .sort((a, b) => qual.rankOf(b) - qual.rankOf(a));
   const order = [...known, ...(bands.has('unknown') ? ['unknown'] : [])];
   const cap = new Map();
   known.forEach((key, i) => cap.set(key, Math.ceil(MAX_SOURCES * (BAND_SHARE[i] || 0))));
