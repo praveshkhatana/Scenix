@@ -133,8 +133,15 @@ baseline anyone should chase.
 - `--list` — print the discovery result: gates per tier, quarantined gates with their expected-red labels,
   skipped gates with reasons, and the device-only scripts that are never run.
 - `--jobs N` — parallelism (default `cpus − 1`). Hub-booting gates need ports and CPU; on a laptop with 16
-  cores the default starves them, so use `--jobs 6` when measuring anything that boots a hub. CI runners have
-  ~4 cores and are fine with the default.
+  cores the default starves them, so use `--jobs 6` when measuring anything that boots a hub. CI runners have ~4 cores and are fine with the default.
+- Gates listed in `ISOLATED` (`scripts/test-all.mjs`) run **last, one at a time, with nothing else on the box**.
+  They are gates whose assertions name an absolute duration, and an absolute duration measures the machine as
+  much as the product: the seam's *a copy the viewer had open answers Play without waiting on metadata* bar is
+  2000 ms, and the same build reads **1530 ms** on a quiet laptop (its own record prints `load1min=9.39`) but
+  **3940–5020 ms** while other gates' hubs are awake — qa-runner's samples, and lead's box saw
+  2255/3245/4015/6074 ms the same day. The fix is a quiet machine, not a wider bar: a warm press that really
+  takes six seconds is the felt failure that label exists for. A red on an isolated gate is therefore a
+  regression, never scheduling; the table marks those rows `(alone)`.
 
 ## Adding a check (the only rule)
 

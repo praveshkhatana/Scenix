@@ -73,6 +73,17 @@ const GATE_ENV = new Map([
   ['check-gateway-seam.mjs', { GS_GATEWAY: 'auto' }],
 ]);
 
+/**
+ * Gates that judge an absolute wall-clock number are run last, one at a time, with nothing else on the box.
+ * This is not a speed concession: a bar like "a copy the viewer already opened answers Play in under two
+ * seconds" measures the laptop's contention as much as the product, and qa-runner measured the same assertion
+ * at 1537 ms on an idle machine and 3940-5020 ms once other gates shared it. Loosening the bar would mute a
+ * real felt failure; giving it a quiet machine keeps the bar exactly where it is. Listed gates still run in
+ * full, still fail the run, and their output says they ran alone — so a red on an isolated gate is a real
+ * regression, never a scheduling accident.
+ */
+const ISOLATED = new Set(['check-gateway-seam.mjs']);
+
 /** Not runnable on a machine with no TV, no browser or no household hub. Skipped with the reason printed. */
 const SKIPPED = new Map([
   ['check-adult-playback.js', {
@@ -395,7 +406,13 @@ async function main() {
   console.log(`${pad('GATE', width)}${pad('TIER', 15)}${pad('RESULT', 8)}WALL`);
 
   const results = [];
-  const queue = wanted.slice();
+  // Gates whose verdicts carry an absolute timing budget run after everything else, alone. Their numbers
+  // move with contention rather than behaviour, so sharing the machine with them turns a green branch red
+  // for a reason no one can act on. The cost is wall time only: nothing is skipped and no bar is lowered.
+  const solo = wanted.filter((check) => ISOLATED.has(check.name));
+  const crowd = wanted.filter((check) => !ISOLATED.has(check.name));
+  console.log(`test-all: ${solo.length} gate(s) will run alone at the end (they judge wall-clock numbers)`);
+  const queue = crowd.slice();
   const workers = Array.from({ length: Math.min(jobs, queue.length) }, async () => {
     while (queue.length) {
       const check = queue.shift();
@@ -407,6 +424,12 @@ async function main() {
     }
   });
   await Promise.all(workers);
+  for (const check of solo) {
+    const result = await run(check, 0);
+    results.push(result);
+    const mark = `${result.status}${result.killedBy ? ` (${result.killedBy})` : ''}`;
+    console.log(`${pad(result.check.name, width)}${pad(result.check.tier, 18)}${pad(mark, 8)}${result.seconds.toFixed(2)}s (alone)`);
+  }
 
   results.sort((a, b) => a.check.name.localeCompare(b.check.name));
   const okStatuses = new Set(['PASS', 'XFAIL', 'XPASS']);
