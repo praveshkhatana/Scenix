@@ -2847,9 +2847,16 @@ function listAlternatives(candidates, source, title, ep = null) {
       ? Object.assign({}, s, { mislabeled: true }) : s
   ));
   flagged.sort((a, b) => (a.mislabeled === true ? 1 : 0) - (b.mislabeled === true ? 1 : 0));
-  return flagged.slice(0, ALT_MAX).map((s) => (
-    s.resolution ? s : Object.assign({}, s, { resolution: resolutionOf(s) })
-  ));
+  return flagged.slice(0, ALT_MAX).map((s) => {
+    const o = s.resolution ? s : Object.assign({}, s, { resolution: resolutionOf(s) });
+    // The picker needs to say which copy speaks the household's language before anyone presses it.
+    // Measured tracks only - a filename claim ("Hindi Dub") is not evidence, same rule as hasAudioTrack.
+    const langs = (Array.isArray(o.audioTracks) ? o.audioTracks : [])
+      .map((t) => (t && media.langOf(t.language)) || null).filter(Boolean);
+    const uniq = Array.from(new Set(langs));
+    if (!uniq.length) return o;
+    return o === s ? Object.assign({}, o, { audioLanguages: uniq }) : Object.assign(o, { audioLanguages: uniq });
+  });
 }
 
 /**
@@ -3386,6 +3393,22 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
   // measured tonight, the panel's read of this hub ran at 23 Mbps through loopback while the swarm behind
   // the hub carried 0.7, so a client's own downlink number describes a different pipe and seats nothing.
   const seatLinkMbps = () => swarmMbps;
+  // Language belongs to the copy, so it has to be weighed where copies are weighed - not only after a
+  // copy is chosen, which is what the post-hoc track pick at the answer stage does today (byPref/desiredLang
+  // far below). A household that asks for Hindi gets a 720p copy whose measured track list contains Hindi
+  // ahead of an English-only 1080p copy; a copy whose audio tracks were never probed abstains rather than
+  // being guessed at, exactly like `link == null` does in fitRank. This demotes provably-wrong copies; it
+  // never promotes past a rankDown tier, and it reads prefAudio, the same resolved household list the
+  // answer stage uses, so there is one source for the number.
+  const wantLang = (Array.isArray(prefAudio) ? prefAudio : []).filter(Boolean);
+  const langSeat = (x) => {
+    if (!wantLang.length) return 0;
+    const tracks = x && Array.isArray(x.audioTracks) ? x.audioTracks : [];
+    if (!tracks.length) return 0;                 // nothing measured: no opinion either way
+    return wantLang.some((l) => hasAudioTrack(x, l)) ? 0 : 1;
+  };
+  const langCarries = (list) => list.filter((x) => wantLang.length && Array.isArray(x && x.audioTracks)
+    && x.audioTracks.length && wantLang.some((l) => hasAudioTrack(x, l))).length;
   const fitRank = (s) => {
     // On this device a copy larger than its free cache minus the reserve it keeps for everything else
     // does not fit, whatever the swarm says: its own engine refuses it, after the press has spent its
@@ -3432,7 +3455,7 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
   // it may not promote past one. Reordering by fit alone let a dead hoster link and an aggregator's
   // wrong-title answer keep the two front seats of a 13-copy title - they are HTTP (fit -1) so they
   // led every time, while five working torrent copies waited below the 5-second budget.
-  queue.sort((a, b) => (rankDown(a) - rankDown(b)) || (fitRank(a) - fitRank(b)));
+  queue.sort((a, b) => (rankDown(a) - rankDown(b)) || (langSeat(a) - langSeat(b)) || (fitRank(a) - fitRank(b)));
   if (process.env.PLAY_DEBUG) {
     const seenLink = seatLinkMbps();
     log('PLAY QUEUE', identity, queue.length + ' seats: '
@@ -3441,13 +3464,19 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
       // Which number ordered this walk, so "why did the 2160p lose" is answered from the log rather than
       // argued about. Copies demoted by the margin are never tried, so they never appear in tried[].
       + ' | link=' + (seenLink == null ? 'unknown' : seenLink.toFixed(2))
-      + ' fits-under=' + (seenLink == null ? '?' : (seenLink * fitCeiling).toFixed(2)));
+      + ' fits-under=' + (seenLink == null ? '?' : (seenLink * fitCeiling).toFixed(2))
+      // Which languages this household asked for and how many of these seats actually carry them, so
+      // "why did the 1080p lose" is answered from the line too. Unprobed copies are counted as unknown
+      // rather than as missing.
+      + ' | langs=' + (wantLang.length ? wantLang.join(',') : 'none-asked')
+      + ' carry=' + langCarries(queue)
+      + '/' + queue.filter((x) => Array.isArray(x && x.audioTracks) && x.audioTracks.length).length);
   }
   // An explicit copy is the only copy this press may start: "try this copy" is a person's decision,
   // and the answer is either that copy or an honest refusal. Copies past the first seats are only
   // woken by an automatic walk.
   const spare = explicit ? [] : ranked.slice(PLAY_MAX_TRIES)
-    .sort((a, b) => (rankDown(a) - rankDown(b)) || (fitRank(a) - fitRank(b)));
+    .sort((a, b) => (rankDown(a) - rankDown(b)) || (langSeat(a) - langSeat(b)) || (fitRank(a) - fitRank(b)));
 
   const deadline = Date.now() + PLAY_TOTAL_BUDGET_MS;
   const tried = [];
