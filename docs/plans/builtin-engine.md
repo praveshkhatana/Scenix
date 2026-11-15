@@ -216,17 +216,55 @@ the same rule expressed as 512 pieces would have meant 2 GB on a 4 MiB-piece YTS
   (`mode=gateway … /play/f13d1f03374…/0`) but every read failed: `HEAD 503 after 45 s` (the hub proxy's own
   ceiling), `SEEK 502 after 13.0 s` (this engine's read budget). At that moment the torrent reported
   `peers=29 attempted=949 hsOk=37 bad=385 silences=156 skipBad=368 withBitfield=5 unchoked=0 reqOut=360
-  pieceIn=0 rejected=324`. In plain words: peers never unchoked us, and the few that spoke the fast extension
-  rejected every block we asked for. Nothing arrived, so nothing could be served. That is a peer-supply result,
-  not a wire or disk result, and it is reported as such rather than averaged away.
+  pieceIn=0 rejected=324`. Read at the time as peer supply, and written up here that way — which was wrong: see
+  the next section. The counters were right, the explanation was ours.
 * Caveat for anyone reproducing this: this machine already runs a real TorrServer binary on **:8090**
   (process `TorrServe`). With `GATEWAY=auto` the hub adopts whatever answers 8090 and reports
   `engineKind=external`, so "forced builtin" has to name a port nothing else holds. Numbers above were taken
   against `:8199` and attributed by matching the engine's own log lines to the hash the press returned.
 
+### Two protocol defects that only an honest peer can see
+
+Both were invisible to every tool built on our own client, because both directions read the same table. A
+hand-driven loopback peer speaking plain BEP 3 now gates them (`honestPeerRoundtrip`).
+
+* **`INTERESTED` and `UNCHOKE` had their message numbers swapped** (we had 1/2, BEP 3 says 1 unchoke,
+  2 interested). So our interest reached a real client as an unchoke — tit-for-tat peers never recorded us as
+  interesting and left us choked (`unchoked=0` across ~950 handshake attempts); their UNCHOKE arrived as
+  "interested", so we kept believing we were choked and never resumed on it; and their INTERESTED arrived as
+  UNCHOKE, so we pipelined REQUESTs at peers that still had us choked and collected REJECT frames
+  (`rejected=324`, `pieceIn=0`). Only BEP 6 fast-capable peers ever answered, which is exactly what the counter
+  set looked like.
+* **Every upload threw.** `sendPiece` wrote three UInt32BE fields into a 9-byte header, but BEP 3's piece
+  payload is index, begin, then bytes — the length comes from the frame. A peer asking us for a block raised
+  `ERR_OUT_OF_RANGE` inside the socket data handler, `uploaded` could only ever read 0, and a client that
+  uploads nothing is a client honest peers have no reason to unchoke.
+
+Measured on one machine minutes apart, same Debian netinst magnet, before → after:
+
+| quantity | before | after |
+| --- | --- | --- |
+| live gate result | 7/14 checks | **10/14 checks** |
+| swarm at the sustained sample | peers=51 hsOk=60 unchoked=0 reqOut=0 pieceIn=0 rejected=0 downloaded=0 MiB | peers=23 attempted=279 hsOk=76 **unchoked=12 reqOut=1841 pieceIn=1704 rejected=0 downloaded=78 MiB** |
+| sustained while a reader pulled | **0.0 Mbps** | **12.1 Mbps** |
+| unattended engine, first 75 s | (pre-roll arm: 47.3 MB verified by t=80 s) | **263.0 MiB verified = 1,052/3,024 pieces, progress 34.8%, ≈28 Mbps**, `badPieces=0`, one connected seeder, `unchoked` 5 at t=5 s and 30 by t=35 s |
+| cold head read | 502 at 13.0 s | still 502 at 13.0 s — the first peer bitfield on this swarm arrived at t≈14 s (`withBitfield=3`), and BEP 3 forbids requesting from a peer that has not described itself |
+
+So the transport is not the ceiling: when peers are willing to serve us we now move 12-28 Mbps. The remaining
+cold-start problem is *acquisition latency* — nothing can be requested until a peer sends its bitfield, and on a
+movie swarm tonight that never happened at all (48 connections, `withBitfield=0`, one unchoked).
+
+Re-running the hub-mode press on current HEAD (fresh engine cache, same title): metadata arrived in
+`ms=10195 / 10994 / 51778` with DHT supplying 58-103 addresses; the press handed a URL in 8.4 s; the head read
+through the hub proxy answered **206 with first byte in 5 ms** and the re-read in 3 ms (pre-roll had filled the
+head window); the far seek to 356 MB answered 502 at 13.0 s for that copy — labelled by its own counters,
+`peers=48 unchoked=1 withBitfield=0 reqOut=0 pieceIn=0 downloaded=22 MiB`. A Range-less GET, which is what
+media3 sends before it knows the file length, answers 200 direct and 206 through the proxy, streaming from
+byte 0 — no 416 in either path.
+
 ### How the live half of this is gated
 
-The socket-free suite (`scripts/check-builtin-engine-offline.mjs`, 167 checks) is the per-PR gate: it is
+The socket-free suite (`scripts/check-builtin-engine-offline.mjs`, 183 checks, loopback sockets only — no internet, no time-of-day luck) is the per-PR gate: it is
 deterministic, needs no network, and covers the parser, teardown, budget and routing regressions that a live run
 cannot see. `scripts/check-builtin-engine.mjs` is opt-in (`LIVE_SWARM=1`) and is deliberately **not** in the
 per-PR gate, because an evening swarm on this box degrades by an order of magnitude hour over hour — one run
