@@ -441,16 +441,28 @@ copy never does. It also explains the misleading stamp without needing a separat
 planning loop without `markEof` while bytes are still owed, leaving `eof` to the paths that know bytes arrived
 (`pos-reached-known-end`, and the `asked-past-known-end` guard at :304).
 
+**Closed at `ae079d4`** (playback-map): the guard at [readahead.js:466](hub/core/readahead.js#L466) breaks out of the
+planning loop without `markEof("plan-start-past-end")` while bytes are still owed, so end-of-copy may come only from
+paths that know about actual bytes (`pos-reached-known-end`, or :304 `asked-past-known-end` when the *request* starts
+past the end). Verified on this box at HEAD `be88cd5`: the ladder passes in 1.00 s with `body=300000/300000`,
+`299000/299000`, `200000/200000` across the three open spellings and no `HEADER AGREEMENT` line; gateway-seam 74.69 s,
+play-rate-memo 80.32 s, seat-liveness 25.33 s and client-torrent-handoff 17.63 s also pass — 5/5 strict in 180.35 s.
+The size-knowledge story retires my "state poisoning" framing: the untouched-control measurement was right, the
+inference about shared plan state was not.
+
 The gate pins the invariant that makes "silently empty" illegal under **either** design — reopen-from-0 or an honest
 truncation that shortens its own headers: any response stating a `Content-Length` must deliver exactly that many
 bytes, checked on the explicit `bytes=100-199` read, on the plain GET, and on all three open tails. Reading this
 gate after a fix: the two `OPEN-TAIL NOTE` lines should go from `content-length=300000 body=0/300000` to matching
 numbers for all three spellings, with `RANGE HALF` already green and no `HEADER AGREEMENT` line appearing.
 
-`--quick` hides slow-tier reds. Gates marked `slow` are skipped by `node scripts/test-all.mjs --quick`, so a
-branch report of "48/53" says nothing about them: `play-decision-ladder.mjs` was 100% red across four solo runs
-while every quick sweep on this box looked clean. Quote the tier when reporting a count, and run
-`--full --only <gate>` for anything in the slow list before filing it as flaky.
+Tier labels rot, and a stale one hides a red. Gates marked `slow` are skipped by `--quick`, so tonight's "48/53"
+said nothing about a ladder that was red in 7/7 solo runs; the runner now prints
+`NOT RUN BY THIS SWEEP, status unknown (N): …` to make the gap visible (`13b1293`). The better remedy is keeping the
+label honest: the ladder had been filed at "~20 s" long after it last cost that — re-timed green at **1.03-1.20 s**, it
+is back in the quick tier (`be88cd5`) where a one-second gate belongs, and quick sweeps on this box went from 49/53 to
+**49/54** with the ladder measured and passing. Re-measure any tier label older than a few weeks before trusting the
+skip, and quote tiers when reporting a count.
 
 A fixture engine whose list route answers nothing teaches warmth late. `gateway.resident()` filters hashes by
 `/^[0-9a-f]{40}$/` after lowercasing and asks the engine which torrents it holds; an engine answering
