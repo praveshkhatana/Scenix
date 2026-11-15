@@ -11,6 +11,7 @@
  *   ADB=/opt/homebrew/bin/adb DEV=emulator-5554 HUB_URL=http://10.0.2.2:8791 node scripts/tvwalk.mjs --steps 12
  *   ... --screen settings|home        # which list to walk (default settings)
  *   ... --gap <ms>                    # probe threshold for naming stalls (default 24)
+ *   ... --profile <id>                # open Browse inside that household instead of stopping at the picker
  */
 import { spawnSync } from 'node:child_process';
 const ADB = process.env.ADB || 'adb';
@@ -40,6 +41,13 @@ function toScreen() {
 }
 
 sh(`setprop debug.scenix.perf 1`); sh(`setprop debug.scenix.perf.gap ${GAP}`); sh('logcat -c');
+// A cold start stops at the profile picker and a bare Browse redirects back to it, so a Home walk with no
+// --profile would measure the picker's list instead. With --profile <id> we open Browse inside that household and
+// skip the CENTER press entirely — on Home that press would activate whatever card holds focus.
+const PROFILE = flag('profile', '');
+// Only MainActivity reads `--es hub_url` (MainActivity:197); BrowseActivity ignores it and falls back to the
+// stored hub candidates, which is how a Browse-launched walk silently ends up on "Failed to connect to …:8789"
+// with nothing rendering. So always enter through MainActivity and answer the picker with the D-pad.
 sh(`am force-stop ${PKG}`);
 sh(`am start -n ${PKG}/com.scenix.tv.MainActivity --es hub_url ${HUB}`); sleep(7000);
 key('KEYCODE_DPAD_CENTER', 2500);                        // profile gate -> first profile
@@ -62,13 +70,26 @@ const p95 = num(/^95th percentile: (\d+(?:\.\d+)?)ms/m);
 const gp50 = num(/^50th gpu percentile: (\d+(?:\.\d+)?)ms/m);
 const missed = num(/Number Missed Vsync: (\d+)/), slowUI = num(/Number Slow UI thread: (\d+)/);
 const slowUp = num(/Number Slow bitmap uploads: (\d+)/), issue = num(/Number Slow issue draw commands: (\d+)/);
+// No frames means gfxinfo never sampled this window, and its percentile lines then print the placeholder 4950ms —
+// reading those as measurements is how a dead hub looks like a GPU stall.
+if (!(total > 0)) {
+  const err = sh('logcat -d -s ScenixHub:I *:S').replace(/\r/g, '');
+  const onErr = /Failed to connect|No route/.test(sh('uiautomator dump /sdcard/e.xml >/dev/null; cat /sdcard/e.xml'));
+  console.log(`  NO DATA   0 frames sampled; gfxinfo percentiles above are its placeholder, not measurements` +
+    (onErr ? ` — the app is sitting on a connection-failure screen (hub ${HUB} unreachable?)` : ''));
+  for (const p of ['debug.scenix.perf', 'debug.scenix.perf.gap']) sh(`setprop ${p} ''`);
+  process.exit(2);
+}
 console.log(`  walk      janky ${janky}% of ${total} frames   cpu p50 ${p50}ms p90 ${p90}ms p95 ${p95}ms   gpu p50 ${gp50}ms`);
 console.log(`  reasons   missed-vsync ${missed} slow-ui ${slowUI} slow-uploads ${slowUp} slow-issue ${issue}`);
 
 const lines = sh('logcat -d -s ScenixPerf:I *:S').replace(/\r/g, '').split('\n').slice(mark).filter((l) => l.includes('ScenixPerf: '));
-const gaps = lines.filter((l) => /(late|busy) [\d.]+ms/.test(l)).map((l) => (l.match(/(late|busy) ([\d.]+)ms inside=(.*?)(?: covered=([\d.]+)ms)?/) || []).slice(1));
-gaps.sort((a, b) => parseFloat(b[1]) - parseFloat(a[1]));
+// Print the probe line itself: the attribution text is what names the cost, and a hand-rolled capture group
+// silently dropped `inside=none` / the covered total on the panel.
+const gaps = lines.filter((l) => /(late|busy) [\d.]+ms/.test(l))
+  .map((l) => ({ ms: parseFloat((l.match(/(?:late|busy) ([\d.]+)ms/) || [])[1] || '0'), line: l.slice(l.indexOf('ScenixPerf: ') + 11).trim() }));
+gaps.sort((a, b) => b.ms - a.ms);
 console.log(`  probe     ${gaps.length} stall(s) named during the walk (gap >= ${GAP}ms)`);
-for (const g of gaps.slice(0, 4)) console.log(`            ${g[0]} ${g[1]}ms inside=${String(g[2]).trim().slice(0, 110)}${g[3] ? ` covered=${g[3]}ms` : ''}`);
+for (const g of gaps.slice(0, 5)) console.log(`            ${g.line.slice(0, 170)}`);
 for (const p of ['debug.scenix.perf', 'debug.scenix.perf.gap']) sh(`setprop ${p} ''`);
 process.exit(Number.isFinite(janky) ? 0 : 1);
