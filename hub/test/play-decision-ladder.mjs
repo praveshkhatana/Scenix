@@ -72,6 +72,9 @@ async function main() {
   // `v3-cinemeta.strem.io`, and the ladder then died in that section with every byte phase already passed.
   const COLD_BYTES = Buffer.alloc(220_000, 11);
   fs.writeFileSync(path.join(mediaDir, 'Cold.Open.mkv'), COLD_BYTES);
+  // A second never-opened copy, same size as the one under test, so an open-ended range can be asked twice: once
+  // when nothing has read the file, once after it has been served end to end. See section 3c.
+  fs.writeFileSync(path.join(mediaDir, 'Fresh.Open.mkv'), FIXTURE_BYTES);
 
   const hub = await bootHub({ env: { MEDIA_DIR: mediaDir }, label: 'play-ladder', profiles: [GATE_PROFILE] });
   // A cushion that never delivers is precisely what this file is for, so stop on our own clock and say so
@@ -142,6 +145,23 @@ async function main() {
       + `copy the named profile was given (${bogusPlay.json?.picked?.id})`);
 
     // 1. A copy that exists ends in a URL, not a promise.
+    // Which state produces the 416? Ask the same open tail on a copy nothing has read yet, before touching it.
+    // If that answers 206 and the served copy answers 416, the bug is the readahead plan sitting at EOF after a
+    // completed pass (readahead.js:466 hands parseRange a start equal to total, which returns {invalid:true} at
+    // hub/index.js:1637, and serveLocalFile turns it into this 416 at :1671-1675). If both answer 416, media3's
+    // very first request on such a copy is failing, which is worse. Printed every run; both are pinned below.
+    at('open-ended range on an untouched copy');
+    const freshSearch = await hub.get('/app/v1/search?q=Fresh');
+    const freshItem = (freshSearch.json?.items || []).find((entry) => String(entry.identity).startsWith('local:'));
+    const freshPress = await hub.post('/app/v1/play', { identity: freshItem?.identity, profile: GATE_PROFILE.id });
+    const freshOpen = freshPress.status === 200 && freshPress.json?.url
+      ? await fetchRaw(freshPress.json.url, { Range: 'bytes=0-' }, 20_000)
+      : null;
+    const freshAnswer = freshOpen ? `${freshOpen.status} content-range=${freshOpen.headers['content-range']}`
+      : `press=${freshPress.status}`;
+    console.log(`OPEN-TAIL NOTE: bytes=0- on a copy nothing has read yet -> ${freshAnswer}; on the copy this gate `
+      + 'served end to end first -> see the three statuses below');
+
     at('press');
     const play = namedPick;
     assert.equal(play.status, 200, `a playable local copy must return 200, got ${play.status}: ${play.text.slice(0, 300)}`);
@@ -207,21 +227,24 @@ async function main() {
     //     `content-range: bytes */300000` — the hub states the size and then calls a valid read unsatisfiable.
     //     media3 sends exactly this form as its first request on some paths, so the contract is pinned here even
     //     while it is red; the failure quotes the hub's own lines.
-    for (const from of [0, 1000, Math.floor(FIXTURE_BYTES.length / 3)]) {
-      const spec = `bytes=${from}-`;
-      at(`open-ended range ${spec}`);
-      const open = await fetchRaw(play.json.url, { Range: spec }, 20_000);
-      if (open.status !== 206) {
-        const all = hub.log().split('\n').filter(Boolean);
-        const picked = all.filter((line) => /416|PROXY|READAHEAD|CUT/.test(line)).slice(-8);
-        const trail = (picked.length ? picked : all.slice(-8)).join('\n');
-        assert.fail(`${spec} on the promised URL is a satisfiable range and must answer 206, got ${open.status}`
-          + ` (content-range=${open.headers['content-range']})` + (trail ? `\nhub said:\n${trail}` : ''));
-      }
-      assert.equal(open.body.length, FIXTURE_BYTES.length - from, `${spec} has to carry the rest of the file`);
-      assert.ok(open.body.equals(FIXTURE_BYTES.subarray(from)), `${spec} has to carry the right bytes`);
+    const openSpecs = [0, 1000, Math.floor(FIXTURE_BYTES.length / 3)].map((from) => ({ from, spec: `bytes=${from}-` }));
+    for (const o of openSpecs) {
+      at(`open-ended range ${o.spec}`);
+      o.res = await fetchRaw(play.json.url, { Range: o.spec }, 20_000);
     }
-
+    // Every status up front: which spellings of the same window survive is the fact the fix needs, and a single
+    // failing assertion would otherwise hide the other two.
+    console.log(`OPEN-TAIL NOTE: after the copy has been served end to end — `
+      + openSpecs.map((o) => `${o.spec} -> ${o.res.status} (${o.res.headers['content-range'] || 'no content-range'})`).join('; ')
+      + `; explicit bytes=0-${FIXTURE_BYTES.length - 1} on that same copy is answered in section 2 above`);
+    const trail = hub.log().split('\n').filter((line) => /416|PROXY|READAHEAD|CUT/.test(line)).slice(-8).join('\n');
+    for (const o of openSpecs) {
+      assert.equal(o.res.status, 206, `${o.spec} on the promised URL is a satisfiable range and must answer 206, `
+        + `got ${o.res.status} (content-range=${o.res.headers['content-range']}); the same request against a copy `
+        + `nothing has read yet answered ${freshAnswer})\nhub said:\n${trail}`);
+      assert.equal(o.res.body.length, FIXTURE_BYTES.length - o.from, `${o.spec} has to carry the rest of the file`);
+      assert.ok(o.res.body.equals(FIXTURE_BYTES.subarray(o.from)), `${o.spec} has to carry the right bytes`);
+    }
 
     // 7. Measured rather than asserted: what a screen gets when it opens the address in the same instant the
     //    press returns, on a copy nothing has touched — a second title in this hub's own library, which is
