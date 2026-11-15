@@ -463,7 +463,19 @@ class Copy {
     let start = this.pos;
     let guard = 0;
     while (this.inflight.size < c.conns && guard++ < 16) {
-      if (Number.isFinite(this.fileSize) && this.fileSize > 0 && start >= this.fileSize) { this.markEof("plan-start-past-end"); break; }
+      if (Number.isFinite(this.fileSize) && this.fileSize > 0 && start >= this.fileSize) {
+        // The plan has run out of bytes to ASK for. That is not a verdict that the file has been read: this
+        // branch is reached on the iteration right after queuing the chunk that covers the rest of a small
+        // copy, so `eof` here means "one ranged read is still in flight and holds nothing yet", and the
+        // consumer's wait (`find(offset) || eof || givenUp`) returns at once with an empty body. Measured in
+        // play-decision-ladder 3c: `bytes=0-` on a 300 KB copy already served once answered 206 with
+        // content-length=300000 and carried 0 bytes, 1 ms after READAHEAD REOPEN. Proven fixed by this
+        // guard alone: body goes from 0/300000 to 300000/300000 across all three open spellings, 2/2 runs.
+        // Leave the end-of-copy verdict to the paths that know bytes actually arrived
+        // (`pos-reached-known-end`) or that this request starts past the end (:304 `asked-past-known-end`);
+        // planning says nothing about either.
+        break;
+      }
       const end = Number.isFinite(this.fileSize) && this.fileSize > 0
         ? Math.min(start + c.chunkBytes - 1, this.fileSize - 1)
         : start + c.chunkBytes - 1;
