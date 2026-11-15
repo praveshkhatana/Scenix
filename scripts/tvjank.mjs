@@ -91,6 +91,9 @@ function waitForActivity(simpleName, budgetMs = 45000) {
 // The in-process frame listener and the span timers read these properties once per process, so they
 // have to be set before the app starts. Only a debuggable build honours them.
 function armProbe() {
+  const tr = flag('trace', ''); if (tr) shell(`setprop debug.scenix.trace ${tr}`);   // value = vsync callbacks (~60/s), the probe's only trustworthy clock
+  const gap = flag('gap', ''); if (gap) shell(`setprop debug.scenix.perf.gap ${gap}`);
+
   if (NOPERF) return;
   shell('setprop debug.scenix.perf 1');
   shell('setprop debug.scenix.perf.every 40');
@@ -178,6 +181,8 @@ function perfReport(limit = 12) {
   const summaries = [];
   let framesOverBudget = 0;
   const worstFrames = [];
+  const gaps = [];
+  let traceFile = '';
   for (const line of out.split('\n')) {
     const sp = line.match(/span (.+?) ([\d.]+)ms$/);
     if (sp) {
@@ -197,6 +202,19 @@ function perfReport(limit = 12) {
     }
     const sm = line.match(/summary (.*)$/);
     if (sm) summaries.push(sm[1]);
+    // The probe's own answer to UNKNOWN_DELAY_DURATION: how long the main thread went without a frame
+    // callback, and which spans held it. delay= has no owner; these lines do.
+    const gp = line.match(/(?:late|gap) ([\d.]+)ms inside=(.*?)(?: covered=([\d.]+)ms uncovered=([\d.]+)ms)?(?: open=\[(.*)\])?$/);
+    if (gp) {
+      gaps.push({
+        ms: parseFloat(gp[1]), inside: gp[2],
+        coveredMs: gp[3] ? parseFloat(gp[3]) : null,
+        uncoveredMs: gp[4] ? parseFloat(gp[4]) : null,
+        open: gp[5] || '',
+      });
+    }
+    const tr = line.match(/trace written (\S+\.dm(?:\.trace)?)/);   // the platform appends .trace
+    if (tr) traceFile = tr[1];
     const st = line.match(/step ([\w.]+) ([\d.]+)ms$/);
     if (st) {
       const cur = steps.get(st[1]) || { label: st[1], count: 0, totalMs: 0, maxMs: 0 };
@@ -246,6 +264,14 @@ function perfReport(limit = 12) {
     console.log('  probe   main-thread spans over budget (label, count, total ms, worst single):');
     for (const x of list) console.log(`     ${x.totalMs.toFixed(0).padStart(6)}ms  x${String(x.count).padStart(4)}  max ${x.maxMs.toFixed(1).padStart(7)}ms  ${x.label}`);
   }
+  gaps.sort((a, b) => b.ms - a.ms);
+  if (gaps.length) {
+    console.log(`  probe   ${gaps.length} main-thread gap(s) with no frame callback, worst (this is what delay= never explains):`);
+    for (const g of gaps.slice(0, 6)) {
+      console.log(`     ${g.ms.toFixed(0).padStart(6)}ms  inside ${g.inside}${g.open ? `  [still open: ${g.open}]` : ''}`);
+      if (g.uncoveredMs !== null) console.log(`             covered ${g.coveredMs}ms, unattributed ${g.uncoveredMs}ms${traceFile ? ` — named by ${traceFile}` : ''}`);
+    }
+  }
   if (worstFrames.length) {
     worstFrames.sort((a, b) => b.t - a.t);
     console.log(`  probe   ${framesOverBudget} frame(s) over budget, worst:`);
@@ -255,6 +281,7 @@ function perfReport(limit = 12) {
     spanCount: [...spans.values()].reduce((a, x) => a + x.count, 0),
     framesOverBudget,
     worstFrames: worstFrames.slice(0, 6),
+    gaps: gaps.slice(0, 8), traceFile,
     spans, steps, rows, summaries,
   };
 }
@@ -477,7 +504,7 @@ console.log(fail ? `\nRESULT: ${fail} phase(s) FAIL, ${warn} warn` : `\nRESULT: 
 // This harness runs against a device other agents are using, and the probe switches it arms are read-once
 // per process — leaving `debug.scenix.perf 1` armed made a later measurement by someone else look like mine.
 if (!process.argv.includes('--keep-props')) {
-  for (const pr of ['debug.scenix.perf', 'debug.scenix.perf.every', 'debug.scenix.perf.ms', 'debug.scenix.abl']) shell(`setprop ${pr} ""`);
+  for (const pr of ['debug.scenix.perf', 'debug.scenix.perf.every', 'debug.scenix.perf.ms', 'debug.scenix.abl', 'debug.scenix.trace']) shell(`setprop ${pr} ""`);
   console.log('props   debug.scenix.* cleared for the next user of this device (--keep-props to leave them armed)');
 }
 
