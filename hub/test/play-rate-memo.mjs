@@ -19,16 +19,15 @@
  *    the **engine** still holds the torrent (hub/index.js:3422 `heldNow`, :4230-4233). Under the matrix dialect
  *    the engine answers "not holding" (`PLAY ENGINE HELD … engine=0`) and the memo is ignored no matter what it
  *    says; measured, three re-presses each spent a fresh 4 s measurement. Modern dialect reports `engine=1`.
- *  - The drop half cannot be forced over HTTP today, and that is asserted as much as it is documented: pressing
- *    the same torrent under a second season/episode want does **not** re-stamp `preparedAt` (measured — p3
- *    printed `PLAY RATE MEMO age=…` with no drop line), because `prepare()` returns its cache entry without
- *    touching `at` (gateway.js:554-566) and nothing in the play path drops it (the comment at gateway.js:123-127
- *    says so). So if `POST /app/v1/gateway/forget` exists, this gate drives it and asserts the ordering rule
- *    end to end; if it does not, the gate prints exactly what is missing and stays green on the half it can
- *    prove. Widening `PLAY_RATE_MEMORY_MS` to 10 minutes removes TTL expiry as an explanation for anything here.
- *  - `POST /app/v1/gateway/forget` (hub/index.js:7111, lead's `6fa46ac`) is asserted present rather than probed
- *    for: if it goes away, the drop branch has no trigger reachable from outside the process, which is the very
- *    thing this gate exists to notice.
+ *  - The drop half needs a copy prepared *after* it was measured, inside one engine epoch. Re-pressing the same
+ *    torrent under a second season/episode want does not do that (measured: it printed `PLAY RATE MEMO age=…` with
+ *    no drop line) because `prepare()` returns its cache entry without touching `at` (gateway.js:554-566) and
+ *    nothing in the play path drops it (comment at gateway.js:123-127). Restarting the engine would move the epoch
+ *    and expire the memo by a different rule (:2873), proving nothing. So the gate forces one re-prepare through
+ *    `POST /app/v1/gateway/forget` (hub/index.js:7111, lead's `6fa46ac`; the body spelling fixed in `7326b2d`) and
+ *    asserts both spellings plus their refusal of a malformed hash — if the route goes away the ordering rule is
+ *    unreachable, which is exactly what this gate is for. Widening `PLAY_RATE_MEMORY_MS` to 10 minutes removes TTL
+ *    expiry as an explanation for anything below.
  */
 import assert from 'node:assert/strict';
 import path from 'node:path';
@@ -58,7 +57,6 @@ const KEEN = {
 const mark = (log) => Object.fromEntries(Object.entries(KEEN).map(([name, p]) => [name, log.split('\n').filter(p).length]));
 const delta = (a, b) => Object.fromEntries(Object.keys(KEEN).map((k) => [k, b[k] - a[k]]));
 const counts = (log, what) => log.split('\n').filter((l) => l.includes(what)).length;
-const forgetBodyProbeNote = (r) => r.status !== 200;
 const shown = (log) => log.split('\n').filter((l) => /PLAY RATE|PLAY ENGINE HELD|SEAT HELD/.test(l)).slice(-12).join('\n');
 
 async function main() {
@@ -147,48 +145,54 @@ async function main() {
     // loose regex was my first guess and produced a 400 — the route correctly refusing something that is not a hash.
     const hash = String(p1.json?.torrent?.hash || '');
     assert.match(hash, /^[0-9a-f]{40}$/, `press #1 must name the copy's hash so the re-prepare can be forced (got "${hash}")`);
-    // Two spellings, measured: the query form answers 200; the body form answers 400 with `hash:""` because
-    // readBody already JSON-parses (hub/index.js:1425) and the route parses its result again (:7114-7116), which
-    // throws and leaves the handler with no hash. The gate drives the spelling that works and prints the other one,
-    // so the asymmetry is in the run output rather than only in this comment.
-    const forgetBody = await hub.post('/app/v1/gateway/forget', { hash });
-    if (forgetBodyProbeNote(forgetBody)) {
-      console.log(`MEMO NOTE: POST /app/v1/gateway/forget with the hash in the **body** answered ${forgetBody.status} `
-        + `${JSON.stringify(forgetBody.json)} while ?hash= answers 200 — readBody returns a parsed object `
-        + '(hub/index.js:1425) and the route JSON.parses it again (:7115), so a caller sending a body is refused.');
-    }
-    const forget = await hub.post(`/app/v1/gateway/forget?hash=${hash}`, {});
-    // The route is the only same-epoch trigger the ordering rule has, so its absence is a finding, not a skip.
-    assert.notEqual(forget.status, 404,
-      'POST /app/v1/gateway/forget (lead, 6fa46ac) is what makes "a memo older than the re-prepare" reachable over '
-      + `HTTP; without it this gate can only prove the steering half (got ${forget.status})`);
-    if (forget.status !== 200) {
-      console.log(`MEMO NOTE: the drop rule (hub/index.js:4217) has no trigger reachable from outside the process — `
-        + `POST /app/v1/gateway/forget answered ${forget.status} for hash=${hash}, and re-pressing the same torrent under a second `
-        + 'season/episode want does not re-stamp preparedAt (gateway.js:554-566 returns the cached entry without '
-        + 'touching at). So "a memo older than the re-prepare must be discarded" is unprovable here today; the '
-        + 'steering half above is asserted strictly and this half waits for the route.');
-      ordering = 'not reachable over HTTP (no gateway/forget route)';
-    } else {
-      before = mark(hub.log());
-      const p3 = await press({ season: 1, episode: 1 });
-      assert.equal(p3.status, 200, `the press after the re-prepare got ${p3.status} ${JSON.stringify(p3.json)}`);
-      log = hub.log();
-      const d3 = delta(before, mark(log));
-      assert.equal(d3.dropped, 1,
-        `a copy re-prepared after it was measured must not be steered by the old number.\n${shown(log)}`);
-      assert.equal(d3.stood, 0, 'and the dropped memo must not also be obeyed on that same walk');
-      assert.equal(d3.measured, 1,
-        `the decision changed: the copy was re-timed instead of skipped.\n${shown(log)}`);
-      const dropped = log.split('\n').filter((l) => l.includes('PLAY RATE MEMO DROPPED')).pop() || '';
-      const measuredAgo = Number(/measured=(\d+)s ago/.exec(dropped)?.[1]);
-      const preparedAgo = Number(/prepared=(\d+)s ago/.exec(dropped)?.[1]);
-      assert.ok(Number.isFinite(measuredAgo) && Number.isFinite(preparedAgo),
-        `the drop line must state both ages so the ordering is auditable, got: ${dropped}`);
-      assert.ok(measuredAgo > preparedAgo,
-        `and show the measurement as the older of the two (${measuredAgo}s vs ${preparedAgo}s) — that gap is the rule`);
-      ordering = `dropped and re-timed after a forced re-prepare (measured=${measuredAgo}s ago > prepared=${preparedAgo}s ago)`;
-    }
+    // The route refuses anything that is not a 40-character hex hash, and that refusal belongs to the contract:
+    // this gate's own first draft scraped a hash out of the log and was correctly answered 400.
+    const badHash = await hub.post('/app/v1/gateway/forget?hash=nope', {});
+    assert.equal(badHash.status, 400, `a malformed hash must be refused, got ${badHash.status} ${JSON.stringify(badHash.json)}`);
+    assert.ok(String(badHash.json?.error || '').includes('info hash'),
+      `and refused in words a caller can act on: ${JSON.stringify(badHash.json)}`);
+
+    // The body spelling drives it. It used to answer 400 for a perfectly good hash because readBody already
+    // returns parsed JSON (hub/index.js:1425) while the route parsed the result a second time; lead fixed that in
+    // 7326b2d. The route is asserted rather than probed: it is the only same-epoch trigger the drop rule at
+    // hub/index.js:4217 has, so "the route stopped accepting bodies" means the ordering rule went unreachable.
+    const forget = await hub.post('/app/v1/gateway/forget', { hash });
+    assert.equal(forget.status, 200,
+      `POST /app/v1/gateway/forget with the hash in the **body** must be accepted (got ${forget.status} `
+      + `${JSON.stringify(forget.json)}) — without it the memo-vs-re-prepare ordering cannot be forced from outside`);
+    assert.ok(forget.json && forget.json.ok === true, `the answer has to confirm the removal: ${JSON.stringify(forget.json)}`);
+    assert.ok(Number(forget.json.forgotten) >= 1,
+      `and say it dropped something, because this hub did prepare the copy: ${JSON.stringify(forget.json)}`);
+    assert.equal(Number(forget.json.prepared), 0,
+      `with no preparation left on record afterwards: ${JSON.stringify(forget.json)}`);
+
+    // The ?hash= spelling stays tested as the fallback path, and its `forgotten: 0` is the evidence that the body
+    // call above really cleared the entry instead of answering 200 politely.
+    const again = await hub.post(`/app/v1/gateway/forget?hash=${hash}`, {});
+    assert.equal(again.status, 200, `the ?hash= spelling must keep working (got ${again.status})`);
+    assert.equal(Number(again.json?.forgotten), 0,
+      `a second forget of the same copy finds nothing to drop: ${JSON.stringify(again.json)}`);
+    assert.equal(Number(again.json?.prepared), 0,
+      `and the hash still has no preparation on record: ${JSON.stringify(again.json)}`);
+
+    before = mark(hub.log());
+    const p3 = await press({ season: 1, episode: 1 });
+    assert.equal(p3.status, 200, `the press after the re-prepare got ${p3.status} ${JSON.stringify(p3.json)}`);
+    log = hub.log();
+    const d3 = delta(before, mark(log));
+    assert.equal(d3.dropped, 1,
+      `a copy re-prepared after it was measured must not be steered by the old number.\n${shown(log)}`);
+    assert.equal(d3.stood, 0, 'and the dropped memo must not also be obeyed on that same walk');
+    assert.equal(d3.measured, 1,
+      `the decision changed: the copy was re-timed instead of skipped.\n${shown(log)}`);
+    const dropped = log.split('\n').filter((l) => l.includes('PLAY RATE MEMO DROPPED')).pop() || '';
+    const measuredAgo = Number(/measured=(\d+)s ago/.exec(dropped)?.[1]);
+    const preparedAgo = Number(/prepared=(\d+)s ago/.exec(dropped)?.[1]);
+    assert.ok(Number.isFinite(measuredAgo) && Number.isFinite(preparedAgo),
+      `the drop line must state both ages so the ordering is auditable, got: ${dropped}`);
+    assert.ok(measuredAgo > preparedAgo,
+      `and show the measurement as the older of the two (${measuredAgo}s vs ${preparedAgo}s) — that gap is the rule`);
+    ordering = `dropped and re-timed after a forced re-prepare (measured=${measuredAgo}s ago > prepared=${preparedAgo}s ago)`;
 
     const elapsed = ((Date.now() - startedAt) / 1000).toFixed(1);
     finish('PLAY RATE MEMO', `${IDENTITY} measured ${mbps} Mbps against the ${need} Mbps it needs, then refused to re-time `

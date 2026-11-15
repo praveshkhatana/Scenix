@@ -56,7 +56,7 @@ const SLOW = new Map([
   // Measured alone at 72-74 s on a loaded box: four Play presses over a fixture engine serving ~1 Mbps, and each
   // measurement window the hub takes is ~4 s by design. The gate's subject is a *decision* about spending those
   // windows, so it cannot be shortened without stopping meaning anything.
-  ['play-rate-memo.mjs', '~82-85 s: presses a deliberately slow gateway copy five times to watch the rate memo steer, then be dropped by a forced re-prepare.'],
+  ['play-rate-memo.mjs', '~76-85 s measured: presses a deliberately slow gateway copy five times to watch the rate memo steer, then be dropped by a forced re-prepare.'],
 ]);
 
 /**
