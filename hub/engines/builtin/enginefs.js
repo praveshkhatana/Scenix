@@ -44,7 +44,12 @@ const PLAYAHEAD_BYTES = Math.max(4e6, util.num('ENGINE_PLAYAHEAD_MB', 32) * 1048
 const CRITICAL_BYTES = Math.max(1e6, util.num('ENGINE_CRITICAL_MB', 4) * 1048576);
 // How long one HTTP read window waits for pieces before giving the player an incomplete answer; the
 // player retries on its own and the fetch keeps going either way.
-const READ_WAIT_MS = util.num('ENGINE_READ_TIMEOUT_MS', 30000, 2000, 300000);
+// How long one /play read may wait for pieces before answering honestly instead of holding the socket.
+// Deliberately shorter than the hub's GATEWAY_WARM_MS (15 s): a reader that is still waiting at 15 s has
+// already been told nothing by us, and an earlier 502 lets the hub log mbps=0 and re-decide while the copy
+// is still warm, rather than sitting on an open connection for another 15 s. Measured cold first bytes on a
+// healthy swarm were 6.8-8.0 s, so this never cuts off a copy that was going to answer.
+const READ_WAIT_MS = util.num('ENGINE_READ_TIMEOUT_MS', 13000, 2000, 300000);
 // Bytes per read window: big enough to amortise the round trip, small enough that the first window of a
 // cold seek answers in about a second rather than after the whole play-ahead has landed.
 const WINDOW_BYTES = Math.max(64 * 1024, util.num('ENGINE_WINDOW_KB', 512) * 1024);

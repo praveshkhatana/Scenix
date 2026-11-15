@@ -91,6 +91,7 @@ hub cannot tell the two engines apart except through `GET /`, which answers `"bu
 | `ENGINE_EXTRA_TRACKERS` | six public trackers | comma-separated list injected into magnets that arrive with no `tr=`, which is how hub copies reach the engine; set empty to disable |
 | `ENGINE_MAX_TRACKERS` | 8 | cap on trackers announced per torrent, so injected extras plus an announce-list cannot stampede |
 | `ENGINE_DHT_RESEED_MS` / `ENGINE_DHT_MIN_TABLE_NODES` | 30000 / 60 | a routing table below the node floor is re-seeded from the bootstrap nodes on that interval; four nodes cannot route a `get_peers` usefully |
+| `ENGINE_READ_TIMEOUT_MS` | 13000 | how long one `/play` read waits for pieces before answering a plain 502. Kept under the hub's 15 s warm budget on purpose: a reader still waiting at 13 s has learned nothing from us, and an honest early answer lets the hub re-decide while the copy is warm |
 | `BE_VERBOSE` | off | per-peer wire trace (`WIRE IN/OUT`, `HS PEER`, `EXT IN/OUT`, `META IN`, `PEER GONE`). Readable for one connection at a time, not for a 55-peer swarm |
 
 ## Protocol coverage
