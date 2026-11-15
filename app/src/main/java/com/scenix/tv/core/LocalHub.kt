@@ -1798,10 +1798,18 @@ class LocalHub private constructor(context: Context) {
      * What configuring this source would involve: its host, the options it currently carries (masked, because
      * a screenshot of Settings travels), the page that would produce new ones, and what it can answer for.
      */
-    fun addonConfigureJson(which: String): JSONObject? {
+    /**
+     * `reveal` is a deliberate flag on the route (`GET …/configure?reveal=1`), not something inferred from
+     * who is asking. A Settings screen renders this answer into a list a screenshot can carry, so values
+     * that look like credentials come back masked by default; the person typing an API key can ask to see
+     * what is actually stored. The hub answers the same contract the same way (`addons.configureInfo(id,
+     * { reveal })`), and both halves must agree or `/app/v1` means two things depending on which backend
+     * the television reached.
+     */
+    fun addonConfigureJson(which: String, reveal: Boolean = false): JSONObject? {
         val spec = findSpec(which) ?: return null
         val segs = AddonConfig.optionSegments(spec.manifestUrl)
-        val masked = segs.map { AddonConfig.redactSegment(it) }
+        val masked = if (reveal) segs else segs.map { AddonConfig.redactSegment(it) }
         val am = addons.manifest(spec, wait = false, ttlMs = ttlMs())
         val prefixes = am?.body?.optJSONArray("idPrefixes") ?: JSONArray()
         return JSONObject()
@@ -1813,7 +1821,7 @@ class LocalHub private constructor(context: Context) {
             .put("configurable", true)
             .put("configPage", configPageAddress(spec.manifestUrl, segs))
             .put("options", JSONArray(masked))
-            .put("secretsHidden", masked != segs)
+            .put("secretsHidden", !reveal && masked != segs)
             .put("idPrefixes", prefixes)
             .put("resources", JSONArray(resourceNames(am)))
             .put("lastError", if (am == null) "manifest not fetched yet" else JSONObject.NULL)
@@ -1874,7 +1882,9 @@ class LocalHub private constructor(context: Context) {
                 .put("before", beforeCaps)
                 .put("after", JSONArray(resourceNames(addons.manifest(
                     AddonSpec(spec.id, spec.name, after, spec.enabled), wait = false, ttlMs = 0)))))
-            .put("addon", addonConfigureJson(which))
+            // A person just typed these options; showing them back masked would read as "the key did not
+            // take". The hub reveals on its own write answer for the same reason (addons.js:2778).
+            .put("addon", addonConfigureJson(which, reveal = true))
     }
 
     /**

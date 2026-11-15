@@ -161,6 +161,21 @@ async function main() {
       String(info.json.addon.configPage || '').endsWith('/configure'),
     info.json.addon && JSON.stringify(info.json.addon.options));
 
+  // The reveal flag, asserted on both backends over the same fixture address. A hub that flips its label
+  // over an unchanged `token=***` while the panel shows the key is the `/app/v1` contract meaning two
+  // things depending on which backend answered — the exact drift this gate exists to catch. Seam block 5g
+  // proves the hub half live (ports 8427-8429); these two lines prove standalone answers the same way.
+  const revealed = await call('GET', '/app/v1/addons/community.parity/configure?reveal=1');
+  record('?reveal=1 shows what is actually stored, and says so',
+    revealed.status === 200 && revealed.json.addon &&
+      JSON.stringify(revealed.json.addon.options || []).includes('S3cr3tTokenValueHere123456789') &&
+      revealed.json.addon.secretsHidden === false,
+    `${revealed.status} options=${JSON.stringify((revealed.json.addon || {}).options || [])}`);
+  record('the same answer without the flag keeps the credential masked',
+    info.json.addon && !JSON.stringify(info.json.addon.options || []).includes('S3cr3tTokenValueHere123456789') &&
+      info.json.addon.secretsHidden === true,
+    `options=${JSON.stringify((info.json.addon || {}).options || [])} secretsHidden=${(info.json.addon || {}).secretsHidden}`);
+
   const missing = await call('GET', '/app/v1/addons/no-such-source-xyz/configure');
   record('an unknown id is a 404 that names the id', missing.status === 404 && missing.json.id === 'no-such-source-xyz',
     `${missing.status} ${JSON.stringify(missing.json).slice(0, 80)}`);

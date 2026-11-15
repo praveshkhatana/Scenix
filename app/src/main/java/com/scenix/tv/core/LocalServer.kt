@@ -340,7 +340,8 @@ class LocalServer private constructor(
 
             path.startsWith("/app/v1/addons/") && path.endsWith("/configure") && method == "GET" -> {
                 val which = decode(path.removePrefix("/app/v1/addons/").removeSuffix("/configure"))
-                val info = hub.addonConfigureJson(which)
+                val reveal = query["reveal"] == "1" || query["reveal"].orEmpty().equals("true", ignoreCase = true)
+                val info = hub.addonConfigureJson(which, reveal)
                 if (info == null) res.json(404, JSONObject().put("error", "no such addon").put("id", which))
                 else res.json(200, JSONObject().put("addon", info))
             }
