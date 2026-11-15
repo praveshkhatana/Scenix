@@ -161,6 +161,33 @@ function engineStatus(hash, timeoutMs) {
     : enginePost('/torrents', { action: 'get', hash }, timeoutMs);
 }
 
+/**
+ * What this engine already holds, in one shape regardless of dialect.
+ *
+ * The add-on ranking cannot see it: a torrent sitting warm in the engine, with peers and metadata, is an
+ * instant play, while six fresh candidates from the shelf all start from zero. Stremio never asks its
+ * engine this question. Measured here: the hub queued nine dead copies of a title (peers=0, metadata never
+ * arriving) while the very same TorrServer held another release of it at 409 peers, because nothing in the
+ * play path consulted the engine about what it already knew. Exposed as `resident()` for the walk to rank
+ * against; the hub decides, this only reports.
+ */
+async function resident(timeoutMs) {
+  if (!ENGINE) return [];
+  const r = DIALECT === 'modern'
+    ? await engineGet('/api/torrents', timeoutMs || PROBE_TIMEOUT_MS)
+    : await enginePost('/torrents', { action: 'list' }, timeoutMs || PROBE_TIMEOUT_MS);
+  const arr = (r && r.json && Array.isArray(r.json.torrents)) ? r.json.torrents
+    : (Array.isArray(r.json) ? r.json : []);
+  return arr.map((t) => ({
+    hash: String(t.hash || t.infoHash || '').toLowerCase(),
+    name: String(t.name || ''),
+    size: Number(t.torrent_size) || 0,
+    peers: Number(t.total_peers) || 0,
+    files: filesOf(t).length,
+    status: String(t.stat_string || ''),
+  })).filter((t) => /^[0-9a-f]{40}$/.test(t.hash));
+}
+
 /** One GET against the engine. Never throws: a dead engine is a fact, not an exception. */
 function engineGet(pathAndQuery, timeoutMs) {
   return new Promise((resolve) => {
@@ -999,12 +1026,16 @@ function startBuiltin() {
     const timer = setTimeout(() => finish(false, 'the built-in engine did not report a port within '
       + SPAWN_WAIT_MS + 'ms'), SPAWN_WAIT_MS);
     let buffered = '';
+    let announced = false;   // the readiness line is matched once, not on every chunk after it
     proc.stdout.on('data', (d) => {
       buffered += d;
+      if (announced) return;
       const m = /BUILTIN ENGINE LISTENING (https?:\/\/\S+)/.exec(buffered);
       if (m) {
+        announced = true;
+        buffered = '';
         builtinUrl = m[1].replace(/\/+$/, '');
-        adoptEngine(builtinUrl, 'builtin');
+        adoptEngine(builtinUrl, 'builtin', 'matrix');
         log('GATEWAY BUILTIN UP', 'engine=' + builtinUrl, 'cache=' + BUILTIN_CACHE,
           'try=' + builtinTries + '/' + SPAWN_TRIES);
         finish(true);
@@ -1094,20 +1125,32 @@ async function peers(hash) {
 }
 
 /** Whether the ranking rules may treat torrents as play-ready HTTP. Cheaper, cached, never throws. */
+let inFlight = null;
+// One probe at a time. Without this, every caller that finds the cache stale starts its own sweep of
+// TORR_URL and the built-in engine, and a busy hub asks the same question a dozen times per press.
+function ensureCheck() {
+  if (!inFlight) inFlight = Promise.resolve().then(() => checkEngine()).finally(() => { inFlight = null; });
+  return inFlight;
+}
 function available() {
   if (!ENGINE_MODE) return false;
-  if (Date.now() - engineSeen.at > CHECK_TTL_MS) checkEngine().catch(() => {});
+  if (Date.now() - engineSeen.at > CHECK_TTL_MS) ensureCheck().catch(() => {});
+  // `null` while the first probe is still running is the honest answer: we do not know yet. A caller who
+  // cannot wait should say "still checking" rather than "no engine here" — see R19.
+  if (engineSeen.at === 0 && inFlight) return null;
   return engineSeen.ok !== false;
 }
 
-const timer = setInterval(() => { checkEngine().catch(() => {}); }, CHECK_TTL_MS);
+const timer = setInterval(() => { ensureCheck().catch(() => {}); }, CHECK_TTL_MS);
 if (timer.unref) timer.unref();
-checkEngine().catch(() => {}); // warm the answer before the first Play press needs it
+ensureCheck().catch(() => {}); // warm the answer before the first Play press needs it
 
 module.exports = {
   MODE,
   engineKind: () => ENGINE_KIND,
   probeAt,
+  checking: () => Boolean(inFlight),
+  resident,
   status,
   available,
   ready,
