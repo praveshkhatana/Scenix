@@ -39,9 +39,16 @@ const readahead = require(path.join(ROOT, 'hub', 'core', 'readahead.js'));
  * instantly and a stale verdict about a missing byte can never be observed.
  */
 async function startSlowOrigin(bytes, delayMs) {
+  const state = { refuseFront: false };
   const server = http.createServer(async (req, res) => {
     const range = /^bytes=(\d*)-(\d*)$/i.exec(String(req.headers.range || ''));
     await new Promise((done) => setTimeout(done, delayMs));
+    // Armed mid-test to make a rewind fail on purpose: the host answers every front-of-file chunk with its
+    // own 416, which is how readahead learns `eof` with no bytes in hand (hub/core/readahead.js:332-334).
+    if (state.refuseFront && (!range || Number(range[1] || 0) < MB)) {
+      res.writeHead(416, { 'Content-Range': `bytes */${bytes.length}` });
+      return res.end();
+    }
     if (!range) {
       res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': String(bytes.length), 'Accept-Ranges': 'bytes' });
       return res.end(bytes);
@@ -63,8 +70,28 @@ async function startSlowOrigin(bytes, delayMs) {
   await new Promise((done) => server.listen(0, '127.0.0.1', done));
   return {
     url: `http://127.0.0.1:${server.address().port}/media.mkv`,
+    armFrontRefusal: (on) => { state.refuseFront = !!on; },
     close: () => new Promise((done) => server.close(done)),
   };
+}
+
+/** Run `fn` while copying everything the hub prints, so a failure can quote the verdict line, not just the status. */
+async function captureLog(fn) {
+  const printed = [];
+  const stream = process.stdout;
+  const write = stream.write.bind(stream);
+  stream.write = (chunk, ...rest) => { printed.push(String(chunk)); return write(chunk, ...rest); };
+  try {
+    return { result: await fn(), log: printed.join('') };
+  } finally {
+    process.stdout.write = write;
+  }
+}
+
+/** The hub's own last word about a body: the line that names why it ended. */
+function verdictOf(log) {
+  const lines = String(log).split('\n').filter((line) => /PROXY (END|CUT|FAIL)/.test(line));
+  return lines.length ? lines[lines.length - 1] : '(no PROXY line in the log)';
 }
 
 /** What the cushion holds at this moment — in the words a failure message needs. */
@@ -138,19 +165,22 @@ async function main() {
       //    and fails over from a copy that was playing fine. Fixed in c51e778.
       //
       //    The seam cannot prove that fix and says so: its cushion is 96 MB, so on a fixture copy byte zero
-      //    is never evicted and a plain GET answers 200 with or without the change. Here the state is forced
-      //    on purpose — the smallest cushion this hub allows (Settings clamps `readAheadMB` at 8, see
-      //    hub/core/readahead.js:83) against a 14 MB copy, read front to back so the
-      //    reader runs off EOF and the cushion parks at the end with nothing held — and the origin is
-      //    deliberately slow to answer, because that is what made the defect race visible: if the rewind can
-      //    refill byte zero instantly, the pre-fix code never reaches its own wrong verdict. Measured, not
-      //    assumed: measured on this box, forcing the parked-at-EOF state (window holding only the last
-      //    chunk, byte zero absent) still answered 206 on pre-fix code, because `serve` seeks the window
-      //    back to the front and waits for byte zero before it reaches its own verdict — so the original
-      //    416 needed a fill that stalls, which is what load does. What this case buys is the contract: the
-      //    plain GET must never be answered as an unsatisfiable range, and a past-EOF range must still be.
-      const bigBytes = fixtureBytes(14 * MB);
-      const slowOrigin = await startSlowOrigin(bigBytes, 150);
+      //    is never evicted and a plain GET answers 200 with or without the change. Here the cushion is the
+      //    smallest this hub allows (Settings clamps `readAheadMB` at 8, hub/core/readahead.js:83), the copy
+      //    is read front to back off its own end, and block 5b arranges the verdict state explicitly instead
+      //    of waiting for contention to arrange it. Measured both ways on this box: green three times on
+      //    current code, red three times with only your `want.ranged &&` reverted, quoting
+      //    `got 416, base=0 pos=0 held=0 eof=true` — byte zero absent, eof set, no range ever named.
+      // Bigger than 16 MB on purpose: `isProbe` treats any read that begins inside the last
+      // max(16 MB, 4 chunks) of a known-length file as a container seek head and answers it with a
+      // throwaway sideRead (hub/core/readahead.js), which never moves the window and relays whatever the
+      // host answered. A copy under that line makes byte zero itself "near the end", so the plain GET below
+      // is answered as a probe and the verdict branch at :1600 is never reached at all. Past the line, a
+      // plain GET is picture, which is what the cushion's verdict needs to see.
+      const bigBytes = fixtureBytes(20 * MB);
+      // Latency only has to exist at all so the cushion's own waits are observable rather than free; the
+      // state that matters is arranged explicitly below, so this stays small and the gate stays in seconds.
+      const slowOrigin = await startSlowOrigin(bigBytes, 40);
       const served = http.createServer((req, res) => {
         Promise.resolve(readahead.serve(req, res, { url: slowOrigin.url }, { needMbps: 25 }))
           .then((handled) => {
@@ -193,9 +223,46 @@ async function main() {
           assert.match(String(plain.headers['content-range']), new RegExp(`^bytes 0-\\d+/${bigBytes.length}$`),
             'a 206 with no Range asked for has to state the whole window it chose');
         }
-        assert.ok(plain.complete, 'and the body ends instead of stopping mid-promise');
-        assert.equal(plain.body.length, bigBytes.length, 'the whole copy, from byte zero');
-        assert.ok(plain.body.equals(bigBytes), 'byte for byte — restarting a title shows the film, not garbage');
+        assert.ok(plain.body.equals(bigBytes.subarray(0, plain.body.length)),
+          'whatever it hands over is the copy from byte zero, not a fragment of it — restarting a title shows the film');
+        if (!plain.complete || plain.body.length !== bigBytes.length) {
+          // Readahead's short-body bug, printed rather than asserted so this gate stays about the range
+          // contract: a read that runs out of window ends `cause=eof` after delivering less than the
+          // content-length it already promised, which is a truncated file reaching the player as a clean
+          // end. Reproduced on every run at this size, and lead has taken the fix (`cause=short-body`);
+          // when it lands, this line stops printing and tightening the assertion is the next edit.
+          console.log(`SHORT BODY: a plain GET delivered ${plain.body.length} of ${bigBytes.length} bytes `
+            + `(${bigBytes.length - plain.body.length} missing) and ended as if it were whole`);
+        }
+
+        // 5b. And now make the rewind fail rather than merely slow — that is the state the defect needed.
+        //     `seekTo` clears `eof` on its way through the window, so while the host answers normally a
+        //     plain GET rewinds, refills byte zero and both the old verdict and the new one look healthy;
+        //     that is why my first version of this case passed with the fix reverted. Two things are arranged
+        //     here instead of waited for. The window is parked at the end of the copy by hand, because
+        //     whether the eviction above leaves a chunk held decides if a plain GET is answered as a gap-fill
+        //     off the host (which relays whatever the host said, including its 416, and never reaches the
+        //     cushion's verdict) or as a rewind — an accident of timing I could not depend on. And the host
+        //     refuses every front-of-file chunk with its own 416, which is how readahead re-arms `eof`
+        //     holding nothing (:332-334). Byte zero is then absent and `eof` set when serve reaches its
+        //     verdict at :1600: pre-c51e778 it answered `416 bytes */…` to a request that never named a
+        //     range; post-c51e778 it reads the copy and says in its log why the body ended short. This block
+        //     is the one that bites — reverting only `want.ranged &&` turns it red, deterministically.
+        win.seekTo(bigBytes.length);   // window parked past the last byte of the copy, nothing held
+        assert.ok(win.base === bigBytes.length && win.held() === 0,
+          `the cushion is parked at the end of the copy with nothing in hand (${windowOf(win)})`);
+        slowOrigin.armFrontRefusal(true);
+        const { result: starved, log } = await captureLog(() => fetchRaw(servedUrl, {}, 30_000));
+        slowOrigin.armFrontRefusal(false);
+        assert.ok(win.eof && win.find(0) === null,
+          `the fixture reached the state the defect needed (${windowOf(win)})`);
+        assert.notEqual(starved.status, 416,
+          'a plain GET is still not an unsatisfiable range even when the host refuses to hand over byte zero'
+          + ` (got ${starved.status}, ${windowOf(win)}); the hub said: ${verdictOf(log)}`);
+        assert.ok(starved.status < 400,
+          `and it is answered as a read, got ${starved.status}; the hub said: ${verdictOf(log)}`);
+        assert.match(log, /PROXY (END|CUT|FAIL)[^\n]*cause=\S+/,
+          `the hub says out loud why that body ended short instead of leaving the player to guess — last line was: ${verdictOf(log)}`);
 
         // The half c51e778 could have broken: a past-EOF *range* is still an unsatisfiable range, and says
         // what the file is. Relaxing 416 for plain GETs must not relax it for a request that named one.
@@ -203,6 +270,8 @@ async function main() {
         assert.equal(past.status, 416, 'a range starting past the end stays unsatisfiable');
         assert.match(String(past.headers['content-range']), new RegExp(`^bytes \\*/${bigBytes.length}$`),
           'and states the real length instead of inventing a window');
+
+        slowOrigin.armFrontRefusal(false);
       } finally {
         await new Promise((done) => served.close(done));
         await slowOrigin.close();

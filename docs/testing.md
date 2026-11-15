@@ -63,6 +63,7 @@ no registration step anywhere.
 | `scripts/check-game-webview-boundary.js` | quick | JavaScript for games stays inside one deliberately small boundary |
 | `scripts/check-gateway-seam.mjs` | slow | the hub↔engine seam, auto-spawn and dialect detection over a fake engine |
 | `scripts/check-js-syntax.js` | quick | every tracked .js/.mjs/.cjs parses |
+| `scripts/check-native-settings-control-centre.mjs` | quick | the television's Settings stays a control centre: no design-system row in it, every setting reachable behind one search entry, Hub wording taken from the Hub's own answer |
 | `scripts/check-no-personal-identity.mjs` | quick | no author handle, personal-pages default or private LAN address in shipped code |
 | `scripts/check-origin.mjs` | quick | clients are told the scheme/host they reached, not our bind address |
 | `scripts/check-phone-pairing.mjs` | quick | the pairing QR rail and its safety copy stay in Settings |
@@ -95,7 +96,7 @@ no registration step anywhere.
 | `scripts/check-web-settings-control-centre.js` | quick | browser Settings stays a control centre, not API buckets |
 | `hub/test/addon-url-validation.mjs` | slow | the install route turns an arbitrary string into a safe source |
 | `hub/test/play-decision-ladder.mjs` | slow | a Play answer is one the player can act on end to end |
-| `hub/test/readahead-buffer-math.mjs` | quick | the cushion in front of the player stays a cushion, and a request with no Range header is never answered as an unsatisfiable range (`c51e778`) |
+| `hub/test/readahead-buffer-math.mjs` | quick | the cushion in front of the player stays a cushion, and a request with no Range header is never answered as an unsatisfiable range (`c51e778`) — the gate parks the window past the end of a 20 MB copy and makes the host refuse every front-of-file chunk, which is the state that branch exists for; reverting only its `want.ranged &&` guard turns this gate red, deterministically |
 Two cautions, both about the gap between "discovered" and "actually running in CI":
 
 - **A gate that is not committed is not a gate.** Seven files in that table are still untracked in this working
