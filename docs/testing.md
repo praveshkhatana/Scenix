@@ -1,0 +1,306 @@
+# Testing Scenix
+
+One entry point for everything that can be checked without a hand on a device:
+
+```bash
+node scripts/test-all.mjs --quick   # the fast contract, ~1 s per gate, runs on every push
+node scripts/test-all.mjs --full    # everything device-free, including the hub-booting gates
+```
+
+`--quick` is what a human runs before pushing; `--full` is what CI runs. Both print a table of every gate
+with its wall time, and exit non-zero naming the failures. Nothing here needs `npm install`: the hub and
+its tests use Node built-ins only.
+
+## What exists, and where it runs
+
+| Kind | Examples | Where it runs |
+| --- | --- | --- |
+| Instant contract gates (`scripts/check-*`) | addon boundary, origin policy, theme registry, JS syntax | `.github/workflows/test.yml`, node job — `test-all --full` |
+| Slow gates that boot a hub (≈4–90 s) | `check-play-startup-cost.js`, `check-cold-copy-wait.js`, `check-gateway-seam.mjs`, `hub/test/play-decision-ladder.mjs` | `--full` only; `--quick` skips them and says why |
+| Device / emulator gates | `scripts/tvsweep.mjs`, `tvsweep-full.mjs`, `tvjank.mjs` (adb); `check-web-parity.mjs` (headless Chrome, opt-in with `WEB_PARITY=1`) | never in CI; run by hand or on a self-hosted runner |
+| Live-swarm measurement (real peers, ~4 min) | `check-builtin-engine.mjs` — Debian magnets over BEP 9, first byte in budget, mid-file seek on a 350 MB image, SIGTERM resume flush | release checklist, opt-in with `LIVE_SWARM=1`; **not in CI** — real swarm numbers are not reproducible enough to gate a PR on |
+| JVM unit tests | `app/src/test/java/com/scenix/tv/**` | `android` job: `./gradlew assembleDebug test lintDebug` |
+| Swift tests | `macos/ScenixMac/Tests/ScenixMacTests/` | not wired yet (no Swift toolchain step in CI); run with `swift test` in that directory |
+
+`node --check` over every tracked `.js/.mjs/.cjs` is itself a gate (`scripts/check-js-syntax.js`) rather than
+a one-liner in the workflow, so it can be run locally and reasoned about. It has caught parse errors in
+`hub/engines/builtin/server.js` that every other gate reported only as "the child crashed".
+
+## The gate set the runner actually discovers
+
+`scripts/test-all.mjs` keeps no checklist of its own. It scans two directories and trusts the names:
+
+```
+scripts/check-*.{mjs,cjs,js}    every gate in the repo's own shape
+hub/test/*.{mjs,cjs,js}         server-bound tests that boot the hub on a spare port (`_` prefix = helper)
+```
+
+This is what `node scripts/test-all.mjs --list` printed on 2026-11-15 at `afd7979`: **51 discovered gates**
+— 43 quick, 5 slow, and 3 tiered out of the default run until someone opts in by variable
+(`check-adult-playback.js` needs a live hub, `check-builtin-engine.mjs` needs real peers, `check-web-parity.mjs`
+needs headless Chrome). Three more scripts (`tvsweep.mjs`, `tvsweep-full.mjs`, `tvjank.mjs`) need a device and
+are never discovered; `--list` names them under `not discovered` instead of leaving the reader to guess. Re-run
+`--list` rather than trusting this table — anything named to the pattern above joins the next commit's run with
+no registration step anywhere.
+
+| gate | tier | what it keeps honest |
+| --- | --- | --- |
+| `scripts/check-addon-boundary.js` | quick | the external add-on boundary stays no-network safe |
+| `scripts/check-addon-config.mjs` | quick | a source can be read, configured and refused without wrecking the working one |
+| `scripts/check-addon-control-parity.mjs` | quick | hub and standalone answer the four control shapes identically |
+| `scripts/check-addon-experience.js` | quick | the source browser keeps its safety boundary and its TV performance shape |
+| `scripts/check-addon-freshness.mjs` | quick | what the add-on layer replays from memory is honestly dated |
+| `scripts/check-admin-session.mjs` | quick | the administrator session survives a restart and cannot be guessed |
+| `scripts/check-adult-playback.js` | live-hub | an adult tile ends in a picture or an honest card (needs a live hub) |
+| `scripts/check-audio-language-slots.js` | quick | trimmed copy lists do not hide the audio donor search |
+| `scripts/check-audio-mix-contract.js` | quick | audio track selection and language mixing keep their contract |
+| `scripts/check-builtin-engine-offline.mjs` | quick | engine pieces are right with no sockets at all (hand-driven Swarm tick) |
+| `scripts/check-builtin-engine.mjs` | live-swarm | the built-in engine against real swarms (opt-in LIVE_SWARM) |
+| `scripts/check-client-torrent-handoff.mjs` | quick | a gateway-less hub hands a television a copy it can actually play |
+| `scripts/check-cold-copy-wait.js` | slow | a cold copy is waited on, never called dead |
+| `scripts/check-community-directory.js` | quick | the community directory stays a separate trust lane |
+| `scripts/check-debrid.js` | quick | the Real-Debrid adapter answers correctly without network |
+| `scripts/check-game-webview-boundary.js` | quick | JavaScript for games stays inside one deliberately small boundary |
+| `scripts/check-gateway-seam.mjs` | slow | the hub↔engine seam, auto-spawn and dialect detection over a fake engine |
+| `scripts/check-js-syntax.js` | quick | every tracked .js/.mjs/.cjs parses |
+| `scripts/check-no-personal-identity.mjs` | quick | no author handle, personal-pages default or private LAN address in shipped code |
+| `scripts/check-origin.mjs` | quick | clients are told the scheme/host they reached, not our bind address |
+| `scripts/check-phone-pairing.mjs` | quick | the pairing QR rail and its safety copy stay in Settings |
+| `scripts/check-play-startup-cost.js` | slow | one Play press never spends the viewer seconds twice on one question |
+| `scripts/check-player-startup.mjs` | quick | the optimistic 9 Mbps seed stays behind the real media boundary |
+| `scripts/check-profile-boot-gate.mjs` | quick | a first visit without a profile mounts the picker beneath Home |
+| `scripts/check-profile-editor-focus.mjs` | quick | custom profile rows forward D-pad focus to the halo canvas |
+| `scripts/check-profile-pin.js` | quick | a PIN is 4–8 digits, hashed, and never echoed back |
+| `scripts/check-reviewed-source-registry.js` | quick | the reviewed-source registry boundary holds its shape |
+| `scripts/check-seat-liveness.mjs` | quick | a live swarm outranks a stale claim; a dead copy is never promoted |
+| `scripts/check-settings-rollback.js` | quick | a failed Settings write rolls back instead of half-saving |
+| `scripts/check-shelf-recycling.mjs` | quick | Home rails recycle tiles instead of rebuilding them per row |
+| `scripts/check-source-setup-handoff.js` | quick | a configured source reaches the player as a source, not a bare code |
+| `scripts/check-sources-entrypoint.js` | quick | Sources sits behind one visible, PIN-gated row only |
+| `scripts/check-srt-format-sniff.js` | quick | subtitle format sniffing distinguishes SRT from WebVTT |
+| `scripts/check-stall.mjs` | quick | the freeze rule fires when bytes stop, not when buffering is slow |
+| `scripts/check-standalone-addon-boundary.js` | quick | the APK-side add-on transport obeys the same boundary as the hub |
+| `scripts/check-standalone-web-boundary.mjs` | quick | the bundled web surface in standalone stays inside its boundary |
+| `scripts/check-studio-capture-safety.mjs` | quick | design-system capture cannot leak a real household address or key |
+| `scripts/check-theme-colours.mjs` | quick | eight hex digits are read as alpha+colour, never as one opaque value |
+| `scripts/check-theme-features.mjs` | quick | a pack may retire a feature by contract, not by typo |
+| `scripts/check-theme-registry.mjs` | quick | the curated registry keeps the TV shell and web shell in agreement |
+| `scripts/check-tile-overlays.mjs` | quick | a shelf tile stays a small permanent tree under overlays |
+| `scripts/check-tv-settings-control-center.mjs` | quick | native Settings keeps its density and safety contract through redesigns |
+| `scripts/check-update-path.mjs` | quick | this tree can actually update itself, headless and offline |
+| `scripts/check-web-community-source-directory.js` | quick | web community rows stay unreviewed and separately trusted |
+| `scripts/check-web-dpad-walk.mjs` | quick | every screen walks with a remote, so mouse work cannot break the TV |
+| `scripts/check-web-parity.mjs` | browser-or-device | every theme at TV and phone width, mouse and remote (needs Chrome) |
+| `scripts/check-web-reviewed-source-directory.js` | quick | the Hub owns catalogue and install policy, the page only renders it |
+| `scripts/check-web-settings-control-centre.js` | quick | browser Settings stays a control centre, not API buckets |
+| `hub/test/addon-url-validation.mjs` | slow | the install route turns an arbitrary string into a safe source |
+| `hub/test/play-decision-ladder.mjs` | slow | a Play answer is one the player can act on end to end |
+| `hub/test/readahead-buffer-math.mjs` | quick | the cushion in front of the player stays a cushion |
+Two cautions, both about the gap between "discovered" and "actually running in CI":
+
+- **A gate that is not committed is not a gate.** Seven files in that table are still untracked in this working
+  tree — `scripts/{check-js-syntax.js,check-shelf-recycling.mjs,check-tile-overlays.mjs,check-update-path.mjs}`
+  and `hub/test/{addon-url-validation,play-decision-ladder,readahead-buffer-math}.mjs` — and
+  `.github/workflows/test.yml` is itself untracked, so a clean checkout today runs **no** hub gate at all. When
+  that workflow lands it must land together with `scripts/check-js-syntax.js`, which its "Parse every tracked
+  JavaScript file" step invokes by name (`.github/workflows/test.yml:82`). `check-seat-liveness.mjs` is the
+  precedent: written, green locally, invisible to CI for a full day until `9f8db6b`.
+- **This table says what runs, not what is green.** Run the suite against a clean checkout before reading a red
+  name as a regression: in a shared tree where several packages hold uncommitted edits, `--quick` measured
+  **43 gates, 35 passed, 45.2 s wall** on the same commit. Of the eight red names
+  (`check-client-torrent-handoff`, `check-phone-pairing`, `check-profile-editor-focus`, `check-sources-entrypoint`,
+  `check-standalone-addon-boundary`, `check-studio-capture-safety`, `check-tv-settings-control-center`,
+  `check-web-dpad-walk`) one at least is not a code regression at all: `check-studio-capture-safety.mjs:35-46`
+  reads `app/src/qa/AndroidManifest.xml`, and that manifest has never been committed because the old unanchored
+  `qa/` rule in `.gitignore` matched the QA build lane's own source set (see the comment there).
+
+## Flags
+
+- `--quick` — gates that answer in seconds (measured here on `e3f4a4b`: **43 gates, 39 s wall** at default parallelism on a
+  16-core Mac; the tier budget is that nothing in it may take more than about a minute, and the count moves
+  daily as gates land).
+- `WEB_PARITY=1` / `TEST_HUB_URL=http://…` — an opt-in variable pulls a skipped gate into whichever tier you
+  asked for. Opting in by name beats the tier filter on purpose: asking for the browser matrix out loud is not
+  the same as wanting every pre-commit run to spend thirty seconds on Chrome.
+- `--full` — everything except device/browser/live-swarm gates (measured here on `e3f4a4b`: **48 gates,
+  67 s wall at `--jobs 6`**, every one of them strict). The same command took **245 s** while `check-builtin-engine.mjs`
+  sat in it: that gate waits on real peers, so its time is not a property of this repository. Moving it behind
+  `LIVE_SWARM` made the CI path five times faster without dropping a single headless assertion.
+
+The gate count moves every day because discovery is by filename; treat these as orders of magnitude, not a
+baseline anyone should chase.
+- `--only <name>` — run a subset by substring, e.g. `--only addon`. Prints what it skipped and why.
+- `--list` — print the discovery result: gates per tier, quarantined gates with their expected-red labels,
+  skipped gates with reasons, and the device-only scripts that are never run.
+- `--jobs N` — parallelism (default `cpus − 1`). Hub-booting gates need ports and CPU; on a laptop with 16
+  cores the default starves them, so use `--jobs 6` when measuring anything that boots a hub. CI runners have
+  ~4 cores and are fine with the default.
+
+## Adding a check (the only rule)
+
+Drop a file named `scripts/check-<something>.mjs` (or `.js`/`.cjs`), or `hub/test/<name>.mjs`, that:
+
+1. runs under plain `node` with **no dependencies** (`node:assert`, `node:http`, `node:fs`, …);
+2. exits non-zero on failure, prints `OK` on success;
+3. uses `node:assert`'s message argument so the failure line names the contract, e.g.
+   `FAIL read-ahead holds media underneath an active reader — got 0 MB of cushion`.
+
+That is all. Discovery is by filename, so there is nothing to register in the runner or in CI — the next
+commit's `test-all` picks it up. If it takes more than about a second, add one line to `SLOW` in
+`scripts/test-all.mjs` with the reason, so `--quick` stays quick and says what it left out.
+
+The pattern to copy is `scripts/check-gateway-seam.mjs`: it drives
+[`scripts/fake-torrent-engine.mjs`](../scripts/fake-torrent-engine.mjs) — a dependency-free P2P test double
+(`--engine-port --addon-port --mbps --size-mb`) that stands in for a real engine so the seam can be tested
+with no torrent software installed. Any check that needs a P2P source should use that fixture rather than a
+live swarm, and `check-gateway-seam.mjs` shows how to assert against it (window arrival, cushion survival,
+spawned-engine handoff). `hub/test/_hub.mjs` does the same job for the hub: `bootHub()` starts a real hub on
+a free port under a throwaway `DATA_DIR`, verifies the `HUB_ID` nonce over `/healthz` so it never talks to a
+developer's own instance, and always kills the child and deletes the directory.
+
+Ports are reserved for this harness: **8800–8819** (`TEST_PORT_MIN`/`TEST_PORT_MAX`). The runner hands each
+gate a `TEST_PORT` inside that band; `_hub.mjs` rotates its scan by pid so concurrent gates do not collide.
+Never bind 8788/8791/8795 — those belong to running developer hubs. The P2P fixtures sit below the band, and
+each gate owns a slice of it by hardcoded default (overridable only through the variable named beside it).
+This is the map as measured on `e3f4a4b`; add a row when a gate claims a range, because `--jobs 6` runs all of
+these at once and an overlap reddens the suite with no clue in the diff:
+
+| Owner | Ports | Env escape |
+| --- | --- | --- |
+| `check-gateway-seam.mjs` (fixtures + its hubs) | 8401–8406, 8415–8423 | `GS_ENGINE_PORT`, `GS_ADDON_PORT`, `GS_HUB_PORT` |
+| `check-addon-config.mjs` | 8407 | `GS_ADDON_FIXTURE_PORT` |
+| `check-client-torrent-handoff.mjs` | 8411–8413 | `CTH_PORT_A`, `CTH_PORT_B`, `CTH_ENGINE_PORT` |
+| `check-seat-liveness.mjs` | 8431 | none — hardcoded at `scripts/check-seat-liveness.mjs:202`, so a second concurrent instance gets `EADDRINUSE` |
+| `check-addon-control-parity.mjs` | 8451 | `ACP_HUB_PORT` |
+| this runner and `hub/test/_hub.mjs` | 8800–8819 | `TEST_PORT_MIN` / `TEST_PORT_MAX` |
+
+The seam uses 8401–8406 and 8415–8423 while hand-off sits in the 8407–8414 gap, so they pass side by side
+today; a new seam block at `HUB_PORT + 8…+ 11` would land on hand-off's 8411–8413 instead.
+
+## Known-red gates (quarantine)
+
+A gate that is red while someone owns the fix is registered in `QUARANTINE` in `scripts/test-all.mjs`. The map
+is **empty right now**: every discovered gate runs strict, and `--list` says so in as many words. The shape of
+an entry, for whoever needs the next one:
+
+```js
+['check-gateway-seam.mjs', { owner: 'stream-handoff', findings: 'R14 (auto-spawn pair), R16 (one play contract)',
+  expectedFail: ['a fresh install plays a torrent with no extra software installed, within 30 s', /* … */] }],
+```
+
+`expectedFail: null` means "this whole gate is being built" — its baseline was 8/73 probes passing. Listing
+labels instead tolerates only those: the gate still runs, its labelled failures print as
+`XFAIL (owner: …, findings: …)` (a `::warning::` annotation in CI) instead of reddening the PR, and **any other
+failure in the same gate still fails the suite**. If a quarantined gate passes outright it prints
+`XPASS — delete its QUARANTINE entry`, and deleting the entry is what records the finding as closed. The
+runner also says which registered labels did *not* appear in a given run:
+
+```
+--- check-gateway-seam.mjs XFAIL (owner: stream-handoff, findings: R14 (auto-spawn pair), R16 (…)) ---
+  expected red: one play contract, so the client never has to know which mode it is in
+  registered as red, green in this run: the bytes the spawned engine produced reach the player
+```
+
+A label that goes quiet permanently should leave the entry and go back to being strict; a label that flips only
+under load stays, with the reason written next to it. Owner and finding id are mandatory on purpose — the point
+is not to hide red, it is to make *someone's* red distinguishable from new red.
+
+Quarantine is **not** the same claim as "this cannot run on my machine", and the runner keeps them apart. A
+gate that is green but needs a browser, an attached device or somebody's live swarm gets a tier label plus an
+opt-in variable instead of a quarantine entry — `check-web-parity.mjs` (`tierLabel: 'browser-or-device'`,
+`WEB_PARITY=1`), `check-adult-playback.js` (`TEST_HUB_URL`), `check-builtin-engine.mjs` (`LIVE_SWARM`). Setting
+the variable runs the gate strict, in whichever tier was asked for; not setting it prints the reason at the end
+of every run. Blending the two is how a suite stops being believed: "needs Chrome" says nothing about quality,
+while "red until stream-handoff closes R14" says something specific about a person.
+
+Two entries have already been retired this way, which is the mechanism working. `check-no-personal-identity.mjs`
+printed `XPASS` five minutes after it was registered, once the personal GitHub Pages add-on default left
+`LocalHub.kt`. `check-gateway-seam.mjs` carried R7/R8/R11, then R14 and R16; every one of them landed, and it
+runs **33/33 strict in `--full`** against `c30f914` — the auto-spawn supervision, the engine-dialect detection
+from `29ee7c5`, the modern-dialect end-to-end block (register on title open, `/api/stream/…` handed to the
+player, bytes arriving at it), the refusal-reaches-the-cold-map block and the hub/standalone parity comparison.
+So if any of those goes red later, believe it: that is a regression, not load.
+(The auto-spawn pair used to flip under heavy parallelism, which is why it is measured at `--jobs 6`; the
+comment in `scripts/test-all.mjs` records that history.) A quarantined gate's explicit environment moved to
+`GATE_ENV`, so deleting an entry can never silently drop the mode the gate needs —
+`check-gateway-seam.mjs` still runs with `GS_GATEWAY=auto`. `TEST_TRACE=1 node scripts/test-all.mjs --only <gate>`
+prints what each child was actually handed.
+
+## What the P2P fixture proves, and what it does not
+
+`scripts/fake-torrent-engine.mjs` proves the machinery: the hub↔engine seam, address minting, ranged serving,
+auto-spawn supervision, engine-dialect detection, and answer-shape parity between backends. It does **not**
+prove a swarm exists. On a real title today the hub can rank nine *cached* add-on copies that have no live
+peers, and playback then honestly stalls at `503 warming` — the answer is correct and the copy is unreachable
+(finding **R18**). That is an honest answer, not a bug, so nothing in the suite goes red for it; it is written
+here so nobody reads a green seam run as "a real title starts". The add-on-cache half of R18 is lead's
+(`hub/core/addons.js`); the ranking half — nine unreachable copies outranking one reachable source — is
+stream-handoff's. Playback on live peers is priced by `check-play-startup-cost.js`,
+`check-client-torrent-handoff.mjs` and the device gates, not by the fixture.
+
+## Skipped here, run by hand
+
+| Gate | Why it is skipped in `test-all` | How to run it |
+| --- | --- | --- |
+| `check-adult-playback.js` | presses Play on adult shelves, which no fixture reproduces | `node scripts/check-adult-playback.js --hub http://127.0.0.1:8788` with a real household hub |
+| `check-web-parity.mjs` | needs headless Chrome over CDP (:9343); a CI runner has no browser to install | `WEB_PARITY=1 node scripts/test-all.mjs --quick` (or `--full`) runs the quick subset strict (`--no-hub --themes scenix-dark,scenix-glass --views 390x844`, 10 probes ≈30 s). The whole matrix is 76 probes ≈3 min: `node scripts/check-web-parity.mjs` |
+| `check-builtin-engine.mjs` | its numbers are a property of the swarm, not of the code: zero reachable peers reads identically to a broken engine, so an honest failure here is not a PR blocker | `LIVE_SWARM=1 node scripts/test-all.mjs --only check-builtin-engine` (~4 min) — part of the release checklist. The offline half (`check-builtin-engine-offline.mjs`, 76 assertions over a hand-driven Swarm tick, no sockets) stays in `--quick`, so engine logic is still gated per PR |
+| `tvsweep.mjs`, `tvsweep-full.mjs`, `tvjank.mjs` | adb + a running emulator (they default to `emulator-5558`) | boot the AVD below and pass `-s emulator-5554` |
+| `webshot.mjs`, `webthemes.mjs`, `playproof.mjs` | Google Chrome at `/Applications/Google Chrome.app/…` and CDP 9333/9345 | launch Chrome with `--headless=new --remote-debugging-port=9333` |
+
+On macOS, an emulator for the device gates:
+
+```bash
+avdmanager create avd -n scenix-tv -k "system-images;android-34;google_apis;x86_64" -d tv_profiles
+emulator -avd scenix-tv -read-only &        # shows up as emulator-5554
+adb devices
+```
+
+Note the mismatch worth fixing sometime: the sweep scripts hardcode `emulator-5558` while a default emulator
+starts at `emulator-5554`, so pass `-s` explicitly.
+
+## Android side
+
+```bash
+cd app
+export JAVA_HOME=/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home   # JDK 17
+export ANDROID_HOME="$HOME/Library/Android/sdk"
+./gradlew assembleDebug          # compile break check
+./gradlew test lintDebug         # JVM unit tests + lint
+```
+
+`assembleDebug` runs **before** `test lintDebug` in CI and should locally too: `lintDebug` does not
+type-check Kotlin against the Android APIs the way a compile does, and this session lost over an hour to
+`Unresolved reference: it` at `app/src/main/java/com/scenix/tv/engine/TorrentEngine.kt:326-344` (plus a
+`BuildConfig` break in `Updates.kt` and 64 errors in `ShelfAdapter.kt`) that only a compile could see.
+The Gradle wrapper lives in `app/`, not the repo root. If a runner cannot bring Gradle up, the android job
+fails loudly rather than letting a green `Test` workflow be read as "the app was built".
+
+## What CI runs (`.github/workflows/test.yml`)
+
+- **node job**: checkout → Node from `.nvmrc` (falls back to 22) → `node scripts/check-js-syntax.js` →
+  `node scripts/test-all.mjs --full` with `TEST_PORT_MIN=8800 TEST_PORT_MAX=8819`. Failure annotations come
+  from the gates' own `FAIL <label>` lines.
+- **android job**: `./gradlew assembleDebug`, then `./gradlew test lintDebug` (temurin JDK 17,
+  `android-actions/setup-android@v4` with `platforms;android-34 build-tools;34.0.0 platform-tools` — the same
+  setup as `security.yml`), then test-report and lint artifacts uploaded. Both jobs block the PR.
+- Neither job runs device/browser gates; they are listed above so a reviewer knows what a green run does
+  *not* cover.
+
+## Reading a failure
+
+`test-all` prints the offending gate's own output under its heading, so the `FAIL …` line is the diagnosis,
+not the stack. For hub-booting gates, set `TEST_TRACE=1` to see each step's timing
+(`trace range 100-199 +2609ms`), and the gate's captured hub log tail is printed on failure. A gate that
+hangs is killed at 60 s (`--quick`) or 300 s (`--full`) and reported as `TIMEOUT` with its partial output.
+A `TIMEOUT` hides what the gate was asserting, so one gate carries its own number in `LIMITS`:
+`check-builtin-engine.mjs` gets 600 s because it spawns the real engine and waits out restart/resume clocks —
+measured 244 s alone and 285 s inside a 6-job `--full`, which leaves 15 s of margin against the 300 s default
+and none at all on a slower box. `LIMITS` applies to `--full` only: in `--quick`, a gate that takes minutes is
+itself the finding.
+
+`hub/test/play-decision-ladder.mjs` prints `COLD NOTE: …` lines rather than asserting them: a screen that
+opens `/app/v1/buffer?t=` in the same instant the press returns currently receives one chunk (65536 of
+300000 bytes) and then waits on the buffer's reader instead of an end of body (`hub/core/readahead.js`,
+`serve()` and `BODY_WAIT_MS`). The ladder asserts the *recovery* — a second read must answer completely —
+and prints the cold behaviour so the play-startup hazard stays visible without turning the suite red for it.

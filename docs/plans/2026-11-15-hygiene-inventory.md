@@ -29,7 +29,9 @@ and `hub/tools/build-game-addon.js` regenerates it self-hosted.
 
 | Site | Decision | Owner |
 |---|---|---|
-| `app/.../core/LocalHub.kt:108-110` | delete the `scenix-games` default from `DEFAULT_STANDALONE_ADDONS` so standalone matches hub; requested with the reason, gate already red on it | stream-handoff |
+| `app/.../core/LocalHub.kt:108-110` | **CLOSED in `0451c5d`** — the `scenix-games` default is out of `DEFAULT_STANDALONE_ADDONS`, with the reason in the commit message. The hunk had been sitting uncommitted in the shared tree, which meant the identity gate was green only on this machine: a clean checkout of HEAD failed it on that exact line (`personal identity in shipped code` + `a default add-on points at a personal GitHub Pages site`). Nothing else in shipped code names the add-on; `hub/tools/build-game-addon.js` still generates it for an owner who installs by URL | hygiene (at lead's request) |
+| `app/.../core/Updates.kt:34` | the personal slug is gone **in the working tree only** — the 226-line update-source-precedence change that removes it is still unstaged, so `git archive HEAD \| …` still fails the identity gate on that one line. Whoever owns the update path must commit it before any repack or the branch is red on a clean checkout | task-1 / stream-handoff |
+| `app/src/qa/AndroidManifest.xml` | **new find.** The `qa` build type declares its own manifest source set (`app/build.gradle:198-206`) and `scripts/check-studio-capture-safety.mjs:35-46` asserts what it must export, but no such file has ever been committed and none is on disk: the old unanchored `qa/` rule in `.gitignore` matched `app/src/qa/`, so `git add .` skipped it silently. That gate is red today for exactly this missing file, not for slow behaviour. The rule is anchored now (`afd7979`); the manifest still has to be written | stream-handoff (QA lane) |
 | `hub/web/font/ScenixSans-*.woff2` + `hub/web/app.css:144-156` | keep the CSS family name `ScenixSans`, replace the files with an OFL family (Inter chosen over Manrope/Outfit as the closest metric match, to avoid moving rail geometry), subset to Regular/Medium/Bold, and put the real OFL text in `LICENSE.txt`; no OFL face exists in the repo today, so this is an added dependency | web-parity  — DONE in `3d3539d`: Inter static subsets (23,664 / 24,296 / 24,372 B, APK ~114 KB smaller), OFL-1.1 text in `LICENSE.txt` with why Netflix Sans was dropped, family name and `@font-face` blocks byte-identical, matrix asserts all three weights load |
 
 ## Left for the publish package (last, after the tree settles)
@@ -45,8 +47,11 @@ and `hub/tools/build-game-addon.js` regenerates it self-hosted.
    a fresh `git init`. That also erases the 506 commits authored by `Pravesh Khatana <…@gmail.com>`.
    Measured correction to an earlier note: `hub/media/` here is 592 KB and untracked, not 24 MB; `hub/data/` is
    86 MB untracked household state and must never be committed.
-2. **Ignore gaps that would re-add weight later:** `.gitignore` has no `hub/bin/` (README tells owners to drop
-   ffmpeg/ffprobe there, tens of MB), no `__pycache__/` (`scripts/*.py` import PIL), and no root `.gradle/`.
+2. **Ignore gaps — closed in `afd7979`.** Added `hub/bin/` (README tells owners to drop ffmpeg/ffprobe there,
+   tens of MB), `__pycache__/` (`scripts/*.py` import PIL beside tracked sources) and a root-level `.gradle/`.
+   The five working-material rules are anchored to the repository root, because unanchored `qa/` also matched the
+   QA build lane's source set (see the `app/src/qa` row above). Anchoring changes what future files can hide; it
+   does not change the 116 paths that are tracked despite these rules — untracking those is still step 1.
 3. **Licences and attribution — there is no `NOTICE` of any kind in the repo**, while `README.md:246` claims the
    APK links none. Add `THIRD-PARTY-LICENSES.md` naming, with upstream-verified terms: libtorrent4j **MIT**
    (not Apache as assumed) plus bundled libtorrent-rasterbar **BSD-3-Clause**; GeckoView **MPL-2.0**; AndroidX
@@ -80,6 +85,15 @@ and `hub/tools/build-game-addon.js` regenerates it self-hosted.
 
 `node scripts/check-no-personal-identity.mjs` — tracked *and* new untracked text files under `hub/` and
 `app/src/`, flagging a personal handle in use, a default add-on on a personal `*.github.io` site, and a private
-LAN address outside test sources. Green except for the one `LocalHub.kt` line above. It is deliberately narrow:
-it checks handles *in use*, not prose about them, and exempts test sources only for the LAN rule, because a test
-that asserts "192.168.0.24 is rejected" is doing its job.
+LAN address outside test sources. It is deliberately narrow: it checks handles *in use*, not prose about them,
+and exempts test sources only for the LAN rule, because a test that asserts "192.168.0.24 is rejected" is doing
+its job.
+
+State as measured, twice, on 2026-11-15: in the shared working tree it passes ("328 shipped files carry no
+personal handle in use, no personal-pages add-on default and no private LAN address in code"). Against **a clean
+checkout of HEAD** (`git archive HEAD` into a throwaway repo) it still fails one line —
+`app/src/main/java/com/scenix/tv/core/Updates.kt:34` — because the change that removes that slug is part of the
+update-path work and has never been committed. Treat that as the last open item this gate is watching: until it
+lands, every claim that the shipped code is identity-clean is true of somebody's disk, not of the branch. The
+two allowlisted exceptions (`.github/CODEOWNERS`, `README.md`) stay permitted with a stated reason until the
+publishing account exists; step 4 removes them.
