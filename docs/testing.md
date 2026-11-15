@@ -96,7 +96,7 @@ no registration step anywhere.
 | `scripts/check-web-reviewed-source-directory.js` | quick | the Hub owns catalogue and install policy, the page only renders it |
 | `scripts/check-web-settings-control-centre.js` | quick | browser Settings stays a control centre, not API buckets |
 | `hub/test/addon-url-validation.mjs` | slow | the install route turns an arbitrary string into a safe source |
-| `hub/test/play-decision-ladder.mjs` | slow | a Play answer is one the player can act on end to end — including media3's open-ended `bytes=N-` form, which must be answered 206 with the rest of the file (answered **416** under load, and now deterministically — 3/3 solo runs at `1e9a8e0`, with the hub saying `status=206 … note=probe-open-tail windowMB=0` for the explicit `bytes=0-299999` of the same copy moments later, so the assertion stays), and a cold press of a title nothing has opened, which is measured and printed rather than asserted |
+| `hub/test/play-decision-ladder.mjs` | slow | a Play answer is one the player can act on end to end — including media3's open-ended `bytes=N-` form, which must be answered 206 with the rest of the file (deterministically red at HEAD: **4/4** solo runs. The gate asks the same open tail twice on purpose — a copy nothing has served answers `bytes=0-` **206** `content-range: bytes 0-299999/300000`, and after a completed pass all three spellings (`bytes=0-`, `1000-`, `100000-`) answer **416** `bytes */300000` while the explicit `bytes=0-299999` still answers 206 — so the assertion stays, and the two `OPEN-TAIL NOTE` lines print that split every run), and a cold press of a title nothing has opened, which is measured and printed rather than asserted |
 | `hub/test/play-rate-memo.mjs` | slow | a remembered throughput number changes what Play does, not just what it prints — presses a ~1 Mbps fixture copy and asserts that a standing memo is obeyed (no second measurement, and the refusal appears in `tried[]`), then forces the opposite ordering through `POST /app/v1/gateway/forget` and requires exactly one `PLAY RATE MEMO DROPPED` reading `measured=… ago > prepared=… ago` followed by a fresh measurement. It pins the route itself in both spellings (body and `?hash=`) and its 400 for a malformed hash: without that route the ordering rule has no trigger reachable from outside the process |
 | `hub/test/readahead-buffer-math.mjs` | quick | the cushion in front of the player stays a cushion, and a request with no Range header is never answered as an unsatisfiable range (`c51e778`) — the gate parks the window past the end of a 20 MB copy and makes the host refuse every front-of-file chunk, which is the state that branch exists for; reverting only its `want.ranged &&` guard turns this gate red, deterministically. Block 5e forces the mirror-image state — the copy just delivered end to end, then an open-ended range that starts at byte zero — because the same bad answer appeared intermittently over HTTP and only deterministically here |
 Two cautions, both about the gap between "discovered" and "actually running in CI":
@@ -401,6 +401,24 @@ reports through `/^[0-9a-f]{40}$/` (hub/core/gateway.js:221), so a fixture hash 
 the residency map and never becomes a candidate; the gate still sees a tidy answer and reports something about
 hand-off that was never attempted. This one hid inside playback-map's own gate until the press was made to assert
 a `200` rather than merely "an answer came back" — which is the general rule: assert the status you mean.
+
+An open-ended Range stops being satisfiable once the copy has been served to the end. Measured in
+[hub/test/play-decision-ladder.mjs](hub/test/play-decision-ladder.mjs): press a 300 KB local copy, ask `bytes=0-`
+before anything has read it -> **206** with `content-range: bytes 0-299999/300000`; after one completed pass that
+URL answers `bytes=0-`, `bytes=1000-` and `bytes=100000-` with **416** `bytes */300000`, while the explicit
+`bytes=0-299999` on the same finished copy is still answered 206. The request shape is not the trigger; the plan's
+position is (`hub/core/readahead.js:466` hands a start equal to `total`, `parseRange` calls an open tail from there
+`{invalid:true}` at hub/index.js:1637, `serveLocalFile` emits the 416 at :1671-1675). Two consequences for gate
+authors: a range test placed *after* a full read tests a different state than a player's first request, so press
+the control case before consuming anything (this gate writes a third fixture file for exactly that); and the
+poisoning is not confined to the file that was read — measured in an earlier arrangement of the same gate,
+probing a never-opened file *after* another title had been served answered **416** too, 2/2 runs, before the probe
+was moved ahead of every read and went deterministic at 206.
+
+`--quick` hides slow-tier reds. Gates marked `slow` are skipped by `node scripts/test-all.mjs --quick`, so a
+branch report of "48/53" says nothing about them: `play-decision-ladder.mjs` was 100% red across four solo runs
+while every quick sweep on this box looked clean. Quote the tier when reporting a count, and run
+`--full --only <gate>` for anything in the slow list before filing it as flaky.
 
 A fixture engine whose list route answers nothing teaches warmth late. `gateway.resident()` filters hashes by
 `/^[0-9a-f]{40}$/` after lowercasing and asks the engine which torrents it holds; an engine answering
