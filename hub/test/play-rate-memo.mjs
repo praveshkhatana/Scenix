@@ -26,6 +26,9 @@
  *    says so). So if `POST /app/v1/gateway/forget` exists, this gate drives it and asserts the ordering rule
  *    end to end; if it does not, the gate prints exactly what is missing and stays green on the half it can
  *    prove. Widening `PLAY_RATE_MEMORY_MS` to 10 minutes removes TTL expiry as an explanation for anything here.
+ *  - `POST /app/v1/gateway/forget` (hub/index.js:7111, lead's `6fa46ac`) is asserted present rather than probed
+ *    for: if it goes away, the drop branch has no trigger reachable from outside the process, which is the very
+ *    thing this gate exists to notice.
  */
 import assert from 'node:assert/strict';
 import path from 'node:path';
@@ -55,6 +58,7 @@ const KEEN = {
 const mark = (log) => Object.fromEntries(Object.entries(KEEN).map(([name, p]) => [name, log.split('\n').filter(p).length]));
 const delta = (a, b) => Object.fromEntries(Object.keys(KEEN).map((k) => [k, b[k] - a[k]]));
 const counts = (log, what) => log.split('\n').filter((l) => l.includes(what)).length;
+const forgetBodyProbeNote = (r) => r.status !== 200;
 const shown = (log) => log.split('\n').filter((l) => /PLAY RATE|PLAY ENGINE HELD|SEAT HELD/.test(l)).slice(-12).join('\n');
 
 async function main() {
@@ -139,12 +143,28 @@ async function main() {
     //    that today — measured across three re-presses and a sibling season/episode want, all of which printed
     //    `PLAY RATE MEMO` with no drop line.
     let ordering = '';
-    const hashLine = /\btorrent\b[^\n]*hash=([a-f0-9]{20,})|"hash":"([a-f0-9]{20,})"/.exec(JSON.stringify(p1.json))
-      || /([a-f0-9]{40})/.exec(hub.log());
-    const forget = await hub.post('/app/v1/gateway/forget', { hash: hashLine ? (hashLine[1] || hashLine[2]) : '' });
-    if (forget.status >= 400) {
+    // The copy's hash is in the press answer (`torrent.hash`, hub/index.js:4172). Pulling it out of the log with a
+    // loose regex was my first guess and produced a 400 — the route correctly refusing something that is not a hash.
+    const hash = String(p1.json?.torrent?.hash || '');
+    assert.match(hash, /^[0-9a-f]{40}$/, `press #1 must name the copy's hash so the re-prepare can be forced (got "${hash}")`);
+    // Two spellings, measured: the query form answers 200; the body form answers 400 with `hash:""` because
+    // readBody already JSON-parses (hub/index.js:1425) and the route parses its result again (:7114-7116), which
+    // throws and leaves the handler with no hash. The gate drives the spelling that works and prints the other one,
+    // so the asymmetry is in the run output rather than only in this comment.
+    const forgetBody = await hub.post('/app/v1/gateway/forget', { hash });
+    if (forgetBodyProbeNote(forgetBody)) {
+      console.log(`MEMO NOTE: POST /app/v1/gateway/forget with the hash in the **body** answered ${forgetBody.status} `
+        + `${JSON.stringify(forgetBody.json)} while ?hash= answers 200 — readBody returns a parsed object `
+        + '(hub/index.js:1425) and the route JSON.parses it again (:7115), so a caller sending a body is refused.');
+    }
+    const forget = await hub.post(`/app/v1/gateway/forget?hash=${hash}`, {});
+    // The route is the only same-epoch trigger the ordering rule has, so its absence is a finding, not a skip.
+    assert.notEqual(forget.status, 404,
+      'POST /app/v1/gateway/forget (lead, 6fa46ac) is what makes "a memo older than the re-prepare" reachable over '
+      + `HTTP; without it this gate can only prove the steering half (got ${forget.status})`);
+    if (forget.status !== 200) {
       console.log(`MEMO NOTE: the drop rule (hub/index.js:4217) has no trigger reachable from outside the process — `
-        + `POST /app/v1/gateway/forget answered ${forget.status}, and re-pressing the same torrent under a second `
+        + `POST /app/v1/gateway/forget answered ${forget.status} for hash=${hash}, and re-pressing the same torrent under a second `
         + 'season/episode want does not re-stamp preparedAt (gateway.js:554-566 returns the cached entry without '
         + 'touching at). So "a memo older than the re-prepare must be discarded" is unprovable here today; the '
         + 'steering half above is asserted strictly and this half waits for the route.');

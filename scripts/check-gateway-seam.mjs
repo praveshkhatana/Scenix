@@ -87,12 +87,19 @@ async function waitForHealth(port, proc, label) {
   throw new Error(`${label} never became healthy on port ${port}`);
 }
 
+// Press as a household the gate names. The old id was not a profile any of these hubs has (store.profile falls
+// back to list[0] for an unknown one), so every age/language assertion here was answered by whichever record the
+// store happened to order first - docs/testing.md, "Three traps that make a hub gate lie quietly".
+const PROFILE_ID = 'gate-seam-adult';
+const GATE_PROFILES = [{ id: PROFILE_ID, name: 'Gate Seam', kind: 'adult', age: 18, languages: [] }];
+
 function tempDataDir(addonUrl) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'scenix-seam-'));
   fs.writeFileSync(path.join(dir, 'addons.json'), JSON.stringify([{
     id: 'community.fixture', name: 'Fixture add-on', url: addonUrl, enabled: true,
     priority: 10, provenance: { kind: 'manual' },
   }], null, 2));
+  fs.writeFileSync(path.join(dir, 'profiles.json'), JSON.stringify(GATE_PROFILES, null, 2));
   return dir;
 }
 
@@ -120,12 +127,12 @@ async function main() {
   // private network mounts its own add-ons by name, not by URL. A loopback fixture needs it, and so does a
   // user running their own add-on server — today that is environment-only, which is recorded as a launch gap.
   const hubA = spawnProc(process.execPath, ['hub/index.js'],
-    { PORT: String(HUB_PORT + 1), DATA_DIR: dirA, GATEWAY: 'off', LOG_REQUESTS: '', ADDON_ALLOW_PRIVATE: '1' }, 'hub-no-gw');
+    { PORT: String(HUB_PORT + 1), DATA_DIR: dirA, PROFILES_SEED_FILE: path.join(dirA, 'profiles.json'), GATEWAY: 'off', LOG_REQUESTS: '', ADDON_ALLOW_PRIVATE: '1' }, 'hub-no-gw');
   procs.push(hubA);
   try {
     await waitForHealth(HUB_PORT + 1, hubA, 'hub-no-gw');
     const r = await post(`http://127.0.0.1:${HUB_PORT + 1}/app/v1/play`,
-      { identity: 'imdb:tt0000001', profile: 'adult-1', type: 'movie', container: 'any' });
+      { identity: 'imdb:tt0000001', profile: PROFILE_ID, type: 'movie', container: 'any' });
     record('no engine: honest 404 instead of a magnet pretending to be a stream',
       r.status === 404 && r.json && r.json.code === 'torrents-need-gateway',
       `status=${r.status} code=${r.json && r.json.code}`);
@@ -139,7 +146,7 @@ async function main() {
   // hub must find this fixture engine on its own rather than waiting for someone to configure it.
   const gwMode = process.env.GS_GATEWAY || 'http';
   const hubB = spawnProc(process.execPath, ['hub/index.js'], {
-    PORT: String(HUB_PORT), DATA_DIR: dirB, GATEWAY: gwMode,
+    PORT: String(HUB_PORT), DATA_DIR: dirB, PROFILES_SEED_FILE: path.join(dirB, 'profiles.json'), GATEWAY: gwMode,
     TORR_URL: `http://127.0.0.1:${ENGINE_PORT}`, LOG_REQUESTS: '', PLAY_DEBUG: '1',
     ADDON_ALLOW_PRIVATE: '1',
   }, 'hub-gw');
@@ -150,7 +157,7 @@ async function main() {
       health && health.gateway && `mode=${health.gateway.mode} kind=${health.gateway.engineKind} reachable=${health.gateway.reachable} note=${health.gateway.note}`);
 
     const play = await post(`http://127.0.0.1:${HUB_PORT}/app/v1/play`, {
-      identity: 'imdb:tt0000001', profile: 'adult-1', type: 'movie', container: 'any', codecs: ['h264'],
+      identity: 'imdb:tt0000001', profile: PROFILE_ID, type: 'movie', container: 'any', codecs: ['h264'],
     });
     const body = play.json || {};
     let proxyPath = '';
@@ -215,7 +222,7 @@ async function main() {
   // engine-builtin lands, only BUILTIN_ENGINE changes; everything asserted here is the supervisor.
   const dirC = tempDataDir(addonUrl);
   const hubC = spawnProc(process.execPath, ['hub/index.js'], {
-    PORT: String(HUB_PORT + 2), DATA_DIR: dirC, GATEWAY: 'auto',
+    PORT: String(HUB_PORT + 2), DATA_DIR: dirC, PROFILES_SEED_FILE: path.join(dirC, 'profiles.json'), GATEWAY: 'auto',
     TORR_URL: 'http://127.0.0.1:1',                       // a port nothing can answer on
     BUILTIN_ENGINE: path.join(ROOT, 'scripts', 'fake-torrent-engine.mjs'),
     LOG_REQUESTS: '', ADDON_ALLOW_PRIVATE: '1',
@@ -234,7 +241,7 @@ async function main() {
     const pressBy = Date.now() + 30000;
     do {
       play = await post(`http://127.0.0.1:${HUB_PORT + 2}/app/v1/play`, {
-        identity: 'imdb:tt0000001', profile: 'adult-1', type: 'movie', container: 'any',
+        identity: 'imdb:tt0000001', profile: PROFILE_ID, type: 'movie', container: 'any',
       });
       if (play.status === 200) break;
       const wait = Math.min(4000, Number((play.json && play.json.retryAfterMs) || 2000));
@@ -330,7 +337,7 @@ async function main() {
     await new Promise((r) => setTimeout(r, 400));
     const warmDir = tempDataDir(`http://127.0.0.1:${W_ADDON}/manifest.json`);
     const warmHub = spawnProc(process.execPath, ['hub/index.js'], {
-      PORT: String(W_HUB), DATA_DIR: warmDir, GATEWAY: 'http',
+      PORT: String(W_HUB), DATA_DIR: warmDir, PROFILES_SEED_FILE: path.join(warmDir, 'profiles.json'), GATEWAY: 'http',
       TORR_URL: `http://127.0.0.1:${W_ENGINE}`, LOG_REQUESTS: '', ADDON_ALLOW_PRIVATE: '1', PLAY_DEBUG: '1',
     }, 'hub-warm');
     procs.push(warmHub);
@@ -345,7 +352,7 @@ async function main() {
     };
     try {
       await waitForHealth(W_HUB, warmHub, 'hub-warm');
-      const opened = await get(`http://127.0.0.1:${W_HUB}/app/v1/meta/imdb:tt0000004?profile=adult-1&type=movie`,
+      const opened = await get(`http://127.0.0.1:${W_HUB}/app/v1/meta/imdb:tt0000004?profile=${PROFILE_ID}&type=movie`,
         { timeout: 15000 });
       record('a title page can be opened on a modern-dialect engine', opened.status === 200, 'HTTP ' + opened.status);
       // The route answers first and warms afterwards, so this wait shows the *ask* while the fixture has
@@ -360,7 +367,7 @@ async function main() {
       await new Promise((r) => setTimeout(r, 4000));
       const tA = Date.now();
       const warmedRes = await post(`http://127.0.0.1:${W_HUB}/app/v1/play`,
-        { identity: 'imdb:tt0000004', profile: 'adult-1', type: 'movie', container: 'any' });
+        { identity: 'imdb:tt0000004', profile: PROFILE_ID, type: 'movie', container: 'any' });
       const warmedMs = Date.now() - tA;
       const warmed = warmedRes.json || {};
       // The budget is quoted from measurements, not from hope: qa-runner measured 1537 ms solo and
@@ -394,7 +401,7 @@ async function main() {
       // *engine* onto that address too, and the proxy then tried to open it from this host — refused after
       // 30 s, while keep-warm was streaming the same copy through the real address without complaint.
       const far = await post(`http://127.0.0.1:${W_HUB}/app/v1/play`,
-        { identity: 'imdb:tt0000004', profile: 'adult-1', type: 'movie', container: 'any' },
+        { identity: 'imdb:tt0000004', profile: PROFILE_ID, type: 'movie', container: 'any' },
         { headers: { Host: `10.0.2.2:${W_HUB}` } });
       const fUrl = String((far.json && far.json.url) || '');
       const fInner = (() => { try { return new URL(fUrl).searchParams.get('u') || ''; } catch (e) { return fUrl; } })();
@@ -410,7 +417,7 @@ async function main() {
         fHead.status === 206 && fHead.bytes > 200000, `status=${fHead.status} bytes=${fHead.bytes} in ${fHead.ms}ms`);
       const tB = Date.now();
       const coldRes = await post(`http://127.0.0.1:${W_HUB}/app/v1/play`,
-        { identity: 'imdb:tt0000005', profile: 'adult-1', type: 'movie', container: 'any' });
+        { identity: 'imdb:tt0000005', profile: PROFILE_ID, type: 'movie', container: 'any' });
       const coldMs = Date.now() - tB;
       record('a copy nobody looked at still pays the metadata cost',
         coldRes.status === 200 && coldMs >= 3000, `status=${coldRes.status} in ${coldMs}ms`);
@@ -436,7 +443,7 @@ async function main() {
     await new Promise((r) => setTimeout(r, 400));
     const staleDir = tempDataDir(`http://127.0.0.1:${S_ADDON}/manifest.json`);
     const staleHub = spawnProc(process.execPath, ['hub/index.js'], {
-      PORT: String(S_HUB), DATA_DIR: staleDir, GATEWAY: 'http',
+      PORT: String(S_HUB), DATA_DIR: staleDir, PROFILES_SEED_FILE: path.join(staleDir, 'profiles.json'), GATEWAY: 'http',
       TORR_URL: `http://127.0.0.1:${S_ENGINE}`, LOG_REQUESTS: '', ADDON_ALLOW_PRIVATE: '1',
     }, 'hub-stale');
     procs.push(staleHub);
@@ -444,7 +451,7 @@ async function main() {
       await waitForHealth(S_HUB, staleHub, 'hub-stale');
       const t0 = Date.now();
       const p = await post(`http://127.0.0.1:${S_HUB}/app/v1/play`,
-        { identity: 'imdb:tt0000004', profile: 'adult-1', type: 'movie', container: 'any' });
+        { identity: 'imdb:tt0000004', profile: PROFILE_ID, type: 'movie', container: 'any' });
       const pb = p.json || {};
       const u = String(pb.url || '');
       const head = /^https?:/.test(u)
@@ -481,7 +488,7 @@ async function main() {
     await new Promise((r) => setTimeout(r, 400));
     const slowDir = tempDataDir(`http://127.0.0.1:${R_ADDON}/two=1/manifest.json`);
     const slowHub = spawnProc(process.execPath, ['hub/index.js'], {
-      PORT: String(R_HUB), DATA_DIR: slowDir, GATEWAY: 'http',
+      PORT: String(R_HUB), DATA_DIR: slowDir, PROFILES_SEED_FILE: path.join(slowDir, 'profiles.json'), GATEWAY: 'http',
       TORR_URL: `http://127.0.0.1:${R_ENGINE}`, LOG_REQUESTS: '', ADDON_ALLOW_PRIVATE: '1',
       PLAY_DEBUG: '1', PLAY_RATE_MEMORY_MS: '120000',
     }, 'hub-slow');
@@ -491,7 +498,7 @@ async function main() {
       const ask = async () => {
         const t = Date.now();
         const r = await post(`http://127.0.0.1:${R_HUB}/app/v1/play`,
-          { identity: 'imdb:tt0000006', profile: 'adult-1', type: 'movie', container: 'any' });
+          { identity: 'imdb:tt0000006', profile: PROFILE_ID, type: 'movie', container: 'any' });
         return { ms: Date.now() - t, json: r.json || {}, status: r.status };
       };
       const one = await ask();
@@ -522,7 +529,7 @@ async function main() {
     await new Promise((r) => setTimeout(r, 400));
     const pacedDir = tempDataDir(`http://127.0.0.1:${T_ADDON}/manifest.json`);
     const pacedHub = spawnProc(process.execPath, ['hub/index.js'], {
-      PORT: String(T_HUB), DATA_DIR: pacedDir, GATEWAY: 'http',
+      PORT: String(T_HUB), DATA_DIR: pacedDir, PROFILES_SEED_FILE: path.join(pacedDir, 'profiles.json'), GATEWAY: 'http',
       TORR_URL: `http://127.0.0.1:${T_ENGINE}`, LOG_REQUESTS: '', ADDON_ALLOW_PRIVATE: '1',
     }, 'hub-paced');
     procs.push(pacedHub);
@@ -555,11 +562,11 @@ async function main() {
       // is gated *here* is the byte path. The claim that survives is the one a viewer feels either way:
       // a copy too slow for its own advertised bar says so with a retry hint, never as playable-and-dead
       // and never as an error.
-      await get(`http://127.0.0.1:${T_HUB}/app/v1/meta/imdb:tt0000004?profile=adult-1&type=movie`,
+      await get(`http://127.0.0.1:${T_HUB}/app/v1/meta/imdb:tt0000004?profile=${PROFILE_ID}&type=movie`,
         { timeout: 15000 });
       await new Promise((r) => setTimeout(r, 2500));
       const opened = await post(`http://127.0.0.1:${T_HUB}/app/v1/play`,
-        { identity: 'imdb:tt0000004', profile: 'adult-1', type: 'movie', container: 'any' });
+        { identity: 'imdb:tt0000004', profile: PROFILE_ID, type: 'movie', container: 'any' });
       const pbUrl = String(((opened.json || {}).prebuffer || {}).url || '');
       const given = String((opened.json || {}).url || '') || pbUrl;
       const tUrl = /^https?:/.test(given) ? given
@@ -607,7 +614,7 @@ async function main() {
     const TOKEN = 'abcdEFGH0123456789abcdEFGH';
     const vDir = tempDataDir(`http://127.0.0.1:${V_ADDON}/token=${TOKEN}/manifest.json`);
     const vHub = spawnProc(process.execPath, ['hub/index.js'], {
-      PORT: String(V_HUB), DATA_DIR: vDir, GATEWAY: 'http',
+      PORT: String(V_HUB), DATA_DIR: vDir, PROFILES_SEED_FILE: path.join(vDir, 'profiles.json'), GATEWAY: 'http',
       TORR_URL: `http://127.0.0.1:${V_ENGINE}`, LOG_REQUESTS: '', ADDON_ALLOW_PRIVATE: '1',
     }, 'hub-token');
     procs.push(vHub);

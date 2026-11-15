@@ -51,12 +51,18 @@ function record(name, ok, detail) {
   console.log(`${ok ? 'PASS' : 'FAIL'} ${name}${detail ? ' — ' + detail : ''}`);
 }
 
+// Same reason as check-gateway-seam.mjs: the id has to exist in the hub being pressed, or the household that
+// answers is whichever record store.profile() falls back to.
+const PROFILE_ID = 'gate-handoff-adult';
+const GATE_PROFILES = [{ id: PROFILE_ID, name: 'Gate Handoff', kind: 'adult', age: 18, languages: [] }];
+
 function tempDataDir(addonUrl) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'scenix-handoff-'));
   fs.writeFileSync(
     path.join(dir, 'addons.json'),
     JSON.stringify([{ id: 'community.fixture', name: 'Fixture add-on', url: addonUrl, enabled: true, priority: 10, provenance: { kind: 'manual' } }]),
   );
+  fs.writeFileSync(path.join(dir, 'profiles.json'), JSON.stringify(GATE_PROFILES, null, 2));
   return dir;
 }
 
@@ -126,7 +132,7 @@ async function play(port, body) {
   return { status: res.status, json, ms: Date.now() - started };
 }
 
-const press = (port, extra) => play(port, { identity: 'imdb:tt0000009', profile: 'adult-1', type: 'movie', container: 'any', ...extra });
+const press = (port, extra) => play(port, { identity: 'imdb:tt0000009', profile: PROFILE_ID, type: 'movie', container: 'any', ...extra });
 
 async function main() {
   // Ports are overridable so two gates can run at once on one machine; the defaults avoid every other
@@ -148,8 +154,8 @@ async function main() {
 
   const noGatewayDir = tempDataDir(addonUrl);
   const gatewayDir = tempDataDir(addonUrl);
-  await startHub({ PORT: String(PORT_A), DATA_DIR: noGatewayDir, GATEWAY: 'off' });
-  await startHub({ PORT: String(PORT_B), DATA_DIR: gatewayDir, GATEWAY: 'http', TORR_URL: 'http://127.0.0.1:' + ENGINE_PORT });
+  await startHub({ PORT: String(PORT_A), DATA_DIR: noGatewayDir, PROFILES_SEED_FILE: path.join(noGatewayDir, 'profiles.json'), GATEWAY: 'off' });
+  await startHub({ PORT: String(PORT_B), DATA_DIR: gatewayDir, PROFILES_SEED_FILE: path.join(gatewayDir, 'profiles.json'), GATEWAY: 'http', TORR_URL: 'http://127.0.0.1:' + ENGINE_PORT });
 
   // A capable client on a roomy panel.
   const handed = await press(PORT_A, { torrentClient: true, engineFreeMB: 6000 });
@@ -204,7 +210,7 @@ async function main() {
 
   // Failover: exclude the copy just fetched by the device and the next seat must be a different swarm.
   const second = await play(PORT_A, {
-    identity: 'imdb:tt0000009', profile: 'adult-1', type: 'movie', container: 'any',
+    identity: 'imdb:tt0000009', profile: PROFILE_ID, type: 'movie', container: 'any',
     torrentClient: true, engineFreeMB: 6000, exclude: [handed.json.id],
   });
   record('switch with exclude hands a different copy to the engine',

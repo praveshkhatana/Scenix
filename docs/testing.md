@@ -346,7 +346,7 @@ fails loudly rather than letting a green `Test` workflow be read as "the app was
 - Neither job runs device/browser gates; they are listed above so a reviewer knows what a green run does
   *not* cover.
 
-## Three traps that make a hub gate lie quietly
+## Traps that make a hub gate lie quietly
 
 A play body's `profile` is an **ID**, resolved by `store.profile(id)` (hub/index.js:7181), and an unknown ID —
 including `'default'`, and including an inline object, which stringifies to `[object Object]` — falls back to
@@ -374,6 +374,22 @@ dialect the hub reports `PLAY ENGINE HELD … engine=0`, the `heldNow` precondit
 is simply ignored — re-presses each spend a fresh measurement and nothing is "steered". `--dialect modern` is what
 makes a single-seat copy eligible for the skip at all. Print the `need=`/`engine=` numbers in a new rate gate;
 both were wrong in mine before I looked.
+
+An inline profile object is not a household. `profile: {}` in a press body does resolve to something, but it skips
+the store lookup, and with it the profile's own ceiling: `hub/test/quality-tier-press.mjs` listed a 2160p copy for
+years because the empty object never reached `rules/size_cap.js`, which reads `ctx.prefs.maxSizeGB`. Pressing as a
+seeded id turned that into four rows plus an explicit `prefs: { qualityCap: '4k', maxSizeGB: 12 }` — the ceiling the
+gate was actually testing, now declared in the gate instead of inherited from whichever record `store.profile()`
+listed first. `check-gateway-seam.mjs`, `check-client-torrent-handoff.mjs` and `check-seat-liveness.mjs` were
+converted the same way (they pressed `adult-1`, which no seeded hub has).
+
+A fixture engine whose list route answers nothing teaches warmth late. `gateway.resident()` filters hashes by
+`/^[0-9a-f]{40}$/` after lowercasing and asks the engine which torrents it holds; an engine answering
+`{torrents: []}` means every copy's warmth is learned *during* the walk rather than before it, so any assertion
+about seat order or "the second press does X" is racing the learning. Same shape on the built-in engine before
+metadata arrives: it reports `files: 0` and `peers: 0`, so the first press legitimately re-times and only the
+second can be skipped — wait for one `PLAY ENGINE HELD … usable=1` line before asserting the skip, or the gate
+reads as flaky for the right reason.
 
 
 `test-all` prints the offending gate's own output under its heading, so the `FAIL …` line is the diagnosis,

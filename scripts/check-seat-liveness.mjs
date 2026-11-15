@@ -197,6 +197,10 @@ function startFixtureEngine() {
 function startHub(addonUrl, engineUrl) {
   return new Promise((resolve, reject) => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'scenix-seat-'));
+    // An empty profile object resolves to whichever household the store lists first, so the seat order this gate
+    // pins was partly a property of the seed. Name the household instead.
+    fs.writeFileSync(path.join(dir, 'profiles.json'), JSON.stringify(
+      [{ id: 'gate-seat-adult', name: 'Gate Seat', kind: 'adult', age: 18, languages: [] }], null, 2));
     fs.writeFileSync(path.join(dir, 'addons.json'), JSON.stringify(
       [{ id: 'community.fixture', name: 'Fixture add-on', url: addonUrl, enabled: true, priority: 10, provenance: { kind: 'manual' } }]));
     // SEAT_HUB_PORT so two CI jobs can run this gate at the same time instead of one dying on EADDRINUSE.
@@ -205,7 +209,7 @@ function startHub(addonUrl, engineUrl) {
       cwd: path.join(ROOT, 'hub'),
       env: {
         ...process.env, LOG_REQUESTS: '', PLAY_DEBUG: '1', ADDON_ALLOW_PRIVATE: '1',
-        PORT: String(PORT), DATA_DIR: dir, GATEWAY: 'http', TORR_URL: engineUrl,
+        PORT: String(PORT), DATA_DIR: dir, PROFILES_SEED_FILE: path.join(dir, 'profiles.json'), GATEWAY: 'http', TORR_URL: engineUrl,
       },
       stdio: ['ignore', 'pipe', 'pipe'],
     });
@@ -230,7 +234,7 @@ async function press(port, identity) {
   const res = await fetch(`http://127.0.0.1:${port}/app/v1/play`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ identity: 'imdb:' + identity, type: 'movie', profile: {} }),
+    body: JSON.stringify({ identity: 'imdb:' + identity, type: 'movie', profile: 'gate-seat-adult' }),
   });
   const json = await res.json().catch(() => ({}));
   return { status: res.status, json, ms: Date.now() - at, mark: Date.now() };
