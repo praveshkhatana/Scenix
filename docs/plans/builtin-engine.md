@@ -82,11 +82,13 @@ hub cannot tell the two engines apart except through `GET /`, which answers `"bu
 | `ENGINE_MAX_LIVE` | 3 | torrents kept connected at once (LRU beyond that go idle, resume preserved) |
 | `ENGINE_MAX_MB` / `ENGINE_MIN_FREE_MB` / `ENGINE_MAX_AGE_HOURS` | 8192 / 1024 / 336 | cache directory cap, free-space floor, and LRU age sweep |
 | `ENGINE_DHT` | on | `off` disables BEP 5 entirely |
-| `ENGINE_LISTEN_TIMEOUT_MS`, `ENGINE_REQUEST_TIMEOUT_MS`, `ENGINE_DEAD_PEER_MS` | 20000 / 4000 / 45000 | peer liveness budgets |
+| `ENGINE_CONNECT_TIMEOUT_MS`, `ENGINE_HANDSHAKE_TIMEOUT_MS`, `ENGINE_PEER_IDLE_MS`, `ENGINE_REQUEST_TIMEOUT_MS` | 8000 / 15000 / 180000 / 4000 | peer liveness budgets. The handshake deadline is its own, much shorter than the idle window: ~110-160 sockets per 40 s complete no BitTorrent handshake at all on a live movie swarm, each holding a peer slot for three minutes otherwise. It is not shorter than 15 s: an A/B test on Debian's swarm served the head in 1.5 s with a 20 s deadline and in 12.8 s with an 8 s one, because loaded public peers answer late |
+| `ENGINE_BAD_ADDRESS_TTL_MS` / `ENGINE_BAD_ADDRESS_STRIKES` / `ENGINE_BAD_ADDRESS_CACHE` | 300000 / 2 / 2000 | an address is set aside after this many connections that never completed a handshake (or at once if TCP refused it), for this long. Public trackers offer the same dead addresses back on every announce. Banning on the *first* silence cost the Debian swarm its good peers and slowed the head read from 1.5 s to 12.8 s, hence the strike count and the short TTL — carrier NAT puts many real peers behind one address |
+| `ENGINE_TRACKER_HTTP_FALLBACK` | on | a UDP announce that answers correctly but names no peers is re-asked over HTTP against the same host, once. Set `0` to keep strictly to the scheme the magnet names |
 | `ENGINE_KEEPALIVE_MS` | 45000 | how long a connection may go without us sending anything before we send a BEP 3 keepalive; a choked peer with nothing to give is otherwise silent both ways and the link dies mid-play |
 | `ENGINE_SILENT_REQUESTS` | 8 | requests one peer can take and still return no bytes before it is dropped and replaced from the candidate queue |
 | `ENGINE_MAX_REJECTS_WHILE_CHOKED` | 12 | REJECT frames from one non-fast peer before we stop asking it while it has us choked (see the BEP 6 note under Protocol coverage) |
-| `ENGINE_THIN_REANNOUNCE_MS` | 20000 | minimum gap between re-announces forced by a torrent that has run out of addresses to try; this ignores the tracker's own published interval, which is 900 s on Debian |
+| `ENGINE_THIN_REANNOUNCE_MS` | 30000 | minimum gap between re-announces forced by a torrent that has run out of addresses to try; this ignores the tracker's own published interval, which is 900 s on Debian |
 | `ENGINE_TRACKER_EMPTY_RETRY_MS` | 15000 | retry delay when an announce succeeded but returned no peers; without it the tracker's interval pins a cold copy for up to 15 minutes |
 | `ENGINE_EXTRA_TRACKERS` | six public trackers | comma-separated list injected into magnets that arrive with no `tr=`, which is how hub copies reach the engine; set empty to disable |
 | `ENGINE_MAX_TRACKERS` | 8 | cap on trackers announced per torrent, so injected extras plus an announce-list cannot stampede |
@@ -163,10 +165,23 @@ Two swarms measured and reported as failures, because they were:
   frames and 0 bytes, so `/play` returned 502 after the 30 s read budget. Tracker-side seed counts for this hash
   were 8-21 across six trackers. Thin-and-partial from this vantage point, not a wire bug: the same code path
   served netinst minutes earlier on the same process.
-* A torrentio 4K copy (`c3da9a3dc2ce…`) announced with **no** `tr=` at all: 0 peers found in 45 s. Bare magnets
-  depend on DHT, and this box's routing table reached only 17 nodes inside that window, which is not enough to
-  route a `get_peers` into a large swarm. `ENGINE_EXTRA_TRACKERS` (six public trackers injected when a magnet
-  carries none) does not help a hash those trackers do not know.
+* A torrentio 4K copy (`c3da9a3dc2ce…`) announced with **no** `tr=` at all: 0 peers found in 45 s, and the DHT
+  lookups all came back `peers= nodes_contacted=4 table=4 why=no nodes`. That was first written up as "this box's
+  DHT is too small", which was wrong twice over. The routing table was fine once it was seeded properly, and the
+  failures were our own malformed question: `get_peers` was sent with the argument named `target`, which belongs
+  to `find_node`, so every node answered `missing 'info_hash' key`. After that one-key fix the same lookup on
+  the same box logged `peers=104 nodes_contacted=55 table=56 why=enough` and the engine reported
+  `announced: 6, errors: 0, nodes: 58`. The DHT was never the weak part here; the query was.
+
+Two more measurements, about peer supply rather than throughput, because they decide whether a movie copy plays at all on this machine:
+
+A YTS 1080p copy (`c3da9a3dc2ce…`, 7,414,303,935 B, 1,768 pieces of 4 MiB) arriving as a bare magnet. Metadata resolved in 11.7 s and the announce named 120 addresses. Connecting outbound to them: **8 attempted, 0 TCP connections established** — every one is a home endpoint reachable only inbound, and this box has no port mapping and no μTP. Inbound did arrive (9 handshakes completed inside 40 s), so the copy is not hopeless, but not soon enough for a 1 MiB head read inside the budget: `PLAY DONE … bytes=0 mbps=0.0`, answered 502. The same probe against Debian's tracker gave 5 TCP connections and 2 completed handshakes out of 8 attempts, and that is the path sustaining 15-22 Mbps.
+
+The tracker half of that was a bug, now fixed: `udp://tracker.opentrackr.org:1337` answers with correct counters (`seeds=97 leechers=741`) and **zero peer records**, while `http://the same host` returns 120 peers for the same hash in the same minute. An engine that trusts the UDP answer alone pins a live 97-seeder copy at zero peers, so a clean-but-empty UDP announce is re-asked over HTTP once and opentrackr's HTTP form joined the injected default list.
+
+Injection itself is scoped, because adding strangers to a torrent that already has a working tracker costs more than it pays: every announce's addresses compete for the same 55-slot connection pool, and aggregators answer mostly with NAT'd endpoints we cannot dial. On Debian's netinst copy, letting opentrackr in beside Debian's own tracker filled all 55 slots with sockets that never completed a handshake, and the head read went from 1.5 s to no bytes at all. A torrent that names its own tracker therefore keeps to it, and the public list is added only when that swarm leaves it starved (`peers` below `ENGINE_MIN_PEERS_STABLE`), exactly once per torrent.
+
+Two crashes took the whole engine down and looked from outside like "the engine is unreachable", which is how they were first misread as network problems: an idled torrent announced `stopped` *after* its swarm had already been destroyed, reading transfer counters off `null` inside a timer; and a DHT watch handle's `stop()` was a method shorthand, so `this.lookups` was the handle rather than the DHT. Both are dead on arrival only when a torrent goes idle, i.e. about two minutes after the last reader closed — which is also why they showed up as a SIGTERM whose `signal=null` the hub noticed much later than it should have. All three teardown dereferences — the counters, the watch handle, and a tracker or DHT answer arriving after the swarm is gone — are guarded, and all now have socket-free regressions next to the tick test (94 checks), because no gate that needs a live swarm can see them.
 
 ## Known limits, stated plainly
 
@@ -176,6 +191,8 @@ Two swarms measured and reported as failures, because they were:
 * One torrent's download rate is capped at 2.62 MB/s soft / 3.67 MB/s hard by default, shared across live
   torrents at the hard cap. That is ~21–29 Mbps, far above any stream the hub serves, and it exists so three
   concurrent copies cannot saturate a home link.
+* **Torrentio-style movie copies are supply-bound, not throughput-bound.** Their peers are NAT'd endpoints that cannot be dialled (measured: 0 of 8 outbound connects succeeded on a 97-seeder swarm). Without μTP (BEP 52) or a port mapping this engine can only use peers that reach it first, so on a home router with no forwarding a first frame arrives when inbound connections do, which can be longer than a viewer waits.
+* The background window is denominated in pieces (`ENGINE_BACKGROUND_PIECES`, default 512): about 128 MB on a 256 KiB-piece Linux ISO but 2 GB on a 4 MiB-piece movie. Pre-roll demand should become byte-denominated, and a pre-roll that never gets a peer still costs nothing.
 * Cold seeks are the weak point, not cold starts: the head of a file benefits from every peer in the swarm
   wanting the same early pieces, while a seek to 416 MiB needs peers that hold *that* region and have not already
   filled their upload slots. Measured 3.8 s in one run and 30 s timeout in another with 36 peers connected. A

@@ -217,6 +217,10 @@ async function main() {
     // waiting for. Under a second, which is what a restarting supervisor needs to see.
     const timer = setTimeout(() => process.exit(0), 1000);
     try { engine.close(); } catch (e) { /* already out of options */ }
+    // `close()` alone waits for every keep-alive socket the hub still holds open, which is exactly when a
+    // supervisor restarts us: mid-play, with several proxy connections parked. Closing them turns that into an
+    // immediate exit instead of the full backstop second.
+    if (server.closeAllConnections) server.closeAllConnections();
     server.close(() => { clearTimeout(timer); process.exit(0); });
   };
   process.on('SIGTERM', () => shutdown('SIGTERM'));

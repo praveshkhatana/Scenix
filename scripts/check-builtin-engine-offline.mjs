@@ -407,6 +407,192 @@ resumeAndCache();
 selectionPolicy();
 recordShape();
 swarmTick();
+/**
+ * Peer-supply guards. Every one of these covers a failure that was invisible to the other checks and visible
+ * live only as "the engine answered nothing": addresses that never complete a handshake being re-dialled
+ * forever, two socket deadlines collapsing into one, and an idle torrent stopping its announce *after* it has
+ * destroyed the swarm its counters live in, which threw inside a timer and took the whole process down about
+ * two minutes after the last reader closed.
+ */
+function peerSupplyGuards() {
+  const swarmMod = require(path.join(ENG, 'swarm.js'));
+  const peerwire = require(path.join(ENG, 'peerwire.js'));
+  const enginefs = require(path.join(ENG, 'enginefs.js'));
+
+  const t = {
+    hash: 'ab'.repeat(20), hashBuf: Buffer.alloc(20), peerId: '-SE0001-',
+    reservedIn: () => null, wantedCount: () => 1, trackersClient: { poke: () => {} },
+  };
+  const s = new swarmMod.Swarm(t);
+  s.stopped = false;
+  const dialed = [];
+  s._makePeer = (ip, port) => ({
+    ip, port, handshakeDone: false, key: () => ip + ':' + port,
+    connect() { dialed.push(ip + ':' + port); }, destroy() {}, sweepRequests() {}, interested() {},
+  });
+
+  s._markBad('9.9.9.9');
+  s.addPeers([{ ip: '9.9.9.9', port: 1234 }, { ip: '9.9.9.8', port: 1234 }], 'tracker');
+  const queued = s.candidates.map((c) => c.ip);
+  ok('an address that failed the handshake is not put back in the queue by the next announce',
+    !queued.includes('9.9.9.9') && queued.includes('9.9.9.8'), 'queue=' + queued.join(','));
+  s.candidates = [{ ip: '9.9.9.9', port: 1234, at: Date.now() }, { ip: '9.9.9.7', port: 1, at: Date.now() }];
+  s._tick();
+  ok('and a tick refuses to dial it again', dialed.length === 1 && dialed[0] === '9.9.9.7:1',
+    'dialled=' + (dialed.join(',') || 'nothing'));
+  const quiet = () => ({ ip: '9.9.9.6', port: 1, handshakeDone: false, key: () => '9.9.9.6:1' });
+  s._onDead(quiet(), 'idle/timeout');
+  ok('one silent handshake does not yet condemn the address — loaded public peers answer late',
+    s._isBad('9.9.9.6') === false, 'strikes=' + s.badStrikes.get('9.9.9.6'));
+  s._onDead(quiet(), 'idle/timeout');
+  ok('two in a row do, and it is set aside instead of re-dialled forever',
+    s._isBad('9.9.9.6') === true, 'bad=' + s.badAddr.size);
+  s._onDead({ ip: '9.9.9.4', port: 1, handshakeDone: false, key: () => '9.9.9.4:1' }, 'socket ECONNREFUSED');
+  ok('a TCP-level refusal sets the address aside on the first try',
+    s._isBad('9.9.9.4') === true, 'bad=' + s.badAddr.has('9.9.9.4'));
+  s._onDead({ ip: '9.9.9.3', port: 1, handshakeDone: true, key: () => '9.9.9.3:1' }, 'stalled');
+  ok('an address that has spoken BitTorrent before keeps its standing when a peer later goes quiet',
+    (s.badStrikes.set('9.9.9.3', 1), s._onDead({ ip: '9.9.9.3', port: 1, handshakeDone: true, key: () => '9.9.9.3:1' }, 'idle'),
+      !s._isBad('9.9.9.3') && !s.badStrikes.has('9.9.9.3')),
+    'strikes=' + s.badStrikes.size);
+  ok('a set-aside address expires instead of being banned for the life of the process',
+    (s.badAddr.set('9.9.9.5', Date.now() - 1), s._isBad('9.9.9.5') === false),
+    'ttl=' + require(path.join(ENG, 'util.js')).num('ENGINE_BAD_ADDRESS_TTL_MS', 900000, 30000, 86400000) + 'ms');
+
+  // The two deadlines have to stay different: one short leash before the handshake and a long one afterwards.
+  ok('the handshake deadline is shorter than the idle window it is replaced by',
+    peerwire.HANDSHAKE_TIMEOUT_MS < peerwire.PEER_IDLE_MS,
+    'handshake=' + peerwire.HANDSHAKE_TIMEOUT_MS + 'ms idle=' + peerwire.PEER_IDLE_MS + 'ms');
+
+  const order = [];
+  const torrentProto = Object.getPrototypeOf(new (class extends Object {}));
+  const T = enginefs.Torrent;
+  const fake = {
+    live: true, _saveResume() {}, webseedTimer: null, store: { close: () => order.push('store') },
+    swarm: { stop: () => order.push('swarm') },
+    trackersClient: { stop: () => order.push('trackers') },
+    dhtWatch: { stop: () => order.push('dht') },
+  };
+  let thrown = null;
+  try { T.prototype.goIdle.call(fake, 'test'); } catch (e) { thrown = e; }
+  ok('an idled torrent stops announcing before it destroys the swarm its counters live in',
+    !thrown && order.indexOf('trackers') !== -1 && order.indexOf('trackers') < order.indexOf('swarm'),
+    thrown ? 'threw ' + thrown.message : 'order=' + order.join('→'));
+
+  let counters = null;
+  try { counters = T.prototype.trackerCounters.call({ swarm: null, map: null, metadataSize: 4096, haveBytes: () => 0 }); } catch (e) { thrown = e; }
+  ok('tracker counters answer honestly with no swarm at all',
+    counters && counters.uploaded === 0 && counters.downloaded === 0 && counters.left === 4096,
+    counters ? JSON.stringify(counters) : 'threw ' + (thrown && thrown.message));
+}
+peerSupplyGuards();
+/** The watch handle a torrent stops when it goes idle has to close over the DHT, not carry its own `this`. */
+function dhtWatchHandle() {
+  const dhtMod = require(path.join(ENG, 'dht.js'));
+  const d = new dhtMod.DHT();
+  let thrown = null, handle = null;
+  try {
+    handle = d.watch(Buffer.alloc(20, 7), () => {});
+    handle.stop();
+    handle.stop();                      // idling twice must be as safe as idling once
+  } catch (e) { thrown = e; }
+  ok('stopping a DHT watch does not throw and forgets the lookup',
+    !thrown && d.lookups.size === 0,
+    thrown ? 'threw ' + thrown.message : 'lookups=' + d.lookups.size);
+}
+dhtWatchHandle();
+/**
+ * A torrent that names its own tracker must not be stamped with strangers on arrival: the addresses public
+ * aggregators hand out compete with the real swarm for the connection pool. They are added only when the named
+ * trackers leave the copy starved.
+ */
+function trackerScope() {
+  const enginefs = require(path.join(ENG, 'enginefs.js'));
+  const fakeEngine = { dir: '/tmp', torrents: new Map(), listenPort: 6881, trackerKey: 1, backgroundWindow: 512, dht: null };
+  const named = new enginefs.Torrent(fakeEngine, 'magnet:?xt=urn:btih:' + 'ab'.repeat(20) + '&tr=' + encodeURIComponent('http://bttracker.debian.org:6969/announce'));
+  ok('a public torrent that names its own tracker still gets the shared list, capped',
+    named.trackers[0].includes('debian.org') && named.trackers.length > 1 && named.trackers.length <= 8 &&
+      named.injectedTrackers.length === named.trackers.length - 1,
+    'trackers=' + named.trackers.length + ' first=' + named.trackers[0]);
+  const priv = new enginefs.Torrent(fakeEngine, 'magnet:?xt=urn:btih:' + 'ab'.repeat(20) +
+    '&tr=' + encodeURIComponent('http://private.example/announce'));
+  const urls = [];
+  priv.trackersClient = { setUrls: (u) => urls.push(u.slice()) };
+  priv.enforcePrivateScope({ private: 1 });
+  ok('injected strangers are dropped as soon as the metadata proves the swarm private (BEP 27)',
+    priv.trackers.length === 1 && priv.injectedTrackers.length === 0 && urls.length === 1 && urls[0].length === 1,
+    'trackers=' + JSON.stringify(priv.trackers) + ' setUrls=' + JSON.stringify(urls));
+  priv.enforcePrivateScope({ private: 1 });
+  ok('and dropping them twice does not empty the torrent of its own announce list',
+    priv.trackers.length === 1, 'trackers=' + JSON.stringify(priv.trackers));
+  const bare = new enginefs.Torrent(fakeEngine, 'magnet:?xt=urn:btih:' + 'cd'.repeat(20));
+  ok('a bare magnet gets the shared public list straight away',
+    bare.trackers.length > 1 && bare.injectedTrackers.length === bare.trackers.length,
+    'trackers=' + bare.trackers.length + ' injected=' + bare.injectedTrackers.length);
+  let rescued = null;
+  try { rescued = named.injectFallbackTrackers('peers=0'); } catch (e) { rescued = 'threw ' + e.message; }
+  ok('a torrent that already carries the extras asks nobody new when it starves',
+    rescued === false && named.trackers.length > 1,
+    'returned=' + JSON.stringify(rescued) + ' trackers=' + named.trackers.length);
+  let pr = null;
+  try { pr = priv.injectFallbackTrackers('peers=0'); } catch (e) { pr = 'threw ' + e.message; }
+  ok('and a swarm already marked private is never rescued with strangers',
+    pr === false && priv.trackers.length === 1, 'returned=' + JSON.stringify(pr) + ' trackers=' + priv.trackers.length);
+}
+trackerScope();
+/**
+ * Discovery callbacks outlive the swarm they were registered for: an announce or a DHT lookup that was already
+ * in flight answers into a torrent that has since gone idle. Dereferencing the destroyed swarm threw inside a
+ * timer and took the whole engine process down, which the hub read as its prepared copy vanishing mid-play.
+ */
+function lateDiscoveryAfterIdle() {
+  const enginefs = require(path.join(ENG, 'enginefs.js'));
+  const fakeEngine = { dir: '/tmp', torrents: new Map(), listenPort: 6881, trackerKey: 1, backgroundWindow: 512, dht: null };
+  const t = new enginefs.Torrent(fakeEngine, 'magnet:?xt=urn:btih:' + 'ef'.repeat(20) + '&tr=' + encodeURIComponent('http://bttracker.debian.org:6969/announce'));
+  const peers = [{ ip: '203.0.113.9', port: 6881 }];
+  let thrown = null, fedTo = null;
+  try {
+    t.swarm = null;
+    t.onDiscoveredPeers(peers, 'tracker');           // the announce answered after the idle
+    t.onDiscoveredPeers(peers, 'dht');               // and so did the DHT lookup
+    const seen = [];
+    t.swarm = { addPeers: (list, src) => { seen.push(src); return list.length; } };
+    fedTo = t.onDiscoveredPeers(peers, 'tracker');
+    ok('late peers are dropped while idled and delivered when a swarm exists again',
+      seen.length === 1 && fedTo === 1, 'delivered to ' + JSON.stringify(seen));
+  } catch (e) { thrown = e; }
+  ok('a tracker or DHT answer that lands after teardown does not throw',
+    !thrown, thrown ? 'threw ' + thrown.message + ' — the hub loses its prepared copy' : 'no exception');
+}
+lateDiscoveryAfterIdle();
+const strvalDht = (v) => (Buffer.isBuffer(v) ? v.toString('latin1') : String(v));
+/**
+ * What we actually put on the wire for a DHT lookup. Every get_peers used to carry `target` — the find_node
+ * argument — so each one came back `missing 'info_hash' key`, which looked from the outside like a dead DHT
+ * rather than a malformed question.
+ */
+function dhtQueryArguments() {
+  const dhtMod = require(path.join(ENG, 'dht.js'));
+  const bencode = require(path.join(ENG, 'bencode.js'));
+  const d = new dhtMod.DHT();
+  const sent = [];
+  if (!d.nodeId) d.nodeId = Buffer.alloc(20, 9);   // normally minted by start(), which binds a socket
+  d.running = true;
+  // decode() returns { value, pos }: the wrapper, not the message, so unwrap before looking at keys.
+  d.sock = { send: (buf) => sent.push(bencode.decode(buf).value) };
+  const target = Buffer.alloc(20, 5);
+  d._sendQuery('get_peers', { id: d.nodeId, info_hash: target }, { id: Buffer.alloc(20, 6), ip: '203.0.113.1', port: 6881 }, () => {});
+  d._sendQuery('find_node', { id: d.nodeId, target }, { id: Buffer.alloc(20, 6), ip: '203.0.113.1', port: 6881 }, () => {});
+  const gp = sent.find((m) => strvalDht(m.q) === 'get_peers');
+  const fn = sent.find((m) => strvalDht(m.q) === 'find_node');
+  ok('a get_peers asks for the hash under the key BEP 5 names',
+    gp && Buffer.isBuffer(gp.a.info_hash) && gp.a.info_hash.length === 20 && gp.a.target === undefined,
+    gp ? 'keys=' + Object.keys(gp.a).join(',') : 'nothing sent');
+  ok('and find_node still asks for the target id',
+    fn && Buffer.isBuffer(fn.a.target) && fn.a.target.length === 20,
+    fn ? 'keys=' + Object.keys(fn.a).join(',') : 'nothing sent');
+}
+dhtQueryArguments();
 
 const failed = results.filter((r) => !r.ok);
 console.log(`\n${results.length - failed.length}/${results.length} checks passed`

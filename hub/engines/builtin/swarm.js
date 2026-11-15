@@ -37,6 +37,17 @@ const SILENT_REQUESTS = util.num('ENGINE_SILENT_REQUESTS', 8, 1, 64);
 const THIN_REANNOUNCE_MS = util.num('ENGINE_THIN_REANNOUNCE_MS', 30000, 5000, 600000);
 // How long outbound dials stop after a peer dies over a process-wide descriptor shortage.
 const FD_BACKOFF_MS = util.num('ENGINE_FD_BACKOFF_MS', 10000, 1000, 120000);
+// Public trackers offer the same dead addresses back on every announce; without this the engine re-dials them
+// forever, paying a socket and a peer slot each time. A slow handshake alone does not set it — one measured run
+// with a ban on first failure lost the Debian swarm's good peers and took the head read from 1.5 s to 12.8 s.
+// An address is set aside only after two handshakes in a row went unanswered, or immediately when TCP itself
+// refused it. TTL stays short because carrier-grade NAT puts many real peers behind one address.
+const BAD_ADDR_TTL_MS = util.num('ENGINE_BAD_ADDRESS_TTL_MS', 300000, 30000, 86400000);
+const BAD_ADDR_MAX = util.num('ENGINE_BAD_ADDRESS_CACHE', 2000, 50, 50000);
+const BAD_ADDR_STRIKES = util.num('ENGINE_BAD_ADDRESS_STRIKES', 2, 1, 10);
+// A connect that failed at the TCP level says something about the address itself, unlike one that connected and
+// then stayed quiet.
+const HARD_CONNECT_ERRORS = /ECONNREFUSED|EHOSTUNREACH|ENETUNREACH|EADDRNOTAVAIL|ENETDOWN|ETIMEDOUT/;
 // A peer we have connected to but heard nothing useful from for this long is replaced: it occupies one
 // of the slots above, which is the scarce resource on a cold torrent.
 const DEAD_PEER_MS = util.num('ENGINE_DEAD_PEER_MS', 45000, 5000, 600000);
@@ -98,6 +109,8 @@ class Swarm {
     // as `Date.now() >= undefined` — false — and the swarm then sits on its candidate list dialling nothing,
     // which is indistinguishable from a dead tracker from the outside.
     this._fdPauseUntil = 0;
+    this.badAddr = new Map();         // ip -> instant it may be tried again, set by repeated handshake silence
+    this.badStrikes = new Map();      // ip -> count of connections that never completed a handshake
   }
 
   start() {
@@ -135,6 +148,7 @@ class Swarm {
       if (p.ip === '127.0.0.1' || p.ip.startsWith('127.')) continue;
       const k = p.ip + ':' + p.port;
       if (have.has(k) || want.has(k)) continue;
+      if (this._isBad(p.ip)) { this.stats.skipped_bad = (this.stats.skipped_bad || 0) + 1; continue; }
       this.candidates.push({ ip: p.ip, port: p.port, source: src, at: Date.now() });
       added++;
     }
@@ -190,6 +204,8 @@ class Swarm {
     while (Date.now() >= this._fdPauseUntil
       && this.peers.size < target && this.candidates.length && dialed < 8) {
       const c = this.candidates.shift();
+      // A tracker that offers back an address that never completed a handshake is not giving us a new peer.
+      if (this._isBad(c.ip)) { this.stats.skipped_bad = (this.stats.skipped_bad || 0) + 1; continue; }
       this._dial(c);
       dialed++;
     }
@@ -278,9 +294,16 @@ class Swarm {
   _onReady(p) {
     this.stats.handshakeOk++;
     p.createdAt = Date.now();
-    // Send our have-set immediately: a peer decides whether to unchoke us partly on what we can give it,
-    // and a resume-restored torrent has a lot to give.
-    if (this.t.store && this.t.store.have.length) p.sendBitfield(Buffer.from(this.t.store.have));
+    // BEP 3 says the bitfield goes out as soon as possible, and clients behave differently about a peer that
+    // withholds it: some will not send their own until ours arrives, which looks exactly like a swarm of
+    // handshaked-but-silent peers. So send it even when we have verified nothing — an all-zero field is a true
+    // statement about a cold copy, and a resume-restored one carries a lot of information to trade.
+    // A magnet copy has no piece count to describe yet, and a bitfield whose length does not match the peer's
+    // own piece count is a protocol error they answer by hanging up — measured: sending a placeholder field
+    // before metadata cut the same torrent's throughput from 85 MB in 60 s to nothing at all, because every
+    // handshaked peer closed on us. So say nothing until the map exists; after that, say everything we have.
+    if (!this.t.map || !this.t.store) return;
+    p.sendBitfield(Buffer.from(this.t.store.have));
   }
 
   _onBitfield(p) {
@@ -300,8 +323,38 @@ class Swarm {
     if (wanted) p.interested(); else p.notInterested();
   }
 
+  /** Set an address aside; it is the same one every announce will offer back to us. */
+  _markBad(ip) {
+    if (!ip) return;
+    this.badStrikes.delete(ip);
+    if (this.badAddr.size > BAD_ADDR_MAX) {
+      const now = Date.now();
+      for (const [k, until] of this.badAddr) if (until <= now) this.badAddr.delete(k);
+      if (this.badAddr.size > BAD_ADDR_MAX) this.badAddr.clear();   // nothing expired: start the list over
+    }
+    this.badAddr.set(ip, Date.now() + BAD_ADDR_TTL_MS);
+  }
+
+  _isBad(ip) {
+    const until = this.badAddr.get(ip);
+    if (until === undefined) return false;
+    if (until <= Date.now()) { this.badAddr.delete(ip); return false; }
+    return true;
+  }
+
   _onDead(p, why) {
     const reason = String(why || '');
+    // Nothing completed the BitTorrent handshake on this socket. On a public swarm that is not bad luck but a
+    // property of the address: endpoints that stopped existing, scanners, and hosts that accept any TCP
+    // connection and then say nothing. Re-dialling them is what filled the peer table with silence.
+    if (!p.handshakeDone) {
+      const n = (this.badStrikes.get(p.ip) || 0) + 1;
+      this.badStrikes.set(p.ip, n);
+      if (n >= BAD_ADDR_STRIKES || HARD_CONNECT_ERRORS.test(reason)) this._markBad(p.ip);
+    } else {
+      // This address has spoken BitTorrent before, so a later silence is not evidence about the address.
+      this.badStrikes.delete(p.ip);
+    }
     if (/EMFILE|ENFILE/.test(reason)) {
       if (!this._fdPauseUntil || Date.now() > this._fdPauseUntil) {
         util.log('FD PRESSURE', 'hash=' + (this.t.hashBuf ? this.t.hashBuf.toString('hex').slice(0, 12) : '?'),
@@ -548,7 +601,7 @@ class Swarm {
     }
     return {
       peers: this.peers.size, unchoked, interested, withBitfield, reqOut, pieceIn, rejected,
-      candidates: this.candidates.length,
+      candidates: this.candidates.length, badAddresses: this.badAddr.size, handshakeSilences: this.badStrikes.size,
       seedersConnected: this.seedersConnected(),
       partialPieces: this.partials.size,
       rateBps: Math.round(this.rate), downloaded: this.downloaded, uploaded: this.uploaded,

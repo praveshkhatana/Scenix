@@ -46,7 +46,11 @@ const EMPTY_ANNOUNCE_RETRY_MS = util.num('ENGINE_TRACKER_EMPTY_RETRY_MS', 15000,
  * list of large, long-lived endpoints; they are only used until a .torrent's authoritative list (or a private
  * flag) says otherwise.
  */
+// The HTTP form of opentrackr is listed next to its UDP form on purpose: measured from this machine on a live
+// torrentio movie hash, udp://tracker.opentrackr.org:1337 answered with seeds=97 leechers=741 and *no peer
+// records at all*, while http://the same host* returned 120 peers for the same info hash in the same minute.
 const DEFAULT_EXTRA_TRACKERS = String(process.env.ENGINE_EXTRA_TRACKERS ||
+  'http://tracker.opentrackr.org:1337/announce,' +
   'udp://tracker.opentrackr.org:1337/announce,' +
   'udp://tracker.torrent.eu.org:451/announce,' +
   'udp://open.stealth.si:80/announce,' +
@@ -240,7 +244,30 @@ function announce(urlString, q) {
   return Promise.resolve({ error: 'unsupported tracker scheme ' + target.protocol });
 }
 
-const EVENT_CODE = { started: 2, stopped: 3, paused: 1 };
+// BEP 15 event numbers: 0 none, 1 completed, 2 started, 3 stopped, 4 paused. A leecher never sends completed.
+const EVENT_CODE = { started: 2, stopped: 3, paused: 4 };
+
+/**
+ * A well-formed UDP announce that names no peers is not proof that a swarm is empty. Carriers shape UDP to the
+ * usual tracker ports far more often than they shape TCP to port 80/443, so the same host is asked again over
+ * HTTP before the answer is believed. Measured on this machine: opentratchr's UDP answer carried correct
+ * seed/leech counters and zero 6-byte peer records; its HTTP answer carried 120 of them.
+ */
+function httpFallbackUrl(udpUrl) {
+  const raw = String(udpUrl);
+  if (!/^udp:\/\//i.test(raw)) return null;           // only a UDP answer can be re-asked over TCP
+  let u;
+  try { u = new URL(raw); } catch (e) { return null; }
+  // The scheme is rewritten by hand rather than by assigning URL.protocol: `udp:` is a non-special scheme, so
+  // the assignment is silently ignored and the fallback would have kept announcing over UDP forever.
+  const port = u.port || '80';
+  const host = u.hostname + (u.port ? ':' + u.port : '');
+  const path = (!u.pathname || u.pathname === '/' ? '/announce' : u.pathname) + (u.search || '');
+  return 'http://' + host + path;
+}
+
+// Set ENGINE_TRACKER_HTTP_FALLBACK=0 to keep strictly to the scheme the magnet itself names.
+const HTTP_FALLBACK = process.env.ENGINE_TRACKER_HTTP_FALLBACK !== '0';
 
 /**
  * Per-torrent tracker state machine: announce now, announce again on each tracker's own interval, back
@@ -312,7 +339,20 @@ class Trackers {
     let learned = [];
     await Promise.all(due.map(async (s) => {
       this.inflight.add(s.url);
-      const r = await announce(s.url, this._query(s, event));
+      let r = await announce(s.url, this._query(s, event));
+      // Ask the same host over TCP once if UDP answered cleanly but named nobody; a magnet that arrives with
+      // only udp:// trackers is otherwise pinned to whatever the carrier lets through on those ports.
+      if (HTTP_FALLBACK && !r.error && !(r.peers || []).length) {
+        const alt = httpFallbackUrl(s.url);
+        if (alt) {
+          const r2 = await announce(alt, this._query(s, event));
+          if (!r2.error && (r2.peers || []).length) {
+            util.log('TRACKER FALLBACK', 'url=' + s.url, 'udp named no peers so the same announce went over http',
+              'peers=' + r2.peers.length);
+            r = r2;
+          }
+        }
+      }
       this.inflight.delete(s.url);
       if (r.error) {
         s.fail++; s.lastError = r.error; s.ok = false;
@@ -348,4 +388,4 @@ class Trackers {
   }
 }
 
-module.exports = { Trackers, announce, compactPeers, rawEncode, ANNOUNCE_TIMEOUT_MS , defaultExtras: () => DEFAULT_EXTRA_TRACKERS.slice()};
+module.exports = { Trackers, announce, compactPeers, rawEncode, ANNOUNCE_TIMEOUT_MS, httpFallbackUrl, HTTP_FALLBACK, defaultExtras: () => DEFAULT_EXTRA_TRACKERS.slice() };

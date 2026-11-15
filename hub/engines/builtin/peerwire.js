@@ -51,7 +51,12 @@ const BIT_DHT = 7, BIT_FAST = 7, BIT_EXT = 5, BIT_REQEXT = 6;
 
 // Stremio's engine uses btHandshakeTimeout 20 s and btRequestTimeout 4 s; those numbers were tuned
 // against real swarms, so the defaults match and only move if an operator needs them to.
-const HANDSHAKE_TIMEOUT_MS = util.num('ENGINE_HANDSHAKE_TIMEOUT_MS', 20000, 1000, 120000);
+// Two deadlines, not one. Before the BitTorrent handshake a connection is on a much shorter leash than the
+// idle window: measured on a live movie swarm, ~110-160 sockets per 40 s completed no handshake at all, each
+// holding a peer slot for the full three minutes. It is not as short as intuition suggests — an A/B test on
+// Debian's swarm put the head read at 1.5 s with a 20 s deadline and 12.8 s with an 8 s one, because loaded
+// public peers routinely need 10-15 s to answer, and cutting them off throws away the peers that work.
+const HANDSHAKE_TIMEOUT_MS = util.num('ENGINE_HANDSHAKE_TIMEOUT_MS', 15000, 1000, 120000);
 const REQUEST_TIMEOUT_MS = util.num('ENGINE_REQUEST_TIMEOUT_MS', 4000, 500, 60000);
 const CONNECT_TIMEOUT_MS = util.num('ENGINE_CONNECT_TIMEOUT_MS', 8000, 1000, 30000);
 // A peer that sends us nothing for this long is dead weight: it holds one of the connection slots that
@@ -142,7 +147,9 @@ class Peer {
     this.socket = s;
     s.setNoDelay(true);
     s.setTimeout(CONNECT_TIMEOUT_MS);
-    s.on('connect', () => { s.setTimeout(PEER_IDLE_MS); this._sendHandshake(); });
+    // The idle timer only starts once the handshake is done; before that the connection is on a much shorter
+    // leash, because a socket that cannot complete 68 bytes is occupying a peer slot for nothing.
+    s.on('connect', () => { s.setTimeout(HANDSHAKE_TIMEOUT_MS); this._sendHandshake(); });
     s.on('data', (c) => this._onData(c));
     s.on('timeout', () => this.destroy('idle/timeout'));
     s.on('error', (e) => this.destroy('socket ' + (e.code || e.message)));
@@ -154,7 +161,7 @@ class Peer {
   attach(socket) {
     this.socket = socket;
     socket.setNoDelay(true);
-    socket.setTimeout(PEER_IDLE_MS);
+    socket.setTimeout(this.handshakeDone ? PEER_IDLE_MS : HANDSHAKE_TIMEOUT_MS);
     // One interval per connection beats tracking activity centrally, and it is unref'd so shutdown never
     // waits on it.
     if (!this._keepaliveTimer) {
@@ -209,6 +216,9 @@ class Peer {
         this.in = this.in.slice(HANDSHAKE_LEN);
         this.handshakeDone = true;
         this.readyAt = Date.now();
+        // Handshake complete: relax from the handshake deadline to the full idle window, and start the
+        // keepalive interval's inactivity clock from here rather than from connect time.
+        if (this.socket) this.socket.setTimeout(PEER_IDLE_MS);
         if (this.ext.extended) this._extendedHandshake();
         if (this.handlers.onReady) this.handlers.onReady(this);
         continue;

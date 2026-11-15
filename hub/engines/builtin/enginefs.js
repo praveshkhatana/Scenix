@@ -122,13 +122,18 @@ class Torrent {
     this.trackers = this.magnetInfo.trackers.slice();
     // Tracker injection: a magnet carries only the endpoints whoever published it chose to list, and those
     // are routinely two dead UDP hosts. A streaming engine that cannot find peers looks broken, so our own
-    // short list of large public trackers is appended — and remembered, because BEP 27 says a private swarm's
-    // list is authoritative and must not be announced to strangers.
+    // short list of large public trackers covers that — and it is remembered per torrent, because BEP 27 says a
+    // private swarm's list is authoritative and must not be announced to strangers.
+    // Injected unless the swarm is private (BEP 27: a private torrent's announce list is authoritative, and
+    // announcing it to strangers leaks who else is downloading it). Otherwise the extras are added even when the
+    // torrent names its own tracker, because measured on Debian's netinst copy the tracker it names answered in
+    // the evening with addresses we could not dial at all — peers decayed to zero and no byte arrived — while
+    // with the shared list present the same copy served 0.7-15 Mbps depending on the hour. A wider candidate pool
+    // beats pool saturation as long as silent sockets stop occupying slots, which is what the handshake deadline
+    // and the strike model in swarm.js are for.
     this.injectedTrackers = [];
-    for (const u of trackersMod.defaultExtras()) {
-      if (this.trackers.length >= MAX_TRACKERS) break;
-      if (this.trackers.indexOf(u) < 0) { this.trackers.push(u); this.injectedTrackers.push(u); }
-    }
+    this.extrasPending = !!this.magnetInfo.private;   // a private swarm is never rescued with strangers
+    if (!this.magnetInfo.private) this._appendExtras();
     this.webseeds = this.magnetInfo.webseeds.slice();
     this.addedAt = Date.now();
     this.lastUse = Date.now();
@@ -188,20 +193,15 @@ class Torrent {
       this.trackersClient = new trackersMod.Trackers({
         hash: this.hashBuf, peerId: this.peerId, port: this.engine.listenPort, key: this.engine.trackerKey,
         urls: this.trackers,
-        counters: () => ({
-          uploaded: this.swarm.uploaded, downloaded: this.swarm.downloaded,
-          // `left` tells the tracker whether we are a leech or a seed; answering it wrong is how a hub
-          // that has the whole file still shows up as needing it.
-          left: this.map ? Math.max(0, this.map.totalLength - this.haveBytes()) : (this.metadataSize || 1),
-        }),
-        onPeers: (peers) => this.swarm.addPeers(peers, 'tracker'),
+        counters: () => this.trackerCounters(),
+        onPeers: (peers) => this.onDiscoveredPeers(peers, 'tracker'),
       });
       this.trackersClient.start(this.state === 'ready' ? 'started' : undefined);
     } else if (this.trackersClient) this.trackersClient.poke();
     if (this.engine.dht && !this.magnetInfo.private && !this.dhtWatch) {
-      this.dhtWatch = this.engine.dht.watch(this.hashBuf, (peers) => this.swarm.addPeers(peers, 'dht'),
+      this.dhtWatch = this.engine.dht.watch(this.hashBuf, (peers) => this.onDiscoveredPeers(peers, 'dht'),
         { announcePort: this.engine.listenPort, onOutcome: (o) => util.log('DHT LOOKUP', 'hash=' + this.hash.slice(0, 12),
-          'peers=' + (o.peers || 0), 'nodes_contacted=' + (o.contacted || 0), 'table=' + (o.nodes || 0), 'why=' + (o.reason || '?')) });
+          'peers=' + ((o.peers || []).length), 'nodes_contacted=' + (o.contacted || 0), 'table=' + (o.nodes || 0), 'why=' + (o.reason || '?')) });
     }
     if (this.magnetInfo.peerHints.length) this.swarm.addPeers(parsePeerHints(this.magnetInfo.peerHints), 'hint');
     if (this.webseeds.length && this.map) this._startWebseeds();
@@ -239,12 +239,7 @@ class Torrent {
     let info;
     try { info = bencode.decodeAll(infoBuf); } catch (e) { this.fail('metadata is not bencoded: ' + e.message); return false; }
     try { this.map = piecemap.build(info); } catch (e) { this.fail('unusable torrent contents: ' + e.message); return false; }
-    if (Number(info.private) === 1 && this.injectedTrackers.length) {
-      // BEP 27: stop announcing a private swarm to the public trackers we injected.
-      this.trackers = this.trackers.filter((u) => this.injectedTrackers.indexOf(u) < 0);
-      this.injectedTrackers = [];
-      if (this.trackersClient) this.trackersClient.setUrls(this.trackers);
-    }
+    this.enforcePrivateScope(info);
     this.name = this.name || (Buffer.isBuffer(info.name) ? info.name.toString('utf8') : String(info.name || ''));
     this.state = 'ready';
     this.wantMetadataOnPeers = false;
@@ -298,11 +293,26 @@ class Torrent {
   goIdle(reason) {
     this.live = false;
     this._saveResume();
-    if (this.swarm) { this.swarm.stop(reason || 'idle'); this.swarm = null; }
+    // The stopped announce has to be sent while the swarm still exists: the `stopped` event carries our
+    // uploaded/downloaded counters, and reading them off a swarm already set to null threw inside a timer and
+    // took the whole engine down ~2 min after the last reader closed. Teardown order is the test for that.
     if (this.webseedTimer) { clearInterval(this.webseedTimer); this.webseedTimer = null; }
     if (this.trackersClient) { this.trackersClient.stop(); this.trackersClient = null; }
     if (this.dhtWatch) { this.dhtWatch.stop(); this.dhtWatch = null; }
+    if (this.swarm) { this.swarm.stop(reason || 'idle'); this.swarm = null; }
     if (this.store) this.store.close();
+  }
+
+  /** What the tracker's announce needs about our transfer totals. Safe with no swarm: an idled torrent still
+   *  announces `stopped`, and at that moment there is no swarm to read counters out of. */
+  trackerCounters() {
+    const sw = this.swarm;
+    return {
+      uploaded: sw ? sw.uploaded : 0, downloaded: sw ? sw.downloaded : 0,
+      // `left` tells the tracker whether we are a leech or a seed; answering it wrong is how a hub
+      // that has the whole file still shows up as needing it.
+      left: this.map ? Math.max(0, this.map.totalLength - this.haveBytes()) : (this.metadataSize || 1),
+    };
   }
 
   /** Bring an idled torrent back. Metadata is already known, so this costs no swarm round trip. */
@@ -412,8 +422,63 @@ class Torrent {
     if (now - this._resumeAt > 5000) { this._resumeAt = now; this._saveResume(); }
     this._notify();
     if (this.swarm && this.swarm.liveCount() < MIN_PEERS_FOR_STABLE && this.wantedCount()) {
+      const thin = 'peers=' + this.swarm.liveCount();
+      this.injectFallbackTrackers(thin);
       if (this.trackersClient) this.trackersClient.poke();
     }
+  }
+
+  /**
+   * Peers arriving from an announce or a DHT lookup. Both sources answer asynchronously and can land after the
+   * torrent has gone idle and dropped its swarm — dereferencing the null swarm threw a TypeError inside a
+   * tracker/DHT callback and killed the whole engine, which the hub saw as its prepared copy being dropped
+   * (`GATEWAY SWITCH … dropping prepared=1 warm=1`) and every later press answered 503 warming. Dropping late
+   * peers is correct here; the next wake re-announces and gets them again.
+   */
+  onDiscoveredPeers(list, source) {
+    if (!this.swarm) return 0;
+    return this.swarm.addPeers(list, source);
+  }
+
+  /**
+   * BEP 27 decided where the answer is knowable. A magnet carries no privacy flag, so injection happens on the
+   * way in and is undone here, once the info dictionary has arrived and proved the swarm private: at that point
+   * the injected trackers are dropped from further announces. A torrent loaded from a .torrent file with the
+   * flag set never had them added in the first place.
+   */
+  enforcePrivateScope(info) {
+    if (!info || Number(info.private) !== 1 || !this.injectedTrackers.length) return false;
+    // BEP 27: stop announcing a private swarm to the public trackers we injected.
+    this.trackers = this.trackers.filter((u) => this.injectedTrackers.indexOf(u) < 0);
+    this.injectedTrackers = [];
+    if (this.trackersClient) this.trackersClient.setUrls(this.trackers);
+    return true;
+  }
+
+  /** Appends the shared public-tracker list up to the per-torrent cap. */
+  _appendExtras() {
+    for (const u of trackersMod.defaultExtras()) {
+      if (this.trackers.length >= MAX_TRACKERS) break;
+      if (this.trackers.indexOf(u) < 0) { this.trackers.push(u); this.injectedTrackers.push(u); }
+    }
+    return this.injectedTrackers.length;
+  }
+
+  /**
+   * Last-resort discovery: the torrent named its own tracker(s), announced them, and still has too few peers to
+   * sustain a copy. Only now do we ask strangers, because their answers compete with the real swarm for the
+   * connection pool. One-shot per torrent: an injected list that also comes up empty must not be retried every
+   * tick.
+   */
+  injectFallbackTrackers(why) {
+    if (!this.extrasPending || !this.engine) return false;
+    this.extrasPending = false;
+    if (!this._appendExtras() || !this.trackersClient) return false;
+    util.log('TRACKER RESCUE', 'hash=' + String(this.hash).slice(0, 12), 'peers too thin (' + why + ')',
+      'added=' + this.injectedTrackers.length);
+    this.trackersClient.setUrls(this.trackers);
+    this.trackersClient.poke('rescue');
+    return true;
   }
 
   noteBadPiece(index) {

@@ -339,7 +339,10 @@ class DHT {
           if (!next) break;
           next.tried = true;
           outstanding++; launched++;
-          this._sendQuery('get_peers', { id: this.nodeId, target }, next.v, (r2) => {
+          // BEP 5 names this argument `info_hash`, not `target`: `target` belongs to find_node. Sending the
+          // wrong key is what made every one of our lookups come back as
+          // `missing 'info_hash' key` — the routing table filled, and no node ever answered a question.
+          this._sendQuery('get_peers', { id: this.nodeId, info_hash: target }, next.v, (r2) => {
             outstanding--;
             if (r2) {
               if (Buffer.isBuffer(r2.values)) addPeers(DHT.compactPeers(r2.values));
@@ -392,8 +395,10 @@ class DHT {
       if (entry.timer.unref) entry.timer.unref();
     };
     run();
+    // Arrow, not a method shorthand: inside `stop() { … }` the receiver is the handle object, so `this.lookups`
+    // was undefined and the first idle of any torrent threw a TypeError out of a timer and killed the engine.
     return {
-      stop() {
+      stop: () => {
         entry.stopped = true;
         if (entry.timer) clearTimeout(entry.timer);
         this.lookups.delete(key);
