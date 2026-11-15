@@ -4,7 +4,8 @@
  * invisible to the compiler and broke tonight when a metric was renamed from `gap` to `late`: the harness kept
  * parsing, found nothing, and printed an empty section as if the television were smooth. The fixtures below are
  * lines taken from real logcat output on the AVD and the launch panel, so drift fails here instead of costing a
- * measurement run — which on the panel means ~10 minutes of install per attempt.
+ * measurement run — which on the panel means ~10 minutes of install per attempt. (A `trace written` fixture lived
+ * here too, until the in-app sampling knob was deleted for writing 1 kB files regardless of its settings.)
  */
 import { readFileSync } from 'node:fs';
 
@@ -21,14 +22,12 @@ const FIXTURES = [
   // per-window stage totals, and the platform-appended trace suffix
   ['summary', 'I ScenixPerf: summary SettingsActivity frames=6 over-budget=6 worst=594.5ms [input=0.0ms delay=594.5ms gpu=12.0ms] p50=300ms p95=594ms',
     (g) => g[1].startsWith('SettingsActivity')],
-  ['trace', 'I ScenixPerf: trace written /storage/emulated/0/Android/data/com.scenix.tv.debug/files/trace/scenix-1794758057106.dm.trace',
-    (g) => g[1].endsWith('.dm.trace')],
 ];
 
 // Each fixture is matched by the harness regex of the same name, lifted straight out of tvjank.mjs instead of being
 // restated here: a copy of the pattern in this file could stay green while the one that actually runs rotted.
 const HARNESS = readFileSync(new URL('./tvjank.mjs', import.meta.url), 'utf8');
-const ASSIGN = { late: 'gp', span: 'sp', step: 'st', summary: 'sm', trace: 'tr' };
+const ASSIGN = { late: 'gp', span: 'sp', step: 'st', summary: 'sm' };
 const PATTERNS = {};
 for (const [name, varName] of Object.entries(ASSIGN)) {
   const grab = new RegExp(`const ${varName} = line\\.match\\((/.*/)[^)]*\\);`).exec(HARNESS);
@@ -49,7 +48,7 @@ for (const [name, line, check] of FIXTURES) {
 
 // And the probe must still emit the tokens those patterns key on — renaming one side is the drift this gate exists for.
 const PROBE = readFileSync(new URL('../app/src/main/java/com/scenix/tv/core/PerfProbe.kt', import.meta.url), 'utf8');
-for (const token of ['"late ', '"span ', '"step ', '"summary ', '"trace written ']) {
+for (const token of ['"late ', '"span ', '"step ', '"summary ']) {
   if (!PROBE.includes(token)) { console.log(`FAIL  PerfProbe.kt no longer emits a line starting with ${token.trim()}`); failed++; }
 }
 

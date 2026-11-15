@@ -57,7 +57,6 @@ object PerfProbe {
         prop("debug.scenix.perf.ms", "0").toDoubleOrNull()?.let { if (it > 0) budgetNs = (it * 1e6).toLong() }
         prop("debug.scenix.perf.every", "0").toIntOrNull()?.let { if (it > 0) every = it }
         prop("debug.scenix.perf.gap", "0").toDoubleOrNull()?.let { if (it > 0) gapNs = (it * 1e6).toLong() }
-        maybeTrace(app)
         Log.i(TAG, "armed budget=${budgetNs / 1_000_000}ms gap=${gapNs / 1_000_000}ms summary-every=$every frames")
     }
 
@@ -134,7 +133,6 @@ object PerfProbe {
                 if (v > 0L) agg.stageNs[k] = (agg.stageNs[k] ?: 0L) + v
             }
         }
-        tickTrace()
         if (++sinceSummary >= every) { dumpSummary(); sinceSummary = 0 }
     }
 
@@ -205,7 +203,6 @@ object PerfProbe {
     private val stack = ArrayList<Pair<String, Long>>()
     private val tick = object : android.view.Choreographer.FrameCallback {
         override fun doFrame(now: Long) {
-            tickTrace()                       // closes the sampling window on vsyncs, see maybeTrace
             // `now` is the vsync this callback was scheduled for; the wall clock says when it actually ran.
             // A callback that runs late is the blockage itself, and unlike the interval between consecutive
             // callbacks it cannot be faked by an idle screen — a settled Home simply has no callbacks at all,
@@ -278,7 +275,6 @@ object PerfProbe {
         // A span still executing when the gap ended is the likeliest culprit and has no end yet: report it as
         // open rather than letting its time read as unexplained.
         val live = stack.joinToString(", ") { "${it.first}…" }
-        if (gap >= 5 * gapNs) traceUrgent = true
         Log.i(TAG, "late ${ms(gap)} inside=${if (named.isEmpty()) "none" else named} " +
             "covered=${ms(covered.coerceAtMost(gap))} uncovered=${ms((gap - covered).coerceAtLeast(0L))}" +
             if (live.isNotEmpty()) " open=[$live]" else "")
@@ -360,48 +356,6 @@ object PerfProbe {
      * that residue was ~600 ms, and a .dm file is the cheapest way to put a method name on it — 23 MB of Perfetto
      * and no parser on the workstation is how that finding stayed ownerless tonight.
      */
-    private var tracePath: String? = null
-    private var traceFramesLeft = 0
-    private var traceUrgent = false
-
-    /**
-     * `adb shell setprop debug.scenix.trace 180` records a sampling method trace for 180 vsync callbacks (~3 s of
-     * screen time) from process start. Gap lines report how much of a block they could NOT attribute to a named
-     * span; on the launch panel that residue was ~600 ms, and a .dm file is the cheapest way to put a method name
-     * on it — 23 MB of Perfetto with no parser on the workstation is how that finding stayed ownerless tonight.
-     *
-     * The unit is Choreographer callbacks, and the window closes inside them. Two other designs failed here:
-     * counting DRAWN frames left an empty file behind an idle screen (a settled Home draws almost nothing), and a
-     * background timer thread was observed asleep in `ps -T` having logged nothing at all. The vsync callback runs
-     * whether or not anything is drawn, so it is the only clock this probe can trust.
-     */
-    private fun maybeTrace(app: android.content.Context) {
-        val frames = prop("debug.scenix.trace", "0").toIntOrNull() ?: 0
-        if (frames <= 0) return
-        val dir = app.getExternalFilesDir("trace") ?: app.cacheDir
-        val file = java.io.File(dir, "scenix-${System.currentTimeMillis()}.dm")
-        try {
-            // Second argument is a byte buffer (min 1024), not an interval — the sampler ticks at 1 ms
-            // whatever you pass; passing 1000 there fails with "buffer size < 1024".
-            android.os.Debug.startMethodTracingSampling(file.absolutePath, 8_192 /*buffer bytes*/, 96 * 1024 * 1024)
-            tracePath = file.absolutePath
-            traceFramesLeft = frames
-            Log.i(TAG, "sampling trace -> $tracePath over $frames vsync callbacks")
-        } catch (t: Throwable) { Log.w(TAG, "trace unavailable: ${t.message}") }
-    }
-
-    /** Called from the frame path so the trace closes on measured time, never on wall-clock guesses. */
-    private fun tickTrace() {
-        val p = tracePath ?: return
-        // A gap over ~5 vsyncs is the event the trace exists to name; stop as soon as one has been seen rather
-        // than sampling hundreds more idle frames and filling the buffer with nothing.
-        if (--traceFramesLeft > 0 && !traceUrgent) return
-        traceUrgent = false
-        tracePath = null
-        try { android.os.Debug.stopMethodTracing(); Log.i(TAG, "trace written $p") }
-        catch (t: Throwable) { Log.w(TAG, "trace stop failed: ${t.message}") }
-    }
-
     private fun prop(key: String, dflt: String): String = try {
         val c = Class.forName("android.os.SystemProperties")
         val get = c.getMethod("get", String::class.java, String::class.java)
