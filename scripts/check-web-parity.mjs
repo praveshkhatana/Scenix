@@ -33,6 +33,7 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { installAddonFixtures, clearTestLock, FIX_TOKEN } from './addon-stub.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const CHROME = process.env.CHROME || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
@@ -90,6 +91,13 @@ function send(method, params = {}) {
   });
 }
 const pending = new Map();
+
+/* The Sources pane renders an add-on's own account of itself - whether the hub finds it answering, what the
+   author baked into its address, and the listings installed sources publish about other sources. That half
+   of the hub contract is mounted by the stream hand-off, so scripts/addon-stub.mjs answers only the paths
+   this hub does not serve yet, with the payload shapes hub/core/addons.js returns. A hub that has grown the
+   routes keeps its own data and the same assertions hold over it. */
+let stubbedAddons = false;   // set when this hub has not mounted the add-on control routes yet
 
 async function evalJson(expression) {
   const r = await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
@@ -168,6 +176,210 @@ async function shot(file) {
   const img = await send('Page.captureScreenshot', { format: 'png' });
   fs.writeFileSync(file, Buffer.from(img.data, 'base64'));
   return file;
+}
+
+/**
+ * The number pad answers in two modes - choose a PIN when the household has none, prove it when it does - and
+ * both take the same digits. A probe that leaves the pad unanswered waits on a modal that never closes.
+ */
+async function typePinPad(pin = '2468') {
+  if (!await waitFor(`!!document.querySelector('.mbox.pin .p9 .key')`, 8)) return false;
+  for (const d of pin.split('')) {
+    await evalJson(`(function () {
+      const k = [].slice.call(document.querySelectorAll('.mbox.pin .p9 .key')).find((n) => (n.textContent || '').trim() === '${d}');
+      if (k) k.click(); return !!k;
+    })()`);
+    await sleep(150);
+  }
+  await evalJson(`(function () {
+    const k = [].slice.call(document.querySelectorAll('.mbox.pin .p9 .key')).find((n) => (n.textContent || '').trim() === 'OK');
+    if (k) k.click(); return !!k;
+  })()`);
+  await sleep(700);
+  return true;
+}
+
+/**
+ * Sources sits behind the household PIN on every surface, mouse included, so the probe pays that toll the way
+ * a viewer with a trackpad does: two clicks, then the number pad. Nothing here shortcuts the gate, because a
+ * probe that skipped it would be measuring a pane no viewer can reach.
+ */
+let sourcesGate = '';
+async function openSourcesPane() {
+  const railClick = (text) => evalJson(`(function () {
+    const b = [].slice.call(document.querySelectorAll('.settings-rail .sitem')).find((n) => (n.textContent || '').indexOf('${text}') >= 0);
+    if (b) b.click(); return !!b;
+  })()`);
+  if (!await railClick('Access')) { sourcesGate = 'no Access & safety item in the rail'; return false; }
+  await sleep(700);
+  await evalJson(`(function () {
+    const b = [].slice.call(document.querySelectorAll('.settings-pane .li.act')).find((n) => (n.textContent || '').indexOf('Sources') >= 0);
+    if (b) b.click(); return !!b;
+  })()`);
+  if (!await typePinPad()) { sourcesGate = 'the number pad did not appear'; return false; }
+  if (!await waitFor(`[].slice.call(document.querySelectorAll('.settings-rail .sitem')).some((n) => (n.textContent || '').indexOf('Sources') >= 0)`, 30)) {
+    sourcesGate = await evalJson(`(() => ({ modals: [].slice.call(document.querySelectorAll('.mbox')).map((n) => n.className),
+      err: [].slice.call(document.querySelectorAll('.mbox .err, .mbox p')).map((n) => (n.textContent || '').trim()).filter(Boolean).slice(0, 2),
+      rail: [].slice.call(document.querySelectorAll('.settings-rail .sitem')).map((n) => (n.textContent || '').replace(/\\s+/g, ' ').trim().slice(0, 18)) }))()`);
+    return false;
+  }
+  await railClick('Sources');
+  return waitFor(`[].slice.call(document.querySelectorAll('.sgroup')).some((n) => /Installed sources/i.test(n.textContent || ''))`, 30);
+}
+
+/**
+ * The add-on half of Sources: does each installed source say how it is answering, does its row offer the
+ * configure affordance, does that page keep a key out of view until asked, and do listings that came from the
+ * sources themselves arrive marked as community rather than curated.
+ */
+async function probeAddons(outFile, touch) {
+  const out = {
+    reached: false, rows: 0, shelfText: false, affordance: false, detail: false,
+    masked: false, leakedBeforeReveal: false, revealed: false,
+    editor: false, changed: false,
+    communityAsk: false, communityRow: false, communityMarked: false,
+    touchSmall: 0, touchSample: [], stubbed: stubbedAddons,
+  };
+  out.reached = await openSourcesPane();
+  if (!out.reached) {
+    out.gate = typeof sourcesGate === 'string' ? sourcesGate : JSON.stringify(sourcesGate);
+    return out;
+  }
+  if (process.env.DUMP_SOURCES) {
+    console.log('    in-page fetch: ' + await evalJson(`Promise.all([
+      fetch('/app/v1/addons/shelf').then((r) => r.text().then((t) => r.status + ' ' + t.slice(0, 90))),
+      fetch('/app/v1/addons/discover').then((r) => r.text().then((t) => r.status + ' ' + t.slice(0, 90))),
+    ]).then((v) => JSON.stringify(v))`));
+    console.log('    sources dump: ' + JSON.stringify(await evalJson(`[].slice.call(document.querySelectorAll('.settings-pane .sgroup')).map((g) => ({
+      head: (g.querySelector('h2,h3,.sh,.ghead') || {}).textContent ? (g.querySelector('h2,h3,.sh,.ghead').textContent || '').trim().slice(0, 40) : (g.textContent || '').trim().slice(0, 40),
+      acts: [].slice.call(g.querySelectorAll('.li.act')).length,
+      rows: [].slice.call(g.querySelectorAll('.li')).length,
+      text: (g.textContent || '').replace(/\\s+/g, ' ').slice(0, 160),
+    }))`)));
+  }
+  out.rows = await evalJson(`(function () {
+    const g = [].slice.call(document.querySelectorAll('.sgroup')).find((n) => /Installed sources/i.test(n.textContent || ''));
+    return g ? [].slice.call(g.querySelectorAll('.li.act')).length : 0;
+  })()`);
+  // The hub's own shelf accounting, in words a viewer can act on rather than a coloured badge.
+  out.shelfText = await evalJson(`/Answering|Refusing for now|Not answering|Switched off/.test(document.body.innerText || '')`);
+  if (out.rows) {
+    await evalJson(`(function () {
+      const g = [].slice.call(document.querySelectorAll('.sgroup')).find((n) => /Installed sources/i.test(n.textContent || ''));
+      const row = g && [].slice.call(g.querySelectorAll('.li.act'))[0];
+      if (row) row.click(); return !!row;
+    })()`);
+    out.affordance = await waitFor(`[].slice.call(document.querySelectorAll('.alist .li')).some((n) => /Status and options/.test(n.textContent || ''))`, 20);
+    if (out.affordance) {
+      await evalJson(`(function () {
+        const b = [].slice.call(document.querySelectorAll('.alist .li')).find((n) => /Status and options/.test(n.textContent || ''));
+        if (b) b.click(); return !!b;
+      })()`);
+      out.detail = await waitFor(`!!document.querySelector('.source-status-detail')`, 30);
+      if (out.detail) {
+        out.masked = await evalJson(`/\\*\\*\\*/.test((document.querySelector('.source-status-detail') || {}).innerText || '')`);
+        out.leakedBeforeReveal = await evalJson(`((document.body.innerText || '').indexOf(${JSON.stringify(FIX_TOKEN)}) >= 0)`);
+        await shot(outFile);
+        await evalJson(`(function () {
+          const b = [].slice.call(document.querySelectorAll('.source-status-detail .btn')).find((n) => /Reveal the full address/.test(n.textContent || ''));
+          if (b) b.click(); return !!b;
+        })()`);
+        out.revealed = await waitFor(`((document.body.innerText || '').indexOf(${JSON.stringify(FIX_TOKEN)}) >= 0)`, 20);
+
+        /* The point of an options field is what the hub says afterwards: either what this source can answer
+           now, or its own reason for refusing. A save that ends in a spinner answers nothing. */
+        await evalJson(`(function () {
+          const b = [].slice.call(document.querySelectorAll('.source-status-detail .btn')).find((n) => /Change its options/.test(n.textContent || ''));
+          if (b) b.click(); return !!b;
+        })()`);
+        out.editor = await waitFor(`!!document.querySelector('.mbox input')`, 20);
+        if (out.editor) {
+          await evalJson(`(function () {
+            const i = document.querySelector('.mbox input');
+            if (!i) return false;
+            i.value = 'sizefilter=200MB-1.5GB';
+            i.dispatchEvent(new Event('input', { bubbles: true }));
+            return true;
+          })()`);
+          await evalJson(`(function () {
+            const b = [].slice.call(document.querySelectorAll('.mbox button')).find((n) => /^Save options$/.test((n.textContent || '').trim()));
+            if (b) b.click(); return !!b;
+          })()`);
+          out.changed = await waitFor(`/Now also answers|No longer answers|do not answer/i.test(document.body.innerText || '')`, 24);
+          await shot(outFile.replace(/-sources\.png$/, '-options.png'));
+          await evalJson(`(function () {
+            const box = document.querySelector('.source-status-detail') || document.querySelector('.mbox');
+            const b = box && [].slice.call(box.querySelectorAll('.btn')).find((n) => /^Close$/.test((n.textContent || '').trim()));
+            if (b) b.click(); return !!b;
+          })()`);
+          await sleep(700);
+        }
+      } else {
+        await evalJson(`(function () { const b = document.querySelector('.mbox .mclose'); if (b) b.click(); return !!b; })()`);
+        await sleep(500);
+      }
+      /* Close the status page before walking on to the community listings: the next pane has to be read, not
+         guessed from behind a modal. */
+      await evalJson(`(function () {
+        const b = [].slice.call(document.querySelectorAll('.source-status-detail .mfoot .btn')).find((n) => /^Close$/.test((n.textContent || '').trim()));
+        if (b) b.click(); return !!b;
+      })()`);
+      await sleep(600);
+    }
+  }
+  // Community listings the installed sources publish have to read as community, not as this repository's picks.
+  await evalJson(`(function () {
+    const b = [].slice.call(document.querySelectorAll('.sgroup button, .sgroup .li.act')).find((n) => /Community/.test(n.textContent || '') && !/what else they list/.test(n.textContent || ''));
+    if (b) b.click(); return !!b;
+  })()`);
+  await sleep(900);
+  out.communityAsk = await waitFor(`[].slice.call(document.querySelectorAll('.settings-pane .li.act')).some((n) => /what else they list/.test(n.textContent || ''))`, 20);
+  if (out.communityAsk) {
+    await evalJson(`(function () {
+      const b = [].slice.call(document.querySelectorAll('.settings-pane .li.act')).find((n) => /what else they list/.test(n.textContent || ''));
+      if (b) b.click(); return !!b;
+    })()`);
+    out.communityRow = await waitFor(`(document.body.innerText || '').indexOf('Discovered Neighbor') >= 0`, 30);
+    if (out.communityRow) {
+      out.communityMarked = await evalJson(`[].slice.call(document.querySelectorAll('.settings-pane .li.act, .settings-pane .source-detail-kicker, .settings-pane .sgroup'))`
+        + `.some((n) => /Community|unreviewed/i.test(n.textContent || '') && /Discovered Neighbor|not reviewed|community/i.test((n.closest('.sgroup') || n).textContent || ''))`);
+    }
+  }
+  /* A finger has to be able to open any of this, not walk it with a remote. */
+  if (touch) {
+    const bad = await evalJson(`(function () {
+      const bad = [];
+      for (const n of [].slice.call(document.querySelectorAll('.settings-pane .li.act, .settings-pane .sgroup button, .settings-pane .btn'))) {
+        const r = n.getBoundingClientRect();
+        if (r.width < 4 || r.height < 4) continue;
+        if (r.width < ${TOUCH_MIN - 0.5} || r.height < ${TOUCH_MIN - 0.5}) bad.push(n.className + ' ' + Math.round(r.width) + 'x' + Math.round(r.height));
+      }
+      return bad.slice(0, 4);
+    })()`);
+    out.touchSmall = (bad || []).length;
+    out.touchSample = bad || [];
+  }
+  return out;
+}
+
+/** What the add-on half of Sources must show on every pack, or the run is not green. */
+function checkAddons(ad) {
+  if (!ad.reached) return ['the Sources pane could not be opened behind the household PIN'];
+  if (!ad.rows) return ['Sources lists no installed source to configure'];
+  const fails = [];
+  if (!ad.shelfText) fails.push('an installed source says nothing about whether it is answering');
+  if (!ad.affordance) fails.push('the add-on row offers no way to its status and options');
+  if (!ad.detail) fails.push('the status and options page never opened');
+  if (ad.detail && !ad.masked) fails.push('a sign-in or key sits in plain view on the add-on page');
+  if (ad.detail && ad.leakedBeforeReveal) fails.push('the full address was readable before anyone asked to reveal it');
+  if (ad.detail && ad.masked && !ad.revealed) fails.push('Reveal never showed the real address');
+  if (!ad.editor) fails.push('the source page offers no way to change what it answers');
+  if (ad.editor && !ad.changed) fails.push('changing options says neither what the source now answers nor why it refused');
+  if (!ad.communityAsk) fails.push('nothing asks the installed sources what else they list');
+  if (ad.communityAsk && !ad.communityRow) fails.push('community listings from installed sources never appeared');
+  if (ad.communityRow && !ad.communityMarked) fails.push('a community listing is not marked as community');
+  if (ad.touchSmall > 0) fails.push(`${ad.touchSmall} source control(s) under ${TOUCH_MIN}px (${(ad.touchSample || []).join('; ')})`);
+  return fails;
 }
 
 /* ------------------------------------------------------------------ the DOM contract being asserted */
@@ -368,6 +580,7 @@ function check(row) {
        how a real regression once hid behind a green run. */
     if ((row.probe.setItems || 0) < 6) fails.push(`the settings rail lists ${row.probe.setItems || 0} sections, not the whole app`);
     if ((row.probe.setGroups || 0) < 2) fails.push('no settings sections had been built when the page was measured');
+    if (row.probe.addon) fails.push(...checkAddons(row.probe.addon));
   } else {
     if (!row.probe.cards) fails.push('no tiles painted');
     if (!row.probe.posters) fails.push('no poster art');
@@ -390,6 +603,30 @@ function check(row) {
     fails.push(`${row.probe.touchSmall} controls under ${TOUCH_MIN}px (${row.probe.touchSample.join('; ')})`);
   }
   return fails;
+}
+
+/* Selecting a pack is a settings write, and a hub whose household chose a Settings PIN answers 403 to a bare
+   one. Prove the PIN through the same route the browser uses and keep the session it hands back, so the
+   matrix measures the pack it was asked about instead of quietly measuring whatever was last selected.
+   A test hub's PIN is a fixture, not a secret: override it with SCENIX_SETTINGS_PIN. */
+let adminSession = '';
+async function settingsWrite(base, settings) {
+  const headers = { 'content-type': 'application/json' };
+  if (adminSession) headers['x-scenix-admin-session'] = adminSession;
+  const putIt = () => fetch(`${base}/app/v1/settings`, { method: 'PUT', headers, body: JSON.stringify({ settings }) });
+  let put = await putIt();
+  if (put.status === 403 && !adminSession) {
+    const pin = process.env.SCENIX_SETTINGS_PIN || '2468';
+    const up = await fetch(`${base}/app/v1/settings/unlock`, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ pin }),
+    }).then((r) => r.json()).catch(() => null);
+    if (up && up.adminSession) {
+      adminSession = up.adminSession;
+      headers['x-scenix-admin-session'] = adminSession;
+      put = await putIt();
+    }
+  }
+  return put;
 }
 
 async function main() {
@@ -416,6 +653,21 @@ async function main() {
   const chrome = await launchChrome();
   await send('Page.enable');
   await send('Runtime.enable');
+  /* The add-on control routes belong to the stream hand-off, and an older hub simply 404s them. Ask before
+     deciding: anything that is not "not found" means the contract is live, and then the Sources assertions
+     read whatever this hub really has installed instead of the fixtures in scripts/addon-stub.mjs. */
+  const lockState = await clearTestLock(base);
+  adminSession = null;   // as above: a fresh page has to earn its own session
+  if (lockState !== 'none') console.log(`note: the Settings PIN lock on this hub was ${lockState} before measuring,`
+    + ' so every pack is measured from the same unlocked start; a hub with a different PIN keeps its pad, and'
+    + ' the probes below answer it');
+  stubbedAddons = await installAddonFixtures(send, base);
+  if (stubbedAddons) {
+    console.log('note: this hub does not mount GET /app/v1/addons/shelf or /app/v1/addons/discover yet, so the'
+      + ' matrix boots each page with those paths - and GET/POST /app/v1/addons/<id>/configure - answered by'
+      + ' scripts/addon-stub.mjs with the payloads hub/core/addons.js itself returns; every sources probe below'
+      + ' says which it measured');
+  }
   await send('Performance.enable');
 
   const results = [];
@@ -423,9 +675,7 @@ async function main() {
     const res = await fetch(`${base}/app/v1/settings`);
     const body = await res.json();
     const settings = Object.assign({}, body.settings, { theme });
-    const put = await fetch(`${base}/app/v1/settings`, {
-      method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ settings }),
-    });
+    const put = await settingsWrite(base, settings);
     if (!put.ok) { console.error(`FAIL could not select ${theme}: ${put.status}`); continue; }
 
     for (const view of views) {
@@ -468,16 +718,36 @@ async function main() {
         results.push(det);
       }
 
+      /* Every pack is measured from the same unlocked start. The first sources probe of a run pays the set-a-PIN
+         step on its way in, and that PIN then stops the next page boot at its own pad; measuring one pack from
+         an empty data directory and the rest from a locked one only hides which of the two flows is broken. */
+      const relLock = await clearTestLock(base);
+      adminSession = null;   // clearing the lock retires the admin session that came with it
+      if (relLock !== 'none' && relLock !== 'unreachable') console.log(`    note: cleared the Settings PIN left behind by the previous probe (${relLock})`);
       await send('Page.navigate', { url: `${base}/#/settings` });
-      /* The rail paints before the section under it has been fetched, and a probe taken in between counts
-         an empty page. Wait for the rail and a built section, so every pack is measured on the same thing. */
-      const built = await waitFor(`document.querySelectorAll('.settings-rail .sitem').length >= 6`
-        + ` && document.querySelectorAll('.sgroup').length >= 2`, 30);
-      if (!built) console.log('    note: settings page did not finish building within 9s');
+      /* The rail paints only once the household lock is satisfied, and the section under it only after a
+         fetch; a probe taken in between counts an empty shell as a pass. A hub left with a Settings PIN shows
+         its number pad before any of that, so answer the pad when it appears instead of assuming every run
+         starts on a fresh data directory. */
+      let built = false;
+      for (let i = 0; i < 45 && !built; i++) {
+        built = await evalJson(`document.querySelectorAll('.settings-rail .sitem').length >= 6`
+          + ` && document.querySelectorAll('.sgroup').length >= 2`);
+        if (built) break;
+        if (await evalJson(`!!document.querySelector('.mbox.pin .p9 .key')`)) await typePinPad();
+        await sleep(300);
+      }
+      if (!built) console.log('    note: settings page did not finish building within 14s');
       await sleep(400);
       const set = { theme, view, label: 'settings', probe: await evalJson(PROBE) };
       set.probe.url = '#/settings';
       set.file = await shot(path.join(OUT, `${theme}-${view.w}x${view.h}-settings.png`));
+      /* The add-on half of Sources is asserted on every pack, because a theme that swallows a control there
+         swallows it for the whole household. The tablet pass is skipped: the pane is the same DOM at another
+         width, and walking the household PIN gate three times per pack would only buy a screenshot. */
+      if (view.w !== 1280) {
+        set.probe.addon = await probeAddons(path.join(OUT, `${theme}-${view.w}x${view.h}-sources.png`), view.touch);
+      }
       set.fails = check(set);
       results.push(set);
 
@@ -488,6 +758,13 @@ async function main() {
         ` warm: trailer=${home.warm.cardTrailer} rate=${home.warm.cardRate} cast=${home.warm.cardCast},` +
         ` cold: heroT=${home.probe.heroTrailer} heroCast=${home.probe.heroCast}` +
         ` heroRating=${home.probe.heroRating}/${home.probe.heroRatingDom} on "${home.probe.heroTitle}" of ${home.probe.heroSlides},` +
+        (set.probe.addon
+          ? ` sources: ${set.probe.addon.rows} row(s), shelf words ${set.probe.addon.shelfText ? 'yes' : 'no'},`
+            + (set.probe.addon.gate ? ` gate: ${set.probe.addon.gate},` : '')
+            + ` configure ${set.probe.addon.affordance ? 'yes' : 'no'}, secret masked ${set.probe.addon.masked ? 'yes' : 'no'},`
+            + ` revealed ${set.probe.addon.revealed ? 'yes' : 'no'}, community marked ${set.probe.addon.communityMarked ? 'yes' : 'no'}`
+            + `${set.probe.addon.stubbed ? ' (fixture routes)' : ' (live hub routes)'},`
+          : '') +
         ` layouts=${home.perf.LayoutCount} styleRecalc=${home.perf.RecalcStyleCount}` +
         ` taskMs=${Math.round((home.perf.totalTaskDuration || 0) * 1000)}]`);
     }
@@ -589,6 +866,10 @@ async function main() {
   }
   results.push({ theme: '(pointer)', view: Object.assign({ label: 'click-nav-tv' }, VIEWS[0]), label: 'click-nav-tv', probe: { docOverflow: 0, touchSmall: 0, bodyText: JSON.stringify(nav) }, file: '', fails: (nav && nav.hash && nav.hash !== '#/home' && nav.hash !== '#/') ? [] : ['a mouse click on a nav label did not change the page'] });
 
+  /* The last sources probe set a household PIN on the way in, exactly as a viewer's would have. Put the hub
+     back the way the run found it so the next harness, and the next person, starts where this one did. */
+  const endLock = await clearTestLock(base);
+  if (endLock !== 'unreachable') console.log(`note: the test hub's Settings PIN was left disabled (${endLock})`);
   fs.writeFileSync(path.join(OUT, 'summary.json'), JSON.stringify(results, null, 1));  console.log(`\nwrote ${results.length} probes and screenshots to ${OUT}`);
   const failing = results.filter((r) => r.fails.length);
   console.log(`${results.length - failing.length}/${results.length} probes passed` +

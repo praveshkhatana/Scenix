@@ -20,6 +20,7 @@
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { installAddonFixtures, clearTestLock, FIX_TOKEN } from './addon-stub.mjs';
 
 const CHROME = process.env.CHROME || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const CDP_PORT = Number(process.env.CDP_PORT || 9344);
@@ -100,6 +101,14 @@ async function press(name, pause = 160) {
   return describe();
 }
 
+/** A remote's number row: js/input.js routes every digit to the keypad that asked for it. */
+async function typeDigit(d, pause = 120) {
+  const vk = 48 + Number(d);
+  await send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: d, code: `Digit${d}`, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk });
+  await send('Input.dispatchKeyEvent', { type: 'keyUp', key: d, code: `Digit${d}`, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk });
+  await sleep(pause);
+}
+
 /** What the ring is on right now, in terms a failure message can name. */
 async function describe() {
   return ev(`(() => {
@@ -149,6 +158,190 @@ function sameStop(a, b) {
     && a.x === b.x && a.y === b.y;
 }
 
+/** Walk the ring, keys only, until it lands on a control whose label matches. */
+/** Walk the rows of the open section only: down through the pane, back in through the rail when the ring
+    escapes to it. A blind cycle of all four directions leaves the section half the time. */
+async function reachInPane(re, tries = 24) {
+  for (let i = 0; i < tries; i++) {
+    const st = await describe();
+    if (!st.none && re.test(st.label || '')) return st;
+    if (st.none || /sitem/.test(st.cls || '')) await press('ArrowRight', 160);
+    else await press('ArrowDown', 160);
+  }
+  return null;
+}
+
+/**
+ * Aim instead of groping: read where the wanted control actually is on screen, then step the ring toward it on
+ * whichever axis is further off. A blind cycle of the four directions loses a modal half the time, because one
+ * sideways press leaves it. Returns the focused stop when the ring stands on the control, or null.
+ */
+async function reachAim(re, finder = "[].slice.call(document.querySelectorAll('.settings-pane .li.act, .settings-pane button'))", maxSteps = 40) {
+  const aimed = () => ev(`(() => {
+    const re = new RegExp(${JSON.stringify(re.source)}, ${JSON.stringify(re.flags)});
+    const nodes = (${finder})
+      .filter((n) => re.test((n.getAttribute('aria-label') || n.textContent || '').trim().replace(/\\s+/g, ' ')));
+    if (!nodes.length) return null;
+    nodes.sort((a, b) => { const ra = a.getBoundingClientRect(), rb = b.getBoundingClientRect(); return (ra.top - rb.top) || (ra.left - rb.left); });
+    const r = nodes[0].getBoundingClientRect();
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2, w: r.width, h: r.height };
+  })()`);
+  const here = () => ev(`(() => {
+    const n = document.querySelector('.foc');
+    if (!n) return null;
+    const r = n.getBoundingClientRect();
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2, label: (n.getAttribute('aria-label') || n.textContent || '').trim().replace(/\\s+/g, ' ').slice(0, 40) };
+  })()`);
+  let stuckAt = null, sameCount = 0;
+  aimTrace = [];
+  for (let i = 0; i < maxSteps; i++) {
+    const tgt = await aimed();
+    if (!tgt) { aimTrace.push('no target'); return null; }
+    const cur = await here();
+    if (!cur) { aimTrace.push('no focus'); return null; }
+    aimTrace.target = `want ${Math.round(tgt.x)},${Math.round(tgt.y)}`;
+    if (Math.abs(cur.x - tgt.x) < 8 && Math.abs(cur.y - tgt.y) < 8) return cur;
+    const dx = tgt.x - cur.x, dy = tgt.y - cur.y;
+    const dir = Math.abs(dx) >= Math.abs(dy) ? (dx > 0 ? 'ArrowRight' : 'ArrowLeft') : (dy > 0 ? 'ArrowDown' : 'ArrowUp');
+    aimTrace.push(`${dir} from ${cur.label || '?'} @${Math.round(cur.x)},${Math.round(cur.y)}`);
+    if (stuckAt && Math.abs(cur.x - stuckAt.x) < 2 && Math.abs(cur.y - stuckAt.y) < 2) {
+      if (++sameCount >= 3) return null;
+    } else { stuckAt = cur; sameCount = 0; }
+    await press(dir, 140);
+  }
+  return null;
+}
+
+async function reach(re, tries = 26) {
+  const dirs = ['ArrowDown', 'ArrowRight', 'ArrowUp', 'ArrowLeft'];
+  for (let i = 0; i < tries; i++) {
+    const st = await describe();
+    if (!st.none && re.test(st.label || '')) return st;
+    const nxt = await press(dirs[Math.floor(i / 7) % dirs.length], 130);
+    if (nxt.none) break;
+  }
+  return null;
+}
+
+/** The number pad is part of the ring, so its OK is walked to rather than clicked. */
+async function answerPinPad(pin = '2468') {
+  if (!await waitFor(`!!document.querySelector('.mbox.pin .p9 .key')`, 8)) {
+    padDump = await ev(`({ modals: [].slice.call(document.querySelectorAll('.mbox')).map((n) => n.className),
+      stops: [].slice.call(document.querySelectorAll('.foc')).map((n) => (n.textContent || '').replace(/\\s+/g, ' ').trim().slice(0, 24)),
+      text: (document.body.innerText || '').replace(/\\s+/g, ' ').slice(0, 90) })`);
+    return false;
+  }
+  for (const d of pin) await typeDigit(d);
+  /* The pad and its Cancel footer are one grid: walking straight down from a digit lands in the footer and
+     stops there, so aim at OK's own place in the grid instead of cycling directions. */
+  const ok = await reachAim(/^OK$/, `[].slice.call(document.querySelectorAll('.mbox.pin .key'))`, 18);
+  if (!ok) {
+    padDump = await ev(`({ modals: [].slice.call(document.querySelectorAll('.mbox')).map((n) => n.className),
+      foc: (document.querySelector('.foc') || {}).className || '',
+      label: ((document.querySelector('.foc') || {}).textContent || '').replace(/\\s+/g, ' ').trim().slice(0, 30),
+      keys: [].slice.call(document.querySelectorAll('.mbox.pin .key')).map((n) => (n.textContent || '').trim()),
+      ring: ${JSON.stringify(ring)} })`);
+    return false;
+  }
+  await press('Enter', 800);
+  return true;
+}
+
+/**
+ * The add-on half of Sources, entered with keys alone: prove the household number, land on a source the hub
+ * reports on, open its status and options, and show that what a viewer reads there - including the address
+ * hidden behind Reveal - is reachable without anyone touching a mouse.
+ */
+let padDump = null;
+let aimTrace = [];
+async function walkToAddons() {
+  const out = { reached: false, row: false, action: false, detail: false, stops: 0, revealed: false, note: '' };
+  await send('Page.navigate', { url: `${HUB}/?dpad=addons&t=${Date.now()}#/settings` });
+  /* A hub left with a Settings PIN puts its number pad in front of the rail, so wait for the rail and answer
+     the pad as it appears - by walking to its OK, which is what a remote user does. */
+  let rail = false;
+  for (let i = 0; i < 60 && !rail; i++) {
+    rail = await ev(`document.querySelectorAll('.settings-rail .sitem').length >= 4`);
+    if (rail) break;
+    if (await ev(`!!document.querySelector('.mbox.pin .p9 .key')`)) await answerPinPad();
+    await sleep(300);
+  }
+  if (!rail) {
+    out.note = 'the settings rail never painted (' + JSON.stringify(await ev(`({
+      items: document.querySelectorAll('.settings-rail .sitem').length,
+      modals: [].slice.call(document.querySelectorAll('.mbox')).map((n) => n.className),
+      text: (document.body.innerText || '').replace(/\\s+/g, ' ').slice(0, 90),
+    })`)) + ')';
+    return out;
+  }
+  if (!(await reach(/Access/, 14))) { out.note = 'never reached Access & safety in the rail'; return out; }
+  await press('Enter', 900);
+  // The pane replaces the rail's neighbour list, so step into it the way the screen itself does: ArrowRight
+  // leaves the rail, then the ring walks the rows of the open section.
+  const accessOpen = await waitFor(`[].slice.call(document.querySelectorAll('.settings-pane .sgroup')).some((n) => /PIN|lock/i.test(n.textContent || ''))`, 20);
+  if (!accessOpen) { out.note = 'Access & safety never opened (' + JSON.stringify(await ev(`[].slice.call(document.querySelectorAll('.settings-pane .sgroup')).map((n) => (n.textContent || '').replace(/\\s+/g, ' ').slice(0, 30))`)) + ')'; return out; }
+  await press('ArrowRight', 250);
+  if (!(await reachAim(/^Sources/, `[].slice.call(document.querySelectorAll('.settings-pane .li.act, .settings-pane button'))`, 26))) {
+    out.note = 'no Sources entry inside Access & safety (' + JSON.stringify(await ev(`({
+      rail: [].slice.call(document.querySelectorAll('.settings-rail .sitem')).map((n) => (n.textContent || '').replace(/\\s+/g, ' ').trim().slice(0, 22)),
+      panes: [].slice.call(document.querySelectorAll('.settings-pane .sgroup')).map((n) => ((n.querySelector('h2,h3,.sh') || {}).textContent || (n.textContent || '')).replace(/\\s+/g, ' ').trim().slice(0, 26)),
+    })`)) + ')';
+    return out;
+  }
+  await press('Enter', 700);
+  if (!(await answerPinPad())) { out.note = `the number pad never accepted the remote ${JSON.stringify(padDump)}`; return out; }
+  out.reached = await waitFor(`[].slice.call(document.querySelectorAll('.settings-pane .sgroup')).some((n) => /Installed sources/i.test(n.textContent || ''))`, 30);
+  if (!out.reached) { out.note = 'the Sources pane never appeared'; return out; }
+  const firstInstalledRow = `[].slice.call(([].slice.call(document.querySelectorAll('.settings-pane .sgroup')).find((n) => /Installed sources/i.test(n.textContent || '')) || { querySelectorAll: () => [] }).querySelectorAll('.li.act'))`;
+  if (!(await ev(`(${firstInstalledRow}).length`))) { out.note = 'this hub lists no installed source to configure'; return out; }
+  /* A long source list is walked, not aimed at: each press takes the next row, and the ring scrolls the pane
+     along with it the way it does for every other screen. Scrolling the group into view by hand was tried
+     first and reads wrong - the group is taller than the viewport, so its first rows end up above the top
+     edge and the aim walks off the page looking for them. */
+  const inGroup = `(function () {
+    const n = document.querySelector('.foc');
+    if (!n || !n.closest) return false;
+    const g = n.closest('.sgroup');
+    return !!g && /Installed sources/i.test(g.textContent || '');
+  })()`;
+  let onRow = null;
+  if (await ev(`!!document.querySelector('.settings-rail .sitem.foc')`)) await press('ArrowRight', 200);
+  for (const dir of ['ArrowDown', 'ArrowUp']) {
+    for (let i = 0; i < 50 && !onRow; i++) {
+      if (await ev(inGroup)) break;
+      await press(dir, 140);
+    }
+    if (await ev(inGroup)) { onRow = await describe(); break; }
+  }
+  if (!onRow) { out.note = `the ring never landed on an installed source row (${JSON.stringify({ want: aimTrace.target, steps: aimTrace.slice(-8), focus: await describe() })})`; return out; }
+  out.row = true;
+  await press('Enter', 800);
+  if (!(await reachAim(/Status and options/, `[].slice.call(document.querySelectorAll('.alist .li, .alist button'))`, 20))) {
+    out.note = 'the source row opens no configure action'; return out;
+  }
+  out.action = true;
+  await press('Enter', 1000);
+  out.detail = await waitFor(`!!document.querySelector('.source-status-detail')`, 30);
+  if (!out.detail) { out.note = 'the status and options page never opened'; return out; }
+  /* The page opens over the row that called it, so the ring is left standing where that row used to be. Park it
+     on the page's own first control - the call every screen makes when a remote opens a page - then count how
+     many of its controls the keys can actually reach. */
+  await ev(`import('/ui/js/focus.js').then((m) => {`
+    + ` const b = document.querySelector('.source-status-detail .btn'); if (b) m.setFocus(b); return !!b; })`);
+  await sleep(400);
+  const btns = `[].slice.call(document.querySelectorAll('.source-status-detail .btn'))`;
+  let visited = 0;
+  for (const want of [/^Close$/, /Reveal the full address/, /Open its own setup page/]) {
+    if (await reachAim(want, btns, 20)) visited++;
+  }
+  out.stops = visited;
+  if (visited >= 2 && await reachAim(/Reveal the full address/, btns, 20)) {
+    await press('Enter', 1200);
+    out.revealed = await waitFor(`(document.body.innerText || '').indexOf(${JSON.stringify(FIX_TOKEN)}) >= 0`, 20);
+  } else if (!out.note) out.note = 'the status page keeps its controls out of the ring';
+  return out;
+}
+
 async function main() {
   fs.mkdirSync(OUT, { recursive: true });
   const chrome = await launchChrome();
@@ -156,13 +349,47 @@ async function main() {
   await send('Runtime.enable');
   await send('Emulation.setDeviceMetricsOverride', { width: 1920, height: 1080, deviceScaleFactor: 1, mobile: false });
   await send('Emulation.setTouchEmulationEnabled', { enabled: false });
+  // The add-on control routes are a hub contract that not every hub has mounted yet; scripts/addon-stub.mjs
+  // answers only the ones this hub does not, with the payloads hub/core/addons.js returns.
+  const stubbedAddons = await installAddonFixtures(send, HUB);
+  if (stubbedAddons) {
+    console.log('note: this hub does not mount GET /app/v1/addons/shelf or /app/v1/addons/discover yet, so those'
+      + ' paths - and GET/POST /app/v1/addons/<id>/configure - are answered in-page from hub/core/addons.js'
+      + ' shapes (scripts/addon-stub.mjs); the add-on checks below say which they read');
+  }
 
+  const lockState = await clearTestLock(HUB);
+  if (lockState !== 'none') console.log(`note: the Settings PIN lock on this hub was ${lockState} before walking,`
+    + ' so the walk starts from the same unlocked state as the matrix');
+
+  /* Choosing a pack is a settings write, and a hub whose household set a Settings PIN answers 403 to a bare
+     write. Prove it once through the same route the browser uses; on a test hub the PIN is a fixture, and
+     SCENIX_SETTINGS_PIN overrides it. */
+  let adminSession = '';
+  const putHeaders = () => {
+    const h = { 'content-type': 'application/json' };
+    if (adminSession) h['x-scenix-admin-session'] = adminSession;
+    return h;
+  };
   if (THEME) {
     const body = await (await fetch(`${HUB}/app/v1/settings`)).json();
-    await fetch(`${HUB}/app/v1/settings`, {
-      method: 'PUT', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ settings: Object.assign({}, body.settings, { theme: THEME }) }),
-    });
+    const payload = JSON.stringify({ settings: Object.assign({}, body.settings, { theme: THEME }) });
+    let put = await fetch(`${HUB}/app/v1/settings`, { method: 'PUT', headers: putHeaders(), body: payload });
+    if (put.status === 403) {
+      let up = null;
+      try {
+        const r = await fetch(`${HUB}/app/v1/settings/unlock`, {
+          method: 'POST', headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ pin: process.env.SCENIX_SETTINGS_PIN || '2468' }),
+        });
+        up = await r.json();
+      } catch { /* the hub has no unlock route, or the PIN is not this one */ }
+      if (up && up.adminSession) {
+        adminSession = up.adminSession;
+        put = await fetch(`${HUB}/app/v1/settings`, { method: 'PUT', headers: putHeaders(), body: payload });
+      }
+    }
+    if (!put.ok) console.log(`note: could not select ${THEME} (${put.status}); walking the pack this hub already has`);
   }
 
   await send('Page.navigate', { url: `${HUB}/?dpad=1&t=${Date.now()}#/` });
@@ -334,11 +561,19 @@ async function main() {
     expect('OK in the nav goes somewhere', beforeHash !== afterHash, `${beforeHash} → ${afterHash}`);
   }
 
+  // 15 · Sources is a walkable pane too: an installed source, its status and options, all of it by remote.
+  const addons = await walkToAddons();
+  expect('a source row and its configure affordance answer the remote',
+    addons.row && addons.action && addons.detail, addons.note || `${addons.stops} ring stops in the page`);
+  expect('that page can be read and revealed without a mouse',
+    addons.detail && addons.stops >= 3 && addons.revealed, addons.note || `ring stops: ${addons.stops}`);
+
   expect('no uncaught errors during the walk', jsErrors.length === 0, jsErrors.slice(0, 3).join(' | '));
 
   const failed = checks.filter((c) => !c.ok);
   fs.writeFileSync(path.join(OUT, 'dpad-walk.json'), JSON.stringify({
-    hub: HUB, theme: THEME, checks, trail: trail.map((t) => `${t.tag} ${t.act || t.label || t.identity}`),
+    hub: HUB, theme: THEME, checks,
+    addonRoutes: stubbedAddons ? 'answered from scripts/addon-stub.mjs' : 'live hub routes', trail: trail.map((t) => `${t.tag} ${t.act || t.label || t.identity}`),
     jsErrors,
   }, null, 2));
   console.log(`\n${checks.length - failed.length}/${checks.length} D-pad checks passed` +

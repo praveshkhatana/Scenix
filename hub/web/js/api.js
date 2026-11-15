@@ -225,6 +225,22 @@ export const api = {
   // Installing asks the hub to go and read the other side's manifest, which is a network round trip on
   // someone else's schedule, so this gets more time than the calls that only touch local state.
   addAddon: (url) => request('/app/v1/addons', { method: 'POST', body: { url }, timeout: 15000 }),
+
+  /*
+   * Add-on control at the depth the add-on author intended. The hub already knows whether each source is
+   * answering, refusing or unreachable and what its own option path holds, so a household can narrow a
+   * source instead of only switching it off. Values come back masked unless reveal is asked for, because a
+   * Settings screenshot carries a debrid token as easily as it carries a title name, and discovery rows
+   * arrive marked unreviewed — they answer to whoever runs the host, not to this repository.
+   */
+  addonShelf: () => request('/app/v1/addons/shelf', { timeout: 9000 }),
+  addonConfigure: (id, { reveal = false } = {}) => request(
+    `/app/v1/addons/${encodeURIComponent(id)}/configure${reveal ? '?reveal=1' : ''}`, { timeout: 9000 },
+  ),
+  setAddonConfig: (id, config) => request(`/app/v1/addons/${encodeURIComponent(id)}/configure`,
+    { method: 'POST', body: { config: String(config == null ? '' : config) }, timeout: 25000 }),
+  discoverAddons: (q = '') => request(`/app/v1/addons/discover${q ? `?q=${encodeURIComponent(q)}` : ''}`,
+    { timeout: 20000 }),
   /* Settings and administration — the hub owns all of it, and the manifest says which of it exists. */
   settings: () => request('/app/v1/settings', { timeout: 8000 }),
   saveSettings: (body) => request('/app/v1/settings', { method: 'PUT', body, timeout: 8000 }),

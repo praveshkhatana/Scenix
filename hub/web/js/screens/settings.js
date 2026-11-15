@@ -40,7 +40,7 @@ import { api, apiBase } from '/ui/js/api.js';
 import { hubBuild, buildLabel } from '/ui/js/build.js';
 import { backendName } from '/ui/js/player.js';
 import { setTextScale, textScale } from '/ui/js/theme.js';
-import { session, isLocked } from '/ui/js/state.js';
+import { session, isLocked, openExternal } from '/ui/js/state.js';
 import { langList } from '/ui/js/format.js';
 import { withAdultProof } from '/ui/js/profileedit.js';
 import { ensureSettingsAdmin, withSettingsAdmin } from '/ui/js/adminlock.js';
@@ -72,6 +72,13 @@ export function screen(ctx) {
   let sourceDirectoryType = '';
   let communityDirectoryQuery = '';
   let communityDirectoryType = '';
+  // What the sources themselves report. The hub already counts whether each source is answering, refusing
+  // or unreachable and how old the answers it serves are, so a household can read that instead of watching
+  // an empty shelf; `configureInfo` is the same source's own option path, masked until asked to reveal it.
+  // A hub that has not grown these routes yet answers 404, and every affordance below hides itself.
+  let shelfRows = [];            // /app/v1/addons/shelf → per-source state and answer ages
+  let discovered = null;         // /app/v1/addons/discover → listings installed sources publish
+  let discoverState = 'idle';    // idle | loading | ready | unavailable
   // Source directories can be much larger than the household's installed list.  Keep the first
   // interaction bounded: a remote never needs ninety focus stops created before it can choose one,
   // and a browser never needs to lay out every unfiltered card before the first frame paints.
@@ -2156,6 +2163,369 @@ export function screen(ctx) {
     parent.appendChild(g);
   }
 
+  /** The shelf row this hub already keeps for a source, when it reports one at all. */
+  function shelfFor(id) {
+    return (shelfRows || []).find((r) => String(r.id) === String(id)) || null;
+  }
+
+  /** The hub's own ledger of what each source last did, asked again after anything that could have changed it. */
+  async function refreshShelf() {
+    if (!caps.addonAdmin) return;
+    try {
+      const sh = await api.addonShelf();
+      if (sh) shelfRows = Array.isArray(sh.addons) ? sh.addons : (Array.isArray(sh) ? sh : shelfRows);
+    } catch { /* a hub that does not report ages leaves the rows on their quieter wording */ }
+  }
+
+  const SHELF_WORDS = { answering: 'Answering', refusing: 'Refusing for now', unreachable: 'Not answering' };
+
+  /**
+   * Ages in the words a viewer reads them in. `quietMs` is the hub's own bookkeeping about a host it has
+   * decided to leave alone; what matters on this screen is that a source is being ignored for a while and
+   * how old the copies of an answer are that the shelf is serving from.
+   */
+  function shelfAges(row) {
+    if (!row) return '';
+    const bits = [];
+    const quiet = Math.ceil(Math.max(0, Number(row.quietMs) || 0) / 60000);
+    if (quiet > 0) bits.push(`quiet for ${quiet} min`);
+    const fresh = row.freshestAnswerMin;
+    const oldest = row.oldestAnswerMin;
+    if (fresh != null) bits.push(`serving answers ${fresh} min old`);
+    if (oldest != null && oldest !== fresh) bits.push(`oldest held answer ${oldest} min old`);
+    const held = Number(row.cachedAnswers) || 0;
+    const streams = Number(row.cachedStreamAnswers) || 0;
+    bits.push(`${held} answer${held === 1 ? '' : 's'} held${streams ? `, ${streams} about copies` : ''}`);
+    return bits.join(' · ');
+  }
+
+  /**
+   * One source's own account of itself: how this hub finds it right now, which options the author baked
+   * into its address, and the setup page that author ships. Nothing here probes anything new — the hub made
+   * these observations while serving the shelf, so opening this page cannot wake every third-party host or
+   * turn a quiet upstream into a timing oracle. Secrets stay masked until someone asks to see them, because
+   * a screenshot of a configured source carries a paid debrid account as easily as a title name.
+   */
+  function openSourceStatus(source, returnFocus) {
+    const box = el('div', { class: 'mbox source-detail source-status-detail', role: 'dialog', 'aria-modal': 'true' });
+    const name = source.name || source.id || 'This source';
+    let info = null;
+    let reveal = false;
+    let busy = true;
+    let loadError = '';
+    let outcome = null; // last change attempt: { ok, changed, capabilities } or { ok:false, reason }
+    let dirty = false;
+
+    const close = () => ctx.closeModals();
+    const reload = async () => {
+      busy = true;
+      render();
+      try {
+        info = await api.addonConfigure(source.id, { reveal });
+        loadError = '';
+      } catch (e) {
+        info = null;
+        loadError = (e && e.status === 404)
+          ? 'This hub does not report what a source can change yet. What it answers, and how recently, is shown above.'
+          : (e && e.body && e.body.error) || 'This hub would not describe that source.';
+      }
+      busy = false;
+      if (box.isConnected) render();
+    };
+
+    function render() {
+      box.textContent = '';
+      const closeButton = el('button', {
+        class: 'mclose', type: 'button', text: '✕', 'aria-label': `Close details for ${name}`, title: 'Close', onclick: close,
+      });
+      focus.focusable(closeButton);
+      box.appendChild(closeButton);
+
+      box.appendChild(el('div', {
+        class: 'source-detail-kicker community',
+        text: source.native ? 'Built-in source'
+          : source.provenance === 'reviewed' ? 'Reviewed source'
+            : source.provenance === 'community' ? 'Community source · unreviewed' : 'Advanced manual source',
+      }));
+      box.appendChild(el('h2', { text: name }));
+
+      const shelf = shelfFor(source.id);
+      const shelfLine = shelf
+        ? `${SHELF_WORDS[shelf.state] || shelf.state}${shelfAges(shelf) ? ` — ${shelfAges(shelf)}` : ''}`
+        : (source.enabled === false ? 'Switched off; this hub is not asking it for anything.' : '');
+      if (shelfLine) box.appendChild(el('p', { class: 'source-detail-description', text: shelfLine }));
+
+      const facts = [];
+      if (info) {
+        facts.push(sourceDirectoryFact('Answers with', (info.resources || []).length
+          ? (info.resources || []).map(sourceDirectoryLabel).join(' · ')
+          : 'nothing this hub can use yet'));
+        facts.push(sourceDirectoryFact('Address', info.host || 'no address to report'));
+        if ((info.idPrefixes || []).length) {
+          facts.push(sourceDirectoryFact('Accepts ids starting with', info.idPrefixes.join(' · ')));
+        }
+      }
+      if (info && info.lastError) facts.push(sourceDirectoryFact('Last trouble', String(info.lastError).slice(0, 180)));
+      if (facts.length) box.appendChild(el('div', { class: 'source-detail-facts' }, ...facts));
+
+      if (info) {
+        const opts = info.options || [];
+        box.appendChild(el('h3', { text: 'Its options' }));
+        if (!opts.length) {
+          box.appendChild(el('p', { class: 'note', text: 'Nothing is baked into this source’s address.' }));
+        } else {
+          for (const o of opts) box.appendChild(line(o, ''));
+        }
+        if (info.secretsHidden) {
+          box.appendChild(el('p', { class: 'note',
+            text: 'Anything that looks like a sign-in or key is hidden. Reveal it only where the screen can be read over your shoulder.' }));
+        }
+      } else if (busy) {
+        box.appendChild(el('p', { class: 'note', text: 'Asking this hub what the source reports…' }));
+      } else if (loadError) {
+        box.appendChild(el('p', { class: 'source-detail-unavailable', role: 'status', text: loadError }));
+      }
+
+      if (outcome && outcome.ok) {
+        const before = (outcome.capabilities && outcome.capabilities.before) || [];
+        const after = (outcome.capabilities && outcome.capabilities.after) || [];
+        const added = after.filter((c) => !before.includes(c));
+        const gone = before.filter((c) => !after.includes(c));
+        box.appendChild(el('p', { class: 'source-detail-installed', role: 'status', text: outcome.changed === false
+          ? 'Saved — and it is the same address it already had, so nothing changed.'
+          : `Saved. ${added.length ? `Now also answers: ${added.map(sourceDirectoryLabel).join(', ')}. ` : ''}${gone.length ? `No longer answers: ${gone.map(sourceDirectoryLabel).join(', ')}. ` : ''}${!added.length && !gone.length ? 'It answers to the same things as before, with the new settings.' : ''}` }));
+      } else if (outcome) {
+        box.appendChild(el('p', { class: 'source-detail-error', role: 'alert',
+          text: `${outcome.reason} Nothing was changed — this source keeps answering as it was.` }));
+      }
+
+      const foot = el('div', { class: 'mfoot source-detail-actions' });
+      const cancel = el('button', { class: 'btn line', type: 'button', text: 'Close', onclick: close });
+      focus.focusable(cancel);
+      foot.appendChild(cancel);
+      if (info) {
+        const eye = el('button', {
+          class: 'btn line', type: 'button',
+          text: reveal ? 'Hide the full address' : 'Reveal the full address',
+          'aria-pressed': reveal ? 'true' : 'false',
+          onclick: () => { reveal = !reveal; reload(); },
+        });
+        focus.focusable(eye);
+        foot.appendChild(eye);
+        if (info.configPage) {
+          const page = el('button', {
+            class: 'btn line', type: 'button', text: 'Open its own setup page',
+            onclick: () => { if (!openExternal(info.configPage)) ctx.toast('This browser would not open that page'); },
+          });
+          focus.focusable(page);
+          foot.appendChild(page);
+        }
+        if (info.configurable) {
+          const edit = el('button', {
+            class: 'btn white', type: 'button', text: 'Change its options',
+            onclick: async () => {
+              const typed = await ctx.enterText({
+                title: `Options for ${name}`,
+                reason: 'Type the option path exactly as this source’s own setup page hands it back. The hub asks the new address first and only keeps it when the source answers there, so a typo cannot leave this shelf quietly empty.',
+                initial: (info.options || []).join('/'),
+                placeholder: 'for example sizefilter=200MB-1.5GB',
+                action: 'Save options',
+              });
+              if (typed === null || typed === undefined) return;
+              outcome = null;
+              busy = true;
+              render();
+              try {
+                const out = await withSettingsAdmin(ctx,
+                  () => api.setAddonConfig(source.id, typed), setting && setting.lock);
+                if (out === null) { busy = false; if (box.isConnected) render(); return; }
+                outcome = {
+                  ok: out.ok === true, changed: out.changed, capabilities: out.capabilities || {},
+                  reason: out.error || 'The hub would not accept those options.',
+                };
+                if (out.ok && out.addon) info = out.addon;
+                if (out.ok) dirty = true;
+              } catch (e) {
+                outcome = {
+                  ok: false,
+                  reason: (e && e.body && e.body.error)
+                    || (e && e.status === 422 ? 'Those options do not answer as a source here.' : '')
+                    || 'This hub would not change that source.',
+                };
+              } finally {
+                busy = false;
+                if (box.isConnected) render();
+              }
+            },
+          });
+          edit.dataset.directoryPrimary = 'true';
+          focus.focusable(edit);
+          foot.appendChild(edit);
+        }
+      }
+      box.appendChild(foot);
+      const primary = box.querySelector('[data-directory-primary]') || cancel;
+      focus.focusDefault(primary);
+    }
+
+    ctx.mountModal(box, () => {
+      if (!dirty) {
+        if (returnFocus && returnFocus.isConnected) focus.setFocus(returnFocus, { scroll: false });
+        return;
+      }
+      /* Changing a source's options changes what it answers and when the hub last heard from it, and the line
+         under the row says both out loud. Ask the hub again rather than repaint numbers from before the change,
+         then put the ring back on that same row so a remote never loses its place. */
+      refreshShelf().then(() => {
+        if (!root.isConnected || (ctx.route() && ctx.route().name !== 'settings')) return;
+        paint();
+        const again = [].slice.call(root.querySelectorAll('.li.act'))
+          .find((n) => (n.textContent || '').indexOf(name) >= 0);
+        if (again) focus.setFocus(again, { scroll: false });
+      });
+    });
+    render();
+    reload();
+  }
+
+  /** Ask the installed sources what else they list. These are their lists, not this repository's. */
+  async function refreshDiscovered() {
+    discoverState = 'loading';
+    try {
+      const reply = await api.discoverAddons(communityDirectoryQuery || sourceDirectoryQuery || '');
+      discovered = Array.isArray(reply && reply.addons) ? reply.addons : (Array.isArray(reply) ? reply : []);
+      discoverState = 'ready';
+    } catch (e) {
+      discovered = [];
+      discoverState = 'unavailable';
+    }
+  }
+
+  /**
+   * A discovered listing installs through the same acknowledgement as any other unreviewed source: the
+   * hub validates the address by reading it, but nobody here has vouched for what answers on the other end.
+   */
+  function openDiscoveredSource(row, returnFocus) {
+    const box = el('div', { class: 'mbox source-detail community-source-detail', role: 'dialog', 'aria-modal': 'true' });
+    let acknowledged = false;
+    let installing = false;
+    let failure = '';
+    const name = row.name || row.id || 'Community source';
+
+    const render = () => {
+      box.textContent = '';
+      const closeButton = el('button', {
+        class: 'mclose', type: 'button', text: '✕', 'aria-label': `Close details for ${name}`, title: 'Close',
+        onclick: () => ctx.closeModals(),
+      });
+      focus.focusable(closeButton);
+      box.appendChild(closeButton);
+      box.appendChild(el('div', { class: 'source-detail-kicker community', text: 'Community · found by a source you already trust to answer' }));
+      box.appendChild(el('h2', { text: name }));
+      box.appendChild(el('p', { class: 'source-detail-description', text: row.description || 'This listing carries no description.' }));
+      box.appendChild(el('div', { class: 'source-detail-facts' },
+        sourceDirectoryFact('Trust', `Listed by ${row.discoveredFrom || 'an installed source'} · not reviewed or endorsed by this hub`),
+        sourceDirectoryFact('Version', row.version ? `v${row.version}` : 'Version not supplied'),
+        (row.types || []).length ? sourceDirectoryFact('Says it covers', row.types.map(sourceDirectoryLabel).join(' · ')) : null,
+        sourceDirectoryFact('Safety signals', 'No adult or peer-to-peer indicator was supplied')));
+      if (failure) box.appendChild(el('p', { class: 'source-detail-error', role: 'alert', text: failure }));
+
+      const foot = el('div', { class: 'mfoot source-detail-actions' });
+      const cancel = el('button', { class: 'btn line', type: 'button', text: 'Close', onclick: () => ctx.closeModals() });
+      focus.focusable(cancel);
+      foot.appendChild(cancel);
+      const ack = el('button', {
+        class: `source-detail-ack${acknowledged ? ' on' : ''}`, type: 'button', role: 'checkbox',
+        'aria-checked': acknowledged ? 'true' : 'false',
+        'aria-label': 'Acknowledge that this listing is community-published and not reviewed',
+        text: acknowledged
+          ? 'Acknowledged: this is a community listing, not a reviewed recommendation'
+          : 'Acknowledge: this is a community listing, not a reviewed recommendation',
+        onclick: () => { acknowledged = !acknowledged; render(); },
+      });
+      focus.focusable(ack);
+      box.appendChild(ack);
+      const install = el('button', {
+        class: 'btn white source-detail-community-install', type: 'button',
+        text: installing ? 'Installing…' : 'Install this source',
+        disabled: !acknowledged || installing,
+        'aria-disabled': !acknowledged || installing ? 'true' : 'false',
+        onclick: async () => {
+          if (!acknowledged || installing) return;
+          installing = true;
+          failure = '';
+          render();
+          try {
+            const r = await withSettingsAdmin(ctx, () => api.addAddon(row.manifestUrl), setting && setting.lock);
+            if (r === null) { failure = 'Installation was not completed.'; return; }
+            installed = (r && r.addons) || installed;
+            ctx.closeModals();
+            ctx.toast(`${name} is now a source here`);
+            paint();
+            return;
+          } catch (e) {
+            failure = (e && e.body && e.body.error) || 'The hub would not take that source.';
+          } finally {
+            installing = false;
+            if (box.isConnected) render();
+          }
+        },
+      });
+      if (acknowledged && !installing) {
+        install.dataset.directoryPrimary = 'true';
+        focus.focusable(install);
+      }
+      foot.appendChild(install);
+      box.appendChild(foot);
+      const primary = box.querySelector('[data-directory-primary]') || ack;
+      focus.focusDefault(primary);
+    };
+
+    ctx.mountModal(box, () => {
+      if (returnFocus && returnFocus.isConnected) focus.setFocus(returnFocus, { scroll: false });
+    });
+    render();
+  }
+
+  /**
+   * Community listings the installed sources publish themselves. They sit in the community lane and nowhere
+   * else, because a curated entry answers to this repository and these answer to whoever runs their host.
+   */
+  function buildDiscoveredSources(parent) {
+    if (discoverState === 'idle' || discoverState === 'unavailable') {
+      openRow(parent, 'Ask your sources what else they list',
+        discoverState === 'unavailable'
+          ? 'This hub does not offer community listings yet. Installed curated sources stay unaffected.'
+          : 'A source can publish its own list of other sources. Those listings are community-published: this hub reads them, checks an address answers, and never vouches for it.',
+        async () => { await refreshDiscovered(); paint(); },
+        { valueText: discoverState === 'unavailable' ? 'Unavailable' : 'Ask' });
+      return;
+    }
+    if (discoverState === 'loading') {
+      parent.appendChild(el('p', { class: 'note', text: 'Asking your sources what else they list…' }));
+      return;
+    }
+    const found = discovered || [];
+    openRow(parent, 'Ask your sources what else they list',
+      'Asks again. Nothing is installed by asking.',
+      async () => { await refreshDiscovered(); paint(); }, { valueText: `${found.length} listed` });
+    if (!found.length) {
+      parent.appendChild(el('p', { class: 'note',
+        text: 'None of your installed sources publishes a list of other sources, so there is nothing community-published to show.' }));
+      return;
+    }
+    for (const row of found.slice(0, SOURCE_DIRECTORY_PAGE_SIZE)) {
+      const card = rowShell(row.name || row.id || 'Community source',
+        `${row.description ? String(row.description).slice(0, 90) : 'No description supplied'} · listed by ${row.discoveredFrom || 'an installed source'}`,
+        { valueText: 'Community' });
+      card.onclick = () => openDiscoveredSource(row, card);
+      parent.appendChild(card);
+    }
+    if (found.length > SOURCE_DIRECTORY_PAGE_SIZE) {
+      parent.appendChild(el('p', { class: 'note', text: `Showing the first ${SOURCE_DIRECTORY_PAGE_SIZE} of ${found.length}.` }));
+    }
+  }
+
   function buildSourceDirectory(parent) {
     const g = group('Discover sources',
       'Curated sources are reviewed by this Hub. Community listings are unreviewed and require an explicit acknowledgement before installation.');
@@ -2163,8 +2533,10 @@ export function screen(ctx) {
     openRow(g, 'Finish a source setup code',
       'Complete a setup that was started on this TV. The short code expires after ten minutes; configuration details stay off the TV.',
       () => finishSourceSetupCode(), { valueText: 'Enter code' });
-    if (sourceDirectoryLane === 'community') buildCommunitySourceDirectory(g, { embedded: true });
-    else buildReviewedSourceDirectory(g, { embedded: true });
+    if (sourceDirectoryLane === 'community') {
+      buildCommunitySourceDirectory(g, { embedded: true });
+      buildDiscoveredSources(g);
+    } else buildReviewedSourceDirectory(g, { embedded: true });
     parent.appendChild(g);
   }
 
@@ -2193,12 +2565,22 @@ export function screen(ctx) {
           : ad.provenance === 'community' ? 'Community source · unreviewed'
             : 'Advanced manual source'}${cats ? ` · ${cats} catalogue${cats > 1 ? 's' : ''}` : ''}`;
       const state = sourceState(ad, detail);
+      const shelf = shelfFor(ad.id);
+      // The hub has already watched this source answer or fail; say what it saw rather than a badge word
+      // that leaves the owner guessing whether an empty shelf means "nothing tonight" or "not reachable".
+      const shelfLine = shelf
+        ? `${SHELF_WORDS[shelf.state] || shelf.state}${shelfAges(shelf) ? ` — ${shelfAges(shelf)}` : ''}`
+        : '';
       const name = ad.name || ad.id;
-      actionRow(g, name, state.note, {
+      const rowNote = [state.note, shelfLine].filter(Boolean).join(' · ');
+      const srcRow = actionRow(g, name, rowNote, {
         valueText: state.value,
         actions: () => {
           const on = ad.enabled !== false;
           const acts = [{
+            label: `Status and options of ${name}`,
+            run: () => openSourceStatus(ad, srcRow),
+          }, {
             label: on ? `Turn ${name} off` : `Turn ${name} on`,
             run: async () => {
               try {
@@ -2555,11 +2937,14 @@ export function screen(ctx) {
   /* ------------------------------------------------------------------- load */
 
   (async () => {
-    const [s, p, a3, r4] = await Promise.all([
+    const [s, p, a3, r4, sh] = await Promise.all([
       api.settings().catch(() => null),
       profile.id ? api.prefs(profile.id).catch(() => null) : Promise.resolve(null),
       caps.addonAdmin ? api.addons().catch(() => null) : Promise.resolve(null),
       caps.addonAdmin ? api.reviewedAddons().catch(() => null) : Promise.resolve(null),
+      // The shelf report is the hub's own accounting of what its sources last did, so reading it costs no
+      // outbound request; an older hub simply 404s and the rows fall back to their quieter wording.
+      caps.addonAdmin ? api.addonShelf().catch(() => null) : Promise.resolve(null),
     ]);
     rowList = Array.isArray(s && s.rows) ? s.rows : null;
     catalogOptions = Array.isArray(s && s.catalogOptions) ? s.catalogOptions : null;
@@ -2568,6 +2953,7 @@ export function screen(ctx) {
     themeChoices = Array.isArray(s && s.themes) ? s.themes : [];
     const ad = a3 ? (a3.addons || []) : [];
     installed = Array.isArray(ad) ? ad : [];
+    shelfRows = Array.isArray(sh && sh.addons) ? sh.addons : (Array.isArray(sh) ? sh : []);
     applyReviewedDirectory(r4);
     setting = s ? (s.settings || s) : null;
     liveInfo = (s && s.live) || null;
