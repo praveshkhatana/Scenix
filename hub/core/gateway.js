@@ -300,7 +300,7 @@ const WARM_INTERVAL_MS = Math.max(15e3, Number(process.env.GATEWAY_KEEPWARM_INTE
 // The real read that keeps a reader warm. Small enough to be free on a slow swarm, big enough that the
 // engine's own cache window (PreloadCache/ReaderReadAHead) has something in it to serve the next seek.
 const TOUCH_BYTES = Math.max(1, Number(process.env.GATEWAY_TOUCH_BYTES || 262144));
-const TOUCH_TIMEOUT_MS = Math.max(2000, Number(process.env.GATEWAY_TOUCH_TIMEOUT_MS || 25000));
+const TOUCH_TIMEOUT_MS = Math.max(2000, Number(process.env.GATEWAY_TOUCH_TIMEOUT_MS || 8000));
 function keepWarm(hash, link, fileId) {
   if (!hash || !link) return;
   warm.set(hash, { link, fileId, until: Date.now() + WARM_KEEP_MS });
@@ -353,6 +353,21 @@ function touchPlay(hash, fileId, bytes) {
   try {
     const req = ELIB.get(ENGINE + engineStreamPath(hash, fileId),
       { timeout: TOUCH_TIMEOUT_MS, headers: { Range: 'bytes=0-' + (want - 1) } }, (res) => {
+        // A torrent in the engine's own listing is not a promise that its read route works. An engine left
+        // running for days can still name a copy as resident and refuse the stream for it — an older build
+        // whose path spelling moved, or one that quietly dropped the torrent while keeping its metadata.
+        // Read as "still warm", that made this hub re-open a route that answers nothing once per interval,
+        // each attempt holding a socket for the full touch timeout, while the viewer was told the copy was
+        // ready. A refused read is evidence about this torrent, so it goes cold and says why; a timeout is
+        // treated the same way below.
+        if (res.statusCode < 200 || res.statusCode >= 300) {
+          res.resume();
+          noteCold(hash, Date.now() - t0,
+            'the engine lists this copy but refuses to stream it (HTTP ' + res.statusCode + ')');
+          log('PROXY FAIL', 'phase=headers', 'cause=keepwarm-refused', 'status=' + res.statusCode,
+            'elapsed=' + (Date.now() - t0) + 'ms', 'hash=' + String(hash).slice(0, 12));
+          return;
+        }
         let got = 0;
         res.on('data', (c) => {
           got += c.length;
@@ -370,7 +385,8 @@ function touchPlay(hash, fileId, bytes) {
       req.destroy();
       log('PROXY FAIL', 'phase=headers', 'cause=keepwarm-timeout',
         'elapsed=' + (Date.now() - t0) + 'ms', 'hash=' + String(hash).slice(0, 12));
-      noteCold(hash, Date.now() - t0);
+      noteCold(hash, Date.now() - t0, 'the engine opened no stream for this copy within '
+        + TOUCH_TIMEOUT_MS + 'ms');
     });
   } catch (e) { /* engine down; the next resolve() reports it properly */ }
 }
@@ -408,6 +424,15 @@ function noteCold(hash, waitedMs, reason) {
 function clearCold(hash) {
   if (hash) cold.delete(String(hash));
 }
+/**
+ * Somebody outside this file — normally the read-ahead buffer, which is the component that actually touches
+ * the engine's bytes — has proof that this copy cannot be streamed right now. Same escalating penalty a
+ * timeout gets, with the reporter's reason attached so the viewer's answer can quote it instead of saying
+ * "warming" forever.
+ */
+function markUnfetchable(hash, reason) {
+  noteCold(hash, 0, reason || 'a reader was refused for this copy');
+}
 function isCold(hash) {
   if (!hash) return null;
   const c = cold.get(String(hash));
@@ -435,7 +460,7 @@ setInterval(() => {
     // passed. Their own connection is the heartbeat, so `add` alone is enough while they watch.
     // Nobody watching is the case that used to break: the engine closed the torrent 600 s after the
     // last reader, and the next press paid a cold reopen measured at 19-108 s. That one gets a real read.
-    if (!isReading(hash)) touchPlay(hash, w.fileId, TOUCH_BYTES);
+    if (!isReading(hash) && !isCold(hash)) touchPlay(hash, w.fileId, TOUCH_BYTES);
   }
 }, WARM_INTERVAL_MS).unref();
 
@@ -834,7 +859,11 @@ async function resolve(source, opts = {}) {
     return { url: null, reason: 'engine has not read this copy (' + (info.error || 'no file list') + ')' };
   }
   return {
-    url: clientBaseUrl(opts.clientOrigin) + '/play/' + info.hash + '/' + info.fileId,
+    // The path is part of the address we hand out, and it belongs to the engine's dialect. A hardcoded
+    // `/play/…` here was a 404 for anyone running a current-release TorrServer: the hub pre-buffered the
+    // copy fine (it reads through its own dialect-aware path) while the URL it gave the player pointed at a
+    // route that engine does not serve, which is exactly "the hub says it is ready, the screen shows black".
+    url: clientBaseUrl(opts.clientOrigin) + engineStreamPath(info.hash, info.fileId),
     hash: info.hash,
     fileId: info.fileId,
     fileName: info.fileName,
@@ -1175,6 +1204,10 @@ module.exports = {
   pump,
   resolve,
   gatewayUrl,
+  // The stream path for this engine's dialect, so other cores do not hardcode the MatriX-era spelling.
+  // A hardcoded `/play/<hash>/<id>` against a current-release TorrServer is an HTTP 404 that reads exactly
+  // like a dead copy — "no byte of it arrived" — and buries a torrent that streams fine.
+  enginePath: engineStreamPath,
   hashOf,
   pickFile,
   checkEngine,
@@ -1187,6 +1220,7 @@ module.exports = {
   isReading,
   noteCold, clearCold,
   isCold,
+  markUnfetchable,
   ENGINE,
   notEnabledError() { return { error: 'gateway not enabled', gateway: status() }; },
 };

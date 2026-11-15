@@ -182,6 +182,16 @@ const PLAY_MAX_TRIES = Number(process.env.PLAY_MAX_TRIES || 6);
 // its first 256 KB, so on a title whose HTTP copies are all dead this is the time it takes the engine
 // to prove a swarm works - 5 s was measured too tight for one engine mint plus proof.
 const PLAY_TOTAL_BUDGET_MS = Number(process.env.PLAY_TOTAL_BUDGET_MS || 8000);
+// Asking the engine what it already holds costs one list call plus a few per-hash confirmations. Both are
+// capped here so the question can never eat the press that asked it: an engine on a busy box answers the
+// list late or not at all, and "we do not know what it holds" must stay cheaper than a cold start.
+const ENGINE_HOLD_LIST_MS = Number(process.env.ENGINE_HOLD_LIST_MS || 900);
+const ENGINE_HOLD_CONFIRM_SEATS = Number(process.env.ENGINE_HOLD_CONFIRM_SEATS || 4);
+// How many peers make a swarm count as alive for this press. Torrentio writes the number into every row,
+// so on a healthy shelf these are not guesses: a copy stating four figures is carrying viewers now, and a
+// copy stating one or two is a coin toss that costs the press seconds of cold metadata to find out.
+const PLAY_LIVE_SEEDERS = Number(process.env.PLAY_LIVE_SEEDERS || 25);
+const PLAY_WEAK_SEEDERS = Number(process.env.PLAY_WEAK_SEEDERS || 3);
 // How long a warming title asks the player to wait before pressing again. The hub says it rather than
 // the client guessing, because only the hub knows whether it is talking to an engine that is awake.
 const PLAY_RETRY_AFTER_MS = Number(process.env.PLAY_RETRY_AFTER_MS || 2000);
@@ -195,6 +205,18 @@ const PLAY_NOBYTE_TRIES = Number(process.env.PLAY_NOBYTE_TRIES || 2);
 // Presses further apart than this are separate attempts rather than one retry loop, so each gets its
 // evidence again: a swarm can gain a peer at any moment.
 const PLAY_NOBYTE_WINDOW_MS = Number(process.env.PLAY_NOBYTE_WINDOW_MS || 90000);
+// A television that carries its own BitTorrent engine — the installed Android app does, and standalone
+// has played magnets with it for months — does not need this box to turn a magnet into an address. It
+// mints a loopback one for itself. `torrentClient: true` is that client saying it owns an engine, and
+// `engineFreeMB` is what it says it has room for in its own cache. Neither changes which copy the
+// household ranking puts first; the only thing that changes is who fetches it. Measured on a default
+// install (GATEWAY unset, no debrid account): every torrentio title answered 404 `torrents-need-gateway`,
+// which is why "almost nothing plays" in hub mode.
+const CLIENT_TORRENT_MODE = 'client-torrent';
+// Space a device keeps back from a torrent: its player's buffer plus the rest of the television. The app
+// applies the same number to its own cache (core/TorrentEngine.kt); here it only stops a copy that
+// cannot fit from taking the front seat ahead of one that can.
+const CLIENT_ENGINE_RESERVE_BYTES = Number(process.env.CLIENT_ENGINE_RESERVE_MB || 300) * 1024 * 1024;
 const GATEWAY_DELIVER_MS = Number(process.env.GATEWAY_DELIVER_MS || 1500);
 // A direct/adaptive addon can mint its playable URL at play time, so the hub has no measurement of that
 // exact link and cannot rank it honestly. One short check catches a service page answering 200 before a
@@ -1963,6 +1985,81 @@ function magnetOf(streamId, s) {
   return a && typeof a.magnetFor === 'function' ? a.magnetFor(s._streamId || streamId, s) : null;
 }
 
+/**
+ * What a magnet says about itself: the v1 info hash and the announce list the addon published.
+ * The hash is how every engine on the network names this torrent — the hub's gateway, the TV's
+ * libtorrent session, and the `/app/v1/torrent/<hash>/<fileId>` address the player reads — so it is
+ * read from the string rather than trusted from whatever field the addon happened to fill. A base32
+ * btih is deliberately not decoded: both engines here name torrents by 40 hex characters, and handing
+ * one a hash it cannot look up is a play press spent on nothing.
+ */
+function readMagnet(url) {
+  const s = String(url || '');
+  const hex = /btih:([a-fA-F0-9]{40})/i.exec(s);
+  const trackers = [];
+  for (const m of s.matchAll(/[?&]tr=([^&\s]+)/g)) {
+    let t = m[1];
+    try { t = decodeURIComponent(t); } catch (e) { /* already literal */ }
+    if (t && !trackers.includes(t)) trackers.push(t);
+  }
+  return { hash: hex ? hex[1].toLowerCase() : null, trackers };
+}
+
+/**
+ * The answer for a client that runs its own engine: the magnet, named in the pieces that client needs.
+ * This is deliberately the same copy the hub would have pushed through a gateway — the picker reached it
+ * first in the seated order, and nothing below re-ranks on the way out. `url` stays the magnet: no part
+ * of this hub can fetch it, so inventing an address here would be the lie that produced "unknown
+ * protocol: magnet" on the television.
+ *
+ * Returns null when the mint produced no hash this client's engine could look up; the caller then falls
+ * back to the honest refusal every older client already gets.
+ */
+function handToClientEngine(o, cand, ep) {
+  const raw = String(o && o.url || '');
+  const magnet = /^magnet:/i.test(raw) ? raw
+    : (/^[a-fA-F0-9]{40}$/.test(String((o && o.infoHash) || ''))
+      ? 'magnet:?xt=urn:btih:' + String(o.infoHash).toLowerCase() : null);
+  if (!magnet) return null;
+  const read = readMagnet(magnet);
+  const hash = read.hash || (/^[a-fA-F0-9]{40}$/.test(String((o && o.infoHash) || ''))
+    ? String(o.infoHash).toLowerCase() : null);
+  if (!hash) return null;
+  const size = Number(cand.sizeBytes) > 0 ? Number(cand.sizeBytes) : Number(o.sizeBytes) || 0;
+  const seeders = Number.isFinite(Number(cand.seeders)) ? Number(cand.seeders) : null;
+  o.mode = CLIENT_TORRENT_MODE;
+  o.kind = 'torrent';
+  // The magnet is kept as the URL on purpose: this hub never opened the copy, so there is no address of
+  // ours to hand over. The client builds its own loopback one from `hash` once its engine has read the
+  // file list, which is the same route standalone already takes.
+  o.url = magnet;
+  o.magnet = magnet;
+  o.proxied = false;
+  o.headers = {};
+  o.hash = hash;
+  o.trackers = read.trackers;
+  o.torrent = { hash, fileId: null, fileName: null, fileSize: size || null, seeders };
+  // Nothing has been measured here, and the answer must not pretend otherwise: a copy served by the
+  // viewer's own engine is unproven, not "warming", because nothing on this box is warming.
+  o.unproven = true;
+  o.checked = false;
+  o.label = labelOf(cand);
+  o.provider = cand.provider || cand._addon || null;
+  // The id every other mode returns for the Quality menu and for `exclude` on a failover.
+  o.id = cand.id === undefined ? null : cand.id;
+  o.sizeBytes = size || null;
+  o.seeders = seeders;
+  if (ep) {
+    o.season = ep.season;
+    // `episode` stays the object the rest of this contract uses (the player labels its button and
+    // autoplay rolls from it); the plain number rides beside it for an engine that only wants S/E.
+    o.episodeNumber = ep.episode;
+    o.torrent.season = ep.season;
+    o.torrent.episode = ep.episode;
+  }
+  return o;
+}
+
 function attachTracks(sources, want, streamId) {
   let attached = 0;
   for (const s of sources || []) {
@@ -2749,6 +2846,56 @@ function isRefusal(text) {
   return /(?:HTTP\s*)?(?:401|403|404|410|451)\b|forbidden|blocked|geo-?blocked/i.test(String(text || ''));
 }
 
+/**
+ * What this hub's engine already holds, read once per press and keyed by info hash.
+ *
+ * An add-on shelf is a photograph of a swarm taken whenever someone last looked at it. Measured on
+ * `imdb:tt7526136`: nine copies came off a cached shelf, four of them stating no seeder count at all, and
+ * every one that reached the engine sat at "Torrent added, 0 files, peers=0" for over a minute because
+ * nobody in those swarms has metadata — while that same TorrServer carried another release of the same
+ * film at 409 peers. Nothing in the play path had ever asked it. A copy the engine can already name costs
+ * this press no cold add and no metadata round trip; a copy it has never heard of may still be perfect and
+ * simply has to pay first. Ranking cannot tell those apart without being told.
+ *
+ * The list route alone is not trustworthy about peers — measured here, entries whose list row reports
+ * `peers=0` answer a per-hash status with live peers — so anything the list under-reports is confirmed
+ * individually, bounded to the seats a press could actually try. An engine that will not answer leaves the
+ * map empty, and the press is ranked exactly as it was before this function existed.
+ */
+async function engineHoldings(want, identity, held) {
+  if (gateway.MODE !== 'http' || !Array.isArray(want) || !want.length) return held;
+  const at = Date.now();
+  let listed = [];
+  try {
+    listed = await gateway.resident(ENGINE_HOLD_LIST_MS);
+  } catch (e) {
+    // gateway.resident() does not throw today; a surprise here is still only a missing fact.
+    log('PLAY ENGINE HELD FAILED', identity, String((e && e.message) || e));
+    listed = [];
+  }
+  for (const t of listed) {
+    if (t && t.hash && want.includes(t.hash)) {
+      held.set(t.hash, { peers: Number(t.peers) || 0, files: Number(t.files) || 0 });
+    }
+  }
+  // Confirm the ones the list claims are unpeered, because that is where the list and the status route
+  // disagree in practice. `gateway.peers` answers null when the engine is idle or does not know the hash —
+  // an unknown number stays unknown rather than becoming a zero the ranking would punish.
+  const unsure = want.filter((h) => held.has(h) && held.get(h).peers === 0)
+    .slice(0, ENGINE_HOLD_CONFIRM_SEATS);
+  if (unsure.length) {
+    await Promise.all(unsure.map(async (h) => {
+      let n = null;
+      try { n = await gateway.peers(h); } catch (e) { n = null; }
+      if (Number.isFinite(n)) held.get(h).peers = n;
+    }));
+  }
+  const live = [...held.values()].filter((v) => v.peers > 0 || v.files > 0).length;
+  log('PLAY ENGINE HELD', identity,
+    'shelf=' + want.length, 'engine=' + held.size, 'usable=' + live, 'ms=' + (Date.now() - at));
+  return held;
+}
+
 async function pickAndPlay(identity, profile, wanted, type, opts = {}) {
   const clock = playClock(identity);
   const answer = await pickMeasured(identity, profile, wanted, type, opts, clock);
@@ -3060,6 +3207,46 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
     const hit = noByte.get(noByteKey({ hash: i.hash, fileId: i.fileId }));
     return !!(hit && hit.streak > 0 && hit.at + PLAY_NOBYTE_WINDOW_MS > Date.now());
   };
+  // What the engine itself already holds for this title — see `engineHoldings`, which fills the map just
+  // below, before any seat is chosen. This is the one fact a shelf cannot state: whether the box two feet
+  // away can name the file now, or has to go ask the swarm for it.
+  const held = new Map();
+  // The same hash the walk will ask the engine for, derived the same way: the magnet this add-on published
+  // for the copy (it carries the hash and its trackers), falling back to whatever address the row has. A row
+  // whose only P2P handle is a bare info hash in `link` is invisible to `hashOf` until it is made a magnet,
+  // and then the seat ordering silently never sees what the engine was just asked about.
+  const torrentHash = (s) => (s && s.kind === 'torrent')
+    ? gateway.hashOf({ ...s, url: magnetOf(kept.streamId || identity, s) || s.link || '' }) : null;
+  const engineHeld = (s) => (s && s.kind === 'torrent' && gateway.MODE === 'http')
+    ? (held.get(torrentHash(s) || '') || null) : null;
+  const heldNow = (s) => { const h = engineHeld(s); return Boolean(h && (h.files > 0 || h.peers > 0)); };
+  /**
+   * How alive this copy's swarm is, from the two numbers that know: what the add-on stated and what the
+   * engine counted. An unknown number stays unknown — no boost, no penalty — because a shelf that does not
+   * report peers is a formatting fact about the shelf, not a verdict on the copy.
+   */
+  const seedersOf = (s) => {
+    const stated = Number(s && s.seeders);
+    const h = engineHeld(s);
+    const seen = h ? Number(h.peers) : NaN;
+    if (Number.isFinite(stated) && stated >= 0) {
+      return Number.isFinite(seen) && seen > stated ? seen : stated;
+    }
+    return Number.isFinite(seen) ? seen : null;
+  };
+  // Whether a copy can be watched at all is decided by its swarm; how sharp it looks only decides what
+  // watching it is like. Measured on `imdb:tt7526136`: six seats went to the best quality/size pairs on
+  // the shelf, their swarms gave the engine no peer, the walk stopped at two cold copies — and a release of
+  // the same film stating 3,340 seeders sat untried in the very same answer. So liveness is seated first,
+  // and the household's ranking breaks ties between copies equally able to play.
+  const swarmTier = (s) => {
+    if (!s || s.kind !== 'torrent') return 0; // an HTTP source has no swarm to be alive or dead
+    const n = seedersOf(s);
+    if (n == null) return heldNow(s) ? -1 : 0;
+    if (n >= PLAY_LIVE_SEEDERS) return -1;
+    if (n < PLAY_WEAK_SEEDERS) return 1;
+    return 0;
+  };
   const rankDown = (s) => (s && s.status === 'down' ? 2 : 0) + (s && s.seeders === 0 ? 1 : 0)
     + (decodable.length && s && s.videoCodec
       && !decodable.includes(ranking.codecFamily(s.videoCodec)) ? 3 : 0)
@@ -3077,6 +3264,10 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
     // two cold per-episode magnets with the warm pack still untried. A copy that has already failed
     // to hand over a byte is the one exception, and is pushed behind everything that has not.
     - (engineHas(s) ? 1 : 0)
+    // A copy this engine is already holding, with a file list or peers on it, is the seat that can start
+    // inside a second; the cold magnets above it on the shelf will each spend the press's patience first.
+    - (heldNow(s) && !engineHas(s) ? 1 : 0)
+    + swarmTier(s)
     + (provenDead(s) ? 2 : 0);
   // When every copy measured down, the fallback is not the first one the walk happened to meet: it is
   // the copy that asks the least of the link. An adult HLS source hands the hub four separate rungs
@@ -3093,6 +3284,19 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
   // whose two H.264 copies ranked fourth and fifth of twelve, a browser that had already said it cannot
   // draw H.265 was handed a black screen with sound because three better-ranked H.265 files got there
   // first. A viewer who picked a source by hand still leads.
+  // Ask the engine what it holds before the seats are cut, because the answer changes which copies deserve
+  // a seat at all. The hashes come from the same place the walk reads them — the magnet the add-on published
+  // for this copy, falling back to whatever address the row carries. Bounded inside `engineHoldings`; an
+  // engine that will not list costs this press about a second and leaves the ranking exactly as it was.
+  if (gateway.MODE === 'http') {
+    const want = [];
+    for (const s of candidates) {
+      if (!s || s.kind !== 'torrent') continue;
+      const h = torrentHash(s);
+      if (h && !want.includes(h)) want.push(h);
+    }
+    await engineHoldings(want, identity, held);
+  }
   const seated = candidates.slice().sort((a, b) => rankDown(a) - rankDown(b));
   // The whole ranked walk is kept: an ordinary press only seats PLAY_MAX_TRIES copies, but a minted link
   // refused below may wake one more copy from further down the same ranking (bounded by the retry count).
@@ -3114,12 +3318,27 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
       return magnet ? Object.assign({}, s, { url: magnet }) : s;
     }), ep ? { season: ep.season, episode: ep.episode } : null);
   }
+  // What this client has told us about itself, settled before the seats are ordered: a screen that owns
+  // a BitTorrent engine can be handed the magnet instead of being refused for want of one. These are
+  // hints about the device, never facts about a file — which copy wins stays the ranking's decision,
+  // exactly as it is on a hub that serves the torrents itself.
+  const clientEngine = opts.torrentClient === true;
+  // `engineFreeMB` is what the client says its cache has room for. Absent means "the client did not say",
+  // which is not the same as "there is no room": an older client imposes no constraint here.
+  const engineRoom = Number.isFinite(Number(opts.engineFreeMB)) && Number(opts.engineFreeMB) >= 0
+    ? Math.round(Number(opts.engineFreeMB) * 1024 * 1024) : null;
   // Then the copies this connection can actually feed. Once the hub has measured the engine's rate, a
   // 6 GB 4K copy stops competing with a 900 MB 720p one: the smaller is tried first because the bigger
   // one is known to stall. A source that is not a torrent gets the same standing as one that fits,
   // because it is the 70 Mbps HTTP path rather than the 1 Mbps BitTorrent one. The viewer asked for top
   // quality and gets the top quality that plays — which is what "Auto" means in a paid app.
   const fitRank = (s) => {
+    // On this device a copy larger than its free cache minus the reserve it keeps for everything else
+    // does not fit, whatever the swarm says: its own engine refuses it, after the press has spent its
+    // patience waiting. The seat order learns that from the number the client sent, instead of letting
+    // the player discover it twenty seconds later.
+    if (engineRoom != null && s && s.kind === 'torrent' && Number(s.sizeBytes) > 0
+        && Number(s.sizeBytes) > engineRoom - CLIENT_ENGINE_RESERVE_BYTES) return Number(s.sizeBytes);
     if (!swarmMbps || !s || s.kind !== 'torrent') return -1;
     // A season pack's `sizeBytes` is the whole season, while this press plays one file inside it.
     // Judged on that number a 2.4 GB pack needs 45 Mbps against this swarm's 2 and sorts behind every
@@ -3156,6 +3375,10 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
   // walk must not spend its seconds on copies whose only possible answer is a "warming" that will
   // never warm. Keep the best magnet for clients that do own an engine, and for the log.
   const canServeTorrents = gateway.MODE === 'http' || debrid.ready();
+  // A client that owns an engine does not need this hub to serve the swarm: it can be handed the magnet.
+  // This is only ever the case when the hub itself cannot serve one, so every press on a hub with a
+  // gateway or a debrid account keeps the answer it has always given, measurement included.
+  const canTakeTorrents = clientEngine && !canServeTorrents;
   let magnetOnly = null; // the best torrent copy when this hub has no way to hand one over
   let mintedTries = 0; // how many minted links this press has actually had to check
   // What this response adds to the source's own reasoning: the container it chose and why, and whether
@@ -3166,6 +3389,7 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
   let slowGateway = null; // a gateway link that resolved but has not proved it can carry this file
   let tooSlow = null; // a gateway link that produced bytes, just not fast enough for this file
   let coldEngine = 0; // copies the engine has not read yet this press
+  let reseated = 0;   // times this press has cut in a live copy after the engine went cold on two
 
   /**
    * The optional paid resolver, tried before the gateway. It only ever *adds* an answer: disabled, slow
@@ -3547,6 +3771,25 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
       // gateway here returns "gateway off" and leaves a magnet as the fallback, which the next
       // branch then reports as "still warming" — true for nobody, since nothing is warming. Record
       // the fact once per copy and keep the best magnet for the terminal answer below.
+      //
+      // A screen that said it runs its own engine is the whole exception, and it is answered here
+      // rather than at the end of the walk: the seat the ranking already gave this copy is honoured,
+      // and the magnet goes back as a 200 in `client-torrent` mode instead of a refusal. It is the same
+      // copy a hub with a gateway would have pushed through that gateway, because nothing re-ranks on
+      // the way out — the walk reached this one first, and the first seat is the household's order.
+      if (canTakeTorrents) {
+        const handed = handToClientEngine(o, cand, ep);
+        if (handed) {
+          tried.push(labelOf(cand) + ": fetched by this device's own peer-to-peer engine");
+          extraWhy.push('peer-to-peer: this screen is fetching the swarm itself; this hub chose the copy and named it');
+          log('PLAY CLIENT TORRENT', identity, labelOf(cand), 'hash=' + handed.hash.slice(0, 12),
+            'trackers=' + handed.trackers.length, 'seat=' + (queue.indexOf(cand) + 1) + '/' + queue.length);
+          out = handed; source = cand; break;
+        }
+        // The mint stated no hash this client could look up — a base32 btih, or a hoster link filed as a
+        // torrent. Say which, instead of the generic refusal or a warming nobody is waiting on.
+        tried.push(labelOf(cand) + ': its magnet states no hash a client engine can resolve');
+      }
       tried.push(labelOf(cand) + ': a torrent, and this hub has no P2P gateway or debrid account to serve it');
       if (!magnetOnly || fallbackNeed(cand) < fallbackNeed(magnetOnly.cand)) magnetOnly = { o, cand };
       o.checked = true;
@@ -3591,6 +3834,30 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
       // 24 s press with nothing to show for it happens. Stop, answer honestly, and let the engine
       // catch up on the conversations this press already started — the client's retry lands on them.
       if (/metadata still arriving|has not read this copy/.test(r.reason)) coldEngine++;
+      // Two cold copies is a fact about this press: the engine is behind on these swarms and asking it about
+      // a third and fourth in turn is how a 24 s press with nothing to show for it happens. It is not a
+      // licence to quit while the queue still holds a copy somebody says is alive. Measured on
+      // `imdb:tt7526136`: the walk stopped here with four copies untried — one of them stating 3,340 seeders
+      // for the same film — because the two seats that had just gone cold were chosen on quality alone. So
+      // the live seat is cut in ahead of the remaining cold ones, once per press, inside the deadline; the
+      // conversations this press already started keep warming for the client's retry either way.
+      const ahead = queue.slice(queue.indexOf(cand) + 1);
+      const live = ahead.filter((s) => heldNow(s) || Number(seedersOf(s)) >= PLAY_LIVE_SEEDERS)
+        .sort((a, b) => ((heldNow(b) ? 1 : 0) - (heldNow(a) ? 1 : 0))
+          || ((Number(seedersOf(b)) || 0) - (Number(seedersOf(a)) || 0)));
+      if (coldEngine >= 2 && live.length && reseated < 1 && deadline - Date.now() > 2500) {
+        reseated++;
+        const pick = live[0];
+        const at = queue.indexOf(cand);
+        queue.splice(queue.indexOf(pick), 1);
+        queue.splice(at + 1, 0, pick);
+        log('PLAY WALK RESEATED', identity, 'cold=' + coldEngine,
+          'untried=' + (queue.length - at - 1),
+          'next=' + String(labelOf(pick)).slice(0, 34),
+          'seeders=' + (seedersOf(pick) == null ? '?' : seedersOf(pick)),
+          'engine=' + (heldNow(pick) ? 'holds' : 'cold'));
+        continue;
+      }
       if (coldEngine >= 2 && queue.indexOf(cand) < queue.length - 1) {
         tried.push('the engine is still reading two copies, so the walk stopped and left it catching up');
         log('PLAY COLD ENGINE', identity, coldEngine + ' copies not read yet',
@@ -3603,6 +3870,13 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
     o.magnet = o.url; // kept: a client with its own engine plays the magnet, and a warming answer falls back to it
     o.url = r.url;
     o.torrent = { hash: r.hash, fileId: r.fileId, fileName: r.fileName, fileSize: r.fileSize, seeders: r.seeders };
+    // A copy that is streaming has peers, whatever the add-on said when nobody had looked recently. If this
+    // press counted them from the engine, that number is both newer and truer than the shelf's zero, and a
+    // viewer reading "0 seeders" under a moving picture reasonably concludes it is about to stop.
+    if (o.torrent.seeders == null || o.torrent.seeders === 0) {
+      const n = Number(seedersOf(cand));
+      if (Number.isFinite(n) && n > 0) o.torrent.seeders = n;
+    }
     // The engine's seeder count is read seconds after the torrent is added, before the swarm has had a
     // chance to connect, so a zero there proves nothing. The number the addon states — Torrentio writes
     // it into every stream — is the one that predicts whether a copy can play.
@@ -3657,7 +3931,15 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
     // sample taken while the swarm is feeding those sees nothing arrive and calls a working copy dead.
     try { readahead.dropSiblings(r.hash, r.fileId, 'this file is being measured now'); }
     catch (e) { /* nothing open is nothing to close */ }
-    const buf = readahead.acquire({ hash: r.hash, fileId: r.fileId });
+    // Read this copy from where the gateway says it lives, not from the address in the environment. With
+    // GATEWAY=auto this hub spawned an engine of its own on a random port while TORR_URL still named the
+    // one it had been told to probe; the sample and the pre-roll then read a host that refused every
+    // connection, reported zero bytes press after press, and the picker buried a copy that streams fine.
+    const engBase = String((gateway.status() || {}).engine || '').replace(/\/+$/, '');
+    const buf = readahead.acquire({
+      hash: r.hash, fileId: r.fileId,
+      engineUrl: engBase ? gateway.enginePlayUrl(r.hash, r.fileId) : r.url,
+    });
     if (buf) {
       readahead.noteNeed({ hash: r.hash, fileId: r.fileId }, needs);
       const susAt = Date.now();
@@ -4010,7 +4292,10 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
   // actually true — the hub has no copy ready to serve yet, and here is how long to wait — instead of
   // answering 200 with something unopenable and letting the screen call it a broken file. The magnet is
   // still in the answer, for the sake of any client that can use one and for the log.
-  if (!hubRelative && !/^https?:\/\//i.test(String(out.url || ''))) {
+  // A `client-torrent` answer is the one case where that is already settled: the caller declared an
+  // engine before the press started, so the magnet is the hand-off and not a failure. Rewriting its URL
+  // into a hub proxy would point the player at a route this hub cannot fetch.
+  if (out.mode !== CLIENT_TORRENT_MODE && !hubRelative && !/^https?:\/\//i.test(String(out.url || ''))) {
     if (!canServeTorrents) {
       // Defence in depth: a candidate shaped as "direct" handed back a magnet even though no gateway
       // or debrid can serve it. Waiting cannot change that, so it is the same terminal answer as the
@@ -4072,7 +4357,17 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
       // and finds the head already in RAM. A 200 here is what produced "This copy has not started moving
       // yet" on the TV after a twelve-second wait.
       if (!pb.complete && !(Number(out.measuredBytes) > 0) && out.warming !== false) {
-        const strikes = noteNoByte(bufWho, pb.ms);
+        // A strike is a claim about the copy — "this host has handed us nothing" — so only an absence of
+        // bytes of ANY kind earns one. Two things used to say louder than that absence:
+        //   · The target. It was derived from the copy's own bitrate estimate, and on a copy with no known
+        //     duration that guess is ~0.04 Mbps — a 75 KB cushion printed as `targetMB=0`, judged one
+        //     millisecond after the wait began. Presses were counted against a number that meant nothing.
+        //   · Which read this press happened to open. Under load (three hubs and two fixture engines alive
+        //     at once) the pre-roll's own read lost every race for six presses while the same viewer pulled
+        //     262 KB proxy reads of the same file in 5 ms each. Both readings say the same thing about the
+        //     copy: it is answering. Bytes in the cushion, or any byte this copy has ever put on the wire,
+        //     clear the count; a genuinely silent copy still accumulates them and still gets buried.
+        const strikes = (Number(pb.bytes) > 0 || buf.everBytes) ? (clearNoByte(bufWho), 0) : noteNoByte(bufWho, pb.ms);
         // Twice the retry is the bargain a cold torrent is owed — its first byte has been measured
         // arriving seventeen seconds after we asked. Past that, with this same buffer never having taken
         // a byte of the copy, "still preparing" is a guess the hub has now watched fail, and the viewer
@@ -4158,11 +4453,15 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
   // tracks; when the ladder is asked for, one short probe of its URL supplies the languages and the true
   // picture height, so the ladder neither drops a language nor upscales a small file.
   const playHash = out.torrent && out.torrent.hash;
+  // A copy handed to the viewer's own engine was never opened here, so this box has no probe of it to
+  // read and no business starting one: ffprobe against a gateway that is switched off spends the press's
+  // last seconds hearing nothing. The languages the addon stated on the row are the honest answer.
+  const clientHanded = out.mode === CLIENT_TORRENT_MODE;
   const adaptiveWanted = opts.ladder === true
     && (settings.get().adaptive || {}).enabled === true
     && (settings.get().adaptive || {}).transcode !== false
-    && out.kind !== 'hls' && !out.remuxed && !out.audioMix;
-  const tracks = playHash
+    && out.kind !== 'hls' && !out.remuxed && !out.audioMix && !clientHanded;
+  const tracks = playHash && !clientHanded
     ? await clock.time('picture', () => media.tracksFor(out.torrent.hash, out.torrent.fileId, null,
       { waitMs: Math.max(0, Math.min(1200, deadline - Date.now())) }))
     : null;
@@ -4331,7 +4630,11 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
         + ' itself, so its own track was selected — no donor, no re-mux');
     }
   }
-  if (desiredLang && mixRequested && !pictureHasTrack && (forcedMix || !primaryHas)) {
+  if (desiredLang && mixRequested && !pictureHasTrack && (forcedMix || !primaryHas) && !clientHanded) {
+    // A donor mix is ffmpeg over bytes. The hub never holds the bytes of a copy it handed to the
+    // viewer's own engine, so promising a language here would mean fetching the whole torrent through
+    // this box to change its sound — the answer is to say which language the chosen copy lacks and let
+    // the Audio menu pick a copy that carries it.
     const donorPool = (allExcluded ? sources : pool).filter((s) => s !== source && !isExcluded(s, skip));
     let list = donorPool.filter((s) =>
       audioEvidence(s, desiredLang).fromTracks || audioEvidence(s, desiredLang).fromClaims);
@@ -5070,7 +5373,23 @@ async function handle(req, res) {
       // each build a fresh one — every row through the pipeline, twice, while the TV waited. One
       // in-flight build serves them all.
       if (!healthInflight) healthInflight = healthBody().finally(() => { healthInflight = null; });
-      return send(res, 200, await healthInflight);
+      const body = await healthInflight;
+      // Rows and add-on stats cost a pipeline pass, so they stay memoised for HEALTH_CACHE_MS. What the
+      // cushion holds costs nothing to ask, and answering it from a 15-second-old snapshot lied about the
+      // present: /healthz reported `copies: 0, heldMB: 0` for four seconds while 11 MB of the film sat in
+      // RAM behind the player, because the cached body was built before the copy was opened. Anything
+      // watching a playback start — the seam harness, an operator, the TV's own wait screen — read that as
+      // "read-ahead is not holding anything" and concluded the buffer had collapsed. Re-stamp the live
+      // blocks with what this second says.
+      try { if (body) body.readahead = readahead.status(); } catch (e) { /* keep the memoised snapshot */ }
+      // Same reason for the engine block: which copies are being held open, which are being read right now
+      // and which the engine recently refused is the difference between "the cushion collapsed" and "that
+      // torrent is cold on this box", and all three of those change within a second of a press. It costs a
+      // handful of map reads, so it is asked live rather than read from a 15-second-old answer.
+      try {
+        if (body) body.gateway = Object.assign({}, body.gateway || {}, gateway.status());
+      } catch (e) { /* keep the memoised snapshot */ }
+      return send(res, 200, body);
     }
 
     // ---- legacy addon-compat (byte-compatible with the predecessor addon) ----
@@ -5132,6 +5451,7 @@ async function handle(req, res) {
     // restarts the process — which is why any client may press it: the TV after installing a new
     // APK, the browser's Settings, or the hub's own six-hourly pass.
     if (path === '/app/v1/hub/update') {
+      if (req.method === 'GET' || req.method === 'HEAD') { if (u.searchParams.has('apk')) return hubupdate.serveApk(req, res); }
       if (req.method === 'POST') {
         const r = await hubupdate.update();
         if (r.updated && hubupdate.selfRestart()) {
@@ -6425,7 +6745,11 @@ async function handle(req, res) {
           positionMs: body.positionMs,
           // Which video codecs this device can draw. Not a preference and never inferred here: the client
           // states it, and it decides which copies are worth offering this screen at all.
-          codecs: body.codecs, ladder: body.ladder === true, fast: body.fast === true });
+          codecs: body.codecs, ladder: body.ladder === true, fast: body.fast === true,
+          // This screen runs its own BitTorrent engine (the installed TV app does). It changes who fetches
+          // the swarm, never which copy the ranking chooses; a client that says nothing keeps the old
+          // 404 `torrents-need-gateway` answer.
+          torrentClient: body.torrentClient === true, engineFreeMB: body.engineFreeMB });
       return send(res, picked.status, picked.body);
     }
 
@@ -6445,7 +6769,10 @@ async function handle(req, res) {
           // Where the viewer already is, so the hub measures and pre-buffers the part of the file they are
           // about to watch instead of the part they watched an hour ago.
           positionMs: body.positionMs,
-          codecs: body.codecs, ladder: body.ladder === true });
+          codecs: body.codecs, ladder: body.ladder === true,
+          // The failover ask carries the same capability as the first press; without it a switch would
+          // hand back a 404 for the very copies the press before had played on this screen's engine.
+          torrentClient: body.torrentClient === true, engineFreeMB: body.engineFreeMB });
       return send(res, picked.status, picked.body);
     }
 

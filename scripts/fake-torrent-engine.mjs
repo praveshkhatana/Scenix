@@ -35,6 +35,7 @@ const FILE = path.resolve(arg('file', 'hub/media/sample.mp4'));
 const METADATA_MS = Number(arg('metadata-ms', 0));      // pretend the swarm is slow to hand over names
 const MBPS = Number(arg('mbps', 0));                    // 0 = as fast as the loopback allows
 const SILENT = flag('silent');                          // headers answer, bytes never do
+const REFUSE_READ = flag('refuse-read');            // names the copy in its listing, then 404s the byte route
 const SEEDERS = Number(arg('seeders', 12));
 const SIZE_MB = Number(arg('size-mb', 24));              // the fake torrent's advertised size
 
@@ -81,6 +82,13 @@ function json(res, code, obj) {
 
 /** The byte stream: Range-correct, because every real client of this route seeks with headers. */
 function servePlay(req, res, hash, fileId) {
+  // `--refuse-read` is a stale engine: it answers the torrent list and the file listing like it still owns
+  // the copy, then refuses the route that would hand over bytes. An older TorrServer whose path spelling
+  // moved looks exactly like this from the hub's side, and it is the one engine state that used to leave a
+  // press answering `warming` for minutes while keep-warm re-opened a dead route every couple of minutes.
+  if (REFUSE_READ) {
+    return json(res, 404, { error: 'no such torrent in this engine (stale build)' });
+  }
   if (SILENT) {
     // Answer the request like a host that is alive but has nothing to send, and then hold the socket.
     res.writeHead(200, { 'content-type': 'video/x-matroska', 'accept-ranges': 'bytes' });
@@ -226,13 +234,27 @@ function addonServer() {
     tt0000002: { id: 'tt0000002', type: 'movie', name: 'Fixture Two', year: '2025',
       genres: ['comedy'], poster: '', background: '', overview: 'The second one.',
       imdbRating: '6.1', runtime: '88 min' },
+    // Two titles whose only copy the engine takes a while to name. The point is not slowness for its own
+    // sake: it prices the difference between "the viewer opened the title page, then pressed Play" and
+    // "the viewer pressed Play on something nobody had looked at", which is the whole felt-buffering claim.
+    tt0000004: { id: 'tt0000004', type: 'movie', name: 'Fixture Warmed', year: '2026',
+      genres: ['drama'], poster: '', background: '', overview: 'Opened before pressing.',
+      imdbRating: '7.0', runtime: '90 min' },
+    tt0000005: { id: 'tt0000005', type: 'movie', name: 'Fixture Cold', year: '2026',
+      genres: ['drama'], poster: '', background: '', overview: 'Never looked at.',
+      imdbRating: '7.0', runtime: '90 min' },
+  };
+  // Distinct info hashes per title, so warming one title cannot accidentally warm the other.
+  const COPY_HASH = {
+    tt0000004: '3d4e5f60718293a4b5c6d7e8f90123453d4e5f60',
+    tt0000005: '4e5f60718293a4b5c6d7e8f90123456f4e5f6071',
   };
   const streamFor = (id, opt) => ({
     // The configured path is the add-on's own settings, so the fixture can answer differently depending on
     // them: no options and `only720p=1` give one copy, `two=1` gives two. That is what makes "did my option
     // do anything" testable rather than something a user finds out by watching an empty shelf.
     streams: [{
-      infoHash: '0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c',
+      infoHash: COPY_HASH[id] || '0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c',
       fileIdx: 0,
       title: 'Fixture 720p · 24 GB swarm',
       name: '720p · 24 MB',
@@ -307,7 +329,13 @@ function meta_for(id, type) {
   const m = { tt0000001: { name: 'Fixture Film', year: '2026', imdbRating: '7.7', runtime: '95 min',
     genres: ['drama'], overview: 'A film made of bytes.' },
   tt0000002: { name: 'Fixture Two', year: '2025', imdbRating: '6.1', runtime: '88 min',
-    genres: ['comedy'], overview: 'The second one.' } }[id];
+    genres: ['comedy'], overview: 'The second one.' },
+  // Kept out of the catalog on purpose: these two exist so a test can warm one title and leave the other
+  // untouched, and a shelf that grew by two rows would change what other gates count.
+  tt0000004: { name: 'Fixture Warmed', year: '2026', imdbRating: '7.0', runtime: '90 min',
+    genres: ['drama'], overview: 'Opened before pressing.' },
+  tt0000005: { name: 'Fixture Cold', year: '2026', imdbRating: '7.0', runtime: '90 min',
+    genres: ['drama'], overview: 'Never looked at.' } }[id];
   if (!m) return null;
   return { id, type: type || 'movie', ...m, poster: '', background: '' };
 }

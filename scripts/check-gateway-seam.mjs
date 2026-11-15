@@ -1,4 +1,3 @@
-#!/usr/bin/env node
 'use strict';
 /*
  * scripts/check-gateway-seam.mjs — proves the P2P seam without a swarm, an internet link or a GPL binary.
@@ -306,6 +305,135 @@ async function main() {
       record('an HTTP service that is not an engine is refused rather than adopted',
         pAddon.ok !== true, pAddon.note || 'it was accepted');
     }
+  }
+
+  // --- 5c. a modern engine is playable end to end, and the title page is the warm-up ---------------
+  // Two things this hub has been wrong about, both of which look identical to a viewer: "this title will
+  // not play".
+  //   · The address handed to the player must be spelled the way *that* engine answers. A hardcoded
+  //     `/play/<hash>/<file>` works on a MatriX-era server and 404s on the current TorrServer release,
+  //     while the hub's own read-ahead buffered the copy through the right path — so the hub logged
+  //     `PLAY PREBUFFER … complete=true` and the screen still showed black. Before this block nothing in
+  //     this file ever streamed bytes from a modern engine; block 3 exercised the old dialect only.
+  //   · A cold torrent costs the engine seconds before it can name the files inside (measured 2.5-5.0 s to
+  //     metadata against real swarms). The hub warms the copies of a title page after `/app/v1/meta`
+  //     answers, and the engine's own torrent list plus two titles with distinct info hashes make that
+  //     cause checkable rather than inferred: opening one title registers its copy, pressing the other
+  //     still pays. If someone deletes the prewarm wiring this goes red instead of making every press two
+  //     and a half seconds slower in silence.
+  {
+    const W_ENGINE = HUB_PORT + 12; const W_ADDON = HUB_PORT + 13; const W_HUB = HUB_PORT + 14;
+    const warmFx = spawnProc(process.execPath, ['scripts/fake-torrent-engine.mjs',
+      '--engine-port', String(W_ENGINE), '--addon-port', String(W_ADDON), '--dialect', 'modern',
+      '--file', sample, '--mbps', '60', '--seeders', '18', '--metadata-ms', '2500'], {}, 'engine-warm');
+    procs.push(warmFx);
+    await new Promise((r) => setTimeout(r, 400));
+    const warmDir = tempDataDir(`http://127.0.0.1:${W_ADDON}/manifest.json`);
+    const warmHub = spawnProc(process.execPath, ['hub/index.js'], {
+      PORT: String(W_HUB), DATA_DIR: warmDir, GATEWAY: 'http',
+      TORR_URL: `http://127.0.0.1:${W_ENGINE}`, LOG_REQUESTS: '', ADDON_ALLOW_PRIVATE: '1', PLAY_DEBUG: '1',
+    }, 'hub-warm');
+    procs.push(warmHub);
+    const HASH_OPENED = '3d4e5f60718293a4b5c6d7e8f90123453d4e5f60';
+    const HASH_UNOPENED = '4e5f60718293a4b5c6d7e8f90123456f4e5f6071';
+    // Which torrents the engine itself has been asked about — its own account, not ours.
+    const engineHashes = async () => {
+      try {
+        const l = await get(`http://127.0.0.1:${W_ENGINE}/api/torrents`, { timeout: 3000 });
+        return ((l.json && l.json.torrents) || []).map((t) => String(t.hash || '').toLowerCase());
+      } catch (e) { return []; }
+    };
+    try {
+      await waitForHealth(W_HUB, warmHub, 'hub-warm');
+      const opened = await get(`http://127.0.0.1:${W_HUB}/app/v1/meta/imdb:tt0000004?profile=adult-1&type=movie`,
+        { timeout: 15000 });
+      record('a title page can be opened on a modern-dialect engine', opened.status === 200, 'HTTP ' + opened.status);
+      // The route answers first and warms afterwards, so this wait shows the *ask* while the fixture has
+      // named no files yet: "opening a title page registers its copies" is a different claim from "pressing
+      // Play does", and only the first one makes a press feel instant.
+      await new Promise((r) => setTimeout(r, 1200));
+      const seen = await engineHashes();
+      record('the title page registered its copy with the engine without any press',
+        seen.includes(HASH_OPENED) && !seen.includes(HASH_UNOPENED),
+        `engine holds ${seen.length} torrent(s): ${seen.map((h) => h.slice(0, 8)).join(',') || 'none'}`);
+      // Prepare costs the fixture's metadata lag plus a polling round; measured at ~3.0 s here.
+      await new Promise((r) => setTimeout(r, 4000));
+      const tA = Date.now();
+      const warmedRes = await post(`http://127.0.0.1:${W_HUB}/app/v1/play`,
+        { identity: 'imdb:tt0000004', profile: 'adult-1', type: 'movie', container: 'any' });
+      const warmedMs = Date.now() - tA;
+      const warmed = warmedRes.json || {};
+      record('a copy the viewer had open answers Play without waiting on metadata',
+        warmedRes.status === 200 && warmedMs < 2000,
+        `status=${warmedRes.status} in ${warmedMs}ms mode=${warmed.mode} err=${warmed.error || ''}`);
+      // The player fetches this absolute address, so on this dialect it must be `/api/stream/…` and it must
+      // actually carry bytes — the pair of assertions that would have caught the hardcoded old-dialect path.
+      const wUrl = String(warmed.url || '');
+      // The engine address is what the hub proxy is asked to read, so it is the part that has to match this
+      // dialect; comparing the outer wrapper would pass on a wrongly spelled inner URL.
+      const wInner = (() => { try { return new URL(wUrl).searchParams.get('u') || ''; } catch (e) { return wUrl; } })();
+      record('the address handed to the player is spelled the way this engine answers',
+        /\/api\/stream\//.test(wInner), `outer=${wUrl.slice(0, 46)} engine=${wInner.slice(0, 90)}`);
+      const wHead = /^https?:/.test(wUrl)
+        ? await get(wUrl, { headers: { Range: 'bytes=0-1048575' }, timeout: 20000 }) : { status: 0, bytes: 0, ms: 0 };
+      record('media arrives at the address the player was given',
+        wHead.status === 206 && wHead.bytes > 900000, `status=${wHead.status} bytes=${wHead.bytes} in ${wHead.ms}ms`);
+      const tB = Date.now();
+      const coldRes = await post(`http://127.0.0.1:${W_HUB}/app/v1/play`,
+        { identity: 'imdb:tt0000005', profile: 'adult-1', type: 'movie', container: 'any' });
+      const coldMs = Date.now() - tB;
+      record('a copy nobody looked at still pays the metadata cost',
+        coldRes.status === 200 && coldMs >= 3000, `status=${coldRes.status} in ${coldMs}ms`);
+      record('the title page is what closed that gap, and the difference is what a viewer feels',
+        coldMs - warmedMs >= 1500, `opened=${warmedMs}ms unopened=${coldMs}ms`);
+    } catch (e) {
+      record('warming hub ran', false, e.message);
+    }
+  }
+
+  // --- 5d. an engine that lists a copy but cannot stream it is reported, not re-offered -------------
+  // The other stale-engine failure stream-handoff hit against an :8090 left running overnight: the torrent
+  // is in the listing, the file list reads fine, and the route that would hand over bytes answers 404. From
+  // the hub that looks like a slow swarm, so every press waited out the whole pre-buffer before admitting it
+  // had no byte, while keep-warm re-opened the dead route every couple of minutes. The buffer is the only
+  // component that actually touches that route, so its report has to reach the gateway's cold map.
+  {
+    const S_ENGINE = HUB_PORT + 15; const S_ADDON = HUB_PORT + 16; const S_HUB = HUB_PORT + 17;
+    const staleFx = spawnProc(process.execPath, ['scripts/fake-torrent-engine.mjs',
+      '--engine-port', String(S_ENGINE), '--addon-port', String(S_ADDON), '--dialect', 'modern',
+      '--file', sample, '--mbps', '60', '--seeders', '18', '--refuse-read'], {}, 'engine-stale');
+    procs.push(staleFx);
+    await new Promise((r) => setTimeout(r, 400));
+    const staleDir = tempDataDir(`http://127.0.0.1:${S_ADDON}/manifest.json`);
+    const staleHub = spawnProc(process.execPath, ['hub/index.js'], {
+      PORT: String(S_HUB), DATA_DIR: staleDir, GATEWAY: 'http',
+      TORR_URL: `http://127.0.0.1:${S_ENGINE}`, LOG_REQUESTS: '', ADDON_ALLOW_PRIVATE: '1',
+    }, 'hub-stale');
+    procs.push(staleHub);
+    try {
+      await waitForHealth(S_HUB, staleHub, 'hub-stale');
+      const t0 = Date.now();
+      const p = await post(`http://127.0.0.1:${S_HUB}/app/v1/play`,
+        { identity: 'imdb:tt0000004', profile: 'adult-1', type: 'movie', container: 'any' });
+      const pb = p.json || {};
+      const u = String(pb.url || '');
+      const head = /^https?:/.test(u)
+        ? await get(u, { headers: { Range: 'bytes=0-262143' }, timeout: 15000 }) : null;
+      record('a copy the engine cannot stream is not handed to a player as though it could',
+        !(p.status === 200 && head && head.status === 206 && head.bytes > 200000),
+        `status=${p.status} in ${Date.now() - t0}ms url=${u.slice(0, 60) || 'none'} head=${head ? head.status : 'no read'}`);
+      let coldSeen = 0;
+      // Polled rather than read once: the health body is memoised for a few seconds, and what matters here
+      // is that the report *lands* in the gateway map within the time a viewer would wait, not that any one
+      // snapshot happens to straddle it.
+      for (let k = 0; k < 24 && !coldSeen; k++) {
+        const hz = await get(`http://127.0.0.1:${S_HUB}/healthz`, { timeout: 3000 });
+        coldSeen = ((hz.json || {}).gateway || {}).coldHashes || 0;
+        if (!coldSeen) await new Promise((r) => setTimeout(r, 500));
+      }
+      record('the refusal reaches the gateway instead of being re-tried in front of the viewer',
+        coldSeen >= 1, `coldHashes=${coldSeen}`);
+    } catch (e) { record('stale-engine hub ran', false, e.message); }
   }
 
   // --- 6. one contract, two implementations -----------------------------------------------------------

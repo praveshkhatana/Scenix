@@ -34,8 +34,7 @@ const MIN_CONNECTIONS = util.num('ENGINE_MIN_CONNECTIONS', 35, 2, MAX_CONNECTION
 // How long a peer may hold open after taking blocks without ever returning one.
 const SILENT_REQUESTS = util.num('ENGINE_SILENT_REQUESTS', 8, 1, 64);
 // Minimum gap between "we have nobody left" re-announces for one torrent.
-    this._lastPoke = 0;                // last thin-swarm re-announce, so the trackers are not hammered
-    this._fdPauseUntil = 0;            // outbound dials are paused until this instant under fd pressure
+const THIN_REANNOUNCE_MS = util.num('ENGINE_THIN_REANNOUNCE_MS', 30000, 5000, 600000);
 // How long outbound dials stop after a peer dies over a process-wide descriptor shortage.
 const FD_BACKOFF_MS = util.num('ENGINE_FD_BACKOFF_MS', 10000, 1000, 120000);
 // A peer we have connected to but heard nothing useful from for this long is replaced: it occupies one
@@ -95,6 +94,10 @@ class Swarm {
     this.lastOptimistic = 0;
     this.stats = { attempted: 0, handshakeOk: 0, rejectedBadHandshake: 0 };
     this._lastPoke = 0;                // last thin-swarm re-announce, so the trackers are not hammered
+    // Outbound dials are paused only while the process is short of descriptors; an unset field here reads
+    // as `Date.now() >= undefined` — false — and the swarm then sits on its candidate list dialling nothing,
+    // which is indistinguishable from a dead tracker from the outside.
+    this._fdPauseUntil = 0;
   }
 
   start() {

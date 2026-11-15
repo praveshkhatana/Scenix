@@ -354,6 +354,49 @@ function recordShape() {
   fs.rmSync(dir, { recursive: true, force: true });
 }
 
+
+/**
+ * One tick of an empty swarm, with no sockets anywhere. This is where "the engine process is up but never
+ * dials anybody" hides. The fd-pause guard compares against a field the constructor has to initialise —
+ * unset, `Date.now() >= undefined` is false, so the candidate list is never touched and a torrent sits on
+ * addresses it already knew; the thin-swarm re-announce reads a constant that has to exist, and a missing
+ * one throws inside the interval timer, which takes the engine down while its HTTP server still looked fine
+ * to the hub. Both defects were live. Neither is observable without a swarm, but both are observable in one
+ * tick driven by hand.
+ */
+function swarmTick() {
+  const swarmMod = require(path.join(ENG, 'swarm.js'));
+  const pokes = [];
+  const dialed = [];
+  const t = {
+    hash: 'ab'.repeat(20), hashBuf: Buffer.alloc(20), peerId: '-SE0001-',
+    reservedIn: () => null, wantedCount: () => 1,
+    trackersClient: { poke: (why) => pokes.push(why) },
+  };
+  const s = new swarmMod.Swarm(t);
+  s.stopped = false;
+  // The peer object is replaced rather than constructed: this test is about whether the swarm *acts* on what
+  // it knows, not about the wire protocol, which the live gate covers against real peers.
+  s._makePeer = (ip, port) => ({
+    ip, port, key: () => ip + ':' + port,
+    connect() { dialed.push(ip + ':' + port); },
+    destroy() {}, sweepRequests() {}, interested() {},
+  });
+  let err = null;
+  s.candidates = [{ ip: '127.0.0.1', port: 1, at: Date.now() }, { ip: '127.0.0.1', port: 2, at: Date.now() }];
+  try { s._tick(); } catch (e) { err = e; }
+  ok('a tick dials the addresses the swarm learned instead of holding them',
+    !err && dialed.length === 2,
+    err ? 'threw ' + err.message + ' — the engine dies on its first tick' : 'dialled ' + (dialed.join(',') || 'nothing'));
+  s.candidates = [];
+  try { s._tick(); } catch (e) { err = e; }
+  ok('a thin swarm with nothing left to dial asks the trackers again', !err && pokes.length === 1,
+    err ? 'threw ' + err.message : 'pokes=' + pokes.length);
+  try { s._tick(); } catch (e) { err = e; }
+  ok('but not once per second per torrent — trackers are shared infrastructure', pokes.length === 1,
+    'pokes=' + pokes.length);
+}
+
 /* ---------------- run ---------------- */
 
 bencodeRoundTrip();
@@ -363,6 +406,7 @@ rangeParsing();
 resumeAndCache();
 selectionPolicy();
 recordShape();
+swarmTick();
 
 const failed = results.filter((r) => !r.ok);
 console.log(`\n${results.length - failed.length}/${results.length} checks passed`
