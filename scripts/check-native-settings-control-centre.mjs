@@ -114,13 +114,31 @@ assert.match(hubBody, /dataLoss/, 'an update that spends cached data stopped say
 // be quietly re-inlined by whoever next edits this page.
 assert.match(
   settings,
-  /rowBuildBudget = if \(page\.visibility != View\.VISIBLE\) FIRST_FRAME_ROWS else -1/,
+  /rowBuildBudget = if \(firstPaintDone\) -1 else FIRST_FRAME_ROWS/,
   'the first reveal stopped deferring below-the-fold plates, so Settings pays for them again',
 );
 assert.match(
   settings,
   /private const val FIRST_FRAME_ROWS = \d+/,
   'the first-frame budget has no named size, so nobody can price a change to it',
+);
+// Priced on the same panel: splitting the rows halved the worst entry frame (948-964 ms to 318-648 ms)
+// and left `Displayed` unmoved (+346/+429 before, +387/+361 after), because the page was INVISIBLE until
+// three hub answers landed. Chrome that is already built is shown immediately; only the rows wait.
+assert.match(
+  settings,
+  /if \(!refreshing && !PerfProbe\.ablate\("oldReveal"\)\) page\.visibility = View\.VISIBLE/,
+  'Settings hides chrome it has already built until the hub answers — the black screen on a slow hub',
+);
+assert.match(
+  settings,
+  /"wait settings\.data /,
+  'the wait for household data is unnamed, so the reveal policy cannot be priced against the build spans',
+);
+assert.match(
+  settings,
+  /val refreshing = snapshotSeen/,
+  'first entry stopped being distinguished from a refresh, so "Reading your preferences…" reappears as "Refreshing settings…"',
 );
 assert.match(
   body('private fun paint()'),

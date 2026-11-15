@@ -5,6 +5,7 @@ import android.content.Intent
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
@@ -168,8 +169,10 @@ class SettingsActivity : Activity(), PhoneRemote.TextTarget {
     // screen cost 270 ms of named main-thread work (`settings.rows cat=0`), and ActivityTaskManager
     // priced the screen at Displayed +429ms with a `Skipped 36 frames!` line behind it. Only what the
     // viewer can actually see is built for the first frame; everything below the fold is appended one
-    // frame later, so the first traversal stops paying for plates nobody has reached yet.
-    private val deferredRows = ArrayList<() -> Unit>()
+    // frame later, so the first traversal stops paying for plates nobody has reached yet. Each queued
+    // plate carries its own name: priced on the launch panel the deferred pass was 202 ms in a single
+    // slice with nothing else opened inside it, which attributes cost to the page but not to a row.
+    private val deferredRows = ArrayList<Pair<String, () -> Unit>>()
     private var rowBuildBudget = -1
     private var paintGeneration = 0
 
@@ -306,14 +309,30 @@ class SettingsActivity : Activity(), PhoneRemote.TextTarget {
 
     private fun load() {
         val generation = ++settingsRefreshVersion
-        val wasVisible = page.visibility == View.VISIBLE
+        // "Have we already painted a household snapshot here" is the question the wording, the viewport
+        // restore and the first-frame row budget all answer. It used to be asked of `page.visibility`,
+        // which stopped meaning it as soon as the chrome was revealed before the data.
+        val refreshing = snapshotSeen
+        loadStartNs = System.nanoTime()
         // Preserve the exact remote stop and viewport before an ordinary child return refresh. The
         // eventual paint consumes these values once, so a return from an editor keeps its place in
         // the one long page.
-        if (wasVisible) {
+        if (refreshing) {
             deferredFocusKey = focusedControlKey()
             deferredScrollY = contentScroll.scrollY
         }
+        // The chrome of this page — top bar, panel tabs, phone pairing rail, the status line below
+        // them — is built synchronously in onCreate; only the rows need the hub. Measured on the launch
+        // panel, building the visible rows first halved the worst entry frame (948-964 ms to 318-648 ms)
+        // and left ActivityTaskManager's `Displayed` where it was (+346/+429 ms before, +387/+361 after),
+        // because the whole page stayed invisible until three independent answers landed: on a slow hub
+        // the viewer saw a black screen rather than a screen that had not finished drawing. So the page
+        // shows what it already has and the rows arrive with their snapshot. Protected routes still fail
+        // closed — nothing is painted here that the household has not earned.
+        // `debug.scenix.abl=oldReveal` restores the old gate, and `settingsDelayMs=1200` manufactures the
+        // network wait on an emulator whose hub is next door; both exist so this can be priced off the
+        // launch device instead of argued about.
+        if (!refreshing && !PerfProbe.ablate("oldReveal")) page.visibility = View.VISIBLE
         // A refresh replaces the household authority snapshot as a whole.  Keep the existing
         // composition visible while its requests are in flight, but never retain its lock state as
         // an authority: protected actions already wait on `householdRefreshPending`, and the new
@@ -321,7 +340,7 @@ class SettingsActivity : Activity(), PhoneRemote.TextTarget {
         lockInfo = null
         householdSettingsReady = false
         householdRefreshPending = true
-        status.text = if (wasVisible) "Refreshing settings…" else "Reading your preferences…"
+        status.text = if (refreshing) "Refreshing settings…" else "Reading your preferences…"
 
         // These endpoints are independent. Starting them together removes two serial network
         // waits on every return from a child screen, and applying one coherent snapshot prevents
@@ -342,6 +361,12 @@ class SettingsActivity : Activity(), PhoneRemote.TextTarget {
             ) return
 
             householdRefreshPending = false
+            if (PerfProbe.on()) {
+                // The wait itself, named beside the build spans. Every frame metric starts counting once a
+                // frame exists, so a page that draws nothing while it waits has no number anywhere else.
+                Log.i(PerfProbe.TAG, "wait settings.data ${String.format(java.util.Locale.US, "%.1f", (System.nanoTime() - loadStartNs) / 1e6)}ms")
+            }
+            snapshotSeen = true
             val resolvedPrefs = nextPrefs
             if (resolvedPrefs == null) {
                 // Do not erase a currently visible, known-good control centre just because a
@@ -355,7 +380,7 @@ class SettingsActivity : Activity(), PhoneRemote.TextTarget {
                 status.text = nextPrefsError ?: "The hub is not answering"
                 // The safe groups still read from the last good profile snapshot when one exists.
                 // A first entry with no snapshot has nothing to paint, so reveal the status line.
-                if (wasVisible) paint()
+                if (refreshing) paint()
                 page.visibility = View.VISIBLE
                 return
             }
@@ -401,28 +426,46 @@ class SettingsActivity : Activity(), PhoneRemote.TextTarget {
             }
         }
 
-        api.prefs(profileId) { value, error ->
-            if (generation != settingsRefreshVersion || isFinishing || isDestroyed) return@prefs
-            nextPrefs = value
-            nextPrefsError = error
-            prefsDone = true
-            completeIfReady()
+        fun begin() {
+            api.prefs(profileId) { value, error ->
+                if (generation != settingsRefreshVersion || isFinishing || isDestroyed) return@prefs
+                nextPrefs = value
+                nextPrefsError = error
+                prefsDone = true
+                completeIfReady()
+            }
+            api.profiles { value, error ->
+                if (generation != settingsRefreshVersion || isFinishing || isDestroyed) return@profiles
+                nextProfiles = value
+                nextProfilesError = error
+                profilesDone = true
+                completeIfReady()
+            }
+            api.settings { value, error ->
+                if (generation != settingsRefreshVersion || isFinishing || isDestroyed) return@settings
+                nextSettings = value
+                nextSettingsError = error
+                settingsDone = true
+                completeIfReady()
+            }
         }
-        api.profiles { value, error ->
-            if (generation != settingsRefreshVersion || isFinishing || isDestroyed) return@profiles
-            nextProfiles = value
-            nextProfilesError = error
-            profilesDone = true
-            completeIfReady()
-        }
-        api.settings { value, error ->
-            if (generation != settingsRefreshVersion || isFinishing || isDestroyed) return@settings
-            nextSettings = value
-            nextSettingsError = error
-            settingsDone = true
-            completeIfReady()
-        }
+        // `debug.scenix.abl=settingsDelayMs=1200` holds all three answers back together. The launch panel's
+        // hub is across the room and an emulator's is next door, so this is how a reveal policy gets priced
+        // without spending ten minutes of wifi adb on the launch device. It only bites while the frame probe
+        // is armed, and never changes what a normal run does.
+        val delayMs = PerfProbe.ablateInt("settingsdelayms", 0)
+        if (delayMs <= 0 || !PerfProbe.on()) begin()
+        else rows.postDelayed({ if (!isFinishing && !isDestroyed) begin() }, delayMs.toLong())
     }
+
+    /** Set once a household snapshot has been applied here; first entry is allowed to look unfinished. */
+    private var snapshotSeen = false
+
+    /** Start of the current household fetch, so the wait itself can be reported beside the build spans. */
+    private var loadStartNs = 0L
+
+    /** Has a panel ever been built in this screen? Only that first pass defers its below-the-fold plates. */
+    private var firstPaintDone = false
 
     private var enteredOnce = false
 
@@ -448,8 +491,10 @@ class SettingsActivity : Activity(), PhoneRemote.TextTarget {
         deferredRows.clear()
         // A first reveal defers; an ordinary repaint (a toggle, a return from an editor) paints the
         // whole panel again in one pass, exactly as before, so nothing the viewer was looking at can
-        // arrive late on a screen they are already reading.
-        rowBuildBudget = if (page.visibility != View.VISIBLE) FIRST_FRAME_ROWS else -1
+        // arrive late on a screen they are already reading. This asks whether a panel has ever been
+        // built here rather than whether the page is visible: the chrome is visible long before the
+        // first row exists, and the budget belongs to the rows, not to the page.
+        rowBuildBudget = if (firstPaintDone) -1 else FIRST_FRAME_ROWS
         val p = prefs ?: return
 
         refreshCategoryStrip()
@@ -468,6 +513,7 @@ class SettingsActivity : Activity(), PhoneRemote.TextTarget {
             else -> guarded { paintAdvancedRows() }
             }
         }
+        firstPaintDone = true
         renderedPlaces.entries.removeAll { it.value.category == category }
         renderedPlaces.putAll(paintingPlaces)
         visitedCategories.add(category)
@@ -483,7 +529,9 @@ class SettingsActivity : Activity(), PhoneRemote.TextTarget {
                 if (generation != paintGeneration) return@post
                 rowBuildBudget = -1
                 PerfProbe.span("settings.rows.later cat=$paintCategory", 8.0) {
-                    for (build in queued) build()
+                    // One name per plate. The panel's deferred pass was one 202 ms slice with nothing
+                    // nested inside it, which says the page is expensive without saying which row is.
+                    for ((what, build) in queued) PerfProbe.span("settings.plate $what", 4.0) { build() }
                 }
             }
         }
@@ -512,13 +560,17 @@ class SettingsActivity : Activity(), PhoneRemote.TextTarget {
         controlsByKey[key] = control
     }
 
+    /** A probe name for one plate: short and space-free, so both frame tools group slices by item. */
+    private fun probeName(text: String): String =
+        text.replace(Regex("[^A-Za-z0-9]+"), "_").trim('_').take(40)
+
     private fun addGroup(title: String) {
         currentGroup = title
         groupOrder.getOrPut(category) { ArrayList() }.let { if (!it.contains(title)) it.add(title) }
         // The index still learns the group right away — a setting below the fold is searchable from
         // the first frame — but its heading is drawn with the plates that belong under it.
         if (rowBuildBudget == 0) {
-            deferredRows.add { Screens.section(this, app, rows, title) }
+            deferredRows.add(probeName("section $title") to { Screens.section(this, app, rows, title) })
             return
         }
         if (rowBuildBudget > 0) rowBuildBudget -= 1
@@ -1220,7 +1272,7 @@ class SettingsActivity : Activity(), PhoneRemote.TextTarget {
         action: () -> Unit,
     ) {
         if (rowBuildBudget == 0) {
-            deferredRows.add { addRow(label, value, note, chevron, action) }
+            deferredRows.add(probeName(label) to { addRow(label, value, note, chevron, action) })
             if (label != SEARCH_LABEL) paintingPlaces[label] = SettingPlace(label, category, currentGroup)
             return
         }
