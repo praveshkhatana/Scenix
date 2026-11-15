@@ -292,6 +292,31 @@ class PlayerActivity : Activity() {
         }
     }
     private val tried = LinkedHashSet<String>()
+    /** When this copy was last started, and whether it has ever produced a playable state. */
+    private var sourceStartedAt = 0L
+    private var readyForThisSource = false
+    private var firstByteDeadlineMs = com.scenix.tv.core.StallBudget.CAP_MS
+    /** What the answer said about this copy's bitrate, kept only so the log can name the threshold used. */
+    private var firstByteNeedMbps: Double? = null
+    /**
+     * A source that never delivers a byte is not "still loading". The stall clock above re-loads the same
+     * dead copy twice before it spends a failover, which is right for a copy that once had a picture and
+     * wrong for one that has never had anything; media3 sits on such a source for two minutes by itself.
+     * This check ends that wait at the deadline the copy's own stated bitrate sets (see [StallBudget]).
+     */
+    private val deadCopyCheck = Runnable {
+        if (isFinishing || isDestroyed || readyForThisSource) return@Runnable
+        val p = player ?: return@Runnable
+        if (p.playbackState != Player.STATE_BUFFERING) return@Runnable
+        if (live || strictSource || failovers >= MAX_FAILOVERS) return@Runnable
+        recoveryScheduled = true
+        val waited = System.currentTimeMillis() - sourceStartedAt
+        Log.i(TAG, "no byte from this copy in ${waited}ms" +
+            (firstByteNeedMbps?.let { " (it asked for ${String.format("%.2f", it)} Mbps)" } ?: "") +
+            " — asking for another")
+        showCenter("This copy never started — trying another one…", true)
+        failoverToNext(preferLower = true)
+    }
     private var liveChannels: List<Item> = emptyList()
     /** Channels this session already failed to tune. The zap ring parks them (see [markChannelDead]). */
     private val deadChannels = HashSet<String>()
@@ -604,6 +629,7 @@ class PlayerActivity : Activity() {
                     if (bufferingSince == 0L) {
                         bufferingSince = System.currentTimeMillis()
                         handler.removeCallbacks(stallCheck)
+        handler.removeCallbacks(deadCopyCheck)
                         // The freeze says nothing on its own; what the cushion was doing a second earlier
                         // does. A thin cushion that had already been shrinking for seconds is a copy being
                         // outrun by its own film, and twelve seconds of "Buffering…" plus two same-copy
@@ -624,6 +650,15 @@ class PlayerActivity : Activity() {
                                 else "This copy fell behind — trying another one…"
                             )
                             failoverToNext(preferLower = true)
+                        } else if (!readyForThisSource && !live && !strictSource &&
+                            failovers < MAX_FAILOVERS
+                        ) {
+                            // Nothing has ever been playable on this copy. The deadline is its own bitrate
+                            // talking (see [StallBudget]); after that another copy costs less than patience.
+                            handler.postDelayed(
+                                deadCopyCheck,
+                                maxOf(250L, sourceStartedAt + firstByteDeadlineMs - System.currentTimeMillis()),
+                            )
                         } else {
                             handler.postDelayed(stallCheck, STALL_AFTER_MS)
                         }
@@ -631,6 +666,9 @@ class PlayerActivity : Activity() {
                     updatePlayLabel()
                 }
                 Player.STATE_READY -> {
+                    // This copy has produced something playable, so it is no longer a source that never
+                    // started; from here a stall is a rate problem and the cushion clock owns it.
+                    readyForThisSource = true
                     // The one line that says whether a Play press actually produced a moving image, and how
                     // long the viewer waited for it. Every other number in these logs is about a decision —
                     // which copy was seated, what it measured — while the promise on the box is about this one.
@@ -644,6 +682,7 @@ class PlayerActivity : Activity() {
                     }
                     bufferingSince = 0L
                     handler.removeCallbacks(stallCheck)
+        handler.removeCallbacks(deadCopyCheck)
                     finishPreloader()
                     hideCenter()
                     // A retune builds a fresh surface; the viewer's Zoom survives the channel change.
@@ -670,6 +709,7 @@ class PlayerActivity : Activity() {
                 Player.STATE_IDLE -> {
                     bufferingSince = 0L
                     handler.removeCallbacks(stallCheck)
+        handler.removeCallbacks(deadCopyCheck)
                     updatePlayLabel()
                 }
             }
@@ -700,6 +740,7 @@ class PlayerActivity : Activity() {
                 bufferingSince = 0L
                 liveEndedRetries = 0
                 handler.removeCallbacks(stallCheck)
+        handler.removeCallbacks(deadCopyCheck)
                 // A frame is moving: no loading card and no failure card may sit on top of it. This
                 // is the one place that guarantees the rule, whichever path started the picture.
                 if (errorShowing) clearError()
@@ -1216,6 +1257,12 @@ class PlayerActivity : Activity() {
         lastLiveCushionMs = -1L
         lastLiveFallingTicks = 0
         handler.removeCallbacks(stallCheck)
+        handler.removeCallbacks(deadCopyCheck)
+        sourceStartedAt = System.currentTimeMillis()
+        readyForThisSource = false
+        firstByteNeedMbps = com.scenix.tv.core.StallBudget.needOf(str(reply, "url"))
+            ?: reply.optJSONObject("prebuffer")?.optDouble("neededMbps")?.takeIf { it > 0.0 }
+        firstByteDeadlineMs = com.scenix.tv.core.StallBudget.firstByteMs(firstByteNeedMbps)
         // A hub answer must belong to the title this screen opened. If a provider or a stale route
         // answers another identity, refuse it instead of putting a different film on screen.
         val expected = spec

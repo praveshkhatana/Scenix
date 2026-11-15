@@ -1352,10 +1352,19 @@ class LocalHub private constructor(context: Context) {
             } else SeatLiveness.UNKNOWN
             SeatLiveness.tier(src.seeds, counted, holds)
         }
+        // The third seat key mirrors `fitRank` in hub/index.js for the case that walk is blind to: nothing
+        // has measured a rate through this engine yet, so the only honest ordering between two copies the
+        // shelf describes identically is how much of the pipe each one claims. On the emulator tonight
+        // every walk opened with `P2P · 2160p · 4.3 GB`, never got metadata for it, and demoted downward
+        // through 2.9 GB and 2.5 GB while the copy that eventually played (1080p · 1.6 GB) sat behind it.
+        // The displayed ladder is untouched - Quality still lists best-first; only the order the press asks
+        // its engine about changes. Copies whose size is unknown keep their existing standing, and the
+        // too-big-for-the-cache group stays last for the reason the lines below give.
         fun torrentSeats(pred: (Source) -> Boolean) =
             rest.filter(pred)
                 .map { it to SeatLiveness.seatKeys(tierFor(it), warmingSeat(address, it)) }
-                .sortedWith(compareBy({ it.second.first }, { it.second.second }))
+                .sortedWith(compareBy({ it.second.first }, { it.second.second },
+                    { if (it.first.sizeBytes > 0) it.first.sizeBytes else Long.MAX_VALUE }))
                 .map { it.first }
         queue.addAll(rest.filter { it.mode == "direct" })
         queue.addAll(torrentSeats { it.mode == "torrent" && it.sizeBytes > 0 && it.sizeBytes <= torrentRoom })
