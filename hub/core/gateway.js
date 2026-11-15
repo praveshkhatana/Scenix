@@ -120,6 +120,26 @@ const preparedAtOf = (hash) => {
   for (const [k, v] of prepared) if (k === h || k.startsWith(h + ':')) best = Math.max(best, Number(v && v.at) || 0);
   return best;
 };
+// Drop what this process believes about one copy: its file list (every season/episode variant) and any
+// failure verdict. Nothing in the play path calls this today -- the shipped invalidations are the engine
+// epoch above and the six-hour file-list TTL -- but a caller that needs the ordering case where a
+// preparation happens *after* a throughput measurement has already been taken (the offline suite, an
+// operator asking "what would this look like fresh") has to be able to ask for it without restarting the
+// engine, because a restart moves `engineGeneration()` and then the memo expires by the epoch rule instead
+// of the ordering rule. Returns how many entries were dropped, so a caller can assert it did something.
+const forgetCopy = (hash) => {
+  const h = String(hash || '').toLowerCase();
+  if (!h) return 0;
+  let n = 0;
+  for (const k of [...prepared.keys()]) {
+    if (k === h || k.startsWith(h + ':') || k === 'miss:' + h || k.startsWith('miss:' + h + ':')) {
+      prepared.delete(k); n++;
+    }
+  }
+  if (n) log('GATEWAY FORGET', 'hash=' + h.slice(0, 12), 'entries=' + n,
+    'note=next press re-converses with the engine about this copy');
+  return n;
+};
 /** Engine reachability, refreshed on a delay rather than per request. */
 let engineSeen = { ok: false, at: 0, note: 'not checked' };
 
@@ -1296,6 +1316,7 @@ module.exports = {
   MODE,
   engineGeneration: () => engineEpoch,
   preparedAt: preparedAtOf,
+  forgetCopy,
   engineKind: () => ENGINE_KIND,
   probeAt,
   checking: () => Boolean(inFlight),
