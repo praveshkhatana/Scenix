@@ -221,7 +221,9 @@ class DHT {
 
   static compactPeers(buf) {
     const out = [];
-    for (let i = 0; i + 5 < buf.length + 1; i += 6) {
+    if (!Buffer.isBuffer(buf)) return out;
+    // Whole records only; see trackers.compactPeers for the crash this off-by-one used to cause.
+    for (let i = 0; i + 6 <= buf.length; i += 6) {
       const ip = buf[i] + '.' + buf[i + 1] + '.' + buf[i + 2] + '.' + buf[i + 3];
       const port = buf.readUInt16BE(i + 4);
       if (port > 0 && ip !== '0.0.0.0') out.push({ ip, port });

@@ -230,21 +230,47 @@ async function main() {
 async function route(engine, req, res) {
   const url = new URL(req.url, 'http://localhost');
   const p = url.pathname;
-  if (req.method === 'GET' && (p === '/' || p === '/index.html')) {
+  if (req.method === 'GET' && (p === '/' || p === '/index.html' || p === '/api/')) {
     // Reachability probe. gateway.js only needs a 200 it can parse, and answers its own health page from
     // these fields, so the version and the engine name are the load-bearing parts.
     return json(res, 200, { status: 'ok', version: engineMod.BUILTIN_VERSION, build: 'builtin', ...engine.status() });
   }
   if (req.method === 'GET' && (p === '/healthz' || p === '/status')) return json(res, 200, engine.status());
-  if (p === '/torrents' || p === '/tor') return handleTorrents(engine, req, res, url);
-  const play = /^\/play\/([a-fA-F0-9]{40})(?:\/([0-9]+))?/.exec(p);
-  if (play && (req.method === 'GET' || req.method === 'HEAD')) return handlePlay(engine, req, res, play[1].toLowerCase(), play[2]);
+  const r = resolveRoute(req.method, p);
+  if (!r) return json(res, 404, { error: 'unknown route ' + req.method + ' ' + p });
+  if (r.kind === 'torrents') return handleTorrents(engine, req, res, url, r.hash, r.action);
+  if (r.kind === 'play') return handlePlay(engine, req, res, r.hash, r.fileId);
   if (req.method === 'GET' && p === '/list') return json(res, 200, engine.list().map((t) => t.record()));
   return json(res, 404, { error: 'unknown route ' + req.method + ' ' + p });
 }
 
+/**
+ * Which of the two dialects this path belongs to, and with what arguments.
+ *
+ * TorrServer moved its whole API under `/api/` in the current release and REST-ified it: `POST /api/torrents`
+ * with `{link}`, `GET|DELETE /api/torrents/<hash>`, `GET /api/torrents` for the list, and streaming at
+ * `/api/stream/<hash>/<fileId>`. The hub fingerprints which form an engine speaks (gateway.js probes
+ * `/api/torrents`) and then publishes whichever URL fits — so an engine that answers only the legacy form can
+ * be adopted, reported healthy, and 404 on the exact stream URL that adoption handed the player. Measured that
+ * way in hub mode: `the engine lists this copy but refuses to stream it (HTTP 404)`. Both forms answer here.
+ */
+function resolveRoute(method, p) {
+  const legacy = p === '/torrents' || p === '/tor';
+  const modern = p === '/api/torrents';
+  if (legacy || modern) return { kind: 'torrents' };
+  const rest = /^\/api\/torrents\/([a-fA-F0-9]{40})$/.exec(p);
+  if (rest) {
+    if (method === 'GET') return { kind: 'torrents', action: 'get', hash: rest[1].toLowerCase() };
+    if (method === 'DELETE') return { kind: 'torrents', action: 'delete', hash: rest[1].toLowerCase() };
+    return null;
+  }
+  const play = /^\/(?:play|api\/stream)\/([a-fA-F0-9]{40})(?:\/([0-9]+))?/.exec(p);
+  if (play && (method === 'GET' || method === 'HEAD')) return { kind: 'play', hash: play[1].toLowerCase(), fileId: play[2] };
+  return null;
+}
+
 /** POST /torrents with an action in the body; TorrServer also takes some of these as query args. */
-async function handleTorrents(engine, req, res, url) {
+async function handleTorrents(engine, req, res, url, pathHash, forcedAction) {
   let body = {};
   if (req.method === 'POST') {
     const raw = await readBody(req);
@@ -254,7 +280,8 @@ async function handleTorrents(engine, req, res, url) {
     body = { action: url.searchParams.get('action'), link: url.searchParams.get('link'), hash: url.searchParams.get('hash') };
   } else return json(res, 405, { error: 'method not allowed' });
 
-  const action = String(body.action || (req.method === 'GET' ? 'get' : '')).toLowerCase();
+  const action = String(forcedAction || body.action || (req.method === 'GET' ? 'get' : '')).toLowerCase();
+  if (pathHash) body.hash = pathHash;
   if (action === 'add') {
     const link = String(body.link || body.magnet || body.hash || '').trim();
     if (!link) return json(res, 400, { error: 'add needs a link' });
@@ -397,4 +424,5 @@ if (require.main === module) main().catch((e) => {
   process.exitCode = 1;
 });
 
-module.exports = { main, parseArgs, USAGE, MIME };
+/** Exported for the offline suite: which form a request takes, decided without a socket. */
+module.exports = { resolveRoute, main, parseArgs, USAGE, MIME };

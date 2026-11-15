@@ -632,6 +632,63 @@ function preRollBudget() {
 }
 
 preRollBudget();
+/**
+ * Both TorrServer dialects have to answer, because the hub picks one by probing the engine and then publishes
+ * whichever URL fits. An engine that answers only the legacy routes gets adopted, reported healthy, and 404s on
+ * the stream URL its own adoption handed the player — measured in hub mode as `the engine lists this copy but
+ * refuses to stream it (HTTP 404)`.
+ */
+function apiDialectRoutes() {
+  const srv = require(path.join(ENG, 'server.js'));
+  const H = 'ab'.repeat(20);
+  const legacy = srv.resolveRoute('GET', '/play/' + H + '/3');
+  const modern = srv.resolveRoute('GET', '/api/stream/' + H + '/3');
+  ok('the legacy /play route and the current /api/stream route are the same handler',
+    legacy && modern && legacy.kind === 'play' && modern.kind === 'play' &&
+      legacy.hash === H && modern.hash === H && legacy.fileId === '3' && modern.fileId === '3',
+    'legacy=' + JSON.stringify(legacy) + ' modern=' + JSON.stringify(modern));
+  const getRest = srv.resolveRoute('GET', '/api/torrents/' + H);
+  const delRest = srv.resolveRoute('DELETE', '/api/torrents/' + H);
+  const addRest = srv.resolveRoute('POST', '/api/torrents');
+  ok('REST-style torrent routes carry their action in the method and path',
+    getRest && getRest.action === 'get' && getRest.hash === H &&
+      delRest && delRest.action === 'delete' && addRest && addRest.kind === 'torrents',
+    'get=' + JSON.stringify(getRest) + ' del=' + JSON.stringify(delRest) + ' add=' + JSON.stringify(addRest));
+  const noFile = srv.resolveRoute('GET', '/play/' + H);
+  ok('a play URL with no file id still resolves (the addon habit)',
+    noFile && noFile.kind === 'play' && noFile.fileId === undefined, JSON.stringify(noFile));
+  ok('anything else is still a plain 404', srv.resolveRoute('GET', '/api/nonsense') === null);
+}
+apiDialectRoutes();
+/**
+ * Tracker and DHT replies are fixed-width fields read out of a buffer whose length arrives from the network.
+ * The compact-peer loop used to accept a record start with fewer than six bytes left, so `readUInt16BE` threw
+ * inside a dgram callback and killed the engine: the stack was `ERR_OUT_OF_RANGE … offset must be >= 0 and <=
+ * 3. Received 4`, and every copy of the pressed title then failed with ECONNREFUSED because there was no
+ * process left to answer. Truncation is what real trackers do under load, so it is tested at every length.
+ */
+function truncatedPeerLists() {
+  const trk = require(path.join(ENG, 'trackers.js'));
+  const dhtMod = require(path.join(ENG, 'dht.js'));
+  const full = Buffer.alloc(26);
+  for (let r = 0; r < 4; r++) { full[r * 6] = 203 + r; full[r * 6 + 4] = 0x4e; full[r * 6 + 5] = 20; }
+  eq('a complete compact list parses', trk.compactPeers(full.slice(0, 24)).length, 4);
+  for (let len = 0; len <= 25; len++) {
+    const cut = full.slice(0, len);
+    let n = -1, threw = null;
+    try { n = trk.compactPeers(cut).length; } catch (e) { threw = e.message; }
+    ok('a tracker reply truncated to ' + len + ' bytes parses without throwing',
+      threw === null && n === Math.floor(len / 6), 'len=' + len + ' peers=' + n + ' err=' + threw);
+    let m = -1, dthrew = null;
+    try { m = dhtMod.DHT.compactPeers(cut).length; }
+    catch (e) { dthrew = e.message; }
+    ok('the same truncation in a get_peers answer is survivable too',
+      dthrew === null && m === Math.floor(len / 6), 'len=' + len + ' peers=' + m + ' err=' + dthrew);
+  }
+  ok('a non-buffer answer yields no peers rather than an exception',
+    trk.compactPeers(null).length === 0 && trk.compactPeers(undefined).length === 0);
+}
+truncatedPeerLists();
 
 const failed = results.filter((r) => !r.ok);
 console.log(`\n${results.length - failed.length}/${results.length} checks passed`

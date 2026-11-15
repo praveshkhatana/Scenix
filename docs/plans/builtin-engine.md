@@ -77,6 +77,8 @@ hub cannot tell the two engines apart except through `GET /`, which answers `"bu
 | `ENGINE_PLAYAHEAD_MB` | 32 | how far past the play head pieces are fetched |
 | `ENGINE_CRITICAL_MB` | 4 | the band immediately ahead of the head that outranks everything |
 | `ENGINE_MAX_CONNECTIONS` / `ENGINE_MIN_CONNECTIONS` | 55 / 35 | peer pool size |
+| `ENGINE_BACKGROUND_MB` | 64 | the head window an unwatched torrent pulls on its own, **in bytes**. Chosen from stated numbers rather than taste: the hub's definition of a ready copy is 8 MB (`PREBUFFER_MIN_BYTES`, hub/core/readahead.js) and this engine's own play-ahead is 32 MB (`PLAYAHEAD_BYTES`), so the default is two play-ahead windows — the one a press will consume plus one more, so a first seek does not land on empty cache either |
+| `ENGINE_BACKGROUND_PIECES` | 4096 | a ceiling on the number of cache *entries* that window may open, nothing more. It bites only below ~16 KiB pieces; `ENGINE_BACKGROUND_MB=0` turns the pre-roll off entirely. The byte figure is authoritative, the piece figure is a limit |
 | `ENGINE_RATE_SOFT_BPS` / `ENGINE_RATE_HARD_BPS` | 2621440 / 3670016 | per-torrent download ceilings; the hard cap is split across live torrents so a background copy cannot starve a viewer |
 | `ENGINE_WINDOW_KB` | 512 | the chunk a reader is served at a time — also the read granularity of the HTTP proxy |
 | `ENGINE_MAX_LIVE` | 3 | torrents kept connected at once (LRU beyond that go idle, resume preserved) |
@@ -181,7 +183,58 @@ The tracker half of that was a bug, now fixed: `udp://tracker.opentrackr.org:133
 
 Injection itself is scoped, because adding strangers to a torrent that already has a working tracker costs more than it pays: every announce's addresses compete for the same 55-slot connection pool, and aggregators answer mostly with NAT'd endpoints we cannot dial. On Debian's netinst copy, letting opentrackr in beside Debian's own tracker filled all 55 slots with sockets that never completed a handshake, and the head read went from 1.5 s to no bytes at all. A torrent that names its own tracker therefore keeps to it, and the public list is added only when that swarm leaves it starved (`peers` below `ENGINE_MIN_PEERS_STABLE`), exactly once per torrent.
 
-Two crashes took the whole engine down and looked from outside like "the engine is unreachable", which is how they were first misread as network problems: an idled torrent announced `stopped` *after* its swarm had already been destroyed, reading transfer counters off `null` inside a timer; and a DHT watch handle's `stop()` was a method shorthand, so `this.lookups` was the handle rather than the DHT. Both are dead on arrival only when a torrent goes idle, i.e. about two minutes after the last reader closed — which is also why they showed up as a SIGTERM whose `signal=null` the hub noticed much later than it should have. All three teardown dereferences — the counters, the watch handle, and a tracker or DHT answer arriving after the swarm is gone — are guarded, and all now have socket-free regressions next to the tick test (94 checks), because no gate that needs a live swarm can see them.
+Two crashes took the whole engine down and looked from outside like "the engine is unreachable", which is how they were first misread as network problems: an idled torrent announced `stopped` *after* its swarm had already been destroyed, reading transfer counters off `null` inside a timer; and a DHT watch handle's `stop()` was a method shorthand, so `this.lookups` was the handle rather than the DHT. Both are dead on arrival only when a torrent goes idle, i.e. about two minutes after the last reader closed — which is also why they showed up as a SIGTERM whose `signal=null` the hub noticed much later than it should have. All three teardown dereferences — the counters, the watch handle, and a tracker or DHT answer arriving after the swarm is gone — are guarded, and all now have socket-free regressions next to the tick test, because no gate that needs a live swarm can see them.
+
+A fourth took the engine down in the middle of a hub press and was not a teardown bug at all: the compact-peer parser looped while `i + 5 < buf.length + 1`, which admits a record start with four bytes left, so `readUInt16BE(i + 4)` read past the end and threw inside a dgram callback. The stack named `offset must be >= 0 and <= 3. Received 4`; every remaining copy of the pressed title then failed as `engine not answering … ECONNREFUSED`, because there was no process left. A tracker answering one record short is normal under load, so both parsers (tracker announce and DHT `get_peers`, which carried the same off-by-one) now take whole records only, the UDP reply handler answers `{error}` from a `try`, and 54 offline arms feed every truncation length from 0 to 25 bytes through both. Offline suite: **167/167 with no network**.
+
+### The pre-roll, measured as an A/B
+
+The question was whether a torrent that has metadata but no verified pieces should pull the head of the file on its
+own, before anyone presses play. Same torrent (Debian netinst `7acf8fb590b2…`, 792,723,456 B, 3,024 × 262,144 B
+pieces), fresh cache each arm, minutes apart on one evening's swarm, nobody watching for the first 80 s:
+
+| arm | pulled while unattended | then the first press |
+| --- | --- | --- |
+| `ENGINE_BACKGROUND_MB=0` | nothing (`wanted=0`, no requests in flight) | **502 after the full 13.0 s read budget** |
+| `ENGINE_BACKGROUND_MB=64` (default) | `wanted=256` pieces from t=20 s; verified pieces 82 = 20.5 MB at t=60 s, 189 = 47.3 MB at t=80 s, download rate peaking at 7,090,947 B/s | **206 for `bytes=0-1048576` with first byte in 2.1 ms** |
+
+Both arms carry the same swarm counters, so the difference is the pre-roll and not the peers: `peers=31-54,
+attempted=127-350, hsOk=29-113, bad=12-15, silences=73-206`. The 64 MB budget is what makes this safe on a movie:
+the same rule expressed as 512 pieces would have meant 2 GB on a 4 MiB-piece YTS copy.
+
+### Hub mode with the built-in engine forced, on a NATed home link
+
+`GATEWAY=http TORR_URL=http://127.0.0.1:8199`, no TorrServer in the picture, hub on 8795, pressing
+`imdb:tt7526136` profile 1000 (torrentio copies, several GB each):
+
+* **Metadata does arrive from a cold engine on this link**: `META OK ms=15739`, `ms=16027`, `ms=22652`,
+  `ms=28024` for four different copies, with DHT contributing (`DHT LOOKUP … peers=100 nodes_contacted=24
+  table=214 why=enough`). The earlier device-side report of `metadata did not arrive … waited=4894ms
+  trackers=0/8 peers=0 seeds=0` was measuring a wait four times shorter than metadata actually needs here, over
+  an announce list that named no tracker at all — not proof that arrival is impossible.
+* **Bytes were the failure that night, and the counters say which kind.** One copy was handed to the player
+  (`mode=gateway … /play/f13d1f03374…/0`) but every read failed: `HEAD 503 after 45 s` (the hub proxy's own
+  ceiling), `SEEK 502 after 13.0 s` (this engine's read budget). At that moment the torrent reported
+  `peers=29 attempted=949 hsOk=37 bad=385 silences=156 skipBad=368 withBitfield=5 unchoked=0 reqOut=360
+  pieceIn=0 rejected=324`. In plain words: peers never unchoked us, and the few that spoke the fast extension
+  rejected every block we asked for. Nothing arrived, so nothing could be served. That is a peer-supply result,
+  not a wire or disk result, and it is reported as such rather than averaged away.
+* Caveat for anyone reproducing this: this machine already runs a real TorrServer binary on **:8090**
+  (process `TorrServe`). With `GATEWAY=auto` the hub adopts whatever answers 8090 and reports
+  `engineKind=external`, so "forced builtin" has to name a port nothing else holds. Numbers above were taken
+  against `:8199` and attributed by matching the engine's own log lines to the hash the press returned.
+
+### How the live half of this is gated
+
+The socket-free suite (`scripts/check-builtin-engine-offline.mjs`, 167 checks) is the per-PR gate: it is
+deterministic, needs no network, and covers the parser, teardown, budget and routing regressions that a live run
+cannot see. `scripts/check-builtin-engine.mjs` is opt-in (`LIVE_SWARM=1`) and is deliberately **not** in the
+per-PR gate, because an evening swarm on this box degrades by an order of magnitude hour over hour — one run
+served the head in 1.7 ms, another pressed the same title four times and got `bytes=0 mbps=0.0` each time. Its
+numbers go into this plan only after **two consecutive passes**, and each entry names the swarm it was measured
+against (`peers / attempted / hsOk / bad / silences`), so a figure can never be read as an engine property when it
+is a property of who answered the announce that hour. The remaining transport win is μTP (BEP 15 data channel);
+naming it here is not scheduling it.
 
 ## Known limits, stated plainly
 
@@ -192,7 +245,10 @@ Two crashes took the whole engine down and looked from outside like "the engine 
   torrents at the hard cap. That is ~21–29 Mbps, far above any stream the hub serves, and it exists so three
   concurrent copies cannot saturate a home link.
 * **Torrentio-style movie copies are supply-bound, not throughput-bound.** Their peers are NAT'd endpoints that cannot be dialled (measured: 0 of 8 outbound connects succeeded on a 97-seeder swarm). Without μTP (BEP 52) or a port mapping this engine can only use peers that reach it first, so on a home router with no forwarding a first frame arrives when inbound connections do, which can be longer than a viewer waits.
-* The background window is denominated in pieces (`ENGINE_BACKGROUND_PIECES`, default 512): about 128 MB on a 256 KiB-piece Linux ISO but 2 GB on a 4 MiB-piece movie. Pre-roll demand should become byte-denominated, and a pre-roll that never gets a peer still costs nothing.
+* The unattended pre-roll is bounded in bytes (`ENGINE_BACKGROUND_MB`, default 64 MB), which converts to a
+  different number of pieces per copy — 256 on Debian's ISO, 16 on a 4 MiB-piece movie. It is a head window, not
+  a prefetch of the film: a torrent nobody has pressed play on stops asking once that budget is held. A pre-roll
+  that never finds a peer costs nothing beyond the announces it already made.
 * Cold seeks are the weak point, not cold starts: the head of a file benefits from every peer in the swarm
   wanting the same early pieces, while a seek to 416 MiB needs peers that hold *that* region and have not already
   filled their upload slots. Measured 3.8 s in one run and 30 s timeout in another with 36 peers connected. A

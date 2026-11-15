@@ -74,10 +74,20 @@ function rawEncode(buf) {
   return s;
 }
 
-/** Parse a compact IPv4 peer list into [{ip,port}]. */
+/**
+ * Parse a compact IPv4 peer list into [{ip,port}].
+ *
+ * Only whole 6-byte records count. A tracker that answers with a truncated tail — and several answer 4 or 5
+ * bytes past the last record when their send buffer is one packet short — used to land on `readUInt16BE` with
+ * nothing left to read, which threw inside a dgram callback and took the whole engine down: mid-press, every
+ * remaining copy of the title then reported `engine not answering … ECONNREFUSED`, and the log line right
+ * before the stack was `ERR_OUT_OF_RANGE … offset must be >= 0 and <= 3. Received 4`. A partial record is a
+ * partial record: drop it.
+ */
 function compactPeers(buf) {
   const out = [];
-  for (let i = 0; i + 5 < buf.length + 1; i += 6) {
+  if (!Buffer.isBuffer(buf)) return out;
+  for (let i = 0; i + 6 <= buf.length; i += 6) {
     const ip = buf[i] + '.' + buf[i + 1] + '.' + buf[i + 2] + '.' + buf[i + 3];
     const port = buf.readUInt16BE(i + 4);
     if (port > 0 && ip !== '0.0.0.0') out.push({ ip, port });
@@ -112,6 +122,11 @@ function udpAnnounce(target, q) {
 
     sock.on('error', (e) => finish({ error: 'udp: ' + e.message }));
     sock.on('message', (msg) => {
+      // A malformed answer costs this tracker, not the process: everything below reads fixed-width fields
+      // out of a buffer whose length comes from the network.
+      try { handle(msg); } catch (e) { finish({ error: 'udp reply unparseable: ' + e.message }); }
+    });
+    function handle(msg) {
       if (msg.length < 8) return;
       const action = msg.readUInt32BE(0);
       const rtid = msg.readUInt32BE(4);
@@ -169,7 +184,7 @@ function udpAnnounce(target, q) {
       } else {
         finish({ error: 'unexpected udp action ' + action });
       }
-    });
+    };
 
     const c = Buffer.alloc(16);
     c.writeBigUInt64BE(PROTOCOL_ID, 0);
@@ -388,4 +403,5 @@ class Trackers {
   }
 }
 
+/** Exported for the offline suite: a truncated tracker reply must cost a peer, never the process. */
 module.exports = { Trackers, announce, compactPeers, rawEncode, ANNOUNCE_TIMEOUT_MS, httpFallbackUrl, HTTP_FALLBACK, defaultExtras: () => DEFAULT_EXTRA_TRACKERS.slice() };
