@@ -55,7 +55,8 @@ const PROFILE = flag('profile', '');
 // with nothing rendering. So always enter through MainActivity and answer the picker with the D-pad.
 sh(`am force-stop ${PKG}`);
 sh(`am start -n ${PKG}/com.scenix.tv.MainActivity --es hub_url ${HUB}`); sleep(7000);
-key('KEYCODE_DPAD_CENTER', 2500);                        // profile gate -> first profile
+// The picker IS the profiles surface, so answering it would walk past the thing being measured.
+if (SCREEN !== 'profiles') key('KEYCODE_DPAD_CENTER', 2500);   // profile gate -> first profile
 toScreen();
 const where = sh('dumpsys window | grep -m1 mCurrentFocus').replace(/\r/g, '');
 console.log(`tvwalk on ${DEV}, walking ${SCREEN} in ${(where.match(/([A-Za-z]+Activity)/) || [])[1] || '?'} with ${STEPS} presses`);
