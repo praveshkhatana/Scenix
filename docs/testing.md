@@ -167,7 +167,7 @@ these at once and an overlap reddens the suite with no clue in the diff:
 
 | Owner | Ports | Env escape |
 | --- | --- | --- |
-| `check-gateway-seam.mjs` (fixtures + its hubs) | 8401–8406, 8415–8426 | `GS_ENGINE_PORT`, `GS_ADDON_PORT`, `GS_HUB_PORT` |
+| `check-gateway-seam.mjs` (fixtures + its hubs) | 8401–8406, 8415–8429 | `GS_ENGINE_PORT`, `GS_ADDON_PORT`, `GS_HUB_PORT` |
 | `check-addon-config.mjs` | 8407 | `GS_ADDON_FIXTURE_PORT` |
 | `check-client-torrent-handoff.mjs` | 8411–8413 | `CTH_PORT_A`, `CTH_PORT_B`, `CTH_ENGINE_PORT` |
 | `check-seat-liveness.mjs` | 8431 | none — hardcoded at `scripts/check-seat-liveness.mjs:202`, so a second concurrent instance gets `EADDRINUSE` |
@@ -176,9 +176,12 @@ these at once and an overlap reddens the suite with no clue in the diff:
 
 The seam uses 8401–8406 and 8415–8423 while hand-off sits in the 8407–8414 gap, so they pass side by side
 The seam uses 8401–8406 and 8415–8423 while hand-off sits in the 8407–8414 gap, so they pass side by side
-today; a new seam block at `HUB_PORT + 8…+ 11` would land on hand-off's 8411–8413 instead. Block 5f added 8424–8426 on
-the same base. A **manual** repro run never reuses a gate's defaults: take your own slice above them (8461+)
+today; a new seam block at `HUB_PORT + 8…+ 11` would land on hand-off's 8411–8413 instead. Blocks 5f and 5g added 8424–8426 and
+8427–8429 on the same base. A **manual** repro run never reuses a gate's defaults: take your own slice above them (8461+)
 and pass the env variable named in the table, so a stray `node hub/index.js` cannot be mistaken for a fixture.
+The free slice between fixtures is **8432–8440** — unless `check-seat-liveness.mjs` stops hardcoding 8431.
+`check-web-parity.mjs` defaults its own hub to **:8793**, which is a developer-hub port: run it with `--no-hub`
+or point `HUB_PORT` somewhere else when somebody's hub is already listening there.
 
 ## Known-red gates (quarantine)
 
