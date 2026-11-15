@@ -3054,7 +3054,9 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
   // The picture level this title's own sheet picked (task-10). Stated on the context BEFORE the resolve,
   // because `source-ranking` is what sorts these rows and it must score on the same level the seat filter
   // below will honour: one notion of fit, not two that can disagree about which copy suits this title.
-  ctx.qualityTier = store.qualityFor(profile.id, identity);
+  // The pin is the title's, not one file inside it: on a series this press names an episode, and the
+  // level the viewer picked was picked for the show.
+  ctx.qualityTier = store.qualityFor(profile.id, qualityCore.titleKey(identity));
   const item = await clock.time('meta', () => ctx.resolve(identity, type));
   if (!item) {
     if (addons.pendingFor(identity)) {
@@ -3291,10 +3293,11 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
   // core cannot resolve is kept as asked, so the refusal can quote it back instead of dropping it.
   const tierAsked = tierAskedRaw && tierAskedRaw !== 'auto'
     ? (qualityCore.bandOf(tierAskedRaw) || tierAskedRaw) : tierAskedRaw;
-  if (tierAsked && tierAsked !== 'auto') store.setQuality(profile.id, identity, tierAsked);
-  else if (tierAsked === 'auto') store.setQuality(profile.id, identity, null);
+  const pinKey = qualityCore.titleKey(identity);
+  if (tierAsked && tierAsked !== 'auto') store.setQuality(profile.id, pinKey, tierAsked);
+  else if (tierAsked === 'auto') store.setQuality(profile.id, pinKey, null);
   const tierChosen = tierAsked && tierAsked !== 'auto'
-    ? tierAsked : store.qualityFor(profile.id, identity);
+    ? tierAsked : store.qualityFor(profile.id, pinKey);
   // A level is only real if copies exist at it: the allowed set comes from what the shelf offers, never
   // from a hardcoded menu. Asking for a band this title has no copy in is reported, not guessed at.
   const tierReal = tierChosen && offeredTiers.some((t) => t.band === tierChosen) ? tierChosen : null;
@@ -6545,7 +6548,7 @@ async function handle(req, res) {
       // The title's own picture choice (task-10) reaches the ranking rule on this route too, so the list a
       // viewer is reading is ordered the way their next press will seat — the sheet never shows a copy as
       // "best" that the picker is going to ignore.
-      ctx.qualityTier = store.qualityFor(profile.id, identity);
+      ctx.qualityTier = store.qualityFor(profile.id, qualityCore.titleKey(identity));
       // The client knows the tile's type; passing it stops an addon guessing the wrong one.
       const item = await ctx.resolve(identity, u.searchParams.get('type'));
       if (!item) {
@@ -6596,7 +6599,7 @@ async function handle(req, res) {
         // sheet and on the TV, and neither client guesses at a release name.
         attachQuality(kept.sources || []);
         const tiers = qualityCore.tiersOffered(kept.sources || []);
-        const pinned = store.qualityFor(profile.id, identity);
+        const pinned = store.qualityFor(profile.id, qualityCore.titleKey(identity));
         kept.qualityChoice = {
           current: tiers.some((t) => t.band === pinned) ? pinned : null,
           auto: !tiers.some((t) => t.band === pinned),

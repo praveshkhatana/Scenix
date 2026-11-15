@@ -118,6 +118,12 @@ class Store {
     const next = {
       positionMs: Math.max(0, Number(patch.positionMs) || cur.positionMs || 0),
       watchedMs: Math.max(0, Number(patch.watchedMs) || cur.watchedMs || 0) + delta,
+      // The picture level picked for this title survives every heartbeat that says nothing about it.
+      // Rebuilding this object without the key would silently return a forced 720p to "auto" the moment
+      // the viewer pressed pause.
+      quality: patch.quality !== undefined
+        ? (patch.quality && patch.quality !== 'auto' ? String(patch.quality) : null)
+        : (cur.quality || null),
       // Which episode of a series this person stopped on, so the next Play press resumes that episode
       // instead of restarting S01E01 three seasons in.
       episode: patch.episode && Number(patch.episode.season) > 0 && Number(patch.episode.episode) > 0
@@ -130,6 +136,35 @@ class Store {
     this.touch(ikey);
     this._markDirty('progress');
     return next;
+  }
+
+  /**
+   * The picture level this viewer picked for THIS title, or null for "auto".
+   *
+   * Per title rather than a profile preference because that is how the complaint arrived: "when I feel
+   * that there is more buffering then allow me to change video resolution from 'auto' to my choice for
+   * that particular title". A 4K film they have the bandwidth for and a soap episode they do not are two
+   * different decisions, and a global switch would make one of them wrong tomorrow.
+   */
+  qualityFor(profileId, identity) {
+    const p = (this.progress[String(profileId)] || {})[String(identity)];
+    return p && p.quality ? p.quality : null;
+  }
+
+  setQuality(profileId, identity, tier) {
+    if (!profileId || !identity) return null;
+    const pkey = String(profileId);
+    const ikey = String(identity);
+    this.progress[pkey] = this.progress[pkey] || {};
+    const cur = this.progress[pkey][ikey] || { positionMs: 0, watchedMs: 0 };
+    // "auto" is stored as no choice at all: the record then says what the hub actually means by it,
+    // which is "no override", rather than a string every reader has to remember to special-case.
+    cur.quality = tier && tier !== 'auto' ? String(tier) : null;
+    cur.updatedAt = Date.now();
+    this.progress[pkey][ikey] = cur;
+    this.touch(ikey);
+    this._markDirty('progress');
+    return cur.quality;
   }
 
   /** Identities this profile has started but not finished, most recent first. */
