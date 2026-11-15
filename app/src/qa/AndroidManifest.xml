@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  QA builds only (`./gradlew assembleQa`, installed beside production as com.scenix.tv.qa).
+
+  A soak runs against this artifact so a test television is never handed the stable build and the
+  stable build is never overwritten by a soak. Side-by-side identity means side-by-side component
+  flags: the screen-level parity captures drive the real player and the design-system catalogue by
+  name over adb, which needs those activities exported here while `main` keeps both private and
+  `release` ships nothing exported at all (scripts/check-studio-capture-safety.mjs asserts this file
+  exposes them, because a capture target that names an activity the artifact does not contain is a
+  red gate waiting to be misread as a behaviour failure).
+
+  `tools:replace` is required on PlayerActivity: main declares it with exported=false and the
+  merger refuses a widened flag without an explicit instruction.
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <application>
+        <!-- The copy of the player a soak actually watches: same class, same code path, its own
+             application id, so a re-buffer counted on this artifact says nothing about the release
+             app's cache or its resume state. -->
+        <activity
+            android:name=".PlayerActivity"
+            android:exported="true"
+            tools:replace="android:exported" />
+        <!-- The catalogue the capture script screenshots for design parity: component-for-component
+             against the Figma states, driven by `am start` on this package. -->
+        <activity
+            android:name=".StudioActivity"
+            android:exported="true"
+            tools:replace="android:exported" />
+    </application>
+</manifest>
