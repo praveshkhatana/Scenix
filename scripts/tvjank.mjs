@@ -144,7 +144,11 @@ function parseGfx(text) {
     // gpuSamples > 0.
     gpuHist,
     gpuSamples: Object.values(gpuHist).reduce((a, v) => a + v, 0),
-    gpuOver1s: Object.entries(gpuHist).filter(([k]) => parseInt(k, 10) >= 1000).reduce((a, [, v]) => a + v, 0),
+    // The GPU ladder's last bucket is open-ended but carries the label "4950ms", so counting labels >= 1000
+    // silently calls every overflow frame a whole second of GPU work. over1s now means only the finite
+    // 1000..4900 buckets; the overflow sits in gpuOpenBucket, where all we know is "longer than 25ms".
+    gpuOver1s: Object.entries(gpuHist).filter(([k]) => parseInt(k, 10) >= 1000 && !k.startsWith('4950')).reduce((a, [, v]) => a + v, 0),
+    gpuOpenBucket: gpuHist['4950ms'] || 0,
     views: num(/\n\s*(\d+) views,/),
     renderNodesKb: (() => { const m = text.match(/([\d.]+) kB of render nodes/); return m ? parseFloat(m[1]) : 0; })(),
   };
@@ -342,7 +346,7 @@ function reportPhase(name, perf, stats) {
   console.log(`  screen   ${stats.screenBefore}${stats.screenBefore === stats.screen ? '' : ' -> ' + stats.screen}`);
   console.log(`  frames   ${stats.frames}   janky ${stats.janky} (${stats.jankyPct.toFixed(1)}%)   deadline-missed ${stats.deadlineMissed}`);
   console.log(`  cpu p50 ${stats.p50}ms  p90 ${stats.p90}ms  p95 ${stats.p95}ms      gpu p50 ${gpuStat(stats.gpuP50)} p90 ${gpuStat(stats.gpuP90)} p95 ${gpuStat(stats.gpuP95)}`);
-  console.log(`  vsync ${stats.missedVsync}  slowUI ${stats.slowUi}  bitmapUpload ${stats.slowUpload}  drawCmd ${stats.slowDraw}  inputLatency ${stats.highInput}  gpu>=1s ${stats.gpuOver1s}  ${gpuNote(stats)}`);
+  console.log(`  vsync ${stats.missedVsync}  slowUI ${stats.slowUi}  bitmapUpload ${stats.slowUpload}  drawCmd ${stats.slowDraw}  inputLatency ${stats.highInput}  gpu>=1s ${stats.gpuOver1s} gpu>25ms-open ${stats.gpuOpenBucket}  ${gpuNote(stats)}`);
   console.log(`  build    ${stats.rowBuildMs.toFixed(0)}ms of tile construction over ${stats.rowTiles} tile(s)` +
     `${stats.rowTiles === 0 ? ' (nothing new built mid-phase: the page pre-builds its rows)' : ''}` +
     `${stats.worstRow ? `  worst row "${stats.worstRow.row}": ${stats.worstRow.tiles} tiles, ${stats.worstRow.totalMs.toFixed(0)}ms` : ''}`);
@@ -542,7 +546,8 @@ for (const r of results) {
   if (r.jankyPct > lim.jankyPct) problems.push(`janky ${r.jankyPct}% > ${lim.jankyPct}%`);
   if (r.p95 > lim.p95) problems.push(`p95 ${r.p95}ms > ${lim.p95}ms`);
   if (r.skippedFrameLines > 0) problems.push(`${r.skippedFrameLines} "Skipped frames" log line(s)`);
-  if (r.gpuSamples > 0 && r.gpuOver1s > 0) problems.push(`${r.gpuOver1s} GPU frame(s) >= 1s`);
+  if (r.gpuSamples > 0 && r.gpuOver1s > 0) problems.push(`${r.gpuOver1s} GPU frame(s) in a finite >=1s bucket`);
+  if (r.gpuOpenBucket > 0) problems.push(`${r.gpuOpenBucket} GPU frame(s) past the last bucket (longer than 25ms, length unmeasurable from gfxinfo)`);
   const soft = [];
   if (r.slowDraw > 5) soft.push(`slow draw cmds ${r.slowDraw}`);
   if (r.missedVsync > 0) soft.push(`missed vsync ${r.missedVsync}`);
@@ -550,7 +555,7 @@ for (const r of results) {
   if (r.worstRow && r.worstRow.totalMs > 120) { warn++; problems.push(`a row cost ${r.worstRow.totalMs.toFixed(0)}ms of tile building`); }
   const bad = problems.length > 0;
   if (bad) fail++;
-  console.log(`  ${(bad ? 'FAIL' : 'ok  ').padEnd(5)} ${r.phase.padEnd(26)} janky ${r.jankyPct.toFixed(1).padStart(5)}%  p50 ${String(r.p50).padStart(4)}  p90 ${String(r.p90).padStart(5)}  p95 ${String(r.p95).padStart(5)}  vsync ${String(r.missedVsync).padStart(3)}  slowUI ${String(r.slowUi).padStart(4)}  upload ${String(r.slowUpload).padStart(3)}  drawCmd ${String(r.slowDraw).padStart(3)}  gpu>=1s ${r.gpuOver1s}  skippedLog ${r.skippedFrameLines}` +
+  console.log(`  ${(bad ? 'FAIL' : 'ok  ').padEnd(5)} ${r.phase.padEnd(26)} janky ${r.jankyPct.toFixed(1).padStart(5)}%  p50 ${String(r.p50).padStart(4)}  p90 ${String(r.p90).padStart(5)}  p95 ${String(r.p95).padStart(5)}  vsync ${String(r.missedVsync).padStart(3)}  slowUI ${String(r.slowUi).padStart(4)}  upload ${String(r.slowUpload).padStart(3)}  drawCmd ${String(r.slowDraw).padStart(3)}  gpu>=1s ${r.gpuOver1s}/${r.gpuOpenBucket}open  skippedLog ${r.skippedFrameLines}` +
     `${problems.length ? `   <-- ${problems.join('; ')}` : ''}${soft.length ? `   (${soft.join(', ')})` : ''}`);
 }
 if (warn) console.log(`  note     ${warn} soft warning(s): a row's tile construction cost more than one viewer-felt hitch budget (120ms)`);
@@ -559,11 +564,11 @@ const total = results.reduce((a, r) => ({
   frames: a.frames + r.frames, janky: a.janky + r.janky, jankyPct: 0,
   missedVsync: a.missedVsync + r.missedVsync, slowUi: a.slowUi + r.slowUi,
   slowUpload: a.slowUpload + r.slowUpload, slowDraw: a.slowDraw + r.slowDraw,
-  highInput: a.highInput + r.highInput, gpuOver1s: a.gpuOver1s + r.gpuOver1s,
+  highInput: a.highInput + r.highInput, gpuOver1s: a.gpuOver1s + r.gpuOver1s, gpuOpenBucket: a.gpuOpenBucket + r.gpuOpenBucket,
   skippedFrameLines: a.skippedFrameLines + r.skippedFrameLines,
-}), { frames: 0, janky: 0, jankyPct: 0, missedVsync: 0, slowUi: 0, slowUpload: 0, slowDraw: 0, highInput: 0, gpuOver1s: 0, skippedFrameLines: 0 });
+}), { frames: 0, janky: 0, jankyPct: 0, missedVsync: 0, slowUi: 0, slowUpload: 0, slowDraw: 0, highInput: 0, gpuOver1s: 0, gpuOpenBucket: 0, skippedFrameLines: 0 });
 total.jankyPct = total.frames ? Math.round((total.janky / total.frames) * 1000) / 10 : 0;
-console.log(`\nTOTAL  frames ${total.frames}  janky ${total.janky} (${total.jankyPct}%)  vsync ${total.missedVsync}  slowUI ${total.slowUi}  uploads ${total.slowUpload}  drawCmd ${total.slowDraw}  inputLatency ${total.highInput}  gpu>=1s ${total.gpuOver1s}  skippedLog ${total.skippedFrameLines}`);
+console.log(`\nTOTAL  frames ${total.frames}  janky ${total.janky} (${total.jankyPct}%)  vsync ${total.missedVsync}  slowUI ${total.slowUi}  uploads ${total.slowUpload}  drawCmd ${total.slowDraw}  inputLatency ${total.highInput}  gpu>=1s ${total.gpuOver1s}/${total.gpuOpenBucket}open  skippedLog ${total.skippedFrameLines}`);
 
 if (COMPARE && existsSync(COMPARE)) {
   try {
