@@ -46,6 +46,8 @@ const PKG = process.env.PKG || 'com.scenix.tv.debug';
 const HUB = process.env.HUB_URL || 'http://10.0.2.2:8791';
 const ADB = process.env.ADB || 'adb';
 const STEPS = Math.max(1, parseInt(flag('steps', '6'), 10));
+// Household profile id to launch straight into Browse with; without it a cold start answers the picker.
+const PROFILE = flag('profile', '');
 const PHASES = (flag('phases', 'boot,home,shelf,detail,search')).split(',').map((s) => s.trim()).filter(Boolean);
 const JSON_OUT = opt('json');
 const COMPARE = opt('compare');
@@ -379,16 +381,21 @@ if (!PHASES.includes('boot')) {
   console.log(`tvjank: boot skipped — expecting ${PKG} already on Home on ${DEV}`);
   if (!here.endsWith('.BrowseActivity')) {
     console.log(`tvjank: WARNING focus is on ${here || 'nothing'}; the walk drives THAT surface, so the numbers below` +
-      ' belong to the wrong screen (use --phases boot,... to land on Home first)');
+      ' belong to the wrong screen (use --phases boot,... to land on Home first, or --profile <id>' +
+      ' to open Browse directly — a cold start always stops at the profile picker, and a bare Browse redirects back to it)');
   }
 } else {
   shell(`am force-stop ${PKG}`);
   sleep(800);
   const t0 = Date.now();
-  adb('shell', 'am', 'start', '-W', '-n', `${PKG}/com.scenix.tv.MainActivity`, '--es', 'hub_url', HUB);
+  // A cold start always lands on the profile picker, and Browse launched bare redirects back to it — so a run that
+  // means to price Home has to say which household it is in. --profile <id> goes straight to Browse with that
+  // profile selected; without it, the D-pad CENTER below answers the picker.
+  if (PROFILE) adb('shell', 'am', 'start', '-W', '-n', `${PKG}/com.scenix.tv.BrowseActivity`, '--es', 'hub_url', HUB, '--es', 'profile', PROFILE);
+  else adb('shell', 'am', 'start', '-W', '-n', `${PKG}/com.scenix.tv.MainActivity`, '--es', 'hub_url', HUB);
   gfxReset();
   sleep(1200);
-  key('KEYCODE_DPAD_CENTER', 400);                 // profile gate ("Who's watching?") → first profile
+  if (!PROFILE) key('KEYCODE_DPAD_CENTER', 400);         // profile gate ("Who's watching?") → first profile
   const reached = waitForActivity('BrowseActivity');
   const launchMs = Date.now() - t0;
   sleep(3000);                                     // hero art and the first rails land a beat later

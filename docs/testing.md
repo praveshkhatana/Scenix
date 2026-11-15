@@ -97,7 +97,7 @@ no registration step anywhere.
 | `scripts/check-web-settings-control-centre.js` | quick | browser Settings stays a control centre, not API buckets |
 | `hub/test/addon-url-validation.mjs` | slow | the install route turns an arbitrary string into a safe source |
 | `hub/test/play-decision-ladder.mjs` | slow | a Play answer is one the player can act on end to end — including media3's open-ended `bytes=N-` form, which must be answered 206 with the rest of the file (it has been answered **416** under load, so the assertion stays), and a cold press of a title nothing has opened, which is measured and printed rather than asserted |
-| `hub/test/play-rate-memo.mjs` | slow | a remembered throughput number changes what Play does, not just what it prints — presses a ~1 Mbps fixture copy four times and asserts that a memo older than nothing is obeyed (no second measurement, and the refusal appears in `tried[]`), while pinning out loud that the *drop* rule has no trigger reachable over HTTP today (see the note in the gate header) |
+| `hub/test/play-rate-memo.mjs` | slow | a remembered throughput number changes what Play does, not just what it prints — presses a ~1 Mbps fixture copy and asserts that a standing memo is obeyed (no second measurement, and the refusal appears in `tried[]`), then forces the opposite ordering through `POST /app/v1/gateway/forget` and requires exactly one `PLAY RATE MEMO DROPPED` reading `measured=… ago > prepared=… ago` followed by a fresh measurement. It pins the route itself in both spellings (body and `?hash=`) and its 400 for a malformed hash: without that route the ordering rule has no trigger reachable from outside the process |
 | `hub/test/readahead-buffer-math.mjs` | quick | the cushion in front of the player stays a cushion, and a request with no Range header is never answered as an unsatisfiable range (`c51e778`) — the gate parks the window past the end of a 20 MB copy and makes the host refuse every front-of-file chunk, which is the state that branch exists for; reverting only its `want.ranged &&` guard turns this gate red, deterministically. Block 5e forces the mirror-image state — the copy just delivered end to end, then an open-ended range that starts at byte zero — because the same bad answer appeared intermittently over HTTP and only deterministically here |
 Two cautions, both about the gap between "discovered" and "actually running in CI":
 
@@ -411,3 +411,12 @@ title inside the same hub** rather than booting a second hub — a second boot p
 catalogue warming waited on `v3-cinemeta.strem.io`, and the gate then died in its own watchdog with every byte
 phase finished. The ladder asserts the *recovery* — a second read must answer completely —
 and prints the cold behaviour so the play-startup hazard stays visible without turning the suite red for it.
+
+**A per-entry window must be cut on silence, not on a span name.** `scripts/tvwarm.mjs` compares one cold Settings
+entry with a same-process re-entry, and its first version split the probe log at each `span settings.rows cat` line.
+That line fires in the *middle* of an entry — the eager pass — so the previous entry's deferred work
+(`settings.rows.later`, the below-the-fold plates) was counted into the next entry: 640.2 ms vs 913.0 ms looked like
+"re-entry costs more", when the real pair at the same scale was 34.6 vs 25.6 ms. The split now triggers on a gap of
+`--gap` ms (default 2500) between consecutive probe timestamps, because the walk out and back is what separates the
+entries. Any harness that prices "per visit" work shares this trap: a marker chosen for readability can sit inside the
+thing being measured, and it always mis-attributes the tail of the earlier pass forward.

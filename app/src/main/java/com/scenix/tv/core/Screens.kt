@@ -89,15 +89,23 @@ object Screens {
         onClick: () -> Unit,
     ): View {
         val radius = listRadius(app)
+        // Four identical density conversions per row became two: the same px() result was computed for
+        // the left and right padding twice over in the conditional below.
+        val padX = if (app.theme.focusRowScale > 1f) app.theme.px(40f) else null
+        val padStart = padX ?: app.theme.px(28f)
+        val padEnd = padX ?: app.theme.px(22f)
+        val padY = app.theme.px(14f)
+        // The resting plate is built once and reused as the unfocused paint in the glow path below;
+        // this used to call rowFill(app) a second time per glow row.
+        val restingPlate = rowFill(app)
         val row = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             minimumHeight = listHeight(app)
             // A pack that lifts its rows on focus needs extra inset so a scaled plate cannot
             // carry the label past the screen edge (owner round 5 asked for the zoom).
-            setPadding(app.theme.px(if (app.theme.focusRowScale > 1f) 40f else 28f), app.theme.px(14f),
-                app.theme.px(if (app.theme.focusRowScale > 1f) 40f else 22f), app.theme.px(14f))
-            background = rowFill(app)
+            setPadding(padStart, padY, padEnd, padY)
+            background = restingPlate
             isFocusable = true
             isClickable = true
             // Rows are a single remote control, even though their visible label, note and value are
@@ -142,7 +150,7 @@ object Screens {
         // halo is deliberately soft, which left Glass/Apple rows with no visible state (owner:
         // "only Kids has better visibility"). Every pack now gets the same unambiguous row focus:
         // the pack's focused plate plus its ring colour, stated on the row itself.
-        val base = rowFill(app)
+        val base = restingPlate
         val ring = app.theme.focusRingColor
         val focusedPlate = Views.rounded(
             app.theme.colorOr("listFillFocused", app.theme.surface2),
@@ -205,12 +213,21 @@ object Screens {
                 ringOn.layoutParams = lp
             }
         }
+        // Walking a long list used to re-create both plates on every focus move: `rowFillFocused(app)`
+        // and `rowFill(app)` each allocate a GradientDrawable and re-read the pack's tokens, so the
+        // cost was charged per key press rather than per row built. Take the resting paint from the
+        // row as wrapped (that is what the caller painted, including avatar plates) and build the deep
+        // plate at most once per row.
+        val resting = row.background
+        var deepPlate: android.graphics.drawable.Drawable? = null
+        var deepResolved = false
         Focus.attach(wrap, ringOn, app, radius,
             scale = app.theme.focusRowScale > 1f, scaleTo = app.theme.focusRowScale,
             elevate = false, glowInset = glowPad, control = true, onClick = onClick,
             onFocus = { has ->
-                val deep = rowFillFocused(app)
-                if (deep != null) row.background = if (has) deep else rowFill(app)
+                if (!deepResolved) { deepResolved = true; deepPlate = rowFillFocused(app) }
+                val deep = deepPlate
+                if (deep != null) row.background = if (has) deepPlate else resting
             })
         return wrap
     }
@@ -351,13 +368,19 @@ object Screens {
         // In a glow pack the row stands in the panel's own halo language; on a light panel a flat
         // keyline disappears, so the row also rides a focus plate — the same tint the selected
         // row carries — giving every picker option a visible, unambiguous focused state.
+        // A picker is rebuilt per typed chunk and walked with the D-pad, so this closure used to run
+        // Views.rounded on every focus gain — one GradientDrawable plus token reads per press. Build it
+        // at most once per option; unselected options that never receive focus still allocate nothing.
+        var focusPlate: android.graphics.drawable.Drawable? = null
         Focus.attach(row, row, app, radius, scale = false, elevate = false,
             glowInset = app.theme.focusGlowInsetSm, control = true,
             onFocus = { has ->
                 if (selected) labelView.setTextColor(if (has) onBandInk else valueInk)
-                else row.background =
-                    if (has) Views.rounded(app.theme.colorOr("listFillFocused", app.theme.surface2), radius)
-                    else null
+                else if (has) {
+                    if (focusPlate == null) focusPlate = Views.rounded(
+                        app.theme.colorOr("listFillFocused", app.theme.surface2), radius)
+                    row.background = focusPlate
+                } else row.background = null
             })
         return row
     }

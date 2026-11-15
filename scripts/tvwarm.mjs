@@ -71,12 +71,24 @@ key('KEYCODE_BACK', 2500);
 for (let i = 0; i < 4; i++) { key('KEYCODE_DPAD_UP', 300); if (/home|movies|series|games|live|search|setting/i.test(focusLabel())) break; }
 toSettings();
 console.log(`  entry 2 (same process)  ${topActivity()}`);
-const all = sh('logcat -d -s ScenixPerf:I *:S').replace(/\r/g, '').split('\n')
-  .filter((l) => l.includes('I ScenixPerf: ')).map((l) => l.split('I ScenixPerf: ')[1].trim());
-const cuts = all.map((l, i) => (l.startsWith('span settings.rows cat') ? i : -1)).filter((i) => i >= 0);
-if (cuts.length < 2) console.log(`  NOTE only ${cuts.length} Settings entry captured — the comparison needs two`);
+const raw = sh('logcat -d -s ScenixPerf:I *:S').replace(/\r/g, '').split('\n').filter((l) => l.includes('I ScenixPerf: '));
+// Split entries by silence, not by a span name. The first version cut on `span settings.rows cat`, but that line
+// fires mid-entry (the eager pass), so the previous entry's deferred spans landed in the next window and the second
+// entry read ~1.6x more expensive than it was — an artifact of my own slicing, not a property of the device.
+const stamps = raw.map((l) => { const m = l.match(/^(\d\d)-(\d\d) (\d\d):(\d\d):(\d\d)\.(\d\d\d)/); return m ? Date.UTC(2000, +m[1] - 1, +m[2], +m[3], +m[4], +m[5]) : NaN; });
+const all = raw.map((l) => l.split('I ScenixPerf: ')[1].trim());
+const GAP_MS = parseInt(argv.includes('--gap') ? argv[argv.indexOf('--gap') + 1] : '2500', 10);
+const cuts = [];
+for (let i = 1; i < all.length; i++) {
+  if (Number.isFinite(stamps[i]) && Number.isFinite(stamps[i - 1]) && stamps[i] - stamps[i - 1] >= GAP_MS) cuts.push(i);
+}
+if (all.length) cuts.unshift(0);
+if (cuts.filter((c) => all.slice(c).some((l) => l.startsWith('span settings.rows'))).length < 2) console.log('  NOTE fewer than 2 Settings entries captured — this comparison needs two');
 cuts.forEach((c, n) => {
   const end = n + 1 < cuts.length ? cuts[n + 1] : all.length;
-  console.log(`  ENTRY ${n + 1}: ${tally(all.slice(Math.max(0, c - 40), end))}`);
+  const w = all.slice(c, end);
+  if (!w.some((l) => l.startsWith('span settings.'))) return;      // a window with no Settings work is not an entry
+  const when = Number.isFinite(stamps[c]) ? `+${((stamps[c] - stamps[cuts[0]]) / 1000).toFixed(1)}s` : '';
+  console.log(`  ENTRY ${n + 1} @ ${when}: ${tally(w)}`);
 });
 for (const p of ['debug.scenix.perf', 'debug.scenix.perf.ms']) sh(`setprop ${p} ''`);
