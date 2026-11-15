@@ -108,6 +108,9 @@ const remote = require('./core/remote');
 const ratings = require('./core/ratings');
 const castApi = require('./core/cast');
 const probe = require('./core/probe');
+// The one grade/band parser, shared with rules/source_ranking.js and core/addons.js so a release name
+// means the same thing on the shelf, in the picker, on the web sheet and on the TV (task-10).
+const qualityCore = require('./core/quality');
 const webui = require('./core/webui');
 const { origin } = require('./core/origin');
 // What a copy actually contains (core/media.js) and how to re-wrap it for a browser (core/remux.js).
@@ -164,7 +167,11 @@ const SEARCH_MAX = Number(process.env.SEARCH_MAX || 60);
 const CATALOG_OPTIONS_BUDGET_MS = Number(process.env.CATALOG_OPTIONS_BUDGET_MS || 600);
 // A person typed this, so it is worth a round trip; a home row is never allowed one.
 const SEARCH_BUDGET_MS = Number(process.env.SEARCH_BUDGET_MS || 3000);
-const ALT_MAX = Number(process.env.ALT_MAX || 9);
+// The Quality sheet's length cap. Nine was a layout convenience and became a hidden-option bug: a title
+// with thirty copies on the shelf showed nine of them, and the owner's request was "all source must be
+// there with proper peer counts + media resolution". The cap now only bounds one response's bytes — it no
+// longer decides which copies exist — because nothing is dropped for being unmeasured or unpeered.
+const ALT_MAX = Number(process.env.ALT_MAX || 24);
 // The picker's own budgets. `PLAY_TOTAL_BUDGET_MS` is how long one Play press may spend looking for a
 // link that actually answers; `GATEWAY_DELIVER_MS` is how long a single cold torrent is allowed to
 // prove it can put bytes on the wire. Both are generous on purpose: a viewer waiting 8s for a film
@@ -2105,6 +2112,10 @@ function attachTracks(sources, want, streamId) {
     s.audioTracks = (entry.audioTracks || []).map((t) => ({ ...t }));
     s.subtitleTracks = (entry.subtitleTracks || []).map((t) => ({ ...t }));
     if (entry.video && entry.video.codec) s.videoCodec = entry.video.codec;
+    // The picture the file actually draws. This is the only quality fact worth more than the uploader's
+    // words: a row named `1080p` that carries a 720x576 stream is a mislabel, and core/quality.js lets this
+    // number overrule the name (`bandFrom: 'probe'`) instead of trusting the label twice.
+    if (entry.video && Number(entry.video.height) > 0) s.heightPx = Number(entry.video.height);
     // The same facts in the shape a list row can render and a picker can grey out without walking the
     // track arrays: which languages this file states its audio and subtitles are in, and that they came
     // from the file rather than from the uploader's filename.
@@ -2751,15 +2762,44 @@ function labelNamesOtherTitle(label, title) {
  * MP4` says nothing about the picture, and the app's source rows need one word the viewer can
  * compare copies by. Order of trust: the addon's own field, then the label, then the tagline.
  */
-function resolutionOf(source) {
-  const direct = String((source && source.quality) || '').match(/(\d{3,4})[pP]/);
-  if (direct) return direct[1].toUpperCase() + 'P';
-  for (const field of ['label', 'tagline']) {
-    const m = String((source && source[field]) || '').match(/\b(\d{3,4})[pP]\b/i);
-    if (m) return m[1].toUpperCase() + 'P';
+/**
+ * Attach the two quality facts that stop a row being just a string: `band` (the picture size — probed when
+ * a file has been measured, otherwise read off the release name) and `grade` (how that picture was made:
+ * camcorder, DVD screener, web rip, BluRay). One parser for both, core/quality.js, shared with the ranking
+ * rule and the picker, so `2160p · CAM` on a sheet and the copy the walk seats say the same thing.
+ * Unknowns stay absent: an unlabelled row is not a low-grade row.
+ */
+function attachQuality(sources) {
+  for (const s of sources) {
+    if (!s) continue;
+    // A row measured after it was labelled must be graded again: `1080p BluRay` in the uploader's name and
+    // a file that actually draws 720 lines is a mislabel, and the tier filter would otherwise seat a 720-row
+    // under a "1080p" heading. Cheap (a regex over strings the row already carries) and idempotent.
+    const q = qualityCore.describe(s, s.heightPx);
+    s.band = q.band;
+    s.bandRank = q.bandRank;
+    s.bandFrom = q.bandFrom;
+    s.grade = q.grade;
+    s.gradeName = q.gradeName;
+    s.gradeRank = q.gradeRank;
+    s.gradeFrom = q.gradeFrom;
+    // The peer count, stated once for every surface under one name. Add-ons spell it `seeders`, an engine
+    // reports what it has seen, and a client should not have to know which of the three spoke. Unknown
+    // stays absent rather than becoming 0 — "nobody counted" and "nobody is sharing" are different answers
+    // to a viewer holding a remote.
+    const peers = qualityCore.peersOf(s);
+    if (peers !== null) s.peers = peers;
+    if (q.resolution || s.resolution) s.resolution = q.resolution;
   }
-  const wide = String((source && source.label) || '').match(/\b(4K|UHD)\b/i);
-  return wide ? '2160P' : null;
+  return sources;
+}
+
+function resolutionOf(source) {
+  // One parser for every surface (core/quality.js): the initials a row prints come from the same band the
+  // ranking rule scores on and the manual switch offers, so `1080P` on the sheet, `1080p` in the picker and
+  // the tier the viewer can choose are the same statement about the same file.
+  const q = qualityCore.describe(source, source && source.heightPx);
+  return q.resolution;
 }
 
 /**
@@ -2846,9 +2886,25 @@ function listAlternatives(candidates, source, title, ep = null) {
     nameIsntTheTitle(labelOf(s), title) && !statesTheEpisode(labelOf(s), ep)
       ? Object.assign({}, s, { mislabeled: true }) : s
   ));
+  // Best first, exactly as the ranking rule left it, with mislabelled copies after the honest ones. This
+  // function reorders nothing else: "sorted best-first but never hiding options" means the order comes from
+  // the rules and the list stays whole.
   flagged.sort((a, b) => (a.mislabeled === true ? 1 : 0) - (b.mislabeled === true ? 1 : 0));
   return flagged.slice(0, ALT_MAX).map((s) => {
-    const o = s.resolution ? s : Object.assign({}, s, { resolution: resolutionOf(s) });
+    const q = qualityCore.describe(s, s.heightPx);
+    const o = Object.assign({}, s, {
+      // Every row states its size class and its source print, in the same words the picker ranked on. An
+      // unknown stays absent rather than becoming an empty box or a made-up grade.
+      resolution: s.resolution || q.resolution,
+      band: s.band || q.band,
+      grade: s.grade || q.grade,
+      gradeName: s.gradeName || q.gradeName,
+      // The swarm count as the last answer stated it, and `null` renders as "peers unknown", never as 0.
+      // The live count for a copy nobody has opened yet costs an engine round trip per row, so this route
+      // never pays one: the walk's own `engineHoldings` reads the engine's whole list in a single call and
+      // logs `PLAY ENGINE HELD shelf=N engine=N usable=N`, which is where tonight's numbers come from.
+      peers: qualityCore.peersOf(s),
+    });
     // The picker needs to say which copy speaks the household's language before anyone presses it.
     // Measured tracks only - a filename claim ("Hindi Dub") is not evidence, same rule as hasAudioTrack.
     const langs = (Array.isArray(o.audioTracks) ? o.audioTracks : [])
@@ -2857,6 +2913,33 @@ function listAlternatives(candidates, source, title, ep = null) {
     if (!uniq.length) return o;
     return o === s ? Object.assign({}, o, { audioLanguages: uniq }) : Object.assign(o, { audioLanguages: uniq });
   });
+}
+
+/**
+ * The Quality control's state, in the shape both clients draw it from: the level this title is pinned to
+ * (`current`, null when the hub is choosing), and the levels its copies can honestly be switched to.
+ * `detail`/`nextAction` are what make a refusal inside a pinned level actionable instead of mysterious —
+ * "the 1080p copies you picked did not start" is a different problem from "this title has nothing", and
+ * the viewer holding the remote is the only one who can decide whether to drop a level.
+ */
+function qualityBody(q) {
+  if (!q) return null;
+  return {
+    current: q.applied || null,
+    auto: !q.applied,
+    asked: q.asked || null,
+    unavailable: q.chosen && !q.applied ? q.chosen : null,
+    offered: q.offered || [],
+  };
+}
+
+/** A sentence naming the other levels this title really has, for a refusal that stayed inside one tier. */
+function tierAdvice(q) {
+  if (!q || !q.applied || !(q.offered || []).length) return null;
+  const others = q.offered.filter((t) => t.band !== q.applied);
+  if (!others.length) return null;
+  return 'The ' + q.applied + ' copies you chose are the only ones this press will try. Other levels this'
+    + ' title has: ' + others.map((t) => t.name + ' (' + t.count + ')').join(', ') + '.';
 }
 
 /**
@@ -2886,6 +2969,12 @@ function playClock(identity) {
       log('PLAY TIMING', identity, 'total=' + (Date.now() - start) + 'ms',
         'status=' + ((answer && answer.status) || '?'),
         'sources=' + counts.sources, 'seats=' + counts.seats, 'tries=' + counts.tries,
+        // A press that seated inside a level the viewer picked must say so on the same line: "the 1080p
+        // choice buffered" and "auto chose 1080p and buffered" are different bugs to chase.
+        ...(this.quality && this.quality.applied
+          ? ['tier=' + this.quality.applied
+            + ' copies=' + (this.quality.offered.find((t) => t.band === this.quality.applied) || {}).count]
+          : []),
         parts.join(' ').slice(0, 300));
     },
   };
@@ -2962,6 +3051,10 @@ async function pickAndPlay(identity, profile, wanted, type, opts = {}) {
 
 async function pickMeasured(identity, profile, wanted, type, opts, clock) {
   const ctx = makeCtx(profile, META_BUDGET_MS);
+  // The picture level this title's own sheet picked (task-10). Stated on the context BEFORE the resolve,
+  // because `source-ranking` is what sorts these rows and it must score on the same level the seat filter
+  // below will honour: one notion of fit, not two that can disagree about which copy suits this title.
+  ctx.qualityTier = store.qualityFor(profile.id, identity);
   const item = await clock.time('meta', () => ctx.resolve(identity, type));
   if (!item) {
     if (addons.pendingFor(identity)) {
@@ -3162,6 +3255,11 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
   // all, so a hub with PROBE_ENABLED=0 answers exactly as it did before any of this existed — except
   // that when the files themselves stated a language, ranking on that is worth the pass, and the rule
   // still refuses to invent a status or tagline without a measurement.
+  // Grade every copy the ranking is about to score, not only the ones an addon's parseStream labelled: a
+  // debrid row, a built-in engine file and an adaptive ladder reach this point by other routes, and the rule
+  // ranks on `band`/`gradeRank`. Runs before the rerank pass so the sheet order and the seat order come from
+  // the same reading of the same names.
+  attachQuality(sources);
   if (probe.ENABLED || attached) {
     await clock.time('rerank', () => rerank(kept, ctx));
     sources = kept.sources || sources;
@@ -3176,11 +3274,45 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
   // copy exists. It stays in the candidate list only when a title has no picture at all.
   const videoPool = broad.filter((s) => !(s.audioOnly === true || s.kind === 'audio'));
   const candidates = videoPool.length ? videoPool : broad;
+  // Every copy this press can reach gets its two quality facts attached once, here, from the one parser
+  // (core/quality.js): what band it is (`2160p`, read from the file if it has been probed, otherwise from
+  // the release name) and how the picture was made (`grade`: CAM → BluRay). Debrid copies, built-in engine
+  // rows and adaptive ladders arrive through paths that never went through an addon's parseStream, so this
+  // is where a row stops being a label each client interprets for itself.
+  attachQuality(candidates);
+  // The manual switch: "allow me to change video resolution from 'auto' to my choice for that particular
+  // title". The tier is this title's own stored choice unless the press names one now, and the choice is
+  // remembered per profile+identity so the next press of this film honours it without being asked again.
+  const offeredTiers = qualityCore.tiersOffered(candidates);
+  const tierAskedRaw = opts.quality !== undefined && opts.quality !== null
+    ? String(opts.quality).trim().toLowerCase() : null;
+  // Clients spell the same shelf of copies different ways — "4k", "uhd", "2160p". Canonicalise once, here,
+  // so the stored pin, the seat filter below and the ranking rule all compare one word. A spelling this
+  // core cannot resolve is kept as asked, so the refusal can quote it back instead of dropping it.
+  const tierAsked = tierAskedRaw && tierAskedRaw !== 'auto'
+    ? (qualityCore.bandOf(tierAskedRaw) || tierAskedRaw) : tierAskedRaw;
+  if (tierAsked && tierAsked !== 'auto') store.setQuality(profile.id, identity, tierAsked);
+  else if (tierAsked === 'auto') store.setQuality(profile.id, identity, null);
+  const tierChosen = tierAsked && tierAsked !== 'auto'
+    ? tierAsked : store.qualityFor(profile.id, identity);
+  // A level is only real if copies exist at it: the allowed set comes from what the shelf offers, never
+  // from a hardcoded menu. Asking for a band this title has no copy in is reported, not guessed at.
+  const tierReal = tierChosen && offeredTiers.some((t) => t.band === tierChosen) ? tierChosen : null;
+  // The rule that ranked these very rows must score on the same level this press will seat on, or the sheet
+  // and the walk disagree about which copy "fits" — one notion of fit, stated once on the context.
+  ctx.qualityTier = tierReal;
+  if (tierChosen && !tierReal) {
+    log('PLAY TIER UNAVAILABLE', identity, 'asked=' + tierChosen,
+      'offered=' + (offeredTiers.map((t) => t.band).join(',') || 'none'));
+  }
+  clock.quality = { asked: tierAsked, chosen: tierChosen || null, applied: tierReal, offered: offeredTiers };
   const prefAudio = (prefs.resolve(profile).audioLanguages || []).map((c) => media.langOf(c));
-  let source = candidates[0];
-  // `explicit` means the viewer named one copy by id or label. It changes the whole walk below:
-  // an explicit copy is played or refused, never swapped for the automatic pick.
+  // `explicit` means the viewer named one copy by id or label. It changes the whole walk below: an
+  // explicit copy is played or refused, never swapped for the automatic pick — and it outranks a quality
+  // tier too, because clicking one copy is the more specific instruction of the two. Settled before the
+  // seats are cut for the same reason.
   let explicit = false;
+  let source = candidates[0];
   const wantsExact = !!(wanted && (wanted.id || wanted.label));
   if (wanted) {
     // The id is the exact handle the picker sent. Label/provider are only fallbacks: several copies
@@ -3208,6 +3340,14 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
       identity,
     } };
   }
+  // The viewer picked a level; this press seats inside it. Quietly falling back a level is what would make
+  // the control useless — "a chosen resolution is honoured absolutely… buffers there until the viewer
+  // switches" — so out-of-tier copies stay on the sheet and in every refusal (the switch has to be able to
+  // reach them, and a refusal that names what else exists is a shorter road back to a playing film) but
+  // take no seat here.
+  const tierSeats = tierReal && !explicit
+    ? candidates.filter((s) => s.band === tierReal) : candidates;
+  if (!tierSeats.length) source = candidates[0];
   const addonOf = (s) => registry.byId[s && s._addon];
   // Which wrapper the caller can read — settled BEFORE the picker runs, because the speed bar a copy has
   // to clear is a property of the client as much as of the file (PLAY_NATIVE_HEADROOM_SCALE explains why
@@ -3283,10 +3423,13 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
    * report peers is a formatting fact about the shelf, not a verdict on the copy.
    */
   const seedersOf = (s) => {
-    const stated = Number(s && s.seeders);
+    // `Number(null)` is 0, so a shelf row that states no count must be tested before it is converted —
+    // otherwise "this add-on does not report peers" is filed with "this swarm has nobody in it", and a
+    // copy loses its seat to a number nobody ever counted. core/quality.js answers null for unknown.
+    const stated = qualityCore.peersOf(s);
     const h = engineHeld(s);
     const seen = h ? Number(h.peers) : NaN;
-    if (Number.isFinite(stated) && stated >= 0) {
+    if (stated !== null) {
       return Number.isFinite(seen) && seen > stated ? seen : stated;
     }
     return Number.isFinite(seen) ? seen : null;
@@ -3354,7 +3497,11 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
     }
     await engineHoldings(want, identity, held);
   }
-  const seated = candidates.slice().sort((a, b) => rankDown(a) - rankDown(b));
+  const seated = tierSeats.slice().sort((a, b) => rankDown(a) - rankDown(b)
+    // Inside one picture level the owner's own order decides who gets a seat: smaller file first, then
+    // the healthier swarm (core/quality.js). Bitrate ramps slowly at the start of a torrent, so the copy
+    // that has to move fewer bytes is the one that reaches playable first.
+    || qualityCore.withinTierCompare(a, b));
   // The whole ranked walk is kept: an ordinary press only seats PLAY_MAX_TRIES copies, but a minted link
   // refused below may wake one more copy from further down the same ranking (bounded by the retry count).
   const ranked = explicit ? [source] : seated.slice();
@@ -3401,13 +3548,22 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
   // never promotes past a rankDown tier, and it reads prefAudio, the same resolved household list the
   // answer stage uses, so there is one source for the number.
   const wantLang = (Array.isArray(prefAudio) ? prefAudio : []).filter(Boolean);
-  const langSeat = (x) => {
+  const langSeat = (x) => langRung(x);
+  const probedCopies = (list) => list.filter((x) => Array.isArray(x && x.audioTracks) && x.audioTracks.length);
+  // Which rung of the household's ordered list each copy actually satisfies. The owner's setting is
+  // "1. Hindi -> 2. English -> default", an ORDER tried rung by rung, and a set test broke it: with
+  // ['hin','eng'] an English-only copy counted as carrying the request through its second rung and was
+  // never demoted, which is the owner's "i selected hindi but it played english anyway".
+  const langRung = (x) => {
     if (!wantLang.length) return 0;
     const tracks = x && Array.isArray(x.audioTracks) ? x.audioTracks : [];
-    if (!tracks.length) return 0;                 // nothing measured: no opinion either way
-    return wantLang.some((l) => hasAudioTrack(x, l)) ? 0 : 1;
+    if (!tracks.length) return 0;                     // unprobed: no opinion, ranking alone decides
+    for (let i = 0; i < wantLang.length; i++) if (hasAudioTrack(x, wantLang[i])) return i;
+    return wantLang.length;                            // probed and carries none of them
   };
-  const langCarries = (list) => list.filter((x) => wantLang.length && Array.isArray(x && x.audioTracks)
+  const firstRungCarries = (list) => list.filter((x) => Array.isArray(x && x.audioTracks)
+    && x.audioTracks.length && hasAudioTrack(x, wantLang[0])).length;
+  const anyRungCarries = (list) => list.filter((x) => Array.isArray(x && x.audioTracks)
     && x.audioTracks.length && wantLang.some((l) => hasAudioTrack(x, l))).length;
   const fitRank = (s) => {
     // On this device a copy larger than its free cache minus the reserve it keeps for everything else
@@ -3469,8 +3625,13 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
       // "why did the 1080p lose" is answered from the line too. Unprobed copies are counted as unknown
       // rather than as missing.
       + ' | langs=' + (wantLang.length ? wantLang.join(',') : 'none-asked')
-      + ' carry=' + langCarries(queue)
-      + '/' + queue.filter((x) => Array.isArray(x && x.audioTracks) && x.audioTracks.length).length);
+      // Both counts, because they answer different questions: how many seats satisfy the request at all,
+      // and how many satisfy its FIRST rung - the difference between the two is exactly the set-vs-order
+      // bug this rule used to have, and it is the number to read when a household's fallback language wins.
+      + ' carry=' + (wantLang.length ? anyRungCarries(queue) : 0)
+      + '/' + probedCopies(queue).length
+      + ' carry-first=' + (wantLang.length ? firstRungCarries(queue) : 0)
+      + '/' + probedCopies(queue).length);
   }
   // An explicit copy is the only copy this press may start: "try this copy" is a person's decision,
   // and the answer is either that copy or an honest refusal. Copies past the first seats are only
@@ -4347,6 +4508,7 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
       nextAction: 'Turn on P2P streaming in the hub (set GATEWAY=http with a torrent engine) or connect'
         + ' a debrid account, then try again.',
       magnet: (magnetOnly.o && magnetOnly.o.url) || null,
+      quality: qualityBody(clock.quality),
       tried,
       alternatives: listAlternatives(candidates, magnetOnly.cand, kept.title, ep),
     } };
@@ -4443,6 +4605,7 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
       addons.forgetStreams(identity);
       return { status: 503, body: {
         error: 'warming', warming: true, retryAfterMs: 1500, identity, tried,
+        quality: qualityBody(clock.quality),
         detail: 'the copies this hub was told about had no address behind them; asking the addons again',
       } };
     }
@@ -4457,7 +4620,9 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
         identity, title: kept.title || null,
         detail: 'The copies of this title were refused by their host (blocked or unavailable from this'
           + ' hub).',
-        nextAction: 'Try another copy in Quality, or add a direct source that will serve this hub.',
+        nextAction: tierAdvice(clock.quality)
+          || 'Try another copy in Quality, or add a direct source that will serve this hub.',
+        quality: qualityBody(clock.quality),
         tried,
         alternatives: listAlternatives(candidates, source, kept.title, ep),
       } };
@@ -4472,7 +4637,10 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
     if (silenceOnly) {
       return { status: 503, body: {
         error: 'warming', warming: true, retryAfterMs: 2500, identity, tried,
-        detail: 'every copy answered too slowly to measure; they stay candidates, not verdicts',
+        quality: qualityBody(clock.quality),
+        detail: 'every copy answered too slowly to measure; they stay candidates, not verdicts'
+          + (clock.quality && clock.quality.applied
+            ? ' — still inside the ' + clock.quality.applied + ' you chose for this title' : ''),
       } };
     }
     return { status: 404, body: {
@@ -4480,7 +4648,9 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
       code: 'no-copy',
       identity, title: kept.title || null,
       detail: 'The hub found copies of this title, but none of them could be opened as a stream.',
-      nextAction: 'Try another copy in Quality, or add a source that serves direct video.',
+      nextAction: tierAdvice(clock.quality)
+        || 'Try another copy in Quality, or add a source that serves direct video.',
+      quality: qualityBody(clock.quality),
       tried,
       alternatives: listAlternatives(candidates, source, kept.title, ep),
     } };
@@ -5231,6 +5401,12 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
     out.picked = Object.assign({}, out.picked, { resolution: resolutionOf(source) });
   }
   out.alternatives = listAlternatives(candidates, source, kept.title, ep);
+  // The Quality control's own state: what level this title is pinned to (null = auto), and the levels it
+  // can honestly be switched to, counted from the copies that exist. Nothing hardcoded on the client.
+  out.quality = Object.assign(qualityBody(clock.quality) || {
+    current: null, auto: true, asked: null, unavailable: null,
+    offered: qualityCore.tiersOffered(candidates),
+  }, { copies: out.alternatives.length + 1 });
   // A copy this panel's decoder cannot draw is not a quality choice. Say so on the row instead of
   // letting the viewer pick it and land back on the current picture with no explanation.
   if (decodable.length) {
@@ -6339,6 +6515,10 @@ async function handle(req, res) {
       const askedBudget = Number(u.searchParams.get('budgetMs'));
       const budget = Number.isFinite(askedBudget) ? Math.min(20000, Math.max(300, askedBudget)) : META_BUDGET_MS;
       const ctx = makeCtx(profile, budget);
+      // The title's own picture choice (task-10) reaches the ranking rule on this route too, so the list a
+      // viewer is reading is ordered the way their next press will seat — the sheet never shows a copy as
+      // "best" that the picker is going to ignore.
+      ctx.qualityTier = store.qualityFor(profile.id, identity);
       // The client knows the tile's type; passing it stops an addon guessing the wrong one.
       const item = await ctx.resolve(identity, u.searchParams.get('type'));
       if (!item) {
@@ -6383,6 +6563,18 @@ async function handle(req, res) {
       if (kept) {
         kept.reaction = store.reactionFor(profile.id, identity) || null;
         kept.seen = store.seenFor(profile.id, identity);
+        // Quality, stated once by the hub for every surface: each copy carries its band (`2160p`) and the
+        // grade of the print (`CAM`, `DVDSCR`, `WEB`, `BLURAY`), and the title carries the levels its copies
+        // actually offer plus the one this viewer pinned it to. A label then means the same thing on the web
+        // sheet and on the TV, and neither client guesses at a release name.
+        attachQuality(kept.sources || []);
+        const tiers = qualityCore.tiersOffered(kept.sources || []);
+        const pinned = store.qualityFor(profile.id, identity);
+        kept.qualityChoice = {
+          current: tiers.some((t) => t.band === pinned) ? pinned : null,
+          auto: !tiers.some((t) => t.band === pinned),
+          offered: tiers,
+        };
       }
       // A series whose tile is thin is usually complete somewhere else under its own title. Run
       // that join BEFORE the answer goes out: a sibling that answers inside the window is listed on
@@ -7027,7 +7219,11 @@ async function handle(req, res) {
           // This screen runs its own BitTorrent engine (the installed TV app does). It changes who fetches
           // the swarm, never which copy the ranking chooses; a client that says nothing keeps the old
           // 404 `torrents-need-gateway` answer.
-          torrentClient: body.torrentClient === true, engineFreeMB: body.engineFreeMB });
+          torrentClient: body.torrentClient === true, engineFreeMB: body.engineFreeMB,
+          // "change video resolution from 'auto' to my choice for that particular title": the level this
+          // sheet is pinned to. Stored per title on the hub, so it survives an app restart and needs no
+          // second copy of the ladder on either client. `auto` clears it.
+          quality: body.quality });
       return send(res, picked.status, picked.body);
     }
 
@@ -7050,7 +7246,10 @@ async function handle(req, res) {
           codecs: body.codecs, ladder: body.ladder === true,
           // The failover ask carries the same capability as the first press; without it a switch would
           // hand back a 404 for the very copies the press before had played on this screen's engine.
-          torrentClient: body.torrentClient === true, engineFreeMB: body.engineFreeMB });
+          torrentClient: body.torrentClient === true, engineFreeMB: body.engineFreeMB,
+          // A switch can change the level at the same time it changes the copy — which is the whole point
+          // of the mid-playback control: one press, same position, different picture level.
+          quality: body.quality });
       return send(res, picked.status, picked.body);
     }
 

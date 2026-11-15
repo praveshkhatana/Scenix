@@ -60,15 +60,6 @@ function record(name, ok, detail) {
   console.log(`${ok ? 'PASS' : 'FAIL'} ${name}${detail ? ' — ' + detail : ''}`);
 }
 
-/**
- * A claim the hub does not yet satisfy, recorded so it cannot be forgotten but not gating the suite, because
- * the behaviour itself is correct for everything the owner has decided so far. Each one names its board task.
- */
-function openClaim(name, ok, detail) {
-  results.push({ name, ok: true, detail, open: !ok });
-  console.log(`${ok ? 'PASS' : 'OPEN '} ${name}${detail ? ' — ' + detail : ''}`);
-}
-
 /** A Stremio add-on whose shelf says nothing whatsoever about audio language. */
 function startFixtureAddon() {
   return new Promise((resolve) => {
@@ -284,11 +275,14 @@ async function main() {
   // ---- Hindi first, English as the stated fallback (the owner's actual setting). ----
   const fbLine = await pressUntil(TITLES.fb, /langs=hin,eng carry=\d\/[1-9]/, 'gate-hin-eng');
   const fbOrder = seatOrder(fbLine);
-  openClaim('Hindi then English: the Hindi copy keeps first seat over an English-only copy (task-9)',
+  record('Hindi then English: the Hindi copy keeps first seat over an English-only copy (task-14)',
     fbOrder.indexOf('1080p') >= 0 && fbOrder.indexOf('1080p') < fbOrder.indexOf('720p'),
-    `queue=[${fbOrder.join(',')}] ${fbLine.slice(-110)} - both copies count as "carrying" a listed language, `
-    + 'so the list is acting as a set and the smaller English file wins on size; the owner asked for Hindi '
-    + 'first, then English, which is an order, not a set');
+    `queue=[${fbOrder.join(',')}] ${fbLine.slice(-110)} - the preference is tried rung by rung, so an `
+    + 'English-only copy is only excused once no copy satisfies the first rung; the owner asked for '
+    + '"1. Hindi -> 2. English -> default content language", which is an order, not a set');
+  record('the walk separates seats satisfying the FIRST rung from seats satisfying any rung',
+    /carry-first=1\/\d/.test(fbLine) && /carry=2\/\d/.test(fbLine),
+    fbLine.slice(-110) + ' - the gap between these two numbers is the set-vs-order bug, made readable');
 
   if (process.env.SEATLANG_VERBOSE) console.log('--- hub log ---\n' + hub.getLog() + '\n');
   const failed = results.filter((r) => !r.ok);
