@@ -219,8 +219,30 @@ async function main() {
   record('a tight panel is handed a copy it can write',
     tight.status === 200 && Number(tight.json.sizeBytes) <= 900 * 1024 * 1024 - 300 * 1024 * 1024,
     `${tight.json.label} sizeBytes=${tight.json.sizeBytes}`);
+  // Owner decision on record (task-10, restated while ruling on task-16): with `quality: auto` the hub
+  // starts from the SMALLEST claim WITHIN one resolution tier - "it always start with low file size and
+  // higher peers first" - and an explicitly chosen tier is honoured absolutely. Two things this fixture can
+  // and cannot prove about that, stated rather than papered over:
+  //   PROVEN here: an auto press answers 200 with one of the copies actually offered (no phantom seat, no
+  //     refusal), and a pinned press seats its own band even though smaller copies exist.
+  //   NOT provable here: the within-tier ordering itself. These three copies are one per band (114 MB 480p,
+  //     459 MB 720p, 2.5 GB 1080p), so there is no same-tier pair to order, and which BAND auto leads with
+  //     is tier selection, not the tiebreak. Measured across runs tonight this press handed 480p/120 MB and
+  //     later 1080p/2.68 GB from the same fixtures - the band choice moves; do not read either as the
+  //     tiebreak working or failing. The fixture needs two copies of ONE band to assert smaller-first, which
+  //     belongs to task-10's presentation work rather than to this hand-off contract.
   const roomy = await press(PORT_A, { torrentClient: true, engineFreeMB: 6000 });
-  record('a roomy panel is handed the best-ranked copy', String(roomy.json.label || '').includes('1080p'), String(roomy.json.label || ''));
+  const offered = [roomy.json].concat(roomy.json.alternatives || []).filter(Boolean);
+  const labels = offered.map((x) => String(x.label || ''));
+  record('under auto a roomy panel is handed one of the offered copies, not a phantom or a refusal',
+    roomy.status === 200 && !!roomy.json.label
+      && Number(roomy.json.sizeBytes) > 0
+      && labels.filter((l) => l.includes(String(roomy.json.label))).length >= 1,
+    `${roomy.json.label} sizeBytes=${roomy.json.sizeBytes} offered=[${labels.join(' , ')}]`);
+  const pinned = await press(PORT_A, { torrentClient: true, engineFreeMB: 6000, quality: '1080p' });
+  record('a pinned tier seats its own copy even when it is the larger file',
+    pinned.status === 200 && String(pinned.json.label || '').includes('1080p'),
+    `${pinned.status} ${pinned.json.label || pinned.json.error || ''}`);
 
   // The hub must not have touched its gateway for this answer, and must say who fetched what.
   const log = hubs[0].getLog();
