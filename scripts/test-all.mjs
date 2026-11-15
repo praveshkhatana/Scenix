@@ -89,6 +89,11 @@ const ISOLATED = new Set([
   // hardcodes :8431 (scripts/check-seat-liveness.mjs:202), so a neighbour on the port is an EADDRINUSE red
   // that looks like a product failure.
   'check-seat-liveness.mjs',
+  // It boots its own hub and presses Play until three seats appear, and what it judges is which seat won -
+  // under load the shelf fetch misses the catalog budget on a press, the walk answers `warming`, and the
+  // gate spends its whole ceiling retrying instead of judging. Measured: 20 s alone, over the 60 s quick cap
+  // beside four other hubs. Its port (:8433) is overridable with SEATLANG_HUB_PORT for exactly this reason.
+  'check-seat-language-ranking.mjs',
 ]);
 
 /** Not runnable on a machine with no TV, no browser or no household hub. Skipped with the reason printed. */
@@ -138,6 +143,9 @@ const DEVICE_GATES = [
   ['tvsweep.mjs', 'Playtests game titles one by one on an attached AVD (`adb -s emulator-5558`).'],
   ['tvsweep-full.mjs', 'The full catalogue sweep against an attached device, with resumable receipts.'],
   ['tvjank.mjs', 'Frame-timing probe against a connected device.'],
+  // Named here so `--list` says they exist; both drive `adb` and neither can run on a machine with no screen.
+  ['tvparity.mjs', 'Compares the planned-overlay shelf against the eager one on a device: same visible labels, fewer mounted views.'],
+  ['tvtrace.mjs', 'Plain-atrace capture and reader for one driven entry; names main-thread slices and separates RenderThread.'],
 ];
 
 /**
