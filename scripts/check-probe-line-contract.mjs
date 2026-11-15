@@ -17,6 +17,9 @@ const FIXTURES = [
   ['late', 'I ScenixPerf: late 117.0ms inside=settings.rows cat=0 19.1ms covered=19.1ms uncovered=97.6ms open=[settings.paint]',
     (g) => g[5] === 'settings.paint'],
   // one over-budget child inside a tile build, and a step cost
+  // occupancy between callbacks — the shape that a huge resynced frame produces and lateness never does
+  ['late', 'I ScenixPerf: busy 632.3ms inside=settings.rows cat=0 115.3ms, settings.rows.later cat=0 202.3ms covered=317.6ms uncovered=314.7ms',
+    (g) => g[1] === '632.3' && g[2].startsWith('settings.rows') && g[3] === '317.6' && g[4] === '314.7'],
   ['span', 'I ScenixPerf: span card.create moodboard style=poster 46.2ms', (g) => g[1].includes('card.create') && g[2] === '46.2'],
   ['step', 'I ScenixPerf: step settings.enter 512.0ms', (g) => g[1] === 'settings.enter'],
   // per-window stage totals, and the platform-appended trace suffix
@@ -48,7 +51,9 @@ for (const [name, line, check] of FIXTURES) {
 
 // And the probe must still emit the tokens those patterns key on — renaming one side is the drift this gate exists for.
 const PROBE = readFileSync(new URL('../app/src/main/java/com/scenix/tv/core/PerfProbe.kt', import.meta.url), 'utf8');
-for (const token of ['"late ', '"span ', '"step ', '"summary ']) {
+// The blockage line's leading word is now a parameter (`late` for a callback behind its vsync, `busy` for
+// occupancy between callbacks), so the probe is checked for the interpolation plus both words it can render.
+for (const token of ['"$kind ', '"span ', '"step ', '"summary ', '"late"', '"busy"']) {
   if (!PROBE.includes(token)) { console.log(`FAIL  PerfProbe.kt no longer emits a line starting with ${token.trim()}`); failed++; }
 }
 

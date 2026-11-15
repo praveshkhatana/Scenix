@@ -203,9 +203,13 @@ function perfReport(limit = 12) {
     if (sm) summaries.push(sm[1]);
     // The probe's own answer to UNKNOWN_DELAY_DURATION: how long the main thread went without a frame
     // callback, and which spans held it. delay= has no owner; these lines do.
-    const gp = line.match(/(?:late|gap) ([\d.]+)ms inside=(.*?)(?: covered=([\d.]+)ms uncovered=([\d.]+)ms)?(?: open=\[(.*)\])?$/);
+    const gp = line.match(/(?:late|busy|gap) ([\d.]+)ms inside=(.*?)(?: covered=([\d.]+)ms uncovered=([\d.]+)ms)?(?: open=\[(.*)\])?$/);
     if (gp) {
       gaps.push({
+        // Which of the two shapes the probe used: a callback that started behind its vsync (`late`) or the thread
+        // being occupied between callbacks (`busy`, where a resynced-but-huge frame hides). They mean different
+        // things and the old single wording called both "no frame callback".
+        kind: /(^| )busy /.test(line) ? 'busy' : 'late',
         ms: parseFloat(gp[1]), inside: gp[2],
         coveredMs: gp[3] ? parseFloat(gp[3]) : null,
         uncoveredMs: gp[4] ? parseFloat(gp[4]) : null,
@@ -263,7 +267,8 @@ function perfReport(limit = 12) {
   }
   gaps.sort((a, b) => b.ms - a.ms);
   if (gaps.length) {
-    console.log(`  probe   ${gaps.length} main-thread gap(s) with no frame callback, worst (this is what delay= never explains):`);
+    const nBusy = gaps.filter((x) => x.kind === 'busy').length;
+    console.log(`  probe   ${gaps.length} main-thread stall(s): ${gaps.length - nBusy} callback(s) started behind their vsync, ${nBusy} stretch(es) of work between callbacks — worst (this is what delay= never explains):`);
     for (const g of gaps.slice(0, 6)) {
       console.log(`     ${g.ms.toFixed(0).padStart(6)}ms  inside ${g.inside}${g.open ? `  [still open: ${g.open}]` : ''}`);
       if (g.uncoveredMs !== null) console.log(`             covered ${g.coveredMs}ms, unattributed ${g.uncoveredMs}ms`);

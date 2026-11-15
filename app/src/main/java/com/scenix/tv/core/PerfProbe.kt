@@ -194,6 +194,7 @@ object PerfProbe {
      */
     private var gapNs = 33_000_000L
     private var lastCbNs = 0L
+    private var lastExitNs = 0L            // when this tick handed the thread back; occupancy after it is real work
     private var clockChecked = false
 
     private class Rec(val label: String, val startNs: Long, val endNs: Long)
@@ -222,7 +223,19 @@ object PerfProbe {
             }
             val active = lastCbNs > 0L && now - lastCbNs < 1_000_000_000L
             lastCbNs = now
-            if (active && late >= gapNs) reportGap(now, ran, late)
+            // A frame can be enormous without its callback ever running late. The launch panel's worst Settings
+            // frame measured 632 ms of work while its Choreographer callback started close to on time (the
+            // framework resyncs through a vsync backlog), so lateness alone reported nothing at all for the four
+            // frames that mattered. Work done AFTER this callback returns and BEFORE the next one starts is where
+            // traversal, measure and draw run, so the occupancy between callbacks is reported too — bounded, and
+            // only while the screen is actively drawing, which is what made the idle-screen version wrong.
+            val busy = if (lastExitNs > 0L) ran - lastExitNs else 0L
+            if (active && late >= gapNs) {
+                reportGap(now, ran, late, "late")
+            } else if (active && busy in gapNs..3_000_000_000L) {
+                reportGap(lastExitNs, ran, busy, "busy")
+            }
+            lastExitNs = System.nanoTime()
             android.view.Choreographer.getInstance().postFrameCallback(this)
         }
     }
@@ -252,7 +265,7 @@ object PerfProbe {
         while (recs.size > 800) recs.removeFirst()
     }
 
-    private fun reportGap(from: Long, to: Long, gap: Long) {
+    private fun reportGap(from: Long, to: Long, gap: Long, kind: String) {
         class Seg(val s: Long, val e: Long)
         val segs = ArrayList<Seg>()
         val perLabel = HashMap<String, Long>()
@@ -275,7 +288,9 @@ object PerfProbe {
         // A span still executing when the gap ended is the likeliest culprit and has no end yet: report it as
         // open rather than letting its time read as unexplained.
         val live = stack.joinToString(", ") { "${it.first}…" }
-        Log.i(TAG, "late ${ms(gap)} inside=${if (named.isEmpty()) "none" else named} " +
+        // `late` = the callback started behind its vsync; `busy` = the thread was occupied between callbacks,
+        // which is where traversal/measure/draw of a resynced-but-huge frame hide. Same attribution either way.
+        Log.i(TAG, "$kind ${ms(gap)} inside=${if (named.isEmpty()) "none" else named} " +
             "covered=${ms(covered.coerceAtMost(gap))} uncovered=${ms((gap - covered).coerceAtLeast(0L))}" +
             if (live.isNotEmpty()) " open=[$live]" else "")
     }
