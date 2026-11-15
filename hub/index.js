@@ -3548,7 +3548,6 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
   // never promotes past a rankDown tier, and it reads prefAudio, the same resolved household list the
   // answer stage uses, so there is one source for the number.
   const wantLang = (Array.isArray(prefAudio) ? prefAudio : []).filter(Boolean);
-  const langSeat = (x) => langRung(x);
   const probedCopies = (list) => list.filter((x) => Array.isArray(x && x.audioTracks) && x.audioTracks.length);
   // Which rung of the household's ordered list each copy actually satisfies. The owner's setting is
   // "1. Hindi -> 2. English -> default", an ORDER tried rung by rung, and a set test broke it: with
@@ -3560,6 +3559,25 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
     if (!tracks.length) return 0;                     // unprobed: no opinion, ranking alone decides
     for (let i = 0; i < wantLang.length; i++) if (hasAudioTrack(x, wantLang[i])) return i;
     return wantLang.length;                            // probed and carries none of them
+  };
+  // Measured against the best rung this title can actually satisfy, not against rung 0. The first version
+  // of the ordered rule put unprobed copies at 0 and a fallback-language copy above them, which handed a
+  // roomy panel 480p/120 MB instead of the best-ranked 1080p: a copy whose audio was never probed is not
+  // evidence of anything, so it must not outrank a copy that provably speaks one of the household's
+  // languages. baseline = the best rung any PROBED copy reaches while carrying a listed language; carriers
+  // at that level and ignorant copies both sit at 0, and only copies strictly below what this title can do
+  // step down. With no preference, or nothing probed, baseline is 0 and every seat is unchanged.
+  let baseline = -1;
+  for (const x of queue) {
+    if (!wantLang.length || !Array.isArray(x && x.audioTracks) || !x.audioTracks.length) continue;
+    if (!wantLang.some((l) => hasAudioTrack(x, l))) continue;   // carries none of them: not a carrier
+    const r = langRung(x);
+    if (baseline < 0 || r < baseline) baseline = r;
+  }
+  if (baseline < 0) baseline = 0;
+  const langSeat = (x) => {
+    if (!Array.isArray(x && x.audioTracks) || !(x.audioTracks || []).length) return 0;
+    return Math.max(0, langRung(x) - baseline);
   };
   const firstRungCarries = (list) => list.filter((x) => Array.isArray(x && x.audioTracks)
     && x.audioTracks.length && hasAudioTrack(x, wantLang[0])).length;
