@@ -107,6 +107,37 @@ assert.match(
 );
 assert.match(hubBody, /dataLoss/, 'an update that spends cached data stopped saying so');
 
+// ---- 4. what the first frame is allowed to build -----------------------------------------------
+// Priced on the launch panel (Sony BRAVIA VU1, steps 4): building the whole first panel before the
+// first frame was 270 ms of named main-thread work (`settings.rows cat=0`), Displayed +429ms, and a
+// `Skipped 36 frames!` line behind it. The deferral below the fold is the measured fix, so it must not
+// be quietly re-inlined by whoever next edits this page.
+assert.match(
+  settings,
+  /rowBuildBudget = if \(page\.visibility != View\.VISIBLE\) FIRST_FRAME_ROWS else -1/,
+  'the first reveal stopped deferring below-the-fold plates, so Settings pays for them again',
+);
+assert.match(
+  settings,
+  /private const val FIRST_FRAME_ROWS = \d+/,
+  'the first-frame budget has no named size, so nobody can price a change to it',
+);
+assert.match(
+  body('private fun paint()'),
+  /settings\.rows\.later cat=/,
+  'the deferred plates are no longer priced by name, so the split cannot be re-measured',
+);
+assert.match(
+  body('private fun paint()'),
+  /if \(generation != paintGeneration\) return@post/,
+  'a repaint during the deferral could append stale plates to a rebuilt panel',
+);
+assert.match(
+  body('private fun paint()'),
+  /\(controlsByKey\[keepKey\] \?: firstRow\)\?\.requestFocus\(\)/,
+  'focus is resolved before the deferred plates exist, so a jump to one of them misses',
+);
+
 console.log(
   `native settings control-centre check OK — no design-system route in user Settings, ` +
     `${(settings.match(/SettingPlace\("/g) ?? []).length} settings indexed behind one search entry, ` +

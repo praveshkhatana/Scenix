@@ -164,6 +164,15 @@ class SettingsActivity : Activity(), PhoneRemote.TextTarget {
     private var searchQuery = ""
     private var searchIsOpen = false
 
+    // Measured on the launch panel, not guessed: painting the whole first panel before anything was on
+    // screen cost 270 ms of named main-thread work (`settings.rows cat=0`), and ActivityTaskManager
+    // priced the screen at Displayed +429ms with a `Skipped 36 frames!` line behind it. Only what the
+    // viewer can actually see is built for the first frame; everything below the fold is appended one
+    // frame later, so the first traversal stops paying for plates nobody has reached yet.
+    private val deferredRows = ArrayList<() -> Unit>()
+    private var rowBuildBudget = -1
+    private var paintGeneration = 0
+
     // ---- phone pairing rail --------------------------------------------------------------------
     // The session itself belongs to the app (core/PhoneRemote) so a phone that paired here keeps
     // driving Search, Detail and the player after this screen closes. This Activity only paints the
@@ -432,9 +441,15 @@ class SettingsActivity : Activity(), PhoneRemote.TextTarget {
         // old scroll location.
         deferredFocusKey = null
         deferredScrollY = null
+        val generation = ++paintGeneration
         rows.removeAllViews()
         firstRow = null
         controlsByKey.clear()
+        deferredRows.clear()
+        // A first reveal defers; an ordinary repaint (a toggle, a return from an editor) paints the
+        // whole panel again in one pass, exactly as before, so nothing the viewer was looking at can
+        // arrive late on a screen they are already reading.
+        rowBuildBudget = if (page.visibility != View.VISIBLE) FIRST_FRAME_ROWS else -1
         val p = prefs ?: return
 
         refreshCategoryStrip()
@@ -457,11 +472,28 @@ class SettingsActivity : Activity(), PhoneRemote.TextTarget {
         renderedPlaces.putAll(paintingPlaces)
         visitedCategories.add(category)
 
-        val target = controlsByKey[keepKey] ?: firstRow
+        if (deferredRows.isNotEmpty()) {
+            val queued = ArrayList(deferredRows)
+            deferredRows.clear()
+            val paintCategory = category
+            rows.post {
+                if (isFinishing || isDestroyed) return@post
+                // A tab press or a refresh in the meantime owns `rows` now; stale plates must not be
+                // appended to a panel that has since been rebuilt.
+                if (generation != paintGeneration) return@post
+                rowBuildBudget = -1
+                PerfProbe.span("settings.rows.later cat=$paintCategory", 8.0) {
+                    for (build in queued) build()
+                }
+            }
+        }
+
         rows.post {
             if (isFinishing || isDestroyed) return@post
             contentScroll.scrollTo(0, keepScrollY.coerceAtLeast(0))
-            target?.requestFocus()
+            // Resolved here rather than during the paint: a jump can aim at a plate the deferral has
+            // only just appended, and that handoff runs before this one, so the map is complete by now.
+            (controlsByKey[keepKey] ?: firstRow)?.requestFocus()
         }
         // Checked on a television with a remote in hand, not assumed: entering Settings with the D-pad
         // already hands the ring to the first control of the panel, so this page does not need a second,
@@ -483,6 +515,13 @@ class SettingsActivity : Activity(), PhoneRemote.TextTarget {
     private fun addGroup(title: String) {
         currentGroup = title
         groupOrder.getOrPut(category) { ArrayList() }.let { if (!it.contains(title)) it.add(title) }
+        // The index still learns the group right away — a setting below the fold is searchable from
+        // the first frame — but its heading is drawn with the plates that belong under it.
+        if (rowBuildBudget == 0) {
+            deferredRows.add { Screens.section(this, app, rows, title) }
+            return
+        }
+        if (rowBuildBudget > 0) rowBuildBudget -= 1
         Screens.section(this, app, rows, title)
     }
 
@@ -1180,6 +1219,12 @@ class SettingsActivity : Activity(), PhoneRemote.TextTarget {
         chevron: Boolean = false,
         action: () -> Unit,
     ) {
+        if (rowBuildBudget == 0) {
+            deferredRows.add { addRow(label, value, note, chevron, action) }
+            if (label != SEARCH_LABEL) paintingPlaces[label] = SettingPlace(label, category, currentGroup)
+            return
+        }
+        if (rowBuildBudget > 0) rowBuildBudget -= 1
         val row = controlRow(label, value, note, chevron, action)
         if (row.id == View.NO_ID) row.id = View.generateViewId()
         // Group labels and availability explanations are never remote stops. Link only real
@@ -2347,6 +2392,11 @@ class SettingsActivity : Activity(), PhoneRemote.TextTarget {
         const val EXTRA_PROFILE = "profile"
         /** The one row that is not a setting: it is the way to every other one. */
         private const val SEARCH_LABEL = "Find a setting"
+
+        // Search row plus the first screenful of plates. Priced on the panel: each plate costs about
+        // 17 ms to build, so this keeps roughly 70 ms of construction in front of the first frame and
+        // moves the rest behind it.
+        private const val FIRST_FRAME_ROWS = 5
         private const val REQ_LOCAL_TREE = 9001
         private const val REQ_PACK_URL = 9002
         private const val REQ_LOCAL_PERMISSION = 9003
