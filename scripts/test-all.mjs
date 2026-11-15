@@ -82,7 +82,13 @@ const GATE_ENV = new Map([
  * full, still fail the run, and their output says they ran alone — so a red on an isolated gate is a real
  * regression, never a scheduling accident.
  */
-const ISOLATED = new Set(['check-gateway-seam.mjs']);
+const ISOLATED = new Set([
+  'check-gateway-seam.mjs',
+  // Same shape of measurement, less visible: liveness intervals judged against an absolute clock, and it
+  // hardcodes :8431 (scripts/check-seat-liveness.mjs:202), so a neighbour on the port is an EADDRINUSE red
+  // that looks like a product failure.
+  'check-seat-liveness.mjs',
+]);
 
 /** Not runnable on a machine with no TV, no browser or no household hub. Skipped with the reason printed. */
 const SKIPPED = new Map([

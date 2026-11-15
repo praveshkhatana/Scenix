@@ -135,7 +135,7 @@ baseline anyone should chase.
   skipped gates with reasons, and the device-only scripts that are never run.
 - `--jobs N` — parallelism (default `cpus − 1`). Hub-booting gates need ports and CPU; on a laptop with 16
   cores the default starves them, so use `--jobs 6` when measuring anything that boots a hub. CI runners have ~4 cores and are fine with the default.
-- Gates listed in `ISOLATED` (`scripts/test-all.mjs`) run **last, one at a time, with nothing else on the box**.
+- Gates listed in `ISOLATED` (`scripts/test-all.mjs`) — today `check-gateway-seam.mjs` and `check-seat-liveness.mjs` — run **last, one at a time, with nothing else on the box**.
   They are gates whose assertions name an absolute duration, and an absolute duration measures the machine as
   much as the product: the seam's *a copy the viewer had open answers Play without waiting on metadata* bar is
   2000 ms, and the same build reads **1530 ms** on a quiet laptop (its own record prints `load1min=9.39`) but
@@ -178,16 +178,16 @@ these at once and an overlap reddens the suite with no clue in the diff:
 | `check-gateway-seam.mjs` (fixtures + its hubs) | 8401–8406, 8415–8429 | `GS_ENGINE_PORT`, `GS_ADDON_PORT`, `GS_HUB_PORT` |
 | `check-addon-config.mjs` | 8407 | `GS_ADDON_FIXTURE_PORT` |
 | `check-client-torrent-handoff.mjs` | 8411–8413 | `CTH_PORT_A`, `CTH_PORT_B`, `CTH_ENGINE_PORT` |
-| `check-seat-liveness.mjs` | 8431 | none — hardcoded at `scripts/check-seat-liveness.mjs:202`, so a second concurrent instance gets `EADDRINUSE` |
+| `check-seat-liveness.mjs` | 8431 | none — hardcoded at `scripts/check-seat-liveness.mjs:202`, so a second concurrent instance gets `EADDRINUSE`; it also measures liveness intervals, so the runner gives it a quiet machine (`ISOLATED`) |
+| `check-gateway-warm-extension.cjs` | 8432 | `WARM_TEST_PORT` |
 | `check-addon-control-parity.mjs` | 8451 | `ACP_HUB_PORT` |
 | this runner and `hub/test/_hub.mjs` | 8800–8819 | `TEST_PORT_MIN` / `TEST_PORT_MAX` |
 
 The seam uses 8401–8406 and 8415–8423 while hand-off sits in the 8407–8414 gap, so they pass side by side
-The seam uses 8401–8406 and 8415–8423 while hand-off sits in the 8407–8414 gap, so they pass side by side
 today; a new seam block at `HUB_PORT + 8…+ 11` would land on hand-off's 8411–8413 instead. Blocks 5f and 5g added 8424–8426 and
 8427–8429 on the same base. A **manual** repro run never reuses a gate's defaults: take your own slice above them (8461+)
 and pass the env variable named in the table, so a stray `node hub/index.js` cannot be mistaken for a fixture.
-The free slice between fixtures is **8432–8440** — unless `check-seat-liveness.mjs` stops hardcoding 8431.
+The free slice between fixtures is **8433–8440** — 8431 is seat-liveness and 8432 was claimed by `check-gateway-warm-extension.cjs`.
 `check-web-parity.mjs` defaults its own hub to **:8793**, which is a developer-hub port: run it with `--no-hub`
 or point `HUB_PORT` somewhere else when somebody's hub is already listening there.
 

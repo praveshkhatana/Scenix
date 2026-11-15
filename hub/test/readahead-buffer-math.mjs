@@ -39,13 +39,20 @@ const readahead = require(path.join(ROOT, 'hub', 'core', 'readahead.js'));
  * instantly and a stale verdict about a missing byte can never be observed.
  */
 async function startSlowOrigin(bytes, delayMs) {
-  const state = { refuseFront: false };
+  const state = { refuseFront: false, refused: 0 };
   const server = http.createServer(async (req, res) => {
     const range = /^bytes=(\d*)-(\d*)$/i.exec(String(req.headers.range || ''));
     await new Promise((done) => setTimeout(done, delayMs));
     // Armed mid-test to make a rewind fail on purpose: the host answers every front-of-file chunk with its
     // own 416, which is how readahead learns `eof` with no bytes in hand (hub/core/readahead.js:332-334).
-    if (state.refuseFront && (!range || Number(range[1] || 0) < MB)) {
+    const front = !range || Number(range[1] || 0) < MB;
+    // `once` refuses the first front-of-file read and answers afterwards: the difference between reporting a
+    // truncation and not producing one.
+    const refuse = front && (state.refuseFront === 'once' ? state.refused++ === 0 : state.refuseFront);
+    if (process.env.ORIGIN_TRACE) {
+      console.log(`ORIGIN ${String(req.headers.range || 'no range')} -> ${refuse ? '416 refused' : 'bytes'} front=${front}`);
+    }
+    if (refuse) {
       res.writeHead(416, { 'Content-Range': `bytes */${bytes.length}` });
       return res.end();
     }
@@ -70,7 +77,8 @@ async function startSlowOrigin(bytes, delayMs) {
   await new Promise((done) => server.listen(0, '127.0.0.1', done));
   return {
     url: `http://127.0.0.1:${server.address().port}/media.mkv`,
-    armFrontRefusal: (on) => { state.refuseFront = !!on; },
+    // true refuses every front chunk; 'once' refuses only the first (see the note above).
+    armFrontRefusal: (mode) => { state.refuseFront = mode === undefined ? true : mode; state.refused = 0 },
     close: () => new Promise((done) => server.close(done)),
   };
 }
@@ -263,6 +271,54 @@ async function main() {
           `and it is answered as a read, got ${starved.status}; the hub said: ${verdictOf(log)}`);
         assert.match(log, /PROXY (END|CUT|FAIL)[^\n]*cause=\S+/,
           `the hub says out loud why that body ended short instead of leaving the player to guess — last line was: ${verdictOf(log)}`);
+
+        // 5c. The recovery itself, which an always-refusing host cannot show: the first front-of-file read is
+        //     refused and the re-read after the eviction answers normally, so the one reopen the body loop is
+        //     allowed (`READAHEAD REOPEN`, from 0ed8a6f) gets the bytes back and the copy arrives whole. This
+        //     is the case that decides whether the short-body fallback can ever be deleted: complete=true, no
+        //     `cause=short-body` anywhere, a clean end at eof.
+        // One upstream connection for this pass. With conns=2 the two planned front chunks race the refusal —
+        // one answers while the other sets `eof` — and recovery then ends exactly one chunk short for reasons
+        // that have nothing to do with the reopen being tested. Measured: at conns=2 this pass delivered
+        // 19,922,944 of 20,971,520 with `cause=short-body`; at conns=1 it delivers the copy whole.
+        settings.set({ playback: { readAheadConns: 1 } });
+        win.seekTo(bigBytes.length);
+        slowOrigin.armFrontRefusal('once');
+        const { result: recovered, log: rlog } = await captureLog(() => fetchRaw(servedUrl, {}, 60_000));
+        slowOrigin.armFrontRefusal(false);
+        settings.set({ playback: { readAheadConns: 2 } });
+        assert.notEqual(recovered.status, 416,
+          `and a recovery is still not reported as an unsatisfiable range (${windowOf(win)}); the hub said: ${verdictOf(rlog)}`);
+        assert.ok(recovered.status < 400, `a recovered read is answered normally, got ${recovered.status}`);
+        assert.match(rlog, /READAHEAD REOPEN[^\n]*at=0/,
+          `the cushion re-opened the upstream read it had been refused — hub said: ${verdictOf(rlog)}`);
+        assert.ok(!/cause=short-body/.test(rlog),
+          `nothing was truncated this time, so nothing reports it — hub said: ${verdictOf(rlog)}`);
+        assert.ok(recovered.complete && recovered.body.length === bigBytes.length,
+          'recovery means the viewer gets the whole copy, not a shorter version of it: delivered '
+          + `${recovered.body.length} of ${bigBytes.length}, complete=${recovered.complete}`);
+        assert.ok(recovered.body.equals(bigBytes), 'byte for byte, from byte zero');
+        assert.match(rlog, /PROXY END[^\n]*cause=eof/, 'and the body ends because the file ended');
+
+        // 5d. The second path to the same bad answer, measured and pinned so a change is a decision rather
+        //     than drift: with bytes still held in front of the request and this copy watched, a range-free
+        //     GET is answered by the gap-fill sideRead, which relays the host verdict straight through —
+        //     here a 416 for a request that never named a range. Asserting what happens today; whether the
+        //     relay should rewrite or destroy instead is readahead's owner's call, and this line moves with it.
+        const gap = await fetchRaw(servedUrl, { range: `bytes=${12 * MB}-${17 * MB - 1}` }, 60_000);
+        assert.equal(gap.status, 206, 'a bounded mid-file read moves the cushion into the film');
+        for (let waited = 0; waited < 10_000 && win.held() === 0; waited += 50) {
+          await new Promise((done) => setTimeout(done, 50));
+        }
+        assert.ok(win.held() > 0 && win.base > 0,
+          `the window sits ahead of byte zero holding real bytes (${windowOf(win)}) — the shape that takes the gap-fill path`);
+        slowOrigin.armFrontRefusal(true);
+        const { result: relayed, log: glog } = await captureLog(() => fetchRaw(servedUrl, {}, 30_000));
+        slowOrigin.armFrontRefusal(false);
+        assert.equal(relayed.status, 416,
+          'today the gap-fill sideRead hands the host 416 to a request with no Range header (got '
+          + `${relayed.status}, ${windowOf(win)}); if that becomes a rewrite or a destroy, this line is the decision`);
+        assert.match(glog, /PROXY (END|CUT|FAIL)[^\n]*src=/, 'and that side read is logged on its own account');
 
         // The half c51e778 could have broken: a past-EOF *range* is still an unsatisfiable range, and says
         // what the file is. Relaxing 416 for plain GETs must not relax it for a request that named one.
