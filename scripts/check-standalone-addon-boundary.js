@@ -48,10 +48,17 @@ requireAbsent(localHub, /\.put\("url", spec\.manifestUrl\)/,
   'standalone add-on summaries must not expose manifest URLs');
 requireMatch(localHub, /\.put\("provenance", "manual"\)/,
   'standalone add-on summaries must label their unreviewed origin');
-requireMatch(localHub, /private fun manifestAddress\(url: String\): String\? = AddonClient\.publicManifestUrl\(url\)/,
-  'new source persistence must pass the public endpoint gate');
+requireMatch(localHub, /val verdict = AddonClient\.manifestAddressVerdict\(url\)[\s\S]{0,240}AddonClient\.manifestAddress\(url\)/,
+  'new source persistence must pass the public endpoint gate: install asks why an address was accepted or ' +
+  'refused before storing a canonical address');
 requireMatch(localHub, /private fun writeAddonEntries\(entries: JSONArray\)/,
   'source persistence must be isolated from generic settings writes');
+requireMatch(localHub, /val seededAddons = if \(!o\.has\("addons"\)\)/,
+  'factory sources seed while no source list has been stored. Keying the seed on the settings file ' +
+  'existing meant the first ordinary settings write (theme, PIN, adult flag) persisted an empty addon ' +
+  'array, and a panel that never chose a source was left with one that plays nothing.');
+requireAbsent(localHub, /val seededAddons = if \(!settingsFile\.exists\(\)\)/,
+  'the seed must not be keyed on the settings file existing');
 requireAbsent(localServer, /\.put\("file", hub\.settingsPath\(\)\)/,
   'standalone add-on responses must not expose private file paths');
 

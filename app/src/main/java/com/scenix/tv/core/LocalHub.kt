@@ -67,12 +67,18 @@ class LocalHub private constructor(context: Context) {
      * A brand-new install starts the same way a fresh hub does — with the handful of keyless, public
      * sources the product ships as defaults (metadata, subtitle search, watch links) — so the home
      * screen fills with content instead of an empty-state card. An owner who removes every addon keeps
-     * an empty list: the seed applies to a settings file that has never been written, never to one
-     * someone has edited.
+     * an empty list: the seed applies while no source list has ever been stored, and stops applying the
+     * moment one is saved — including a save of an empty list.
      */
     fun settings(): JSONObject = synchronized(lock) {
         val o = readJson(settingsFile)
-        val seededAddons = if (!settingsFile.exists()) JSONArray(DEFAULT_STANDALONE_ADDONS.map { JSONObject(it) }) else null
+        // Seeded when no source list has ever been stored — not merely when the file is missing. The first
+        // settings write (a theme choice, a PIN, an adult flag) persists whatever settings() returned at
+        // that moment, and keying the seed on the file's existence meant that write turned the factory
+        // sources into a stored empty array forever: a panel that had never chosen a single source ended up
+        // with a shelf that plays nothing. An owner who deletes every source still keeps none, because a
+        // removal writes the key explicitly.
+        val seededAddons = if (!o.has("addons")) JSONArray(DEFAULT_STANDALONE_ADDONS.map { JSONObject(it) }) else null
         val savedLock = o.optJSONObject("lock") ?: JSONObject()
         JSONObject()
             .put("addons", o.optJSONArray("addons") ?: seededAddons ?: JSONArray())
