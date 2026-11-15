@@ -5,8 +5,9 @@ Companion to [2026-11-15-launch-readiness.md](2026-11-15-launch-readiness.md). P
 the scan; the edits belong to whoever owns the file, and the repack happens last.
 
 **Why this is a launch item and not housekeeping:** 97.6 MB of the tracked tree is screenshots of *this*
-household (real profile names on screen), the only font in the shipped APK is licensed for personal
-non-commercial use, and a factory-fresh TV phones home to the author's GitHub Pages before the buyer has
+household (real profile names on screen), the face that shipped in the APK until this week was licensed
+only for personal, non-commercial use (closed: the three files are now Inter under OFL-1.1, `3d3539d`),
+and a factory-fresh TV phones home to the author's GitHub Pages before the buyer has
 chosen anything. A buyer sees all three on day one.
 
 ## Decided and already applied (this session)
@@ -29,7 +30,7 @@ and `hub/tools/build-game-addon.js` regenerates it self-hosted.
 | Site | Decision | Owner |
 |---|---|---|
 | `app/.../core/LocalHub.kt:108-110` | delete the `scenix-games` default from `DEFAULT_STANDALONE_ADDONS` so standalone matches hub; requested with the reason, gate already red on it | stream-handoff |
-| `hub/web/font/ScenixSans-*.woff2` + `hub/web/app.css:144-156` | keep the CSS family name `ScenixSans`, replace the files with an OFL family (Inter chosen over Manrope/Outfit as the closest metric match, to avoid moving rail geometry), subset to Regular/Medium/Bold, and put the real OFL text in `LICENSE.txt`; no OFL face exists in the repo today, so this is an added dependency | web-parity |
+| `hub/web/font/ScenixSans-*.woff2` + `hub/web/app.css:144-156` | keep the CSS family name `ScenixSans`, replace the files with an OFL family (Inter chosen over Manrope/Outfit as the closest metric match, to avoid moving rail geometry), subset to Regular/Medium/Bold, and put the real OFL text in `LICENSE.txt`; no OFL face exists in the repo today, so this is an added dependency | web-parity  — DONE in `3d3539d`: Inter static subsets (23,664 / 24,296 / 24,372 B, APK ~114 KB smaller), OFL-1.1 text in `LICENSE.txt` with why Netflix Sans was dropped, family name and `@font-face` blocks byte-identical, matrix asserts all three weights load |
 
 ## Left for the publish package (last, after the tree settles)
 
@@ -49,9 +50,11 @@ and `hub/tools/build-game-addon.js` regenerates it self-hosted.
 3. **Licences and attribution — there is no `NOTICE` of any kind in the repo**, while `README.md:246` claims the
    APK links none. Add `THIRD-PARTY-LICENSES.md` naming, with upstream-verified terms: libtorrent4j **MIT**
    (not Apache as assumed) plus bundled libtorrent-rasterbar **BSD-3-Clause**; GeckoView **MPL-2.0**; AndroidX
-   and Media3 **Apache-2.0**; TorrServer **GPL-3.0** as a *downloaded external engine, not shipped* — say
-   whether the new built-in Node engine makes it optional at publish time; ffmpeg/LGPL-GPL as an owner-installed
-   optional binary. Flag `com.github.QWEA0:liquidglass:v2.0.11` (JitPack personal repo, MIT claimed only in a
+   and Media3 **Apache-2.0**; TorrServer **GPL-3.0** as a *downloaded external engine, not shipped* - that
+   question is closed as of today: hub/engines/builtin ships in this repository under MIT and GATEWAY defaults
+   to auto, so an external engine is a choice the owner makes, never something we ship or link. README's licence
+   paragraph now says the same thing next to the OFL face, and THIRD-PARTY-LICENSES.md has to agree with it.
+   ffmpeg is LGPL/GPL as an owner-installed optional binary. Flag `com.github.QWEA0:liquidglass:v2.0.11` (JitPack personal repo, MIT claimed only in a
    code comment, upstream 301-redirects): verify or vendor its licence before sale, and note that a personal
    JitPack coordinate is a supply-chain point the buyer inherits. `hub/characters.json` (154 entries tagged
    `superherodb`/`wikipedia`, images fetched at runtime) belongs in that file as data attribution, and is mode

@@ -50,8 +50,9 @@ it can draw.
 - Local files: a folder on the hub's disk, streamed as ordinary seekable HTTP
 - Subtitles fetched and offered per profile; audio-language mixing from source packs when no single
   copy carries the language you asked for
-- An optional P2P gateway: a P2P copy becomes a seekable HTTP stream through a separate engine
-  process; an optional debrid account (off by default) can serve the same copy as plain HTTP first
+- P2P playback through an engine the hub runs itself: a P2P copy becomes a seekable HTTP stream with
+  nothing else to install; an engine you already run (`TORR_URL`) is used in its place when one answers,
+  and an optional debrid account (off by default) can serve the same copy as plain HTTP first
 - Optional adaptive quality ladder (1080/720/480 rungs Media3 switches mid-play) when ffmpeg is present
 - Shared access token (`HUB_TOKEN`) and optional TLS; the hub never phones home
 
@@ -195,9 +196,12 @@ cd hub && node index.js            # http://<this machine>:8788
 ```
 
 Open that address to run the Hub UI: add add-ons, choose languages, reorder Home, set the maturity
-ceiling, create profiles. Point an HTTP P2P engine at it (port 8090) and P2P copies become seekable
-streams; `ffmpeg` on the machine enables the browser path. If you have a debrid account, configure it
-in Settings and the hub will try it before the engine; nothing breaks if you never do.
+ceiling, create profiles. P2P copies become seekable streams with nothing else installed — the hub
+starts its own engine on a loopback port and keeps what it pulls under `hub/data/engine-cache/`. If you
+already run an HTTP P2P engine, point `TORR_URL` at it (port 8090 by convention) and the hub drives that
+one instead; it learns which of the two engine APIs the address speaks. `ffmpeg` on the machine enables
+the browser path. If you have a debrid account, configure it in Settings and the hub will try it before
+the engine; nothing breaks if you never do.
 
 ### Adaptive quality (optional)
 
@@ -238,9 +242,11 @@ app/            the TV client (Android / Android TV, native Views + media3)
 
 ## Licence
 
-MIT for everything in this repository except the interface typeface in `hub/web/font/`, which
-is a subset of Netflix Sans and carries its own notice (`hub/web/font/LICENSE.txt`).
+MIT for everything in this repository except the interface typeface in `hub/web/font/`, which is Inter
+under the SIL Open Font License 1.1 and carries its own notice (`hub/web/font/LICENSE.txt`).
 The hub talks to third-party add-on services chosen and
 installed by the owner, and, if the owner enables it, to a debrid provider they already pay for. For
-P2P delivery it talks to a separate engine process over HTTP. It links against none of them, so no
-external licence reaches our code. Scenix ships no media and no content metadata of its own.
+P2P delivery it speaks HTTP to an engine process: this repository ships one, written against Node
+built-ins and covered by the same MIT licence, and it will drive an engine you run yourself instead when
+you point `TORR_URL` at one (TorrServer is GPL-3.0, never shipped and never linked here). None of those
+services is linked into our code. Scenix ships no media and no content metadata of its own.
