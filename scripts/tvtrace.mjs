@@ -31,7 +31,8 @@ const flag = (n, d) => { const i = process.argv.indexOf('--' + n); return i >= 0
 const RAW = flag('raw');                       // analyse an existing capture instead of taking one
 const SCREEN = flag('screen', 'settings');     // which entry to drive: settings | home | detail
 const DRIVE_KEY = flag('key', 'KEYCODE_DPAD_CENTER');
-const CATS = flag('cats', 'sched gfx view input freq idle');
+const CATS = flag('cats', 'sched gfx view input freq idle app');   // 'app' is what lets the traced program's own
+                                                                     // Trace.beginSection names reach the dump
 
 const run = (...a) => (spawnSync(ADB, ['-s', DEV, ...a], { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 }).stdout || '');
 const sleep = (ms) => spawnSync('/bin/sleep', [(ms / 1000).toFixed(3)]);
@@ -64,7 +65,7 @@ function capture() {
   // memory (12)`, and a session left open by an earlier run makes even 8 MB refuse to start: close one before
   // opening one.
   run('shell', 'atrace --async_stop >/dev/null 2>&1');
-  run('shell', `atrace --async_start -b 8192 ${CATS}`);
+  run('shell', `atrace --async_start -b 8192 -a ${PKG} ${CATS}`);   // -a names the process whose app slices to keep
   sleep(600);
   const t0 = Date.now();
   key(DRIVE_KEY, 3000);                        // the entry being priced
@@ -134,6 +135,17 @@ const { slices, switches } = analyse(shot.log, target);
 console.log(`\nmain-thread slices for pid ${target}: ${slices.length} named, ${switches.length} sched transitions`);
 for (const s of slices.filter(s => s.tid === target).sort((a, b) => b.dur - a.dur).slice(0, 14)) {
   console.log(`  ${(s.dur / 1e6).toFixed(1).padStart(7)}ms  ${s.name}`);
+}
+// A ranked list of single slices answers "what was the worst frame"; it does not answer "where did the entry
+// budget go", because inflation, resource loads and row binding each arrive as dozens of small slices. --totals
+// sums them per name, which is what an owner needs to decide where to cut.
+if (process.argv.includes('--totals')) {   // presence test: flag() returns argv[i+1], undefined for a trailing switch
+  const byName = new Map();
+  for (const s of slices) if (s.tid === target) byName.set(s.name, (byName.get(s.name) || 0) + s.dur);
+  console.log('\nmain-thread ms summed per slice NAME over the whole window:');
+  for (const [n, d] of [...byName].sort((a, b) => b[1] - a[1]).slice(0, 12)) {
+    console.log(`  ${(d / 1e6).toFixed(1).padStart(8)}ms  ${n}`);
+  }
 }
 const other = new Map();
 for (const s of slices.filter(s => s.tid !== target)) other.set(s.name, (other.get(s.name) || 0) + s.dur);

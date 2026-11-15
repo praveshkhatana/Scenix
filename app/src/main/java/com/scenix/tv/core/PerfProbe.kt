@@ -233,10 +233,16 @@ object PerfProbe {
     @PublishedApi
     internal fun recOpen(label: String, atNs: Long) {
         stack.add(label to atNs)
+        // Mirror every span into the system trace too. Tonight's atrace run showed ~1.1 s of main-thread cpu time
+        // OUTSIDE any frame callback (1887 ms on-cpu against 758 ms inside doFrame) with no kernel name for it,
+        // while this probe already has one. One call lets both tools price the same millisecond — and when nothing
+        // is tracing, beginSection is a no-op.
+        android.os.Trace.beginSection(label.take(127))
     }
 
     @PublishedApi
     internal fun recClose(label: String, startNs: Long) {
+        android.os.Trace.endSection()                // pairs the beginSection in recOpen; span() closes in a finally
         recs.addLast(Rec(label, startNs, System.nanoTime()))
         while (recs.size > 800) recs.removeFirst()
         // Nested work is normal (a tile build inside a row build); pop the newest frame that matches.
