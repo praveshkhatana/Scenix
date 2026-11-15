@@ -2817,6 +2817,9 @@ function noteRate(who, mbps, needMbps) {
   if (!k || !Number.isFinite(mbps)) return;
   rateMemory.set(k, {
     mbps, needMbps: Number.isFinite(needMbps) ? needMbps : null, at: Date.now(),
+    // Which engine this number belongs to. Prepared copies and their buffers do not survive an engine
+    // switch, so a throughput answer recorded against the previous one is not an answer at all.
+    epoch: gateway.engineGeneration(),
   });
   if (rateMemory.size > 200) {
     for (const [k2, v] of rateMemory) if (v.at + PLAY_RATE_MEMORY_MS < Date.now()) rateMemory.delete(k2);
@@ -2827,6 +2830,7 @@ function recallRate(who) {
   const hit = k ? rateMemory.get(k) : null;
   if (!hit) return null;
   if (hit.at + PLAY_RATE_MEMORY_MS < Date.now()) { rateMemory.delete(k); return null; }
+  if (hit.epoch !== gateway.engineGeneration()) { rateMemory.delete(k); return null; }
   return hit;
 }
 function listAlternatives(candidates, source, title, ep = null) {
@@ -3997,7 +4001,20 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
     // is the only copy left standing — the usual shape of a torrentio movie once the size cap and language
     // rules have spoken — the skip applies only while the buffer still holds that file open, because an open
     // reader is live evidence and a closed one could have been re-added to a different swarm.
-    const memo = recallRate({ hash: r.hash, fileId: r.fileId });
+    let memo = recallRate({ hash: r.hash, fileId: r.fileId });
+
+    // A memo older than the moment this copy became known to the engine measured a cold path that no longer
+    // exists: the gateway has since pulled it in, its reader may be open, and its swarm is a different one.
+    // The TTL is only a backstop for the case where nothing tells us sooner -- one press must not be steered
+    // away from a prepared copy by a measurement taken before it was prepared.
+    const preparedWhen = gateway.preparedAt(r.hash);
+    if (memo && preparedWhen && memo.at < preparedWhen) {
+      log('PLAY RATE MEMO DROPPED', identity, labelOf(cand), 'mbps=' + memo.mbps.toFixed(2),
+        'measured=' + Math.round((Date.now() - memo.at) / 1000) + 's ago',
+        'prepared=' + Math.round((Date.now() - preparedWhen) / 1000) + 's ago — re-timing the copy the gateway just prepared');
+      rateMemory.delete(noByteKey({ hash: r.hash, fileId: r.fileId }));
+      memo = null;
+    }
     if (memo && !explicit && Number.isFinite(needs) && memo.mbps < needs * GATEWAY_FIT
       && (queue.length > 1 || heldNow(cand))) {
       tried.push(labelOf(cand) + ': timed ' + memo.mbps.toFixed(1) + ' Mbps '

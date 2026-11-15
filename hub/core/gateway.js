@@ -107,6 +107,19 @@ const CHECK_TTL_MS = 30e3;
 
 /** infoHash -> { fileId, fileName, fileSize, seeders, at } — what the engine told us about it. */
 const prepared = new Map();
+// How many times this process has moved to a different engine. A measurement made against one engine is not
+// an answer about the next one: the new engine may not even hold the torrent, and its swarm ramps from zero.
+// Anything that remembers throughput per copy keys its entry to this number so a switch invalidates it.
+let engineEpoch = 0;
+// When a copy last became known to the current engine. A rate measured before that moment was taken through
+// a cold path and must not outlive the preparation it led to.
+const preparedAtOf = (hash) => {
+  const h = String(hash || '').toLowerCase();
+  if (!h) return 0;
+  let best = 0;
+  for (const [k, v] of prepared) if (k === h || k.startsWith(h + ':')) best = Math.max(best, Number(v && v.at) || 0);
+  return best;
+};
 /** Engine reachability, refreshed on a delay rather than per request. */
 let engineSeen = { ok: false, at: 0, note: 'not checked' };
 
@@ -1043,6 +1056,7 @@ function adoptEngine(url, kind, dialect) {
       'api=' + (ENGINE_KIND ? DIALECT : 'none'),
       'dropping prepared=' + prepared.size + ' warm=' + warm.size + ' from the previous engine');
     prepared.clear();
+    engineEpoch++;
     warm.clear();
   }
 }
@@ -1254,6 +1268,8 @@ ensureCheck().catch(() => {}); // warm the answer before the first Play press ne
 
 module.exports = {
   MODE,
+  engineGeneration: () => engineEpoch,
+  preparedAt: preparedAtOf,
   engineKind: () => ENGINE_KIND,
   probeAt,
   checking: () => Boolean(inFlight),
