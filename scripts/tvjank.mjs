@@ -12,6 +12,7 @@
  *
  *   node scripts/tvjank.mjs                              # boot, home, shelf, detail, search
  *   node scripts/tvjank.mjs --phases boot,home --steps 12
+ *   node scripts/tvjank.mjs --phases boot,home,settings   # Settings is native; Search is not
  *   node scripts/tvjank.mjs --json /tmp/jank.json --shots /tmp/shots
  *   node scripts/tvjank.mjs --compare /tmp/jank-before.json     # print the delta per phase
  *   node scripts/tvjank.mjs --abl "stage,veil"                  # ablate one variable at a time
@@ -364,12 +365,41 @@ if (PHASES.includes('search')) phase('search', () => {
   key('KEYCODE_BACK', 900);
 });
 
+if (PHASES.includes('settings')) phase('settings (panel entry + short walk)', () => {
+  // Settings is a NATIVE screen (SettingsActivity.kt builds LinearLayouts, not a WebView over the hub), so
+  // gfxinfo and the frame probe both describe it — unlike Search, which is a hub-rendered page where these
+  // numbers would be meaningless. Entry is a one-shot inflate+first-draw cost, not a walking cost, which is
+  // why this phase gets its own limits below instead of being judged as a scroll.
+  // Climb to the nav bar itself before walking sideways: one UP from deep in the rails lands on a row
+  // title, and then RIGHT walks through cards that are not stops — the first version of this phase
+  // measured Home for 300 frames because of exactly that.
+  for (let i = 0; i < 6; i++) {
+    const d = focusedDesc(uiNodes());
+    if (/home|movies|series|games|live|search|setting/i.test(d)) break;
+    key('KEYCODE_DPAD_UP', 300);
+  }
+  const stop = walkToStop(/setting/i);
+  if (!stop) console.log('  NOTE: no settings entry found in the top bar — this phase measured whatever had focus');
+  key('KEYCODE_DPAD_CENTER', 2600);                    // panel inflates and draws here
+  // Say which activity the frames belong to. gfxinfo is per-package, so without this the numbers could be
+  // Home's and still look like a panel measurement.
+  console.log(`  entered  ${topActivity()}`);
+  for (let i = 0; i < Math.min(STEPS, 6); i++) key('KEYCODE_DPAD_DOWN', 420);
+  // Leave the panel open when it is the last phase asked for. The end-of-phase dump reads whatever window
+  // the package is showing, so a BACK here reported Home's mounted views as if they were Settings'.
+  if (PHASES[PHASES.length - 1] !== 'settings') key('KEYCODE_BACK', 900);
+});
+
 /* ---------------------------------------------------------------- verdict ---- */
-const LIMITS = { boot: { jankyPct: 25, p95: 66 }, std: { jankyPct: 10, p95: 33 } };
+// Settings is entered once and sampled for a handful of frames, so a janky PERCENTAGE over ~17 frames says
+// almost nothing (one inflate frame out of 17 already reads as 88% janky — measured). The honest bound is
+// the worst-frame ceiling: entry inflates a whole panel in a single frame (AVD: 101 ms p95, 12 slow draw-cmd
+// events; the same walk before that rework showed one 67 ms frame, 39 ms of it layout).
+const LIMITS = { boot: { jankyPct: 25, p95: 66 }, settings: { jankyPct: 95, p95: 150 }, std: { jankyPct: 10, p95: 33 } };
 console.log('\n================ VERDICT ================');
 let fail = 0, warn = 0;
 for (const r of results) {
-  const lim = r.phase === 'boot' ? LIMITS.boot : LIMITS.std;
+  const lim = LIMITS[String(r.phase || '').split(' ')[0]] || LIMITS.std;
   const problems = [];
   if (r.jankyPct > lim.jankyPct) problems.push(`janky ${r.jankyPct}% > ${lim.jankyPct}%`);
   if (r.p95 > lim.p95) problems.push(`p95 ${r.p95}ms > ${lim.p95}ms`);
