@@ -61,6 +61,7 @@ import com.scenix.tv.core.Item
 import com.scenix.tv.core.Programme
 import com.scenix.tv.core.Motion
 import com.scenix.tv.core.PlaybackOriginPolicy
+import com.scenix.tv.core.AudioPreference
 import com.scenix.tv.core.Theme
 import com.scenix.tv.core.Views
 import com.scenix.tv.plugins.player.Ceilings
@@ -193,6 +194,29 @@ class PlayerActivity : Activity() {
     /** The language column's current filter in the subtitle sheet. */
     private var subLangFilter = ""
     private var audioChosen = false
+    /**
+     * The household's ordered audio languages, as user data — `prefs.audioLanguages` for this profile,
+     * read from `/app/v1/prefs` when the player opens. It arrives in whatever order the person left it
+     * and this file never adds to it: nothing here knows that Hindi outranks English, because that is a
+     * fact about one family, not about the product. Empty means nobody stated an order, and then the
+     * copy's own default is what plays.
+     */
+    private var prefAudioOrder = listOf<String>()
+    /** Where [prefAudioOrder] came from for this answer: `prefs`, `cache` or `none`. Logged, so a proof can say which. */
+    private var prefAudioSource = "none"
+    /** Guards a late prefs reply from a profile/person that has since changed mid-open. */
+    private var prefAudioGen = 0
+    /**
+     * The LANGUAGE of the track the viewer pressed, kept across copies. A row id belongs to one file, so
+     * carrying it into another is how a Quality change used to move the sound without anyone touching Audio.
+     */
+    private var chosenAudioLang = ""
+    /** A language the viewer asked for by hand; ranked above the household's list until they choose Auto. */
+    private var requestedAudioLang = ""
+    /** Set when the copy in play cannot carry the language asked for, so the screen says so once per answer. */
+    private var audioUnmetLang = ""
+    /** The codec of the row the viewer pressed, so a new copy can offer the same thing rather than its number. */
+    private var chosenAudioCodec = ""
     private var subChosen = false
     private var speed = 1f
     /**
@@ -974,6 +998,13 @@ class PlayerActivity : Activity() {
         selectedSubId = null
         subLangFilter = ""
         audioChosen = false
+        // A new title starts from the household's ordered list. The language a viewer pressed belongs to
+        // the title they pressed it on; a Quality or copy switch inside THIS title keeps it, because
+        // applyPlayAnswer re-resolves that language against whatever rows the new copy carries.
+        chosenAudioLang = ""
+        chosenAudioCodec = ""
+        requestedAudioLang = ""
+        audioUnmetLang = ""
         subChosen = false
         audioTracks = JSONArray()
         embeddedSubs = JSONArray()
@@ -1007,8 +1038,132 @@ class PlayerActivity : Activity() {
         showChrome(focus = true)
         if (preloading()) hideCenter() else showCenter("Preparing this copy…", true)
         requestSubs(spec)
+        // Read the household's ordered audio languages as user data, in parallel with asking for the copy.
+        loadAudioPreference()
         resolvePlay(spec, positionMs, WARM_TRIES, null)
         if (live) prefetchLiveChannels()
+    }
+
+    // ---- audio preference (the household's ordered list, as user data) -------------------------
+
+    /**
+     * The order to play audio in for this profile, read from where the household set it: `/app/v1/prefs`
+     * answers the resolved preferences — the same ordered list the hub ranks copies with — so the player
+     * and the hub cannot end up wanting different things. The process cache lets an episode roll or a
+     * Quality switch decide before any reply arrives; the fetch still runs on every open, so a change made
+     * under Settings → Audio language lands on the next press of Play. A profile that stated nothing keeps
+     * an empty list, and that is not "prefer English": it means this copy's own default is the answer.
+     */
+    private fun loadAudioPreference() {
+        audioPrefCache[profileId]?.let {
+            prefAudioOrder = it
+            prefAudioSource = "cache"
+        }
+        val generation = ++prefAudioGen
+        api.prefs(profileId) { prefs, error ->
+            if (isFinishing || isDestroyed || generation != prefAudioGen) return@prefs
+            if (prefs == null) {
+                // No answer is not a preference of its own. What this already knew stands; inventing an
+                // order here would be the player guessing at a family instead of asking it.
+                Log.i(TAG, "AUDIO PREF unavailable(" + (error ?: "no answer") + ") keep=" +
+                    prefAudioOrder.joinToString(",") + " src=" + prefAudioSource)
+                return@prefs
+            }
+            val order = AudioPreference.orderOf(prefs.optJSONArray("audioLanguages"))
+            audioPrefCache[profileId] = order
+            prefAudioOrder = order
+            prefAudioSource = "prefs"
+            Log.i(TAG, "AUDIO PREF order=" + order.joinToString(",") + " src=prefs")
+            // The copy may have started before the setting arrived — a cold profile, a slow hub. Put the
+            // order into the player now rather than waiting for a different copy to turn up; re-ranking
+            // audio in place does not restart the stream or move the playhead.
+            if (!audioChosen) reassertAudioRanking()
+        }
+    }
+
+    /** The audio rows of one copy exactly as the hub recorded them: id, the language written for the row, codec. */
+    private fun recordedAudioRows(rows: JSONArray): List<AudioPreference.Row> {
+        val ids = ArrayList<String>()
+        val langs = ArrayList<String?>()
+        val codecs = ArrayList<String?>()
+        for (i in 0 until rows.length()) {
+            val row = rows.optJSONObject(i) ?: continue
+            ids.add(str(row, "id").ifBlank { "a:$i" })
+            langs.add(str(row, "language").ifBlank { str(row, "lang") })
+            codecs.add(str(row, "codec"))
+        }
+        return AudioPreference.rowsOf(ids, langs, codecs)
+    }
+
+    /**
+     * What to rank, in order: the language this viewer pressed on this title first, then the household's
+     * list behind it. Pressing English in a Hindi-first house is a decision about this film, not a request
+     * to be overruled by the next scene; and a copy that carries neither leaves `null`, which means accept
+     * the copy's default rather than pick a language nobody asked for.
+     */
+    private fun askOrder(): List<String> =
+        AudioPreference.orderOf(listOf(chosenAudioLang, requestedAudioLang) + prefAudioOrder)
+
+    /**
+     * The row that keeps this viewer's own pick inside a different copy: the same row if this file has it,
+     * otherwise the row speaking the language they pressed, and under that the same codec in that language.
+     * Nothing here falls back to "the track with the same number", which is how a Quality change used to
+     * change the language without anyone asking.
+     */
+    private fun carriedRow(rows: List<AudioPreference.Row>): AudioPreference.Row? {
+        if (chosenAudioLang.isBlank()) return null
+        val blocked = app.prefs.audioBlockedCodecs()
+        val speaking = rows.filter { AudioPreference.matches(it.language, chosenAudioLang) }
+        if (speaking.isEmpty()) return null
+        return speaking.firstOrNull { it.id == selectedAudioId }
+            ?: speaking.firstOrNull { chosenAudioCodec.isNotBlank() && it.codec.equals(chosenAudioCodec, ignoreCase = true) }
+            ?: speaking.firstOrNull { !AudioPreference.blocksItsCodec(it, blocked) }
+            ?: speaking.first()
+    }
+
+    /**
+     * Put the ordered preference into the player's selection parameters. This is the only place media3
+     * ranks audio on its own, and it does so when the media item is prepared — a preference applied later
+     * still lands, but the viewer hears the packager's default for a moment first. The list is ranked in
+     * the order the household left it, so nothing here hard-codes one language against another, and an
+     * empty list hands the choice back to the copy's own default flag. VIDEO and TEXT are built on top of
+     * the current parameters instead of replacing them, so a pinned Quality rung or a subtitle choice
+     * survives this.
+     */
+    private fun applyAudioRanking(p: ExoPlayer, rows: List<AudioPreference.Row>): String? {
+        val blocked = app.prefs.audioBlockedCodecs()
+        val order = askOrder()
+        val ranked = AudioPreference.ranking(order, rows, blocked)
+        p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+            .setPreferredAudioLanguages(*ranked.toTypedArray())
+            .build()
+        return AudioPreference.wanted(order, rows, blocked)
+    }
+
+    /** Re-rank the copy already on screen under a preference that arrived after it started. */
+    private fun reassertAudioRanking() {
+        val p = player ?: return
+        if (answer == null) return
+        val rows = recordedAudioRows(audioTracks)
+        val want = applyAudioRanking(p, rows)
+        Log.i(TAG, "AUDIO PREF rerank want=" + (want ?: "copy-default") +
+            " copy=" + rows.joinToString(",") { it.language.ifBlank { "und" } })
+    }
+
+    /** What media3 has playing right now, logged so a proof reads the outcome off the player itself. */
+    private fun logActiveAudio(p: ExoPlayer) {
+        val groups = p.currentTracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }
+        val chosen = groups.firstOrNull { g -> (0 until g.length).any { i -> g.isTrackSelected(i) } }
+            ?.let { g -> (0 until g.length).firstOrNull { i -> g.isTrackSelected(i) }?.let { i -> g.getTrackFormat(i) } }
+        val detail = groups.joinToString(";") { g ->
+            (0 until g.length).joinToString(",") { i ->
+                (g.getTrackFormat(i).language ?: "und") + (if (g.isTrackSelected(i)) "*" else "")
+            }
+        }
+        Log.i(TAG, "AUDIO ACTIVE lang=" + (chosen?.language ?: "none") +
+            " codec=" + codecName(chosen?.sampleMimeType ?: "") +
+            " label=" + (chosen?.label ?: "-") +
+            " ch=" + (chosen?.channelCount ?: 0) + " rows=" + detail)
     }
 
     /** Ask the hub for the copy. Warming answers are retried; only a real refusal becomes an error. */
@@ -1313,6 +1468,17 @@ class PlayerActivity : Activity() {
             audioTrackSwitches = 0
         }
         mergeAudioOptions(reply.optJSONArray("audioOptions") ?: JSONArray())
+        // Which language this copy should play is decided here, before the item is prepared, against the
+        // rows the hub recorded for THIS file — matched by the language written on each row, never by its
+        // position. Position belongs to one container: the same title one Quality step away is a different
+        // file with its streams in a different order, and an index carried across it selects a silent wrong
+        // language, which is the mistake `findGroup` documents.
+        val audioRows = recordedAudioRows(audioTracks)
+        val audioOrder = askOrder()
+        val wantedAudioLang = AudioPreference.wanted(audioOrder, audioRows, app.prefs.audioBlockedCodecs())
+        // Nothing in this copy speaks the language asked for. That is a fact the viewer is owed, not a detail
+        // to absorb: the copy still plays on its own default, and the screen says what is missing from it.
+        audioUnmetLang = if (wantedAudioLang == null && audioOrder.isNotEmpty()) audioOrder[0] else ""
         introStartMs = reply.optLong("introStartMs", 0L)
         introEndMs = reply.optLong("introEndMs", 0L)
         if (introEndMs <= 0L) skipChip?.visibility = View.GONE
@@ -1333,7 +1499,7 @@ class PlayerActivity : Activity() {
                 val lang = str(mix, "languageName").ifBlank { langName(str(mix, "language")) }
                 val donor = str(mix, "source")
                 if (lang.isNotBlank()) {
-                    setStatus(lang + " audio" + if (donor.isNotBlank()) " · " + donor else "")
+                    announce(lang + " audio" + if (donor.isNotBlank()) " · " + donor else "")
                 }
             }
         }
@@ -1341,9 +1507,36 @@ class PlayerActivity : Activity() {
         // Say it instead of letting the packager's default pass for the viewer's choice; the Audio
         // menu names every language the title can offer, and Quality lists the other copies.
         val missingAudio = str(reply, "audioMissing")
-        if (mix == null && missingAudio.isNotBlank()) {
-            val name = str(reply, "audioMissingName").ifBlank { langName(missingAudio) }
-            setStatus("No $name audio in this copy — Audio lists other languages, Quality other copies", "warn")
+        // A fallback that only names what is missing reads like a glitch. The honest sentence pairs the ask
+        // with the language this copy is actually going to play, and takes it from the rows the source
+        // reported: the row the answer flags as selected, since that is the one media3 will follow when the
+        // ordered list finds nothing here. Nothing in this line is guessed at from a language constant.
+        val gotAudioLang = AudioPreference.normalize(
+            str(reply, "selectedAudio").takeIf { id -> id.isNotBlank() }
+                ?.let { id -> audioRows.firstOrNull { it.id == id }?.language }
+                ?: ""
+        )
+        val unmetAudioAsk = if (mix == null && missingAudio.isNotBlank()) {
+            str(reply, "audioMissingName").ifBlank { langName(missingAudio) }
+        } else if (mix == null && audioUnmetLang.isNotBlank()) langName(audioUnmetLang) else ""
+        if (unmetAudioAsk.isNotBlank()) {
+            val got = if (gotAudioLang.isNotBlank()) langName(gotAudioLang) else ""
+            // "This copy has no Hindi" and "only one level was ever on offer for this title" read the same to
+            // a viewer, and only the answer's own quality state tells them apart: quality.auto === false with
+            // quality.current naming the band this title is pinned to is the hub's contract (core/quality.js,
+            // asserted in hub/test/quality-tier-press.mjs). The words come from that answer — no band list is
+            // repeated here, since two mouths naming the same ladder drift.
+            val quality = reply.optJSONObject("quality")
+            val pinnedTier = if (quality != null && !quality.optBoolean("auto", true))
+                quality.optString("current").takeIf { it.isNotBlank() } else null
+            announce(
+                "No $unmetAudioAsk audio in this copy" +
+                    (if (got.isBlank()) "" else " — playing $got instead") +
+                    (pinnedTier?.let {
+                        ". Quality is set to $it for this title; other levels are in Quality, Audio lists languages"
+                    } ?: ". Audio lists other languages, Quality other copies"),
+                "warn",
+            )
         }
         embeddedSubs = reply.optJSONArray("subtitleTracks") ?: JSONArray()
         val torrent = reply.optJSONObject("torrent")
@@ -1368,13 +1561,23 @@ class PlayerActivity : Activity() {
         for (i in 0 until alternatives.length()) rememberSource(alternatives.optJSONObject(i))
         // A source switch must not silently undo the viewer's explicit audio/subtitle choice. The hub's
         // recommendation is only the starting point; once a person has chosen, that choice survives a
-        // new copy (matched by stream index/id, and left alone if the new copy cannot honour it).
+        // new copy — but as a LANGUAGE, resolved against the rows this copy carries. A row id names a
+        // stream of one file, and the next Quality step is another file whose streams are numbered in
+        // another order, so an id carried across selects whichever track happens to share the number.
         val answerAudio = str(reply, "selectedAudio").takeIf { it.isNotBlank() }
         val answerSub = str(reply, "selectedSub").takeIf { it.isNotBlank() }
         // A panel that already refused a codec must not be handed the same track again: the hub's
         // pick is only a starting point, and a file with an AAC track next to the AC3 one can play
         // without the viewer touching the Audio menu.
-        if (!audioChosen) selectedAudioId = decodableAudioId(answerAudio)
+        if (!audioChosen) {
+            // Stated preference first, by the language written on the row; the hub's pick rules only when
+            // nobody stated an order or this copy cannot satisfy it.
+            selectedAudioId = wantedAudioLang?.let {
+                AudioPreference.rowFor(audioRows, it, app.prefs.audioBlockedCodecs())?.id
+            } ?: decodableAudioId(answerAudio)
+        } else {
+            selectedAudioId = carriedRow(audioRows)?.id ?: decodableAudioId(answerAudio)
+        }
         if (!subChosen) selectedSubId = answerSub
 
         // Baseline UA first, then the answer's own headers on top: setDefaultRequestProperties REPLACES
@@ -1422,6 +1625,15 @@ class PlayerActivity : Activity() {
                 .build()
             p.trackSelectionParameters = params
         }
+        // The ordered language list goes into the selection parameters BEFORE the item is prepared, because
+        // preparing is when media3 ranks audio. A preference applied only after the first frame still lands —
+        // in place, without a restart — but the viewer hears whoever packaged the file for a moment first,
+        // and that moment is the whole complaint this answers.
+        val preferredAudio = applyAudioRanking(p, audioRows)
+        Log.i(TAG, "AUDIO PREF src=$prefAudioSource order=" + audioOrder.joinToString(",") +
+            " copy=" + audioRows.joinToString(",") { it.language.ifBlank { "und" } } +
+            " want=" + (preferredAudio ?: "copy-default") + " row=" + (selectedAudioId ?: "-") +
+            " missing=" + audioUnmetLang.ifBlank { "-" } + " pos=" + mediaStart)
         p.setMediaItem(item, mediaStart)
         // A source switch, an episode roll and a failover all reuse the same ExoPlayer; re-asserting
         // the session's trim here keeps a viewer's volume through every one of those paths.
@@ -1441,7 +1653,12 @@ class PlayerActivity : Activity() {
         updateHeader()
         paintChips()
         hideNextCard()
+        // A clean status line must not cost the viewer a word this answer owed them: the reset below wipes
+        // the line, so anything announced while the answer was being read is parked and re-applied after it.
+        val owed = pendingAnnouncement
+        pendingAnnouncement = null
         setStatus("")
+        if (owed != null) setStatus(owed.first, owed.second)
         updatePosition()
         updatePlayLabel()
         if (!controlsVisible() || currentFocus == null) showChrome(focus = true) else armHide()
@@ -1570,6 +1787,9 @@ class PlayerActivity : Activity() {
     private fun applyPendingTracks() {
         val p = player ?: return
         if (!audioApplied) audioApplied = applyChoice(C.TRACK_TYPE_AUDIO, p, pendingAudio)
+        // The proof of an audio choice is what the player has selected, not what the panel has marked; a
+        // device-side log of the live track is what a proof reads back after a press or a Quality change.
+        logActiveAudio(p)
         if (!subApplied) {
             subApplied = applyChoice(C.TRACK_TYPE_TEXT, p, pendingSub)
             val textGroups = p.currentTracks.groups.filter { it.type == C.TRACK_TYPE_TEXT }
@@ -1717,11 +1937,43 @@ class PlayerActivity : Activity() {
             reloadAudio(mix = true, language = id.removePrefix("mix:"))
             return
         }
+        val rows = recordedAudioRows(audioTracks)
+        val row = id?.let { want -> rows.firstOrNull { it.id == want } }
+        if (id != null && row == null) {
+            // This row belongs to another copy. The Audio panel lists the languages the TITLE offers, and
+            // this file has no stream speaking the one pressed, so it is a request the current copy cannot
+            // satisfy — hand it to the hub, which says out loud what it is going to do, rather than making
+            // an override land silently on whichever stream happens to share the number.
+            var asked = ""
+            for (i in 0 until audioOptions.length()) {
+                val o = audioOptions.optJSONObject(i) ?: continue
+                if (str(o, "id") == id) {
+                    asked = AudioPreference.normalize(str(o, "language").ifBlank { str(o, "lang") })
+                    break
+                }
+            }
+            if (asked.isNotBlank()) {
+                requestedAudioLang = asked
+                Log.i(TAG, "AUDIO PICK id=$id lang=$asked restart=true reason=not-in-this-copy")
+                reloadAudio(mix = true, language = asked)
+                return
+            }
+        }
+        // Inside the copy already playing, an audio change is a selection change: media3 swaps what feeds
+        // the decoder while the stream runs on. Nothing here re-asks the hub or re-prepares the item, so
+        // pressing Hindi in the middle of a scene does not send the film back to where this copy started.
         audioChosen = id != null
         selectedAudioId = id
+        chosenAudioLang = row?.language.orEmpty()
+        chosenAudioCodec = row?.codec.orEmpty()
+        // A named row records the viewer's ask for the rest of this title, which is what lets it survive a
+        // Quality change by language. Auto forgets the ask and hands the title back to the household's list.
+        requestedAudioLang = if (id == null) "" else chosenAudioLang.ifBlank { requestedAudioLang }
         pendingAudio = id
         audioApplied = false
         applyPendingTracks()
+        Log.i(TAG, "AUDIO PICK id=" + (id ?: "auto") + " lang=" + chosenAudioLang.ifBlank { "-" } +
+            " codec=" + chosenAudioCodec.ifBlank { "-" } + " restart=false")
         paintChips()
         closeMenu()
     }
@@ -3010,6 +3262,10 @@ class PlayerActivity : Activity() {
         selectedAudioId = null
         pendingAudio = null
         audioApplied = false
+        // The language pressed becomes the viewer's ask for this title, so the copy this re-resolve lands
+        // on is measured against it: if that copy cannot carry it, the answer says so instead of letting a
+        // default pass for the choice, and a later Quality change still knows what was asked for.
+        if (mix && !language.isNullOrBlank()) requestedAudioLang = AudioPreference.normalize(language)
         closeMenu()
         showCenter(
             if (mix) "Loading " + (language?.let { langName(it) } ?: "mixed") + " audio…"
@@ -3044,6 +3300,8 @@ class PlayerActivity : Activity() {
         } else {
             extra.put("audioMix", JSONObject().put("enabled", false))
         }
+        Log.i(TAG, "AUDIO MIX lang=" + (language ?: "-") + " donor=" + (from ?: "-") +
+            " keepPicture=" + (source != null) + " re-resolve=true announced=true pos=" + pos)
         resolvePlay(spec, pos, WARM_TRIES, source, extra)
     }
 
@@ -4541,6 +4799,18 @@ class PlayerActivity : Activity() {
 
     private fun hideCenter() {
         centerBox.visibility = View.GONE
+    }
+
+    /**
+     * A word this answer owes the viewer that must outlive the status reset at the end of reading an
+     * answer — "this copy has no Hindi", or "the audio you asked for is being brought in from another
+     * copy". Announcing is separate from showing so the two cannot cancel each other out.
+     */
+    private var pendingAnnouncement: Pair<String, String>? = null
+
+    private fun announce(text: String, tone: String = "") {
+        pendingAnnouncement = text to tone
+        setStatus(text, tone)
     }
 
     private fun setStatus(text: String, tone: String = "") {
@@ -6061,6 +6331,13 @@ class PlayerActivity : Activity() {
         const val EXTRA_THEME = "theme"
 
         private const val TAG = "ScenixPlayer"
+        /**
+         * The ordered audio preference per profile, held for this process. An episode roll or a Quality
+         * switch is the same household with the same tastes, and making them wait on a network round trip
+         * before the first frame is a worse film for it; the setting is still re-read on every open, so a
+         * change made under Settings lands the next time Play is pressed.
+         */
+        private val audioPrefCache = HashMap<String, List<String>>()
         private const val STALL_AFTER_MS = 12_000L
         /**
          * The cushion the drain watchdog acts under: picture the player holds, in ms, below which the
