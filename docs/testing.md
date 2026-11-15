@@ -95,7 +95,7 @@ no registration step anywhere.
 | `scripts/check-web-settings-control-centre.js` | quick | browser Settings stays a control centre, not API buckets |
 | `hub/test/addon-url-validation.mjs` | slow | the install route turns an arbitrary string into a safe source |
 | `hub/test/play-decision-ladder.mjs` | slow | a Play answer is one the player can act on end to end |
-| `hub/test/readahead-buffer-math.mjs` | quick | the cushion in front of the player stays a cushion |
+| `hub/test/readahead-buffer-math.mjs` | quick | the cushion in front of the player stays a cushion, and a request with no Range header is never answered as an unsatisfiable range (`c51e778`) |
 Two cautions, both about the gap between "discovered" and "actually running in CI":
 
 - **A gate that is not committed is not a gate.** Seven files in that table are still untracked in this working
