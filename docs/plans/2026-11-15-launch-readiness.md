@@ -17,7 +17,7 @@ Test rig used for every measurement here:
 | # | gate | how it is measured | today |
 |---|---|---|---|
 | G1 | A torrentio title plays with **no extra software installed**, in hub mode | press Play on `imdb:tt7526136`, look for picture within 30 s and `PLAY TIMING … status=200` | **FAIL** — `status=404`, see R1. The hub side is proven: `GATEWAY` defaults to `auto`, probes TORR_URL for our API, otherwise spawns this hub's own engine, and scenario 5 of `scripts/check-gateway-seam.mjs` shows spawn → adopt → `healthz {reachable:true, engineKind:"builtin"}` → proxy bytes → child dies with the hub. The press still dies, now at the pre-roll gate rather than at configuration: see R14 |
-| G2 | Same title plays in standalone mode (TV is its own backend, no hub process) | `--ez standalone true`, install torrentio, press Play | **FAIL** — addon cannot be installed, see R2; even when it can, free-space/metadata gates, see R5 |
+| G2 | Same title plays in standalone mode (TV is its own backend, no hub process) | `--ez standalone true`, install torrentio, press Play | **FAIL** — the native path exists (`LocalHub.kt` → `TorrentHandoff.open` with a warming answer and background magnet resolution), but the answer carries less truth than the hub's: no `torrent{}` and no `prebuffer`, and a different stream route (R16). Add-on installation was R2; free-space/metadata gates are R5 |
 | G3 | Playback never shows a spinner the viewer can feel | re-buffer count = 0 over 3 min of playback; seek resumes in < 2 s | **FAIL** — measured against the deterministic fixture: `scripts/check-gateway-seam.mjs` cannot get the read-ahead to hold media under an active 20 MB read, and a long viewer read is served 1 MB (`x-hub-probe:1`). See R7, R8, R11; the three assertions are left red until the cushion actually carries the picture |
 | G4 | Browse UI holds 60 fps on a 2 GB TV | `scripts/tvjank.mjs` + in-app `core/PerfProbe` FrameMetrics, scripted walk of boot/Home/shelf/detail on emulator-5554 **and the BRAVIA VU1 panel** (Android 11 / SDK 30, 1080p60) | **FAIL** — on the panel: boot 53.8 % janky (p95 101 ms), **home 72.7 % janky** (p50 20 / p90 40 / p95 200 ms, no slow-CPU counters → layout+issue+anim), shelf 36.7 %, detail 2.1 %. The same home walk reads 6.9 % on the emulator, so the rig hides the defect. Cause: shelf tile construction 25-132 ms each (~7 per row appearing), single frames with `layout=952.9 ms`, and raster scaling with mounted views (Home 391 views gpu p50 15 ms vs Detail 46 views 4 ms). See R13 |
 | G5 | The web client works with mouse and touch from a phone to a desktop, with every shipped theme showing the same information as the TV app | CDP render matrix (`scripts/check-web-parity.mjs`): 3 viewports × 8 packs × {home, detail, settings}, asserting poster/title/play/trailer/cast/rate exist and controls are ≥ 44 px | **FAIL** — baseline before this week's work: **8 of 73 probes passed**; play/trailer/like-dislike/rating absent on home *and* detail in all 8 curated packs, cast only on detail. With the new feature registry + plugins work, `scenix-glass @1920x1080` is green for all of it (5/9, remaining failures are 44 px sizing at 1280×800 and 390×844). Cause pinned: reveal driven only by `.card.foc/.dwell`, pointer focus short-circuited at `home.js:651`, and all coarse-pointer CSS behind `web-shell.css:10 @media (min-width:768px) and (hover:hover) and (pointer:fine)`. No horizontal overflow anywhere (`docOverflow=0`), so "not responsive" is ergonomics, not layout |
@@ -232,6 +232,23 @@ already current" (false reassurance; belongs to the Settings rework), `:744` pro
 while the hub now reports `restarts`, `assembleRelease` refuses without signing properties, and an APK of
 **368 MB** means an accepted update on a TV is a minutes-long download — worth a delta or channel policy before
 launch. `launch-readiness` has no upstream branch, so hub self-update correctly does nothing until it gets one.
+
+
+### R16 — standalone answers carry less truth than hub answers, so screens go blank in one mode (owner: stream-handoff)
+
+Found by a structural assertion in `scripts/check-gateway-seam.mjs` that compares what each backend mints for
+the same play shape: `gateway.torrent: hub only | gateway.prebuffer: hub only`. The hub answers a gateway copy
+with `torrent:{hash,fileId,fileName,fileSize,seeders}` (`index.js:3730`) and `prebuffer:{bytes,sec,neededSec,
+neededMbps,complete,ms}` (`:4187`); `LocalHub.kt:1491-1497` answers `url:/app/v1/torrent/<hash>/<fileId>`,
+`mode:"gateway"`, `proxied`, `sizeBytes`, `sourceName`, `why` — no seeders, no filename, no buffer state. On a
+standalone TV the detail screen therefore has nothing to print and the "seconds of film already in RAM"
+indicator has nothing to read, while the same title on a hub shows both; the route also differs
+(`/app/v1/proxy?u=…&need=…` versus `/app/v1/torrent/<hash>/<fileId>`), so any client that wants to show either
+has to branch on mode. This is a different cause from the theme gaps in R9/R10 but it lands in the same place
+on the screen, which is why it was invisible in theme audits. Rule to enforce: **the client reads the answer,
+never the mode** — same fields, whatever produced them, and where a mode genuinely cannot carry something the
+answer says so (the gate keeps an explicit declared-difference map for `ladder`/`remux`/`client-torrent`
+hub-only and `debrid` standalone-only, and fails on any undeclared new mode).
 
 
 ## Work packages (owners in the session that produced this branch)

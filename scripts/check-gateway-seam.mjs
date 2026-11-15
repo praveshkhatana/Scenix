@@ -98,11 +98,9 @@ function tempDataDir(addonUrl) {
 }
 
 async function main() {
-  const sample = path.join(ROOT, 'hub/media/sample.mp4');
-  if (!fs.existsSync(sample)) {
-    record('fixture media present', false, `${sample} is needed to stand in for a torrent; it is untracked local state`);
-    return finish();
-  }
+  // Sample media is convenience, not a requirement: the fixture synthesizes deterministic bytes when the
+  // untracked local sample is absent, which is what a CI checkout looks like.
+  const sample = path.join(ROOT, 'hub', 'media', 'sample.mp4');
 
   // The engine and the two-title add-on are one process; the hub is started twice, once with an engine and
   // once without, because the "no engine" answer is part of the contract we are protecting.
@@ -114,6 +112,7 @@ async function main() {
   record('fixture engine started', true, `engine :${ENGINE_PORT}, add-on :${ADDON_PORT}`);
 
   const procs = [fx];
+  let playBody = null;   // the successful gateway answer, for the parity check at the end
   const addonUrl = `http://127.0.0.1:${ADDON_PORT}/manifest.json`;
 
   // --- 1. no engine at all -------------------------------------------------------------------------
@@ -159,6 +158,7 @@ async function main() {
     try { proxyPath = new URL(body.url).pathname; } catch (e) { /* reported by the next assertion */ }
     record('press with an engine answers 200 mode:"gateway"',
       play.status === 200 && body.mode === 'gateway', `status=${play.status} mode=${body.mode} err=${body.error || ''}`);
+    playBody = body;   // kept for the contract-parity check at the end
     // The engine address legitimately appears *inside* the proxied request as the encoded `u=` parameter;
     // what must never leak is the origin the player connects to.
     record('the URL handed to the client is the hub proxy, never the engine address',
@@ -270,6 +270,61 @@ async function main() {
   } catch (e) {
     record('auto-spawn hub ran', false, e.message);
   } finally { try { hubC.kill('SIGKILL'); } catch (err) { /* already gone */ } }
+
+  // --- 6. one contract, two implementations -----------------------------------------------------------
+  // Standalone mode is the same `/app/v1` answered by `core/LocalHub.kt` on loopback, and the client must not
+  // have to know which mode it is in. A field added on one side only forces that branch somewhere in
+  // PlayerActivity, and the branch is where "works on the hub, black screen on the TV" comes from. The native
+  // side cannot be booted headlessly here, so this is structural rather than behavioural: every key the hub
+  // answer is required to carry must also be minted by the native answer.
+  try {
+    const NATIVE = path.join(ROOT, 'app/src/main/java/com/scenix/tv/core/LocalHub.kt');
+    const hubSrc = fs.readFileSync(path.join(ROOT, 'hub', 'index.js'), 'utf8');
+    const native = fs.readFileSync(NATIVE, 'utf8');
+    // Which answer shapes each side can produce, read from the code that mints them.
+    const hubModes = new Set([...hubSrc.matchAll(/mode\s*=\s*'([a-z-]+)'/g)].map((m) => m[1]));
+    const nativeModes = new Set([...native.matchAll(/\.put\("mode",\s*"([a-z-]+)"/g)].map((m) => m[1]));
+    // The two lists are allowed to differ only where this file says why. A mode that exists on one side
+    // without a stated reason means PlayerActivity has to branch on which backend it is talking to, and that
+    // branch is where "fine on the hub, black screen on the TV" comes from.
+    const DECLARED_DIFF = new Map([
+      ['ladder', 'hub-only: the hub re-muxes for a device that cannot play the container; this TV remuxes itself'],
+      ['remux', 'hub-only: same reason as the ladder'],
+      ['client-torrent', 'hub-only: the hub asks this TV to run its own engine, so standalone has no one to hand it to'],
+      ['debrid', 'standalone-only: a hub does the unrestrict itself and answers the resulting file as `direct`; this TV has no hub to ask, so it names the provider on the answer'],
+    ]);
+    const undeclared = [...hubModes].filter((m) => !nativeModes.has(m) && !DECLARED_DIFF.has(m))
+      .map((m) => m + ': hub-only, no reason declared')
+      .concat([...nativeModes].filter((m) => !hubModes.has(m) && !DECLARED_DIFF.has(m)).map((m) => m + ': standalone-only, no reason declared'));
+    record('the two backends answer the same set of play shapes, or the difference is declared with a reason',
+      hubModes.size > 0 && nativeModes.size > 0 && undeclared.length === 0,
+      `hub=[${[...hubModes].sort().join(',')}] standalone=[${[...nativeModes].sort().join(',')}]` +
+      (undeclared.length ? ' undeclared: ' + undeclared.join('; ') : ''));
+    // What a client is allowed to rely on, per answer. `torrent` is what the detail screen prints (hash,
+    // seeders, filename) and `prebuffer` is what tells the screen how much film the RAM already bought;
+    // when only one side carries them, the other mode silently shows less truth and PlayerActivity has to
+    // branch — the drift this check exists to catch.
+    const REQUIRED = {
+      gateway: ['url', 'mode', 'proxied', 'sizeBytes', 'torrent', 'prebuffer'],
+    };
+    const drift = [];
+    for (const [mode, keys] of Object.entries(REQUIRED)) {
+      for (const key of keys) {
+        const inHub = new RegExp(`\\.${key}\\s*[:=]|["']${key}["']\\s*:|\\b${key}:`).test(hubSrc);
+        const inNative = new RegExp('\\.put\\("' + key + '"').test(native);
+        if (inHub && !inNative) drift.push(`${mode}.${key}: hub only`);
+        if (inNative && !inHub) drift.push(`${mode}.${key}: standalone only`);
+      }
+    }
+    record('one play contract, so the client never has to know which mode it is in',
+      drift.length === 0, drift.length ? drift.join(' | ') : 'gateway answer identical on both sides');
+    const hubKeys = ['mode', 'url', 'torrent', 'prebuffer'];
+    const absent = hubKeys.filter((k) => !(k in (playBody || {})));
+    record('the hub gateway answer carries the keys a client needs to start and to show the truth',
+      absent.length === 0, absent.length ? 'hub answer missing: ' + absent.join(', ') : hubKeys.join('/'));
+  } catch (e) {
+    record('mode parity readable from source', false, e.message);
+  }
 
   return finish(procs);
 }

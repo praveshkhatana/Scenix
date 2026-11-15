@@ -40,9 +40,17 @@ const SIZE_MB = Number(arg('size-mb', 24));              // the fake torrent's a
 
 // One file stands in for every torrent anyone asks about, big enough that the hub's own "is this a real
 // video file" filter (gateway.pickFile ignores anything under 10 MB) still agrees it is worth playing.
+// Nothing here decodes it, so when the repository checkout has no sample media (CI has none, and a 600 KB
+// mp4 tracked in git is weight nobody asked for) a deterministic pattern of the same size stands in, and the
+// check behaves identically on both machines.
 function fixtureFile() {
-  const head = fs.readFileSync(FILE);
   const want = Math.max(SIZE_MB, 12) * 1024 * 1024;
+  let head;
+  try { head = fs.readFileSync(FILE); } catch (e) { head = null; }
+  if (!head || !head.length) {
+    head = Buffer.allocUnsafe(64 * 1024);
+    for (let i = 0; i < head.length; i++) head[i] = (i * 37 + ((i >> 8) * 11)) & 0xff;
+  }
   const chunks = [];
   let n = 0;
   while (n < want) { chunks.push(head); n += head.length; }
