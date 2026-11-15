@@ -34,20 +34,27 @@ const FIXTURE_BYTES = fixtureBytes(300_000);
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** One cold GET, cut off client-side at `capMs`, reporting how much of the promised body actually arrived. */
-function coldProbe(url, capMs = 3000) {
+// Measures a cold open without ever waiting longer than `capMs` — including the case where no response
+// headers arrive at all. The cap used to be armed inside the response callback, so a hub that opened its
+// buffer and then never answered (which is what a local cold copy did here four runs in a row: press 200 in
+// 4ms, `READAHEAD SEEK … readers=1`, and silence) left the gate sitting in this call until its own watchdog
+// fired, indistinguishable from a slow box. Now the deadline covers headers too.
+function coldProbe(url, capMs = 8000) {
   return new Promise((resolve) => {
     const target = new URL(url);
+    let settled = false;
+    const settle = (value) => { if (!settled) { settled = true; clearTimeout(timer); resolve(value); } };
+    const timer = setTimeout(() => {
+      req.destroy();
+      settle({ status: 0, promised: -1, bytes: 0, stalled: true, noHeaders: true });
+    }, capMs);
     const req = http.request({ host: target.hostname, port: target.port, path: target.pathname + target.search, method: 'GET' }, (res) => {
       let bytes = 0;
       res.on('data', (chunk) => { bytes += chunk.length; });
-      res.on('end', () => resolve({ status: res.statusCode, promised: Number(res.headers['content-length'] || -1), bytes, stalled: false }));
-      const timer = setTimeout(() => {
-        res.destroy();
-        resolve({ status: res.statusCode, promised: Number(res.headers['content-length'] || -1), bytes, stalled: true });
-      }, capMs);
-      res.once('close', () => clearTimeout(timer));
+      res.on('end', () => settle({ status: res.statusCode, promised: Number(res.headers['content-length'] || -1), bytes, stalled: false }));
+      res.once('close', () => settle({ status: res.statusCode, promised: Number(res.headers['content-length'] || -1), bytes, stalled: true }));
     });
-    req.on('error', (e) => resolve({ status: 0, promised: -1, bytes: 0, error: e.message }));
+    req.on('error', (e) => settle({ status: 0, promised: -1, bytes: 0, error: e.message }));
     req.end();
   });
 }
@@ -55,22 +62,44 @@ function coldProbe(url, capMs = 3000) {
 async function main() {
   const mediaDir = fs.mkdtempSync(path.join(os.tmpdir(), 'scenix-play-ladder-media-'));
   fs.writeFileSync(path.join(mediaDir, 'Bluey.S02E31.mkv'), FIXTURE_BYTES);
+  // A second title nothing has opened yet, for the cold-open measurement in section 7. It stays inside this
+  // hub: booting a *second* hub put 60-100s on the clock on a loaded box while catalogue warming waited on
+  // `v3-cinemeta.strem.io`, and the ladder then died in that section with every byte phase already passed.
+  const COLD_BYTES = Buffer.alloc(220_000, 11);
+  fs.writeFileSync(path.join(mediaDir, 'Cold.Open.mkv'), COLD_BYTES);
 
   const hub = await bootHub({ env: { MEDIA_DIR: mediaDir }, label: 'play-ladder' });
   // A cushion that never delivers is precisely what this file is for, so stop on our own clock and say so
   // with the hub's log lines attached, rather than letting the runner SIGKILL the process in silence.
+  // Which step we were on when the clock ran out. The failure that matters here is "a press answer never
+  // became readable", and on this box the same 120s was once spent inside `bootHub` for the cold-open
+  // section because the shared port band was full; a watchdog that names only the last thing it was asked
+  // about sends someone to the wrong file.
+  let phase = 'boot';
+  const ran = [];
+  const clockStart = Date.now();
+  const at = (name) => {
+    const now = Date.now();
+    if (ran.length) ran[ran.length - 1].took = now - ran[ran.length - 1].startedAt;
+    ran.push({ name, startedAt: now });
+    phase = name;
+  };
+  const timings = () => ran.map((p) => `${p.name}=${((p.took ?? Date.now() - p.startedAt) / 1000).toFixed(1)}s`).join(' ');
   const watchdog = setTimeout(() => {
     console.error(hub.log().split('\n').slice(-30).join('\n'));
-    die(new Error('play ladder made no progress within 120s — a press answer never became readable'));
+    die(new Error(`play ladder made no progress within 120s — stalled in phase "${phase}" after `
+      + `${((Date.now() - clockStart) / 1000).toFixed(1)}s\nphases: ${timings()}`));
   }, 120_000);
   try {
     // The fixture has to be visible before any press means anything.
+    at('search');
     const search = await hub.get('/app/v1/search?q=Bluey');
     assert.equal(search.status, 200, 'search must answer');
     const item = (search.json?.items || []).find((entry) => String(entry.identity).startsWith('local:'));
     assert.ok(item?.identity, `the local fixture must be searchable (got ${JSON.stringify(search.json).slice(0, 200)})`);
 
     // 1. A copy that exists ends in a URL, not a promise.
+    at('press');
     const play = await hub.post('/app/v1/play', { identity: item.identity, profile: 'default' });
     assert.equal(play.status, 200, `a playable local copy must return 200, got ${play.status}: ${play.text.slice(0, 300)}`);
     assert.match(String(play.json.url), /^https?:\/\//, 'the player needs an absolute URL');
@@ -81,6 +110,7 @@ async function main() {
     // 2. It seeks. Asked first — the way a player that resumes from a bookmark asks — a Range request on
     //    a cold copy has to answer exactly that window, because a hub that answers "the rest of the file"
     //    makes the native player freeze on the seek.
+    at('ranged read');
     const ranged = await fetchRaw(play.json.url, { Range: 'bytes=100-199' });
     assert.equal(ranged.status, 206, `a Range request must be answered 206, got ${ranged.status}`);
     assert.equal(ranged.body.length, 100, 'exactly the window asked for');
@@ -94,6 +124,7 @@ async function main() {
     // reader instead of finishing or hanging up (`serve` never cuts a body on a clock). When it does hang
     // up, that is what this client sees — a closed socket with an unfinished promise. Printed, not
     // asserted; see the top of this file.
+    at('plain reads');
     let whole = null;
     try {
       whole = await fetchRaw(play.json.url, {}, 15_000);
@@ -128,6 +159,59 @@ async function main() {
     assert.equal(againWhole.body.length, FIXTURE_BYTES.length, 'with the whole file, not a fragment');
     assert.ok(againWhole.body.equals(FIXTURE_BYTES), 'byte for byte, or the screen shows garbage');
 
+    // 3c. An open-ended Range is a satisfiable range. Measured here on b96682e: after the copy has been served
+    //     end to end once, `bytes=0-`, `bytes=1000-` and `bytes=<a third>− all come back **416** with
+    //     `content-range: bytes */300000` — the hub states the size and then calls a valid read unsatisfiable.
+    //     media3 sends exactly this form as its first request on some paths, so the contract is pinned here even
+    //     while it is red; the failure quotes the hub's own lines.
+    for (const from of [0, 1000, Math.floor(FIXTURE_BYTES.length / 3)]) {
+      const spec = `bytes=${from}-`;
+      at(`open-ended range ${spec}`);
+      const open = await fetchRaw(play.json.url, { Range: spec }, 20_000);
+      if (open.status !== 206) {
+        const all = hub.log().split('\n').filter(Boolean);
+        const picked = all.filter((line) => /416|PROXY|READAHEAD|CUT/.test(line)).slice(-8);
+        const trail = (picked.length ? picked : all.slice(-8)).join('\n');
+        assert.fail(`${spec} on the promised URL is a satisfiable range and must answer 206, got ${open.status}`
+          + ` (content-range=${open.headers['content-range']})` + (trail ? `\nhub said:\n${trail}` : ''));
+      }
+      assert.equal(open.body.length, FIXTURE_BYTES.length - from, `${spec} has to carry the rest of the file`);
+      assert.ok(open.body.equals(FIXTURE_BYTES.subarray(from)), `${spec} has to carry the right bytes`);
+    }
+
+
+    // 7. Measured rather than asserted: what a screen gets when it opens the address in the same instant the
+    //    press returns, on a copy nothing has touched — a second title in this hub's own library, which is
+    //    what a viewer actually does. Pressing the *same* title twice makes this hub wait for the first
+    //    reader, and that is check-cold-copy-wait's subject, not this one. Printed every run so the hazard
+    //    stays visible; the byte contract itself is pinned in section 3c.
+    at('cold-open measurement');
+    let cold = null;
+    try {
+      const coldSearch = await hub.get('/app/v1/search?q=Cold');
+      const coldItem = (coldSearch.json?.items || []).find((entry) => String(entry.identity).startsWith('local:'));
+      const again = await hub.post('/app/v1/play', { identity: coldItem?.identity, profile: 'default' });
+      if (again.status === 200 && again.json?.url) {
+        cold = await coldProbe(again.json.url);
+        console.log(`COLD NOTE: phase=cold-open elapsed=${((Date.now() - clockStart) / 1000).toFixed(1)}s ` +
+          `phases: ${timings()}`);
+        if (cold.noHeaders) {
+          console.log('COLD NOTE: the press answered 200 with a URL, and opening that URL never produced response ' +
+            `headers within 8s — the hub logged the buffer seek and then had nothing to say`);
+        } else if (cold.stalled && cold.promised > 0 && cold.bytes < cold.promised) {
+          console.log(`COLD NOTE: a screen that opens ${again.json.proxiedUrl} immediately gets ${cold.bytes} of ` +
+            `${cold.promised} bytes, then waits on the buffer's reader instead of an end of body`);
+        } else if (!cold.error && cold.bytes !== COLD_BYTES.length) {
+          console.log(`COLD NOTE: the untouched title delivered ${cold.bytes} of ${cold.promised} bytes ` +
+            `(stalled=${cold.stalled}) without stopping on the reader`);
+        }
+      } else {
+        console.log(`COLD NOTE: the untouched title could not be pressed (${again.status})`);
+      }
+    } catch (error) {
+      console.log(`COLD NOTE: the cold open could not be measured (${error.message})`);
+    }
+
     // 4. The origin the hub proxied is itself readable — the other half of the same promise.
     let origin = null;
     try {
@@ -145,6 +229,7 @@ async function main() {
     assert.ok(origin.body.equals(FIXTURE_BYTES), 'with the same bytes it promised the screen');
 
     // 5. A title with no source is a refusal, not a spinner.
+    at('no-copy press');
     const missing = await hub.post('/app/v1/play', { identity: 'local:not-in-this-household' });
     assert.ok(missing.status >= 400 && missing.status < 500,
       `no-copy must be a terminal 4xx, got ${missing.status}: ${missing.text.slice(0, 200)}`);
@@ -160,28 +245,7 @@ async function main() {
       assert.equal(bogus.json?.warming, true, 'a dead buffer token tells the screen to press again');
     }
 
-    // 7. Measured rather than asserted: what a screen gets when it opens the address in the same instant
-    //    the press returns, on a copy nothing else has touched. It runs on its own hub because pressing a
-    //    second time on this one makes the hub wait for the first reader (which is check-cold-copy-wait's
-    //    subject), not because the answer is uninteresting. Printed every run so the hazard stays visible.
-    let cold = null;
-    try {
-      const coldHub = await bootHub({ env: { MEDIA_DIR: mediaDir }, label: 'play-ladder-cold' });
-      try {
-        const again = await coldHub.post('/app/v1/play', { identity: item.identity });
-        cold = await coldProbe(again.json.url);
-        if (cold.stalled && cold.promised > 0 && cold.bytes < cold.promised) {
-          console.log(`COLD NOTE: a screen that opens ${again.json.proxiedUrl} immediately gets ${cold.bytes} of ` +
-            `${cold.promised} bytes, then waits on the buffer's reader instead of an end of body`);
-        }
-      } finally {
-        await coldHub.close();
-      }
-    } catch (error) {
-      console.log(`COLD NOTE: the cold open could not be measured (${error.message})`);
-    }
-
-    finish('PLAY DECISION LADDER', `${item.identity} served + seekable; no-copy answered ${missing.status}` +
+    finish('PLAY DECISION LADDER', `${item.identity} served + seekable + open-ended ranges honoured; no-copy answered ${missing.status}` +
       (cold ? `; cold first read ${cold.bytes} bytes${cold.stalled ? ' before the body stalled on the reader' : ''}` : ''));
   } catch (error) {
     // The hub's own lines are the difference between "the promised URL stalled" and "the copy was never

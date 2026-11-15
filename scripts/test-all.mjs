@@ -27,8 +27,9 @@
  * CI log does not have to scroll. Node built-ins only, like everything else in this repo.
  */
 
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { readdirSync } from 'node:fs';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -46,7 +47,7 @@ const has = (flag) => argv.includes(flag);
 const SLOW = new Map([
   ['check-play-startup-cost.js', '~9 s: it waits out a deliberately slow fake engine to price one cold Play press.'],
   ['check-cold-copy-wait.js', '~4 s: the warming/blacklist clock has to actually pass for the answer to mean anything.'],
-  ['play-decision-ladder.mjs', '~20 s: boots a real hub over a throwaway DATA_DIR and presses Play against it, twice.'],
+  ['play-decision-ladder.mjs', '~20 s: boots a real hub over a throwaway DATA_DIR and presses Play against two titles in it.'],
   ['addon-url-validation.mjs', '~15 s: same isolated-hub boot, then 21 hostile installs plus the media-root probes.'],
   // Measured alone on a 16-core Mac at 244 s, not under load: this gate drives two engine processes end to
   // end and waits out their own restart clocks. Out of --quick on purpose; watch it in --full, where it is
@@ -288,9 +289,64 @@ const jobs = Math.max(1, Math.min(16, Number(flagValue('--jobs')) || Math.max(2,
 const defaultTimeout = quick ? 60_000 : 300_000;
 const timeoutOverride = Number(flagValue('--timeout')) || 0; // --timeout beats every per-gate limit
 
+const PORT_BASE = 8800; // keep in step with TEST_PORT_MIN in hub/test/_hub.mjs
+const BAND = 100;
+
 // ----------------------------------------------------------------------------- running
+/** Is something listening on this port right now? Cheaper and more honest than a process list: what a leaked
+ * hub does to the next gate is occupy a port from the test band and add load, and both are observable without
+ * depending on whether this process is allowed to see another session's processes. */
+function portBusy(port, timeoutMs = 250) {
+  return new Promise((resolve) => {
+    const socket = net.createConnection({ host: '127.0.0.1', port });
+    const done = (busy) => { socket.destroy(); resolve(busy); };
+    socket.once('connect', () => done(true));
+    socket.once('timeout', () => done(false));
+    socket.once('error', () => done(false));
+    socket.setTimeout(timeoutMs);
+  });
+}
+
+/**
+ * What the machine looked like when a verdict was reached. A gate whose budget is measured in wall-clock
+ * seconds (a cushion fill, a liveness interval, a hub boot) goes red for two very different reasons and the
+ * failure text cannot tell them apart: the behaviour moved, or twenty stranded hubs were eating the CPU. On
+ * 2026-11-15 an evening of bisecting went into gates that were simply being starved — `load1min` 15 to 22,
+ * 29 live `hub/index.js` processes — so every non-PASS row now carries the measurement next to it.
+ * Process counts are best effort: a sandboxed runner may not see another session's processes, so they appear
+ * only when non-zero, beside the port-band occupancy, which is always visible.
+ */
+async function boxSnapshot(rootPid, port) {
+  const probes = [];
+  for (let p = PORT_BASE; p < PORT_BASE + BAND; p++) probes.push(portBusy(p));
+  const busy = await Promise.all(probes);
+  const mine = busy[(port - PORT_BASE) % BAND];
+  const ps = spawnSync('ps', ['-axo', 'pid=,ppid=,args='], { encoding: 'utf8' });
+  let hubs = 0;
+  let leftBehind = 0;
+  if (ps.status === 0) {
+    const rows = ps.stdout.split('\n').map((line) => line.trim().match(/^(\d+)\s+(\d+)\s+(.*)$/)).filter(Boolean);
+    hubs = rows.filter(([, , args]) => /hub\/index\.js/.test(args)).length;
+    const childrenOf = new Map();
+    for (const [, pid, ppid] of rows) {
+      if (!childrenOf.has(ppid)) childrenOf.set(ppid, []);
+      childrenOf.get(ppid).push(pid);
+    }
+    for (const stack = [String(rootPid)]; stack.length;) {
+      for (const child of childrenOf.get(stack.pop()) || []) { leftBehind++; stack.push(child); }
+    }
+  }
+  const bits = [`load1min=${os.loadavg()[0].toFixed(1)}`,
+    `band=${busy.filter(Boolean).length}/${BAND} ports held` + (mine ? `, including this gate's ${port}` : ''),
+    `hubs-visible=${hubs}`];
+  if (leftBehind) bits.push(`still-running-under-this-gate=${leftBehind}`);
+  return ` (box: ${bits.join(', ')})`;
+}
+
 function run(check, index) {
-  const port = 8800 + (index % 20); // tests that boot the hub take their port from here
+  const port = PORT_BASE + (index % BAND); // tests that boot the hub take their port from here
+  // The band is 100 wide because this is a shared box: strays from other sessions squat on the low end, and a
+  // test handed an occupied port spends its first minute looking for a free one.
   return new Promise((resolve) => {
     const started = Date.now();
     let stdout = '';
@@ -314,6 +370,10 @@ function run(check, index) {
         TEST_ALL: '1',
       },
       stdio: ['ignore', 'pipe', 'pipe'],
+      // Its own process group, so the timeout kill below reaches the hub the gate booted as well as the gate.
+      // A SIGKILL cannot run the child's cleanup hooks, and a gate killed on its limit otherwise leaves that
+      // hub holding a port from this band until something reaps it by hand.
+      detached: true,
     });
     child.stdout.setEncoding('utf8');
     child.stderr.setEncoding('utf8');
@@ -326,7 +386,11 @@ function run(check, index) {
     let killedBy = null;
     const timer = setTimeout(() => {
       killedBy = `timeout ${Math.round(limit / 1000)}s`;
-      child.kill('SIGKILL');
+      try {
+        process.kill(-child.pid, 'SIGKILL'); // the whole group: the gate plus any hub it started
+      } catch {
+        child.kill('SIGKILL');
+      }
     }, limit);
 
     child.on('error', (error) => {
@@ -342,6 +406,9 @@ function run(check, index) {
       if (code === 0 && quarantine && Array.isArray(quarantine.expectedFail) && quarantine.expectedFail.length) {
         status = 'XPASS'; // the finding closed itself; delete the QUARANTINE entry and this gate turns strict
       }
+      (async () => {
+        let box = '';
+        if (code !== 0) { try { box = await boxSnapshot(child.pid, port); } catch {} }
       resolve({
         check,
         status,
@@ -351,7 +418,9 @@ function run(check, index) {
         labels,
         output: output.trim(),
         killedBy,
+        box,
       });
+      })();
     });
   });
 }
@@ -426,7 +495,7 @@ async function main() {
       results.push(result);
       const mark = `${result.status}${result.killedBy ? ` (${result.killedBy})` : ''}`;
       // 18 wide: 'browser-or-device' is the longest tier label and a cramped column hides it behind a name.
-      console.log(`${pad(result.check.name, width)}${pad(result.check.tier, 18)}${pad(mark, 8)}${result.seconds.toFixed(2)}s`);
+      console.log(`${pad(result.check.name, width)}${pad(result.check.tier, 18)}${pad(mark, 8)}${result.seconds.toFixed(2)}s${result.box}`);
     }
   });
   await Promise.all(workers);
@@ -434,7 +503,7 @@ async function main() {
     const result = await run(check, 0);
     results.push(result);
     const mark = `${result.status}${result.killedBy ? ` (${result.killedBy})` : ''}`;
-    console.log(`${pad(result.check.name, width)}${pad(result.check.tier, 18)}${pad(mark, 8)}${result.seconds.toFixed(2)}s (alone)`);
+    console.log(`${pad(result.check.name, width)}${pad(result.check.tier, 18)}${pad(mark, 8)}${result.seconds.toFixed(2)}s (alone)${result.box}`);
   }
 
   results.sort((a, b) => a.check.name.localeCompare(b.check.name));

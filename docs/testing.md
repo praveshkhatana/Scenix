@@ -95,8 +95,8 @@ no registration step anywhere.
 | `scripts/check-web-reviewed-source-directory.js` | quick | the Hub owns catalogue and install policy, the page only renders it |
 | `scripts/check-web-settings-control-centre.js` | quick | browser Settings stays a control centre, not API buckets |
 | `hub/test/addon-url-validation.mjs` | slow | the install route turns an arbitrary string into a safe source |
-| `hub/test/play-decision-ladder.mjs` | slow | a Play answer is one the player can act on end to end |
-| `hub/test/readahead-buffer-math.mjs` | quick | the cushion in front of the player stays a cushion, and a request with no Range header is never answered as an unsatisfiable range (`c51e778`) — the gate parks the window past the end of a 20 MB copy and makes the host refuse every front-of-file chunk, which is the state that branch exists for; reverting only its `want.ranged &&` guard turns this gate red, deterministically |
+| `hub/test/play-decision-ladder.mjs` | slow | a Play answer is one the player can act on end to end — including media3's open-ended `bytes=N-` form, which must be answered 206 with the rest of the file (it has been answered **416** under load, so the assertion stays), and a cold press of a title nothing has opened, which is measured and printed rather than asserted |
+| `hub/test/readahead-buffer-math.mjs` | quick | the cushion in front of the player stays a cushion, and a request with no Range header is never answered as an unsatisfiable range (`c51e778`) — the gate parks the window past the end of a 20 MB copy and makes the host refuse every front-of-file chunk, which is the state that branch exists for; reverting only its `want.ranged &&` guard turns this gate red, deterministically. Block 5e forces the mirror-image state — the copy just delivered end to end, then an open-ended range that starts at byte zero — because the same bad answer appeared intermittently over HTTP and only deterministically here |
 Two cautions, both about the gap between "discovered" and "actually running in CI":
 
 - **A gate that is not committed is not a gate.** Seven files in that table are still untracked in this working
@@ -135,6 +135,17 @@ baseline anyone should chase.
   skipped gates with reasons, and the device-only scripts that are never run.
 - `--jobs N` — parallelism (default `cpus − 1`). Hub-booting gates need ports and CPU; on a laptop with 16
   cores the default starves them, so use `--jobs 6` when measuring anything that boots a hub. CI runners have ~4 cores and are fine with the default.
+- Every non-PASS row prints what the box looked like at that moment: `(box: load1min=…, band=n/100 ports held,
+  hubs-visible=n[, still-running-under-this-gate=n])`. A gate whose budget is wall-clock seconds goes red for two
+  unrelated reasons and the failure text cannot separate them — the behaviour moved, or the machine was saturated.
+  On 2026-11-15 that cost an evening: `load1min` sat between 15 and 22 with **29 live `hub/index.js` processes**,
+  and lead's hand-off gate read 3/22 → 4/22 → 22/22 on the same build. Port-band occupancy is always visible;
+  process counts come from `ps` and are omitted when a sandbox hides other sessions' processes.
+- `hub/test/_hub.mjs` registers every hub it spawns and SIGKILLs them if the gate ends without reaching its
+  `close()` — watchdog, thrown assertion, or a signal. The runner puts each gate in its own process group and
+  kills the group on a timeout, because a SIGKILLed parent runs no cleanup hooks of its own. Both exist for the
+  same feedback loop: a stranded hub holds a port out of the test band and adds load, which times out the next
+  gate, which strands another hub.
 - Gates listed in `ISOLATED` (`scripts/test-all.mjs`) — today `check-gateway-seam.mjs` and `check-seat-liveness.mjs` — run **last, one at a time, with nothing else on the box**.
   They are gates whose assertions name an absolute duration, and an absolute duration measures the machine as
   much as the product: the seam's *a copy the viewer had open answers Play without waiting on metadata* bar is
@@ -181,7 +192,7 @@ these at once and an overlap reddens the suite with no clue in the diff:
 | `check-seat-liveness.mjs` | 8431 | none — hardcoded at `scripts/check-seat-liveness.mjs:202`, so a second concurrent instance gets `EADDRINUSE`; it also measures liveness intervals, so the runner gives it a quiet machine (`ISOLATED`) |
 | `check-gateway-warm-extension.cjs` | 8432 | `WARM_TEST_PORT` |
 | `check-addon-control-parity.mjs` | 8451 | `ACP_HUB_PORT` |
-| this runner and `hub/test/_hub.mjs` | 8800–8819 | `TEST_PORT_MIN` / `TEST_PORT_MAX` |
+| this runner and `hub/test/_hub.mjs` | 8800–8899 | `TEST_PORT_MIN` / `TEST_PORT_MAX` — the band is wide because another session's stray hubs squat on the low end, and a gate handed an occupied port spends its first minute hunting |
 
 The seam uses 8401–8406 and 8415–8423 while hand-off sits in the 8407–8414 gap, so they pass side by side
 today; a new seam block at `HUB_PORT + 8…+ 11` would land on hand-off's 8411–8413 instead. Blocks 5f and 5g added 8424–8426 and
@@ -343,7 +354,11 @@ and none at all on a slower box. `LIMITS` applies to `--full` only: in `--quick`
 itself the finding.
 
 `hub/test/play-decision-ladder.mjs` prints `COLD NOTE: …` lines rather than asserting them: a screen that
-opens `/app/v1/buffer?t=` in the same instant the press returns currently receives one chunk (65536 of
-300000 bytes) and then waits on the buffer's reader instead of an end of body (`hub/core/readahead.js`,
-`serve()` and `BODY_WAIT_MS`). The ladder asserts the *recovery* — a second read must answer completely —
+opens the address in the same instant the press returns currently receives one chunk (measured again tonight:
+65536 of 220000 bytes on a title nothing had opened) and then waits on the buffer's reader instead of an end of
+body; in two other samples the response headers never arrived at all, which is why the probe's deadline covers
+the no-headers case too (`hub/core/readahead.js`, `serve()` and `BODY_WAIT_MS`). The section presses a **second
+title inside the same hub** rather than booting a second hub — a second boot put 60–100 s on a loaded box while
+catalogue warming waited on `v3-cinemeta.strem.io`, and the gate then died in its own watchdog with every byte
+phase finished. The ladder asserts the *recovery* — a second read must answer completely —
 and prints the cold behaviour so the play-startup hazard stays visible without turning the suite red for it.

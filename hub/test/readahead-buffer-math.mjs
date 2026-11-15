@@ -300,6 +300,21 @@ async function main() {
         assert.ok(recovered.body.equals(bigBytes), 'byte for byte, from byte zero');
         assert.match(rlog, /PROXY END[^\n]*cause=eof/, 'and the body ends because the file ended');
 
+        // 5e. The copy has just been delivered whole and the cushion says so (`cause=eof`); now ask for an
+        //     open-ended range, which is the form media3 uses as its very first request. Measured on a loaded
+        //     box (load1min 21.8) in hub/test/play-decision-ladder.mjs: the same shape answered **416** with
+        //     `content-range: bytes */300000` — the buffer knew the file's length and still called a range that
+        //     starts inside it unsatisfiable, which is the mirror image of the past-the-end case fixed in b96682e.
+        //     It is intermittent there because it depends on what the window still holds; here the state is
+        //     forced, so this line either holds or fails every run.
+        const after = await captureLog(() => fetchRaw(servedUrl, { range: 'bytes=0-' }, 60_000));
+        assert.notEqual(after.result.status, 416, 'a range that starts inside the file is satisfiable even once the '
+          + `copy has been served end to end (${windowOf(win)}); the hub said: ${verdictOf(after.log)}`);
+        if (after.result.status === 206) {
+          assert.match(String(after.result.headers['content-range'] || ''), new RegExp(`^bytes 0-\\d+/${bigBytes.length}$`),
+            'and the answer states the window it is really sending');
+        }
+
         // 5d. The second path to the same bad answer, measured and pinned so a change is a decision rather
         //     than drift: with bytes still held in front of the request and this copy watched, a range-free
         //     GET is answered by the gap-fill sideRead, which relays the host verdict straight through —

@@ -19,8 +19,33 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+// Every hub this file starts is a separate OS process, and a gate that dies somewhere other than its own
+// `close()` — its watchdog fired, an assertion threw, the runner signalled it — never reaches that cleanup.
+// On a shared box the leak feeds itself: a stranded hub holds a port out of the test band and adds load that
+// makes the next gate miss its budget, which strands another hub. So the children are tracked here and killed
+// when this process ends by any route, including a signal. A gate that exits cleanly still closes gracefully
+// through `close()`; this is the net under everything else.
+const startedHubs = new Set();
+let reaping = false;
+function reapHubs() {
+  if (reaping) return;
+  reaping = true;
+  for (const child of startedHubs) {
+    try { if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL'); } catch {}
+  }
+}
+process.on('exit', reapHubs);
+for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
+  process.once(signal, () => {
+    reapHubs();
+    process.exit(128 + (os.constants.signals[signal] || 1));
+  });
+}
+/** Hubs this file started that have not exited yet — printed by the runner when a row goes red. */
+export const hubsAlive = () => startedHubs.size;
+
 const PORT_MIN = Number(process.env.TEST_PORT_MIN || 8800);
-const PORT_MAX = Number(process.env.TEST_PORT_MAX || 8819);
+const PORT_MAX = Number(process.env.TEST_PORT_MAX || 8899);
 
 function isFree(port) {
   return new Promise((resolve) => {
@@ -32,7 +57,7 @@ function isFree(port) {
   });
 }
 
-/** The port the runner assigned this test, or the next free one in 8800-8819, or ephemeral. */
+/** The port the runner assigned this test, or the next free one in the test band, or ephemeral. */
 export async function pickPort(skip = []) {
   const taken = new Set(skip);
   const given = Number(process.env.TEST_PORT);
@@ -185,6 +210,8 @@ export async function bootHub({ env = {}, timeoutMs = 20000, deadlineMs = 60000,
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     let log = '';
+    startedHubs.add(child);
+    child.once('exit', () => startedHubs.delete(child));
     child.stdout.setEncoding('utf8');
     child.stderr.setEncoding('utf8');
     child.stdout.on('data', (chunk) => { log += chunk; });
