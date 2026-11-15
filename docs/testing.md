@@ -175,7 +175,10 @@ these at once and an overlap reddens the suite with no clue in the diff:
 | this runner and `hub/test/_hub.mjs` | 8800–8819 | `TEST_PORT_MIN` / `TEST_PORT_MAX` |
 
 The seam uses 8401–8406 and 8415–8423 while hand-off sits in the 8407–8414 gap, so they pass side by side
-today; a new seam block at `HUB_PORT + 8…+ 11` would land on hand-off's 8411–8413 instead.
+The seam uses 8401–8406 and 8415–8423 while hand-off sits in the 8407–8414 gap, so they pass side by side
+today; a new seam block at `HUB_PORT + 8…+ 11` would land on hand-off's 8411–8413 instead. Block 5f added 8424–8426 on
+the same base. A **manual** repro run never reuses a gate's defaults: take your own slice above them (8461+)
+and pass the env variable named in the table, so a stray `node hub/index.js` cannot be mistaken for a fixture.
 
 ## Known-red gates (quarantine)
 
