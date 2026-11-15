@@ -97,6 +97,7 @@ no registration step anywhere.
 | `scripts/check-web-settings-control-centre.js` | quick | browser Settings stays a control centre, not API buckets |
 | `hub/test/addon-url-validation.mjs` | slow | the install route turns an arbitrary string into a safe source |
 | `hub/test/play-decision-ladder.mjs` | slow | a Play answer is one the player can act on end to end — including media3's open-ended `bytes=N-` form, which must be answered 206 with the rest of the file (it has been answered **416** under load, so the assertion stays), and a cold press of a title nothing has opened, which is measured and printed rather than asserted |
+| `hub/test/play-rate-memo.mjs` | slow | a remembered throughput number changes what Play does, not just what it prints — presses a ~1 Mbps fixture copy four times and asserts that a memo older than nothing is obeyed (no second measurement, and the refusal appears in `tried[]`), while pinning out loud that the *drop* rule has no trigger reachable over HTTP today (see the note in the gate header) |
 | `hub/test/readahead-buffer-math.mjs` | quick | the cushion in front of the player stays a cushion, and a request with no Range header is never answered as an unsatisfiable range (`c51e778`) — the gate parks the window past the end of a 20 MB copy and makes the host refuse every front-of-file chunk, which is the state that branch exists for; reverting only its `want.ranged &&` guard turns this gate red, deterministically. Block 5e forces the mirror-image state — the copy just delivered end to end, then an open-ended range that starts at byte zero — because the same bad answer appeared intermittently over HTTP and only deterministically here |
 Two cautions, both about the gap between "discovered" and "actually running in CI":
 
@@ -192,6 +193,7 @@ these at once and an overlap reddens the suite with no clue in the diff:
 | `check-addon-config.mjs` | 8407 | `GS_ADDON_FIXTURE_PORT` |
 | `check-client-torrent-handoff.mjs` | 8411–8413 | `CTH_PORT_A`, `CTH_PORT_B`, `CTH_ENGINE_PORT` |
 | `check-seat-language-ranking.mjs` | 8433 | `SEATLANG_HUB_PORT` |
+| `play-rate-memo.mjs` (engine / add-on) | 8434 / 8435 | `MEMO_ENGINE_PORT` / `MEMO_ADDON_PORT` — the hub itself boots inside 8800–8899 via `_hub.mjs` |
 | `check-seat-liveness.mjs` | 8431 | none — hardcoded at `scripts/check-seat-liveness.mjs:202`, so a second concurrent instance gets `EADDRINUSE`; it also measures liveness intervals, so the runner gives it a quiet machine (`ISOLATED`) |
 | `check-gateway-warm-extension.cjs` | 8432 | `WARM_TEST_PORT` |
 | `check-addon-control-parity.mjs` | 8451 | `ACP_HUB_PORT` |
@@ -201,7 +203,7 @@ The seam uses 8401–8406 and 8415–8423 while hand-off sits in the 8407–8414
 today; a new seam block at `HUB_PORT + 8…+ 11` would land on hand-off's 8411–8413 instead. Blocks 5f and 5g added 8424–8426 and
 8427–8429 on the same base. A **manual** repro run never reuses a gate's defaults: take your own slice above them (8461+)
 and pass the env variable named in the table, so a stray `node hub/index.js` cannot be mistaken for a fixture.
-The free slice between fixtures is **8434–8440** — 8431 is seat-liveness, 8432 `check-gateway-warm-extension.cjs`, 8433 `check-seat-language-ranking.mjs`.
+The free slice between fixtures is **8436–8440** — 8431 is seat-liveness, 8432 `check-gateway-warm-extension.cjs`, 8433 `check-seat-language-ranking.mjs`.
 `check-web-parity.mjs` defaults its own hub to **:8793**, which is a developer-hub port: run it with `--no-hub`
 or point `HUB_PORT` somewhere else when somebody's hub is already listening there.
 
@@ -344,7 +346,7 @@ fails loudly rather than letting a green `Test` workflow be read as "the app was
 - Neither job runs device/browser gates; they are listed above so a reviewer knows what a green run does
   *not* cover.
 
-## Two traps that make a hub gate lie quietly
+## Three traps that make a hub gate lie quietly
 
 A play body's `profile` is an **ID**, resolved by `store.profile(id)` (hub/index.js:7181), and an unknown ID —
 including `'default'`, and including an inline object, which stringifies to `[object Object]` — falls back to
@@ -363,6 +365,15 @@ Play without seeding is ranking for whoever's machine this checkout sits on, and
 store ordering. `PROFILES_SEED_FILE` (honoured in every mode; a top-level array or `{profiles:[…]}`) is the
 reliable injection point, and `bootHub({ profiles: [...] })` passes it for you. Asserting that your seeded ID is
 in `/app/v1/profiles` is worth two lines in any gate that cares which household answered.
+
+A fixture that answers too cheaply to be slow. On the fake engine's 95-minute film (`imdb:tt0000001`) the hub
+computes `need=0.0`, so a 1 Mbps measurement never fails the fit test at `hub/index.js:4230` and every rate
+assertion passes without exercising anything; `imdb:tt0000006` prices at `need=3.4` and measures ~0.9, which is
+the shape a slow-link gate needs. Same trap on the other side of the same rule: under the engine's default matrix
+dialect the hub reports `PLAY ENGINE HELD … engine=0`, the `heldNow` precondition (:3422) is false, and the memo
+is simply ignored — re-presses each spend a fresh measurement and nothing is "steered". `--dialect modern` is what
+makes a single-seat copy eligible for the skip at all. Print the `need=`/`engine=` numbers in a new rate gate;
+both were wrong in mine before I looked.
 
 
 `test-all` prints the offending gate's own output under its heading, so the `FAIL …` line is the diagnosis,

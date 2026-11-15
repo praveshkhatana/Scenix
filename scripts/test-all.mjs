@@ -53,6 +53,10 @@ const SLOW = new Map([
   // end and waits out their own restart clocks. Out of --quick on purpose; watch it in --full, where it is
   // close to the 300 s per-gate timeout when other gates are competing for CPU.
   ['check-gateway-seam.mjs', '~25-90 s cold: three hubs plus scripts/fake-torrent-engine.mjs, plus the auto-spawn supervision path.'],
+  // Measured alone at 72-74 s on a loaded box: four Play presses over a fixture engine serving ~1 Mbps, and each
+  // measurement window the hub takes is ~4 s by design. The gate's subject is a *decision* about spending those
+  // windows, so it cannot be shortened without stopping meaning anything.
+  ['play-rate-memo.mjs', '~70-75 s: presses a deliberately slow gateway copy four times to watch the rate memo steer (or be dropped).'],
 ]);
 
 /**

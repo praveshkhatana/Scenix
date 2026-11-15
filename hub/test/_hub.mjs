@@ -190,10 +190,16 @@ export function fixtureBytes(sizeBytes) {
  * checkout lives on (on the box where this was measured, `Adult 1`, Hindi/English). Pass `profiles` and the
  * gate answers for a household it names.
  */
-export async function bootHub({ env = {}, timeoutMs = 20000, deadlineMs = 60000, label = 'hub/test', profiles } = {}) {
+export async function bootHub({ env = {}, timeoutMs = 20000, deadlineMs = 60000, label = 'hub/test', profiles, seedFiles = {} } = {}) {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), `scenix-${label}-data-`));
   // DATA_DIR moves media settings and the gateway caches, but not the profile store, so the household file has
   // to be handed over explicitly. Honoured in every mode; a top-level array is fine.
+  // Files the hub expects to find already sitting in DATA_DIR (`addons.json`, `tracks.json`, …). A gate that
+  // wants a gateway source has to mount an add-on before the hub reads its store, and the store is not something
+  // a running hub will accept by POST on the terms a fixture needs.
+  for (const [name, value] of Object.entries(seedFiles)) {
+    fs.writeFileSync(path.join(dataDir, name), typeof value === 'string' ? value : JSON.stringify(value, null, 2));
+  }
   const seedEnv = {};
   if (Array.isArray(profiles) && profiles.length) {
     const file = path.join(dataDir, 'gate-profiles.json');
