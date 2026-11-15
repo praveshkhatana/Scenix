@@ -271,6 +271,43 @@ async function main() {
     record('auto-spawn hub ran', false, e.message);
   } finally { try { hubC.kill('SIGKILL'); } catch (err) { /* already gone */ } }
 
+  // --- 5b. both engine API dialects are recognised, and a lookalike is not -------------------------
+  // The hub used to speak one dialect. Every torrent on the shelf fails when a buyer installs the current
+  // TorrServer release, because its API moved under /api/ and the old routes answer 404 — an open port that
+  // is a dead end. Detection lives in gateway.probeAt, so it is tested here directly rather than through a
+  // whole hub, and the fixtures answer 404 for each other's routes so the test cannot pass by accident.
+  {
+    const MODERN_PORT = HUB_PORT + 3;
+    const modernFx = spawnProc(process.execPath, ['scripts/fake-torrent-engine.mjs',
+      '--engine-port', String(MODERN_PORT), '--dialect', 'modern',
+      '--file', sample, '--mbps', '60', '--seeders', '12'], {}, 'engine-modern');
+    procs.push(modernFx);
+    let up = false;
+    for (let i = 0; i < 40 && !up && modernFx.exitCode === null; i++) {
+      try { up = (await get(`http://127.0.0.1:${MODERN_PORT}/`, { timeout: 500 })).status === 200; }
+      catch (e) { await new Promise((r) => setTimeout(r, 250)); }
+    }
+    record('a current-release engine fixture is running', up, `engine :${MODERN_PORT} on the REST dialect`);
+    const crossOld = await get(`http://127.0.0.1:${ENGINE_PORT}/api/torrents`, { timeout: 2000 });
+    const crossNew = await post(`http://127.0.0.1:${MODERN_PORT}/torrents`, { action: 'get', hash: '0'.repeat(40) });
+    record('the two fixtures are genuinely different dialects, each blind to the other',
+      crossOld.status === 404 && crossNew.status === 404,
+      `old-engine /api/torrents=${crossOld.status}, new-engine POST /torrents=${crossNew.status}`);
+    if (up) {
+      const { createRequire } = await import('node:module');
+      const gw = createRequire(import.meta.url)(path.join(ROOT, 'hub/core/gateway.js'));
+      const pMatrix = await gw.probeAt(`http://127.0.0.1:${ENGINE_PORT}`);
+      const pModern = await gw.probeAt(`http://127.0.0.1:${MODERN_PORT}`);
+      const pAddon = await gw.probeAt(`http://127.0.0.1:${ADDON_PORT}`);
+      record('an action-style engine is recognised and named',
+        pMatrix.ok === true && pMatrix.dialect === 'matrix', JSON.stringify(pMatrix));
+      record('the current release is recognised as an engine instead of read as a dead port',
+        pModern.ok === true && pModern.dialect === 'modern', JSON.stringify(pModern));
+      record('an HTTP service that is not an engine is refused rather than adopted',
+        pAddon.ok !== true, pAddon.note || 'it was accepted');
+    }
+  }
+
   // --- 6. one contract, two implementations -----------------------------------------------------------
   // Standalone mode is the same `/app/v1` answered by `core/LocalHub.kt` on loopback, and the client must not
   // have to know which mode it is in. A field added on one side only forces that branch somewhere in

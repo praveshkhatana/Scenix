@@ -131,49 +131,90 @@ function servePlay(req, res, hash, fileId) {
   req.on('close', () => res.destroy());
 }
 
+/**
+ * The engine stand-in, in either of the two API dialects a real TorrServer speaks.
+ *
+ * `--dialect matrix` is the action-style API this hub was written against; `--dialect modern` is the REST
+ * shape of the current release (`POST /api/torrents {"link":…}`, `GET /api/torrents/<hash>`,
+ * `GET /api/stream/<hash>/<fileId>`). Each one answers 404 for the other's routes on purpose: a test that
+ * cannot tell the two apart cannot catch a hub that only speaks one of them, which is the difference
+ * between "every torrent failed" and "a few torrents were slow" for a buyer who installed today's engine.
+ */
 function engineServer() {
+  const dialect = String(arg('dialect', 'matrix')).toLowerCase();
+  const modern = dialect === 'modern';
+  const statusFor = (key) => {
+    const at = added.get(key) || added.get([...added.keys()].find((k) => k.includes(key)) || '');
+    // Metadata is what the hub waits for. Making it arrive late is how a test distinguishes
+    // "the hub retries honestly" from "the hub gave up and blacklisted a good copy".
+    if (at === undefined || (METADATA_MS > 0 && Date.now() - at < METADATA_MS)) {
+      return { name: 'resolving', stat_string: 'connecting to peers', total_peers: 0, torrent_size: 0, file_stats: [] };
+    }
+    return {
+      name: 'Fixture.Film.720p.mkv',
+      stat_string: 'seeding',
+      total_peers: SEEDERS,
+      connected_seeders: SEEDERS,
+      torrent_size: data().length,
+      file_stats: fileStats(),
+    };
+  };
   return http.createServer((req, res) => {
     const u = new URL(req.url, 'http://x');
-    if (u.pathname === '/' && req.method === 'GET') return json(res, 200, { version: 'fake-torrent-engine' });
-    if (u.pathname === '/torrents' && req.method === 'POST') {
-      let body = '';
-      req.on('data', (c) => { body += c; });
-      req.on('end', () => {
-        let j = {};
-        try { j = JSON.parse(body || '{}'); } catch (e) { /* keep {} */ }
-        if (j.action === 'add') {
-          added.set(String(j.link || ''), Date.now());
-          log('add', String(j.link || '').slice(0, 60));
-          return json(res, 200, {});
-        }
-        if (j.action === 'get') {
-          const hash = String(j.hash || '');
-          const at = added.get(hash) || added.get([...added.keys()].find((k) => k.includes(hash)) || '');
-          // Metadata is what the hub waits for. Making it arrive late is how a test distinguishes
-          // "the hub retries honestly" from "the hub gave up and blacklisted a good copy".
-          if (at === undefined || (METADATA_MS > 0 && Date.now() - at < METADATA_MS)) {
-            return json(res, 200, {
-              name: 'resolving', stat_string: 'connecting to peers', total_peers: 0,
-              torrent_size: 0, file_stats: [],
-            });
+    if (u.pathname === '/' && req.method === 'GET') return json(res, 200, { version: 'fake-torrent-engine/' + dialect });
+    if (!modern) {
+      if (u.pathname === '/torrents' && req.method === 'POST') {
+        let body = '';
+        req.on('data', (c) => { body += c; });
+        req.on('end', () => {
+          let j = {};
+          try { j = JSON.parse(body || '{}'); } catch (e) { /* keep {} */ }
+          if (j.action === 'add') {
+            added.set(String(j.link || ''), Date.now());
+            log('add', String(j.link || '').slice(0, 60));
+            return json(res, 200, {});
           }
-          return json(res, 200, {
-            name: 'Fixture.Film.720p.mkv',
-            stat_string: 'seeding',
-            total_peers: SEEDERS,
-            connected_seeders: SEEDERS,
-            torrent_size: data().length,
-            file_stats: fileStats(),
-          });
-        }
-        return json(res, 400, { error: 'unknown action ' + j.action });
-      });
-      return;
+          if (j.action === 'get') return json(res, 200, statusFor(String(j.hash || '')));
+          return json(res, 400, { error: 'unknown action ' + j.action });
+        });
+        return;
+      }
+      const play = /^\/play\/([0-9a-fA-F]{20,64})\/(\d+)$/.exec(u.pathname);
+      if (play && req.method === 'GET') return servePlay(req, res, play[1], Number(play[2]));
+    } else {
+      if (u.pathname === '/api/torrents' && req.method === 'GET') {
+        return json(res, 200, { torrents: [...added.keys()].map((link) => ({ hash: hashOf(link), name: link })) });
+      }
+      if (u.pathname === '/api/torrents' && req.method === 'POST') {
+        let body = '';
+        req.on('data', (c) => { body += c; });
+        req.on('end', () => {
+          let j = {};
+          try { j = JSON.parse(body || '{}'); } catch (e) { /* keep {} */ }
+          // The current release rejects anything that is not `{"link": …}` — an old-style `{action:'add'}`
+          // body is a 400 naming the format, exactly as measured against the real binary.
+          const link = String(j.link || '');
+          if (!link) return json(res, 400, { error: 'unsupported link format: use magnet, hash, torrs:// or .torrent file' });
+          added.set(link, Date.now());
+          log('add(modern)', link.slice(0, 60));
+          return json(res, 200, Object.assign({ hash: hashOf(link), title: 'Fixture.Film.720p.mkv' }, statusFor(link)));
+        });
+        return;
+      }
+      const one = /^\/api\/torrents\/([0-9a-fA-F]{20,64})$/.exec(u.pathname);
+      if (one && req.method === 'GET') return json(res, 200, statusFor(one[1]));
+      if (one && req.method === 'DELETE') { added.delete(one[1]); return json(res, 200, {}); }
+      const play = /^\/api\/stream\/([0-9a-fA-F]{20,64})\/(\d+)$/.exec(u.pathname);
+      if (play && req.method === 'GET') return servePlay(req, res, play[1], Number(play[2]));
     }
-    const play = /^\/play\/([0-9a-fA-F]{20,64})\/(\d+)$/.exec(u.pathname);
-    if (play && req.method === 'GET') return servePlay(req, res, play[1], Number(play[2]));
-    return json(res, 404, { error: 'fake engine has no ' + u.pathname });
+    return json(res, 404, { error: 'fake engine (' + dialect + ') has no ' + u.pathname });
   });
+}
+
+/** The info hash carried by a magnet link, or the link itself when it is already a hash. */
+function hashOf(link) {
+  const m = /btih:([0-9a-fA-F]{20,64})/.exec(String(link || ''));
+  return m ? m[1].toLowerCase() : String(link || '');
 }
 
 /** A two-title Stremio-protocol add-on, so a hub decision can be tested with no internet at all. */
