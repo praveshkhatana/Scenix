@@ -110,9 +110,16 @@ async function main() {
     await sleep(400);
     const againWhole = await fetchRaw(play.json.url, {}, 20_000);
     // 200 or a 206 covering the whole file are both an honest "here is the copy"; a 206 that answers part
-    // of it is not, and neither is a body that stops early.
-    assert.ok([200, 206].includes(againWhole.status),
-      `a plain GET on the promised URL must answer 200 or a full-window 206, got ${againWhole.status}`);
+    // of it is not, and neither is a body that stops early. A plain GET with no Range header answering 416
+    // is not a legal range answer either — when that happened here it followed a press-time prime that had
+    // already read the copy to EOF (`READAHEAD SEEK … from=300000-300000`), so quote the hub's own lines
+    // rather than leave a bare status code in CI output.
+    if (![200, 206].includes(againWhole.status)) {
+      const trail = hub.log().split('\n')
+        .filter((line) => /416|PROXY|READAHEAD|PLAY PICK/.test(line)).slice(-8).join('\n');
+      assert.fail(`a plain GET on the promised URL must answer 200 or a full-window 206, got ${againWhole.status}` +
+        (trail ? `\nhub said:\n${trail}` : ''));
+    }
     if (againWhole.status === 206) {
       assert.match(String(againWhole.headers['content-range']), /^bytes 0-\d+\/\d+$/,
         'a 206 with no Range asked for has to state the window it chose');
