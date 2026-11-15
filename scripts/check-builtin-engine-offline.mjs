@@ -857,6 +857,55 @@ function truncatedPeerLists() {
     trk.compactPeers(null).length === 0 && trk.compactPeers(undefined).length === 0);
 }
 truncatedPeerLists();
+/**
+ * The hub's warm-budget extension (`gateway.prepare` in hub/core/gateway.js, gated by
+ * scripts/check-gateway-warm-extension.cjs) decides whether a press waits longer by reading four numbers out of
+ * the status record's `scenix.swarm`: peers, unchoked, reqOut, pieceIn. Its fake engine was given the same names,
+ * so those four are now a cross-repo contract and a rename here turns their gate red instead of quietly making a
+ * viewer's press fail. Pinned at the source that produces them, for both halves of the shape: the per-connection
+ * sums the hub already reads, and the torrent-lifetime totals added after two live samples showed the sums going
+ * to zero every time a swarm churned connections between samples.
+ */
+function swarmHealthContract() {
+  delete require.cache[require.resolve(path.join(ENG, 'swarm.js'))];
+  const swarmMod = require(path.join(ENG, 'swarm.js'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'scenix-engine-contract-'));
+  const pieces = 6, pieceLen = 65536;
+  const built = buildSyntheticTorrent([{ size: pieces * pieceLen, seed: 41 }], pieceLen);
+  const map = piecemap.build(built.info);
+  const hash = 'ee'.repeat(20);
+  const engine = { dir, backgroundMB: 0, backgroundPieces: 0, listenPort: 6881, trackerKey: 1, dht: null, makeRoomFor() {}, liveSwarmCount() { return 1; } };
+  const t = new enginefs.Torrent(engine, 'magnet:?xt=urn:btih:' + hash, { hash, trackers: [], webseeds: [], peerHints: [], dn: 'contractpack' });
+  t.state = 'ready'; t.map = map;
+  t.store = new diskcache.DiskCache(hash, map, dir);
+  t.store.open(null);
+  const s = new swarmMod.Swarm(t);
+  t.swarm = s;                       // enginefs does this when it starts a swarm; the record reads it back
+  const h = s.health();
+  // Read by gateway.prepare's warm-extension rule and mirrored by scripts/fake-torrent-engine.mjs.
+  for (const k of ['peers', 'unchoked', 'reqOut', 'pieceIn']) {
+    ok('scenix.swarm still publishes the hub-contracted field ' + k,
+      Number.isFinite(h[k]), k + '=' + JSON.stringify(h[k]));
+  }
+  // Torrent-lifetime totals: added because two consecutive live samples printed reqOut=0 pieceIn=0 at every
+  // sample point on a swarm that had moved 27 MiB, since the per-connection counters die with each connection.
+  for (const k of ['requestsSent', 'blocksReceived', 'rejectsSeen', 'downloaded', 'uploaded', 'attempted', 'handshakeOk', 'withBitfield']) {
+    ok('scenix.swarm also carries the lifetime counter ' + k,
+      Number.isFinite(h[k]), k + '=' + JSON.stringify(h[k]));
+  }
+  // The hub never calls health() directly: it polls the status record and digs into scenix.swarm. Pin the shape
+  // at that boundary so a rename cannot pass every internal test and still starve the hub's readiness rule.
+  const rec = t.record();
+  const sw = (rec.scenix || {}).swarm;
+  ok('the status record exposes the swarm under scenix.swarm, where the hub looks for it',
+    !!sw && typeof sw === 'object', 'keys=' + JSON.stringify(Object.keys(sw || {})).slice(0, 180));
+  for (const k of ['peers', 'unchoked', 'reqOut', 'pieceIn']) {
+    ok('and the hub-contracted field ' + k + ' is a number in that record, not just in health()',
+      Number.isFinite(sw[k]), k + '=' + JSON.stringify(sw[k]));
+  }
+  s.stop('test');
+}
+swarmHealthContract();
 
 /* ---------- BEP 11 peer exchange: encoding, tolerance, and a live loopback exchange ---------- */
 async function pexRoundtrip() {

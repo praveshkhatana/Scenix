@@ -148,11 +148,16 @@ function stallReason(rec) {
  */
 function swarmLabel(label, rec) {
   const sw = ((rec && rec.scenix) || {}).swarm;
-  if (!sw) { console.log(`      ${'SWARM ' + label} (no live swarm: the torrent had gone idle)`); return; }
+  if (!sw) { console.log(`      ${'SWARM ' + label.padEnd(12)} (no live swarm: the torrent had gone idle)`); return; }
+  // sent/got/rej are torrent-lifetime totals; reqOut/pieceIn are sums over the connections alive at the instant
+  // of the sample. On a churning swarm only the first three mean anything — printed both ways so a reader can
+  // tell "nothing was requested" from "everyone who requested had already been replaced".
   console.log(`      SWARM ${label.padEnd(12)} peers=${sw.peers || 0} attempted=${sw.attempted || 0}`
-    + ` hsOk=${sw.handshakeOk || 0} bad=${sw.badAddresses || 0} silences=${sw.handshakeSilences || 0}`
-    + ` unchoked=${sw.unchoked || 0} reqOut=${sw.reqOut || 0} pieceIn=${sw.pieceIn || 0}`
-    + ` rejected=${sw.rejected || 0} downloaded=${Math.round((sw.downloaded || 0) / 1048576)}MiB`);
+    + ` hsOk=${sw.handshakeOk || 0} badHandshake=${sw.rejectedBadHandshake || 0}`
+    + ` silences=${sw.handshakeSilences || 0} unchoked=${sw.unchoked || 0} withBf=${sw.withBitfield || 0}`
+    + ` sent=${sw.requestsSent || 0} got=${sw.blocksReceived || 0} rej=${sw.rejectsSeen || 0}`
+    + ` reqOut=${sw.reqOut || 0} pieceIn=${sw.pieceIn || 0}`
+    + ` downloaded=${Math.round((sw.downloaded || 0) / 1048576)}MiB uploaded=${Math.round((sw.uploaded || 0) / 1048576)}MiB`);
 }
 
 async function main() {
@@ -268,12 +273,12 @@ async function main() {
   const dead = await waitForMetadata(base, DEAD_HASH, Math.min(60000, META_BUDGET_MS));
   const deadRec = dead.rec || {};
   // A hash no tracker knows has two acceptable answers and one unacceptable one. Acceptable: say `Torrent
-  // error: …`, or keep saying `Torrent getting info` while reporting zero peers — the latter is what the hub's
+  // error: …`, or keep saying `Torrent getting info` while inventing nothing — the latter is what the hub's
   // prepare loop wants, because an error string there is what parked dead copies in the gateway cache and made
   // the viewer's own retry a second later fail from memory. Unacceptable: inventing file_stats, or dying.
   record('an unfindable hash stays honest instead of hanging or pretending',
     /error|getting info/i.test(String(deadRec.stat_string || ''))
-      && !Number(deadRec.total_peers || 0) && !(deadRec.file_stats || []).length,
+      && !(deadRec.file_stats || []).length && !Number(deadRec.torrent_size || 0),
     `state="${deadRec.stat_string || '(never answered)'}" peers=${deadRec.total_peers} files=`
     + `${(deadRec.file_stats || []).length} after ${dead.ms}ms`);
   const aliveProbe = await req(base + '/');

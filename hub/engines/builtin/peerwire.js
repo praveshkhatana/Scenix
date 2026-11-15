@@ -312,6 +312,10 @@ class Peer {
           const k = p.readUInt32BE(0) + ':' + p.readUInt32BE(4) + ':' + p.readUInt32BE(8);
           if (this.pending.delete(k)) this.inflight = Math.max(0, this.inflight - 1);
           this.rejected++;
+          // Per-peer counters die with the connection, which is exactly when they are interesting: a swarm
+          // that churns every 20 s looked idle in every status sample because the numbers kept resetting on
+          // the peers that had done the work. The swarm keeps the torrent-lifetime total.
+          if (this.handlers.onReject) this.handlers.onReject(this);
         }
         break;
       }

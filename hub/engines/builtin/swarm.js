@@ -112,7 +112,18 @@ class Swarm {
     this._budget = SOFT_CAP_BPS ? Math.max(BLOCK, Math.floor(SOFT_CAP_BPS * RATE_WINDOW_MS / 1000)) : Infinity;
     this.timers = [];
     this.lastOptimistic = 0;
-    this.stats = { attempted: 0, handshakeOk: 0, rejectedBadHandshake: 0 };
+    // Declared up front rather than created on first use: health() is spread into the status record the hub
+    // polls, and a field that reads `undefined` until some event happens is a shape the reader has to guess at —
+    // gateway.prepare's warm-budget rule keys off exactly these numbers.
+    this.stats = {
+      attempted: 0, handshakeOk: 0, rejectedBadHandshake: 0,
+      // Torrent-lifetime request/block totals. The per-connection reqOut/pieceIn die with each connection, which
+      // made two live samples print reqOut=0 pieceIn=0 on a swarm that had moved 27 MiB.
+      requestsSent: 0, blocksReceived: 0, rejectsSeen: 0,
+      // Same reasoning for the peer-exchange counters, which are only written when ENGINE_PEX=on: a status
+      // record whose field list depends on configuration is harder to read than one that is always complete.
+      pexRounds: 0, pexSent: 0, pexDroppedSeen: 0,
+    };
     this._lastPoke = 0;                // last thin-swarm re-announce, so the trackers are not hammered
     // Outbound dials are paused only while the process is short of descriptors; an unset field here reads
     // as `Date.now() >= undefined` — false — and the swarm then sits on its candidate list dialling nothing,
@@ -272,6 +283,7 @@ class Swarm {
         onHave: (p, i) => this._onHave(p, i),
         onPiece: (p, index, begin, buf, expected) => this._onPiece(p, index, begin, buf, expected),
         onRequest: (p, index, begin, len) => this._onRequest(p, index, begin, len),
+        onReject: () => { this.stats.rejectsSeen = (this.stats.rejectsSeen || 0) + 1; },
         onUnchoke: (p) => this._fillPeer(p),
         onChoke: () => {},
         onExpired: (p, rec) => this._onExpired(p, rec),
@@ -447,6 +459,7 @@ class Swarm {
       if (!got) break;
       if (!this._allow(got.length)) { this._unassign(got); break; }
       if (!p.requestPiece(got.index, got.begin, got.length)) { this._unassign(got); break; }
+      this.stats.requestsSent = (this.stats.requestsSent || 0) + 1;
       assigned++;
     }
     // With nothing left this peer can give, saying NOT_INTERESTED stops it from spending an unchoke slot on
@@ -498,6 +511,7 @@ class Swarm {
 
   _onPiece(p, index, begin, buf, expected) {
     this.downloaded += buf.length;
+    this.stats.blocksReceived = (this.stats.blocksReceived || 0) + 1;
     this._lastRateBytes = (this._lastRateBytes || 0) + buf.length;
     const t = this.t;
     if (!t.map || index >= t.map.pieceCount) return;
