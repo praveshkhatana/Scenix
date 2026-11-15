@@ -79,7 +79,16 @@ const HUB_ID = process.env.HUB_ID || 'scenix-hub';
 const HUB_VERSION = process.env.HUB_VERSION || '0.1.0';
 
 const registry = require('./core/registry').load(ROOT);
-const store = require('./core/store').create(ROOT, OFFLINE_PREVIEW ? {
+// The store is the hub's whole memory across restarts, so it has to follow DATA_DIR like every other
+// file under it does (the item cache at ITEM_CACHE_FILE already did). Until now it moved only with
+// OFFLINE_PREVIEW: a harness that passed its own DATA_DIR still wrote hub/data/progress.json, and the
+// next process read it back. Measured cost of that leak: one press of quality=1080p in
+// scripts/check-client-torrent-handoff.mjs left imdb:tt0000009 pinned to 1080p for two profiles in the
+// repo's own data dir, so EVERY later run of that gate started pinned and its free-space record went red
+// for a reason no ranking change could explain.
+const store = require('./core/store').create(ROOT, process.env.DATA_DIR ? {
+  dataDir: process.env.DATA_DIR,
+} : OFFLINE_PREVIEW ? {
   dataDir: offlinePreview.dataDir,
   profilesSeedFile: offlinePreview.profilesSeedFile,
 } : undefined);
@@ -3285,6 +3294,21 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
   // The manual switch: "allow me to change video resolution from 'auto' to my choice for that particular
   // title". The tier is this title's own stored choice unless the press names one now, and the choice is
   // remembered per profile+identity so the next press of this film honours it without being asked again.
+  // What this client has told us about itself, settled BEFORE any copy is seated: a screen that owns a
+  // BitTorrent engine can be handed the magnet instead of being refused for want of one, and a screen
+  // that states its free space cannot be handed a file its engine will refuse to write. These are hints
+  // about the device, never facts about a file — which copy wins among the ones that CAN play stays the
+  // ranking's decision, exactly as it is on a hub that serves the torrents itself.
+  const clientEngine = opts.torrentClient === true;
+  // `engineFreeMB` is what the client says its cache has room for. Absent means "the client did not say",
+  // which is not the same as "there is no room": an older client imposes no constraint here.
+  const engineRoom = Number.isFinite(Number(opts.engineFreeMB)) && Number(opts.engineFreeMB) >= 0
+    ? Math.round(Number(opts.engineFreeMB) * 1024 * 1024) : null;
+  // The reserve is the same number fitRank already prices torrents against, so there is one answer in
+  // this file to "can this device hold this file" — stated once here and used by the seat cut below.
+  const roomCeiling = engineRoom == null ? null : engineRoom - CLIENT_ENGINE_RESERVE_BYTES;
+  const overDeviceRoom = (s) => roomCeiling != null && s && s.kind === 'torrent'
+    && Number.isFinite(Number(s.sizeBytes)) && Number(s.sizeBytes) > roomCeiling;
   const offeredTiers = qualityCore.tiersOffered(candidates);
   const tierAskedRaw = opts.quality !== undefined && opts.quality !== null
     ? String(opts.quality).trim().toLowerCase() : null;
@@ -3348,8 +3372,42 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
   // switches" — so out-of-tier copies stay on the sheet and in every refusal (the switch has to be able to
   // reach them, and a refusal that names what else exists is a shorter road back to a playing film) but
   // take no seat here.
-  const tierSeats = tierReal && !explicit
+  const tierSeatsAll = tierReal && !explicit
     ? candidates.filter((s) => s.band === tierReal) : candidates;
+  // Free bytes are not a preference the ranking may outvote: a 2.68 GB torrent handed to a panel with
+  // 900 MB free is a file the device's own engine refuses, so it never becomes a seat at all — this is
+  // where scripts/check-client-torrent-handoff.mjs's `a tight panel is handed a copy it can write` was
+  // decided, long before fitRank could sort it (fitRank prices LINK rate and abstains when the link is
+  // unknown, which every fixture press here reads as `link=unknown`). Copies the device cannot store stay
+  // on the sheet and in alternatives[]; they just do not take a seat this press.
+  const fittableSeats = tierSeatsAll.filter((s) => !overDeviceRoom(s));
+  if (tierReal && explicit !== true && !fittableSeats.length && tierSeatsAll.length) {
+    // The viewer pinned a level this device has no room for. Honouring the pin absolutely means NOT
+    // quietly playing another level, and there is nothing inside the pin that can play — so refuse, and
+    // hand back the same quality block the switch itself is drawn from, with the levels that do fit named.
+    const smallestInTier = Math.min(...tierSeatsAll.map((x) => Number(x.sizeBytes) || 0));
+    log('PLAY TIER NO ROOM', identity, 'band=' + tierReal, 'freeMB=' + Math.round(engineRoom / 1048576),
+      'smallestCopyMB=' + Math.round(smallestInTier / 1048576));
+    clock.counts.seats = 0;
+    const qNoRoom = { ...clock.quality, applied: null };
+    return { status: 409, body: {
+      error: 'the quality you chose does not fit this device',
+      code: 'pinned-tier-no-room',
+      identity,
+      title: kept.title || null,
+      detail: 'You set this title to ' + tierReal + '. The smallest copy at that level is '
+        + (Math.round(smallestInTier / 1048576)) + ' MB and this screen has room for about '
+        + (Math.round((engineRoom - CLIENT_ENGINE_RESERVE_BYTES) / 1048576)) + ' MB more, so its own player'
+        + ' could not hold the file.',
+      nextAction: 'Free space on this device, or set Quality for this title to one of: '
+        + (offeredTiers.filter((t) => t.band !== tierReal)
+          .map((t) => t.name + ' (' + t.count + ')').join(', ') || 'no other level') + '.',
+      quality: qualityBody(qNoRoom),
+      tried: ['the ' + tierReal + ' copies you chose: none of them fit in the space this device reported'],
+      alternatives: listAlternatives(candidates, null, kept.title, ep),
+    } };
+  }
+  const tierSeats = fittableSeats.length ? fittableSeats : tierSeatsAll;
   if (!tierSeats.length) source = candidates[0];
   const addonOf = (s) => registry.byId[s && s._addon];
   // Which wrapper the caller can read — settled BEFORE the picker runs, because the speed bar a copy has
@@ -3528,15 +3586,6 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
       return magnet ? Object.assign({}, s, { url: magnet }) : s;
     }), ep ? { season: ep.season, episode: ep.episode } : null);
   }
-  // What this client has told us about itself, settled before the seats are ordered: a screen that owns
-  // a BitTorrent engine can be handed the magnet instead of being refused for want of one. These are
-  // hints about the device, never facts about a file — which copy wins stays the ranking's decision,
-  // exactly as it is on a hub that serves the torrents itself.
-  const clientEngine = opts.torrentClient === true;
-  // `engineFreeMB` is what the client says its cache has room for. Absent means "the client did not say",
-  // which is not the same as "there is no room": an older client imposes no constraint here.
-  const engineRoom = Number.isFinite(Number(opts.engineFreeMB)) && Number(opts.engineFreeMB) >= 0
-    ? Math.round(Number(opts.engineFreeMB) * 1024 * 1024) : null;
   // Then the copies this connection can actually feed. Once the hub has measured the engine's rate, a
   // 6 GB 4K copy stops competing with a 900 MB 720p one: the smaller is tried first because the bigger
   // one is known to stall. A source that is not a torrent gets the same standing as one that fits,
@@ -7110,9 +7159,9 @@ async function handle(req, res) {
     // holds can say so without flushing every add-on response the hub has.
     if (path === '/app/v1/gateway/forget' && req.method === 'POST') {
       if (!requireAdminSession(req, res)) return;
-      let body = {};
-      const raw = await readBody(req);
-      if (raw) { try { body = JSON.parse(raw); } catch (e) { body = {}; } }
+      // readBody already parses JSON and resolves an object (or null on malformed input), so
+      // re-parsing its result here silently dropped every body-form request.
+      const body = (await readBody(req)) || {};
       const hash = String((body && (body.hash || body.infoHash)) || u.searchParams.get('hash') || '')
         .toLowerCase();
       if (!/^[0-9a-f]{40}$/.test(hash)) {
