@@ -1,8 +1,12 @@
 # build output
 app/build/
 app/.gradle/
+.gradle/
 app/local.properties
 *.apk
+
+# scripts/{sync-verified,gen_fixtures,…}.py import PIL, so Python caches appear next to tracked sources
+__pycache__/
 
 # the hub's runtime state: cache, ratings DB, profiles, addon list, keys
 hub/data/
@@ -12,14 +16,24 @@ hub/data/
 hub/profiles.json
 
 # working material and research trail — local only, not part of the public tree
-shots/
-refs/
-qa/
-design-contracts/
-design/
+# Anchored at the repository root on purpose. An unanchored `qa/` also matches the QA build lane's own
+# source set (`app/src/qa/AndroidManifest.xml`, declared by the `qa` build type at app/build.gradle:201 and
+# required by scripts/check-studio-capture-safety.mjs), and a rule that matches a source set silently loses
+# it: that manifest has never appeared in the index and is absent from the tree today, and with the old
+# unanchored rule a `git add .` after writing it would have skipped it without a word. Same trap for any
+# future `design/` or `refs/` directory inside a module.
+/shots/
+/refs/
+/qa/
+/design-contracts/
+/design/
 
 # this folder is the household's own media library in local-files mode; the repo ships no media
 hub/media/
+
+# README tells an owner to drop ffmpeg/ffprobe binaries here (tens of MB each); they are never shipped
+# and must never be committed, unlike the tiny scripts that drive them
+hub/bin/
 
 .idea/
 .DS_Store
