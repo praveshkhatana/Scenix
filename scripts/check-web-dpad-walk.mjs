@@ -16,6 +16,12 @@
  *
  * Nothing here needs a browser driver dependency: raw CDP over the same WebSocket pattern as
  * scripts/check-web-parity.mjs.
+ *
+ * Like that matrix this is a browser-or-device gate, not a CPU one: it starts its own headless Chrome on
+ * :9344 and talks to a hub (default :8793, override with `--base` or `HUB_PORT`, or point it at an
+ * already-running test hub). On a box running several hubs and browsers at once, give the page room to
+ * answer rather than reading a slow frame as a broken remote: `SCENIX_CDP_EVAL_MS` sets that budget
+ * (90s by default) and any answer over 5s is printed as a note. Run it alone, or opt in from a runner.
  */
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
