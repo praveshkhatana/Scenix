@@ -92,6 +92,7 @@ hub cannot tell the two engines apart except through `GET /`, which answers `"bu
 | `ENGINE_MAX_TRACKERS` | 8 | cap on trackers announced per torrent, so injected extras plus an announce-list cannot stampede |
 | `ENGINE_DHT_RESEED_MS` / `ENGINE_DHT_MIN_TABLE_NODES` | 30000 / 60 | a routing table below the node floor is re-seeded from the bootstrap nodes on that interval; four nodes cannot route a `get_peers` usefully |
 | `ENGINE_READ_TIMEOUT_MS` | 13000 | how long one `/play` read waits for pieces before answering a plain 502. Kept under the hub's 15 s warm budget on purpose: a reader still waiting at 13 s has learned nothing from us, and an honest early answer lets the hub re-decide while the copy is warm |
+| `ENGINE_FD_BACKOFF_MS` | 10000 | outbound dials pause this long after a peer dies over EMFILE/ENFILE, so a descriptor shortage on the process does not turn into an engine that can answer the hub with nothing |
 | `BE_VERBOSE` | off | per-peer wire trace (`WIRE IN/OUT`, `HS PEER`, `EXT IN/OUT`, `META IN`, `PEER GONE`). Readable for one connection at a time, not for a 55-peer swarm |
 
 ## Protocol coverage
@@ -127,22 +128,26 @@ Debian 13.7 amd64 netinst — `7acf8fb590b2060dd9c3146ef770169d593433b0`, 792,72
 single file, one HTTP tracker (`bttracker.debian.org:6969`) which answers with 100 peers and 0-92 seeders per
 run:
 
-| quantity | run A | run B |
-| --- | --- | --- |
-| time to metadata (magnet → file list) | 3.5 s | 4.0 s |
-| first byte at offset 0, cold | 6.8 s | 8.0 s |
-| the whole 1 MiB window at offset 0 | 10.9 s → 0.8 Mbps | 10.9 s → 0.8 Mbps |
-| pieces fetched after that read | 4, all adjacent to the head | 9, all adjacent to the head |
-| mid-file seek to 416 MiB, cold | 3.8 s to first byte, then 4.0 MB in 5.7 s → 5.9 Mbps | **gave up at 30 s (502)**, torrent still healthy at 36 peers |
-| re-read of an already-watched window | 1 MiB in 1 ms | 1 MiB in 1 ms |
-| sustained while a reader kept pulling | 28.8 MB in 46.0 s → **5.0 Mbps** at 46 peers | 67.1 MB in 28.6 s → **18.8 Mbps** at 54 peers |
+| quantity | run A | run B | run C |
+| --- | --- | --- | --- |
+| time to metadata (magnet → file list) | 3.5 s | 4.0 s | 5.0 s |
+| first byte at offset 0, cold | 6.8 s | 8.0 s | 12.2 s |
+| the whole 1 MiB window at offset 0 | 10.9 s → 0.8 Mbps | 10.9 s → 0.8 Mbps | 13.2 s → 0.6 Mbps |
+| pieces fetched after that read | 4, all adjacent to the head | 9, all adjacent to the head | 5, all adjacent to the head |
+| mid-file seek to 416 MiB, cold | 3.8 s to first byte, then 4.0 MB in 5.7 s → 5.9 Mbps | **no answer inside the 30 s read budget then in force**, copy still healthy at 36 peers | 5.9 s to first byte, then 4.0 MB in 8.6 s → 3.9 Mbps |
+| re-read of an already-watched window | 1 MiB in 1 ms | 1 MiB in 1 ms | 1 MiB in 2 ms |
+| sustained while a reader kept pulling | 28.8 MB in 46.0 s → **5.0 Mbps** at 46 peers | 67.1 MB in 28.6 s → **18.8 Mbps** at 54 peers | 67.1 MB in 36.5 s → **14.7 Mbps** at 35 peers |
 
-Read the two columns as one distribution, not as progress: what changes between runs is which peers the tracker
+Read the three runs as one distribution, not as progress: what changes between them is which peers the tracker
 hands back. Every swarm on this box is reached over outbound TCP only, and the number that decides playback is
 how many of the ~50 connected peers both hold the pieces around the play head *and* answer a request from an
 unknown client that has uploaded nothing. Where that goes right the engine sustains 5-19 Mbps, which is well
 above any stream the hub serves; where it goes wrong the viewer waits 30 s and gets a 502, which is the honest
 failure the check script reports rather than a smoothed average.
+
+Run C is measured against what is committed now: the per-read budget moved from 30 s to 13 s so that a read
+which cannot be served answers before the hub's 15 s warm budget expires, instead of leaving the hub sitting on
+an open socket with nothing to conclude from.
 
 For comparison, upstream TorrServer on the same machine reading the same 1 MiB head window of a 3,340-seeder
 1.65 GB copy took 11.2 s (0.7 Mbps). The builtin engine's cold head read of 8.0 s to first byte / 10.9 s for the

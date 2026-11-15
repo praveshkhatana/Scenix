@@ -34,7 +34,10 @@ const MIN_CONNECTIONS = util.num('ENGINE_MIN_CONNECTIONS', 35, 2, MAX_CONNECTION
 // How long a peer may hold open after taking blocks without ever returning one.
 const SILENT_REQUESTS = util.num('ENGINE_SILENT_REQUESTS', 8, 1, 64);
 // Minimum gap between "we have nobody left" re-announces for one torrent.
-const THIN_REANNOUNCE_MS = util.num('ENGINE_THIN_REANNOUNCE_MS', 20000, 5000, 300000);
+    this._lastPoke = 0;                // last thin-swarm re-announce, so the trackers are not hammered
+    this._fdPauseUntil = 0;            // outbound dials are paused until this instant under fd pressure
+// How long outbound dials stop after a peer dies over a process-wide descriptor shortage.
+const FD_BACKOFF_MS = util.num('ENGINE_FD_BACKOFF_MS', 10000, 1000, 120000);
 // A peer we have connected to but heard nothing useful from for this long is replaced: it occupies one
 // of the slots above, which is the scarce resource on a cold torrent.
 const DEAD_PEER_MS = util.num('ENGINE_DEAD_PEER_MS', 45000, 5000, 600000);
@@ -178,7 +181,11 @@ class Swarm {
     // Dial out in small steps rather than all at once: 55 simultaneous handshakes on a home router
     // mostly time out, and the ones that survive are the peers we needed anyway.
     let dialed = 0;
-    while (this.peers.size < target && this.candidates.length && dialed < 8) {
+    // While the process is short of file descriptors every further connect answers the same way, and dialing
+    // into that is how one torrent's churn turns into an engine that cannot accept a hub read at all. One
+    // observed live run ended exactly that way: the HTTP server stayed up in form but nothing could be served.
+    while (Date.now() >= this._fdPauseUntil
+      && this.peers.size < target && this.candidates.length && dialed < 8) {
       const c = this.candidates.shift();
       this._dial(c);
       dialed++;
@@ -291,6 +298,15 @@ class Swarm {
   }
 
   _onDead(p, why) {
+    const reason = String(why || '');
+    if (/EMFILE|ENFILE/.test(reason)) {
+      if (!this._fdPauseUntil || Date.now() > this._fdPauseUntil) {
+        util.log('FD PRESSURE', 'hash=' + (this.t.hashBuf ? this.t.hashBuf.toString('hex').slice(0, 12) : '?'),
+          'stopping outbound dials for',
+          FD_BACKOFF_MS + 'ms', reason);
+      }
+      this._fdPauseUntil = Date.now() + FD_BACKOFF_MS;
+    }
     // A peer that vanished within ten seconds of the handshake, or that never even answered the extension
     // handshake, is the interesting population: it means our side of the wire is what they objected to.
     if (!(p.extIn > 0) || Date.now() - (p.readyAt || 0) < 10000) {
