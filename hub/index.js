@@ -3389,6 +3389,11 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
     // the player discover it twenty seconds later.
     if (engineRoom != null && s && s.kind === 'torrent' && Number(s.sizeBytes) > 0
         && Number(s.sizeBytes) > engineRoom - CLIENT_ENGINE_RESERVE_BYTES) return Number(s.sizeBytes);
+    // A panel that owns its BitTorrent engine fetches the swarm itself; this hub never carries those
+    // bytes, so what this box's pipe can feed says nothing about what that copy will do. Only the room
+    // on the device constrains the seat. (Measured the other way round: with the hub as fetcher the same
+    // rule demoted the best copy for a link the client was never going to use.)
+    if (clientEngine) return -1;
     const link = seatLinkMbps();
     if (!s || s.kind !== 'torrent') return -1;
     // Nothing has been measured through this engine yet - the first press of a session. An unknown pipe is
@@ -6703,7 +6708,11 @@ async function handle(req, res) {
     }
     m = /^\/app\/v1\/addons\/([^/]+)\/configure$/.exec(path);
     if (m && req.method === 'GET') {
-      const info = addons.configureInfo(m[1]);
+      // `?reveal=1` is the whole difference between a Settings page that can show an owner their own key and
+      // one that only promises it. The core already understands the flag (`configureInfo(id, { reveal })`) and
+      // uses it internally; dropping it here meant Reveal on a real hub flipped a label over an unchanged
+      // string, and masked-with-no-way-back is how a household ends up retyping a debrid token.
+      const info = addons.configureInfo(m[1], { reveal: u.searchParams.get('reveal') === '1' });
       return info
         ? send(res, 200, { addon: info })
         : send(res, 404, { error: 'no such addon', id: m[1] });

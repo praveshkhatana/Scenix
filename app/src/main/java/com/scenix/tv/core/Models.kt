@@ -140,6 +140,12 @@ data class Source(
     val mode: String = "",           // direct | proxy | gateway — gateway is plain seekable HTTP
     val score: Double = 0.0,         // the hub's ranking; higher first
     val why: List<String> = emptyList(),   // why the hub ranked it this way, shown to the viewer
+    /**
+     * Answering peers for a P2P copy, as far as anyone knows: what the add-on stated on its own row, or what
+     * a hub's engine counted for it. [SeatLiveness.UNKNOWN] when nobody said. It changes which copy a Play
+     * press asks for first — see [SeatLiveness] — and it used to be parsed by a hub and thrown away here.
+     */
+    val seeds: Int = SeatLiveness.UNKNOWN,
 ) {
     /** Position in the hub's ranking, 1-based, for "Switched to Source 2". */
     companion object {
@@ -153,6 +159,10 @@ data class Source(
             mode = s(o, "mode", ""),
             score = o.optDouble("score", 0.0),
             why = strList(o.optJSONArray("why")),
+            // A hub that counted peers on this press says so; a null means it never learned, which is not
+            // the same claim as "zero peers".
+            seeds = if (o.has("seeders") && !o.isNull("seeders")) o.optInt("seeders", SeatLiveness.UNKNOWN)
+                    else SeatLiveness.UNKNOWN,
         )
 
         /** `rating` may be a number or the hub's { value, source } record; both read the same. */
