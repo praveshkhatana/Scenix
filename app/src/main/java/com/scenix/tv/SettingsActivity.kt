@@ -15,6 +15,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import com.scenix.tv.core.AppContext
+import com.scenix.tv.core.PerfProbe
 import com.scenix.tv.core.Motion
 import com.scenix.tv.core.Focus
 import com.scenix.tv.core.HubEndpoint
@@ -202,7 +203,10 @@ class SettingsActivity : Activity(), PhoneRemote.TextTarget {
             orientation = LinearLayout.VERTICAL
             visibility = View.INVISIBLE
         }
-        val bar = topBar()
+        // Measured, not assumed: the panel's entry frames were dominated by main-thread time outside
+        // raster, so each piece of this one-shot construction is priced by name when tv-perf's frame
+        // probe (`debug.scenix.perf 1`) is armed. The probe costs nothing when it is off.
+        val bar = PerfProbe.span("settings.topBar", 4.0) { topBar() }
         page.addView(bar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, app.theme.px(96f)))
         // Console grammar: Settings opens on the same horizontal section strip Home paints, and each
         // stop swaps the panel below it. One long scroll of everything was the shape the household
@@ -243,7 +247,7 @@ class SettingsActivity : Activity(), PhoneRemote.TextTarget {
         }
         contentScroll.addView(rows)
         body.addView(contentScroll, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
-        phoneRail = buildPhoneRail()
+        phoneRail = PerfProbe.span("settings.phoneRail", 4.0) { buildPhoneRail() }
         // The rail sits fixed beside a scrolling column; at large UI zoom its copy can outgrow the
         // screen. A plain non-focusable scroll container keeps the pairing text reachable instead
         // of cut mid-sentence at the bezel — on touch devices it scrolls, on TV the content fits.
@@ -260,7 +264,7 @@ class SettingsActivity : Activity(), PhoneRemote.TextTarget {
         page.addView(body, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         root.addView(page, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         setContentView(root)
-        buildCategoryStrip()
+        PerfProbe.span("settings.categoryStrip", 4.0) { buildCategoryStrip() }
         Motion.enter(app.theme, root)
         load()
     }
@@ -440,12 +444,14 @@ class SettingsActivity : Activity(), PhoneRemote.TextTarget {
         currentGroup = ""
         paintingPlaces.clear()
         paintSearchEntry()
-        when (category) {
+        PerfProbe.span("settings.rows cat=$category", 8.0) {
+            when (category) {
             0 -> paintSafeGroups(p)
             1 -> paintHouseholdGroup()
             2 -> paintSourcesGroup()
             3 -> guarded { paintNetworkRows() }
             else -> guarded { paintAdvancedRows() }
+            }
         }
         renderedPlaces.entries.removeAll { it.value.category == category }
         renderedPlaces.putAll(paintingPlaces)
