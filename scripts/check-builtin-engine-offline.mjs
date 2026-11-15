@@ -260,7 +260,7 @@ function selectionPolicy() {
   const files = [{ size: 12000000, seed: 11 }, { size: 9000000, seed: 12 }];
   const built = buildSyntheticTorrent(files, 65536);
   const map = piecemap.build(built.info);
-  const engine = { dir, backgroundWindow: 512, listenPort: 6881, trackerKey: 1, dht: null, makeRoomFor() {}, liveSwarmCount() { return 1; } };
+  const engine = { dir, backgroundMB: 64, backgroundPieces: 4096, listenPort: 6881, trackerKey: 1, dht: null, makeRoomFor() {}, liveSwarmCount() { return 1; } };
   const t = new enginefs.Torrent(engine, 'magnet:?xt=urn:btih:' + 'ab'.repeat(20), { hash: 'ab'.repeat(20), trackers: [], webseeds: [], peerHints: [], dn: 'pack' });
   t.state = 'ready';
   t.map = map;
@@ -331,7 +331,7 @@ function recordShape() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'scenix-engine-rec-'));
   const built = buildSyntheticTorrent([{ size: 200000, seed: 21 }], 65536);
   const map = piecemap.build(built.info);
-  const engine = { dir, backgroundWindow: 512, listenPort: 6881, trackerKey: 1, dht: null, makeRoomFor() {}, liveSwarmCount() { return 1; } };
+  const engine = { dir, backgroundMB: 64, backgroundPieces: 4096, listenPort: 6881, trackerKey: 1, dht: null, makeRoomFor() {}, liveSwarmCount() { return 1; } };
   const t = new enginefs.Torrent(engine, 'cd'.repeat(20), { hash: 'cd'.repeat(20), trackers: [], webseeds: [], peerHints: [], dn: '' });
   const meta = t.record();
   eq('record: an unresolved torrent reports no files yet (the hub keeps polling)', meta.file_stats.length, 0);
@@ -508,7 +508,7 @@ dhtWatchHandle();
  */
 function trackerScope() {
   const enginefs = require(path.join(ENG, 'enginefs.js'));
-  const fakeEngine = { dir: '/tmp', torrents: new Map(), listenPort: 6881, trackerKey: 1, backgroundWindow: 512, dht: null };
+  const fakeEngine = { dir: '/tmp', torrents: new Map(), listenPort: 6881, trackerKey: 1, backgroundMB: 64, backgroundPieces: 4096, dht: null };
   const named = new enginefs.Torrent(fakeEngine, 'magnet:?xt=urn:btih:' + 'ab'.repeat(20) + '&tr=' + encodeURIComponent('http://bttracker.debian.org:6969/announce'));
   ok('a public torrent that names its own tracker still gets the shared list, capped',
     named.trackers[0].includes('debian.org') && named.trackers.length > 1 && named.trackers.length <= 8 &&
@@ -547,7 +547,7 @@ trackerScope();
  */
 function lateDiscoveryAfterIdle() {
   const enginefs = require(path.join(ENG, 'enginefs.js'));
-  const fakeEngine = { dir: '/tmp', torrents: new Map(), listenPort: 6881, trackerKey: 1, backgroundWindow: 512, dht: null };
+  const fakeEngine = { dir: '/tmp', torrents: new Map(), listenPort: 6881, trackerKey: 1, backgroundMB: 64, backgroundPieces: 4096, dht: null };
   const t = new enginefs.Torrent(fakeEngine, 'magnet:?xt=urn:btih:' + 'ef'.repeat(20) + '&tr=' + encodeURIComponent('http://bttracker.debian.org:6969/announce'));
   const peers = [{ ip: '203.0.113.9', port: 6881 }];
   let thrown = null, fedTo = null;
@@ -593,6 +593,45 @@ function dhtQueryArguments() {
     fn ? 'keys=' + Object.keys(fn.a).join(',') : 'nothing sent');
 }
 dhtQueryArguments();
+/**
+ * The unattended head window is a byte budget converted through this copy's own piece length. Piece-denominated
+ * defaults read harmlessly until a 4 MiB-piece movie asks a home NAS for 2 GB of pieces nobody has pressed play
+ * on. Every arm builds its map through piecemap.build rather than a literal, because an invented field name
+ * yields NaN and `n < NaN` is false — the pre-roll then silently pulls nothing, with no error anywhere.
+ */
+function preRollBudget() {
+  const enginefs = require(path.join(ENG, 'enginefs.js'));
+  const built = new Map();
+  const limitFor = (mb, ceiling, pieceLen, pieceCount) => {
+    const key = pieceLen + ':' + pieceCount;
+    if (!built.has(key)) {
+      // Sizes stay under ~80 MB per arm: enough pieces to exercise the arithmetic, small enough that the
+      // suite still runs in seconds with no network.
+      built.set(key, piecemap.build(buildSyntheticTorrent(
+        [{ size: pieceLen * (pieceCount - 1) + Math.max(16384, pieceLen >> 3), seed: 7 }], pieceLen).info));
+    }
+    const eng = { dir: '/tmp', torrents: new Map(), listenPort: 6881, trackerKey: 1, backgroundMB: mb, backgroundPieces: ceiling, dht: null };
+    const t = new enginefs.Torrent(eng, 'magnet:?xt=urn:btih:' + 'cd'.repeat(20));
+    t.map = built.get(key);
+    const got = t.backgroundPieceLimit();
+    ok('pre-roll budget for a real map is a finite number',
+      Number.isFinite(got) && got >= 0, 'got=' + got + ' pieceLen=' + t.map.pieceLen + ' pieces=' + t.map.pieceCount);
+    return got;
+  };
+  eq('pre-roll: a 4 MiB-piece movie gets sixteen pieces for 64 MB, not five hundred and twelve',
+    limitFor(64, 4096, 4194304, 20), 16);
+  eq('pre-roll: an ISO with 262 KB pieces gets two hundred and fifty-six for the same 64 MB',
+    limitFor(64, 4096, 262144, 300), 256);
+  eq('pre-roll: the window never exceeds the torrent itself',
+    limitFor(64, 4096, 262144, 40), 40);
+  eq('pre-roll: a piece-denominated ceiling still works as a ceiling on cache entries',
+    limitFor(128, 500, 16384, 600), 500);
+  eq('pre-roll: with no ceiling set, the byte budget alone decides',
+    limitFor(64, 0, 16384, 5000), 4096);
+  eq('pre-roll: a zero byte budget pre-rolls nothing', limitFor(0, 4096, 262144, 300), 0);
+}
+
+preRollBudget();
 
 const failed = results.filter((r) => !r.ok);
 console.log(`\n${results.length - failed.length}/${results.length} checks passed`

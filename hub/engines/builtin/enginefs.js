@@ -373,7 +373,8 @@ class Torrent {
     }
     if (!this.streams.length && this.live) {
       let n = 0;
-      for (let i = 0; i < this.map.pieceCount && n < this.engine.backgroundWindow; i++) {
+      const limit = this.backgroundPieceLimit();
+      for (let i = 0; i < this.map.pieceCount && n < limit; i++) {
         if (!this.store.has(i)) { add(i, PRI_BG); n++; }
       }
     }
@@ -453,6 +454,27 @@ class Torrent {
     this.injectedTrackers = [];
     if (this.trackersClient) this.trackersClient.setUrls(this.trackers);
     return true;
+  }
+
+  /**
+   * The unattended head window, in pieces, for this copy's piece length. Zero means "do not pre-roll at all"
+   * (ENGINE_BACKGROUND_MB=0), which is a legitimate choice on a box where disk is the constraint and every
+   * byte should be one somebody is watching for.
+   */
+  backgroundPieceLimit() {
+    if (!this.map) return 0;
+    const mb = this.engine.backgroundMB != null ? this.engine.backgroundMB : 64;
+    if (mb <= 0) return 0;
+    // The map calls it `pieceLen`. Reading a name that is not there gives NaN, and `n < NaN` is false, so a
+    // typo here does not crash — it silently pre-rolls nothing at all, which is exactly what the first A/B run
+    // measured (95 MB unattended before this method existed, 0 bytes after, with no error anywhere).
+    const len = this.map.pieceLen;
+    if (!Number.isFinite(len) || len <= 0) return 0;
+    let n = Math.ceil((mb * 1048576) / len);
+    if (!Number.isFinite(n)) n = 0;
+    const ceiling = this.engine.backgroundPieces != null ? this.engine.backgroundPieces : 4096;
+    if (ceiling > 0) n = Math.min(n, ceiling);
+    return Math.min(n, this.map.pieceCount);
   }
 
   /** Appends the shared public-tracker list up to the per-torrent cap. */
@@ -751,7 +773,18 @@ class EngineFS {
     this.torrents = new Map();   // hash -> Torrent: metadata known, cache present, swarm maybe quiet
     this.listenPort = opts.listenPort || LISTEN_PORT;
     this.trackerKey = util.randomToken(4).readUInt32BE(0);
-    this.backgroundWindow = util.num('ENGINE_BACKGROUND_PIECES', 512, 0, 65536);
+    // How far a metadata-complete torrent with nobody watching pulls from piece 0, so that the first press
+    // finds pieces instead of starting from zero. `ENGINE_BACKGROUND_MB` is the authoritative budget, because
+    // this queue only exists once the info dictionary has arrived and the piece length is therefore known:
+    // measured on Debian's netinst copy (262,144 B pieces) an unattended 60 s pull delivered 95 MB and the
+    // first press was served in 3 ms, while on a 4 MiB-piece movie the same rule asked for 2 GB. Bytes are what
+    // the hub reasons about — its definition of a ready copy is PREBUFFER_MIN_BYTES = 8 MB in core/readahead.js
+    // and this engine's own play-ahead is PLAYAHEAD_BYTES = 32 MB — so the default is two play-ahead windows.
+    // The piece-denominated form keeps exactly one job: bounding the number of cache *entries* the pre-roll
+    // opens, which matters only for torrents with absurdly small pieces (a 4 KiB-piece torrent would otherwise
+    // want 16,384 files for the same 64 MB). It is a ceiling, never the budget.
+    this.backgroundMB = util.num('ENGINE_BACKGROUND_MB', 64, 0, 4096);
+    this.backgroundPieces = util.num('ENGINE_BACKGROUND_PIECES', 4096, 0, 65536);
     this.dht = null;
     this.server = null;
     this.startedAt = Date.now();
