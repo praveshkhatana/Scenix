@@ -117,12 +117,32 @@ function startFixtureEngine() {
         try { j = JSON.parse(body || '{}'); } catch (e) { /* keep {} */ }
         if (j.action === 'add') return json(200, {});
         if (j.action === 'get') {
+          // Answer as the copy asked for, not as one fixed record. A flat 2 GB record for a 0.5 GB copy is a
+          // fact the walk did not get from the shelf, and it makes the seat ordering depend on which copies
+          // this hub happened to have asked about so far - the exact instability that makes a seat-order
+          // assertion unassertable (playback-map measured press 1 and press 3 disagreeing for this reason).
+          const want = String(j.hash || '').toLowerCase();
+          const c = SHELF.find((x) => x.infoHash === want);
+          const size = c ? c.videoSize : 2000000000;
           return json(200, {
             name: 'Fixture.Film.mkv', stat_string: 'seeding', total_peers: 900, connected_seeders: 900,
-            torrent_size: 2000000000, file_stats: [{ id: 0, path: 'Fixture.Film.mkv', size: 2000000000 }],
+            torrent_size: size, file_stats: [{ id: 0, path: 'Fixture.Film.mkv', size }],
           });
         }
-        if (j.action === 'list') return json(200, { torrents: [] });
+        // The engine knows all three copies at once, with identical liveness. This is what the walk's
+        // `engineHoldings` reads before it seats anything: an empty list here means each copy's warmth is
+        // learned lazily during the press, so the tier term separates seats by poll timing rather than by the
+        // swarm, and `langSeat` never gets its vote. Symmetric before the sort is the point - the language
+        // rule is the only variable in this gate.
+        if (j.action === 'list') {
+          return json(200, {
+            torrents: SHELF.map((c) => ({
+              hash: c.infoHash, name: 'Fixture.Film.mkv', torrent_size: c.videoSize, total_peers: 900,
+              stat_string: 'seeding',
+              file_stats: [{ id: 0, path: 'Fixture.Film.mkv', size: c.videoSize }],
+            })),
+          });
+        }
         return json(400, { error: 'unknown action ' + j.action });
       });
       return;

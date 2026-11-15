@@ -7100,6 +7100,28 @@ async function handle(req, res) {
       return send(res, 200, { ok: true, cleared, tracks, links });
     }
 
+    // Forget what this process remembers about ONE copy: its file list and any failure verdict. The whole
+    // reason this is a route rather than a test-only export is ordering. A throughput memo is keyed to the
+    // engine epoch, so inside one epoch the only way to ask "what would this press look like if the copy had
+    // been prepared after the measurement instead of before" is to drop the preparation record - and doing
+    // that by restarting the engine moves the epoch, which expires the memo by a different rule and proves
+    // nothing. `hub/test/play-rate-memo.mjs` probes this route and switches its ordering assertions on when
+    // it answers. It also has a real use beyond the suite: an operator who knows a copy lied about what it
+    // holds can say so without flushing every add-on response the hub has.
+    if (path === '/app/v1/gateway/forget' && req.method === 'POST') {
+      if (!requireAdminSession(req, res)) return;
+      let body = {};
+      const raw = await readBody(req);
+      if (raw) { try { body = JSON.parse(raw); } catch (e) { body = {}; } }
+      const hash = String((body && (body.hash || body.infoHash)) || u.searchParams.get('hash') || '')
+        .toLowerCase();
+      if (!/^[0-9a-f]{40}$/.test(hash)) {
+        return send(res, 400, { error: 'needs a 40-character info hash', hash });
+      }
+      const forgotten = gateway.forgetCopy(hash);
+      return send(res, 200, { ok: true, hash, forgotten, prepared: gateway.preparedAt(hash) });
+    }
+
     m = /^\/app\/v1\/addons\/([^/]+)$/.exec(path);
     if (m && req.method === 'DELETE') {
       if (rejectPreviewSourceMutation(res)) return;
