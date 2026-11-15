@@ -101,6 +101,68 @@ class SettingsActivity : Activity(), PhoneRemote.TextTarget {
     private var deferredFocusKey: String? = null
     private var deferredScrollY: Int? = null
 
+    // ---- settings index ------------------------------------------------------------------------
+    /**
+     * Where one setting lives: the panel tab it sits under and the group heading above it. The search
+     * sheet names both, because a result that says only "Debrid" leaves the viewer wondering which of
+     * five panels owns it.
+     */
+    private data class SettingPlace(val label: String, val category: Int, val group: String)
+
+    /**
+     * Every setting this screen can paint, written down once so the search can name settings in panels
+     * that have not been opened yet — a locked Sources panel still has an Add-ons control, and hiding it
+     * from the list is how a viewer ends up hunting tab by tab. Rows are also recorded as they are
+     * actually painted ([renderedPlaces]), which keeps this list honest about conditional controls
+     * instead of promising a jump to something this household does not have.
+     */
+    private val settingCatalogue = listOf(
+        SettingPlace("Theme", 0, "Appearance"),
+        SettingPlace("Extra themes", 0, "Appearance"),
+        SettingPlace("Text size", 0, "Appearance"),
+        SettingPlace("Audio language", 0, "Play & display"),
+        SettingPlace("Subtitles", 0, "Play & display"),
+        SettingPlace("Video quality", 0, "Play & display"),
+        SettingPlace("Live TV channels", 0, "Play & display"),
+        SettingPlace("People", 0, "Profiles & kids"),
+        SettingPlace("Switch person", 0, "Profiles & kids"),
+        SettingPlace("Controllers", 0, "This TV"),
+        SettingPlace("Auto update", 0, "This TV"),
+        SettingPlace("Check for updates", 0, "This TV"),
+        SettingPlace("Home shelves", 1, "Home & library"),
+        SettingPlace("Categories", 1, "Home & library"),
+        SettingPlace("Library and search", 1, "Home & library"),
+        SettingPlace("Live TV playlist", 1, "Home & library"),
+        SettingPlace("Source packs", 2, "Sources & add-ons"),
+        SettingPlace("Add-ons", 2, "Sources & add-ons"),
+        SettingPlace("Debrid", 2, "Sources & add-ons"),
+        SettingPlace("Hub connection", 3, "Network & hub"),
+        SettingPlace("Update Hub", 3, "Network & hub"),
+        SettingPlace("Local files", 3, "Network & hub"),
+        SettingPlace("Settings lock", 4, "Advanced"),
+        SettingPlace("Change PIN", 4, "Advanced"),
+    )
+
+    /** The group heading the next row will sit under, so a recorded place names its own home. */
+    private var currentGroup = ""
+    private val groupOrder = LinkedHashMap<Int, MutableList<String>>()
+    // Order read back out of the catalogue, so a panel that has not been painted yet still contributes
+    // its settings in the order the page would show them rather than alphabetically.
+    private val catalogueGroupOrder: Map<Int, List<String>> = LinkedHashMap<Int, MutableList<String>>().apply {
+        for (place in settingCatalogue) getOrPut(place.category) { ArrayList() }
+            .let { if (!it.contains(place.group)) it.add(place.group) }
+    }
+    private val catalogueIndexOf: Map<String, Int> =
+        settingCatalogue.withIndex().associate { (index, place) -> place.label to index }
+    private val visitedCategories = LinkedHashSet<Int>()
+    private val renderedPlaces = LinkedHashMap<String, SettingPlace>()
+    /** The places recorded by the paint pass in flight; committed to [renderedPlaces] when it ends. */
+    private val paintingPlaces = LinkedHashMap<String, SettingPlace>()
+    // Typed on the phone remote while the sheet is open. The television has no keyboard; the pairing
+    // rail beside this column does, so the query arrives as text and narrows the list in place.
+    private var searchQuery = ""
+    private var searchIsOpen = false
+
     // ---- phone pairing rail --------------------------------------------------------------------
     // The session itself belongs to the app (core/PhoneRemote) so a phone that paired here keeps
     // driving Search, Detail and the player after this screen closes. This Activity only paints the
@@ -372,6 +434,12 @@ class SettingsActivity : Activity(), PhoneRemote.TextTarget {
         val p = prefs ?: return
 
         refreshCategoryStrip()
+        // The index is rebuilt per panel and committed only once the pass is whole, so the search row
+        // never shows a half-painted count and a control that vanished between refreshes (a backend
+        // switch, a lock turned off) stops being offered as a jump target.
+        currentGroup = ""
+        paintingPlaces.clear()
+        paintSearchEntry()
         when (category) {
             0 -> paintSafeGroups(p)
             1 -> paintHouseholdGroup()
@@ -379,6 +447,9 @@ class SettingsActivity : Activity(), PhoneRemote.TextTarget {
             3 -> guarded { paintNetworkRows() }
             else -> guarded { paintAdvancedRows() }
         }
+        renderedPlaces.entries.removeAll { it.value.category == category }
+        renderedPlaces.putAll(paintingPlaces)
+        visitedCategories.add(category)
 
         val target = controlsByKey[keepKey] ?: firstRow
         rows.post {
@@ -386,6 +457,11 @@ class SettingsActivity : Activity(), PhoneRemote.TextTarget {
             contentScroll.scrollTo(0, keepScrollY.coerceAtLeast(0))
             target?.requestFocus()
         }
+        // Checked on a television with a remote in hand, not assumed: entering Settings with the D-pad
+        // already hands the ring to the first control of the panel, so this page does not need a second,
+        // later claim on focus — an extra one would steal the ring from the panel tabs during a repaint.
+        // What does need the handoff is the row itself: the search entry is now that first control, so
+        // the first press after opening Settings is a route to every other setting.
     }
 
     // ---- control-centre shell --------------------------------------------------------------
@@ -399,7 +475,95 @@ class SettingsActivity : Activity(), PhoneRemote.TextTarget {
     }
 
     private fun addGroup(title: String) {
+        currentGroup = title
+        groupOrder.getOrPut(category) { ArrayList() }.let { if (!it.contains(title)) it.add(title) }
         Screens.section(this, app, rows, title)
+    }
+
+    /** The search row, first stop on every panel: name the setting instead of hunting the tab that hides it. */
+    private fun paintSearchEntry() {
+        val places = filterPlaces(settingPlaces())
+        addRow(
+            SEARCH_LABEL,
+            if (searchQuery.isBlank()) "${places.size} settings · ${categoryLabels.size} panels"
+            else "\"$searchQuery\" · ${places.size} match",
+            "Type it on the paired phone, or walk the list with the D-pad",
+            chevron = true,
+        ) { openSettingSearch() }
+    }
+
+    /**
+     * Catalogue plus whatever this visit has really painted. A panel already visited is known exactly,
+     * so its conditional controls (a PIN that exists, a folder row only standalone has) are listed only
+     * when they are actually there; an unvisited panel still contributes its catalogue entries, which is
+     * how a locked Sources panel remains searchable by "Add-ons".
+     */
+    private fun settingPlaces(): List<SettingPlace> {
+        val byLabel = LinkedHashMap<String, SettingPlace>()
+        for (place in settingCatalogue) {
+            if (place.category in visitedCategories && !renderedPlaces.containsKey(place.label)) continue
+            byLabel[place.label] = place
+        }
+        for ((label, place) in renderedPlaces) if (label != SEARCH_LABEL) byLabel[label] = place
+        return byLabel.values.sortedWith(
+            compareBy({ it.category }, { groupRank(it) }, { placeRank(it) }, { it.label }),
+        )
+    }
+
+    /** Groups in the order the panel paints them, so the sheet reads top to bottom like the page does. */
+    private fun groupRank(place: SettingPlace): Int {
+        val painted = groupOrder[place.category]?.indexOf(place.group)?.takeIf { it >= 0 }
+        if (painted != null) return painted
+        return catalogueGroupOrder.getOrDefault(place.category, emptyList()).indexOf(place.group)
+    }
+
+    /** Where a setting sits in its own list, so an unvisited panel is still offered in page order. */
+    private fun placeRank(place: SettingPlace): Int = catalogueIndexOf[place.label] ?: Int.MAX_VALUE
+
+    private fun filterPlaces(places: List<SettingPlace>): List<SettingPlace> {
+        val q = searchQuery.trim().lowercase()
+        if (q.isEmpty()) return places
+        return places.filter {
+            it.label.lowercase().contains(q) ||
+                it.group.lowercase().contains(q) ||
+                categoryLabels.getOrElse(it.category) { "" }.lowercase().contains(q)
+        }
+    }
+
+    private fun openSettingSearch() {
+        val places = filterPlaces(settingPlaces())
+        val options = places.map { place ->
+            place.label to "${place.label} · ${place.group}, ${categoryLabels.getOrElse(place.category) { "" }}" +
+                if (place.category != 0 && !isSourcesUnlocked()) " · needs the household PIN" else ""
+        }
+        showPicker(
+            if (searchQuery.isBlank()) "Find a setting" else "\"$searchQuery\"",
+            if (options.isEmpty()) listOf("" to "Nothing matches “$searchQuery” · type more, or press BACK")
+            else options,
+            "",
+        ) { label -> if (label.isNotEmpty()) jumpToSetting(label) else clearSearch() }
+        // Set after showPicker: it closes any sheet that was already open, and closing clears this.
+        searchIsOpen = true
+    }
+
+    /** Move the page to another panel and hand the ring to the setting that was named. */
+    private fun jumpToSetting(label: String) {
+        val place = settingPlaces().firstOrNull { it.label == label } ?: return
+        val key = "row:$label"
+        if (place.category != category) category = place.category
+        deferredFocusKey = key
+        // A jump is a new panel: open at its top and let focus pull the row into view, rather than
+        // keeping the scroll place of the panel the viewer left.
+        deferredScrollY = 0
+        paint()
+        status.text = if (controlsByKey.containsKey(key)) place.label
+        else "${place.group} opens after the household PIN — choose \"Open household settings\" first"
+    }
+
+    private fun clearSearch() {
+        searchQuery = ""
+        closePicker()
+        paint()
     }
 
     /** A visible explanation is safer than a dead row: it says why an unavailable control is absent. */
@@ -724,31 +888,12 @@ class SettingsActivity : Activity(), PhoneRemote.TextTarget {
             startActivity(Intent(this, MainActivity::class.java).putExtra("setup", true))
         }
         if (app.prefs.backendChoice() != Prefs.BACKEND_STANDALONE) {
-            addRow("Update Hub", "Check its build", "The Hub restarts only after it confirms a safe update") {
+            addRow("Update Hub", "Ask its build", "It answers in its own words; this screen invents nothing") {
                 status.text = "Checking Hub…"
                 val base = HubEndpoint.base(this)
                 val token = app.prefs.hubToken()
                 Thread {
-                    val message = when {
-                        base.isBlank() -> "This TV has no Hub to ask"
-                        else -> {
-                            val state = HubUpdate.status(base, token)
-                            when {
-                                state == null -> "This Hub does not support managed updates"
-                                !state.git -> state.blocked ?: "This Hub is not a git checkout"
-                                state.behind == 0 -> "The Hub is already current (${state.commit})"
-                                !state.canUpdate -> "The Hub is ${state.behind} commits behind: ${state.blocked}"
-                                else -> {
-                                    val update = HubUpdate.updateNow(base, token)
-                                    if (update?.optBoolean("updated") == true) {
-                                        "The Hub updated and will restart shortly"
-                                    } else {
-                                        "The Hub declined: ${update?.optString("reason") ?: "no answer"}"
-                                    }
-                                }
-                            }
-                        }
-                    }
+                    val message = hubBuildReport(base, token)
                     runOnUiThread {
                         if (!isFinishing && !isDestroyed) status.text = message
                     }
@@ -768,6 +913,39 @@ class SettingsActivity : Activity(), PhoneRemote.TextTarget {
                 else -> folder
             }
             addRow("Local files", value, "Files stored on this TV") { pickLocalFolder() }
+        }
+    }
+
+    /**
+     * The one sentence this screen shows after asking the Hub about its own build, in the Hub's words
+     * (core/HubUpdate.kt over the `hub-update/2` contract). The old version derived "The Hub is already
+     * current" from `behind == 0`, which the Hub also answers for a detached checkout, a dirty tree, a
+     * branch with no upstream and an origin it could not reach — four situations where "current" is a
+     * guess and the viewer then waits for a restart that never comes. Nothing here is invented: if the
+     * Hub cannot place itself at its upstream's tip it says so and no update is attempted, and the
+     * restart promise follows `restarts`, because a Hub supervised by systemd or launchd is restarted
+     * by its supervisor, not by this process. `dataLoss` is appended when the pull costs cached data,
+     * since that is the viewer's downloads being spent.
+     */
+    private fun hubBuildReport(base: String, token: String): String {
+        if (base.isBlank()) return "This TV has no Hub to ask"
+        val state = HubUpdate.status(base, token) ?: return "This Hub does not support managed updates"
+        if (!state.canUpdate) return HubUpdate.rowText(state)
+        val update = HubUpdate.updateNow(base, token)
+            ?: return "The Hub did not answer the update request"
+        if (update.optBoolean("updated") != true) {
+            return "The Hub declined: ${update.optString("reason").ifBlank { "no answer" }}"
+        }
+        val restarts = if (update.has("restarts")) update.optBoolean("restarts") else state.restarts
+        val loss = update.optJSONArray("dataLoss")?.let { arr ->
+            (0 until arr.length()).joinToString(", ") { arr.getString(it) }
+        }.orEmpty()
+        return buildString {
+            append(
+                if (restarts) "The Hub updated and will restart shortly"
+                else "The Hub updated in place; its supervisor owns the restart",
+            )
+            if (loss.isNotBlank()) append(" · it removed cached data: $loss")
         }
     }
 
@@ -860,14 +1038,12 @@ class SettingsActivity : Activity(), PhoneRemote.TextTarget {
                 changePin()
             }
         }
-        // The component catalogue exists only in debug builds. It is how the design-system parity
-        // gate captures the real components; a release television has no use for a studio.
-        if ((applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
-            addRow("Component studio", "Design system catalogue",
-                "Inspect real theme components", chevron = true) {
-                startActivity(Intent(this, StudioActivity::class.java))
-            }
-        }
+        // The design-system catalogue is not a household control, so it is not on this page any more,
+        // not even in debug builds: a viewer comparing "Theme" with "Component studio" has been handed
+        // the workshop and asked to choose a curtain colour. The activity stays declared in the debug
+        // and qa manifests (app/src/debug/AndroidManifest.xml, app/src/qa/AndroidManifest.xml) and the
+        // capture gates launch it by explicit intent, so parity work loses nothing — scripts such as
+        // check-studio-capture-safety.mjs drive `am start … .StudioActivity`, never this row.
         addAvailabilityNotice(
             if (adminOn) "The household lock is on" else "The household lock is off",
             if (adminOn) "Guarded areas ask for the PIN once per visit."
@@ -1023,6 +1199,9 @@ class SettingsActivity : Activity(), PhoneRemote.TextTarget {
         )
         if (firstRow == null) firstRow = row
         registerControl("row:$label", row)
+        // Whatever is on screen is on screen: the index learns the real shape of this household,
+        // including controls this build or this backend does not offer at all.
+        if (label != SEARCH_LABEL) paintingPlaces[label] = SettingPlace(label, category, currentGroup)
     }
 
     private fun controlRow(
@@ -1378,6 +1557,7 @@ class SettingsActivity : Activity(), PhoneRemote.TextTarget {
         picker?.let { root.removeView(it) }
         val wasOpen = picker != null
         picker = null
+        searchIsOpen = false
         if (wasOpen) {
             pickerReturn?.takeIf { it.isAttachedToWindow }?.requestFocus()
             pickerReturn = null
@@ -2142,6 +2322,14 @@ class SettingsActivity : Activity(), PhoneRemote.TextTarget {
      * applies (an on-screen field, or Search), which is what a viewer holding the phone means.
      */
     override fun onRemoteText(text: String): Boolean {
+        // While the sheet is open the phone is typing a setting name, not a PIN. The television has no
+        // keyboard of its own, so this is the only place text enters this screen.
+        if (searchIsOpen) {
+            val typed = text.filter { it.isLetterOrDigit() || it == ' ' }
+            if (typed.isNotEmpty()) searchQuery = (searchQuery + typed).take(40)
+            openSettingSearch()
+            return true
+        }
         if (pinLayer == null) return false
         for (ch in text) {
             if (ch.isDigit() && pinBuf.length < 8) addPinDigit(ch - '0')
@@ -2151,6 +2339,8 @@ class SettingsActivity : Activity(), PhoneRemote.TextTarget {
 
     companion object {
         const val EXTRA_PROFILE = "profile"
+        /** The one row that is not a setting: it is the way to every other one. */
+        private const val SEARCH_LABEL = "Find a setting"
         private const val REQ_LOCAL_TREE = 9001
         private const val REQ_PACK_URL = 9002
         private const val REQ_LOCAL_PERMISSION = 9003
