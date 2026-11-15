@@ -34,7 +34,12 @@ function focusLabel() {
   const n = [...xml.matchAll(/<node\b[^>]*>/g)].map((m) => m[0]).find((s) => /focused="true"/.test(s)) || '';
   return (n.match(/content-desc="([^"]*)"/) || [])[1] || (n.match(/text="([^"]*)"/) || [])[1] || '';
 }
+// `--screen profiles` is the picker itself (ManageProfilesActivity), which every list-screen lever reaches first:
+// Screens.row/haloRow/pickerRow serve Settings, Profiles, Categories, Addons, Live, System and SourcePacks — but
+// NOT Browse's rails, which build cards elsewhere. So a Home walk is the control for "did not regress", and a
+// profiles/settings walk is where a per-focus-change saving should actually show.
 function toScreen() {
+  if (SCREEN === 'profiles') { sleep(1200); return; }
   for (let i = 0; i < 6; i++) { if (/home|movies|series|games|live|search|setting/i.test(focusLabel())) break; key('KEYCODE_DPAD_UP', 320); }
   for (let i = 0; i < 14; i++) { if (new RegExp(SCREEN, 'i').test(focusLabel())) break; key('KEYCODE_DPAD_RIGHT', 320); }
   key('KEYCODE_DPAD_CENTER', 3000);
