@@ -292,15 +292,22 @@ class Copy {
 
   /** Start a sequential read at `at` if there is not one running and the file is not finished. */
   ensureReader(at) {
+    // `eof` records that a sequential read ran to the end of the file, not that every byte the file has is
+    // still inside the cushion. Eviction drops chunks behind a reader, and a screen can ask again for one
+    // that was already fetched once -- refusing the reopen there under-delivers a body whose content-length
+    // left in the headers, which is a clipped file to media3 and looks like a clean end in our own log. So
+    // `eof` stops re-reading only where the file really is finished.
+    const insideFile = Number.isFinite(this.fileSize) && this.fileSize > 0 && at < this.fileSize;
     if (this.ranges) {
-      if (this.eof) return;
+      if (this.eof && !insideFile) return;
       const want = Math.max(0, at);
       if (Number.isFinite(this.fileSize) && this.fileSize > 0 && want >= this.fileSize) { this.eof = true; return; }
       if (want < this.base || want > this.pos) { this.seekTo(want); return; }
       this.planFetch(cfg());
       return;
     }
-    if (this.req || this.eof) return;
+    if (this.req) return;
+    if (this.eof && !insideFile) return;
     const want = Math.max(0, at);
     if (Number.isFinite(this.fileSize) && this.fileSize > 0 && want >= this.fileSize) { this.eof = true; return; }
     if (want !== this.pos) { this.seekTo(want); return; }
@@ -1643,6 +1650,12 @@ async function serve(req, res, who, opts = {}) {
   const offReader = typeof opts.onReader === 'function' ? opts.onReader() : null;
   let delivered = 0;
   let cause = 'eof';
+  // What the headers already committed to. A body that ends short of this is a broken promise, whatever
+  // the cushion's own flags say about having finished.
+  const promised = end != null ? end - offset + 1
+    : (hdrs['content-length'] != null && Number.isFinite(Number(hdrs['content-length']))
+      ? Number(hdrs['content-length']) : null);
+  let reopened = 0;
   let closedByClient = false;
   const onClose = () => { closedByClient = true; copy.wake(); };
   res.on('close', onClose);
@@ -1661,7 +1674,20 @@ async function serve(req, res, who, opts = {}) {
         // deciding the host is slow: trim counts what this screen has already read as free space, and a
         // paused upstream stays paused forever if nothing calls it.
         copy.trim(cfg());
-        if (!copy.isActive() && !copy.eof) copy.ensureReader(cursor);
+        const gapInsideFile = Number.isFinite(copy.fileSize) && copy.fileSize > 0 && cursor < copy.fileSize;
+        if (copy.eof && gapInsideFile && reopened < 1) {
+          // The sequential read finished, then eviction dropped a chunk this screen had not reached — the
+          // file has bytes we promised and the cushion no longer holds. `eof` used to make that look like
+          // the end of playback, so the body stopped 1 MiB short and media3 got a clipped copy reported as
+          // clean. Re-reading from here costs the chunks ahead of us, which is why this happens once per
+          // body: a short file plays fine afterwards, a host with nothing left fails on the next verdict.
+          reopened++;
+          log('READAHEAD REOPEN', tag, 'at=' + cursor, 'fileSize=' + copy.fileSize,
+            'held=' + Math.round(copy.held() / MB));
+          copy.seekTo(cursor);
+        } else if (!copy.isActive() && !copy.eof) {
+          copy.ensureReader(cursor);
+        }
         await copy.waitFor(() => !!copy.find(cursor) || copy.base > cursor || copy.eof || copy.givenUp
           || closedByClient, BODY_WAIT_MS);
         if (closedByClient) { cause = 'client-disconnect'; break; }
@@ -1701,12 +1727,23 @@ async function serve(req, res, who, opts = {}) {
   const secs = Math.max(0.001, (Date.now() - t0) / 1000);
   const mbps = (delivered * 8) / 1e6 / secs;
   const last = copy.lastValidWindow();
+  // A body that stops before the length we promised is a broken promise even when the cushion believes it
+  // finished: media3 reads a short 200 as a clipped file and can play half a title without ever failing
+  // over. Name that cause, and close the connection instead of ending it, so the player sees an error it
+  // can act on rather than an apparently complete response.
+  const shortBody = promised != null && delivered < promised && cause !== 'client-disconnect';
+  if (shortBody && cause === 'eof') cause = 'short-body';
   log(cause === 'eof' ? 'PROXY END' : 'PROXY CUT', tag, 'phase=body', 'cause=' + cause,
     'elapsed=' + Math.round(secs * 1000) + 'ms', 'bytes=' + delivered,
     'mbps=' + mbps.toFixed(1), 'bufferedMB=' + Math.round(copy.held() / MB),
     'need=' + (Number.isFinite(copy.needMbps) ? copy.needMbps.toFixed(1) : '?'),
-    'got=' + (last == null ? '?' : last.mbps.toFixed(1)));
-  if (!res.writableEnded) { try { res.end(); } catch (e) { /* already gone */ } }
+    'got=' + (last == null ? '?' : last.mbps.toFixed(1)),
+    ...(shortBody ? ['promised=' + promised] : []));
+  if (!res.writableEnded) {
+    try {
+      if (shortBody) res.destroy(); else res.end();
+    } catch (e) { /* already gone */ }
+  }
   return true;
 }
 
