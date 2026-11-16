@@ -491,6 +491,12 @@ function pushUpstreamCommit(origin, message) {
   // that then read 100%. That is how a full disk reached this file dressed as a contract failure, the assertion
   // text being `ENOSPC … copyfile` inside a check about whether a title is playable. Delete the tree here and
   // fail loudly if something later unregisters the cleanup, so the leak cannot return quietly behind a pass.
+  // Deleting here rather than only in the exit hook is what makes a runner's SIGTERM grace irrelevant past this
+  // point in the run: measured 11:3x IST, this line executes at t=5.31–5.42 s across three idle runs while total
+  // wall time is 8.16–8.29 s, so a kill anywhere in between reports a kill note and leaks nothing, whereas a kill
+  // before it strands the tree (measured by qa-runner at cap 4 s with no grace: 107,888 KB by `du -sk`, matching
+  // my own 105.1 MB under killpg at t=5 s). The exit hooks above stay as the safety net for a run that dies
+  // inside sections 1–4.
   removeTmp();
   assert.ok(!existsSync(TMP),
     'this gate must delete its own temp tree; a leftover is sold to the next run as ENOSPC');
