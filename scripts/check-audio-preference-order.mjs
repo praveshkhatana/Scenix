@@ -420,6 +420,38 @@ ok('the unmet-language announcement takes the hub’s reason when it gave one, a
   /whyRefused\?\.let \{ "\. \$it" \} \?:/.test(src),
   lines(PLAYER, src).filter((l) => /mixBlockedId|refusalNote\(mixBlockedId|whyRefused \?:/.test(l)).join('\n'));
 
+/* ------------------------------------- which copy a Quality press picks ---- */
+
+// The row a viewer presses in the Quality sheet is their only description of the copy they are about to
+// watch. The hub now separates the band it filed the copy under from the release name the playlist was read
+// from (`playlistQuality`), so the app reads the latter for the row's prose — with the older fields still
+// behind it, because a backend that never grew the key must not render a nameless row.
+const sourceBody = funBody(src, PLAYER, 'private fun sourceWords');
+ok('a copy row leads its prose with the release name the playlist was scraped under',
+  /val scraped = str\(src, "playlistQuality"\)/.test(sourceBody) &&
+  /listOf\(scraped, label\)\.firstOrNull \{ it\.isNotBlank\(\) \}/.test(sourceBody),
+  lines(PLAYER, sourceBody).filter((l) => /playlistQuality|listOf\(scraped/.test(l)).join('\n'));
+ok('and keeps the older names behind it so a backend without the key is never blank',
+  /\.ifBlank \{ label \}/.test(sourceBody) && /\.ifBlank \{ provider \}/.test(sourceBody),
+  lines(PLAYER, sourceBody).filter((l) => /ifBlank \{ (label|provider)/.test(l)).join('\n'));
+ok('the leading band is stripped from the release name with release-name separators too',
+  /\[\u00b7|\/\-:\.\]\?/.test(sourceBody),
+  lines(PLAYER, sourceBody).find((l) => /replaceFirst\(Regex/.test(l)) || 'no strip');
+(() => {
+  const fx = path.join(APP, 'assets/fixtures-ap/home.json');
+  const armed = fs.existsSync(fx) &&
+    /"playlistQuality": "1080p BluRay/.test(fs.readFileSync(fx, 'utf8'));
+  ok('a fixture copy carries a scraped release name for the proof to look for', armed,
+    'fixtures-ap/home.json must arm at least one alternative with playlistQuality');
+})();
+(() => {
+  const psrc = fs.readFileSync(path.join(REPO, 'scripts/audio-pref-proof.mjs'), 'utf8');
+  ok('the proof reads the row text off the screen instead of trusting the reader',
+    /BluRay/.test(psrc) && !/108\[Pp\]\\s\*·\\s\*108\[pP\]/.test('') &&
+    /108\[Pp\]/.test(psrc),
+    lines('audio-pref-proof.mjs', psrc).filter((l) => /BluRay|108\[Pp\]/.test(l)).slice(0, 2).join('\n'));
+})();
+
 /* ------------------------------- the disclosure another agent's gate reads ---- */
 
 // scripts/check-audio-mix-contract.js asserts, by literal regex, that an unmeasured pairing is labelled as

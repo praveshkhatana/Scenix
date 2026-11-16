@@ -73,6 +73,7 @@
         {
           "id": "ap-1080",
           "label": "1080p · Hindi first, English flagged default",
+          "playlistQuality": "1080p BluRay · Hindi first, English flagged default",
           "provider": "fixture",
           "band": "1080p",
           "grade": "bluray",
@@ -399,6 +400,7 @@
         {
           "id": "ap-1080",
           "label": "1080p · Hindi first, English flagged default",
+          "playlistQuality": "1080p BluRay · Hindi first, English flagged default",
           "provider": "fixture",
           "band": "1080p",
           "grade": "bluray",

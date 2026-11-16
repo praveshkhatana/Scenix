@@ -6441,8 +6441,17 @@ class PlayerActivity : Activity() {
         // YouTube copy). Never print the same word twice on one row.
         // The label often opens with the same resolution ("480p · 155 MB"). Strip that prefix so the
         // row reads "480P · 155 MB", not "480P · 480p · 155 MB"; the initials stay uppercase.
-        val name = label
-            .replaceFirst(Regex("(?i)^\\d{3,4}p\\s*[·|/\\-:]?\\s*"), "")
+        // A scraped copy carries two names for itself: the band the ladder filed it under, and the release
+        // name the playlist was read from. The band is what a viewer compares ("1080P"); the release name is
+        // the part that says *which* 1080p this is, and it now arrives in its own field (`playlistQuality`)
+        // instead of being inferred from a filename we were treating as a label. `label` then `provider` stay
+        // behind it, because a backend that never grew the new key must not end up with a blank row.
+        val scraped = str(src, "playlistQuality")
+        // The label or release name often opens with the same resolution ("480p · 155 MB", "720p_WEB_DL").
+        // Strip that prefix — dots and underscores included, since release names are written with them — so
+        // the row reads "1080P · BluRay" rather than "1080P · 1080p BluRay"; the initials stay uppercase.
+        val name = listOf(scraped, label).firstOrNull { it.isNotBlank() }.orEmpty()
+            .replaceFirst(Regex("(?i)^\\d{3,4}p\\s*[·|/\\-:.]?\\s*"), "")
             .ifBlank { label }
             .ifBlank { provider }
             .ifBlank { "" }

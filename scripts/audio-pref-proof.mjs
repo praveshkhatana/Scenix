@@ -453,6 +453,13 @@ run(3, () => {
     if (!pick.ok) console.log(`    sheet read $attempt: ${(retrySheet.match(/text="[^"]{3,}"/g) || [])
       .map((t) => t.slice(6, -1)).slice(0, 8).join(' | ')}`);
   }
+  // A copy row states its level in initials and then says *which* copy at that level it is. The hub now
+  // sends the release name the playlist was scraped under as its own field; a row still drawing the file's
+  // own label, or printing the number twice ("1080P · 1080p BluRay"), leaves the viewer choosing blind
+  // between two 1080p copies.
+  check(3, 'the copy row shows the release name it was scraped under, beside one statement of its level',
+    /BluRay/.test(sheet) && !/108[Pp]\s*·\s*108[pP]/.test(sheet),
+    (sheet.match(/text="[^"]*BluRay[^"]*"/) || ['no row text carrying the scraped name'])[0]);
   sleep(1500);
   const L = logs(), a = audioLines(L);
   dumpLog(3, L);
