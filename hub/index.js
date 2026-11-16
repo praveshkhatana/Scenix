@@ -1012,11 +1012,24 @@ function ruleDropBody(identity, drops) {
     ? detail + ' (it says ' + by.because.claimed.join(', ')
       + '; this profile allows ' + (by.because.allowed || []).join(', ') + ')'
     : detail;
+  // A rule that removed copies says how many it removed, and a title dropped because nothing was left
+  // is a different answer from a title dropped on its own merits. Measured live: a kids profile whose
+  // only copies were torrents got "this title is not on the kids list for this profile" -- true about
+  // the rule, useless about the reason, because the family could not see that the copies existed and
+  // were merely not offered to them. The rule leaves the count on the item; the answer reads it here.
+  const removed = by && by.removedByRule;
+  const withCount = removed && removed.removed > 0
+    ? named + ' (' + removed.removed + ' ' + (removed.kind || 'copies') + ' of this title are not offered'
+      + ' to this profile' + (removed.reason ? ': ' + removed.reason : '') + ')'
+    : named;
   return {
     identity,
     droppedByRule: rule,
     error: 'dropped by rule',
-    detail: named,
+    detail: withCount,
+    ...(removed && removed.removed > 0
+      ? { removedByRule: { rule: removed.rule, removed: removed.removed, kind: removed.kind || null } }
+      : {}),
   };
 }
 
@@ -1042,6 +1055,10 @@ async function pipeline(items, ctx, drops) {
           identity: start && start.identity,
           rule: rule.id,
           because: start && start._langDroppedBecause,
+          // A rule that removed copies before it dropped the title leaves the count on the item, so
+          // the answer can say "23 copies are not offered to this profile" instead of "this title is
+          // not on the kids list" -- which is true and tells the family nothing about the copies.
+          removedByRule: start && start._copiesRemovedByRule,
         });
         log('DROP BY RULE', (start && start.identity) || '?', rule.id,
           'tier', start && start.tier, 'minAge', start && start.minAge,
@@ -3087,6 +3104,28 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
         detail: 'the hub is still resolving this title with its addons',
       } };
     }
+    // "Not found" is a claim about the title, and it is the same class of lie the play path already
+    // stopped telling. Measured on the live hub: a source that timed out once was put into its
+    // failure cooldown, the hub then refused to ask it again, and the catalogue came back empty --
+    // so the detail screen answered "not found" for a title that exists, and the app had nothing to
+    // show but a title that does not exist. The ledger already knew which source was refusing; the
+    // answer simply never read it. A cooled source and an absent title are different facts and need
+    // different sentences: one clears by waiting, the other does not.
+    const metaUpstream = addons.upstreamFailures;
+    if (metaUpstream.length) {
+      const metaNames = metaUpstream.slice(0, 4).map((u) => u.addon + ' (' + u.count + ')');
+      log('META UPSTREAM DOWN', identity, metaNames.join(', '),
+        'the catalogue came back empty while these sources were refusing');
+      return { status: 404, body: {
+        error: 'not found',
+        code: 'upstream-unavailable',
+        identity,
+        detail: 'The sources that carry this title are not answering right now'
+          + (metaNames.length ? ' (' + metaNames.join(', ') + ')' : '') + '.',
+        nextAction: 'This is a fault at the source, not with this title. Wait a few minutes and try again.',
+        upstream: metaUpstream,
+      } };
+    }
     return { status: 404, body: { error: 'not found', identity } };
   }
   // Address the episode before anything ranks or filters sources, so the rules and the picker all see
@@ -3211,6 +3250,29 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
     // a card instead of a retry loop that can learn nothing new.
     // But an empty shelf and a silent source are different sentences. When the sources are failing,
     // say that instead -- "this title has no copies" is a claim about the title, and it is false.
+    //
+    // The rules case comes first here for the same reason it comes first after the walk: a profile
+    // that removed the copies will not get them back by waiting, so it is the one fact the family can
+    // act on. Measured live and caught by the new gate: a kids profile whose copies were all torrents
+    // left an empty shelf, the ledger held one failing source, and this branch answered "the sources
+    // are not answering" -- true about the add-ons, false about why the shelf was empty. The rule had
+    // left the fact on the item; the answer simply was not reading it here.
+    const emptyRemoved = kept && kept._copiesRemovedByRule;
+    if (emptyRemoved && emptyRemoved.removed > 0) {
+      log('PLAY RULES REMOVED', identity, emptyRemoved.rule,
+        emptyRemoved.removed + ' ' + (emptyRemoved.kind || 'copies') + ' removed for this profile');
+      return { status: 404, body: {
+        error: 'no playable source',
+        code: 'rules-removed-copies',
+        identity, title: kept.title || null,
+        detail: 'This profile is not allowed ' + emptyRemoved.removed + ' of the copies of this title'
+          + ' (' + (emptyRemoved.reason || 'removed by this profile\'s rules') + '),'
+          + ' and no copy remains that this profile can open.',
+        nextAction: 'Ask an adult profile to play this title, or choose something this profile is allowed.',
+        removedByRule: { rule: emptyRemoved.rule, removed: emptyRemoved.removed, kind: emptyRemoved.kind || null },
+        tried: [],
+      } };
+    }
     const upstreamEmpty = addons.upstreamFailures;
     if (upstreamEmpty.length) {
       const namesEmpty = upstreamEmpty.slice(0, 4).map((u) => u.addon + ' (' + u.count + ')');
