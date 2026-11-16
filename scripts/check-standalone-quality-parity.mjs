@@ -256,5 +256,21 @@ if (wantJvm && fs.existsSync(wrapper) && fs.existsSync(jdk) && fs.existsSync(sdk
     "CI's android job runs the same class via `gradlew test`.");
 }
 
+// The abstain above leans entirely on a backstop elsewhere; if that job stops running unit tests, the Kotlin
+// decisions are unguarded in every fast path and only a full local run would notice. So the promise is checked
+// rather than cited from memory — a workflow edit nobody thought to re-run this gate over is how an "abstain, CI
+// covers it" branch quietly becomes "nothing covers it".
+const wfPath = path.join(ROOT, '.github', 'workflows', 'test.yml');
+if (fs.existsSync(wfPath)) {
+  const yml = fs.readFileSync(wfPath, 'utf8');
+  const gradleTest = yml.split('\n').find((l) => /gradlew/.test(l) && /\btest\b/.test(l));
+  check(!!gradleTest,
+    'the android CI job still runs `gradlew test`, which is what makes abstaining from gradle here acceptable',
+    gradleTest || 'no line in test.yml both invokes gradlew and names `test`');
+} else {
+  bad('no .github/workflows/test.yml to confirm the JVM backstop against',
+    'the abstain branch claims CI executes QualityParityTest; without the workflow file that claim is unchecked');
+}
+
 console.log(failures ? `\n${failures} standalone-parity check(s) failed` : `\nstandalone quality parity: all ${passed} checks passed`);
 process.exit(failures ? 1 : 0);
