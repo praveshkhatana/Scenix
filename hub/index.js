@@ -3088,6 +3088,82 @@ async function pickAndPlay(identity, profile, wanted, type, opts = {}) {
   return answer;
 }
 
+/**
+ * Run the ranking over a gate's own rows, in this process, without touching anything outside it.
+ *
+ * Why this exists: the seat order is a claim about the arithmetic in `pickMeasured`, and the only gates
+ * that could see it were ones that spawn a whole hub on a port. A gate that opens no port cannot reach
+ * that arithmetic at all, so the previous liveness gate read the shelf instead of the ranking, and the
+ * defect it was written to catch - an uncounted swarm losing only to a size bonus - sat in the arithmetic
+ * undisturbed. This hands the same rows to the same function, reads the terms back through `seatReport`,
+ * and returns before anything is measured, minted or fetched.
+ *
+ * It is deliberately not a second ranking: no comparator is reimplemented here, and the numbers the gate
+ * asserts on are the ones `rankDown`/`cutScore`/`seedersOf` produced for the real sort.
+ */
+/** One gate row -> the source shape the ranking already reads. Unknown stays absent, never 0. */
+function rankOnlyRow(raw) {
+  const s = {
+    provider: 'torrent', kind: 'torrent', _addon: 'gate-fixture',
+    label: String((raw && (raw.label || raw.name)) || 'copy'),
+    quality: (raw && raw.quality) || null, band: (raw && raw.band) || (raw && raw.quality) || null,
+    sizeBytes: Number.isFinite(raw && raw.sizeBytes) ? raw.sizeBytes : null,
+    status: (raw && raw.status) || null, link: null,
+    videoCodec: (raw && raw.videoCodec) || null,
+  };
+  if (raw && raw.kind) s.kind = raw.kind;
+  // The peer field is copied exactly as stated. A gate row that says `peers: null` means "nobody has
+  // counted this", which is the whole distinction this gate is about; `Number(null)` anywhere in this
+  // path would collapse it back into a dead swarm and the check would pass for the wrong reason.
+  if (raw && Object.prototype.hasOwnProperty.call(raw, 'peers')) s.peers = raw.peers;
+  if (raw && Object.prototype.hasOwnProperty.call(raw, 'seeders')) s.seeders = raw.seeders;
+  return s;
+}
+
+async function rankOnlySources(sources) {
+  if (!Array.isArray(sources) || !sources.length) {
+    return { error: 'rankOnly needs a non-empty sources[] to rank', status: 400 };
+  }
+  const rows = sources.filter((r) => r && typeof r === 'object').map(rankOnlyRow);
+  const clock = playClock('gate:rank-only');
+  // The item the ranking scores against: the same fields a shelf's tile carries, and nothing that could
+  // veto a seat (no per-profile size cap, no language list, no pinned level). A veto here would be the
+  // gate measuring the fixture rather than the liveness rung.
+  const item = {
+    identity: 'gate:rank-only', type: 'movie', name: 'Gate Fixture', year: '2026',
+    sources: rows.map((s) => Object.assign({}, s)),
+  };
+  // `seatFixture` routes these rows into `candidates` and restates no explicit copy, so every row enters
+  // the same `tierSeats` filter, the same `cutScore` sort and the same comparator chain a real press uses.
+  // Nothing in the module is instrumented globally: the report is handed to one call and this process has
+  // no other listener.
+  //
+  // The seat decision sits behind the rules pipeline, which is asynchronous even when every rule answers
+  // synchronously, so this waits for `seatReport` rather than assuming a tick. It waits on the report and
+  // never on the walk that follows it - the promise is caught so a later failure cannot go unhandled, and
+  // this returns as soon as the queue exists rather than spending a press's seconds on a walk nobody asked
+  // about. If the report never arrives the caller is told, because an empty order would read exactly like a
+  // ranking that agreed with itself.
+  let reported = null;
+  let failed = null;
+  const run = pickMeasured(item.identity, store.profile('gate-rank-only'), null, 'movie',
+    {
+      seatFixture: rows, clientOrigin: null, fast: true,
+      seatReport: (terms) => { reported = terms; },
+    }, clock);
+  Promise.resolve(run).catch((e) => { failed = e; });
+  const deadline = Date.now() + 5000;
+  while (!reported && !failed && Date.now() < deadline) await new Promise((r) => setTimeout(r, 5));
+  // A silent miss here would turn this gate into a vacuous pass - an empty order reads exactly like a
+  // ranking that agreed with itself - so it names the structural cause instead.
+  if (!reported) {
+    return { error: 'the seat decision never reported: ' + (failed ? 'the ranking threw (' + failed.message + ')'
+      : 'no queue was cut within 5 s, so the ranking moved behind a wait this door does not cover'),
+      status: 500 };
+  }
+  return { seats: reported.length, order: reported, unseated: rows.length - reported.length };
+}
+
 async function pickMeasured(identity, profile, wanted, type, opts, clock) {
   const ctx = makeCtx(profile, META_BUDGET_MS);
   // The picture level this title's own sheet picked (task-10). Stated on the context BEFORE the resolve,
@@ -3096,7 +3172,12 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
   // The pin is the title's, not one file inside it: on a series this press names an episode, and the
   // level the viewer picked was picked for the show.
   ctx.qualityTier = store.qualityFor(profile.id, qualityCore.titleKey(identity));
-  const item = await clock.time('meta', () => ctx.resolve(identity, type));
+  // A gate that handed in its own rows has already supplied the resolved item they hang off, so the
+  // resolve below - which reaches for add-ons over a network - is skipped rather than faked. Nothing
+  // about a real press changes: `seatFixture` is null for every one of them, and the resolve runs.
+  const item = opts.seatFixture
+    ? { identity, type, name: 'Gate Fixture', sources: opts.seatFixture.map((s) => Object.assign({}, s)) }
+    : await clock.time('meta', () => ctx.resolve(identity, type));
   if (!item) {
     if (addons.pendingFor(identity)) {
       return { status: 503, body: {
@@ -3377,7 +3458,14 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
   // An audio-only row is a donor, not a picture: it must never become the primary source when any video
   // copy exists. It stays in the candidate list only when a title has no picture at all.
   const videoPool = broad.filter((s) => !(s.audioOnly === true || s.kind === 'audio'));
-  const candidates = videoPool.length ? videoPool : broad;
+  let candidates = videoPool.length ? videoPool : broad;
+  // A gate may hand the ranking its own rows instead of a shelf's (see `rankOnlySources`). Same shape,
+  // same chain, same comparator — only the source of the list differs. `null` here is every ordinary
+  // press in the hub's life; this line changes nothing for any of them.
+  if (Array.isArray(opts && opts.seatFixture) && opts.seatFixture.length) {
+    candidates = opts.seatFixture.slice();
+    opts = { ...opts, explicit: null };
+  }
   // Every copy this press can reach gets its two quality facts attached once, here, from the one parser
   // (core/quality.js): what band it is (`2160p`, read from the file if it has been probed, otherwise from
   // the release name) and how the picture was made (`grade`: CAM → BluRay). Debrid copies, built-in engine
@@ -3600,13 +3688,42 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
   // contributes one and this branch contributes the other, and leaving it welded here let a warm copy keep jumping
   // the queue even after the two explicit terms moved.
   const swarmHeldBonus = (s) => (s && s.kind === 'torrent' && seedersOf(s) == null && heldNow(s)) ? -1 : 0;
+  // Every torrent is placed somewhere on this ladder, and the ladder is strictly ordered:
+  //
+  //   LIVE    a proven healthy swarm          -2
+  //   COUNTED a swarm somebody has counted    -1   (4 .. PLAY_LIVE_SEEDERS-1 peers)
+  //   UNKNOWN nobody has counted this copy     0
+  //   WEAK    a proven-weak swarm             +1   (< PLAY_WEAK_SEEDERS peers)
+  //
+  // Three rungs was the original shape and only two numbers were ever used: unknown returned 0 and so
+  // did a merely-mediocre swarm, so an uncounted copy was ranked EQUAL to a counted one - which is not
+  // "no opinion", it is a tie the household's ranking then broke. Measured on this household's own hub
+  // (`imdb:tt0111161`, profile 1000, the owner's buffering title), the answer's own alternatives[] carry
+  // the rule's scores: the 480p/542MB copy stating NOTHING scored 672, above the 89-peer 1080p at 596,
+  // and the picked 2.37GB copy stating nothing scored 174 - at the top of the table for a swarm nobody
+  // had ever counted. The size bonus broke those ties, which is how a press lands on a dead swarm.
+  //
+  // The honest order is known-good -> counted -> unknown -> known-bad, and the numbers have to be
+  // DISTINCT or the ordering is a comment rather than a comparator. The previous revision learned half
+  // of this: it left unknown at 0 and gave the middle rung its own +1, which put the middle exactly
+  // where the weak rung already was - so a 10-peer copy still lost to an uncounted one, the same defect
+  // one tier down, and scripts/check-seat-swarm-liveness.mjs caught it on the first run.
+  //
+  // `null` still never becomes 0: unknown is its own rung and not a weak one, so an add-on that reports
+  // no peers is not punished as a dead swarm - it only stops being *free* to outrank a copy the swarm
+  // can actually feed. Liveness is still seated ahead of the household's ranking (the comment above is
+  // the ruling); this moves the rungs so that ordering is expressible at all.
+  const SEAT_LIVE = -2;    // proven healthy: PLAY_LIVE_SEEDERS or more peers
+  const SEAT_COUNTED = -1; // counted, and neither healthy nor weak
+  const SEAT_UNKNOWN = 0;  // nobody has counted this copy - not a verdict, but not a free pass either
+  const SEAT_WEAK = 1;     // proven weak: below PLAY_WEAK_SEEDERS peers
   const swarmTierCore = (s) => {
     if (!s || s.kind !== 'torrent') return 0; // an HTTP source has no swarm to be alive or dead
     const n = seedersOf(s);
-    if (n == null) return 0;                  // unknown swarm: no liveness opinion; see swarmHeldBonus
-    if (n >= PLAY_LIVE_SEEDERS) return -1;
-    if (n < PLAY_WEAK_SEEDERS) return 1;
-    return 0;
+    if (n == null) return SEAT_UNKNOWN;
+    if (n >= PLAY_LIVE_SEEDERS) return SEAT_LIVE;
+    if (n < PLAY_WEAK_SEEDERS) return SEAT_WEAK;
+    return SEAT_COUNTED;
   };
   const rankDown = (s) => (s && s.status === 'down' ? 2 : 0) + (s && s.seeders === 0 ? 1 : 0)
     + (decodable.length && s && s.videoCodec
@@ -3628,8 +3745,19 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
     // A copy this engine is already holding, with a file list or peers on it, is the seat that can start
     // inside a second; the cold magnets above it on the shelf will each spend the press's patience first.
     - (heldNow(s) && !engineHas(s) ? 1 : 0)
+    // The four swarm rungs, already strictly ordered by `swarmTierCore` (SEAT_LIVE < SEAT_COUNTED <
+    // SEAT_UNKNOWN < SEAT_WEAK), so this one term separates them and no second term has to be kept in
+    // agreement with it. A counted-but-mediocre swarm therefore wins a tie against an uncounted copy
+    // without any extra arithmetic here: "we asked and got an answer" is worth something on its own.
     + swarmTierCore(s) + swarmHeldBonus(s)
     + (provenDead(s) ? 2 : 0);
+  /** The terms one copy contributed to the seat order, read from the very functions that decide it. */
+  const seatTerms = (s) => ({
+    label: labelOf(s), kind: (s && s.kind) || null, peers: seedersOf(s),
+    swarm: swarmTierCore(s), held: swarmHeldBonus(s), counted: seedersOf(s) != null,
+    base: rankDown(s), cut: cutScore(s), dead: provenDead(s) ? 2 : 0,
+    engineHas: engineHas(s), heldNow: heldNow(s),
+  });
   // Call sites that want the tier as one number keep using this.
   const swarmTier = (s) => swarmTierCore(s) + swarmHeldBonus(s);
 
@@ -3695,6 +3823,13 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
   const ranked = explicit ? [source] : seated.slice();
   const queue = ranked.slice(0, PLAY_MAX_TRIES);
   clock.counts.seats = queue.length;
+  // What the seat order actually read, handed to whoever asked for it. scripts/check-seat-swarm-liveness.mjs
+  // is the only caller: it hands this function its own rows through `seatFixture` and reads the terms back
+  // here, so it asserts on the arithmetic that decided a real press instead of re-deriving it. Undefined on
+  // every ordinary press in the hub's life - the line is one `typeof` and changes nothing. It fires at the
+  // seat decision, not inside `rankDown`, because a comparator may run before this point (kanban order) and
+  // after it (the fit pass), and the queue is the answer both of them were racing to produce.
+  if (typeof opts.seatReport === 'function') opts.seatReport(queue.map(seatTerms));
   // Ask the engine about every seated copy at once, before the walk starts.
   //
   // A cold torrent costs the press a couple of seconds of metadata wait each, and the walk used to pay
@@ -7546,6 +7681,17 @@ async function handle(req, res) {
       const body = await readBody(req);
       if (!body || !body.identity) return send(res, 400, { error: 'identity required' });
       const profile = store.profile(body.profile || body.profileId);
+      // `rankOnly` is the offline gate's door: the seat order is computed from the sources the gate
+      // handed in, its terms are read from the hook, and the press stops before a byte is measured or a
+      // link minted. It exists so scripts/check-seat-swarm-liveness.mjs can drive the REAL ranking chain
+      // - addon-shaped sources, tierSeats, cutScore, the comparator - on a gate that boots no network
+      // port of its own and finishes well inside two seconds. Nothing else sets it, and it never reaches
+      // the walk. `sources` is what makes the fixture independent of any add-on.
+      if (body.rankOnly === true) {
+        const got = await rankOnlySources(Array.isArray(body.sources) ? body.sources : null);
+        return got.error ? send(res, got.status || 400, { error: got.error })
+          : send(res, 200, { seats: got.seats, order: got.order.map((s) => labelOf(s)) });
+      }
       const picked = await pickAndPlay(body.identity, profile,
         body.source || (body.provider ? { provider: body.provider } : null), body.type,
         { exclude: body.exclude, reprobe: body.reprobe === true, clientOrigin: origin(req),
@@ -7788,3 +7934,9 @@ server.listen(PORT, HUB_BIND, () => {
       .catch(() => {});
   }
 });
+
+// The one export this file has ever needed. A gate that wants the seat arithmetic used to have no way to
+// reach it: `hub/index.js` is a server, and the only door in was a port. scripts/check-seat-swarm-liveness.mjs
+// boots this module with `http.Server.prototype.listen` stubbed out (it never binds anything) and then calls
+// this with fixture rows, so the real ranking runs in-process, in milliseconds, in a gate that opens no port.
+module.exports = { rankOnlySources, pickAndPlay };
