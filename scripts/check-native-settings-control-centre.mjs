@@ -11,6 +11,9 @@
  *      and narrows when the paired phone types. A search result that lands on nothing says why.
  *   3. The Hub row repeats what the Hub reported instead of inventing a sentence from `behind == 0`,
  *      and promises a restart only when the Hub is the thing that restarts.
+ *   4. What a frame is allowed to build. Chrome appears before the hub answers; plates below the fold
+ *      and options below a picker's fold are built behind it, each pass guarded so a repaint cannot
+ *      append stale views — and every one of those passes is named, so the split can be re-priced.
  *
  * Pure text assertions against the shipped source: no device, no network, no Gradle. It fails loudly
  * and says which rule broke, because every one of them was broken once already.
@@ -156,8 +159,65 @@ assert.match(
   'focus is resolved before the deferred plates exist, so a jump to one of them misses',
 );
 
+// ---- 5. what an open picker is allowed to build -------------------------------------------------
+// Priced on the launch panel: opening the search sheet was `settings.picker 207.7 ms` of main thread for
+// 24 options (~8.7 ms each) while the sheet's own viewport is 560dp and holds about nine, and a typed
+// search called the same builder once per keystroke — up to nine full rebuilds for a nine-character word.
+// Options below the fold are therefore deferred, and a keystroke that changed nothing reuses the sheet.
+// The rule that makes deferral safe is reachability: the ring must never stop short of an option.
+const pickerBody = body('private fun showPicker(');
+assert.match(
+  pickerBody,
+  /options\.map \{ it\.first \} == pickerSpecs\.map \{ it\.first \} && current == pickerCurrent/,
+  'a typed search tears the sheet down and rebuilds every option again, even when the same options are offered',
+);
+assert.match(pickerBody, /PerfProbe\.span\("settings\.picker /, 'an opened picker is no longer priced by name');
+assert.match(pickerBody, /schedulePickerTail\(generation\)/, 'options below the sheet fold stopped being built behind the frame');
+assert.match(
+  pickerBody,
+  /val listHeight = options\.size \* app\.theme\.px\(64f\)/,
+  'the sheet is now sized from the rows built so far, so deferred options resize it under the viewer',
+);
+assert.match(
+  body('private fun schedulePickerTail('),
+  /if \(generation != pickerGeneration\) return@post/,
+  'a replaced sheet could still append rows from the build queued for the previous one',
+);
+assert.match(
+  body('private fun schedulePickerTail('),
+  /PICKER_TAIL - 1/,
+  'the deferred tail has no named size, so nobody can price a change to it',
+);
+assert.match(settings, /private const val PICKER_TAIL = \d+/, 'the picker tail budget lost its constant');
+const moveBody = body('private fun movePicker(');
+assert.match(
+  moveBody,
+  /ensurePickerRows\(next\)/,
+  'the ring stopped building the option row it moves to, so a deferred setting becomes unreachable by D-pad',
+);
+assert.match(
+  moveBody,
+  /coerceIn\(0, pickerSpecs\.lastIndex\)/,
+  'the picker walk clamps to the rows built so far instead of the options actually offered',
+);
+assert.match(
+  body('private fun ensurePickerRows('),
+  /val callback = pickerOnPick[\s\S]{0,600}callback\?\.invoke\(value\)/,
+  'an option pick reads the callback after closing the sheet has already cleared it, so CENTER does nothing',
+);
+// Both halves of the fix are priced on the launch device without editing source, the same way the reveal
+// split is: `debug.scenix.abl` carries pickerReuse / pickerTail to restore the old shape.
+assert.match(settings, /PerfProbe\.ablate\("pickerReuse"\)/, 'the sheet-reuse half lost its ablation knob');
+assert.match(settings, /PerfProbe\.ablate\("pickerTail"\)/, 'the option-deferral half lost its ablation knob');
+assert.match(
+  body('private fun closePicker()'),
+  /\+\+pickerGeneration/,
+  'closing a picker stopped cancelling the row builds it still had queued',
+);
+
 console.log(
   `native settings control-centre check OK — no design-system route in user Settings, ` +
     `${(settings.match(/SettingPlace\("/g) ?? []).length} settings indexed behind one search entry, ` +
+    `a picker builds only the screenful it shows and keeps every option reachable, ` +
     `Hub wording taken from the contract`,
 );

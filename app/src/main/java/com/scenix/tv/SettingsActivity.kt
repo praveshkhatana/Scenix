@@ -59,7 +59,18 @@ class SettingsActivity : Activity(), PhoneRemote.TextTarget {
     private var pickerReturn: View? = null
     // The D-pad is trapped inside a picker: Android's default search treats the overlay as a plain
     // rectangle and can hand focus to a row behind it, which turned "pick a theme" into "open Live TV".
-    private var pickerRows: List<View> = emptyList()
+    // Rows are built as a contiguous prefix: an option below the sheet's fold does not exist as a view
+    // until either the tail pass reaches it or the ring asks for it, so the list grows while the
+    // catalogue of what the sheet offers (`pickerSpecs`) does not.
+    private val pickerRows = ArrayList<View>()
+    private var pickerSpecs: List<Pair<String, String>> = emptyList()
+    private var pickerOnPick: ((String) -> Unit)? = null
+    private var pickerCurrent = ""
+    private var pickerTitle = ""
+    private var pickerTitleView: android.widget.TextView? = null
+    private var pickerListHost: LinearLayout? = null
+    // A replaced sheet invalidates every pending build of the previous one.
+    private var pickerGeneration = 0
     private var lockInfo: JSONObject? = null
     // A failed settings read is not evidence that the household lock is off. Protected routes stay
     // absent until this screen receives a current settings object from the Hub.
@@ -1600,6 +1611,20 @@ class SettingsActivity : Activity(), PhoneRemote.TextTarget {
 
     private fun showPicker(title: String, options: List<Pair<String, String>>, current: String, onPick: (String) -> Unit) {
         if (picker == null) pickerReturn = currentFocus
+        // A typed search calls this once per keystroke, and most keystrokes do not change WHICH settings are
+        // offered: "sub", "subt" and "subti" all filter to the one setting "Subtitles". Rebuilding every option
+        // priced at about 8.7 ms per option on the launch panel (`settings.picker 207.7 ms` across 24 options),
+        // so a nine-character word paid nine full teardowns to narrow a list down to its single answer. Same
+        // options and same selection: move the title, keep the rows.
+        if (picker != null && !PerfProbe.ablate("pickerReuse") &&
+            options.map { it.first } == pickerSpecs.map { it.first } && current == pickerCurrent
+        ) {
+            if (title != pickerTitle) {
+                pickerTitle = title
+                pickerTitleView?.text = title
+            }
+            return
+        }
         closePicker()
         pickerReturn = currentFocus ?: pickerReturn
         val layer = FrameLayout(this).apply {
@@ -1612,25 +1637,18 @@ class SettingsActivity : Activity(), PhoneRemote.TextTarget {
             background = Screens.modalFill(app)
             elevation = app.theme.px(16f).toFloat()
         }
-        panel.addView(Views.text(app, "li", 26f, app.theme.ink, title, bold = true),
+        val titleView = Views.text(app, "li", 26f, app.theme.ink, title, bold = true)
+        pickerTitleView = titleView
+        panel.addView(titleView,
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                 bottomMargin = app.theme.px(12f)
             })
         val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        val firstRows = ArrayList<View>()
-        for ((value, label) in options) {
-            val selected = value == current
-            val row = Screens.pickerRow(this, app, label, selected) {
-                closePicker()
-                onPick(value)
-            }
-            list.addView(row, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, app.theme.px(60f)).apply {
-                topMargin = app.theme.px(4f)
-            })
-            firstRows.add(row)
-        }
+        pickerListHost = list
         // The language list is longer than any panel; a scrolling list keeps every option reachable
-        // while the rows inside still take the D-pad ring and the scroll view itself never does.
+        // while the rows inside still take the D-pad ring and the scroll view itself never does. The height
+        // is sized from the option count rather than from the rows built so far, so options that arrive
+        // behind this frame cannot resize the sheet under the viewer.
         val listHeight = options.size * app.theme.px(64f)
         if (listHeight > app.theme.px(560f)) {
             val scroll = ScrollView(this).apply {
@@ -1651,9 +1669,62 @@ class SettingsActivity : Activity(), PhoneRemote.TextTarget {
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
         ))
         picker = layer
-        pickerRows = firstRows
-        val target = firstRows.getOrNull(options.indexOfFirst { it.first == current }.coerceAtLeast(0)) ?: firstRows.firstOrNull()
+        pickerSpecs = options
+        pickerOnPick = onPick
+        pickerCurrent = current
+        pickerTitle = title
+        val generation = ++pickerGeneration
+        // A sheet shows about eight options at a time, so one screenful is built in front of this frame and
+        // the rest arrive in small passes behind it. The ring can still reach an option that is not a view
+        // yet, because movePicker builds it before asking for focus: deferring must never strand a setting
+        // below the fold, which is the property that makes this safe to change at all.
+        val visible = app.theme.px(560f) / maxOf(1, app.theme.px(64f)) + 1
+        // `pickerTail` restores the old shape — every option built before this frame ends — so the split can
+        // be priced on the launch device without editing source. Both knobs are read from `debug.scenix.abl`.
+        val eager = if (PerfProbe.ablate("pickerTail")) options.size else minOf(visible, options.size)
+        PerfProbe.span("settings.picker \"$title\" options=${options.size} built=$eager", 4.0) {
+            ensurePickerRows(eager - 1)
+        }
+        if (!PerfProbe.ablate("pickerTail")) schedulePickerTail(generation)
+        val at = options.indexOfFirst { it.first == current }.coerceAtLeast(0)
+        ensurePickerRows(at)
+        val target = pickerRows.getOrNull(at) ?: pickerRows.firstOrNull()
         target?.post { target.requestFocus() }
+    }
+
+    /** Build every option row that does not exist yet, in order, up to index [upto]. */
+    private fun ensurePickerRows(upto: Int) {
+        val host = pickerListHost ?: return
+        val callback = pickerOnPick
+        while (pickerRows.size <= upto && pickerRows.size <= pickerSpecs.lastIndex) {
+            val index = pickerRows.size
+            val (value, label) = pickerSpecs[index]
+            val selected = value == pickerCurrent
+            // The callback is captured, not read from the field at press time: picking an option closes the
+            // sheet first, and closing clears the field.
+            val row = Screens.pickerRow(this, app, label, selected) {
+                closePicker()
+                callback?.invoke(value)
+            }
+            host.addView(row, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, app.theme.px(60f)).apply {
+                topMargin = app.theme.px(4f)
+            })
+            pickerRows.add(row)
+        }
+    }
+
+    /** The options below the sheet's fold arrive a few at a time, each pass behind its own frame. */
+    private fun schedulePickerTail(generation: Int) {
+        val host = pickerListHost ?: return
+        if (pickerRows.size > pickerSpecs.lastIndex) return
+        host.post {
+            // A sheet replaced while this was queued belongs to a screen the viewer has left.
+            if (generation != pickerGeneration) return@post
+            PerfProbe.span("settings.picker.tail options=${pickerSpecs.size}", 4.0) {
+                ensurePickerRows(pickerRows.size + PICKER_TAIL - 1)
+            }
+            schedulePickerTail(generation)
+        }
     }
 
     private fun closePicker() {
@@ -1661,20 +1732,32 @@ class SettingsActivity : Activity(), PhoneRemote.TextTarget {
         val wasOpen = picker != null
         picker = null
         searchIsOpen = false
+        // Any row build still queued belongs to a sheet that no longer exists.
+        ++pickerGeneration
+        pickerSpecs = emptyList()
+        pickerOnPick = null
+        pickerCurrent = ""
+        pickerTitle = ""
+        pickerTitleView = null
+        pickerListHost = null
         if (wasOpen) {
             pickerReturn?.takeIf { it.isAttachedToWindow }?.requestFocus()
             pickerReturn = null
         }
-        pickerRows = emptyList()
+        pickerRows.clear()
     }
 
     /** Move the ring one option up/down in the open picker, wrapping at the ends. */
     private fun movePicker(delta: Int): Boolean {
-        if (pickerRows.isEmpty()) return false
+        if (pickerSpecs.isEmpty()) return false
         val at = pickerRows.indexOfFirst { it.isFocused }
-        val next = if (at < 0) 0 else (at + delta).coerceIn(0, pickerRows.lastIndex)
+        val next = if (at < 0) 0 else (at + delta).coerceIn(0, pickerSpecs.lastIndex)
         if (next == at) return true
-        pickerRows[next].requestFocus()
+        // The option the ring is moving to may not be a view yet; build it first so the walk never stops
+        // short of a setting the viewer can see is missing. Named, because a press that builds a row costs
+        // more than a press that does not, and that gap is the price of deferring in the first place.
+        PerfProbe.span("settings.picker.row index=$next of ${pickerSpecs.size}", 4.0) { ensurePickerRows(next) }
+        pickerRows.getOrNull(next)?.requestFocus()
         return true
     }
 
@@ -2449,6 +2532,9 @@ class SettingsActivity : Activity(), PhoneRemote.TextTarget {
         // 17 ms to build, so this keeps roughly 70 ms of construction in front of the first frame and
         // moves the rest behind it.
         private const val FIRST_FRAME_ROWS = 5
+        // Options in an open picker below the sheet's fold arrive in passes of this size, so no single frame
+        // pays for a whole language list.
+        private const val PICKER_TAIL = 4
         private const val REQ_LOCAL_TREE = 9001
         private const val REQ_PACK_URL = 9002
         private const val REQ_LOCAL_PERMISSION = 9003
