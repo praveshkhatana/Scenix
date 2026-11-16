@@ -51,7 +51,9 @@ const TMP = mkdtempSync(path.join(os.tmpdir(), 'scenix-update-check-'));
 // while the volume sat at 100%. That is how a full disk arrived dressed as a contract failure, the assertion
 // text being a copyfile ENOSPC ("no playable source" for an identity the fixtures certainly carry). Remove the
 // tree at exit and print what it cost, so the next leak cannot hide behind a passing run. SCENIX_KEEP_TMP=1
-// keeps it for inspection.
+// keeps it for inspection. The size of that number was itself a finding: staging used to carry the built-in
+// engine's piece cache into the tree, which made every run cost 8.30 GB; staging that copy without it brought
+// the same 20 assertions to 0.10 GB (measured 10:2x IST, same build, same volume).
 let tmpDone = false;
 let lastTmpBytes = 0;
 function dirBytes(dir, depth = 0) {
@@ -315,10 +317,14 @@ function pushUpstreamCommit(origin, message) {
     const port = await freePort();
     const child = spawn(process.execPath, [path.join(cwd, 'hub', 'index.js')], {
       cwd: path.join(cwd, 'hub'),
+      stdio: ['ignore', 'pipe', 'pipe'],
+      // `extraEnv` was declared as a parameter and never merged, and `stdio` was sitting inside the env object
+      // rather than where spawn reads it. Both are fixed here because section 4's hub boots from a copy and any
+      // future per-boot override has to actually arrive.
       env: Object.assign({}, process.env, {
         PORT: String(port), DATA_DIR: dataDir, ANNOUNCE: '0', PROBE_ENABLED: '0',
         HUB_AUTORESTART: '0', LOG_REQUESTS: '0',
-      }, { stdio: ['ignore', 'pipe', 'pipe'] }),
+      }, extraEnv || {}),
     });
     const err = [];
     child.stderr.on('data', (b) => err.push(String(b)));
@@ -400,9 +406,18 @@ function pushUpstreamCommit(origin, message) {
   {
     const installDir = path.join(TMP, 'nogit-hub');
     mkdirSync(path.join(installDir, 'hub'), { recursive: true });
-    cpSync(path.join(ROOT, 'hub'), path.join(installDir, 'hub'), {
+    // The filter is relative to what is copied, not to where it lands: slicing the source path by
+    // installDir.length compared an almost-empty string, so it excluded nothing and carried the built-in
+    // engine's piece cache into this run's temp tree — hub/data/engine-cache holds sparse objects whose
+    // apparent size is ~8 GB (measured here: 6.3 + 1.0 + 0.8 GB with blocks=0 in the checkout), and copying
+    // them expands every hole into a real allocation. That is the 8.30 GB this gate used to print when it
+    // removed its own tree, and the pile a SIGKILL'd run strands on a volume already at 94%. The piece cache
+    // is machine-local scratch, not part of an install, so leave it behind; hub/data itself stays, because
+    // section 2 asserts that settings, addons and a published APK survive an update.
+    const hubSrc = path.join(ROOT, 'hub');
+    cpSync(hubSrc, path.join(installDir, 'hub'), {
       recursive: true,
-      filter: (src) => !/[/\\](data|media)([/\\]|$)/.test(src.slice(installDir.length)),
+      filter: (src) => !/[/\\]engine-cache([/\\]|$)/.test(path.relative(hubSrc, src)),
     });
     writeFileSync(path.join(installDir, 'VERSION'), versionText);
     const dataB = path.join(installDir, 'hub', 'data');
