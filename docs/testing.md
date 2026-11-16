@@ -600,7 +600,11 @@ anyone edits code — and note that pruning the obvious suspect may not help: au
 Where the temp dirs come from matters for whoever cleans up: [hub/test/_hub.mjs](hub/test/_hub.mjs) *does* remove its data directories
 on close (:221, :268, :289, :299), so a leftover means either a gate the runner killed by process group on timeout — cleanup never ran —
 or a gate with its own `mkdtemp` and no removal at all: [scripts/check-update-path.mjs:47](scripts/check-update-path.mjs#L47) is that second
-kind, 72 surviving directories of which the largest holds nearly 30 GB. The same mechanism produces failures from the other side: audio-pref's
+kind: its 73 survivors hold **89.6 GB** of the 94.7 GB total (one of them ≈ 29.4 GB), while every hub-test prefix combined holds about 5.8 GB
+(`seat*` 1.56, `seam` 1.35, `play-ladder` 2.18, `handoff` 0.69, `addon-transport` a few hundred empty directories). Freeing
+that one directory tree is worth more than every other cleanup on this box combined — but note that only 293 of 2,223
+directories are older than a day, so a bulk prune during a busy session deletes evidence other agents are still quoting;
+clean up by owner and by age, not with one wildcard. The same mechanism produces failures from the other side: audio-pref's
 scenario 5 reported `no-copy` for an identity the fixture definitely carries, which reads like a routing bug and was an environment one.
 
 Committing without asking what is **already staged** steals another agent's work into your message. In this shared tree the
