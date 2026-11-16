@@ -355,6 +355,11 @@ object PerfProbe {
      * pack specifies. That is how a 15 ms GPU frame gets attributed instead of argued about: run the
      * same walk with one piece gone and read the histogram. The screens consult these where the piece
      * is built, so an ablated build is a measurement rig, not a shipping look.
+     *
+     * `platememo` is not a piece of what is drawn — it turns back ON a per-key-press cost. The shared
+     * list builders in `Screens` build their focused/unfocused plates at most once per built view; arming
+     * this makes them allocate again on every focus change, which is how task-24's saving gets priced on
+     * one installed build rather than by reinstalling an older APK.
      */
     fun ablate(name: String): Boolean {
         readAbl()

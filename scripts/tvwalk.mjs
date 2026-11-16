@@ -11,6 +11,7 @@
  *   ADB=/opt/homebrew/bin/adb DEV=emulator-5554 HUB_URL=http://10.0.2.2:8791 node scripts/tvwalk.mjs --steps 12
  *   ... --screen settings|home        # which list to walk (default settings)
  *   ... --gap <ms>                    # probe threshold for naming stalls (default 24)
+ *   ... --ms <budget>                  # span floor for naming per-press work (default: the app's own 4ms)
  *   ... --profile <id>                # open Browse inside that household instead of stopping at the picker
  */
 import { spawnSync } from 'node:child_process';
@@ -23,11 +24,33 @@ const flag = (n, d) => { const i = argv.indexOf('--' + n); return i >= 0 && argv
 const STEPS = parseInt(flag('steps', '12'), 10);
 const SCREEN = flag('screen', 'settings');
 const GAP = flag('gap', '24');
+const INTO = flag('into', '');   // tap a labelled row first, for second-level screens
 
 const adb = (...a) => { const r = spawnSync(ADB, ['-s', DEV, ...a], { encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 }); return (r.stdout || '') + (r.stderr || ''); };
 const sh = (c) => adb('shell', c);
 const sleep = (ms) => spawnSync('/bin/sleep', [(ms / 1000).toFixed(3)]);
 const key = (k, s = 200) => { sh(`input keyevent ${k}`); sleep(s); };
+// One uiautomator read for a labelled control: text attribute first (this app prefixes picker rows with a
+// check glyph and suffixes them with group/panel words), then content-desc. Returns viewport-centre coords.
+function findNode(want) {
+  sh('uiautomator dump /sdcard/tvwalk.xml >/dev/null 2>&1');
+  const xml = sh('cat /sdcard/tvwalk.xml').replace(/\r/g, '');
+  const re = /<node[^>]*>/g; let m;
+  const needle = want.toLowerCase();
+  while ((m = re.exec(xml))) {
+    const tag = m[0];
+    const text = (tag.match(/text="([^"]*)"/) || ['', ''])[1];
+    const desc = (tag.match(/content-desc="([^"]*)"/) || ['', ''])[1];
+    const b = (tag.match(/bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/) || []).slice(1).map(Number);
+    if (b.length !== 4) continue;
+    const label = (text + ' ' + desc).toLowerCase();
+    if (!label.includes(needle)) continue;
+    if (b[3] - b[1] <= 0 || b[2] - b[0] <= 0) continue;
+    return { text: text || desc, x: Math.round((b[0] + b[2]) / 2), y: Math.round((b[1] + b[3]) / 2) };
+  }
+  return null;
+}
+
 function focusLabel() {
   sh('uiautomator dump /sdcard/tvwalk.xml >/dev/null');
   const xml = sh('cat /sdcard/tvwalk.xml').replace(/\r/g, '');
@@ -40,12 +63,33 @@ function focusLabel() {
 // profiles/settings walk is where a per-focus-change saving should actually show.
 function toScreen() {
   if (SCREEN === 'profiles') { sleep(1200); return; }
+  // A screen the app can be moved to directly, once the process already holds a hub connection. Categories is
+  // one of the surfaces built by core/Screens.row (grep: CategoriesActivity, plus every addRow caller), which is
+  // where the per-focus-change plate cost actually lived — SettingsActivity has its own row builder and does not.
+  // Sub-screens reached by label, because they are not exported: CategoriesActivity is opened from a Settings
+  // row (SettingsActivity:918), so the only way onto it is the way a viewer gets there. `--into` taps the row
+  // whose text matches, which is also how anyone else walks a second-level list on this app.
+  if (INTO) {
+    const hit = findNode(INTO);
+    if (!hit) { console.log(`  NO DATA   no visible row matching "${INTO}" on ${SCREEN}; the walk would measure the wrong screen`); process.exit(2); }
+    console.log(`  into      tapping "${hit.text.slice(0, 40)}" at ${hit.x},${hit.y}`);
+    sh(`input tap ${hit.x} ${hit.y}`); sleep(4000);
+    return;
+  }
   for (let i = 0; i < 6; i++) { if (/home|movies|series|games|live|search|setting/i.test(focusLabel())) break; key('KEYCODE_DPAD_UP', 320); }
   for (let i = 0; i < 14; i++) { if (new RegExp(SCREEN, 'i').test(focusLabel())) break; key('KEYCODE_DPAD_RIGHT', 320); }
   key('KEYCODE_DPAD_CENTER', 3000);
 }
 
-sh(`setprop debug.scenix.perf 1`); sh(`setprop debug.scenix.perf.gap ${GAP}`); sh('logcat -c');
+const ABL = flag('abl', '');
+// Props are read once per process, so every arm below force-stops and relaunches; --abl is how one
+// installed build gives two arms (e.g. --abl platememo restores per-focus-change plate allocation).
+const MS = flag('ms', '');
+sh(`setprop debug.scenix.perf 1`); sh(`setprop debug.scenix.perf.gap ${GAP}`);
+if (MS) sh(`setprop debug.scenix.perf.ms ${MS}`);   // lowers the span floor so per-press work prints at all
+sh(`setprop debug.scenix.abl ${ABL ? ABL.replace(/ /g, '') : '""'}`);
+if (ABL) console.log(`tvwalk: ablating ${ABL} (debug.scenix.abl) — this run is NOT comparable with an unablated one`);
+sh('logcat -c');
 // A cold start stops at the profile picker and a bare Browse redirects back to it, so a Home walk with no
 // --profile would measure the picker's list instead. With --profile <id> we open Browse inside that household and
 // skip the CENTER press entirely — on Home that press would activate whatever card holds focus.
@@ -61,10 +105,19 @@ toScreen();
 const where = sh('dumpsys window | grep -m1 mCurrentFocus').replace(/\r/g, '');
 console.log(`tvwalk on ${DEV}, walking ${SCREEN} in ${(where.match(/([A-Za-z]+Activity)/) || [])[1] || '?'} with ${STEPS} presses`);
 
+// `--heap` reads the Java heap before and after the presses only. gfxinfo tells you whether a frame was late,
+// which on a 2 GB panel moves 14 points run-to-run for identical input; a heap delta asks the narrower question
+// "did walking allocate objects", which is what a per-focus-change allocation actually is. It says nothing about
+// whether that allocation caused the jank — the histogram does that.
+const heapKb = () => { const m = sh(`dumpsys meminfo ${PKG}`).match(/Java Heap:\s*(\d+)/); return m ? parseInt(m[1], 10) : NaN; };
+const HEAP = argv.includes('--heap');
+const heapBefore = HEAP ? heapKb() : NaN;
+if (HEAP) console.log(`  heap      java heap before the walk: ${heapBefore} kB`);
 sh(`dumpsys gfxinfo ${PKG} reset`);
 const mark = sh('logcat -d -s ScenixPerf:I *:S').replace(/\r/g, '').split('\n').length;
 for (let i = 0; i < STEPS; i++) key('KEYCODE_DPAD_DOWN', 140);   // a viewer moving through a long list
 sleep(1200);
+if (HEAP) console.log(`  heap      java heap after ${STEPS} presses: ${heapKb()} kB  (delta ${heapKb() - heapBefore} kB)`);
 const gfx = sh(`dumpsys gfxinfo ${PKG}`).replace(/\r/g, '');
 // Same line shapes tvjank parses (this build writes `Janky frames: 30 (73.17%)` and `Number Slow UI thread:`);
 // the shorter forms appear on other releases, so both are tried. Percentiles come from the Profile block.
@@ -83,7 +136,7 @@ if (!(total > 0)) {
   const onErr = /Failed to connect|No route/.test(sh('uiautomator dump /sdcard/e.xml >/dev/null; cat /sdcard/e.xml'));
   console.log(`  NO DATA   0 frames sampled; gfxinfo percentiles above are its placeholder, not measurements` +
     (onErr ? ` — the app is sitting on a connection-failure screen (hub ${HUB} unreachable?)` : ''));
-  for (const p of ['debug.scenix.perf', 'debug.scenix.perf.gap']) sh(`setprop ${p} ''`);
+  for (const p of ['debug.scenix.perf', 'debug.scenix.perf.gap', 'debug.scenix.perf.ms', 'debug.scenix.abl']) sh(`setprop ${p} ''`);
   process.exit(2);
 }
 console.log(`  walk      janky ${janky}% of ${total} frames   cpu p50 ${p50}ms p90 ${p90}ms p95 ${p95}ms   gpu p50 ${gp50}ms`);
@@ -97,5 +150,5 @@ const gaps = lines.filter((l) => /(late|busy) [\d.]+ms/.test(l))
 gaps.sort((a, b) => b.ms - a.ms);
 console.log(`  probe     ${gaps.length} stall(s) named during the walk (gap >= ${GAP}ms)`);
 for (const g of gaps.slice(0, 5)) console.log(`            ${g.line.slice(0, 170)}`);
-for (const p of ['debug.scenix.perf', 'debug.scenix.perf.gap']) sh(`setprop ${p} ''`);
+for (const p of ['debug.scenix.perf', 'debug.scenix.perf.gap', 'debug.scenix.perf.ms', 'debug.scenix.abl']) sh(`setprop ${p} ''`);
 process.exit(Number.isFinite(janky) ? 0 : 1);

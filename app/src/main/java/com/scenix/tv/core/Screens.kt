@@ -142,7 +142,11 @@ object Screens {
                     leftMargin = app.theme.px(12f)
                 })
         }
-        if (app.theme.focusStyle != "glow") {
+        // Which branch this row actually took is a fact about the pack the profile is using, not something to
+        // infer from design-system/themes.json — so the running app states it. The label costs nothing when the
+        // probe is off (span returns immediately) and prints one line per built row under `debug.scenix.perf.ms 0`.
+        PerfProbe.span("row style=${app.theme.focusStyle}", 0.0) {}
+        if (app.theme.focusStyle != "glow") { PerfProbe.span("row path=no-opaque-plate", 0.0) {};
             Focus.attach(row, row, app, radius, scale = false, elevate = false)
             return row
         }
@@ -150,7 +154,7 @@ object Screens {
         // halo is deliberately soft, which left Glass/Apple rows with no visible state (owner:
         // "only Kids has better visibility"). Every pack now gets the same unambiguous row focus:
         // the pack's focused plate plus its ring colour, stated on the row itself.
-        val base = restingPlate
+        val base = if (PerfProbe.ablate("platememo")) rowFill(app) else restingPlate
         val ring = app.theme.focusRingColor
         val focusedPlate = Views.rounded(
             app.theme.colorOr("listFillFocused", app.theme.surface2),
@@ -161,13 +165,22 @@ object Screens {
         val focusInk = app.theme.colorOr("wallInk", app.theme.ink)
         val focusInk2 = app.theme.colorOr("wallInk2", app.theme.ink2)
         Focus.attach(row, row, app, radius, scale = false, elevate = false,
-            onFocus = { has ->
-                row.background = if (has) focusedPlate else base
+            onFocus = { has -> PerfProbe.span("row.focus plate", 1.0) {
+                // Priced because this closure runs once per key press while a viewer walks the list, and no frame
+                // metric attributes work that happens between frames — before this span existed, the only sign of
+                // it was jank% nobody could name. `abl=platememo` restores the pre-task-24 shape (allocate the
+                // focused plate, and a resting fill on blur, on every press) so both arms ride one installed build.
+                if (PerfProbe.ablate("platememo")) {
+                    val fresh = rowFillFocused(app)
+                    if (fresh != null) row.background = if (has) fresh else rowFill(app)
+                } else {
+                    row.background = if (has) focusedPlate else base
+                }
                 // A wall pack's focused plate is light: keep its label and value dark enough to
                 // read while focus is on the row, then restore the resting inks on blur.
                 labelView.setTextColor(if (has) focusInk else app.theme.ink)
                 valueView?.setTextColor(if (has) focusInk2 else app.theme.ink2)
-            })
+            } })
         return row
     }
 
@@ -224,11 +237,19 @@ object Screens {
         Focus.attach(wrap, ringOn, app, radius,
             scale = app.theme.focusRowScale > 1f, scaleTo = app.theme.focusRowScale,
             elevate = false, glowInset = glowPad, control = true, onClick = onClick,
-            onFocus = { has ->
-                if (!deepResolved) { deepResolved = true; deepPlate = rowFillFocused(app) }
-                val deep = deepPlate
-                if (deep != null) row.background = if (has) deepPlate else resting
-            })
+            onFocus = { has -> PerfProbe.span("row.focus halo", 1.0) {
+                // The callback is priced because it runs on every key press and no frame metric attributes work
+                // that happens between frames: without this span the cost shows up only as jank% nobody can name.
+                // `debug.scenix.abl=platememo` puts the old per-press cost back, so a before/after walk needs
+                // one installed build instead of two — the same trick task-20 uses for the picker deferral.
+                if (PerfProbe.ablate("platememo")) {
+                    val fresh = rowFillFocused(app)
+                    if (fresh != null) row.background = if (has) fresh else rowFill(app)
+                } else {
+                    if (!deepResolved) { deepResolved = true; deepPlate = rowFillFocused(app) }
+                    if (deepPlate != null) row.background = if (has) deepPlate else resting
+                }
+            } })
         return wrap
     }
 
@@ -374,14 +395,19 @@ object Screens {
         var focusPlate: android.graphics.drawable.Drawable? = null
         Focus.attach(row, row, app, radius, scale = false, elevate = false,
             glowInset = app.theme.focusGlowInsetSm, control = true,
-            onFocus = { has ->
+            onFocus = { has -> PerfProbe.span("picker.focus", 1.0) {
                 if (selected) labelView.setTextColor(if (has) onBandInk else valueInk)
                 else if (has) {
-                    if (focusPlate == null) focusPlate = Views.rounded(
-                        app.theme.colorOr("listFillFocused", app.theme.surface2), radius)
-                    row.background = focusPlate
+                    if (PerfProbe.ablate("platememo")) {
+                        row.background = Views.rounded(
+                            app.theme.colorOr("listFillFocused", app.theme.surface2), radius)
+                    } else {
+                        if (focusPlate == null) focusPlate = Views.rounded(
+                            app.theme.colorOr("listFillFocused", app.theme.surface2), radius)
+                        row.background = focusPlate
+                    }
                 } else row.background = null
-            })
+            } })
         return row
     }
 }
