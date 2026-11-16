@@ -75,24 +75,34 @@ function startFiles(files) {
 }
 
 function startAddon(port) {
-  // Two copies of one film. Only the names differ in band and in which one claims Hindi, so the seat that
-  // wins can only be decided by the pinned level plus the language pairing.
-  const STREAMS = [
-    {
-      name: 'Movie Name (2024)\n1080p WEB-DL x265\n💾 2.6 GB 👤 3000',
-      title: 'Movie Name (2024) 1080p WEB-DL x265 💾 2.6 GB 👤 3000',
-      url: `http://127.0.0.1:${port}/picture.mkv`,
-      videoSize: 2_600_000_000,
-      behaviorHints: { filename: 'Movie.Name.2024.1080p.WEB-DL.x265-GRP.mkv' },
-    },
-    {
-      name: 'Movie Name (2024)\n720p HINDI WEB-DL x264\n💾 1.1 GB 👤 800',
-      title: 'Movie Name (2024) 720p HINDI WEB-DL x264 💾 1.1 GB 👤 800',
-      url: `http://127.0.0.1:${port}/donor.mkv`,
-      videoSize: 1_100_000_000,
-      behaviorHints: { filename: 'Movie.Name.2024.720p.HINDI.WEB-DL.x264-GRP.mkv' },
-    },
-  ];
+  // Two copies of one film, and one title that carries a single copy whose OWN name claims Hindi. The
+  // names differ only in band and in which one claims the language, so what wins can only be decided by
+  // the pinned level plus the pairing rules — and the second title exists to press a refusal cause that
+  // would otherwise never run: a shelf that asserts Hindi but has nothing proving it.
+  const PICTURE = {
+    name: 'Movie Name (2024)\n1080p WEB-DL x265\n💾 2.6 GB 👤 3000',
+    title: 'Movie Name (2024) 1080p WEB-DL x265 💾 2.6 GB 👤 3000',
+    url: `http://127.0.0.1:${port}/picture.mkv`,
+    videoSize: 2_600_000_000,
+    behaviorHints: { filename: 'Movie.Name.2024.1080p.WEB-DL.x265-GRP.mkv' },
+  };
+  const DONOR = {
+    name: 'Movie Name (2024)\n720p HINDI WEB-DL x264\n💾 1.1 GB 👤 800',
+    title: 'Movie Name (2024) 720p HINDI WEB-DL x264 💾 1.1 GB 👤 800',
+    url: `http://127.0.0.1:${port}/donor.mkv`,
+    videoSize: 1_100_000_000,
+    behaviorHints: { filename: 'Movie.Name.2024.720p.HINDI.WEB-DL.x264-GRP.mkv' },
+  };
+  const CLAIMED = {
+    name: 'Claimed Name (2024)\n1080p HINDI WEB-DL x265\n💾 2.6 GB 👤 3000',
+    title: 'Claimed Name (2024) 1080p HINDI WEB-DL x265 💾 2.6 GB 👤 3000',
+    url: `http://127.0.0.1:${port}/picture.mkv`,
+    videoSize: 2_600_000_000,
+    behaviorHints: { filename: 'Claimed.Name.2024.1080p.HINDI.WEB-DL.x265-GRP.mkv' },
+  };
+  // Per-title lists, because a third copy on the pairing title would move the very seats groups 2 and 3
+  // assert on.
+  const BY_ID = { 'imdb:tt0000010': [PICTURE, DONOR], 'imdb:tt0000011': [CLAIMED] };
   const server = http.createServer((req, res) => {
     const u = new URL(req.url, 'http://x');
     const json = (o) => { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify(o)); };
@@ -100,7 +110,14 @@ function startAddon(port) {
       return json({ id: 'community.mixfixture', version: '1.0.0', name: 'Fixture mix add-on',
         resources: ['stream'], types: ['movie'], idPrefixes: ['imdb:'] });
     }
-    if (/^\/stream\/(movie|series)\/.+\.json$/.test(u.pathname)) return json({ streams: STREAMS });
+    const m = /^\/stream\/(?:movie|series)\/(.+)\.json$/.exec(u.pathname);
+    if (m) {
+      // The hub asks with the bare id (`tt0000010`) because the manifest declares `idPrefixes`, and a
+      // hand-written client may ask with the full one; answer both so the fixture is not the thing failing.
+      const asked = decodeURIComponent(m[1]);
+      const list = BY_ID[asked] || BY_ID['imdb:' + asked] || [];
+      return json({ streams: list });
+    }
     return json({ streams: [] });
   });
   return new Promise((resolve) => {
@@ -269,6 +286,25 @@ const ok = (m) => { group++; console.log('  ok  ' + m); };
   // different on screen, so the reason must be the binary — not "no Hindi exists", which blames the
   // shelf, and not a band that quietly moved. Files were cut with the real ffmpeg; only the hub's
   // lookup is pointed at a missing binary.
+  // Group 7: a copy whose own name asserts the language, on a box that cannot read the file to check. The
+  // answer must not pretend Hindi arrived, must not demote the picture looking for it, and must say that
+  // the claim is unproven rather than blaming the shelf. This is the second of the four refusal causes
+  // being pressed live; the third (`handed-to-device-engine`) needs a client-torrent handoff, which this
+  // fixture runs with GATEWAY=off on purpose, so it stays unpressed here and is named as such below.
+  const claimed = await pressOn(hub, HINDI, { quality: '1080p', identity: 'imdb:tt0000011' });
+  assert.equal(claimed.status, 200, 'the single claimed-Hindi copy still plays at the pinned level: '
+    + JSON.stringify(claimed.json).slice(0, 300));
+  assert.equal((claimed.json.picked || {}).band, '1080p',
+    'no demotion while hunting an unproven claim: ' + (claimed.json.picked || {}).band);
+  const cq = claimed.json.quality || {};
+  assert.equal(cq.mixBlocked, 'claimed-not-proven',
+    'the refusal names the honest cause: ' + JSON.stringify(cq));
+  assert.ok(!cq.mixedFrom && !claimed.json.audioMix, 'no pairing is invented for a copy that may already have it');
+  const claimLog = hub.log().split('\n').filter((l) => /AUDIO MIX BLOCKED/.test(l)
+    && l.includes('claimed-not-proven'));
+  assert.ok(claimLog.length, 'and the log carries the same token');
+  ok(`unproven language claim refused with ${cq.mixBlocked} at ${cq.current}`);
+
   await hub.close();
   const bare = await bootHub({
     label: 'audio-mix-no-binary',
