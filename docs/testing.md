@@ -728,7 +728,7 @@ index is common ground: `git add docs/testing.md` + `git commit` committed whate
 five of audio-pref's files under a docs-only message — `app/src/main/assets/fixtures-ap-cold/{home,prefs,profiles}.json`
 (+548 lines), `PlayerActivity.kt` (+10/-1), `core/FixtureServer.kt` (+15/-2), `scripts/audio-pref-proof.mjs` (+73/-7),
 `scripts/check-audio-preference-order.mjs` (+45) — with 25 of my own lines in the middle of it. Nothing of theirs was lost or
-altered, and their gate passed at that HEAD (63 checks then; the same file carries **78** checks tonight), but the history now says a docs commit changed the player. Rule for
+altered, and their gate passed at that HEAD (63 checks then; **78** at the previous hour; **96** checks at `82ae7b0`, after audio-pref added the two-directional refusal-id comparison — the count is a measurement of this tree, not a property of the file), but the history now says a docs commit changed the player. Rule for
 anyone committing here: `git diff --cached --name-only` before every commit, and pass a pathspec — `git commit -F msg --
 docs/testing.md` — so only your paths are taken regardless of what someone else staged — with one limit worth knowing, because it bit a second time: a pathspec cannot separate two agents editing
 the **same file**. `docs/testing.md` is a single file every roster change touches, so `git add docs/testing.md && git commit -F msg -- docs/testing.md` still takes their half of the file,
