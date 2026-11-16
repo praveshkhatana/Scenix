@@ -609,14 +609,29 @@ and both closures are measured rather than asserted:
   (`KILL_GRACE_MS=0` restores the old behaviour). The length is a measurement, not a preference — the handler has to be able to
   *finish*, not merely start. At an 8 s cap on the worst leaker: a 5 s grace left the row reading `exited signal SIGKILL` with
   **7.28 GB** behind it (df delta over the run), while 15 s printed `temp tree removed: 8.30 GB`, the gate exited on its own
-  (`exited signal null`) and the whole run cost **8 MB net**. The price is bounded and honest: only rows that timed out get longer,
-  by at most the grace.
+  (`exited signal null`) and the whole run cost **8 MB net**. The price is bounded and honest: only rows that timed out get longer, by at most the grace. **Read a timeout row's wall time as
+`limit + up to grace`, not as the gate's runtime.** A gate that ignores SIGTERM, or sits in an uninterruptible syscall, now costs the
+full grace before the group dies and its hook may print nothing at all — so a `timeout 60s` row can legitimately report ~75 s with
+nothing wrong anywhere. Compare a re-timed gate against the tier notes only after subtracting the grace; chasing that difference as a
+regression wastes an afternoon on the runner's own courtesy.
 - **Gate (`b985cde`)**: [scripts/check-update-path.mjs](scripts/check-update-path.mjs) removes its tree at exit including SIGINT/SIGTERM,
   prints what it spent, and now **asserts its own cleanup** ("a leftover is sold to the next run as ENOSPC"), so an edit that drops the
   handler fails loudly instead of quietly leasing gigabytes again; `SCENIX_KEEP_TMP=1` keeps the tree for inspection. One run costs
   **8.30 GB**, which explains 73 trees in a day better than any prose about housekeeping — those survivors held **89.6 GB** of the
   94.7 GB total (largest ≈ 29.4 GB) while every hub-test prefix combined held ~5.8 GB (`play-ladder` 2.18, `seat*` 1.56, `seam` 1.35,
   `handoff` 0.69, `addon-transport` near-empty).
+
+Where these ids are allowed to be seen is worth stating because it is lopsided in a way grep makes precise. The *pairing* crosses
+the boundary: the hub emits `audioMix` with `language/languageName/source/provider/addon/confirmed/claimed` at
+[hub/index.js:5280-5289](hub/index.js#L5280-L5289), and [PlayerActivity.kt:1620](app/src/main/java/com/scenix/tv/PlayerActivity.kt#L1620)
+and [:4760](app/src/main/java/com/scenix/tv/PlayerActivity.kt#L4760) read that object while [:3387](app/src/main/java/com/scenix/tv/PlayerActivity.kt#L3387)
+renders `"mixed from " + audioMix.source`; the television also *sends* the toggle ([on/off at :843](app/src/main/java/com/scenix/tv/PlayerActivity.kt#L843),
+[:3447](app/src/main/java/com/scenix/tv/PlayerActivity.kt#L3447), [:3456](app/src/main/java/com/scenix/tv/PlayerActivity.kt#L3456)). The *refusal* does not:
+`mixBlocked` and `mixedFrom` return **zero** matches anywhere under `app/src/main/java` (against 8 for `audioMix`), even though the hub ships
+`quality.mixedFrom` at [hub/index.js:2944](hub/index.js#L2944). So a viewer can be told a sound came from somewhere, never which copy it came from,
+and never why a pairing was refused — the four cause ids currently have exactly two readers, the log line and the two gates above. Until task-13
+draws them, a gate that asserts a refusal is guarding a contract the user cannot yet see, which is a reason to keep the log-line half of the
+assertion and not a reason to drop it.
 
 Pruning arithmetic, for whoever does it: 62 of the 73 update-path trees were older than an hour, and removing them took the volume from
 **1.7 GiB free / 100% capacity** to **63 GiB / 93%**; only 293 of 2,223 gate temp directories predated a day, so a wildcard prune in a
