@@ -82,7 +82,7 @@ no registration step anywhere.
 | `scripts/check-srt-format-sniff.js` | quick | subtitle format sniffing distinguishes SRT from WebVTT |
 | `scripts/check-stall.mjs` | quick | the freeze rule fires when bytes stop, not when buffering is slow |
 | `scripts/check-standalone-addon-boundary.js` | quick | the APK-side add-on transport obeys the same boundary as the hub |
-| `scripts/check-audio-preference-order.mjs` | quick | the ordered audio preference honoured in source and fixture data; headless on purpose, and it covers text **and** audio in one file so "no language literal in a decision body" cannot be satisfied on one half and broken on the other (56 checks at `33cb5fd`) |
+| `scripts/check-audio-preference-order.mjs` | quick | the ordered audio preference honoured in source and fixture data; headless on purpose, and it covers text **and** audio in one file so "no language literal in a decision body" cannot be satisfied on one half and broken on the other (**63 checks**, counted by running it at `dd2c5ce`-time HEAD: `audio preference structure holds (63 checks)` — a roster row quoting a check count goes stale the moment someone extends the gate, so re-run rather than re-read) |
 | `scripts/check-fullscreen-budget.mjs` | quick | the full-screen layer rule enforced at pack-validation time: at most one full-screen bitmap plus one gradient veil, static during scroll, inside the measured GPU budget |
 | `scripts/check-probe-line-contract.mjs` | quick | the probe's log lines still match what `tvjank.mjs` parses — real captured lines as fixtures, so a renamed metric fails here instead of printing an empty section and looking smooth |
 | `scripts/check-row-plate-reuse.mjs` | quick | a focus change must not re-buy the plate it is painting (the shared builders used to allocate a drawable inside `onFocus`) |
@@ -548,6 +548,17 @@ pairing title and silently moved the seats that groups 2 and 3 assert on, becaus
 same run went green while measuring something else. A fixture's cardinality is part of its contract: when a title gains or
 loses a copy, re-read every group that asserts a count (seats, rows, candidate lists) rather than only the new one, and have
 those assertions print the counts they saw so a shift is visible in the log instead of inferred later.
+
+Committing without asking what is **already staged** steals another agent's work into your message. In this shared tree the
+index is common ground: `git add docs/testing.md` + `git commit` committed whatever else was staged, and `69bd4ab` carried
+five of audio-pref's files under a docs-only message — `app/src/main/assets/fixtures-ap-cold/{home,prefs,profiles}.json`
+(+548 lines), `PlayerActivity.kt` (+10/-1), `core/FixtureServer.kt` (+15/-2), `scripts/audio-pref-proof.mjs` (+73/-7),
+`scripts/check-audio-preference-order.mjs` (+45) — with 25 of my own lines in the middle of it. Nothing of theirs was lost or
+altered, and their gate passes at that HEAD (63 checks), but the history now says a docs commit changed the player. Rule for
+anyone committing here: `git diff --cached --name-only` before every commit, and pass a pathspec — `git commit -F msg --
+docs/testing.md` — so only your paths are taken regardless of what someone else staged. Rewriting the swept commit was
+deliberately not attempted: with several agents committing into the same ref, moving history costs more than a slightly wrong
+commit message, and the correction belongs in the log where a bisecting reader will find both.
 
 A mistyped body key makes a press re-test a different title and report success. The new press sent `id:` where the hub reads
 `identity:`; unknown fields are ignored rather than rejected, so group 7 was quietly pressing whatever title the route falls
