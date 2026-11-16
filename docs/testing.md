@@ -86,7 +86,7 @@ no registration step anywhere.
 | `scripts/check-fullscreen-budget.mjs` | quick | the full-screen layer rule enforced at pack-validation time: at most one full-screen bitmap plus one gradient veil, static during scroll, inside the measured GPU budget |
 | `scripts/check-probe-line-contract.mjs` | quick | the probe's log lines still match what `tvjank.mjs` parses — real captured lines as fixtures, so a renamed metric fails here instead of printing an empty section and looking smooth |
 | `scripts/check-row-plate-reuse.mjs` | quick | a focus change must not re-buy the plate it is painting (the shared builders used to allocate a drawable inside `onFocus`) |
-| `hub/test/audio-mix-pinned-band.mjs` | quick | a pinned resolution keeps its picture and borrows its sound from another copy — **and** when nothing anywhere carries the language, the band still does not move and the answer names why: `no-mix-binary`, `handed-to-device-engine`, `claimed-not-proven`, `no-donor-for-that-language` ([hub/index.js:5228-5233](hub/index.js#L5228-L5233); the vocabulary itself is listed under "What the P2P fixture proves"); the refusal group asserts the same name in the JSON answer (`quality.mixBlocked`) *and* in the `AUDIO MIX BLOCKED` log line, so a silent downgrade cannot pass either channel |
+| `hub/test/audio-mix-pinned-band.mjs` | quick | a pinned resolution keeps its picture and borrows its sound from another copy — **and** when nothing anywhere carries the language, the band still does not move and the answer names why: `no-mix-binary`, `handed-to-device-engine`, `claimed-not-proven`, `no-donor-for-that-language` ([hub/index.js:5228-5233](hub/index.js#L5228-L5233); the vocabulary itself is listed under "What the P2P fixture proves"); the refusal groups assert the same name in the JSON answer (`quality.mixBlocked`) *and* in the `AUDIO MIX BLOCKED` log line, so a silent downgrade cannot pass either channel — six groups now, the last booting the hub with `FFMPEG_BIN` pointed at a nonexistent file and demanding `mixBlocked=no-mix-binary`, no `audioMix`, band still `1080p` |
 | `hub/test/audio-preference-user-data.mjs` | quick | the household's audio order arrives as user data, never as a hardcoded list |
 | `hub/test/quality-grade.mjs` | quick | one release name means one thing everywhere in the hub (SDRip / DVD / CAM grading) |
 | `hub/test/quality-tier-choice.mjs` | quick | the ranking rule honours the picture level the viewer picked for that title, `auto` vs a chosen band |
@@ -312,7 +312,7 @@ and are deliberately **stable identifiers, not human sentences**:
 
 | Name | What it tells the viewer, and what it rules out as an excuse |
 | --- | --- |
-| `no-mix-binary` | no remux tool on this box (`remux.status().binFound !== true`) — pairing is impossible *here*, not refused on purpose |
+| `no-mix-binary` | no remux tool on this box (`remux.status().binFound !== true`) — pairing is impossible *here*, not refused on purpose. It was **dead vocabulary** until `52c875a`: the donor search never asked whether the mixer existed (`out.remux.mixedAudio` was `!!donor`), so a hub without ffmpeg *promised* a pairing the serve path could not build, and only the empty-shelf path ever produced this name. Remove the availability guard at [hub/index.js:5148](hub/index.js#L5148) (used at :5161) and every no-ffmpeg box silently promises a mix again |
 | `handed-to-device-engine` | the copy went to the client's own engine, which does not mix at all |
 | `claimed-not-proven` | the release name claimed the language but the file does not carry it, so the donor search never ran unless the viewer forced the mix |
 | `no-donor-for-that-language` | nothing anywhere carries that language |
@@ -533,6 +533,17 @@ label honest: the ladder had been filed at "~20 s" long after it last cost that 
 is back in the quick tier (`be88cd5`) where a one-second gate belongs, and quick sweeps on this box went from 49/53 to
 **49/54** with the ladder measured and passing. Re-measure any tier label older than a few weeks before trusting the
 skip, and quote tiers when reporting a count.
+
+An unreachable reason string still passes its contract. `no-mix-binary` sat in the hub's vocabulary for its whole life
+without being reachable on any shelf that names its languages: the donor search asked for a copy, never for whether this
+box could remux, so the mixer-missing case was pre-empted by a promise (`out.remux.mixedAudio = !!donor`) and only an
+empty shelf ever produced the token. Any assertion of the form "when X fails, the answer must name cause C" therefore
+needs a second question — **can the path that reports C run at all?** The test that finds it is one environment line: boot
+the same fixture with `FFMPEG_BIN` pointing at a file that does not exist and watch whether the named cause appears or the
+hub simply promises a pairing the serve path cannot build. playback-map's gate went red on its first run against the old
+code, which is the only reason anyone knows this. Fixed as `52c875a` with a `canMix` guard at
+[hub/index.js:5148](hub/index.js#L5148) (used at :5161); the band stayed pinned either way, so nothing about the visible
+decision changed — the difference is entirely whether the answer tells the truth about why.
 
 A fixture engine whose list route answers nothing teaches warmth late. `gateway.resident()` filters hashes by
 `/^[0-9a-f]{40}$/` after lowercasing and asks the engine which torrents it holds; an engine answering
