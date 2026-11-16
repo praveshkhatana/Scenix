@@ -29,7 +29,7 @@
 
 import { spawn, spawnSync } from 'node:child_process';
 import { readdirSync } from 'node:fs';
-import { contention, adbTouchingScripts } from './bench-lock.mjs';
+import { announcePresence, contention, adbTouchingScripts } from './bench-lock.mjs';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
@@ -530,7 +530,7 @@ async function main() {
   const crowd = wanted.filter((check) => !ISOLATED.has(check.name) && !bench.has(check.name));
   const soloClock = solo.filter((check) => ISOLATED.has(check.name)).length;
   console.log(`test-all: ${solo.length} gate(s) will run alone at the end (${soloClock} judge wall-clock numbers, ` +
-    `${solo.length - soloClock} hold a bench that only one harness can use at a time)`);
+    `${solo.length - soloClock} touch the bench — they drive or merely discuss a device, and only one harness can hold one serial at a time)`);
   // The sweep only ever *peeks* at the bench (scripts/bench-lock.mjs): it never acquires, never waits, and never changes a
   // verdict. A gate that goes red because another harness holds the screen would replace one ambiguity with another — a
   // false regression — so contention is reported and the row still runs. Manual proofs are the ones that block-with-a-timeout,
@@ -542,6 +542,17 @@ async function main() {
       const age = Math.round((Date.now() - (Number(rec.acquiredAt) || Date.now())) / 1000);
       console.log(`  ${rec.serial}: pid ${rec.pid ?? '?'} as "${rec.label ?? '?'}" for ${age}s${(rec.reverses || []).length ? ` (reverses ${(rec.reverses || []).map((r) => `${r.remote}->${r.local}`).join(' ')})` : ''}`);
     }
+  }
+  // Presence, not possession: the sweep tells anyone working by hand that it is driving devices right now, without ever
+  // taking an exclusive lock (a blocked sweep behind a wedged proof costs wall time; a red caused by contention costs trust,
+  // so the runner keeps running and only reports). The serial is '*' because a gate chooses its own target — claiming a
+  // specific one would be a guess dressed up as a fact.
+  let stamp = null;
+  if (solo.length - soloClock > 0) {
+    stamp = announcePresence({
+      label: 'test-all sweep',
+      detail: `${solo.filter((c) => bench.has(c.name)).map((c) => c.name).join(', ')}`,
+    });
   }
   const queue = crowd.slice();
   const workers = Array.from({ length: Math.min(jobs, queue.length) }, async () => {
@@ -568,6 +579,8 @@ async function main() {
       console.log('  who else has the bench right now: node scripts/bench-lock.mjs status');
     }
   }
+
+  if (stamp) stamp.stop();
 
   results.sort((a, b) => a.check.name.localeCompare(b.check.name));
   const okStatuses = new Set(['PASS', 'XFAIL', 'XPASS']);

@@ -119,9 +119,11 @@ export function acquire(serial, opts = {}) {
       };
       writeSync(fd, JSON.stringify(rec)); closeSync(fd);
       const tookAfter = Date.now() - started;
-      const note = warnedAbout
-        ? `bench had been ${describe(warnedAbout)}${warnedAbout.stolen ? ' — stolen as abandoned' : ' — proceeded anyway after waiting'}`
+      const seen = presence(serial);
+      const swept = seen.length
+        ? ` | sweep(s) present on this box: ${seen.map((s) => `pid ${s.pid} as "${s.label}" for ${Math.round((Date.now() - s.acquiredAt) / 1000)}s${s.detail ? ` [${s.detail}]` : ''}`).join('; ')}`
         : '';
+      const note = `${warnedAbout ? `bench had been ${describe(warnedAbout)}${warnedAbout.stolen ? ' — stolen as abandoned' : ' — proceeded anyway after waiting'}` : ''}${swept}`.trim();
       return { handle: makeHandle(serial, file, rec), waitedMs: tookAfter, note, stoleFrom: warnedAbout || null };
     } catch (error) {
       if (error.code !== 'EEXIST') throw error;
@@ -213,6 +215,56 @@ export function adbTouchingScripts(dirs = ['scripts', 'hub/test'], root = proces
   return out;
 }
 
+const stampPath = (serial) => join(LOCK_DIR, `${safe(serial)}.sweep`);
+
+/**
+ * Presence without possession: a sweep writes this so a manual proof can see a harness is driving devices even though the
+ * sweep never takes an exclusive lock (audio-pref's asymmetry, asked and answered — the information should flow both ways,
+ * serialization was not the price). A stamp claims no serial; `'*'` means "some device on this box, exact target unknown",
+ * which is honest because the runner does not know which serial its gates will pick.
+ */
+export function announcePresence({ label = 'sweep', serial = '*', detail = '' } = {}) {
+  try { mkdirSync(LOCK_DIR, { recursive: true }); } catch { /* exists */ }
+  const file = stampPath(serial);
+  const write = () => {
+    const tmp = `${file}.tmp-${process.pid}`;
+    try {
+      const fd = openSync(tmp, 'wx', 0o644);
+      writeSync(fd, JSON.stringify({ v: 1, kind: 'presence', serial, pid: process.pid, host: hostname(), label, detail, acquiredAt: Date.now(), heartbeatAt: Date.now() }));
+      closeSync(fd);
+      renameSync(tmp, file);
+    } catch { /* raced with our own beat */ }
+  };
+  write();
+  const timer = setInterval(write, HEARTBEAT_MS);
+  if (typeof timer.unref === 'function') timer.unref();
+  let stopped = false;
+  const stop = () => {
+    if (stopped) return;
+    stopped = true;
+    clearInterval(timer);
+    const cur = readLock(file);
+    if (cur && cur.pid === process.pid) { try { unlinkSync(file); } catch { /* gone */ } }
+  };
+  process.on('exit', stop);
+  return { file, serial, label, stop };
+}
+
+/** Live presence stamps relevant to a serial (own pid excluded). */
+export function presence(serial = null) {
+  let names = [];
+  try { names = readdir(LOCK_DIR); } catch { return []; }
+  const out = [];
+  for (const name of names) {
+    if (!name.endsWith('.sweep')) continue;
+    const rec = readLock(join(LOCK_DIR, name));
+    if (!rec || rec.pid === process.pid || !alive(rec)) continue;
+    if (serial && rec.serial !== '*' && rec.serial !== serial) continue;
+    out.push(rec);
+  }
+  return out;
+}
+
 /** Non-acquiring probe for anything that only wants to warn: what the sweep calls. */
 export function contention() {
   return holders().filter((rec) => rec.live && rec.pid !== process.pid);
@@ -224,6 +276,10 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     const list = holders();
     if (!list.length) console.log('bench locks: none');
     for (const rec of list) console.log(`  ${rec.live ? 'HELD ' : 'STALE'} ${describe(rec)}`);
+    for (const stamp of presence()) {
+      const age = Math.round((Date.now() - stamp.acquiredAt) / 1000);
+      console.log(`  PRESENT (no claim) pid ${stamp.pid} on ${stamp.host} as "${stamp.label}" for ${age}s on serial ${stamp.serial}${stamp.detail ? ` [${stamp.detail}]` : ''}`);
+    }
     process.exit(0);
   }
   if (cmd === 'probe') {
