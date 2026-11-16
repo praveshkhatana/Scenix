@@ -34,7 +34,30 @@ function reapHubs() {
     try { if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL'); } catch {}
   }
 }
-process.on('exit', reapHubs);
+// A hub gate that dies on an assertion takes its child's log with it. bootHub surfaces that log only when the
+// *boot* fails, so an assertion like `the fixture title resolved: {"error":"not found"}` arrives with no record of
+// the add-on timeout behind it — measured 2026-11-16 in a 64-gate `--full` sweep, where the one red hub row gave a
+// verdict and nothing else, while the same gate was green standalone minutes later. The tails are kept here and
+// printed on any non-zero exit, which turns "re-run it and hope" into something a reader can diagnose. An attempt
+// whose log bootHub already threw with is skipped, so nothing prints twice. Set HUB_LOG_TAIL=0 to silence.
+const hubTails = [];
+const HUB_SIGNAL_RE = /ADDON HOST DOWN|ADDON UPSTREAM FAIL|PLAY RULES REMOVED|PLAY UPSTREAM DOWN|EADDRINUSE|ECONNREFUSED|ETIMEDOUT|timeout|did not answer|exited [0-9]/i;
+function printHubTails() {
+  if (process.env.HUB_LOG_TAIL === '0' || !hubTails.length) return;
+  const shown = hubTails.slice(-4).filter((t) => !t.printed && t.get().trim());
+  if (!shown.length) return;
+  console.error(`\n--- hub logs from this run (${shown.length} child hub(s)) ---`);
+  for (const t of shown) {
+    const text = t.get();
+    // A hub that booted healthy spends its log on budget chatter, so the last 900 characters are usually the
+    // least interesting ones. Name the failure lines first, then show the raw tail for context.
+    const signals = text.split('\n').filter((l) => HUB_SIGNAL_RE.test(l)).slice(-8);
+    console.error(`[label=${t.label} port=${t.port} attempt=${t.attempt}] ` +
+      `${signals.length ? signals.join('\n') : '(no failure-shaped lines in the log)'}\n` +
+      `  …tail: ${text.slice(-500).replace(/\n/g, '\n  ')}`);
+  }
+}
+process.on('exit', (code) => { if (code) printHubTails(); reapHubs(); });
 for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
   process.once(signal, () => {
     reapHubs();
@@ -245,6 +268,8 @@ export async function bootHub({ env = {}, timeoutMs = 20000, deadlineMs = 60000,
     child.stderr.setEncoding('utf8');
     child.stdout.on('data', (chunk) => { log += chunk; });
     child.stderr.on('data', (chunk) => { log += chunk; });
+    const tailEntry = { label, port, attempt, get: () => log };
+    hubTails.push(tailEntry);
 
     const stop = async () => {
       if (child.exitCode === null) {
@@ -266,6 +291,7 @@ export async function bootHub({ env = {}, timeoutMs = 20000, deadlineMs = 60000,
         // a real failure and the log says so.
         if (/EADDRINUSE/.test(log) && attempt < 6) { diedOf = 'eaddrinuse'; break; }
         fs.rmSync(dataDir, { recursive: true, force: true });
+        tailEntry.printed = true; // this throw carries the log itself
         throw new Error(`hub exited ${child.exitCode} during boot:\n${log.slice(-4000)}`);
       }
       try {
@@ -297,6 +323,7 @@ export async function bootHub({ env = {}, timeoutMs = 20000, deadlineMs = 60000,
       continue;
     }
     fs.rmSync(dataDir, { recursive: true, force: true });
+    tailEntry.printed = true; // this throw carries the log itself
     throw new Error(`hub did not answer /healthz as itself within ${timeoutMs}ms ` +
       `(answeredByOther=${answeredByOther}, attempts=${attempt}):\n${log.slice(-4000)}`);
   }
