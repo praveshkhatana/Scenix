@@ -3,7 +3,10 @@
   "Byte-identical play rows to fixtures-ap except ap-copy-tamil, which adds",
   "quality.auto=false / quality.current=1080p / quality.mixBlocked=\"no-donor-for-that-language\".",
   "Nothing about the language rows changed: this arm tests what the ANSWER says about a failed",
-  "pairing, not whether the copy has the language."
+  "pairing, not whether the copy has the language.",
+  "ap-copy-alone answers the way core/LocalHub.kt does: explicit JSON nulls for every fact a television has no",
+  "way to state, no mixedFrom value, and mixBlocked=standalone-no-mix. The panel must read those as \"not stated",
+  "by this source\", never as blanks or as the four-letter word."
  ],
  "rows": [
   {
@@ -132,7 +135,6 @@
     "current": null,
     "auto": true,
     "asked": "auto",
-    "unavailable": false,
     "offered": [
      {
       "band": "1080p",
@@ -169,7 +171,6 @@
     "current": null,
     "auto": true,
     "asked": "auto",
-    "unavailable": false,
     "offered": [
      {
       "band": "1080p",
@@ -288,7 +289,6 @@
     "current": null,
     "auto": true,
     "asked": "auto",
-    "unavailable": false,
     "offered": [
      {
       "band": "1080p",
@@ -325,7 +325,6 @@
     "current": null,
     "auto": true,
     "asked": "auto",
-    "unavailable": false,
     "offered": [
      {
       "band": "1080p",
@@ -431,7 +430,6 @@
     "current": "1080p",
     "auto": false,
     "asked": "1080p",
-    "unavailable": false,
     "offered": [
      {
       "band": "1080p",
@@ -449,7 +447,6 @@
     "current": "1080p",
     "auto": false,
     "asked": "1080p",
-    "unavailable": false,
     "offered": [
      {
       "band": "1080p",
@@ -458,6 +455,66 @@
      }
     ],
     "copies": 3
+   }
+  },
+  "ap-copy-alone": {
+   "url": "http://127.0.0.1:8123/ap-tamil.mkv",
+   "kind": "",
+   "title": "One Language (played as it stands)",
+   "durationMs": 45000,
+   "why": [
+    "the same Tamil-only file, answered the way the on-device backend answers: no quality ladder pinned, and every fact this machine cannot state sent as an explicit null instead of being left out"
+   ],
+   "picked": {
+    "id": "ap-alone",
+    "label": "as-filed \u00b7 no ladder",
+    "provider": "device",
+    "band": null,
+    "bandFrom": null,
+    "grade": null,
+    "gradeName": null,
+    "gradeRank": null,
+    "gradeFrom": null,
+    "resolution": null,
+    "peers": null,
+    "sizeBytes": 1841132,
+    "why": "the file on disk, not a hub record"
+   },
+   "alternatives": [],
+   "audioTracks": [
+    {
+     "id": "a:1",
+     "language": "tam",
+     "codec": "aac",
+     "label": "TAMIL_TONE",
+     "default": true
+    }
+   ],
+   "selectedAudio": "a:1",
+   "audioOptions": [
+    {
+     "kind": "track",
+     "id": "a:1",
+     "language": "tam",
+     "name": "Tamil",
+     "codec": "aac"
+    }
+   ],
+   "quality": {
+    "current": null,
+    "currentName": null,
+    "auto": true,
+    "asked": "auto",
+    "unavailable": null,
+    "offered": [
+     {
+      "band": "source file",
+      "name": "the file as it stands",
+      "count": 1
+     }
+    ],
+    "copies": 1,
+    "mixBlocked": "standalone-no-mix"
    }
   }
  },

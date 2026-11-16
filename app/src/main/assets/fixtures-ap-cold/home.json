@@ -136,7 +136,6 @@
         "current": null,
         "auto": true,
         "asked": "auto",
-        "unavailable": false,
         "offered": [
           {
             "band": "1080p",
@@ -173,7 +172,6 @@
         "current": null,
         "auto": true,
         "asked": "auto",
-        "unavailable": false,
         "offered": [
           {
             "band": "1080p",
@@ -292,7 +290,6 @@
         "current": null,
         "auto": true,
         "asked": "auto",
-        "unavailable": false,
         "offered": [
           {
             "band": "1080p",
@@ -329,7 +326,6 @@
         "current": null,
         "auto": true,
         "asked": "auto",
-        "unavailable": false,
         "offered": [
           {
             "band": "1080p",
@@ -436,7 +432,6 @@
         "current": "1080p",
         "auto": false,
         "asked": "1080p",
-        "unavailable": false,
         "offered": [
           {
             "band": "1080p",
@@ -453,7 +448,6 @@
         "current": "1080p",
         "auto": false,
         "asked": "1080p",
-        "unavailable": false,
         "offered": [
           {
             "band": "1080p",

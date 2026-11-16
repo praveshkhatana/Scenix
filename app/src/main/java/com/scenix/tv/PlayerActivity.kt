@@ -6433,7 +6433,8 @@ class PlayerActivity : Activity() {
         if (src == null) return "Auto"
         val label = str(src, "label")
         val provider = str(src, "provider")
-        val resolution = listOf(str(src, "resolution"), qualityWord(str(src, "quality")), qualityWord(label))
+        val resolution = listOf(str(src, "resolution"), qualityWord(str(src, "playlistQuality")),
+            qualityWord(str(src, "quality")), qualityWord(label))
             .firstOrNull { Regex("(?i)^\\d{3,4}p$").matches(it) }
             ?.uppercase(java.util.Locale.US)
             .orEmpty()

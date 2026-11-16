@@ -171,6 +171,19 @@ class AudioPreferenceTest {
     }
 
     @Test
+    fun `a refusal with no level to name still says the copy was left alone`() {
+        // The on-device backend has no ladder, so there is no band for the sentence to point at. It must not
+        // invent one ("stays at 1080p" when nothing is 1080p) and must not trail off into a dangling "so".
+        val note = AudioPreference.refusalNote("standalone-no-mix", "")
+        assertTrue("a cause this backend gives gets a sentence: $note",
+            note != null && note.contains("cannot combine copies"))
+        assertTrue("with no level named it says the copy was left as it stands: $note",
+            note!!.contains("the picture stayed where you left it"))
+        assertTrue("and it never prints an empty band placeholder: $note",
+            !Regex("""stays at\s*$|at \.""").containsMatchIn(note))
+    }
+
+    @Test
     fun `the borrowed-sound lines say which level held and where the sound came from`() {
         // A pinned press that borrows its sound is exactly when a viewer suspects a downgrade, so both
         // halves have to appear: the level the picture kept, and the copy the sound arrived from.

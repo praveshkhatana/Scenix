@@ -493,14 +493,55 @@ ok('the shared getter is the one that treats a JSON null as absent',
 // not carry a branch for an id neither side emits — that is how a typo survives review.
 const refuseFix = path.join(APP, 'assets/fixtures-ap-refuse/home.json');
 const refusePrefs = path.join(APP, 'assets/fixtures-ap-refuse/prefs.json');
-ok('a fixture answer carries the hub’s refusal cause, pinned to a level',
-  fs.existsSync(refuseFix) && (() => {
-    const j = JSON.parse(fs.readFileSync(refuseFix, 'utf8'));
-    const armed = Object.values(j.play || {}).map((v) => Array.isArray(v) ? v[0] : v)
-      .filter((a) => a && a.quality && a.quality.mixBlocked);
-    return armed.length === 1 && armed[0].quality.auto === false && !!armed[0].quality.current;
-  })(),
-  'exactly one copy answers with quality.mixBlocked while quality.auto is false');
+const refuseArmed = (() => {
+  if (!fs.existsSync(refuseFix)) return [];
+  const j = JSON.parse(fs.readFileSync(refuseFix, 'utf8'));
+  return Object.values(j.play || {}).map((v) => (Array.isArray(v) ? v[0] : v))
+    .filter((a) => a && a.quality && a.quality.mixBlocked)
+    .map((a) => ({ id: a.quality.mixBlocked, q: a.quality }));
+})();
+(() => {
+  // The band initials come from a value that must look like a band. Order matters for honesty: the scraped
+  // release name is consulted before the row's legacy `quality` key, so one token never has to mean both the
+  // ladder's decision object and a file's name for this row to make sense.
+  const words = funBody(src, 'PlayerActivity.kt', 'private fun sourceWords');
+  const at = (needle) => words.indexOf(needle);
+  ok('the band detection prefers the scraped name over the row-level legacy key',
+    at('qualityWord(str(src, "playlistQuality"))') > -1 &&
+    at('qualityWord(str(src, "playlistQuality"))') < at('qualityWord(str(src, "quality"))'),
+    ['expected qualityWord(str(src, "playlistQuality")) ahead of qualityWord(str(src, "quality")) in sourceWords'].join('\n'));
+})();
+
+ok('the arm carries one answer per refusal cause, and no two causes share an answer',
+  refuseArmed.length >= 2 && new Set(refuseArmed.map((r) => r.id)).size === refuseArmed.length,
+  refuseArmed.map((r) => r.id).join(', ') || 'no refusal causes in the arm');
+// One cause belongs to the hub's ladder (a level was pinned, and that level is a name the sentence can
+// reuse), the other to the on-device backend, which has no ladder at all and sends every fact it cannot
+// state as an explicit null. Proving only the first leaves the sentence this backend produces unrendered.
+ok('a hub-shaped cause arrives with quality pinned and its level named',
+  refuseArmed.some((r) => r.q.auto === false && typeof r.q.current === 'string' && r.q.current),
+  refuseArmed.filter((r) => r.q.auto === false).map((r) => `${r.id}@${r.q.current}`).join(', '));
+ok('a standalone-shaped cause arrives with explicit nulls where a television has no fact to state',
+  refuseArmed.some((r) => r.q.auto === true && 'current' in r.q && r.q.current === null),
+  'the standalone answer must send current as null rather than leaving it out');
+// An explicit null is itself a claim: "a pairing was looked for and none was found". The on-device backend
+// has nothing that could pair, so it sends no key at all — and an arm that nulls a key no emitter produces
+// trains the renderer on a shape that can never arrive.
+(() => {
+  const suite = path.join(REPO, 'app/src/test/java/com/scenix/tv/core/AudioPreferenceTest.kt');
+  ok('the level-free wording has a test, not only a device run',
+    fs.existsSync(suite) &&
+    /a refusal with no level to name/.test(fs.readFileSync(suite, 'utf8')),
+    'AudioPreferenceTest must cover a refusal with no band to name');
+})();
+ok('no fixture arm nulls a key its backend would simply omit',
+  !refuseArmed.some((r) => 'mixedFrom' in r.q && r.q.mixedFrom === null && r.q.auto === true),
+  'standalone answers carry no mixedFrom key at all');
+ok('and no answer states a refusal tier with a third kind of value',
+  [path.join(APP, 'assets/fixtures-ap/home.json'), path.join(APP, 'assets/fixtures-ap-cold/home.json'),
+    refuseFix].filter((p) => fs.existsSync(p)).every((p) =>
+    !/"unavailable": (false|true)/.test(fs.readFileSync(p, 'utf8'))),
+  'quality.unavailable is either a band name or absent; a boolean is a third answer no emitter produces');
 ok('the refusal arm asks the same household question as the passing arms',
   fs.existsSync(refusePrefs) &&
   JSON.parse(fs.readFileSync(refusePrefs, 'utf8')).prefs.audioLanguages.length >= 2,
@@ -511,7 +552,9 @@ ok('the refusal arm asks the same household question as the passing arms',
   const psrc = fs.readFileSync(path.join(REPO, 'scripts/audio-pref-proof.mjs'), 'utf8');
   ok('the proof watches the sentence on screen rather than trusting the code path',
     /pin\('fixtures-ap-refuse'\)/.test(psrc) && /AUDIO MIX REFUSE/.test(psrc) &&
-    /No copy of this title carries that sound/.test(psrc),
+    /No copy of this title carries that sound/.test(psrc) &&
+    /id=standalone-no-mix/.test(psrc) && /cannot combine copies/.test(psrc) &&
+    /no literal null on screen/.test(psrc),
     lines('audio-pref-proof.mjs', psrc).filter((l) => /fixtures-ap-refuse|AUDIO MIX REFUSE|carries that sound/.test(l)).slice(0, 3).join('\n'));
 })();
 ok('the player records which reason reached it, so a stranded id is visible in a log',
