@@ -31,7 +31,7 @@ import { createHash } from 'node:crypto';
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
-import { acquire, holders, peek, presence } from './bench-lock.mjs';
+import { PLAY_CAUSES, acquire, holders, peek, presence } from './bench-lock.mjs';
 
 const REPO = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
 const argv = process.argv.slice(2);
@@ -386,6 +386,20 @@ console.log(`adb reverse tcp:${PORT}: ${rev.ok ? 'set' : 'failed (' + rev.out.tr
 // The reverse is part of what is claimed, so a reader of the lock can see which port this run would have closed
 // if it had been interrupted — the exact half-dead forwarding a later agent otherwise debugs blind.
 if (rev.ok && benchHandle) benchHandle.noteReverse(`tcp:${PORT}`, String(PORT));
+// A driver-side claim, not an app fact: the player still cannot say which press produced a given request
+// generation — the tag on the ask path is lead's open ticket — so what goes into the lock record is what MY taps
+// are known to cause, read off the code path each one takes and confirmed by measurement: a Quality-sheet row goes
+// switchTo() -> askSwitch() (:2503, `++requestGen`) = 'source'; a language row in either panel goes reloadAudio()
+// (:3452) -> resolvePlay() (:3500, `++requestGen`) = 'audio'. Vocabulary comes from the arbiter's exported list,
+// never a literal here, so a future rename lands as a compile-visible import change rather than a string that
+// silently records `known:false`. The reader's question is "did this holder touch the generation at all, and for
+// what reason", not how many retries fired — the player's own timestamps answer that.
+const tagCause = (cause) => {
+  if (!PLAY_CAUSES.includes(cause)) throw new Error(`cause "${cause}" is not in PLAY_CAUSES [${PLAY_CAUSES.join(', ')}]`);
+  if (!benchHandle) return '';
+  benchHandle.noteGeneration(cause);
+  return cause;
+};
 for (const host of ['127.0.0.1', '10.0.2.2']) {
   const probe = adb(['shell', `sh -c 'printf "GET /ap-720.mkv HTTP/1.0\r\n\r\n" | nc -w 4 ${host} ${PORT} | head -c 12'`]);
   console.log(`device -> ${host}:${PORT}: ${(probe.out || '').trim() || 'no answer'}${probe.ok ? '' : ' (nc failed)'}`);
@@ -492,6 +506,7 @@ run(3, () => {
     sleep(1200);
     const retrySheet = uiDump();
     if (retrySheet.includes('Hindi first')) sheet = retrySheet;
+    tagCause('source');   // a Quality-sheet row re-prepares on a new generation
     pick = tapNeedle('Hindi first');
     if (!pick.ok) console.log(`    sheet read $attempt: ${(retrySheet.match(/text="[^"]{3,}"/g) || [])
       .map((t) => t.slice(6, -1)).slice(0, 8).join(' | ')}`);
@@ -538,6 +553,7 @@ run(4, () => {
   tapNeedle('Audio');
   sleep(1500);
   uiDump();
+  tagCause('audio');   // an Audio-panel language row re-prepares on a new generation
   const pick = tapNeedle('English');
   sleep(4000);
   const L = logs(), a = audioLines(L);
@@ -642,6 +658,7 @@ run(6, () => {
   const foreignBench = () => [...holders().filter((r) => r.live && r.pid !== process.pid),
     ...presence(DEV).filter((r) => r.pid !== process.pid)];
   const benchAtOpen = foreignBench();
+  tagCause('audio');   // the language filter press, see the window comment below
   const filter = tapNeedle('English');
   sleep(1500);
   // The window for "the pick prepared nothing" starts at the pick, not at the sheet. Pressing a LANGUAGE row is

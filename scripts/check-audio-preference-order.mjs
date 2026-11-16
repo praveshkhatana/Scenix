@@ -503,6 +503,19 @@ const refuseArmed = (() => {
 (() => {
   const ptext = fs.readFileSync(path.join(REPO, 'scripts/audio-pref-proof.mjs'), 'utf8');
 
+  // The lock record now carries which viewer action a holder knows it caused, so the next harness reading
+  // `HELD … cause=audio` does not have to infer theft from timing. Pinned three ways: the vocabulary comes from
+  // the arbiter's exported list (a rename then fails at import time instead of recording `known:false` forever),
+  // the tagged sites are the presses that actually re-prepare through a fresh generation, and no call site past
+  // the helper writes a bare string tag.
+  ok('the proof declares the generations it causes, in the arbiter’s own vocabulary',
+    /import \{[^}]*\bPLAY_CAUSES\b[^}]*\} from '\.\/bench-lock\.mjs'/.test(ptext) &&
+    /if \(!PLAY_CAUSES\.includes\(cause\)\) throw/.test(ptext) &&
+    /const tagCause = \(cause\) =>/.test(ptext) &&
+    /tagCause\('source'\)/.test(ptext) && /tagCause\('audio'\)/.test(ptext) &&
+    !/noteGeneration\('/.test(ptext),
+    lines('audio-pref-proof.mjs', ptext).filter((l) => /PLAY_CAUSES|tagCause|noteGeneration/.test(l)).slice(0, 7).join('\n'));
+
   // The exclusivity probes are what make the printed counts mean something, so they stay pinned even though the
   // hard assertion no longer depends on them.
   ok('the panel window still samples who else can reach the serial, at both ends',
