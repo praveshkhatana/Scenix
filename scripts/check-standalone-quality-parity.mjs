@@ -173,6 +173,23 @@ for (const fn of SCRAPED_LABEL_SURFACES) {
 check(!altBody.includes('put("quality"'),
   'and the asymmetry holds in the other direction: the rows a viewer presses carry no competing `quality`');
 
+// The Kotlin/JS comparison above reads *literals* out of both sources, which is exactly its limit: it proves the
+// built-in vocabularies agree, not that a viewer can only ever see those words. If a grade word or band ever
+// arrives dynamically — add-on metadata folded into the table, a config override, a runtime `push` — the equality
+// stays green over a stale scrape while the sheet shows a token no TV test knows. So the reach of that comparison
+// is pinned here rather than left as a footnote: both tables must stay declared literals with nothing appending to
+// them, and if they stop being so, the parity design has to change (a versioned list on the wire) instead of the
+// assertion quietly becoming partial.
+const qsrc = read('hub/core/quality.js');
+check(/^(?:const|let|var)\s+BANDS\s*=\s*\[/m.test(qsrc) && /^(?:const|let|var)\s+GRADES\s*=\s*\[/m.test(qsrc),
+  'the hub\'s band and grade tables are declared literals — what the parity comparison actually reads');
+// Declarations are removed before the reassignment hunt rather than excluded with lookbehind: a real rebind reads
+// `BANDS = [` at some later point, and that is the same text a declaration starts with.
+const qDeclFree = qsrc.replace(/^(?:const|let|var)\s+(?:BANDS|GRADES)\s*=/gm, '');
+check(!/\b(?:BANDS|GRADES)\s*=[^=]/.test(qDeclFree) &&
+  !/\b(?:BANDS|GRADES)\.(?:push|concat|splice|sort|reverse|unshift)\s*\(/.test(qsrc),
+  'and nothing reassigns or appends to them at run time — a dynamic vocabulary would make literal parity partial, not wrong');
+
 // ---- 8. a fixture speaking for a television must speak a television's vocabulary -------------------------
 //
 // Device fixtures are inputs to proofs, so they drift the way test doubles always drift: someone adds the key
