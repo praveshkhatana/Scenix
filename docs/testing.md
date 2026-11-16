@@ -797,7 +797,18 @@ catalogue warming waited on `v3-cinemeta.strem.io`, and the gate then died in it
 phase finished. The ladder asserts the *recovery* — a second read must answer completely —
 and prints the cold behaviour so the play-startup hazard stays visible without turning the suite red for it.
 
-**A per-entry window must be cut on silence, not on a span name.** `scripts/tvwarm.mjs` compares one cold Settings
+**A per-entry window must be cut on silence, not on a span name.**
+
+**Panel navigation is key events only, and label matching goes blind inside nested rows.** `adb shell input
+tap` never reaches the app's input dispatcher on the BRAVIA, so a harness that pokes coordinates silently drives
+nothing while still reporting frames from whatever screen had focus. Two further traps: the Settings list is
+paged by a category strip, so walking DOWN forever covers one page only (the row you want may be on another),
+and a focused row node frequently carries no text at all because the label sits on a child view — matching
+`focused="true"` nodes by `text=`/`content-desc=` returns empty for exactly the rows you are hunting. The shape
+that works is `scripts/tvsheet-ab.sh`: read the uiautomator tree, compare the *bounds* of the labelled node with
+the bounds of whatever holds focus, and page sideways on the strip when DOWN stops changing focus. Note also
+which surfaces are measurable at all: `ProfilesActivity` reports `Total frames rendered: 0` on both panel and
+emulator even when focused and pressed, while the Settings search sheet reports hundreds of real frames. `scripts/tvwarm.mjs` compares one cold Settings
 entry with a same-process re-entry, and its first version split the probe log at each `span settings.rows cat` line.
 That line fires in the *middle* of an entry — the eager pass — so the previous entry's deferred work
 (`settings.rows.later`, the below-the-fold plates) was counted into the next entry: 640.2 ms vs 913.0 ms looked like
