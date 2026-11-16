@@ -766,8 +766,19 @@ The general rule: a gate that reads source text has to be immune to layout, or i
 `!/"put\("quality", src\.quality\)/` against all of [core/LocalHub.kt](app/src/main/java/com/scenix/tv/core/LocalHub.kt). It fails at `a24b155` — but not where they were looking: the renamed
 alternatives row is clean at [:1750](app/src/main/java/com/scenix/tv/core/LocalHub.kt#L1750) and the pattern trips on `sourceJson`
 at [:2673](app/src/main/java/com/scenix/tv/core/LocalHub.kt#L2673), the **sources[]** surface, where `quality` is the hub's own key and belongs. A per-surface comparison (what my shape gate does —
-one set per constructor instead of one yes/no over the file) cannot make that mistake; a whole-file negation will keep making it every time a second surface appears. Worth deciding which contract
-row-level `quality` obeys on alternatives rows before either gate is trusted to be the arbiter.
+one set per constructor instead of one yes/no over the file) cannot make that mistake; a whole-file negation will keep making it every time a second surface appears. **Resolved at `ad70c7f`, and the fix is the reusable part**: the assertion is scoped to the alternatives body *by name* (`indexOf('fun alternativesJson(')` to the next sibling declaration) instead of negating over the whole file,
+after enumerating the four other structures where `quality` legitimately means something else — add-on stream rows [:457](app/src/main/java/com/scenix/tv/core/LocalHub.kt#L457), live variants
+[:812](app/src/main/java/com/scenix/tv/core/LocalHub.kt#L812)/[:1795](app/src/main/java/com/scenix/tv/core/LocalHub.kt#L1795), the sources shelf [:2674](app/src/main/java/com/scenix/tv/core/LocalHub.kt#L2674), and the inverted toggle answer
+[:1858](app/src/main/java/com/scenix/tv/core/LocalHub.kt#L1858). The contract itself moved underneath both gates: the row-level alias is retired (audio-pref switched its last reader at `c9a0855`), and my gate's assertion was inverted in
+the same commit that deleted the key — the only ordering in which an allowance change and a code change stay honest.
+
+**A named window has three ways to be wrong, and one guard catches all three.** Same night, both directions. Comments inside the record read as a smaller record (above). An indent-blind terminator matches *body* statements rather than
+siblings: measured on [core/QualityFacts.kt](app/src/main/java/com/scenix/tv/core/QualityFacts.kt), a slice for `qualityBody` stopped at **228 characters** — signature plus parameters — because its first statement (`val out = LinkedHashMap…`)
+sits eight spaces in; bounding the terminator to the declaration's own indent or shallower makes the same slice **890 characters** and reaches the offered-row literal and all eight `out[…]` keys. And skipping the declaration line, which the
+scan must do so the pattern cannot re-match itself, must not also shrink the returned window: a Kotlin expression body puts the record's opening token on the declaration line
+(`fun rowFacts(f: Facts): Map<String, Any?> = linkedMapOf<String, Any?>(`), so a header-less window contains no `linkedMapOf` at all. Both failures fired over untouched code, and what reported them was not a smarter comparison but a
+presence guard on the scraped region — mine: `the standalone facts mirror is still a key-named map`; theirs at `c8b8eef`: `the alternatives builder was found and is whole`, which caught a zero-length window on its first run for exactly the
+same reason. The rule: a source-text gate asserts that the region it read is the region it meant to read *before* grading anything inside it, because every other assertion in the file silently scores a fragment.
 
 A mistyped body key makes a press re-test a different title and report success. The new press sent `id:` where the hub reads
 `identity:`; unknown fields are ignored rather than rejected, so group 7 was quietly pressing whatever title the route falls
