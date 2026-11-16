@@ -86,7 +86,7 @@ no registration step anywhere.
 | `scripts/check-fullscreen-budget.mjs` | quick | the full-screen layer rule enforced at pack-validation time: at most one full-screen bitmap plus one gradient veil, static during scroll, inside the measured GPU budget |
 | `scripts/check-probe-line-contract.mjs` | quick | the probe's log lines still match what `tvjank.mjs` parses — real captured lines as fixtures, so a renamed metric fails here instead of printing an empty section and looking smooth |
 | `scripts/check-row-plate-reuse.mjs` | quick | a focus change must not re-buy the plate it is painting (the shared builders used to allocate a drawable inside `onFocus`) |
-| `hub/test/audio-mix-pinned-band.mjs` | quick | a pinned resolution keeps its picture and borrows its sound from another copy — **and** when nothing anywhere carries the language, the band still does not move and the answer names why: `no-mix-binary`, `handed-to-device-engine`, `claimed-not-proven`, `no-donor-for-that-language` ([hub/index.js:5229-5233](hub/index.js#L5229-L5233)); the refusal group asserts the same name in the JSON answer (`quality.mixBlocked`) *and* in the `AUDIO MIX BLOCKED` log line, so a silent downgrade cannot pass either channel |
+| `hub/test/audio-mix-pinned-band.mjs` | quick | a pinned resolution keeps its picture and borrows its sound from another copy — **and** when nothing anywhere carries the language, the band still does not move and the answer names why: `no-mix-binary`, `handed-to-device-engine`, `claimed-not-proven`, `no-donor-for-that-language` ([hub/index.js:5228-5233](hub/index.js#L5228-L5233); the vocabulary itself is listed under "What the P2P fixture proves"); the refusal group asserts the same name in the JSON answer (`quality.mixBlocked`) *and* in the `AUDIO MIX BLOCKED` log line, so a silent downgrade cannot pass either channel |
 | `hub/test/audio-preference-user-data.mjs` | quick | the household's audio order arrives as user data, never as a hardcoded list |
 | `hub/test/quality-grade.mjs` | quick | one release name means one thing everywhere in the hub (SDRip / DVD / CAM grading) |
 | `hub/test/quality-tier-choice.mjs` | quick | the ranking rule honours the picture level the viewer picked for that title, `auto` vs a chosen band |
@@ -303,6 +303,25 @@ alive at once, a Play press on such a copy answers `503 warming retryAfterMs=200
 asserted as honest, but it means any play-decision gate with a big advertised size can flip on a busy runner.
 If `check-play-startup-cost.js` or `check-gateway-seam.mjs` goes red on CI without a code change near it, that
 mechanism is the first thing to check, and the measurement to reproduce it is `--jobs 6`, not `--jobs 15`.
+
+The mix-refusal vocabulary, spelled out because gates assert these strings rather than prose about them. When a pinned
+band cannot carry the household's language and no donor copy exists, the hub must not move the picture — it names the
+reason instead. The four names come from [hub/index.js:5228-5233](hub/index.js#L5228-L5233) (chain opens at :5228 with
+`no-mix-binary`; `:5229` is `handed-to-device-engine`, `:5232` `claimed-not-proven`, `:5233` `no-donor-for-that-language`)
+and are deliberately **stable identifiers, not human sentences**:
+
+| Name | What it tells the viewer, and what it rules out as an excuse |
+| --- | --- |
+| `no-mix-binary` | no remux tool on this box (`remux.status().binFound !== true`) — pairing is impossible *here*, not refused on purpose |
+| `handed-to-device-engine` | the copy went to the client's own engine, which does not mix at all |
+| `claimed-not-proven` | the release name claimed the language but the file does not carry it, so the donor search never ran unless the viewer forced the mix |
+| `no-donor-for-that-language` | nothing anywhere carries that language |
+
+Assert **both** channels or neither: the same token has to appear in the JSON answer (`quality.mixBlocked`) *and* in the
+`AUDIO MIX BLOCKED` log line. A change that moves one while the other still claims success is exactly how "we quietly
+moved you down a band" survives review — see `hub/test/audio-mix-pinned-band.mjs`, whose refusal group does both. The
+viewer-facing sentence belongs to the sheet; these ids belong to the hub and to the gates, which is why renaming one is a
+contract break, not a copy edit.
 
 ## Skipped here, run by hand
 
