@@ -141,6 +141,9 @@ Two cautions, both about the gap between "discovered" and "actually running in C
 The gate count moves every day because discovery is by filename; treat these as orders of magnitude, not a
 baseline anyone should chase.
 - `--only <name>` — run a subset by substring, e.g. `--only addon`. Prints what it skipped and why.
+- `KILL_GRACE_MS=<n>` — how long the runner waits after SIGTERM before it SIGKILLs a timed-out gate's whole process group
+  (default **15000**; `0` restores the immediate kill). It exists because gates that copy `hub/data` into a temp tree need the grace to
+  *finish* their cleanup, not merely start it — see the ENOSPC trap below for the 5 s vs 15 s measurement.
 - `--list` — print the discovery result: gates per tier, quarantined gates with their expected-red labels,
   skipped gates with reasons, and the device-only scripts that are never run.
 - `--jobs N` — parallelism (default `cpus − 1`). Hub-booting gates need ports and CPU; on a laptop with 16
@@ -597,15 +600,30 @@ anyone edits code — and note that pruning the obvious suspect may not help: au
 (md5-verified, keeping only what their evidence quotes) and ENOSPC persisted, because the pressure was in `/tmp/task2` (4.2 GB),
 `/tmp/games-build` (3.8 GB) and `/tmp/pda-3796` (3.7 GB).
 
-Where the temp dirs come from matters for whoever cleans up: [hub/test/_hub.mjs](hub/test/_hub.mjs) *does* remove its data directories
-on close (:221, :268, :289, :299), so a leftover means either a gate the runner killed by process group on timeout — cleanup never ran —
-or a gate with its own `mkdtemp` and no removal at all: [scripts/check-update-path.mjs:47](scripts/check-update-path.mjs#L47) is that second
-kind: its 73 survivors hold **89.6 GB** of the 94.7 GB total (one of them ≈ 29.4 GB), while every hub-test prefix combined holds about 5.8 GB
-(`seat*` 1.56, `seam` 1.35, `play-ladder` 2.18, `handoff` 0.69, `addon-transport` a few hundred empty directories). Freeing
-that one directory tree is worth more than every other cleanup on this box combined — but note that only 293 of 2,223
-directories are older than a day, so a bulk prune during a busy session deletes evidence other agents are still quoting;
-clean up by owner and by age, not with one wildcard. The same mechanism produces failures from the other side: audio-pref's
-scenario 5 reported `no-copy` for an identity the fixture definitely carries, which reads like a routing bug and was an environment one.
+**A cleanup hook cannot survive SIGKILL**, and the runner used to SIGKILL on timeout. [hub/test/_hub.mjs](hub/test/_hub.mjs) *does*
+remove its data directories on close (:221, :268, :289, :299), so a leftover meant one of two things: a gate the runner killed by
+process group — where the handler never got a chance — or a gate whose tree was never removed at all. Both halves are now closed,
+and both closures are measured rather than asserted:
+
+- **Runner (`0fb3641`)**: the timeout kill escalates SIGTERM → grace → SIGKILL instead of killing outright, default grace **15 s**
+  (`KILL_GRACE_MS=0` restores the old behaviour). The length is a measurement, not a preference — the handler has to be able to
+  *finish*, not merely start. At an 8 s cap on the worst leaker: a 5 s grace left the row reading `exited signal SIGKILL` with
+  **7.28 GB** behind it (df delta over the run), while 15 s printed `temp tree removed: 8.30 GB`, the gate exited on its own
+  (`exited signal null`) and the whole run cost **8 MB net**. The price is bounded and honest: only rows that timed out get longer,
+  by at most the grace.
+- **Gate (`b985cde`)**: [scripts/check-update-path.mjs](scripts/check-update-path.mjs) removes its tree at exit including SIGINT/SIGTERM,
+  prints what it spent, and now **asserts its own cleanup** ("a leftover is sold to the next run as ENOSPC"), so an edit that drops the
+  handler fails loudly instead of quietly leasing gigabytes again; `SCENIX_KEEP_TMP=1` keeps the tree for inspection. One run costs
+  **8.30 GB**, which explains 73 trees in a day better than any prose about housekeeping — those survivors held **89.6 GB** of the
+  94.7 GB total (largest ≈ 29.4 GB) while every hub-test prefix combined held ~5.8 GB (`play-ladder` 2.18, `seat*` 1.56, `seam` 1.35,
+  `handoff` 0.69, `addon-transport` near-empty).
+
+Pruning arithmetic, for whoever does it: 62 of the 73 update-path trees were older than an hour, and removing them took the volume from
+**1.7 GiB free / 100% capacity** to **63 GiB / 93%**; only 293 of 2,223 gate temp directories predated a day, so a wildcard prune in a
+busy session deletes evidence other agents are still quoting — go by owner and age. This section used to say the pressure "belongs to
+other footprints"; that was true of the box at the time and is no longer a standing statement, since the largest footprint on it was one
+gate's own and it no longer leaks. The same mechanism produces failures from the other side too: audio-pref's scenario 5 reported
+`no-copy` for an identity the fixture definitely carries, which reads like a routing bug and was a disk condition.
 
 Committing without asking what is **already staged** steals another agent's work into your message. In this shared tree the
 index is common ground: `git add docs/testing.md` + `git commit` committed whatever else was staged, and `69bd4ab` carried
