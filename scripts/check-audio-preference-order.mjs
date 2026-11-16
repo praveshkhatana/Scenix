@@ -372,5 +372,110 @@ ok('the hub keeps the ordered list as user data under its own test',
   fs.existsSync(path.join(REPO, 'hub/test/audio-preference-user-data.mjs')) &&
   /the order is user data/.test(fs.readFileSync(path.join(REPO, 'hub/test/audio-preference-user-data.mjs'), 'utf8')));
 
+/* --------------------------------------------- borrowed sound, hub's words ---- */
+
+// A pinned press that borrows its sound is the moment a viewer suspects a downgrade, so the sheet has to
+// name both halves — the level the picture kept and the copy the sound came from. Those facts are the hub's
+// (`quality.mixedFrom`, `quality.mixBlocked`), and a standalone backend answers with no quality object at
+// all, so the player reads them optionally and falls back to words that admit the gap instead of a blank.
+const mixFactsBody = funBody(src, PLAYER, 'private fun mixFacts');
+ok('the pairing line is built from the hub\u2019s own mixedFrom fields, not from a provider label',
+  /optJSONObject\("quality"\)/.test(mixFactsBody) && /optJSONObject\("mixedFrom"\)/.test(mixFactsBody),
+  lines(PLAYER, mixFactsBody).find((l) => /mixedFrom/.test(l)) || 'no quality.mixedFrom read');
+ok('a missing quality object stays optional, because standalone answers carry none',
+  /\?\.optJSONObject\("quality"\)/.test(mixFactsBody) &&
+  /firstOrNull \{ it\.isNotBlank\(\) \}/.test(mixFactsBody),
+  lines(PLAYER, mixFactsBody).filter((l) => /optJSONObject\("quality"\)|firstOrNull/.test(l)).join('\n'));
+ok('the mixed row names the donor copy instead of concatenating a provider label',
+  /AudioPreference\.pairingNote\(mixFacts\(answer\)\)/.test(src) && !/"mixed from " \+/.test(src),
+  lines(PLAYER, src).find((l) => /pairingNote\(mixFacts/.test(l)) || 'sheet note still builds its own sentence');
+
+const pairingBody = funBody(prefSrc, PREF, 'fun pairingNote');
+const refusalBody = funBody(prefSrc, PREF, 'fun refusalNote');
+for (const [name, body] of [['pairingNote', pairingBody], ['refusalNote', refusalBody], ['mixFacts', mixFactsBody]]) {
+  ok(`${name} decides without a language constant of its own`,
+    literalsIn(body).length === 0, literalsIn(body).join(', '));
+}
+ok('an unconfirmed pairing says the claim is only a name, not that the file has the sound',
+  /if \(f\.confirmed\) ""/.test(pairingBody) && /only claim|name is the only/.test(pairingBody),
+  lines(PREF, pairingBody).find((l) => /claim/.test(l)) || 'no hedge for inferred evidence');
+ok('a donor this source does not name reads as unnamed rather than as an empty segment',
+  /does not name/.test(pairingBody),
+  lines(PREF, pairingBody).find((l) => /does not name/.test(l)) || 'no fallback wording');
+
+// The four refusal ids are the hub's vocabulary; if either side renames one, the app silently loses the
+// sentence. Read them from the hub source so the pairing is checked, not remembered.
+const hubSrc = fs.readFileSync(path.join(REPO, 'hub/index.js'), 'utf8');
+const blockIds = [...new Set([...hubSrc.matchAll(/'((?:no-mix-binary|handed-to-device-engine|claimed-not-proven|no-donor-for-that-language))'/g)].map((m) => m[1]))];
+ok('the hub names exactly four reasons a pairing was impossible', blockIds.length === 4, blockIds.join(', '));
+for (const id of blockIds) {
+  ok(`refusalNote answers the hub’s "${id}" in the viewer’s terms`,
+    new RegExp(`"${id}"`).test(refusalBody), lines(PREF, refusalBody).find((l) => l.includes(id)) || `no branch for ${id}`);
+}
+ok('an id this app has never heard produces no sentence rather than a guess',
+  /else -> null/.test(refusalBody), lines(PREF, refusalBody).find((l) => /else -> null/.test(l)) || 'no unknown-id branch');
+ok('the unmet-language announcement takes the hub’s reason when it gave one, and the generic wording otherwise',
+  /val mixBlockedId = quality\?\.optString\("mixBlocked"\)/.test(src) &&
+  /AudioPreference\.refusalNote\(mixBlockedId/.test(src) && /whyRefused \?:/.test(src),
+  lines(PLAYER, src).filter((l) => /mixBlockedId|refusalNote\(mixBlockedId|whyRefused \?:/.test(l)).join('\n'));
+
+/* ------------------------------------------ the refusal cause, on screen ---- */
+
+// An id with no sentence is as stranded as a sentence with no producer, so the two vocabularies are read
+// from their sources rather than remembered: the hub's chain in hub/index.js, and any app-side enumeration
+// of the same field. Every id either side can emit must be answered by refusalNote, and refusalNote must
+// not carry a branch for an id neither side emits — that is how a typo survives review.
+const refuseFix = path.join(APP, 'assets/fixtures-ap-refuse/home.json');
+const refusePrefs = path.join(APP, 'assets/fixtures-ap-refuse/prefs.json');
+ok('a fixture answer carries the hub’s refusal cause, pinned to a level',
+  fs.existsSync(refuseFix) && (() => {
+    const j = JSON.parse(fs.readFileSync(refuseFix, 'utf8'));
+    const armed = Object.values(j.play || {}).map((v) => Array.isArray(v) ? v[0] : v)
+      .filter((a) => a && a.quality && a.quality.mixBlocked);
+    return armed.length === 1 && armed[0].quality.auto === false && !!armed[0].quality.current;
+  })(),
+  'exactly one copy answers with quality.mixBlocked while quality.auto is false');
+ok('the refusal arm asks the same household question as the passing arms',
+  fs.existsSync(refusePrefs) &&
+  JSON.parse(fs.readFileSync(refusePrefs, 'utf8')).prefs.audioLanguages.length >= 2,
+  'fixtures-ap-refuse/prefs.json must carry the ordered list');
+(() => {
+  // Read here rather than sharing another block's binding: this gate has tripped on a const declared inside
+  // a sibling block, which is a crash in the checker and not a verdict about the player.
+  const psrc = fs.readFileSync(path.join(REPO, 'scripts/audio-pref-proof.mjs'), 'utf8');
+  ok('the proof watches the sentence on screen rather than trusting the code path',
+    /pin\('fixtures-ap-refuse'\)/.test(psrc) && /AUDIO MIX REFUSE/.test(psrc) &&
+    /No copy of this title carries that sound/.test(psrc),
+    lines('audio-pref-proof.mjs', psrc).filter((l) => /fixtures-ap-refuse|AUDIO MIX REFUSE|carries that sound/.test(l)).slice(0, 3).join('\n'));
+})();
+ok('the player records which reason reached it, so a stranded id is visible in a log',
+  /"AUDIO MIX REFUSE id=\$mixBlockedId/.test(src),
+  lines(PLAYER, src).find((l) => /AUDIO MIX REFUSE/.test(l)) || 'no refusal reason logged');
+
+// The standalone backend says it has no muxer at all; an app that only answers the hub's four leaves that
+// answer silent on screen.
+ok('a backend with no muxer at all gets its own sentence, naming the backend',
+  /"standalone-no-mix" ->/.test(refusalBody),
+  lines(PREF, refusalBody).find((l) => /standalone-no-mix/.test(l)) || 'no branch for the standalone cause');
+
+const emitted = new Set(blockIds);
+const qualityFacts = path.join(APP, 'java/com/scenix/tv/core/QualityFacts.kt');
+if (fs.existsSync(qualityFacts)) {
+  const qf = fs.readFileSync(qualityFacts, 'utf8');
+  // That file declares its ids as named constants and lists the constants, so resolve the names before
+  // comparing anything: matching quoted literals alone would read an empty vocabulary and pass the very
+  // drift this check exists to catch.
+  const named = new Map([...qf.matchAll(/const val ([A-Z_]+) = "([a-z-]+)"/g)].map((x) => [x[1], x[2]]));
+  const m = /val MIX_BLOCKED_IDS = listOf\(([\s\S]*?)\)/.exec(qf);
+  if (m) for (const tok of m[1].matchAll(/[A-Za-z_][A-Za-z0-9_]*/g)) if (named.has(tok[0])) emitted.add(named.get(tok[0]));
+}
+const answered = new Set([...refusalBody.matchAll(/"([a-z-]+)" ->/g)].map((x) => x[1]));
+ok(`every cause either backend can emit has a sentence (${emitted.size} ids)`,
+  [...emitted].every((id) => answered.has(id)),
+  [...emitted].filter((id) => !answered.has(id)).join(', ') || 'all answered');
+ok('and no sentence exists for a cause neither backend emits',
+  [...answered].every((id) => emitted.has(id)),
+  [...answered].filter((id) => !emitted.has(id)).join(', '));
+
 console.log(fails ? `\n${fails} check(s) failed` : `\naudio preference structure holds (${ran} checks)`);
 process.exitCode = fails ? 1 : 0;

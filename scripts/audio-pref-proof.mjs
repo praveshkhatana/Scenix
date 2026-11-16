@@ -340,6 +340,21 @@ sleep(300);
 // app's 127.0.0.1 connection to the host alias by itself, the other keeps it inside the device, where only
 // `adb reverse` can carry it out. So the proof sets the reverse AND reports what each spelling answers, from
 // the device, before any player is blamed for a socket nobody was listening on.
+// Teardown has to survive an interruption, not only a clean finish. `adb reverse` outlives the process that
+// set it, so a drive stopped with Ctrl-C (or by the runner's escalating timeout, which now gives SIGTERM
+// before SIGKILL) leaves the device forwarding this port to a host socket nobody is listening on any more —
+// and the next agent to use this bench debugs a player for a socket their own run closed. Same for the clip
+// server, whose port would stay occupied by a half-dead node process.
+let tornDown = false;
+function leaveDeviceAsFound() {
+  if (tornDown) return;
+  tornDown = true;
+  try { server.kill(); } catch {}
+  try { adb(['reverse', '--remove', `tcp:${PORT}`]); } catch {}
+}
+process.on('exit', leaveDeviceAsFound);
+for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { leaveDeviceAsFound(); process.exit(143); });
+
 const rev = adb(['reverse', `tcp:${PORT}`, `tcp:${PORT}`]);
 console.log(`adb reverse tcp:${PORT}: ${rev.ok ? 'set' : 'failed (' + rev.out.trim().slice(0, 120) + ')'}`);
 for (const host of ['127.0.0.1', '10.0.2.2']) {
@@ -420,11 +435,24 @@ run(3, () => {
   check(3, 'first copy plays Hindi', /AUDIO ACTIVE lang=(hi|hin)\b/.test(before));
   tapNeedle('Quality');
   sleep(1500);
-  const sheet = uiDump();
+  let sheet = uiDump();
   try { fs.writeFileSync(path.join(CLIP_DIR, 'scenario-3-quality-sheet.xml'), sheet); } catch {}
   console.log('    quality sheet rows: ' + (sheet.match(/text="[^"]{3,}"/g) || [])
     .map((t) => t.slice(6, -1)).slice(0, 12).join(' | '));
-  const pick = tapNeedle('Hindi first');            // the alternative copy, named by its own label
+  // The alternative copy is named by its own label, not by a position. The unmet-language banner can still
+  // be on screen when this sheet opens and its text pushes the copy rows out of the dump, which reads as a
+  // missing row to a press that simply arrived early — so the sheet gets three honest reads with time
+  // between them, and says what each one held. Waiting is the fix; re-pressing Quality would only toggle
+  // the sheet shut.
+  let pick = { ok: false, at: '' };
+  for (let attempt = 1; attempt <= 3 && !pick.ok; attempt++) {
+    sleep(1200);
+    const retrySheet = uiDump();
+    if (retrySheet.includes('Hindi first')) sheet = retrySheet;
+    pick = tapNeedle('Hindi first');
+    if (!pick.ok) console.log(`    sheet read $attempt: ${(retrySheet.match(/text="[^"]{3,}"/g) || [])
+      .map((t) => t.slice(6, -1)).slice(0, 8).join(' | ')}`);
+  }
   sleep(1500);
   const L = logs(), a = audioLines(L);
   dumpLog(3, L);
@@ -619,6 +647,14 @@ run(7, () => {
   // is `rerank want=hin` followed by `lang=hi` followed by `lang=en` again — seen once, at 05:17:21 IST, where
   // Hindi was live for 63 ms before the copy's own row came back; a healthy cold run ranks late but keeps the
   // answer, ending `…lang=en, lang=en, rerank want=hin, lang=hi, lang=hi` as recorded below.
+  // The delay alone is not enough, and assuming it was cost a false red at 04:54 IST: the device keeps its
+  // own copy of the profile's ordered list, so a store that a previous run already populated answers the
+  // player instantly however slow the fixture hub is, and the arm quietly degrades into a warm read
+  // (`AUDIO PREF src=prefs … row=a:2` at prepare, no rerank anywhere). Empty the store first, then let the
+  // fixture bootstrap fill it — which is exactly the state a household is in the first time they press Play
+  // after setting an order on another screen.
+  adb(['shell', 'pm', 'clear', PKG]);
+  sleep(1000);
   pin('fixtures-ap-cold');
   launchPlayer('ap-copy-720');
   if (!waitPicture()) return check(7, 'picture came up', false, screenOwner ? `device busy: ${screenOwner} held the screen` : 'no PICTURE line');
@@ -691,8 +727,46 @@ run(5, () => {
   check(5, 'the copy still plays its own default rather than failing', /lang=(ta|tam)\b/.test(act), act.trim());
 });
 
-try { server.kill(); } catch {}
-adb(['reverse', '--remove', `tcp:${PORT}`]);   // leave the device as this proof found it
+run(8, () => {
+  // A pairing that failed has a cause, and the hub names it in a machine-readable id rather than moving the
+  // picture to hide it. Whether the app turns that id into a sentence the viewer can act on is not something
+  // a source-reading gate can settle, so one fixture answer carries one: ap-copy-tamil under
+  // fixtures-ap-refuse is pinned to a level and reports mixBlocked, exactly as a real pinned press does.
+  pin('fixtures-ap-refuse');
+  launchPlayer('ap-copy-tamil');
+  if (!waitPicture()) return check(8, 'picture came up', false, screenOwner ? `device busy: ${screenOwner} held the screen` : 'no PICTURE line');
+  const L = logs(), a = audioLines(L);
+  dumpLog(8, L);
+  const refusal = a.filter((l) => /AUDIO MIX REFUSE/.test(l)).pop() || '';
+  check(8, 'the reason the hub gave reaches the player and is recorded as what it was told',
+    /id=no-donor-for-that-language/.test(refusal), refusal.trim() || 'no refusal reason logged from this answer');
+  let xml = ''; let seenMs = -1;
+  for (let t = 0; t < 12 && seenMs < 0; t++) {
+    sleep(500);
+    const dump = uiDump();
+    if (/No copy of this title carries that sound/.test(dump)) { xml = dump; seenMs = (t + 1) * 500; }
+  }
+  const said = seenMs > 0;
+  check(8, 'the viewer reads the hub\u2019s reason, not a generic apology', said,
+    said ? `read ${seenMs}ms after the first frame\n` +
+      ((/\btext="[^"]*carries that sound[^"]*"/.exec(xml)?.[0] || '').trim())
+      : 'the reason sentence never appeared within 6s of the first frame');
+  // Every one of these causes leaves the picture exactly where it was put. A message that apologises for the
+  // image instead of naming the level reads like a downgrade that never happened.
+  check(8, 'the same sentence says the level held', /picture stays at 1080p/.test(xml),
+    (/\btext="[^"]*picture stays at[^"]*"/.exec(xml)?.[0] || 'level wording not rendered').trim());
+  // Punctuation is part of the sentence: the reason arrives as its own clause, and a status line that reads
+  // "…playing Tamil insteadNo copy of this title…" was measured on device at 06:07 — the join was there in
+  // the code but the APK under test had been compiled before it landed, which is why this is asserted and
+  // not assumed.
+  check(8, 'the reason joins as its own sentence instead of butting onto the fallback',
+    /instead\. No copy of this title/.test(xml),
+    (/\btext="[^"]*instead[^"]*"/.exec(xml)?.[0] || 'join not visible').trim());
+  const act = a.filter((l) => /AUDIO ACTIVE/.test(l)).pop() || '';
+  check(8, 'and the copy still plays its own default rather than failing', /lang=(ta|tam)\b/.test(act), act.trim());
+});
+
+leaveDeviceAsFound();   // leave the device as this proof found it
 fs.writeFileSync(path.join(CLIP_DIR, 'proof-log.json'), JSON.stringify({ md5, dev: DEV, at: new Date().toISOString(), results }, null, 1));
 const failed = results.filter((r) => !r.pass);
 console.log(`\n${results.length - failed.length}/${results.length} assertions passed on ${DEV}`);

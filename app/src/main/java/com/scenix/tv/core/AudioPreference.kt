@@ -157,4 +157,79 @@ object AudioPreference {
 
     /** The first language in the person's list, for the message that says this copy does not have it. */
     fun firstAsk(order: List<String>): String = order.firstOrNull().orEmpty()
+
+    /**
+     * What a pinned press actually did to the sound, as facts the hub reported — never as words this file
+     * invents. `pinnedBand` is the level the viewer asked for and still has; `donorBand`/`donorLabel` are
+     * where the borrowed track came from; `confirmed` says whether the language was read out of the donor
+     * file's own tracks or inferred from its name. A standalone backend answers with no quality object at
+     * all, so every field can be absent, and an absent fact must read as *not stated* rather than as a
+     * blank or a guess: the viewer cannot tell whose gap they are looking at otherwise.
+     */
+    data class MixFacts(
+        val pinnedBand: String = "",
+        val donorBand: String = "",
+        val donorLabel: String = "",
+        val confirmed: Boolean = false,
+    )
+
+    /**
+     * The sentence under a mixed row: which level the picture kept, and which copy the sound came from.
+     * Both halves matter together, because "I asked for the top level and heard another language" looks
+     * like a downgrade unless the screen says the level is exactly where it was left.
+     */
+    fun pairingNote(f: MixFacts): String {
+        val kept = if (f.pinnedBand.isBlank()) "the level you chose" else "picture ${f.pinnedBand}"
+        val from = when {
+            f.donorBand.isNotBlank() && f.donorLabel.isNotBlank() -> "sound from ${f.donorBand} · ${f.donorLabel}"
+            f.donorBand.isNotBlank() -> "sound from the ${f.donorBand} copy"
+            f.donorLabel.isNotBlank() -> "sound from ${f.donorLabel}"
+            else -> "sound borrowed from a copy this source does not name"
+        }
+        // Unconfirmed means the hub never measured the language in the file; saying "this has it" would be
+        // the app overstating a filename.
+        val evidence = if (f.confirmed) "" else " — its name is the only claim"
+        return "$kept · $from$evidence"
+    }
+
+    /**
+     * One line under a donor the viewer can choose. Same vocabulary as [pairingNote], because a sheet that
+     * phrases the same fact two ways makes the viewer wonder whether the two lines mean two things. An
+     * unnamed donor says so; an unmeasured one is still selectable, but is labelled as a claim.
+     */
+    fun donorRowNote(donorLabel: String, donorBand: String, confirmed: Boolean): String {
+        val who = when {
+            donorBand.isNotBlank() && donorLabel.isNotBlank() -> "$donorBand · $donorLabel"
+            donorLabel.isNotBlank() -> donorLabel
+            donorBand.isNotBlank() -> "the $donorBand copy"
+            else -> "another copy of this title"
+        }
+        return if (confirmed) "mixed from $who" else "from $who · named, not measured"
+    }
+
+    /**
+     * Why a pairing was impossible, in the viewer's terms, from the id the hub chose. The id names the
+     * party at fault — this box's tools, the player holding the bytes, an unproven claim, an empty shelf —
+     * and none of them is a reason to move the picture, so every sentence says the level held. An unknown
+     * id returns null: a word we did not hear from the hub is a word we should not put in its mouth.
+     */
+    fun refusalNote(id: String, pinnedBand: String): String? {
+        val level = if (pinnedBand.isBlank()) "the picture stayed where you left it"
+        else "picture stays at $pinnedBand"
+        return when (id.trim()) {
+            "no-mix-binary" -> "This device has no tool to combine sound with picture, so $level."
+            "handed-to-device-engine" ->
+                "The player is holding these bytes and cannot recombine them, so $level."
+            "claimed-not-proven" ->
+                "A name claimed that sound for this copy; the file does not carry it, so $level."
+            "no-donor-for-that-language" ->
+                "No copy of this title carries that sound, so $level."
+            // The standalone backend has no muxer at all: media3 picks what the file already carries and
+            // nothing here can combine two files. Naming the backend beats inventing a hub-side reason for
+            // a machine that never asked one, and it still tells the viewer their level held.
+            "standalone-no-mix" ->
+                "This player takes the sound as the copy carries it and cannot combine copies, so $level."
+            else -> null
+        }
+    }
 }

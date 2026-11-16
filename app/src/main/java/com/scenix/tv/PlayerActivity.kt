@@ -1654,12 +1654,25 @@ class PlayerActivity : Activity() {
             val quality = reply.optJSONObject("quality")
             val pinnedTier = if (quality != null && !quality.optBoolean("auto", true))
                 quality.optString("current").takeIf { it.isNotBlank() } else null
+            // Why the pairing failed is the hub's to say, in a machine-readable id, and each id blames a
+            // different party: this box's tools, our own engine holding the bytes, an unproven claim in a
+            // filename, or a shelf with nothing on it. No id means no sentence — the generic tail below
+            // still covers a backend that never grew the field.
+            val mixBlockedId = quality?.optString("mixBlocked").orEmpty().orEmpty()
+            val whyRefused = AudioPreference.refusalNote(mixBlockedId, pinnedTier.orEmpty())
+            // Recorded so a run can show which reason reached the player instead of leaving the reader to
+            // infer it from the sentence on screen — and so an id with no sentence here is visible as one.
+            if (mixBlockedId.isNotBlank()) Log.i(TAG, "AUDIO MIX REFUSE id=$mixBlockedId " +
+                "level=${pinnedTier ?: "-"} sentence=${if (whyRefused == null) "none" else "rendered"}")
             announce(
                 "No $unmetAudioAsk audio in this copy" +
                     (if (got.isBlank()) "" else " — playing $got instead") +
-                    (pinnedTier?.let {
+                    // Joined with its own sentence break: the reason is a full clause of its own, and two
+                    // clauses butted together ("…Tamil insteadNo copy of this title…") is how it read on
+                    // device at 06:07 before this was noticed.
+                    (whyRefused?.let { ". $it" } ?: (pinnedTier?.let {
                         ". Quality is set to $it for this title; other levels are in Quality, Audio lists languages"
-                    } ?: ". Audio lists other languages, Quality other copies"),
+                    } ?: ". Audio lists other languages, Quality other copies")),
                 "warn",
             )
         }
@@ -3345,11 +3358,11 @@ class PlayerActivity : Activity() {
                 }
                 parent.addView(menuRow(
                     name,
-                    if (mixed) {
-                        (if (confirmed) "mixed from " else "from ") +
-                            source.ifBlank { "another copy" } +
-                            if (confirmed) "" else " · verify before mixing"
-                    } else audioTrackNote(o),
+                    if (mixed) AudioPreference.donorRowNote(
+                        // The hub measured which level this donor sits at; where it did not say, the row
+                        // says so rather than drawing a blank next to a label the viewer cannot place.
+                        str(o, "source"), str(o, "band"), confirmed,
+                    ) else audioTrackNote(o),
                     selected,
                 ) {
                     if (mixed) reloadAudio(mix = true, language = lang, from = source)
@@ -3384,7 +3397,7 @@ class PlayerActivity : Activity() {
             // A mixed row is named by its language alone; its donor's label is the note, not a second
             // copy of the same words ("Hindi · Test Hindi audio · Hindi" truncated at 560 px).
             val label = if (mixed) langName(str(t, "language")) else trackWords(t)
-            val note = if (mixed) "mixed from " + str(answer?.optJSONObject("audioMix"), "source") else ""
+            val note = if (mixed) AudioPreference.pairingNote(mixFacts(answer)) else ""
             parent.addView(menuRow(label, note, audioChosen && selectedAudioId == id) { chooseAudio(id) })
         }
         addMixToggle(parent)
@@ -3395,12 +3408,36 @@ class PlayerActivity : Activity() {
      * the original needs a way back, and a viewer who turned it off needs a way in again; both are the
      * same round-trip to /play with `audioMix` on or off at the current playhead.
      */
+    /**
+     * The borrowed-sound facts, taken only from what this answer reported. A hub that paired the sound
+     * writes them on `quality.mixedFrom` — the band the donor came from, its label, and whether the
+     * language was measured in the file or read off its name. A standalone backend answers with no quality
+     * object at all, and an older hub carries only `audioMix`, so every field here can be absent and each
+     * absence must say so in words: a blank reads as a broken panel, and a guess reads as the hub lying.
+     */
+    private fun mixFacts(answer: JSONObject?): AudioPreference.MixFacts {
+        val q = answer?.optJSONObject("quality")
+        val mixed = q?.optJSONObject("mixedFrom")
+        val mix = answer?.optJSONObject("audioMix")
+        // The level the viewer pinned and still has. `auto === false` with a named current is the hub's
+        // contract for "this title is held at one level", asserted hub-side rather than assumed here.
+        val pinned = if (q != null && !q.optBoolean("auto", true)) q.optString("current") else ""
+        val label = listOfNotNull(mixed?.optString("label"), mix?.optString("source"), mix?.optString("provider"))
+            .firstOrNull { it.isNotBlank() }.orEmpty()
+        return AudioPreference.MixFacts(
+            pinnedBand = pinned,
+            donorBand = mixed?.optString("band").orEmpty(),
+            donorLabel = label,
+            confirmed = (mixed ?: mix)?.optBoolean("confirmed", false) ?: false,
+        )
+    }
+
     private fun addMixToggle(parent: LinearLayout) {
         val mix = mixHint ?: return
         val name = str(mix, "languageName").ifBlank { langName(str(mix, "language")) }
         if (mixDisabled) {
             parent.addView(menuRow(
-                "$name audio", "mixed from " + str(mix, "source"), false,
+                "$name audio", AudioPreference.donorRowNote(str(mix, "source"), "", mix.optBoolean("confirmed")), false,
             ) { reloadAudio(mix = true) })
         } else {
             parent.addView(menuRow(

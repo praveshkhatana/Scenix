@@ -169,4 +169,58 @@ class AudioPreferenceTest {
         assertEquals(listOf("hin", "eng"), AudioPreference.ranking(hindiFirst, subsEnglishFirst))
         assertEquals(listOf("hin", "eng"), AudioPreference.ranking(hindiFirst, subsHindiFirst))
     }
+
+    @Test
+    fun `the borrowed-sound lines say which level held and where the sound came from`() {
+        // A pinned press that borrows its sound is exactly when a viewer suspects a downgrade, so both
+        // halves have to appear: the level the picture kept, and the copy the sound arrived from.
+        val paired = AudioPreference.pairingNote(
+            AudioPreference.MixFacts(pinnedBand = "1080p", donorBand = "720p", donorLabel = "CAM", confirmed = true),
+        )
+        assertTrue("keeps the level: $paired", paired.contains("1080p"))
+        assertTrue("names the donor level: $paired", paired.contains("720p"))
+        assertTrue("names the donor copy: $paired", paired.contains("CAM"))
+        assertFalse("a measured pairing is not hedged: $paired", paired.contains("claim"))
+
+        // ffmpeg read the language off the file's tracks, or a filename said it. On a box with no ffprobe
+        // every pairing is the second kind, and the app must not present a claim as a fact.
+        val inferred = AudioPreference.pairingNote(
+            AudioPreference.MixFacts(pinnedBand = "1080p", donorBand = "720p", donorLabel = "CAM", confirmed = false),
+        )
+        assertTrue("an inferred pairing is hedged: $inferred", inferred.contains("claim"))
+
+        // A standalone backend answers with no quality object at all, so every field can be absent. An
+        // absent fact has to read as "not stated" — a blank segment would look like a broken panel, and a
+        // guessed one would look like the hub lying.
+        val bare = AudioPreference.pairingNote(AudioPreference.MixFacts())
+        assertFalse("no empty segments: $bare", bare.contains("· ·"))
+        assertTrue("admits the gap: $bare", bare.contains("does not name"))
+        assertTrue("still says the picture was left alone: $bare", bare.contains("level you chose"))
+
+        // The same vocabulary in the sheet's row list, so one fact is never phrased two ways on screen.
+        val donor = AudioPreference.donorRowNote("WEB-DL", "2160p", true)
+        val donorUnmeasured = AudioPreference.donorRowNote("WEB-DL", "2160p", false)
+        assertTrue(donor.contains("2160p") && donor.contains("WEB-DL"))
+        assertTrue("unmeasured stays selectable but labelled: $donorUnmeasured",
+            donorUnmeasured.contains("not measured"))
+        assertEquals("mixed from another copy of this title", AudioPreference.donorRowNote("", "", true))
+
+        // Four ids, four different parties at fault — this box's tools, our own engine holding the bytes,
+        // a filename that claimed more than the file carries, an empty shelf. None of them moved the
+        // picture, and every sentence has to say so.
+        for (id in listOf(
+                "no-mix-binary", "handed-to-device-engine", "claimed-not-proven", "no-donor-for-that-language",
+            )) {
+            val note = AudioPreference.refusalNote(id, "1080p")
+            assertNotNull("$id must have a sentence", note)
+            assertTrue("$id states the level held: $note", note!!.contains("1080p"))
+        }
+        val distinct = listOf(
+            "no-mix-binary", "handed-to-device-engine", "claimed-not-proven", "no-donor-for-that-language",
+        ).map { AudioPreference.refusalNote(it, "") }
+        assertEquals("each reason says something different", distinct.toSet().size, 4)
+        // An id this app has never heard gets no sentence rather than a guess about who was at fault.
+        assertNull(AudioPreference.refusalNote("brand-new-reason", "1080p"))
+        assertNull(AudioPreference.refusalNote("", "1080p"))
+    }
 }

@@ -1,0 +1,21 @@
+{
+ "_note": [
+  "Same household order as fixtures-ap (audioLanguages/subtitleLanguages byte-for-byte).",
+  "This arm differs only in what the answer reports about a failed pairing: ap-copy-tamil carries no track",
+  "in the asked language and no donor could be mixed, so quality.mixBlocked names why, and quality is",
+  "pinned (auto=false, current=1080p) to show the level held anyway. The app renders that id into a",
+  "sentence; it never invents one."
+ ],
+ "profile": "ap",
+ "prefs": {
+  "audioLanguages": [
+   "hin",
+   "eng"
+  ],
+  "subtitleLanguages": [
+   "hin",
+   "eng"
+  ],
+  "qualityCap": "1080p"
+ }
+}
