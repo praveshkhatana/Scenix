@@ -501,6 +501,15 @@ treat any prepare/restart line inside the window as an invalid sample rather tha
 - Neither job runs device/browser gates; they are listed above so a reviewer knows what a green run does
   *not* cover.
 
+### The two backends' tables are compared by literal, and that is the whole point
+
+[scripts/check-standalone-quality-parity.mjs](scripts/check-standalone-quality-parity.mjs) reads [hub/core/quality.js](hub/core/quality.js) and
+[app/src/main/java/com/scenix/tv/core/QualityFacts.kt](app/src/main/java/com/scenix/tv/core/QualityFacts.kt) and asserts the **tables**, not prose: band ladders extracted as arrays (`{ band: '1080p'` vs `Band("1080p"`) must be equal **in order**, grade vocabularies extracted as sets (`words: [...]` vs `listOf(...)`) must have an empty difference **in both directions**. Measured here at `6c499f8`: **7 bands each side** — `360p 480p 576p 720p 1080p 1440p 2160p`, identical sequence — and **46 grade words each side, 0 missing, 0 extra**. This is the only mechanism in the repo that notices one backend's quality vocabulary drifting from the other's; everything else checks one side against its own fixtures.
+
+Three limits, so nobody quotes it wider than it is. **(1)** It compares *literals*: a band or word produced dynamically — config, remote add-on metadata, anything not spelled out in those two files — is outside its reach, so "the tables agree" does not imply "the viewers see the same words". **(2)** Tonight's clean pass after `4bf5214` (`hub/index.js` +90/47, `hub/core/addons.js`, new gate) is evidence that an addon-side hub edit doesn't disturb the comparison — `quality.js` was **not touched** in that commit, measured — so it is not evidence about grade words specifically. Write it as durability of the check, not as a caught drift. **(3)** Ordering differs by design: a *reordered* band ladder fails (array equality), a reordered grade-word list does not (set equality). That's right for what each table means — ladder position is rank, word order is presentation — but it should be a conscious choice when either table is edited.
+
+Worth copying from the implementation: before comparing, it asserts it read a plausible amount (`jsBands.length >= 6`, `grade vocabularies read on both sides (46 JS / 46 Kotlin)`). A scrape that silently matches nothing makes an equality assertion vacuously true, which is the failure mode my own windowing entries describe; a floor turns a broken regex into a red instead of a green that meant nothing.
+
 ## Traps that make a hub gate lie quietly
 
 A play body's `profile` is an **ID**, resolved by `store.profile(id)` (hub/index.js:7181), and an unknown ID —
