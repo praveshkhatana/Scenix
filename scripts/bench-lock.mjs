@@ -223,8 +223,30 @@ const stampPath = (serial) => join(LOCK_DIR, `${safe(serial)}.sweep`);
  * serialization was not the price). A stamp claims no serial; `'*'` means "some device on this box, exact target unknown",
  * which is honest because the runner does not know which serial its gates will pick.
  */
+/**
+ * Delete presence records whose owner is gone. Cosmetic by construction — audio-pref verified that a lingering stamp never
+ * misleads: `presence()` filters on liveness, so their measured reader saw `[]`, an empty note, and `bench locks: none`.
+ * Stamps claim nothing, so unlike a corrupt *lock* (kept and renamed, because it may still describe a holder) an unreadable
+ * or dead stamp is safe to drop. A sweep killed past its teardown would otherwise accumulate one file per crash.
+ */
+function pruneStaleStamps() {
+  let names = [];
+  try { names = readdir(LOCK_DIR); } catch { return 0; }
+  let removed = 0;
+  for (const name of names) {
+    if (!name.endsWith('.sweep')) continue;
+    const file = join(LOCK_DIR, name);
+    const rec = readLock(file);
+    if (rec && rec.pid === process.pid) continue;   // ours, live or mid-beat
+    if (rec && alive(rec)) continue;                // another sweep still announcing
+    try { unlinkSync(file); removed++; } catch { /* raced away */ }
+  }
+  return removed;
+}
+
 export function announcePresence({ label = 'sweep', serial = '*', detail = '' } = {}) {
   try { mkdirSync(LOCK_DIR, { recursive: true }); } catch { /* exists */ }
+  pruneStaleStamps();
   const file = stampPath(serial);
   const write = () => {
     const tmp = `${file}.tmp-${process.pid}`;
@@ -273,6 +295,8 @@ export function contention() {
 if (import.meta.url === `file://${process.argv[1]}`) {
   const [cmd, ...rest] = process.argv.slice(2);
   if (cmd === 'status' || !cmd) {
+    const pruned = pruneStaleStamps();
+    if (pruned) console.log(`(dropped ${pruned} abandoned presence record(s); they claim nothing, so no reader was misled)`);
     const list = holders();
     if (!list.length) console.log('bench locks: none');
     for (const rec of list) console.log(`  ${rec.live ? 'HELD ' : 'STALE'} ${describe(rec)}`);
