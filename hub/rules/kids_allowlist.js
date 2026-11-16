@@ -100,7 +100,25 @@ module.exports = {
     const maturity = maturityFor(age);
 
     // 4. a torrent is never offered to a kid, whatever the type.
-    const sources = (item.sources || []).filter((s) => s.kind !== 'torrent');
+    const all = item.sources || [];
+    const sources = all.filter((s) => s.kind !== 'torrent');
+    const removedTorrents = all.length - sources.length;
+
+    // A rule that removes copies has to say so, or the play path cannot tell "this profile is not
+    // allowed these copies" from "the add-on that carries them is down" -- and the two need opposite
+    // advice. Measured live: the TV sat on a kids profile, every torrent copy had been removed here,
+    // the only copies left were service pages the player cannot open, and the screen blamed the copy.
+    // The truth was that this profile is not allowed the copies that exist, and waiting changes nothing.
+    // The same marker shape as the language rule's `_langDroppedBecause`: a rule leaves the reason on
+    // the item it changed, so whoever answers next can tell the truth.
+    if (removedTorrents > 0) {
+      item._copiesRemovedByRule = {
+        rule: 'kids-allowlist',
+        removed: removedTorrents,
+        kind: 'torrent',
+        reason: 'this profile is not offered torrent copies',
+      };
+    }
 
     if (item.type === 'channel') {
       const groups = item.genres || [];

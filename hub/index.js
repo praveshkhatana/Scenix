@@ -4796,6 +4796,35 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
             ? ' — still inside the ' + clock.quality.applied + ' you chose for this title' : ''),
       } };
     }
+    // Every copy was refused. Three different reasons can produce that, and they need three different
+    // sentences -- the family can act on "the source is down" (wait) and on "your profile is not
+    // allowed these copies" (ask an adult), but neither action helps when the screen says "a service
+    // page, not a stream".
+    //
+    // The rules case comes first, because it is the one that is true regardless of what the add-ons
+    // are doing. Measured live: the TV sat on a kids profile, every torrent copy had been removed by
+    // `rules/kids_allowlist.js` ("a torrent is never offered to a kid"), and the only copies left were
+    // service pages the player cannot open. The screen said the copy was unopenable. The truth was that
+    // this profile is not allowed the copies that exist -- and no amount of waiting changes that.
+    // The rule leaves the fact on the item (`_copiesRemovedByRule`), so this does not have to guess.
+    const removedByRule = kept && kept._copiesRemovedByRule;
+    if (removedByRule && removedByRule.removed > 0) {
+      log('PLAY RULES REMOVED', identity, removedByRule.rule,
+        removedByRule.removed + ' ' + (removedByRule.kind || 'copies') + ' removed for this profile');
+      return { status: 404, body: {
+        error: 'no playable source',
+        code: 'rules-removed-copies',
+        identity, title: kept.title || null,
+        detail: 'This profile is not allowed ' + removedByRule.removed + ' of the copies of this title'
+          + ' (' + (removedByRule.reason || 'removed by this profile\'s rules') + '),'
+          + ' and the copies that remain cannot be opened as a stream.',
+        nextAction: 'Ask an adult profile to play this title, or choose something this profile is allowed.',
+        removedByRule: { rule: removedByRule.rule, removed: removedByRule.removed, kind: removedByRule.kind || null },
+        quality: qualityBody(clock.quality),
+        tried,
+        alternatives: listAlternatives(candidates, source, kept.title, ep),
+      } };
+    }
     // Every copy was refused, and the reason on the record is that the sources are not answering.
     // This is the case that told the family "this title has no copies" when the truth was "the source
     // that carries it is refusing us right now" -- measured live on the main hub, where 18,238 upstream

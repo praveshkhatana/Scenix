@@ -131,6 +131,37 @@ check('the play answer carries the upstream code when the sources are down', () 
     'the play answer must carry the failing sources in its body');
 });
 
+check('the rules case is answered in its own words, not the upstream\'s', () => {
+  const src = fs.readFileSync(path.join(__dirname, '..', 'hub', 'index.js'), 'utf8');
+  assert.ok(/code: 'rules-removed-copies'/.test(src),
+    'the play answer must have a code for "this profile is not allowed these copies"');
+  assert.ok(/Ask an adult profile to play this title/.test(src),
+    'the rules case must say what the family can actually do about it');
+  assert.ok(/kept\._copiesRemovedByRule/.test(src),
+    'the rules case must read what the rule removed, not guess it from the refusals');
+});
+
+check('the rule that removes copies leaves the fact on the item', () => {
+  // A rule that removes copies silently makes the play path guess, and a guess is what produced the
+  // wrong answer tonight. The marker is the rule's own statement, the same shape as the language
+  // rule's `_langDroppedBecause`.
+  const src = fs.readFileSync(path.join(__dirname, '..', 'hub', 'rules', 'kids_allowlist.js'), 'utf8');
+  assert.ok(/_copiesRemovedByRule/.test(src),
+    'the kids rule must record the copies it removed');
+  assert.ok(/removed:\s*removedTorrents/.test(src),
+    'the record must carry how many copies were removed');
+});
+
+check('the rules case is decided before the upstream case', () => {
+  // The order matters: with an add-on down AND a kids profile, both facts are true, and only one of
+  // them is actionable now. The profile's rule will not change by waiting; the add-on might.
+  const src = fs.readFileSync(path.join(__dirname, '..', 'hub', 'index.js'), 'utf8');
+  const rules = src.indexOf("code: 'rules-removed-copies'");
+  const upstream = src.indexOf("code: 'upstream-unavailable'", rules);
+  assert.ok(rules > 0, 'the rules case must exist');
+  assert.ok(upstream > rules, 'the rules case must be answered before the upstream case');
+});
+
 check('the play answer says a source failure is not the title\'s fault', () => {
   const src = fs.readFileSync(path.join(__dirname, '..', 'hub', 'index.js'), 'utf8');
   assert.ok(/fault at the source, not with this title/.test(src),
