@@ -56,7 +56,7 @@ no registration step anywhere.
 | `scripts/check-audio-mix-contract.js` | quick | audio track selection and language mixing keep their contract |
 | `scripts/check-builtin-engine-offline.mjs` | quick | engine pieces are right with no sockets at all (hand-driven Swarm tick) |
 | `scripts/check-builtin-engine.mjs` | live-swarm | the built-in engine against real swarms (opt-in LIVE_SWARM) |
-| `scripts/check-client-torrent-handoff.mjs` | quick | a gateway-less hub hands a television a copy it can actually play |
+| `scripts/check-client-torrent-handoff.mjs` | quick | a gateway-less hub hands a television a copy it can actually play — and says why that hub could not mix its sound (`handed-to-device-engine`, [:275-292](scripts/check-client-torrent-handoff.mjs#L275-L292)), 26 checks measured at `cc92a38` |
 | `scripts/check-cold-copy-wait.js` | slow | a cold copy is waited on, never called dead |
 | `scripts/check-community-directory.js` | quick | the community directory stays a separate trust lane |
 | `scripts/check-debrid.js` | quick | the Real-Debrid adapter answers correctly without network |
@@ -317,13 +317,24 @@ and are deliberately **stable identifiers, not human sentences**:
 | `claimed-not-proven` | the release name claimed the language but the file does not carry it, so the donor search never ran unless the viewer forced the mix |
 | `no-donor-for-that-language` | nothing anywhere carries that language |
 
-Coverage of those names, stated rather than assumed (`dd2c5ce`, checked by reading the gate): `no-donor-for-that-language`
-pressed by group 3; `no-mix-binary` pressed by a hub booted with `FFMPEG_BIN` aimed at a nonexistent file; `claimed-not-proven`
-pressed against `imdb:tt0000011`, one copy whose filename asserts Hindi on a box that cannot read the file back. **`handed-to-device-engine`
-is not pressed anywhere** — it needs `out.mode === CLIENT_TORRENT_MODE`, and the mix fixture runs `GATEWAY=off` deliberately
-([hub/test/audio-mix-pinned-band.mjs:292-293](hub/test/audio-mix-pinned-band.mjs#L292-L293)); the three-line assertion belongs in
-the client-handoff gate (`scripts/check-client-torrent-handoff.mjs`), and an unpressed id is exactly the kind of contract that
-goes stale quietly.
+All four names have a live assertion somewhere in the suite, and the split is deliberate because each cause can only be true
+in one configuration:
+
+| Cause | Pressed by | Why there |
+| --- | --- | --- |
+| `no-donor-for-that-language` | `audio-mix-pinned-band` group 3 (Spanish household, nothing carries Spanish) | an ordinary pinned shelf press |
+| `no-mix-binary` | `audio-mix-pinned-band`, hub booted with `FFMPEG_BIN` aimed at a nonexistent file | one environment variable; the case was dead code until `52c875a` |
+| `claimed-not-proven` | `audio-mix-pinned-band`, title `imdb:tt0000011` — filename asserts Hindi, no ffprobe to check it | the hub is most tempted to hunt a donor for a language the copy may already hold |
+| `handed-to-device-engine` | `check-client-torrent-handoff.mjs` "
+[:275-292](scripts/check-client-torrent-handoff.mjs#L275-L292) | needs `out.mode === CLIENT_TORRENT_MODE`; the mix fixture runs "
+"`GATEWAY=off` on purpose ([gate:292-293](hub/test/audio-mix-pinned-band.mjs#L292-L293)), so it could never be honest there |
+
+The hand-off case arrived at `cc92a38` as three records in *my* gate and passes here at 26/26, with the log line the gate
+asserts: `AUDIO MIX BLOCKED imdb:tt0000012 lang=spa why=handed-to-device-engine picture=720p … band=720p` alongside JSON
+carrying `quality.mixBlocked`, no `audioMix`, no invented `mixedFrom`, and the pinned band unmoved. It pressed a **second
+household** (`gate-handoff-audio`) and a **second title** rather than adding a pref to the existing ones — the same cardinality
+trap noted below, designed around this time instead of discovered afterwards. The general hazard stands: an id nobody presses
+is a contract that goes stale quietly, which is how `no-mix-binary` sat dead for its whole life.
 
 
 Assert **both** channels or neither: the same token has to appear in the JSON answer (`quality.mixBlocked`) *and* in the
@@ -357,6 +368,25 @@ Note the mismatch worth fixing sometime: the sweep scripts hardcode `emulator-55
 starts at `emulator-5554`, so pass `-s` explicitly.
 
 ## Android side
+Name a bench by the AVD it reports, not by the port it happens to have been given: `adb -s <serial> emu avd name`. Read here at
+`cc92a38`: `emulator-5554` answers `scenix-tv2`, while `5556` and `5558` refuse the connection entirely and a wired BRAVIA sits at
+`192.168.0.45:5555`. Ports get reassigned when an instance dies and its successor reattaches, so any doc or roster row that says
+"agent X drives emulator-5556" eventually sends someone to **another agent's bench** — and a wrong bench produces plausible
+failures, not a clear error. Ask the device which AVD it is before driving it, and prefer the AVD name in everything written down.
+
+The cold-order arm of audio-pref's proof runs on its own in about a minute including the reinstall:
+`node scripts/audio-pref-proof.mjs --dev <bench> --only 7` ([scenario 7 at scripts/audio-pref-proof.mjs:604-645](scripts/audio-pref-proof.mjs#L604-L645);
+it asserts the race actually happened at :627 and what plays afterwards at :637). Its supports are
+[FixtureServer.kt:117-122](app/src/main/java/com/scenix/tv/core/FixtureServer.kt#L117-L122) (`_delayMs`, capped by `coerceIn(0L, 5_000L)`
+so no run hangs on the fixture), [PlayerActivity.kt:1197-1200](app/src/main/java/com/scenix/tv/PlayerActivity.kt#L1197-L1200) (the
+re-rank span carrying its own `want/copy/missing` verdict), and — the part that keeps it an order test rather than a content test —
+[check-audio-preference-order.mjs:251-266](scripts/check-audio-preference-order.mjs#L251-L266), which byte-compares the cold
+`home.json` against `fixtures-ap/home.json` so the fixtures differ **only** in timing (:284 records what the late re-rank found missing).
+Keep the honesty note next to it: scenario 7 guards the *outcome* under a late order, not the mechanism. An ablation with the
+pending-track handoff disabled still ended on Hindi at 06:40:59 device time, because the flip-back needs `onTracksChanged` while the
+pending row is stale and that ordering cannot be forced from outside the player. The mechanism is held by the structural gate check;
+a green scenario 7 is not evidence that the handoff works, only that nothing regressed.
+
 
 ```bash
 cd app
@@ -548,6 +578,30 @@ pairing title and silently moved the seats that groups 2 and 3 assert on, becaus
 same run went green while measuring something else. A fixture's cardinality is part of its contract: when a title gains or
 loses a copy, re-read every group that asserts a count (seats, rows, candidate lists) rather than only the new one, and have
 those assertions print the counts they saw so a shift is visible in the log instead of inferred later.
+
+A full disk fails hub gates with the wording of a contract failure. The signature is an OS error buried in the detail string
+of an assertion about something else:
+
+```
+ENOSPC: no space left on device, copyfile '…/hub/data/engine-cache/<sha>.data' -> '/var/folders/…/scenix-update-check-XXXX/nogit-hub/hub/data/engine-cache/<sha>.data'
+```
+
+`check-update-path.mjs` went red twice from this (standalone and inside `--quick`) and `audio-mix-pinned-band.mjs` once — with a
+box-diagnostics line saying `load1min=16.0, band=3/100 ports held, hubs-visible=0` — while both passed standalone minutes later.
+Nothing about the contracts moved; the volume did. Measured at `cc92a38`: `df -h /System/Volumes/Data` reports 926 GiB total,
+880 GiB used, **3.4 GiB available, 100% capacity**, and 2,223 leftover `/var/folders/*/T/scenix-*` gate directories holding
+**99,301,420 KB ≈ 94.7 GB**, the single largest being `scenix-update-check-hT8VXP` at 30,872,592 KB (≈ 29.4 GB). Gate scripts copy
+`hub/data` into a temp directory, so free space is part of the fixture's environment. Rule: when a red names an assertion rather than
+an OS error, read the runner's box-diagnostics snapshot (every non-PASS row carries one) and run `df -h /System/Volumes/Data` before
+anyone edits code — and note that pruning the obvious suspect may not help: audio-pref removed 6.3 GB of their own APK snapshots
+(md5-verified, keeping only what their evidence quotes) and ENOSPC persisted, because the pressure was in `/tmp/task2` (4.2 GB),
+`/tmp/games-build` (3.8 GB) and `/tmp/pda-3796` (3.7 GB).
+
+Where the temp dirs come from matters for whoever cleans up: [hub/test/_hub.mjs](hub/test/_hub.mjs) *does* remove its data directories
+on close (:221, :268, :289, :299), so a leftover means either a gate the runner killed by process group on timeout — cleanup never ran —
+or a gate with its own `mkdtemp` and no removal at all: [scripts/check-update-path.mjs:47](scripts/check-update-path.mjs#L47) is that second
+kind, 72 surviving directories of which the largest holds nearly 30 GB. The same mechanism produces failures from the other side: audio-pref's
+scenario 5 reported `no-copy` for an identity the fixture definitely carries, which reads like a routing bug and was an environment one.
 
 Committing without asking what is **already staged** steals another agent's work into your message. In this shared tree the
 index is common ground: `git add docs/testing.md` + `git commit` committed whatever else was staged, and `69bd4ab` carried
