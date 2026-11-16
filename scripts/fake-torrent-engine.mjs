@@ -38,6 +38,16 @@ const MBPS = Number(arg('mbps', 0));                    // 0 = as fast as the lo
 const SILENT = flag('silent');                          // headers answer, bytes never do
 const REFUSE_READ = flag('refuse-read');            // names the copy in its listing, then 404s the byte route
 const SEEDERS = Number(arg('seeders', 12));
+// OPT-IN per hash, EMPTY BY DEFAULT: `--hold <hash>[,<hash>…]` starts the engine already holding those
+// torrents, as if an earlier press had added them. Implemented by seeding the engine's own `added` map rather
+// than by branching inside statusFor or the list route, so every answer about a held hash has byte-for-byte the
+// shape the gates already assert for a torrent that was really added — total_peers, connected_seeders,
+// file_stats and the ramping swarm fields keep their current meaning. No `--hold`, no change to any existing
+// fixture. Do not fold this into the default path: scripts/check-seat-* and check-gateway-seam depend on the
+// engine knowing NOTHING about a cold hash until a press adds it.
+const HOLD_SCALE = Number(arg('hold-scale', 1)) || 1;   // file_stats size multiplier for --hold hashes, so a fixture
+//  can declare a copy whose videoSize the engine's listing actually matches
+const HOLDS = String(arg('hold', '')).split(',').map((h) => h.trim().toLowerCase()).filter((h) => /^[0-9a-f]{20,64}$/.test(h));
 const SIZE_MB = Number(arg('size-mb', 24));              // the fake torrent's advertised size
 
 // One file stands in for every torrent anyone asks about, big enough that the hub's own "is this a real
@@ -73,6 +83,7 @@ function fileStats(scale = 1) {
 }
 
 const added = new Map();   // hash -> when it was added, so metadata can be made to arrive late
+for (const h of HOLDS) added.set('magnet:?xt=urn:btih:' + h, Date.now());
 const log = (...a) => console.log('[fake-engine]', ...a);
 
 function json(res, code, obj) {
@@ -165,7 +176,9 @@ function engineServer() {
   // keeps both seats instead of folding two same-named same-size copies into one. Sizes are what the
   // bitrate bar is worked out from, and this block needs two copies to prove that a copy already timed is
   // not timed again while anything else is on the list.
-  const scaleFor = (key) => (String(key).includes('1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d') ? 4 : 1);
+  const scaleFor = (key) => { const k = String(key).toLowerCase();
+    if (HOLDS.length && HOLD_SCALE !== 1 && HOLDS.some((h) => k.includes(h))) return HOLD_SCALE;
+    return k.includes('1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d') ? 4 : 1; };
   const statusFor = (key) => {
     const at = added.get(key) || added.get([...added.keys()].find((k) => k.includes(key)) || '');
     // Metadata is what the hub waits for. Making it arrive late is how a test distinguishes
@@ -201,6 +214,16 @@ function engineServer() {
             return json(res, 200, {});
           }
           if (j.action === 'get') return json(res, 200, statusFor(String(j.hash || '')));
+          // Only answered when --hold named something, so every existing fixture keeps the 400 it was written
+          // against. The hub's holdings read (`gateway.js:211`) asks this route; without it a pre-held hash is
+          // invisible to `heldNow`, which is the half of the warmth bonus task-21 needs to stand still.
+          if (j.action === 'list' && HOLDS.length) {
+            return json(res, 200, { torrents: [...added.keys()].map((link) => {
+              const h = hashOf(link);
+              return { hash: h, name: link, torrent_size: data().length * scaleFor(h), total_peers: SEEDERS,
+                connected_seeders: SEEDERS, stat_string: 'seeding', file_stats: fileStats(scaleFor(h)) };
+            }) });
+          }
           return json(res, 400, { error: 'unknown action ' + j.action });
         });
         return;

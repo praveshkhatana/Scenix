@@ -3733,10 +3733,10 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
   // wrong-title answer keep the two front seats of a 13-copy title - they are HTTP (fit -1) so they
   // led every time, while five working torrent copies waited below the 5-second budget.
   queue.sort((a, b) => (rankBase(a) - rankBase(b))
-    || (HOLD_BONUS_ORDER === 'after-lang' ? (holdSeat(a) - holdSeat(b)) : 0)
     || (langSeat(a) - langSeat(b))
-    || (HOLD_BONUS_ORDER === 'after-fit' ? (holdSeat(a) - holdSeat(b)) : 0)
+    || (HOLD_BONUS_ORDER === 'after-lang' ? (holdSeat(a) - holdSeat(b)) : 0)
     || (fitRank(a) - fitRank(b))
+    || (HOLD_BONUS_ORDER === 'after-fit' ? (holdSeat(a) - holdSeat(b)) : 0)
     // Last, and only between two copies of the SAME level: the owner's order inside a tier is fewer bytes
     // first, then the healthier swarm. Ahead of it sit liveness, the household's audio language and what
     // the link can feed, because on this owner's list those outrank "fewer bytes" (their words: within one
@@ -3768,10 +3768,10 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
   // woken by an automatic walk.
   const spare = explicit ? [] : ranked.slice(PLAY_MAX_TRIES)
     .sort((a, b) => (rankBase(a) - rankBase(b))
-      || (HOLD_BONUS_ORDER === 'after-lang' ? (holdSeat(a) - holdSeat(b)) : 0)
       || (langSeat(a) - langSeat(b))
-      || (HOLD_BONUS_ORDER === 'after-fit' ? (holdSeat(a) - holdSeat(b)) : 0)
+      || (HOLD_BONUS_ORDER === 'after-lang' ? (holdSeat(a) - holdSeat(b)) : 0)
       || (fitRank(a) - fitRank(b))
+      || (HOLD_BONUS_ORDER === 'after-fit' ? (holdSeat(a) - holdSeat(b)) : 0)
       || qualityCore.tierOrderCompare(a, b));
 
   const deadline = Date.now() + PLAY_TOTAL_BUDGET_MS;

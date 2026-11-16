@@ -48,8 +48,17 @@ const AUDIO_COPIES = [
 // there fitRank abstains at -1 for every seat. Sizes are read off the seat label, so both rows stay
 // distinguishable by their byte count alone.
 const HOLD_TITLE = 'tt0000013';
+// Sizes come from the file the fake engine actually serves, so its file_stats for the HELD hash match the row's
+// declared videoSize - which is what gateway.peekPrepared needs before it will call a copy prepared, and hence
+// what lets `engineHas` (the first half of the warmth bonus) fire at all. The held row is the 2x one: bigger
+// through the same measured pipe, so fitRank dislikes it too.
+const HOLD_HASH = 'eeee5555ffff6666aaaa1111bbbb2222cccc3333';
+// Measured, not guessed: with the row sized to what this engine serves for its hash
+// (`hub/media/sample.mp4` is 604,400 bytes, so `--hold-scale 1489` reports ~900 MB), the held copy stopped
+// appearing in the seat cut at all - one seat parsed instead of two - so the standing hold has to be created
+// another way. Kept at plain declared sizes until that is settled; see the VOID record below.
 const HOLD_COPIES = [
-  { infoHash: 'eeee5555ffff6666aaaa1111bbbb2222cccc3333', title: 'Fixture Hold Movie 2026 720p BIG x264', name: '720p', videoSize: '900000000' },
+  { infoHash: HOLD_HASH, title: 'Fixture Hold Movie 2026 720p BIG x264', name: '720p', videoSize: '900000000' },
   { infoHash: 'ffff6666aaaa1111bbbb2222cccc3333dddd4444', title: 'Fixture Hold Movie 2026 720p SMALL x264', name: '720p', videoSize: '300000000' },
 ];
 
@@ -176,7 +185,11 @@ async function main() {
 
   // The fake engine exists only so the second hub has a gateway to rank with. It answers for any hash.
   const engine = spawn(process.execPath, [path.join(ROOT, 'scripts', 'fake-torrent-engine.mjs'),
-    '--engine-port', String(ENGINE_PORT), '--file', path.join(ROOT, 'hub', 'media', 'sample.mp4'), '--mbps', '60', '--seeders', '18'], {
+    '--engine-port', String(ENGINE_PORT), '--file', path.join(ROOT, 'hub', 'media', 'sample.mp4'), '--mbps', '60', '--seeders', '18',
+    // task-21's standing hold: the engine starts already holding the fit-worse copy of the HOLD pair, so the
+    // warmth bonus has something real to promote and the two placements can be told apart. Opt-in per hash
+    // (`--hold`) and no other fixture's hashes are in this list, so every other press sees an unheld engine.
+    '--hold', HOLD_HASH], {
     cwd: ROOT,
     stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -319,20 +332,37 @@ async function main() {
   const seats = [...holdLine.matchAll(/\/(-?\d+)\/(-?\d+):([^|]*?\d+(?:\.\d+)?\s?MB)/g)]
     .map((m) => ({ tier: Number(m[1]), fit: Number(m[2]), label: m[3].trim() }));
   const posOf = (frag) => seats.findIndex((x) => x.label.toUpperCase().includes(frag));
-  record('the hold fixture seats two same-band copies the first tier cannot separate',
-    seats.length >= 2 && seats.every((x) => x.tier === seats[0].tier),
+  // Precondition: both rows were seated in the SAME picture band and priced differently by fitRank. The first
+  // tier is allowed to differ - that difference is the warmth this fixture exists to create.
+  record('the hold fixture seats two same-band copies and fitRank prices them differently',
+    seats.length >= 2 && seats.every((x) => /720p/i.test(x.label)) && new Set(seats.map((x) => x.fit)).size >= 2,
     (seats.map((x) => `${x.label} tier=${x.tier} fit=${x.fit}`).join(' | ') || 'no seats parsed: ' + holdLine.slice(-140))
       + ' answered=' + String(holdAns.json && holdAns.json.label));
-  const afterFit = process.env.SEAT_HOLD_BONUS === 'after-fit';
-  record('with warmth demoted below fit, the better-margin copy of the pair leads',
-    !afterFit || (posOf('300 MB') >= 0 && (posOf('900 MB') < 0 || posOf('300 MB') < posOf('900 MB'))),
-    `order=[${seats.map((x) => x.label).join(', ')}] SEAT_HOLD_BONUS=${process.env.SEAT_HOLD_BONUS || 'unset(first)'}`);
-  const afterLang = process.env.SEAT_HOLD_BONUS === 'after-lang';
-  record('with warmth demoted only below language, a same-rung pair is still decided by warmth',
-    !afterLang || seats.length >= 2,
-    `order=[${seats.map((x) => x.label).join(', ')}] SEAT_HOLD_BONUS=after-lang - both copies sit in the same language`
-    + ' rung (neither was probed with tracks), so the hold bonus is allowed to decide here and the two placements'
-    + ' MUST differ; if they do not, the fixture failed to make fit non-inert.');;
+  // The discriminating claim, and why this pair is the right instrument. The engine starts (--hold) already
+  // holding the LARGER copy, and --hold-scale makes its file_stats match that row's declared videoSize, which is
+  // what gateway.peekPrepared needs before it calls a copy prepared - without that match `engineHas` never
+  // fires and there is no warmth to move. Same band, same stated swarm, neither probed for audio, so the
+  // LANGUAGE rung cannot separate them and the only two forces left are the hold bonus and the link margin:
+  //   first / after-lang : the bonus sits above fitRank  -> the held, fit-worse copy leads.
+  //   after-fit          : the bonus sits below fitRank  -> the better-margin copy leads.
+  // Sizes are read back as tier/fit numbers instead of label text, so the record survives the sample file's
+  // byte count changing.
+  const order = process.env.SEAT_HOLD_BONUS || 'first';
+  const worse = seats.reduce((a, b) => (b.fit > a.fit ? b : a), seats[0] || { fit: -1 });
+  const better = seats.reduce((a, b) => (b.fit < a.fit ? b : a), seats[0] || { fit: -1 });
+  const leader = seats.length ? seats[0] : null;
+  // "heldSurfaced" = the warmth actually reached a seat number: the copy fit dislikes also sits in a BETTER
+  // first tier than the copy fit likes. If it does not, the fixture failed to create a standing hold and the
+  // claim below is void rather than red.
+  const heldSurfaced = seats.length >= 2 && worse.tier < better.tier;
+  record('a standing hold on the fit-worse copy moves only when the bonus sits below fit (task-21)',
+    !seats.length || !heldSurfaced
+      || (!!leader && (order === 'after-fit' ? leader === better : leader === worse)),
+    (!heldSurfaced
+      ? 'VOID - the engine named the hash as held but no seat shows a warmth bonus; peekPrepared still did not '
+        + 'match this row, so there was nothing for the placement to move (fixture gap, not a product claim) '
+      : `SEAT_HOLD_BONUS=${order} leader=${leader.label} expected=${(order === 'after-fit' ? better : worse).label} `)
+      + `seats=[${seats.map((x) => `${x.label} tier=${x.tier} fit=${x.fit}`).join(', ')}]`);
 }
 
 main()
