@@ -244,6 +244,51 @@ ok('an empty ask never matches a track that names no language',
     'reassertAudioRanking must move selectedAudioId/pendingAudio to the row its own language names');
 }
 
+// The cold start is a fixture, not a hope. `fixtures-ap-cold/` is `fixtures-ap/` byte for byte in its play
+// answers — same media, same ordered lists — with the hub told to wait before answering for the profile, so
+// a preference arriving after prepare is a case the proof can drive instead of a race it might one day hit.
+{
+  const coldPath = path.join(APP, 'assets/fixtures-ap-cold/prefs.json');
+  const srvSrc = fs.readFileSync(path.join(REPO, 'app/src/main/java/com/scenix/tv/core/FixtureServer.kt'), 'utf8');
+  const proofSrc = fs.readFileSync(path.join(REPO, 'scripts/audio-pref-proof.mjs'), 'utf8');
+  ok('a fixture set exists whose profile answer is deliberately late',
+    fs.existsSync(coldPath) && JSON.parse(fs.readFileSync(coldPath, 'utf8'))._delayMs >= 1500,
+    'fixtures-ap-cold/prefs.json must carry a `_delayMs` long enough to lose the race against prepare');
+  if (fs.existsSync(coldPath)) {
+    const cold = JSON.parse(fs.readFileSync(coldPath, 'utf8'));
+    const instant = JSON.parse(fs.readFileSync(path.join(APP, 'assets/fixtures-ap/prefs.json'), 'utf8'));
+    ok('the late-answer household asked for the same lists as the instant one',
+      JSON.stringify(cold.prefs.audioLanguages) === JSON.stringify(instant.prefs.audioLanguages) &&
+      JSON.stringify(cold.prefs.subtitleLanguages) === JSON.stringify(instant.prefs.subtitleLanguages),
+      `${JSON.stringify(cold.prefs)} vs ${JSON.stringify(instant.prefs)}`);
+    const coldHome = fs.readFileSync(path.join(APP, 'assets/fixtures-ap-cold/home.json'), 'utf8');
+    ok('and nothing else about it differs — the delay is the whole experiment',
+      coldHome === fs.readFileSync(FIXTURE, 'utf8'),
+      'fixtures-ap-cold/home.json must stay byte-identical to fixtures-ap/home.json');
+    ok('the fixture hub honours the delay and caps it so no run can hang on it',
+      /optLong\("_delayMs"/.test(srvSrc) && /coerceIn\(0L, 5_000L\)/.test(srvSrc),
+      'FixtureServer must read `_delayMs` with an upper bound');
+    ok('the proof drives that race and asks whether the late order survives',
+      /pin\('fixtures-ap-cold'\)/.test(proofSrc) && /AUDIO PREF src=none/.test(proofSrc) &&
+      /want=hin/.test(proofSrc),
+      'a scenario must assert both that the race happened and what plays afterwards');
+  }
+}
+
+// A late answer must be as readable as an early one. The prepare-time span says which language this copy
+// cannot speak; if the rerank span says nothing, a run cannot tell "the copy refused the ask" from "nobody
+// had asked yet" — measured 06:47 IST on emulator-5556 over a Tamil-only copy, where the only verdict in the
+// log read `missing=-`.
+{
+  const rerankBody = funBody(src, PLAYER, 'private fun reassertAudioRanking');
+  ok('a ranking that arrives after the first frame still records what the copy is missing',
+    /" missing="/.test(rerankBody) && /askOrder\(\)/.test(rerankBody),
+    'the rerank span needs the same want/copy/missing fields as the prepare span');
+  ok('and it does not rewrite what the viewer was already told',
+    !/audioUnmetLang =/.test(rerankBody),
+    'a late re-rank computes its own verdict; audioUnmetLang belongs to the announcement that already ran');
+}
+
 const fix = JSON.parse(fs.readFileSync(FIXTURE, 'utf8'));
 const fixEng = JSON.parse(fs.readFileSync(FIXTURE_ENG, 'utf8'));
 const prefsA = JSON.parse(fs.readFileSync(path.join(APP, 'assets/fixtures-ap/prefs.json'), 'utf8'));

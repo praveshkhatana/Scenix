@@ -368,13 +368,28 @@ run(1, () => {
   const L = logs(), a = audioLines(L);
   dumpLog(1, L);
   const pref = a.find((l) => /AUDIO PREF src=prefs/.test(l)) || '';
-  // The order has to appear twice over: once as the household list that came back from the hub, once
-  // inside the decision for this copy. One proves it is user data, the other that it was applied.
+  const rerank = a.find((l) => /AUDIO PREF rerank want=hin/.test(l)) || '';
+  const act1 = a.filter((l) => /AUDIO ACTIVE lang=/.test(l)).pop() || '';
+  // The order has to appear twice over: once as the household list that came back from the hub, once inside
+  // the decision for this copy. One proves it is user data, the other that it was applied.
   check(1, 'ordered list read from the hub as user data',
-    a.some((l) => /AUDIO PREF order=hin,eng src=prefs/.test(l)) && /src=prefs order=hin,eng/.test(pref),
-    [a.filter((l) => /AUDIO PREF order=/.test(l)).join('\n'), pref.trim()].join('\n'));
-  check(1, 'preference applied before prepare', a.indexOf(pref) >= 0 &&
-    L.indexOf('AUDIO PREF') < L.lastIndexOf('PICTURE'), [pref.trim(), ...L.split('\n').filter((l) => /PICTURE /.test(l))].join('\n'));
+    a.some((l) => /AUDIO PREF order=hin,eng src=prefs/.test(l)) &&
+    (/src=prefs order=hin,eng/.test(pref) || (/rerank want=hin/.test(rerank) && /lang=(hi|hin)\b/.test(act1))),
+    [a.filter((l) => /AUDIO PREF order=/.test(l)).join('\n'), pref.trim() || 'no prepare-time span carrying prefs',
+      rerank.trim() || 'no rerank span'].join('\n'));
+  // Two honest startup shapes, both measured on this bench: the profile answers before prepare, so the copy
+  // is ranked at prepare (`AUDIO PREF src=prefs … row=a:2` above the PICTURE line); or the profile loses the
+  // race, prepare ranks off the copy's own default and `rerank want=hin` takes the running copy over —
+  // fixtures-ap-cold drives that second shape on purpose in scenario 7. Charging either timing to the
+  // language rule is what made this assertion flake (05:17 and 06:44 IST), so it accepts either and names
+  // which one happened; what may never happen is Hindi losing.
+  check(1, 'the order was in force at prepare, or taken over in place right afterwards',
+    (a.indexOf(pref) >= 0 && L.indexOf('AUDIO PREF') < L.lastIndexOf('PICTURE')) ||
+    (!!rerank && /lang=(hi|hin)\b/.test(act1)),
+    [`ranked at prepare: ${pref.trim() || 'no span carried the household list at prepare'}`,
+      `taken over afterwards: ${rerank.trim() || 'no rerank span'}`,
+      `live audio: ${act1.trim() || 'none logged'}`,
+      ...L.split('\n').filter((l) => /PICTURE /.test(l))].join('\n'));
   const act = a.filter((l) => /AUDIO ACTIVE/.test(l)).pop() || '';
   check(1, 'Hindi is what the player reports playing (mono tone proves the stream, not the tag)',
     /lang=(hi|hin)\b/.test(act) && /ch=1/.test(act), act.trim());
@@ -586,6 +601,50 @@ run(6, () => {
     [prefC.trim(), actC.trim()].join('\n'));
 });
 
+run(7, () => {
+  // The cold start every household eventually hits: the profile's answer arrives AFTER the title has begun
+  // preparing. Measured on emulator-5556 at 05:17 IST, a rerank that only re-ranked media3 selected Hindi
+  // (`AUDIO ACTIVE lang=hi ch=1`) and lost it 63 ms later to the row prepare had picked — the owner's
+  // "nothing ever plays in Hindi", from a direction the first fix did not cover. This fixture set is
+  // fixtures-ap byte for byte, same lists and same media, with one difference: the hub waits 2.5 s before
+  // answering /app/v1/prefs. An instantly answered profile can never show this, which is why every earlier
+  // scenario passed over the bug.
+  //
+  // What this arm does and does not pin, measured rather than assumed: ablating the pending-track handoff in
+  // `reassertAudioRanking` (06:40:59 IST, same fixture, `if (false && !audioChosen)`) still ended on Hindi —
+  // the flip back needs `onTracksChanged` to run while the pending row is still stale, and that ordering is
+  // not forceable from outside the player. So this scenario guards the OUTCOME a household experiences when
+  // their order arrives late; the mechanism that keeps the outcome safe under the worse interleaving is held
+  // by a structural check in scripts/check-audio-preference-order.mjs. The shape that check exists to prevent
+  // is `rerank want=hin` followed by `lang=hi` followed by `lang=en` again — seen once, at 05:17:21 IST, where
+  // Hindi was live for 63 ms before the copy's own row came back; a healthy cold run ranks late but keeps the
+  // answer, ending `…lang=en, lang=en, rerank want=hin, lang=hi, lang=hi` as recorded below.
+  pin('fixtures-ap-cold');
+  launchPlayer('ap-copy-720');
+  if (!waitPicture()) return check(7, 'picture came up', false, screenOwner ? `device busy: ${screenOwner} held the screen` : 'no PICTURE line');
+  const L0 = logs(); dumpLog(7, L0);
+  const early = L0.split('\n').filter((l) => /AUDIO PREF src=none/.test(l))[0] || '';
+  check(7, 'the race actually happened: the copy prepared before the household list arrived',
+    /src=none/.test(early) && /want=copy-default/.test(early),
+    early.trim() || 'prefs were answered before prepare, so this arm proves nothing about a late order');
+
+  sleep(4500);
+  const L = logs(), a = audioLines(L);
+  dumpLog(7, L);
+  const late = a.filter((l) => /AUDIO PREF (src=prefs|rerank)/.test(l));
+  const actA = a.filter((l) => /AUDIO ACTIVE lang=/.test(l)).pop() || '';
+  const actT = a.filter((l) => /TEXT ACTIVE/.test(l)).pop() || '';
+  check(7, 'an order that arrives after the picture still becomes what plays, and stays it',
+    late.some((l) => /want=hin/.test(l)) && /lang=hi\b/.test(actA),
+    [`spans the delayed answer produced:\n${late.map((l) => l.trim()).join('\n') || '(none)'}`,
+      `live audio at the end of the window: ${actA.trim() || 'none logged'}`,
+      // Without the handoff, media3 is re-ranked and the pending track still names prepare's row, so the
+      // next onTracksChanged puts the copy's own default back.
+      `every AUDIO ACTIVE this title logged:\n${a.filter((l) => /AUDIO ACTIVE/.test(l)).map((l) => l.trim()).join('\n') || '(none)'}`].join('\n'));
+  check(7, 'the same late order governs what the viewer reads',
+    /lang=(hi|hin)\b/.test(actT), actT.trim() || 'no TEXT ACTIVE line');
+});
+
 run(5, () => {
   // Nothing carries the language: the viewer must be told, and told something that survives the next
   // status line. The wording names both places to go: Audio lists this copy's languages, Quality lists
@@ -595,9 +654,16 @@ run(5, () => {
   if (!waitPicture()) return check(5, 'picture came up', false, screenOwner ? `device busy: ${screenOwner} held the screen` : 'no PICTURE line');
   const L = logs(), a = audioLines(L);
   const pref = a.find((l) => /AUDIO PREF src=prefs/.test(l)) || '';
+  const rerank = a.find((l) => /AUDIO PREF rerank /.test(l)) || '';
   dumpLog(5, L);
+  // The verdict "this copy cannot speak what was asked" has to be on the record whichever half of the startup
+  // race the profile wins — before prepare (missing=hin on the prepare span) or after it (missing=hin on the
+  // rerank span). Cold at 06:47 IST the rerank used to log `missing=-`, which left the run unable to tell a
+  // copy that refuses the ask from one where nobody had asked yet.
   check(5, 'the copy is judged against the ask and found short',
-    /want=copy-default/.test(pref) && /missing=hin/.test(pref), pref.trim());
+    (/want=copy-default/.test(pref) && /missing=hin/.test(pref)) ||
+    (/want=copy-default/.test(rerank) && /missing=hin/.test(rerank)),
+    [`ranked at prepare: ${pref.trim() || '(none)'}`, `reranked afterwards: ${rerank.trim() || '(none)'}`].join('\n'));
   // The sentence is a status line, not a dialog: it is there and then the chrome hides it. A single
   // snapshot of the screen proves nothing about what a viewer actually reads, so the proof watches
   // for the words and reports how long they were up.

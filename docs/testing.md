@@ -86,7 +86,7 @@ no registration step anywhere.
 | `scripts/check-fullscreen-budget.mjs` | quick | the full-screen layer rule enforced at pack-validation time: at most one full-screen bitmap plus one gradient veil, static during scroll, inside the measured GPU budget |
 | `scripts/check-probe-line-contract.mjs` | quick | the probe's log lines still match what `tvjank.mjs` parses — real captured lines as fixtures, so a renamed metric fails here instead of printing an empty section and looking smooth |
 | `scripts/check-row-plate-reuse.mjs` | quick | a focus change must not re-buy the plate it is painting (the shared builders used to allocate a drawable inside `onFocus`) |
-| `hub/test/audio-mix-pinned-band.mjs` | quick | a pinned resolution keeps its picture and borrows its sound from another copy — **and** when nothing anywhere carries the language, the band still does not move and the answer names why: `no-mix-binary`, `handed-to-device-engine`, `claimed-not-proven`, `no-donor-for-that-language` ([hub/index.js:5228-5233](hub/index.js#L5228-L5233); the vocabulary itself is listed under "What the P2P fixture proves"); the refusal groups assert the same name in the JSON answer (`quality.mixBlocked`) *and* in the `AUDIO MIX BLOCKED` log line, so a silent downgrade cannot pass either channel — six groups now, the last booting the hub with `FFMPEG_BIN` pointed at a nonexistent file and demanding `mixBlocked=no-mix-binary`, no `audioMix`, band still `1080p` |
+| `hub/test/audio-mix-pinned-band.mjs` | quick | a pinned resolution keeps its picture and borrows its sound from another copy — **and** when nothing anywhere carries the language, the band still does not move and the answer names why: `no-mix-binary`, `handed-to-device-engine`, `claimed-not-proven`, `no-donor-for-that-language` ([hub/index.js:5228-5233](hub/index.js#L5228-L5233); the vocabulary itself is listed under "What the P2P fixture proves"); the refusal groups assert the same name in the JSON answer (`quality.mixBlocked`) *and* in the `AUDIO MIX BLOCKED` log line, so a silent downgrade cannot pass either channel — **seven** groups as of `dd2c5ce`, pressing three of the four refusal causes — group 3 `no-donor-for-that-language`, a hub booted with `FFMPEG_BIN` pointed at a nonexistent file for `no-mix-binary`, and title `imdb:tt0000011` (its own name asserts Hindi, no ffprobe to check it) for `claimed-not-proven`; `handed-to-device-engine` is left unpressed here on purpose because the fixture runs `GATEWAY=off` so every byte window stays inspectable |
 | `hub/test/audio-preference-user-data.mjs` | quick | the household's audio order arrives as user data, never as a hardcoded list |
 | `hub/test/quality-grade.mjs` | quick | one release name means one thing everywhere in the hub (SDRip / DVD / CAM grading) |
 | `hub/test/quality-tier-choice.mjs` | quick | the ranking rule honours the picture level the viewer picked for that title, `auto` vs a chosen band |
@@ -317,6 +317,15 @@ and are deliberately **stable identifiers, not human sentences**:
 | `claimed-not-proven` | the release name claimed the language but the file does not carry it, so the donor search never ran unless the viewer forced the mix |
 | `no-donor-for-that-language` | nothing anywhere carries that language |
 
+Coverage of those names, stated rather than assumed (`dd2c5ce`, checked by reading the gate): `no-donor-for-that-language`
+pressed by group 3; `no-mix-binary` pressed by a hub booted with `FFMPEG_BIN` aimed at a nonexistent file; `claimed-not-proven`
+pressed against `imdb:tt0000011`, one copy whose filename asserts Hindi on a box that cannot read the file back. **`handed-to-device-engine`
+is not pressed anywhere** — it needs `out.mode === CLIENT_TORRENT_MODE`, and the mix fixture runs `GATEWAY=off` deliberately
+([hub/test/audio-mix-pinned-band.mjs:292-293](hub/test/audio-mix-pinned-band.mjs#L292-L293)); the three-line assertion belongs in
+the client-handoff gate (`scripts/check-client-torrent-handoff.mjs`), and an unpressed id is exactly the kind of contract that
+goes stale quietly.
+
+
 Assert **both** channels or neither: the same token has to appear in the JSON answer (`quality.mixBlocked`) *and* in the
 `AUDIO MIX BLOCKED` log line. A change that moves one while the other still claims success is exactly how "we quietly
 moved you down a band" survives review — see `hub/test/audio-mix-pinned-band.mjs`, whose refusal group does both. The
@@ -533,6 +542,21 @@ label honest: the ladder had been filed at "~20 s" long after it last cost that 
 is back in the quick tier (`be88cd5`) where a one-second gate belongs, and quick sweeps on this box went from 49/53 to
 **49/54** with the ladder measured and passing. Re-measure any tier label older than a few weeks before trusting the
 skip, and quote tiers when reporting a count.
+
+Adding a copy to a fixture changes what the *other* groups are asserting. playback-map appended a third copy to the
+pairing title and silently moved the seats that groups 2 and 3 assert on, because the add-on now answers per title — the
+same run went green while measuring something else. A fixture's cardinality is part of its contract: when a title gains or
+loses a copy, re-read every group that asserts a count (seats, rows, candidate lists) rather than only the new one, and have
+those assertions print the counts they saw so a shift is visible in the log instead of inferred later.
+
+A mistyped body key makes a press re-test a different title and report success. The new press sent `id:` where the hub reads
+`identity:`; unknown fields are ignored rather than rejected, so group 7 was quietly pressing whatever title the route falls
+back to — green, for hours, about the wrong thing — until the JSON was read back and named the identity it had actually
+answered ([hub/test/audio-mix-pinned-band.mjs:294](hub/test/audio-mix-pinned-band.mjs#L294) now sends `identity:`). Rule for any
+gate against this hub: before asserting properties of an answer, assert that the answer is **about what you asked** — echo the
+`identity`/`hash` back — because a route that ignores unknown fields turns a typo into a passing test rather than a failed one.
+Same shape as a script whose helper returns a new string while the caller drops it: the report says success, and it is success
+about something other than what the code names.
 
 An unreachable reason string still passes its contract. `no-mix-binary` sat in the hub's vocabulary for its whole life
 without being reachable on any shelf that names its languages: the donor search asked for a copy, never for whether this

@@ -112,8 +112,21 @@ class FixtureServer private constructor(
             path == "/app/v1/progress" -> res.json(200, JSONObject().put("ok", true))
 
             path == "/app/v1/prefs" -> {
-                val prefs = sibling("prefs.json").optJSONObject("prefs")
-                    ?: sibling("prefs.json")
+                val file = sibling("prefs.json")
+                val prefs = file.optJSONObject("prefs") ?: file
+                // `_delayMs` reproduces the cold start a real household eventually hits: the title is already
+                // preparing while the profile's answer is still in flight, which is the only way a fixture can
+                // show whether a preference arriving LATE still governs what plays. An instantly-answered
+                // profile hides that forever — measured on emulator-5556 at 05:17 IST, where a late order was
+                // applied and then undone by the row prepare had picked. Capped so no run can hang on it.
+                val delay = file.optLong("_delayMs", 0L).coerceIn(0L, 5_000L)
+                if (delay > 0) {
+                    try {
+                        Thread.sleep(delay)
+                    } catch (_: InterruptedException) {
+                        Thread.currentThread().interrupt()
+                    }
+                }
                 res.json(
                     200,
                     JSONObject().put("profile", query["profile"] ?: prefs.optString("profile"))

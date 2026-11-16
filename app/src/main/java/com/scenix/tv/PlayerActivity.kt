@@ -1187,8 +1187,17 @@ class PlayerActivity : Activity() {
                 applyPendingTracks()
             }
         }
+        // The same fields as the prepare-time span, so the ask-vs-copy verdict is legible whichever half of
+        // the startup race the answer wins. A late arrival used to log only `missing=-` anywhere in the run,
+        // which left a proof unable to tell "this copy cannot speak Hindi" from "nobody had asked yet" —
+        // measured on emulator-5556 at 06:47 IST over the Tamil copy. Computed locally rather than stored:
+        // `audioUnmetLang` belongs to the play-answer that announced itself, and a late re-rank must not
+        // rewrite what the viewer was already told.
+        val order = askOrder()
+        val unmet = if (want == null && !audioChosen && order.isNotEmpty()) order.first() else ""
         Log.i(TAG, "AUDIO PREF rerank want=" + (want ?: "copy-default") +
-            " copy=" + rows.joinToString(",") { it.language.ifBlank { "und" } })
+            " copy=" + rows.joinToString(",") { it.language.ifBlank { "und" } } +
+            " missing=" + unmet.ifBlank { "-" })
     }
 
     /** The subtitle rows of one copy exactly as the hub recorded them — same shape, different namespace. */
