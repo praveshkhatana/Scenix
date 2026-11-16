@@ -660,6 +660,19 @@ gate against this hub: before asserting properties of an answer, assert that the
 Same shape as a script whose helper returns a new string while the caller drops it: the report says success, and it is success
 about something other than what the code names.
 
+**A negative result is only as wide as the pattern that produced it.** The claim "nothing in `app/` renders the mix vocabulary" came from
+grepping `mixedFrom|mixBlocked` — both genuinely **0** hits — while the sibling token `audioMix` returns **8**, including
+[PlayerActivity.kt:3387](app/src/main/java/com/scenix/tv/PlayerActivity.kt#L3387) rendering `"mixed from " + audioMix.source`, reads at
+[:1620](app/src/main/java/com/scenix/tv/PlayerActivity.kt#L1620)/[:4760](app/src/main/java/com/scenix/tv/PlayerActivity.kt#L4760) and sends
+at :843/:3447/:3456. Accurate after the correction: the viewer already learns a sound came from *somewhere*; what nobody in `app/` reads is
+**which copy** (`quality.mixedFrom`) and **why a pairing was refused** (`mixBlocked`). Rule for any absence claim here: name the whole
+**token family** you searched and report per-token counts rather than one combined pattern — if a mechanism has a request side, a response
+side and an on-screen side, grep all three vocabularies before writing "nobody reads it". This is the negative-space twin of every entry in
+this section: a mistyped key pressing the other title, a helper whose return value is dropped, a cause string no code path can reach — each
+one a confident statement about a surface that was not the one named.
+
+about something other than what the code names.
+
 An unreachable reason string still passes its contract. `no-mix-binary` sat in the hub's vocabulary for its whole life
 without being reachable on any shelf that names its languages: the donor search asked for a copy, never for whether this
 box could remux, so the mixer-missing case was pre-empted by a promise (`out.remux.mixedAudio = !!donor`) and only an
