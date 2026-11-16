@@ -1244,12 +1244,32 @@ function nameList(v) {
     .slice(0, 12);
 }
 
+/**
+ * Tokens that mean "no language" rather than naming one. An addon that answers "n/a" is saying it does
+ * not know, and a rule that treats that as a language claim will read it as a second, contradictory
+ * language — which is how a title whose only real claim was one word became two and got dropped.
+ */
+const LANG_PLACEHOLDERS = new Set([
+  'n/a', 'na', 'none', 'null', 'nil', 'unknown', 'unk', 'undefined', '-', '--', '?', 'x',
+  'und', 'mis', 'zxx', 'qaa', 'mul', 'zxx',
+]);
+
+/**
+ * The language codes this hub recognises. ISO-639-3 is three letters, so anything that is not three
+ * letters is a name (looked up in the table) or nothing at all — and "n/a" is three characters that are
+ * not three letters, which is exactly why it used to slip through as if it were a language.
+ */
+function isLangCode(token) {
+  return /^[a-z]{3}$/.test(token);
+}
+
 function langCodes(raw) {
   if (!raw) return null;
   const list = (Array.isArray(raw) ? raw : String(raw).split(/[,;]/))
     .map((s) => String(s).trim().toLowerCase())
     .filter(Boolean)
-    .map((s) => LANG_NAME_TO_CODE[s] || (s.length === 3 ? s : null))
+    .filter((s) => !LANG_PLACEHOLDERS.has(s))
+    .map((s) => LANG_NAME_TO_CODE[s] || (isLangCode(s) ? s : null))
     .filter(Boolean);
   return list.length ? [...new Set(list)] : null;
 }
