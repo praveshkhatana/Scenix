@@ -59,6 +59,15 @@ function braceSlice(src, from) {
   return '';
 }
 
+// Drop whole-line comments from an extracted window. A record body with an explanation inside it reads as a
+// shrunken record to a key scraper — measured when task-22 parked prose between `linkedMapOf(` and its first key
+// and three of this gate's checks went red over nothing being removed. The author moved the prose out; this makes
+// the scraper indifferent to where the next author puts it. Trailing comments after a key are left alone because
+// they cannot hide a key.
+function stripComments(text) {
+  return text.split('\n').filter((line) => !/^\s*(\/\/|\*|\/\*)/.test(line)).join('\n');
+}
+
 // A bounded slice after a declaration, for expression-body Kotlin functions that have no block to match.
 function windowAfter(src, declRegex, span) {
   const m = src.match(declRegex);
@@ -87,12 +96,12 @@ const lhSrc = read(LH);
 
 // Keys the hub returns from qualityBody ([hub/index.js:2934](../hub/index.js#L2934)); indentation-anchored so a
 // nested literal's keys are not mistaken for the answer's own.
-const hubQualityKeys = keys(bodyOf(hubSrc, /function qualityBody\(/).matchAll(/^ {4}([a-zA-Z]\w*):/gm));
+const hubQualityKeys = keys(stripComments(bodyOf(hubSrc, /function qualityBody\(/)).matchAll(/^ {4}([a-zA-Z]\w*):/gm));
 ok(`hub qualityBody enumerates ${hubQualityKeys.length} keys: ${hubQualityKeys.join(', ')}`);
 if (hubQualityKeys.length < 6) bad('the hub side of the comparison has to keep finding its own keys', 'hub qualityBody parsed to too few keys — the builder was renamed or reindented');
 
 // Keys standalone puts into the same object ([core/QualityFacts.kt](../app/src/main/java/com/scenix/tv/core/QualityFacts.kt)).
-const saQualityKeys = keys(bodyOf(kfSrc, /fun qualityBody\(/).matchAll(/out\["(\w+)"\]/g));
+const saQualityKeys = keys(stripComments(bodyOf(kfSrc, /fun qualityBody\(/)).matchAll(/out\["(\w+)"\]/g));
 ok(`standalone qualityBody enumerates ${saQualityKeys.length} keys: ${saQualityKeys.join(', ')}`);
 if (saQualityKeys.length < 6) bad('the standalone side keeps answering a quality block', 'QualityFacts.qualityBody parses to too few keys — renamed or replaced');
 
@@ -151,7 +160,7 @@ else bad('the hub facts record is readable by this gate', `parsed only ${hubFact
 
 // Kotlin expression-body function: `fun rowFacts(f: Facts): Map<String, Any?> = linkedMapOf(...)`, so there is no
 // brace to match — take the window after the declaration and prove it is still the function we think it is.
-const rowFactsWindow = windowAfter(kfSrc, /fun rowFacts\(/, 900);
+const rowFactsWindow = stripComments(windowAfter(kfSrc, /fun rowFacts\(/, 1200));
 if (!/linkedMapOf<String, Any\?>\(/.test(rowFactsWindow)) bad('the standalone facts mirror is still a key-named map',
   'QualityFacts.rowFacts no longer builds a linkedMapOf of named keys — this gate would compare nothing');
 const saFactKeys = keys(rowFactsWindow.matchAll(/"(\w+)"\s+to/g));
@@ -178,8 +187,17 @@ if (!inventedFacts.length) ok('standalone invents no facts key the hub never nam
 else if (inventedFacts.every((k) => ['peers'].includes(k))) ok(`the only standalone-side extra is ${inventedFacts.join(', ')} — a real field on both backends, sourced differently (peersOf(s) hub-side)`);
 else bad('the facts mirror adds nothing the hub does not also state', `one-sided keys: ${inventedFacts.join(', ')}`);
 
+// Numbers have to agree too, not only names. Kotlin models ranks as Doubles (1440p sits at 4.5 between 1080p and
+// 4K) while JavaScript has one number type and writes 1080p's rank as `4`; mirroring that field naively would put
+// `4.0` on a television's wire beside the hub's `4` — same value, different bytes, and any reader comparing text
+// sees a divergence that is not a bug. The coercion lives in rowFacts, so pin that it is still there.
+const rankLines = rowFactsWindow.match(/"bandRank"[^\n]*/g) || [];
+if (!rankLines.length) bad('a TV row still states the level rank', 'rowFacts no longer emits bandRank — the gap this gate reported has come back');
+else if (/toInt\(\)/.test(rankLines[0])) ok('ranks are serialised so both backends print the same bytes (whole rank -> Int, a half-step keeps its decimal)');
+else bad('bandRank is coerced before it is written', `rowFacts writes ${rankLines[0].trim()} — a Double prints 4.0 where the hub prints 4, and key-name parity hides that`);
+
 // Row-level merge: an alternatives[] row is the explicit puts plus rowFacts, nulls made literal.
-const altBodyKt = bodyOf(lhSrc, /private fun alternativesJson\(/);
+const altBodyKt = stripComments(bodyOf(lhSrc, /private fun alternativesJson\(/));
 const saAltPuts = keys(altBodyKt.matchAll(/\.put\("(\w+)"/g));
 const saAltKeys = Array.from(new Set(saAltPuts.concat(saFactKeys)));
 ok(`standalone alternatives[] rows answer ${saAltKeys.length} keys once rowFacts is merged in (${saAltKeys.sort().join(', ')})`);
@@ -191,8 +209,13 @@ if (!altMissing.length) ok('a standalone row carries the per-copy fields the she
 else bad('alternatives[] rows carry band/grade/resolution/peers on both backends', `missing standalone-side: ${altMissing.join(', ')}`);
 
 // The scraped playlist label keeps an honest name without breaking the reader that predates the rename.
-if (saAltKeys.includes('playlistQuality') && saAltKeys.includes('quality')) ok('the scraped label is named honestly (`playlistQuality`) without breaking the reader that still asks for `quality`');
-else bad('the shared word is disambiguated in both directions', `row keys now: ${saAltKeys.join(', ')} — expected both playlistQuality and quality`);
+// One deliberate asymmetry, stated with its reason. The alias beside `playlistQuality` was kept while a reader
+// still needed it; audio-pref retired that reader at `c9a0855` (row prose now reads playlistQuality -> label ->
+// provider, proven on device by a pair of rows: one carries the scraped name, its neighbour has none and still
+// renders its old label), so a television row must NOT answer `quality` — that word means the decision object at
+// the top of the very same answer, and an unread alias would keep the overload alive.
+if (saAltKeys.includes('playlistQuality') && !saAltKeys.includes('quality')) ok('the scraped label answers as `playlistQuality` alone; no row-level `quality` competes with the decision object');
+else bad('the shared word stays single-meaning on a TV row', `row keys now: ${saAltKeys.join(', ')} — expected playlistQuality and NOT quality`);
 
 // ---------------------------------------------------------------- mix-refusal vocabulary
 

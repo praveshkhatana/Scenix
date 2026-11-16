@@ -1740,12 +1740,14 @@ class LocalHub private constructor(context: Context) {
                 .put("provider", src.provider)
                 .put("label", src.label)
                 .put("kind", src.kind)
-                // The add-on's own words about size, kept under a name that says so. `quality` stays for
-                // every reader that already uses it — the player's failover and the web rows — because a
-                // token that means "a scraped playlist label" on a row and "the decision object" at the top
-                // of the answer is precisely the confusion this parity pass exists to end.
+                // The add-on's own words about size, kept under a name that says so. The alias this used to
+                // also go out under — `quality` — is retired on this backend: audio-pref switched the row's
+                // prose to read `playlistQuality` with `label` then `provider` behind it (`c9a0855`, proven on
+                // device where one row shows the scraped name and its neighbour, which has no such field, still
+                // renders its old label), and nothing on a television now asks a row for `quality`. Keeping it
+                // would have preserved exactly the overload this parity pass was run to end: one word meaning a
+                // scraped label on a row and the decision object at the top of the same answer.
                 .put("playlistQuality", src.quality)
-                .put("quality", src.quality)
                 .put("mode", src.mode)
                 .put("sizeBytes", src.sizeBytes)
                 .put("score", src.score)

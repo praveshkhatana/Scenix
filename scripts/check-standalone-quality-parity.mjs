@@ -89,8 +89,21 @@ for (const key of ['band', 'bandRank', 'bandFrom', 'grade', 'gradeName', 'gradeR
 }
 check(/peers = if \(peersRaw == null \|\| peersRaw < 0\) null else peersRaw/.test(facts),
   'an uncounted swarm stays null; a counted zero stays zero');
-check(/"playlistQuality", src\.quality/.test(hub) && /"quality", src\.quality/.test(hub),
-  'the scraped label gets a name that says what it is, and readers that already use `quality` keep working');
+// The alias is gone rather than merely renamed alongside: on this backend a row must not answer `quality` at
+// all, because that word means the decision object at the top of the same answer. Specific to `src.quality` —
+// LocalHub puts a key called `quality` in other structures (add-on stream rows, live variants) where it has
+// always meant the scraped label, and those are not this contract.
+// Scoped to the alternatives body by name, not by a fixed-size window: LocalHub puts a key called `quality` in
+// four other structures (add-on stream rows at :457, live variants at :812/:1795, the sources shelf at :2674, and
+// the inverted toggle answer at :1858) where it has always meant something else again, and a whole-file regex
+// would report this contract as broken for all of them.
+const altStart = hub.indexOf('fun alternativesJson(');
+const altEnd = hub.indexOf('private fun', altStart + 1);
+const altBody = altStart >= 0 ? hub.slice(altStart, altEnd > altStart ? altEnd : altStart + 2000) : '';
+check(/"playlistQuality", src\.quality/.test(altBody), 'an alternatives row names the scraped label for what it is');
+check(!/put\("quality", src\.quality\)/.test(altBody),
+  'and answers no row-level `quality` to compete with the decision object at the top of the same answer');
+check(altStart >= 0 && altBody.length > 200, 'the alternatives builder was found — this check compared something');
 
 // ---- 6. an explicit tier is honoured absolutely ------------------------------------------------------
 check(/QualityFacts\.seatForTier\(fresh\.map \{ factsOf\(it\) \}, pinTier\)/.test(hub),
