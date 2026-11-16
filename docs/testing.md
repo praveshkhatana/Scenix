@@ -82,6 +82,14 @@ no registration step anywhere.
 | `scripts/check-srt-format-sniff.js` | quick | subtitle format sniffing distinguishes SRT from WebVTT |
 | `scripts/check-stall.mjs` | quick | the freeze rule fires when bytes stop, not when buffering is slow |
 | `scripts/check-standalone-addon-boundary.js` | quick | the APK-side add-on transport obeys the same boundary as the hub |
+| `scripts/check-audio-preference-order.mjs` | quick | the ordered audio preference honoured in source and fixture data; headless on purpose, and it covers text **and** audio in one file so "no language literal in a decision body" cannot be satisfied on one half and broken on the other (56 checks at `33cb5fd`) |
+| `scripts/check-fullscreen-budget.mjs` | quick | the full-screen layer rule enforced at pack-validation time: at most one full-screen bitmap plus one gradient veil, static during scroll, inside the measured GPU budget |
+| `scripts/check-probe-line-contract.mjs` | quick | the probe's log lines still match what `tvjank.mjs` parses — real captured lines as fixtures, so a renamed metric fails here instead of printing an empty section and looking smooth |
+| `scripts/check-row-plate-reuse.mjs` | quick | a focus change must not re-buy the plate it is painting (the shared builders used to allocate a drawable inside `onFocus`) |
+| `hub/test/audio-mix-pinned-band.mjs` | quick | a pinned resolution keeps its picture and borrows its sound from another copy |
+| `hub/test/audio-preference-user-data.mjs` | quick | the household's audio order arrives as user data, never as a hardcoded list |
+| `hub/test/quality-grade.mjs` | quick | one release name means one thing everywhere in the hub (SDRip / DVD / CAM grading) |
+| `hub/test/quality-tier-choice.mjs` | quick | the ranking rule honours the picture level the viewer picked for that title, `auto` vs a chosen band |
 | `scripts/check-standalone-web-boundary.mjs` | quick | the bundled web surface in standalone stays inside its boundary |
 | `scripts/check-studio-capture-safety.mjs` | quick | design-system capture cannot leak a real household address or key |
 | `scripts/check-theme-colours.mjs` | quick | eight hex digits are read as alpha+colour, never as one opaque value |
@@ -305,6 +313,8 @@ mechanism is the first thing to check, and the measurement to reproduce it is `-
 | `check-web-parity.mjs` | needs headless Chrome over CDP (:9343); a CI runner has no browser to install | `WEB_PARITY=1 node scripts/test-all.mjs --quick` (or `--full`) runs the quick subset strict (`--no-hub --themes scenix-dark,scenix-glass --views 390x844`, 10 probes ≈30 s). The whole matrix is 76 probes ≈3 min: `node scripts/check-web-parity.mjs` | Measured while a `--full --jobs 15` suite hammered the machine: **75/76 probes**, and the one red was a real layout fact, not a timeout — `scenix-kids @ 390x844`: *home: 1 control(s) a finger cannot hit: r trailer at 35,438x44x44 answered to feature-play-disc*. The same pack passed at 1280x800 and 1920x1080, and `scenix-glass @ 390x844` passed, so it is pack-and-width specific.
 | `check-builtin-engine.mjs` | its numbers are a property of the swarm, not of the code: zero reachable peers reads identically to a broken engine, so an honest failure here is not a PR blocker | `LIVE_SWARM=1 node scripts/test-all.mjs --only check-builtin-engine` (~4 min) — part of the release checklist. The offline half (`check-builtin-engine-offline.mjs`, 76 assertions over a hand-driven Swarm tick, no sockets) stays in `--quick`, so engine logic is still gated per PR |
 | `tvsweep.mjs`, `tvsweep-full.mjs`, `tvjank.mjs` | adb + a running emulator (they default to `emulator-5558`) | boot the AVD below and pass `-s emulator-5554` |
+| `tvparity.mjs`, `tvtrace.mjs` | device work the runner itself lists as "not discovered": a planned-overlay shelf compared against the eager one, and plain-`atrace` capture for one driven entry | by hand against an attached AVD |
+| `tvwalk.mjs`, `audio-pref-proof.mjs` | driven proofs, not gates — they need a booted AVD **and** this host's `adb reverse` of the clip-server port, so no CI runner can speak for them | `node scripts/tvwalk.mjs …`, `node scripts/audio-pref-proof.mjs` (prints its own reverse result and both reachability probes; see Android side) |
 | `webshot.mjs`, `webthemes.mjs`, `playproof.mjs` | Google Chrome at `/Applications/Google Chrome.app/…` and CDP 9333/9345 | launch Chrome with `--headless=new --remote-debugging-port=9333` |
 
 On macOS, an emulator for the device gates:
@@ -347,14 +357,34 @@ missing reverse names itself instead of being charged to the player.
 [scripts/audio-pref-proof.mjs](scripts/audio-pref-proof.mjs) does both — it prints
 `adb reverse tcp:8123: set|failed (…)` and then a device-side `nc` request against each spelling, reporting what each
 one answers — and it deliberately keeps the loopback URL in its fixture data, so the reverse stays load-bearing
-instead of a host-specific address hiding inside the APK.
+instead of a host-specific address hiding inside the APK. Now that the work is committed (`33cb5fd`) the anchors are safe:
+the reverse-plus-probe block is [scripts/audio-pref-proof.mjs:341-344](scripts/audio-pref-proof.mjs#L341-L344).
 
 An incremental `assembleDebug` can hand back yesterday's APK, and a green drive then says nothing about the code
 under review. The same proof snapshots the file it installs and prints the checksum next to the install line —
 `install proof-<hash>.apk md5=… size=…`, snapshot copied to `/tmp/audiopref` keyed on size+mtime — which makes
-"which build was driven" a fact a reviewer can check rather than an assumption about Gradle's incrementality. Any
+"which build was driven" a fact a reviewer can check rather than an assumption about Gradle's incrementality — that line
+is [scripts/audio-pref-proof.mjs:203](scripts/audio-pref-proof.mjs#L203) at `33cb5fd`, and audio-pref quotes the same md5
+in the commit message. Any
 harness that installs should identify the artifact it drove the same way; a green run over last night's binary is
 the most expensive kind of green, because it looks like a pass.
+
+A keyless `uiautomator dump` taken right after a sheet opens reads the window **behind** it. Measured twice on this box
+(audio-pref, 04:01 and 04:30 IST): the probe saw only playback chrome while the sheet was fully drawn, and the very next
+read — one that pressed a key first — saw all three columns. A fixed sleep does not fix it; the probe has to settle the
+window and re-read, **never pressing ENTER**, because ENTER is a selection. Print the window a dump actually describes
+when a sheet assertion comes up empty, so "we read the wrong window" is visible instead of "the app has no rows".
+
+Pressing a bottom-bar chip while another sheet owns the screen lands inside that sheet. Scenario 4 leaves the Audio sheet
+open, so a Subtitles press fell through to a Quality row, a second copy was prepared mid-assertion, and four subtitle
+assertions failed for a reason that had nothing to do with subtitles (`pref lines before=2 after=4; PICTURE 1→3`). Close
+whatever is open before opening what you want, and when an assertion about a sheet comes up empty print **which control
+was actually pressed** — otherwise the failure names the wrong feature and the next reader digs in the wrong layer.
+
+The measurement window can outlive the clip. These fixtures run ~45 s; one run spent enough seconds failing to read a
+sheet that the file ended, media3 re-prepared, and the log carried `restart=false` beside `PICTURE before=1 after=3` —
+the film running out charged to the pick being measured. Re-open the title immediately before measuring a pick, and
+treat any prepare/restart line inside the window as an invalid sample rather than a result.
 
 ## What CI runs (`.github/workflows/test.yml`)
 
