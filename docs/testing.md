@@ -335,6 +335,27 @@ type-check Kotlin against the Android APIs the way a compile does, and this sess
 The Gradle wrapper lives in `app/`, not the repo root. If a runner cannot bring Gradle up, the android job
 fails loudly rather than letting a green `Test` workflow be read as "the app was built".
 
+The device's own 127.0.0.1 lives inside the device. Measured on `emulator-5556` by audio-pref (2026-11-16):
+from `adb shell`, `nc -z 127.0.0.1 <port>` gets no answer, `nc -z 10.0.2.2 <port>` reaches a clip server running on
+this host, and the very same URL asked from the host returns `HTTP/1.1 200`. So a fixture whose stream URLs name the
+loopback address fails as **a player fault** — nothing paints, prepare stalls, the quality ladder never seeds — while
+nothing on the host is wrong. The two AVDs on this box disagree about it: one hands an app's 127.0.0.1 connection to
+the host alias by itself, the other keeps it inside the device, which is how the same gate can look device-dependent.
+Two rules for anything that streams from this machine: run `adb reverse tcp:<port> tcp:<port>` before launching the
+activity, and probe reachability **from inside the device** at both spellings, printing what each one answers, so a
+missing reverse names itself instead of being charged to the player.
+[scripts/audio-pref-proof.mjs](scripts/audio-pref-proof.mjs) does both — it prints
+`adb reverse tcp:8123: set|failed (…)` and then a device-side `nc` request against each spelling, reporting what each
+one answers — and it deliberately keeps the loopback URL in its fixture data, so the reverse stays load-bearing
+instead of a host-specific address hiding inside the APK.
+
+An incremental `assembleDebug` can hand back yesterday's APK, and a green drive then says nothing about the code
+under review. The same proof snapshots the file it installs and prints the checksum next to the install line —
+`install proof-<hash>.apk md5=… size=…`, snapshot copied to `/tmp/audiopref` keyed on size+mtime — which makes
+"which build was driven" a fact a reviewer can check rather than an assumption about Gradle's incrementality. Any
+harness that installs should identify the artifact it drove the same way; a green run over last night's binary is
+the most expensive kind of green, because it looks like a pass.
+
 ## What CI runs (`.github/workflows/test.yml`)
 
 - **node job**: checkout → Node from `.nvmrc` (falls back to 22) → `node scripts/check-js-syntax.js` →
