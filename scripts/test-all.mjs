@@ -29,6 +29,7 @@
 
 import { spawn, spawnSync } from 'node:child_process';
 import { readdirSync, readFileSync } from 'node:fs';
+import { contention } from './bench-lock.mjs';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
@@ -533,6 +534,18 @@ async function main() {
   const soloClock = solo.filter((check) => ISOLATED.has(check.name)).length;
   console.log(`test-all: ${solo.length} gate(s) will run alone at the end (${soloClock} judge wall-clock numbers, ` +
     `${solo.length - soloClock} hold a bench that only one harness can use at a time)`);
+  // The sweep only ever *peeks* at the bench (scripts/bench-lock.mjs): it never acquires, never waits, and never changes a
+  // verdict. A gate that goes red because another harness holds the screen would replace one ambiguity with another — a
+  // false regression — so contention is reported and the row still runs. Manual proofs are the ones that block-with-a-timeout,
+  // because there the human can act on the holder line.
+  const contested = contention();
+  if (contested.length) {
+    console.log(`test-all: bench already claimed by ${contested.length} other harness(es); bench gates still run, and a red on one may be contention:`);
+    for (const rec of contested) {
+      const age = Math.round((Date.now() - (Number(rec.acquiredAt) || Date.now())) / 1000);
+      console.log(`  ${rec.serial}: pid ${rec.pid ?? '?'} as "${rec.label ?? '?'}" for ${age}s${(rec.reverses || []).length ? ` (reverses ${(rec.reverses || []).map((r) => `${r.remote}->${r.local}`).join(' ')})` : ''}`);
+    }
+  }
   const queue = crowd.slice();
   const workers = Array.from({ length: Math.min(jobs, queue.length) }, async () => {
     while (queue.length) {
@@ -555,6 +568,7 @@ async function main() {
       // this one looked. They look identical in a sweep and cost very different triage, so the run says which to do
       // first — audio-pref measured 37/40 with three unrelated-looking reds against 5/5 twice on the same APK alone.
       console.log(`  bench-bound: re-run it by itself before calling this a regression — node scripts/test-all.mjs --only ${check.name.replace(/\.(mjs|cjs|js)$/, '')}`);
+      console.log('  who else has the bench right now: node scripts/bench-lock.mjs status');
     }
   }
 

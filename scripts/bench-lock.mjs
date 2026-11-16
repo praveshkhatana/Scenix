@@ -1,0 +1,241 @@
+#!/usr/bin/env node
+/*
+ * One screen, many harnesses: a per-serial bench lock.
+ *
+ * Why this exists, measured rather than imagined. audio-pref's full proof read 37/40 with three reds in one scenario
+ * ("copy row not found") while the *same APK* read 5/5 twice when run alone; the dump in the red run showed player chrome
+ * where a sheet should have been, so the press was fine and another harness held the screen. This box has two attached
+ * targets (`emulator-5554`, `192.168.0.45:5555`), and the resource that collides is not only the screen: `adb reverse`
+ * maps `tcp:8123` on a given serial to exactly one host port, and clip URLs are baked into tracked fixture assets, so a
+ * second harness cannot simply pick another local port. The unit that has to be exclusive is therefore **the serial**, and
+ * the lock names the reverses its holder registered so a waiter can see what is actually claimed.
+ *
+ * Three rules, taken from the way today's incidents actually went:
+ *   1. Keyed by serial, and a holder line lists the `adb reverse` pairs it registered.
+ *   2. A sweep must never go red *because* somebody else holds the bench — contention would become a false regression,
+ *      which is the failure this whole file exists to make legible. So `test-all` only peeks and warns; a manual proof
+ *      blocks with a timeout and then proceeds anyway, printing who held it.
+ *   3. Stealing is automatic, because harnesses get SIGKILLed and a crashed AVD leaves a lock behind. Liveness is checked
+ *      by pid (same host) and by heartbeat age (any host); the previous holder's pid and age are always printed.
+ *
+ * Node built-ins only, like everything else in this repo. Locks live under os.tmpdir() so they never dirty a worktree.
+ */
+
+import { closeSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, unlinkSync, writeSync } from 'node:fs';
+import { hostname, tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+const LOCK_BASE = process.env.TMPDIR || ostmpdir();
+export const LOCK_DIR = process.env.SCENIX_BENCH_LOCK_DIR || join(LOCK_BASE, 'scenix-bench-lock');
+function ostmpdir() { try { return tmpdir(); } catch { return '/tmp'; } }
+// A holder rewrites its own heartbeat this often; a lock silent for longer than the stale window is treated as abandoned
+// whether or not its pid still exists — a process can be alive and wedged, and a cross-host pid is meaningless locally.
+export const HEARTBEAT_MS = Number(process.env.SCENIX_BENCH_HEARTBEAT_MS || 15_000);
+export const STALE_MS = Number(process.env.SCENIX_BENCH_STALE_MS || 90_000);
+
+const safe = (serial) => String(serial).replace(/[^A-Za-z0-9._-]/g, '_');
+const lockPath = (serial) => join(LOCK_DIR, `${safe(serial)}.lock`);
+
+function sleep(ms) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+function readLock(file) {
+  let raw;
+  try { raw = readFileSync(file, 'utf8'); } catch { return null; }
+  try { return JSON.parse(raw); } catch {
+    // Truncated because something died mid-write. Treat it as a stale holder rather than as no holder: an unreadable
+    // file must not look like a free bench, or every crash becomes invisible contention.
+    return { serial: null, pid: null, host: null, label: '(unreadable lock file)', unparseable: true };
+  }
+}
+
+function alive(rec) {
+  if (!rec || !rec.pid) return false;
+  const now = Date.now();
+  const beat = Math.max(Number(rec.heartbeatAt) || 0, Number(rec.acquiredAt) || 0);
+  if (now - beat > STALE_MS) return false;
+  if (rec.host && rec.host !== hostname()) return true; // cannot probe another machine's pid; age is the only signal
+  try { process.kill(rec.pid, 0); return true; } catch (error) { return error.code === 'EPERM'; }
+}
+
+export function peek(serial) {
+  const rec = readLock(lockPath(serial));
+  if (!rec) return { free: true, serial };
+  return { free: !alive(rec), serial, holder: rec, stale: !alive(rec) };
+}
+
+/** Every lock on this box, live or abandoned — what `status` prints and what the runner warns from. */
+export function holders() {
+  let names = [];
+  try { names = readdir(LOCK_DIR); } catch { return []; }
+  const out = [];
+  for (const name of names) {
+    if (!name.endsWith('.lock')) continue;
+    const rec = readLock(join(LOCK_DIR, name));
+    if (rec) out.push({ ...rec, live: alive(rec), file: join(LOCK_DIR, name) });
+  }
+  return out.sort((a, b) => String(a.serial).localeCompare(String(b.serial)));
+}
+
+// No cache here on purpose: the whole point of the file is that it describes whoever holds the bench *right now*, and a
+// cached listing would report yesterday's holder as today's contention.
+function readdir(dir) { return readdirSync(dir); }
+
+const describe = (rec) => {
+  const age = Math.round((Date.now() - (Number(rec.acquiredAt) || Date.now())) / 1000);
+  const revs = (rec.reverses || []).map((r) => `${r.remote}->${r.local}`).join(' ') || 'no reverses registered';
+  return `pid ${rec.pid ?? '?'} on ${rec.host ?? '?'} holding ${rec.serial ?? '?'} as "${rec.label ?? '?'}" for ${age}s (${revs})`;
+};
+
+/**
+ * Claim a bench. `mode: 'peek'` never writes and never waits — that is what the sweep uses so contention can only ever
+ * be reported, never turned into a red. Otherwise this blocks up to `waitMs`, prints who held it, and then takes the lock
+ * anyway rather than failing, because a waiter that dies on contention is just a different kind of false red.
+ */
+export function acquire(serial, opts = {}) {
+  const label = opts.label || `pid ${process.pid}`;
+  const waitMs = opts.waitMs === undefined ? 30_000 : Number(opts.waitMs);
+  const file = lockPath(serial);
+  const peeked = peek(serial);
+  if (opts.mode === 'peek') return { handle: null, ...peeked, waitedMs: 0, note: '' };
+
+  try { mkdirSync(LOCK_DIR, { recursive: true }); } catch { /* exists */ }
+
+  // Re-entrant: the same process may hold the same serial twice (a proof that wraps a sub-step in its own helper).
+  const mine = readLock(file);
+  if (mine && mine.pid === process.pid && alive(mine)) {
+    return { handle: makeHandle(serial, file, mine), alreadyHeld: true, waitedMs: 0, note: '' };
+  }
+
+  const started = Date.now();
+  let warnedAbout = null;
+  for (;;) {
+    try {
+      const fd = openSync(file, 'wx', 0o644);
+      const rec = {
+        v: 1, serial, pid: process.pid, host: hostname(), label,
+        reverses: [], acquiredAt: Date.now(), heartbeatAt: Date.now(),
+      };
+      writeSync(fd, JSON.stringify(rec)); closeSync(fd);
+      const tookAfter = Date.now() - started;
+      const note = warnedAbout
+        ? `bench had been ${describe(warnedAbout)}${warnedAbout.stolen ? ' — stolen as abandoned' : ' — proceeded anyway after waiting'}`
+        : '';
+      return { handle: makeHandle(serial, file, rec), waitedMs: tookAfter, note, stoleFrom: warnedAbout || null };
+    } catch (error) {
+      if (error.code !== 'EEXIST') throw error;
+      const cur = readLock(file);
+      if (!cur) { try { unlinkSync(file); } catch { /* raced */ } continue; }
+      if (!alive(cur)) {
+        warnedAbout = { ...cur, stolen: true };
+        try { renameSync(file, `${file}.stale-${process.pid}-${Date.now()}`); } catch { /* raced away */ }
+        continue;
+      }
+      if (Date.now() - started >= waitMs) {
+        warnedAbout = { ...cur, stolen: false };
+        try { unlinkSync(file); } catch { /* raced away */ }
+        continue;
+      }
+      warnedAbout = { ...cur, pending: true };
+      sleep(Math.min(250, Math.max(20, waitMs - (Date.now() - started))));
+      warnedAbout = { ...cur, stolen: false };
+    }
+  }
+}
+
+function makeHandle(serial, file, rec) {
+  let closed = false;
+  const beat = () => {
+    if (closed) return;
+    const cur = readLock(file);
+    // Only rewrite while it is still ours. Somebody else's steal must not be clobbered back to life by our heartbeat.
+    if (cur && cur.pid === process.pid) {
+      cur.heartbeatAt = Date.now();
+      try {
+        const tmp = `${file}.tmp-${process.pid}`;
+        const fd = openSync(tmp, 'wx', 0o644);
+        writeSync(fd, JSON.stringify(cur)); closeSync(fd);
+        renameSync(tmp, file);
+      } catch { /* raced; the next beat or release will sort it out */ }
+    }
+  };
+  const timer = setInterval(beat, HEARTBEAT_MS);
+  if (typeof timer.unref === 'function') timer.unref();
+  const release = () => {
+    if (closed) return;
+    closed = true;
+    clearInterval(timer);
+    const cur = readLock(file);
+    if (cur && cur.pid === process.pid) { try { unlinkSync(file); } catch { /* already gone */ } }
+  };
+  const noteReverse = (remote, local) => {
+    const cur = readLock(file);
+    if (!cur || cur.pid !== process.pid) return false;
+    cur.reverses = cur.reverses || [];
+    if (!cur.reverses.some((r) => r.remote === remote)) cur.reverses.push({ remote, local: String(local) });
+    cur.heartbeatAt = Date.now();
+    try {
+      const tmp = `${file}.tmp-${process.pid}`;
+      const fd = openSync(tmp, 'wx', 0o644);
+      writeSync(fd, JSON.stringify(cur)); closeSync(fd);
+      renameSync(tmp, file);
+    } catch { return false; }
+    return true;
+  };
+  // Signal-safe teardown, the same shape audio-pref's proof already uses. Nothing here survives `kill -9`, which is why
+  // stealing is automatic instead of a courtesy.
+  const onSignal = () => release();
+  process.on('exit', onSignal);
+  process.on('SIGINT', onSignal);
+  process.on('SIGTERM', onSignal);
+  return { serial, file, label: rec.label, pid: process.pid, release, noteReverse, heartbeat: beat };
+}
+
+/** Non-acquiring probe for anything that only wants to warn: what the sweep calls. */
+export function contention() {
+  return holders().filter((rec) => rec.live && rec.pid !== process.pid);
+}
+
+if (import.meta.url === `file://${process.argv[1]}`) {
+  const [cmd, ...rest] = process.argv.slice(2);
+  if (cmd === 'status' || !cmd) {
+    const list = holders();
+    if (!list.length) console.log('bench locks: none');
+    for (const rec of list) console.log(`  ${rec.live ? 'HELD ' : 'STALE'} ${describe(rec)}`);
+    process.exit(0);
+  }
+  if (cmd === 'probe') {
+    const serial = rest[0];
+    if (!serial) { console.error('usage: bench-lock probe <serial>'); process.exit(2); }
+    const p = peek(serial);
+    if (!p.holder) console.log(`bench free: ${serial}`);
+    else if (p.free) console.log(`bench claimable: ${serial} — abandoned lock left behind by ${describe(p.holder)}`);
+    else console.log(`bench held: ${describe(p.holder)}`);
+    process.exit(p.free ? 0 : 1);
+  }
+  if (cmd === 'hold') {
+    const serial = rest[0] || 'emulator-5554';
+    const at = rest.indexOf('--label');
+    const label = at >= 0 ? rest[at + 1] : 'manual hold';
+    const wt = rest.indexOf('--wait');
+    const waitMs = wt >= 0 ? Number(rest[wt + 1]) : 5_000;
+    const got = acquire(serial, { label, waitMs });
+    console.log(`acquired ${serial}${got.alreadyHeld ? ' (already held by this pid)' : ''} after ${got.waitedMs}ms`);
+    if (got.note) console.log(`  ${got.note}`);
+    const rt = rest.indexOf('--reverse');
+    if (rt >= 0) { const [remote, local] = String(rest[rt + 1]).split('='); got.handle.noteReverse(remote, local); }
+    console.log(`holding until SIGINT/SIGTERM — release with: kill ${process.pid}`);
+    // Asynchronous on purpose. A synchronously blocked main thread cannot run the signal handlers, so `sleep()` here would
+    // mean the polite teardown never fires and every demo hold ends as a stale lock — measured before this was fixed: a
+    // SIGTERM'd `hold` left the file behind and the next sweep printed it as abandoned.
+    await new Promise((resolve) => {
+      const timer = setTimeout(resolve, 3_600_000); // not unref'd: this is what keeps a demo hold alive
+      for (const sig of ['SIGINT', 'SIGTERM']) process.once(sig, () => { clearTimeout(timer); resolve(); });
+    });
+    got.handle.release();
+    process.exit(0);
+  }
+  console.error('usage: node scripts/bench-lock.mjs [status | probe <serial> | hold <serial> [--label L] [--wait MS] [--reverse tcp:8123=8123]]');
+  process.exit(2);
+}
