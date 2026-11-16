@@ -86,7 +86,7 @@ no registration step anywhere.
 | `scripts/check-fullscreen-budget.mjs` | quick | the full-screen layer rule enforced at pack-validation time: at most one full-screen bitmap plus one gradient veil, static during scroll, inside the measured GPU budget |
 | `scripts/check-probe-line-contract.mjs` | quick | the probe's log lines still match what `tvjank.mjs` parses — real captured lines as fixtures, so a renamed metric fails here instead of printing an empty section and looking smooth |
 | `scripts/check-row-plate-reuse.mjs` | quick | a focus change must not re-buy the plate it is painting (the shared builders used to allocate a drawable inside `onFocus`) |
-| `hub/test/audio-mix-pinned-band.mjs` | quick | a pinned resolution keeps its picture and borrows its sound from another copy |
+| `hub/test/audio-mix-pinned-band.mjs` | quick | a pinned resolution keeps its picture and borrows its sound from another copy — **and** when nothing anywhere carries the language, the band still does not move and the answer names why: `no-mix-binary`, `handed-to-device-engine`, `claimed-not-proven`, `no-donor-for-that-language` ([hub/index.js:5229-5233](hub/index.js#L5229-L5233)); the refusal group asserts the same name in the JSON answer (`quality.mixBlocked`) *and* in the `AUDIO MIX BLOCKED` log line, so a silent downgrade cannot pass either channel |
 | `hub/test/audio-preference-user-data.mjs` | quick | the household's audio order arrives as user data, never as a hardcoded list |
 | `hub/test/quality-grade.mjs` | quick | one release name means one thing everywhere in the hub (SDRip / DVD / CAM grading) |
 | `hub/test/quality-tier-choice.mjs` | quick | the ranking rule honours the picture level the viewer picked for that title, `auto` vs a chosen band |
