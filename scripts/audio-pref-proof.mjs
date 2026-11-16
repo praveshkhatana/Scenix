@@ -31,7 +31,7 @@ import { createHash } from 'node:crypto';
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
-import { acquire, peek } from './bench-lock.mjs';
+import { acquire, holders, peek, presence } from './bench-lock.mjs';
 
 const REPO = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
 const argv = process.argv.slice(2);
@@ -626,11 +626,20 @@ run(6, () => {
     [`Subtitles chip: ${sheet.tap && sheet.tap.ok ? `pressed ${sheet.tap.at} \u2014 "${sheet.tap.tapped}"` : 'not found on screen'}`,
       `language rows as drawn: Hindi at #${hiAt}, English at #${enAt}`].join('\n'));
 
+  // Who else could reach this serial during the window decides how strictly the window may be judged. A
+  // re-prepare inside it has one measured fingerprint: a second app-level PREF span in the SAME process,
+  // resuming at the last position (`pos=25000`), plus a fresh PICTURE line — which is what another harness
+  // launching this title looks like, because PlayerActivity has no onNewIntent override and a stream retry
+  // would not log a PREF span at all (that line comes from the app's own prepare path).
+  const foreignBench = () => [...holders().filter((r) => r.live && r.pid !== process.pid),
+    ...presence(DEV).filter((r) => r.pid !== process.pid)];
+  const benchAtOpen = foreignBench();
   const filter = tapNeedle('English');
   sleep(1500);
   const pick = tapNeedle('ENGLISH_SUB');
   sleep(4000);
   const L = logs(), a = audioLines(L);
+  const benchAtClose = foreignBench();
   dumpLog(6, L);
   const picks = a.filter((l) => /SUB PICK/.test(l));
   const actNow = a.filter((l) => /TEXT ACTIVE/.test(l)).pop() || '';
@@ -656,6 +665,22 @@ run(6, () => {
     copies.length === 1 && copies[0].includes('720P'),
     [picks.join('\n').trim() || 'no SUB PICK line at all',
       `copies named while this window was open: ${copies.join(' | ') || 'none'}`,
+      `pref spans before=${preparesBefore} after=${preparesAfter}; PICTURE lines before=${picBefore} after=${picAfter}`,
+      (() => {
+        // Strict when this run held the serial to itself; diagnostic when somebody who never claimed it could
+        // have launched the title mid-window. The alternative — asserting always — charges another harness's
+        // launch to my language rule, and the alternative to that is a check that quietly stops meaning anything.
+        const others = [...benchAtOpen, ...benchAtClose];
+        if (!others.length) return 'bench exclusive to this run: any extra prepare in this window is mine to fail';
+        return `bench NOT exclusive — present at open/close: ${others.map((r) => `${r.label ?? r.serial ?? '?'} pid ${r.pid}`).join(', ')}; ` +
+          'extra prepares are reported, not failed';
+      })()].join('\n')) ;
+  const benchWasExclusive = !benchAtOpen.length && !benchAtClose.length;
+  check(6, 'a subtitle pick prepared nothing while this run held the serial alone',
+    !benchWasExclusive || (preparesAfter === preparesBefore && picAfter === picBefore),
+    [benchWasExclusive
+      ? 'no other driver was present at either end of the window'
+      : `other drivers present: ${[...new Set([...benchAtOpen, ...benchAtClose].map((r) => `${r.label ?? '?'} pid ${r.pid}`))].join(', ')}`,
       `pref spans before=${preparesBefore} after=${preparesAfter}; PICTURE lines before=${picBefore} after=${picAfter}`].join('\n'));
   const playheads = (text) => (text.match(/\bpos=\d+/g) || []).map((x) => Number(x.split('=')[1]));
   const seenBefore = playheads(L0);

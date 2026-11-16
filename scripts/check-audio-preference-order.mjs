@@ -505,7 +505,7 @@ const refuseArmed = (() => {
   // This proof drives a shared serial, and the serial carries two handles: the screen and `adb reverse`. Both
   // are claimed through the one helper the runner schedules off, so the lock cannot rot into a comment.
   ok('the device proof claims the bench it drives and releases it last',
-    /import \{ acquire, peek \} from '\.\/bench-lock\.mjs'/.test(ptext) &&
+    /import \{[^}]*\bacquire\b[^}]*\bpeek\b[^}]*\} from '\.\/bench-lock\.mjs'/.test(ptext) &&
     /acquire\(DEV, \{ label: 'audio-pref-proof'/.test(ptext) &&
     /peek\(DEV\)/.test(ptext) &&
     /benchHandle\.noteReverse\(`tcp:\$\{PORT\}`/.test(ptext) &&
@@ -516,6 +516,15 @@ const refuseArmed = (() => {
     lines('audio-pref-proof.mjs', ptext).filter((l) => /held by|abandoned lock|waiting up to/.test(l)).slice(0, 3).join('\n'));
   // logcat is cumulative and rotates on a shared bench, so reading span N of the whole buffer charges whoever
   // filled the buffer first. The window has to be relative to a snapshot taken before the press.
+  // Strictness about "a subtitle pick restarts nothing" is only owed when this run held the serial alone;
+  // otherwise another harness's launch of the same title is charged to the language rule. The condition has to
+  // be visible in the source, so it cannot drift back into an unconditional assert or a silent skip.
+  ok('the no-re-prepare assertion is strict exactly when the bench was exclusive',
+    /const benchWasExclusive = !benchAtOpen\.length && !benchAtClose\.length;/.test(ptext) &&
+    /!benchWasExclusive \|\| \(preparesAfter === preparesBefore && picAfter === picBefore\)/.test(ptext) &&
+    /foreignBench = \(\) => \[\.\.\.holders\(\)\.filter\(\(r\) => r\.live && r\.pid !== process\.pid\)/.test(ptext) &&
+    /presence\(DEV\)\.filter\(\(r\) => r\.pid !== process\.pid\)/.test(ptext),
+    lines('audio-pref-proof.mjs', ptext).filter((l) => /benchWasExclusive|foreignBench|presence\(DEV\)|holders\(\)/.test(l)).slice(0, 6).join('\n'));
   ok('the Quality-change spans are scoped to the press, not counted off the whole buffer',
     /prefsForThisPress = prefsAll\.slice\(prefsBefore\)/.test(ptext) && !/const second = prefs\[1\]/.test(ptext),
     lines('audio-pref-proof.mjs', ptext).filter((l) => /prefsAll|prefsBefore|prefsForThisPress|const second =/.test(l)).slice(0, 4).join('\n'));
