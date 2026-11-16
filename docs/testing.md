@@ -681,11 +681,22 @@ index is common ground: `git add docs/testing.md` + `git commit` committed whate
 five of audio-pref's files under a docs-only message — `app/src/main/assets/fixtures-ap-cold/{home,prefs,profiles}.json`
 (+548 lines), `PlayerActivity.kt` (+10/-1), `core/FixtureServer.kt` (+15/-2), `scripts/audio-pref-proof.mjs` (+73/-7),
 `scripts/check-audio-preference-order.mjs` (+45) — with 25 of my own lines in the middle of it. Nothing of theirs was lost or
-altered, and their gate passes at that HEAD (63 checks), but the history now says a docs commit changed the player. Rule for
+altered, and their gate passed at that HEAD (63 checks then; the same file carries **78** checks tonight), but the history now says a docs commit changed the player. Rule for
 anyone committing here: `git diff --cached --name-only` before every commit, and pass a pathspec — `git commit -F msg --
 docs/testing.md` — so only your paths are taken regardless of what someone else staged. Rewriting the swept commit was
 deliberately not attempted: with several agents committing into the same ref, moving history costs more than a slightly wrong
 commit message, and the correction belongs in the log where a bisecting reader will find both.
+
+**A gate whose subject is source text races every uncommitted edit in the shared tree.** A quick sweep tonight printed
+`check-audio-preference-order.mjs  FAIL  0.23s` on "the mixed row names the donor copy instead of concatenating a provider label" — an assertion at
+[scripts/check-audio-preference-order.mjs:389-391](scripts/check-audio-preference-order.mjs#L389-L391) requiring `AudioPreference.pairingNote(mixFacts(answer))`
+to exist **and** `"mixed from " +` to be gone. The sub-second wall time is the tell: that check never booted a hub, it read Kotlin straight out of the working
+tree while its author had the file modified-and-unstaged (the note call had just moved from PlayerActivity.kt:3387 to :3393, which is also why my own grep-based
+counts from an hour earlier no longer matched). Minutes later the identical command exits **0 with 78 checks**, with `git status --porcelain` still showing that
+file open. Two rules: re-run any red under a second **solo** before reporting it, and check `git status --porcelain <inspected paths>` first, because a static gate
+goes red on someone's mid-edit state as easily as on a broken contract; and do not repair their half-finished edit — a green you typed over live work is worse than
+a red you left alone. A runner-side cure exists and was deliberately not taken: running gates against a pinned checkout would make sweeps reproducible while hiding
+exactly the breakage a shared tree produces daily.
 
 A mistyped body key makes a press re-test a different title and report success. The new press sent `id:` where the hub reads
 `identity:`; unknown fields are ignored rather than rejected, so group 7 was quietly pressing whatever title the route falls
