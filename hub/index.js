@@ -3513,10 +3513,17 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
   // the shelf, their swarms gave the engine no peer, the walk stopped at two cold copies — and a release of
   // the same film stating 3,340 seeders sat untried in the very same answer. So liveness is seated first,
   // and the household's ranking breaks ties between copies equally able to play.
-  const swarmTier = (s) => {
+  // The held branch of this tier is a WARMTH BONUS, not a liveness reading: "the engine already holds this
+  // copy" says nothing about whether its swarm is alive. It is split out so it can travel with the other hold
+  // bonuses when the owner rule puts warmth below the household's language and below fit (task-21: holdings may
+  // break ties within a rung, never across one). Measured as the second half of the `-2` in PLAY QUEUE: `engineHas`
+  // contributes one and this branch contributes the other, and leaving it welded here let a warm copy keep jumping
+  // the queue even after the two explicit terms moved.
+  const swarmHeldBonus = (s) => (s && s.kind === 'torrent' && seedersOf(s) == null && heldNow(s)) ? -1 : 0;
+  const swarmTierCore = (s) => {
     if (!s || s.kind !== 'torrent') return 0; // an HTTP source has no swarm to be alive or dead
     const n = seedersOf(s);
-    if (n == null) return heldNow(s) ? -1 : 0;
+    if (n == null) return 0;                  // unknown swarm: no liveness opinion; see swarmHeldBonus
     if (n >= PLAY_LIVE_SEEDERS) return -1;
     if (n < PLAY_WEAK_SEEDERS) return 1;
     return 0;
@@ -3541,8 +3548,10 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
     // A copy this engine is already holding, with a file list or peers on it, is the seat that can start
     // inside a second; the cold magnets above it on the shelf will each spend the press's patience first.
     - (heldNow(s) && !engineHas(s) ? 1 : 0)
-    + swarmTier(s)
+    + swarmTierCore(s) + swarmHeldBonus(s)
     + (provenDead(s) ? 2 : 0);
+  // Call sites that want the tier as one number keep using this.
+  const swarmTier = (s) => swarmTierCore(s) + swarmHeldBonus(s);
 
   // task-21, measured not argued: rankDown welds two kinds of fact together - a PENALTY (down, no seeders,
   // undecodable codec, wrong release name, dead strikes) and a BONUS for copies the engine already read or is
@@ -3554,7 +3563,8 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
   // split by whoever owns that function. Numbers for all three orders are what the ruling needs; today's
   // fixtures cannot separate `after-lang` from `after-fit`, because fitRank abstains (-1 for every seat) when
   // the pipe was never measured through this hub.
-  const holdBonus = (s) => -(engineHas(s) ? 1 : 0) - (heldNow(s) && !engineHas(s) ? 1 : 0);
+  const holdBonus = (s) => -(engineHas(s) ? 1 : 0) - (heldNow(s) && !engineHas(s) ? 1 : 0)
+    + swarmHeldBonus(s);   // rankDown carries it once, via swarmTier, so subtracting here unbonds both halves
   const HOLD_BONUS_ORDER = ['first', 'after-lang', 'after-fit'].includes(process.env.SEAT_HOLD_BONUS)
     ? process.env.SEAT_HOLD_BONUS : 'first';
   const rankBase = (x) => (HOLD_BONUS_ORDER === 'first' ? rankDown(x) : rankDown(x) - holdBonus(x));
@@ -3587,7 +3597,12 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
     }
     await engineHoldings(want, identity, held);
   }
-  const seated = tierSeats.slice().sort((a, b) => rankDown(a) - rankDown(b));
+  // The CUT is decided before any comparator runs, so the ruling has to reach it too: with the bonus welded into
+  // rankDown, `SEAT_HOLD_BONUS=after-lang`/`after-fit` changed the ORDER of the seats but never which copies were
+  // seated at all, and no fixture could tell the two placements apart. `cutScore` removes the warmth bonus from
+  // the membership decision whenever the placement says it must not outrank language or fit.
+  const cutScore = (x) => (HOLD_BONUS_ORDER === 'first' ? rankDown(x) : rankBase(x));
+  const seated = tierSeats.slice().sort((a, b) => cutScore(a) - cutScore(b));
   // The seats arrive from the ranking rule already ordered inside each picture level — core/quality.js
   // `withinTierCompare` is the last term of that rule's own sort, and this sort is stable, so "smaller
   // file first, then the healthier swarm" survives into the cut without this line repeating it. It does
@@ -3651,8 +3666,12 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
   // languages. baseline = the best rung any PROBED copy reaches while carrying a listed language; carriers
   // at that level and ignorant copies both sit at 0, and only copies strictly below what this title can do
   // step down. With no preference, or nothing probed, baseline is 0 and every seat is unchanged.
+  // Over the WHOLE ranked walk, not the cut queue: the queue's membership now depends on a score that has
+  // language removed from it, so measuring the best achievable rung against the cut would be circular -
+  // langSeat needs baseline, baseline would need the cut, and the cut would be choosing copies without ever
+  // having seen what this title can do for the household's languages.
   let baseline = -1;
-  for (const x of queue) {
+  for (const x of ranked) {
     if (!wantLang.length || !Array.isArray(x && x.audioTracks) || !x.audioTracks.length) continue;
     if (!wantLang.some((l) => hasAudioTrack(x, l))) continue;   // carries none of them: not a carrier
     const r = langRung(x);

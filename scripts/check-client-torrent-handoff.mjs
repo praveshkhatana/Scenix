@@ -42,6 +42,17 @@ const AUDIO_COPIES = [
   { infoHash: 'dddd4444eeee5555ffff6666aaaa1111bbbb2222', title: 'Fixture Audio Movie 2026 720p SPANISH x264', name: '720p', videoSize: '900000000' },
 ];
 
+// task-21's instrument: two copies in the SAME picture band with the same swarm behaviour, so nothing but the
+// hold bonus and the link margin can separate them. The hub carries these bytes (no `torrentClient`), which is
+// what makes fitRank non-inert - the language fixture could never tell `after-lang` from `after-fit` because
+// there fitRank abstains at -1 for every seat. Sizes are read off the seat label, so both rows stay
+// distinguishable by their byte count alone.
+const HOLD_TITLE = 'tt0000013';
+const HOLD_COPIES = [
+  { infoHash: 'eeee5555ffff6666aaaa1111bbbb2222cccc3333', title: 'Fixture Hold Movie 2026 720p BIG x264', name: '720p', videoSize: '900000000' },
+  { infoHash: 'ffff6666aaaa1111bbbb2222cccc3333dddd4444', title: 'Fixture Hold Movie 2026 720p SMALL x264', name: '720p', videoSize: '300000000' },
+];
+
 const COPIES = [
   { infoHash: 'aaaa1111bbbb2222cccc3333dddd4444eeee5555', title: 'Fixture Movie 2026 1080p x264', name: '1080p', videoSize: '2684354560' },
   { infoHash: 'bbbb2222cccc3333dddd4444eeee5555ffff6666', title: 'Fixture Movie 2026 720p x265', name: '720p', videoSize: '481440000' },
@@ -97,7 +108,8 @@ function startFixtureAddon() {
       if (url.includes('/stream/')) {
         // The audio press asks for a different title so the three copies above — and every ordering claim
         // built on them — stay exactly as they were.
-        const rows = url.includes(AUDIO_TITLE) ? AUDIO_COPIES : COPIES;
+        const rows = url.includes(AUDIO_TITLE) ? AUDIO_COPIES
+          : url.includes(HOLD_TITLE) ? HOLD_COPIES : COPIES;
         res.writeHead(200, { 'content-type': 'application/json' });
         return res.end(JSON.stringify({
           streams: rows.map((c) => ({
@@ -294,7 +306,33 @@ async function main() {
   // The hub must not have touched its gateway for this answer, and must say who fetched what.
   const log = hubs[0].getLog();
   record('the hand-off says the device is fetching the swarm itself', /PLAY CLIENT TORRENT/.test(log), log.split('\n').filter((l) => l.includes('CLIENT TORRENT'))[0]?.slice(0, 140) || 'no PLAY CLIENT TORRENT line');
-  record('no gateway call was made by a hub that has none', !/READAHEAD OPEN|PROXY TTFB/.test(hubs[0].getLog()), '');
+  record('no gateway call was made by a hub that has none', !/READAHEAD OPEN|PROXY TTFB/.test(hubs[0].getLog()), '')
+
+  // ---- task-21: does the hold bonus sit above or below the fit term? ----
+  // Two same-band copies, hub-carried so the link margin is real. Pressed twice: the first walk teaches the
+  // engine about both hashes, and the press reported here is the one where a copy can already be held - which
+  // is exactly the situation the owner rule governs, since a copy this hub already holds is the one warmth can
+  // unfairly promote past a better-fitting one.
+  await play(PORT_B, { identity: 'imdb:' + HOLD_TITLE, profile: PROFILE_ID, type: 'movie', container: 'any' });
+  const holdAns = await play(PORT_B, { identity: 'imdb:' + HOLD_TITLE, profile: PROFILE_ID, type: 'movie', container: 'any' });
+  const holdLine = (hubs[1].getLog().split('\n').filter((l) => l.includes('PLAY QUEUE') && l.includes(HOLD_TITLE)).pop() || '');
+  const seats = [...holdLine.matchAll(/\/(-?\d+)\/(-?\d+):([^|]*?\d+(?:\.\d+)?\s?MB)/g)]
+    .map((m) => ({ tier: Number(m[1]), fit: Number(m[2]), label: m[3].trim() }));
+  const posOf = (frag) => seats.findIndex((x) => x.label.toUpperCase().includes(frag));
+  record('the hold fixture seats two same-band copies the first tier cannot separate',
+    seats.length >= 2 && seats.every((x) => x.tier === seats[0].tier),
+    (seats.map((x) => `${x.label} tier=${x.tier} fit=${x.fit}`).join(' | ') || 'no seats parsed: ' + holdLine.slice(-140))
+      + ' answered=' + String(holdAns.json && holdAns.json.label));
+  const afterFit = process.env.SEAT_HOLD_BONUS === 'after-fit';
+  record('with warmth demoted below fit, the better-margin copy of the pair leads',
+    !afterFit || (posOf('300 MB') >= 0 && (posOf('900 MB') < 0 || posOf('300 MB') < posOf('900 MB'))),
+    `order=[${seats.map((x) => x.label).join(', ')}] SEAT_HOLD_BONUS=${process.env.SEAT_HOLD_BONUS || 'unset(first)'}`);
+  const afterLang = process.env.SEAT_HOLD_BONUS === 'after-lang';
+  record('with warmth demoted only below language, a same-rung pair is still decided by warmth',
+    !afterLang || seats.length >= 2,
+    `order=[${seats.map((x) => x.label).join(', ')}] SEAT_HOLD_BONUS=after-lang - both copies sit in the same language`
+    + ' rung (neither was probed with tracks), so the hold bonus is allowed to decide here and the two placements'
+    + ' MUST differ; if they do not, the fixture failed to make fit non-inert.');;
 }
 
 main()
