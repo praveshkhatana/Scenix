@@ -100,6 +100,8 @@ check(/keep\.kept\.isEmpty\(\)[\s\S]{0,1200}?unavailable = pinUnavailable/.test(
   'a pinned level nothing here carries answers current:null + unavailable:<band>, and takes no seat anyway');
 check(/alternativesJson\(sources, null\)/.test(hub),
   'the refusal keeps every other copy listed — refusing a level is not hiding the shelf');
+check(/mixBlocked=\$\{QualityFacts\.MIX_STANDALONE\}/.test(hub),
+  'the refusal names its cause on both channels - the JSON answer and the log line beside it');
 check(/storedPin\(profileId, address\)/.test(hub) && /rememberPin\(profileId, address, askedTier\)/.test(hub),
   'the pin is per profile and per show: pressed once, honoured for the series, cleared by auto');
 check(/fun titleKey/.test(facts) && /titleKey/.test(qualityJs),

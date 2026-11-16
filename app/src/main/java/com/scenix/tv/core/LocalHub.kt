@@ -1340,8 +1340,11 @@ class LocalHub private constructor(context: Context) {
             if (keep.kept.isEmpty()) {
                 pinUnavailable = keep.unavailable
                 val levels = QualityFacts.tiersOffered(sources.map { factsOf(it) })
+                // The same id the answer carries, in the log line beside it: on the hub a blocked mix is
+                // assertable on either channel and a silent downgrade passes neither, and a television should
+                // hold its own refusal to the same standard.
                 Log.i("ScenixLocalHub", "play $address pinned=$pinTier refused: no copy at that level, " +
-                    "${levels.size} offered")
+                    "${levels.size} offered, mixBlocked=${QualityFacts.MIX_STANDALONE}")
                 return JSONObject()
                     .put("error", "nothing here is ${QualityFacts.bandName(pinTier)} — this TV lists every " +
                         "level it was actually offered and kept the picture where you put it")
