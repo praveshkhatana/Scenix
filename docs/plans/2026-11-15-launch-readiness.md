@@ -386,3 +386,47 @@ numbers stay labelled as panel numbers. Shared-output trap, learned expensively:
 overwrites `app/build/outputs/apk/debug/app-debug.apk` between your build and your install
 (`INSTALL_PARSE_FAILED_NOT_APK`). So: build -> `cp` to a private path -> `md5` -> install from the
 copy, `--rerun-tasks` when toggling a constant, and prove the arm is live by a span line's presence.
+
+## The stall, measured end to end (2026-11-17, live household)
+
+The owner's report was "almost all contents are not playable" and "user never feel buffering". Both were
+reproduced on `emulator-5554` against the live hub, and the mechanism is now known rather than guessed.
+
+**What the viewer sees.** `PlayerActivity` frozen on the film *Clayface*, position `01:13:43 / 01:42:04`,
+with the badge reading `1080P · 35 peers` and a spinner saying `Still loading this copy...`. Two screencaps
+six seconds apart differ in **0.0% of pixels** — the only changed region is a 44x25 px spinner at
+(933,492). A hard stall seventy-three minutes into a film: not a rebuffer, a stop.
+
+**What the hub knew.** The live log for the same minute (`imdb:tt34890576`) shows the hub measuring every
+copy it had and serving one regardless:
+
+| copy | measured | needed |
+|---|---|---|
+| 1080p · 438 MB | 0.0 Mbps (4 windows, all `valid`) | 0.5 Mbps |
+| 720p · 700 MB | 0.0 Mbps (4 windows, all `valid`) | 0.9 Mbps |
+| 1080p · 1.3 GB | 0.0 Mbps (2 windows, all `valid`) | 1.6 Mbps |
+| 1080p · 4.59 GB | **0.4 Mbps** | **5.6 Mbps** |
+
+`PLAY PREBUFFER` then reported `MB=0.4 sec=1 complete=false targetMB=10` — it could not fill a 10 MB
+cushion — and `PLAY PICK` still handed over that fourth copy, flagged `slow=true`, after `tried=7`,
+having spent **23.2 s** on the decision. The measurement works and `slow` is computed correctly; the
+defect is that **a copy already measured as too slow is served anyway**. Secondary causes ranked below it:
+the walk burning 5-7 dead copies on many presses, and `worstWindow()` taking the minimum valid window so
+a single 0 Mbps window marks slow a copy that averaged 17.59 Mbps.
+
+**Scale.** Over the live log: 819 `PLAY PICK` of which **96 (11.7%) are `slow=true`**; **161 of the last
+200 `PLAY RATE MEASURED` lines are ~0 Mbps**; `tried=7` 58 times and `tried=5` 44 times. This is systemic.
+
+**Ruled out, so nobody re-opens it.** The `valid:false` on a 66.8 Mbps window beside three `valid:true`
+0 Mbps windows is *correct*, not inverted: the predicate is `!c.win.capped && (c.win.bytes > 0 ||
+!c.win.preResponse)` (`hub/core/readahead.js:697`), and `capped` means our own cushion filled — scoring
+that as zero would falsely downgrade a fast copy. The problem is downstream of it, in `worstWindow()`
+(`hub/core/readahead.js:772`) and the pick that consumes it.
+
+**Ranking is fixed but not deployed.** An uncounted swarm is now its own rung rather than a tie the size
+bonus breaks (`5b824ae`), proven in-process on the real nine-copy fixture: the copies with 89/100/26/41/100
+peers all seat at `swarm=-2` ahead of the 4-peer copy at `-1`, and the three uncounted copies are cut from
+the seat list entirely. This does **not** reach the household yet: the live hub runs branch
+`ps5-games-theme` at `d6d1699`, which is **1,164 lines behind** and has no `SEAT_*` rungs at all — its
+whole ranking is one line, `rankDown`. Deploying is a port, not a copy, and it requires a restart that
+blanks `prepared`/`warmHashes`.
