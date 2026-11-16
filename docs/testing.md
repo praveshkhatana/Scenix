@@ -611,12 +611,17 @@ and both closures are measured rather than asserted:
   *finish*, not merely start. At an 8 s cap on the worst leaker: a 5 s grace left the row reading `exited signal SIGKILL` with
   **7.28 GB** behind it (df delta over the run), while 15 s printed `temp tree removed: 8.30 GB`, the gate exited on its own
   (`exited signal null`) and the whole run cost **8 MB net**. The price is bounded and honest: only rows that timed out get longer, by at most the grace.
-  **Re-measured after app-update fixed their fixture (`0fa41e5`), that contrast was partly a measurement of their pile rather than of signal
-  semantics.** At a 5 s cap on the same gate with the tree down to **0.10 GB**, both arms cleaned: 5 s grace printed `temp tree removed: 0.10 GB`
-  at **3 MB net**, and even `KILL_GRACE_MS=0` cost **2 MB** — the gate now deletes its own tree mid-run and asserts it happened, so a kill arriving
-  later finds nothing left to leak. What survives the retest is the rule, not the number: the grace has to exceed what the handler must *delete*,
-  and that scales with fixture bytes (over 5 s at 8.3 GB, comfortably inside it at 0.1 GB). The default stays 15 s deliberately — it costs nothing
-  unless a row times out, and timed-out-while-holding-a-big-tree is precisely the case it covers.
+  **Re-measured after app-update fixed their fixture (`0fa41e5`) — and one clause of my first reading was wrong, so it is retracted here rather than
+  quietly rewritten: there is no mid-run delete.** [scripts/check-update-path.mjs](scripts/check-update-path.mjs) has exactly one `rmSync` (:76, inside
+  `removeTmp`), wired to `exit` (:80) and SIGINT/SIGTERM (:81), plus a single explicit call at :494 — and timestamping the output stream puts that call at
+  **t = 4.47 s** of a **7.38 s** idle run on this box (they see 8.52 s under their load; section starts at :0.08/3.14/3.74/5.52). So both arms of my 5 s test had
+  simply *reached* the gate's own delete; neither tested the grace at all, and my "3 MB / 2 MB net" figures were `df` deltas, which under-read a tree written
+  seconds earlier on APFS — price a leak with `du -sk` of the leftover directory instead.
+  Move the cap to **4 s**, before that self-delete, and the escalation shows what it actually buys, same box same run: `KILL_GRACE_MS=0` leaves
+  **107,888 KB (105 MB)** behind, no cleanup line, `exited signal SIGKILL`; the default 15 s prints `temp tree removed: 0.10 GB`, lets the gate exit by itself
+  (`exited signal null`), and the post-run sweep finds **no leftover whatsoever**. app-update's independent `killpg`-at-5 s repro measured the same 105.1 MB, so
+  the fixture fix shrank the pile ~80× and the grace is what keeps even that small pile off the volume. The scaling rule survives intact — the grace must exceed
+  what the handler has to delete (over 5 s at 8.3 GB, comfortably inside at 0.1 GB) — and 15 s stays the default.
   **Read a timeout row's wall time as `limit + up to grace`, not as the gate's runtime.** A gate that ignores SIGTERM, or sits in an
   uninterruptible syscall, now costs the full grace before the group dies and its hook may print nothing at all — so a `timeout 60s`
   row can legitimately report ~75 s with nothing wrong anywhere. Compare a re-timed gate against the tier notes only after subtracting
@@ -644,6 +649,12 @@ Sweep arithmetic, if anyone ever adds one: order by **bytes**, not by directory 
 280 / 713 MB, `scenix-seat` 122 / 864 MB), so an age-and-count sweep spends its whole budget on empty directories. Their own prune stayed conservative
 and owner-scoped — 10 trees older than an hour with no live process holding them (checked with `pgrep` first), 28.6 GB freed; the two fresh trees from
 my escalation probes were left to me. Still no wildcard prune in the runner, for the reason recorded above.
+
+**A timeout cap shorter than a gate's own runtime kills something no grace can rescue.** [scripts/check-update-path.mjs](scripts/check-update-path.mjs) takes
+**7.38 s** idle here (**8.52 s** on its author's box); its staging copy lands around 5 s and its self-delete happens at 4.47 s. Every probe I ran at a 4-5 s cap was
+cutting a healthy run, not a hung one, and under load this gate would die under 12 s too. Two rules: read the gate's solo wall time before shrinking `--timeout`
+(the runner's defaults — 60 s quick, 300 s full — exist because tier membership says nothing about duration), and when a row does report a kill, note *where* it was
+cut, because a kill before the handler leaks bytes while a kill after it leaks nothing and the table shows both identically.
 
 Where these ids are allowed to be seen is worth stating because it is lopsided in a way grep makes precise. The *pairing* crosses
 the boundary: the hub emits `audioMix` with `language/languageName/source/provider/addon/confirmed/claimed` at
