@@ -132,6 +132,16 @@ class QualityParityTest {
         assertTrue("no seat may be handed over when the pinned level is absent", p.kept.isEmpty())
         assertEquals("the refusal names the level the viewer asked for", "2160p", p.unavailable)
 
+        // Reached through the words a viewer actually presses. `4K` is display vocabulary and never a value any
+        // row's `band` carries, so a refusal that echoed it back would be an honest-looking string a reader
+        // comparing against the offered levels could never match: normalise first, refuse in the band vocabulary.
+        val asked = QualityFacts.parseTier("4K")
+        assertEquals("display words fold onto the token a row carries", "2160p", asked)
+        assertEquals(
+            "a refusal reached through display words still names the band",
+            "2160p", QualityFacts.seatForTier(rows, asked).unavailable,
+        )
+
         val body = QualityFacts.qualityBody(
             current = null, askedTier = "2160p", auto = false, unavailable = p.unavailable,
             offered = QualityFacts.tiersOffered(rows), copies = rows.size,
