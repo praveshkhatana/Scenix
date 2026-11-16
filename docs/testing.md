@@ -66,6 +66,7 @@ no registration step anywhere.
 | `scripts/check-native-settings-control-centre.mjs` | quick | the television's Settings stays a control centre: no design-system row in it, every setting reachable behind one search entry, Hub wording taken from the Hub's own answer |
 | `scripts/check-no-personal-identity.mjs` | quick | no author handle, personal-pages default or private LAN address in shipped code |
 | `scripts/check-origin.mjs` | quick | clients are told the scheme/host they reached, not our bind address |
+| `scripts/check-language-allowlist-claims.js` | quick | a placeholder is not a language: three defects that made the TV refuse a title the hub had already listed — a three-character token accepted as ISO-639-3 (`n/a`, `xxx`), a comparison that dropped titles on an unmatched code, and a poisoned prefs file — each pinned at the site where it is invisible; **16/16 checks in 0.14 s**, static, no hub (added by `e6b310e`)
 | `scripts/check-phone-pairing.mjs` | quick | the pairing QR rail and its safety copy stay in Settings |
 | `scripts/check-play-startup-cost.js` | slow | one Play press never spends the viewer seconds twice on one question |
 | `scripts/check-player-startup.mjs` | quick | the optimistic 9 Mbps seed stays behind the real media boundary |
@@ -83,6 +84,7 @@ no registration step anywhere.
 | `scripts/check-stall.mjs` | quick | the freeze rule fires when bytes stop, not when buffering is slow |
 | `scripts/check-standalone-addon-boundary.js` | quick | the APK-side add-on transport obeys the same boundary as the hub |
 | `scripts/check-standalone-quality-parity.mjs` | quick | the television's own backend answers the **same** `quality{}` shape as the hub — band ladder and grade vocabulary compared token by token against `hub/core/quality.js`, five mix causes registered in one Kotlin list, explicit JSON nulls instead of dropped keys, no `mixedFrom` invented on a box with no muxer, and a pinned level nothing here carries refused with `current:null` + `unavailable:<band>` rather than quietly downgraded. **31 checks measured at this HEAD, 30 inside `test-all`**: the 31st runs `gradlew testDebugUnitTest --tests '*QualityParityTest*'` and abstains under `TEST_ALL=1`, because a cold gradle competing with other agents' builds spends the whole quick-tier cap; CI's android job runs that class directly, so the abstention names where the proof lives rather than hiding it |
+| `scripts/check-standalone-quality-shape.mjs` | quick | the two backends use one **vocabulary**, key by key and in both directions — `quality{}` keys read out of [hub/index.js](hub/index.js) `qualityBody` and [core/QualityFacts.kt](app/src/main/java/com/scenix/tv/core/QualityFacts.kt) `qualityBody`, `offered[]` tier rows compared field by field, the facts record (`describe()` in [hub/core/quality.js](hub/core/quality.js) vs `rowFacts` in Kotlin), and every refusal id in `MIX_BLOCKED_IDS` checked for a producer so an id nobody can emit fails here. It boots nothing and cannot skip: a key missing standalone-side fails this gate and merely *skips* the gradle half of `check-standalone-quality-parity.mjs`. **22 checks, 0.07 s inside the runner**, no port taken. One gap is allowlisted with its reason rather than hidden: `bandRank` exists hub-side ([hub/core/quality.js:216](hub/core/quality.js#L216)) and is not mirrored in `rowFacts`; the gate prints that gap as a named allowance, so a second one fails loudly. Emission — does a real answer contain the keys — stays their gate's question; this one only asks whether the two sides mean the same words
 | `scripts/check-audio-preference-order.mjs` | quick | the ordered audio preference honoured in source and fixture data; headless on purpose, and it covers text **and** audio in one file so "no language literal in a decision body" cannot be satisfied on one half and broken on the other (**63 checks**, counted by running it at `dd2c5ce`-time HEAD: `audio preference structure holds (63 checks)` — a roster row quoting a check count goes stale the moment someone extends the gate, so re-run rather than re-read) |
 | `scripts/check-fullscreen-budget.mjs` | quick | the full-screen layer rule enforced at pack-validation time: at most one full-screen bitmap plus one gradient veil, static during scroll, inside the measured GPU budget |
 | `scripts/check-probe-line-contract.mjs` | quick | the probe's log lines still match what `tvjank.mjs` parses — real captured lines as fixtures, so a renamed metric fails here instead of printing an empty section and looking smooth |
@@ -91,6 +93,7 @@ no registration step anywhere.
 | `hub/test/audio-preference-user-data.mjs` | quick | the household's audio order arrives as user data, never as a hardcoded list |
 | `hub/test/quality-grade.mjs` | quick | one release name means one thing everywhere in the hub (SDRip / DVD / CAM grading) |
 | `hub/test/quality-tier-choice.mjs` | quick | the ranking rule honours the picture level the viewer picked for that title, `auto` vs a chosen band |
+| `hub/test/quality-tier-press.mjs` | quick | a Play press honours the picture level pinned for that title — boots a real hub against a fixture add-on whose copies differ in band (2160p/1080p/720p) and grade (BluRay/CAM/WEB-DL) and holds the parts that live in the route rather than the ranking rule, including a copy the device cannot storing no seat and a pinned level with nothing fittable refusing with the ladder named; **7 groups, 8.53 s measured** (the `quality-tier-choice` rule gate above scores the same field without a server)
 | `scripts/check-standalone-web-boundary.mjs` | quick | the bundled web surface in standalone stays inside its boundary |
 | `scripts/check-studio-capture-safety.mjs` | quick | design-system capture cannot leak a real household address or key |
 | `scripts/check-theme-colours.mjs` | quick | eight hex digits are read as alpha+colour, never as one opaque value |
@@ -433,7 +436,10 @@ under review. The same proof snapshots the file it installs and prints the check
 is [scripts/audio-pref-proof.mjs:203](scripts/audio-pref-proof.mjs#L203) at `33cb5fd`, and audio-pref quotes the same md5
 in the commit message. Any
 harness that installs should identify the artifact it drove the same way; a green run over last night's binary is
-the most expensive kind of green, because it looks like a pass.
+the most expensive kind of green, because it looks like a pass. **A new md5 is not proof your Kotlin compiled** — audio-pref measured two runs where `assembleDebug` returned BUILD SUCCESSFUL with a
+*different* md5 while `:compileDebugKotlin` reported UP-TO-DATE: the hash moved because fixture *assets* were edited, and the sentence under test was in source but not on screen until
+`--rerun-tasks` forced the compile. So the checksum answers "which artifact ran", not "is my change inside it". Two cheap assertions close it: after any `.kt` edit, require the compile task lines to be absent
+of `UP-TO-DATE` (their proof scripts grep the task lines themselves), or compare the APK against the newest source with `find app/src/main -name '*.kt' -newer <apk>` before trusting a device result.
 
 A keyless `uiautomator dump` taken right after a sheet opens reads the window **behind** it. Measured twice on this box
 (audio-pref, 04:01 and 04:30 IST): the probe saw only playback chrome while the sheet was fully drawn, and the very next
@@ -724,7 +730,12 @@ five of audio-pref's files under a docs-only message — `app/src/main/assets/fi
 `scripts/check-audio-preference-order.mjs` (+45) — with 25 of my own lines in the middle of it. Nothing of theirs was lost or
 altered, and their gate passed at that HEAD (63 checks then; the same file carries **78** checks tonight), but the history now says a docs commit changed the player. Rule for
 anyone committing here: `git diff --cached --name-only` before every commit, and pass a pathspec — `git commit -F msg --
-docs/testing.md` — so only your paths are taken regardless of what someone else staged. Rewriting the swept commit was
+docs/testing.md` — so only your paths are taken regardless of what someone else staged — with one limit worth knowing, because it bit a second time: a pathspec cannot separate two agents editing
+the **same file**. `docs/testing.md` is a single file every roster change touches, so `git add docs/testing.md && git commit -F msg -- docs/testing.md` still takes their half of the file,
+and at `164f46f` my docs commit carried playback-map's roster row for `check-standalone-quality-parity.mjs` plus the fifth row of the mix-cause table while their own `52e0db8` reported
+"4 files changed" without them. Their message said the rows landed in the same commit, which was true of the tree and false of the commit — the exact distinction this entry exists to keep.
+For a shared file the only real cures are hunk-level staging (`git add -p`) or saying so in the message; the honest habit is to name what rode along, since a reader bisecting the log should see
+who wrote what. Rewriting the swept commit was
 deliberately not attempted: with several agents committing into the same ref, moving history costs more than a slightly wrong
 commit message, and the correction belongs in the log where a bisecting reader will find both.
 
