@@ -386,8 +386,10 @@ function run(check, index) {
       },
       stdio: ['ignore', 'pipe', 'pipe'],
       // Its own process group, so the timeout kill below reaches the hub the gate booted as well as the gate.
-      // A SIGKILL cannot run the child's cleanup hooks, and a gate killed on its limit otherwise leaves that
-      // hub holding a port from this band until something reaps it by hand.
+      // The kill escalates (SIGTERM, grace, SIGKILL) because a SIGKILL cannot run the child's cleanup hooks: a
+      // gate killed on its limit would otherwise leave its hub holding a port from this band and — for gates
+      // that copy `hub/data` into a temp tree — gigabytes of fixture behind it. Measured on this box: 73 such
+      // surviving trees, ≈ 89.6 GB, all of them from runs the old immediate SIGKILL ended.
       detached: true,
     });
     child.stdout.setEncoding('utf8');
@@ -399,21 +401,35 @@ function run(check, index) {
     // bug being reported, so the short cap stays short.
     const limit = timeoutOverride || (!quick && LIMITS.get(check.name)) || defaultTimeout;
     let killedBy = null;
+    // Grace between the catchable signal and the uncatchable one. Every gate that registers cleanup does so on
+    // `exit`/SIGINT/SIGTERM (scripts/check-update-path.mjs:68-79 is one), and those handlers simply do not run
+    // under SIGKILL — so an immediate SIGKILL turns each timed-out red into leftover disk, and that leftover is
+    // what makes the *next* timing gate fail for a reason unrelated to its contract. The grace has to be long
+    // enough for the handler to finish, not merely start: measured on that gate at an 8 s cap, a 5 s grace left
+    // 7.28 GB behind (row reads `exited signal SIGKILL`) while 15 s printed `temp tree removed: 8.30 GB`.
+    // KILL_GRACE_MS=0 restores the old immediate kill.
+    const graceEnv = process.env.KILL_GRACE_MS; // unset = 15 s of grace
+    const graceMs = graceEnv === undefined ? 15_000 : Math.max(0, Number(graceEnv) || 0);
+    const groupSignal = (sig) => {
+      try { process.kill(-child.pid, sig); } catch { child.kill(sig); } // whole group: gate plus any hub it started
+    };
+    let escalation = null;
     const timer = setTimeout(() => {
       killedBy = `timeout ${Math.round(limit / 1000)}s`;
-      try {
-        process.kill(-child.pid, 'SIGKILL'); // the whole group: the gate plus any hub it started
-      } catch {
-        child.kill('SIGKILL');
-      }
+      if (!graceMs) return groupSignal('SIGKILL');
+      groupSignal('SIGTERM');
+      escalation = setTimeout(() => groupSignal('SIGKILL'), graceMs);
+      if (escalation.unref) escalation.unref();
     }, limit);
 
     child.on('error', (error) => {
       clearTimeout(timer);
+      if (escalation) clearTimeout(escalation);
       resolve({ check, status: 'ERROR', seconds: (Date.now() - started) / 1000, code: null, output: String(error.stack || error), killedBy });
     });
     child.on('close', (code, signal) => {
       clearTimeout(timer);
+      if (escalation) clearTimeout(escalation);
       const output = (stdout.trim() ? stdout.trim() + '\n' : '') + (stderr.trim() ? stderr.trim() + '\n' : '');
       const labels = quarantine ? failLabels(output) : [];
       let status = code === 0 ? 'PASS' : 'FAIL';
