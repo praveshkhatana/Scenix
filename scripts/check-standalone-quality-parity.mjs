@@ -97,13 +97,22 @@ check(/peers = if \(peersRaw == null \|\| peersRaw < 0\) null else peersRaw/.tes
 // four other structures (add-on stream rows at :457, live variants at :812/:1795, the sources shelf at :2674, and
 // the inverted toggle answer at :1858) where it has always meant something else again, and a whole-file regex
 // would report this contract as broken for all of them.
-const altStart = hub.indexOf('fun alternativesJson(');
-const altEnd = hub.indexOf('private fun', altStart + 1);
-const altBody = altStart >= 0 ? hub.slice(altStart, altEnd > altStart ? altEnd : altStart + 2000) : '';
+// Window by *sibling declaration*, not by one keyword: bounding on the next literal `private fun` cuts short
+// the moment a helper or a `val` moves between two builders, and a truncated record reads as a missing key —
+// the exact failure mode qa-runner's fixed-size window hit from the other direction an hour earlier.
+const altStart = hub.search(/\n\s*(?:private )?fun alternativesJson\(/);
+// Skip the declaration's own line first — it matches the terminator pattern itself, which is how this window
+// came back empty on its first run and reported a missing vocabulary that was really a slice of zero length.
+const bodyStart = altStart >= 0 ? hub.indexOf('\n', altStart + 1) + 1 : -1;
+const rest = bodyStart >= 0 ? hub.slice(bodyStart) : '';
+const nextDecl = rest.search(/^\s{4}(?:private |internal )?(?:fun|val|var|const|object|class)\b|^\s{4}\/\*\*/m);
+const altEnd = nextDecl >= 0 ? bodyStart + nextDecl : -1;
+const altBody = (altStart >= 0 && altEnd > altStart) ? hub.slice(altStart, altEnd) : '';
+if (!altBody.includes('playlistQuality')) bad('the alternatives builder was found and is whole',
+  `window covers ${altBody.length} chars from index ${altStart} — if this is red after a refactor, the window ended early, not the vocabulary`);
 check(/"playlistQuality", src\.quality/.test(altBody), 'an alternatives row names the scraped label for what it is');
 check(!/put\("quality", src\.quality\)/.test(altBody),
   'and answers no row-level `quality` to compete with the decision object at the top of the same answer');
-check(altStart >= 0 && altBody.length > 200, 'the alternatives builder was found — this check compared something');
 
 // ---- 6. an explicit tier is honoured absolutely ------------------------------------------------------
 check(/QualityFacts\.seatForTier\(fresh\.map \{ factsOf\(it\) \}, pinTier\)/.test(hub),
