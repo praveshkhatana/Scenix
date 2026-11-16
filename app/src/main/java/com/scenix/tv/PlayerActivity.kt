@@ -61,6 +61,7 @@ import com.scenix.tv.core.Item
 import com.scenix.tv.core.Programme
 import com.scenix.tv.core.Motion
 import com.scenix.tv.core.PlaybackOriginPolicy
+import com.scenix.tv.core.BandwidthHonesty
 import com.scenix.tv.core.AudioPreference
 import com.scenix.tv.core.Theme
 import com.scenix.tv.core.Views
@@ -629,8 +630,10 @@ class PlayerActivity : Activity() {
                 totalBytesLoaded: Long,
                 bitrateEstimate: Long,
             ) {
-                Log.i(TAG, "bandwidth estimate ${bitrateEstimate / 1000} kbps"
-                    + " (${totalBytesLoaded}B in ${totalLoadTimeMs}ms)")
+                // A network-type table default and this app's own local-ladder seed both arrive on this
+                // event with 0 bytes behind them (see [BandwidthHonesty]). The line says which it is, so
+                // an assumption is never read as something the link was observed to do.
+                Log.i(TAG, BandwidthHonesty.of(bitrateEstimate, totalBytesLoaded, totalLoadTimeMs).describe())
             }
 
             override fun onDroppedVideoFrames(eventTime: AnalyticsListener.EventTime, droppedFrames: Int, elapsedMs: Long) {
@@ -1958,8 +1961,10 @@ class PlayerActivity : Activity() {
         p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
             .clearOverridesOfType(C.TRACK_TYPE_VIDEO)
             .build()
-        Log.i(TAG, "start rung released to adaptive selection, bandwidth "
-            + ((bandwidthMeter?.bitrateEstimate ?: 0L) / 1000) + " kbps")
+        // This is the meter's standing estimate, not a sample taken here, so the line states which it
+        // is rather than printing a bare rate that reads as freshly observed.
+        val held = BandwidthHonesty.of(bandwidthMeter?.bitrateEstimate ?: 0L, 0L, 0)
+        Log.i(TAG, "start rung released to adaptive selection, bandwidth ${held.kbps} kbps (${held.kind})")
     }
 
     /** A hub-relative subtitle path becomes an address the decoder can open. */
