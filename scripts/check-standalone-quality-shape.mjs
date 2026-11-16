@@ -75,9 +75,22 @@ function stripComments(text) {
 function namedWindow(src, declRegex) {
   const m = src.match(declRegex);
   if (!m) return '';
-  const rest = src.slice(m.index);
-  const next = rest.slice(1).search(/\n[ \t]{0,8}(private |internal )?(fun|val|var|const|class|object|\/(\/\*))/);
-  return next < 0 ? rest.slice(0, 2000) : rest.slice(0, next + 1);
+  // The terminator has to be a *sibling*, which means same indentation or shallower: measured, an indent-blind
+  // pattern cut `qualityBody` at its first statement (`val out = LinkedHashMap…`, eight spaces in) and handed back
+  // the signature, which reads like a deleted record rather than a slicing bug.
+  const lineStart = src.lastIndexOf('\n', m.index) + 1;
+  const indent = (/^[ \t]*/.exec(src.slice(lineStart)) || [''])[0].length;
+  // Scan for a sibling starting on the line AFTER ours — otherwise the pattern matches the very line it is looking
+  // for. But the returned window still starts at the match: an expression body (`fun rowFacts(f: Facts) =
+  // linkedMapOf<String, Any?>(`) puts the record's opening token on the declaration line itself, and a window that
+  // begins below it compares nothing. Measured: skipping the header in the returned slice as well turned this gate
+  // red with its own guard, `rowFacts no longer builds a linkedMapOf of named keys`, over code nobody touched.
+  const from = src.indexOf('\n', m.index) + 1;
+  const rest = src.slice(from);
+  const term = new RegExp(`\n[ \t]{0,${indent}}(?:private |internal )?(?:fun|val|var|const|class|object|/\\*\\*)`);
+  const hit = rest.search(term);
+  const end = hit < 0 ? 4000 : from - m.index + hit;
+  return src.slice(m.index, m.index + end);
 }
 
 // A bounded slice after a declaration, for expression-body Kotlin functions that have no block to match.
