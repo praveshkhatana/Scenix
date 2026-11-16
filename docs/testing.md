@@ -82,6 +82,7 @@ no registration step anywhere.
 | `scripts/check-srt-format-sniff.js` | quick | subtitle format sniffing distinguishes SRT from WebVTT |
 | `scripts/check-stall.mjs` | quick | the freeze rule fires when bytes stop, not when buffering is slow |
 | `scripts/check-standalone-addon-boundary.js` | quick | the APK-side add-on transport obeys the same boundary as the hub |
+| `scripts/check-standalone-quality-parity.mjs` | quick | the television's own backend answers the **same** `quality{}` shape as the hub — band ladder and grade vocabulary compared token by token against `hub/core/quality.js`, five mix causes registered in one Kotlin list, explicit JSON nulls instead of dropped keys, no `mixedFrom` invented on a box with no muxer, and a pinned level nothing here carries refused with `current:null` + `unavailable:<band>` rather than quietly downgraded. **31 checks measured at this HEAD, 30 inside `test-all`**: the 31st runs `gradlew testDebugUnitTest --tests '*QualityParityTest*'` and abstains under `TEST_ALL=1`, because a cold gradle competing with other agents' builds spends the whole quick-tier cap; CI's android job runs that class directly, so the abstention names where the proof lives rather than hiding it |
 | `scripts/check-audio-preference-order.mjs` | quick | the ordered audio preference honoured in source and fixture data; headless on purpose, and it covers text **and** audio in one file so "no language literal in a decision body" cannot be satisfied on one half and broken on the other (**63 checks**, counted by running it at `dd2c5ce`-time HEAD: `audio preference structure holds (63 checks)` — a roster row quoting a check count goes stale the moment someone extends the gate, so re-run rather than re-read) |
 | `scripts/check-fullscreen-budget.mjs` | quick | the full-screen layer rule enforced at pack-validation time: at most one full-screen bitmap plus one gradient veil, static during scroll, inside the measured GPU budget |
 | `scripts/check-probe-line-contract.mjs` | quick | the probe's log lines still match what `tvjank.mjs` parses — real captured lines as fixtures, so a renamed metric fails here instead of printing an empty section and looking smooth |
@@ -321,8 +322,8 @@ and are deliberately **stable identifiers, not human sentences**:
 | `claimed-not-proven` | the release name claimed the language but the file does not carry it, so the donor search never ran unless the viewer forced the mix |
 | `no-donor-for-that-language` | nothing anywhere carries that language |
 
-All four names have a live assertion somewhere in the suite, and the split is deliberate because each cause can only be true
-in one configuration:
+All five names have a live assertion somewhere in the suite, and the split is deliberate because each cause can only be true
+in one configuration — four of them on the hub, the fifth only on a television playing by itself:
 
 | Cause | Pressed by | Why there |
 | --- | --- | --- |
@@ -332,6 +333,7 @@ in one configuration:
 | `handed-to-device-engine` | `check-client-torrent-handoff.mjs` "
 [:275-292](scripts/check-client-torrent-handoff.mjs#L275-L292) | needs `out.mode === CLIENT_TORRENT_MODE`; the mix fixture runs "
 "`GATEWAY=off` on purpose ([gate:292-293](hub/test/audio-mix-pinned-band.mjs#L292-L293)), so it could never be honest there |
+| `standalone-no-mix` | `check-standalone-quality-parity.mjs` (both answer paths in [core/LocalHub.kt](app/src/main/java/com/scenix/tv/core/LocalHub.kt)) | not a hub condition at all: a TV running media3 1.4.1 with no ffmpeg and no muxer dependency has nothing that could pair a sound, so it names its own backend instead of blaming a party that does not exist there. Registered beside the four hub ids in `QualityFacts.MIX_BLOCKED_IDS`, which is what makes it a vocabulary member rather than a string one side invented |
 
 The hand-off case arrived at `cc92a38` as three records in *my* gate and passes here at 26/26, with the log line the gate
 asserts: `AUDIO MIX BLOCKED imdb:tt0000012 lang=spa why=handed-to-device-engine picture=720p … band=720p` alongside JSON
@@ -611,12 +613,15 @@ and both closures are measured rather than asserted:
   *finish*, not merely start. At an 8 s cap on the worst leaker: a 5 s grace left the row reading `exited signal SIGKILL` with
   **7.28 GB** behind it (df delta over the run), while 15 s printed `temp tree removed: 8.30 GB`, the gate exited on its own
   (`exited signal null`) and the whole run cost **8 MB net**. The price is bounded and honest: only rows that timed out get longer, by at most the grace.
-  **Re-measured after app-update fixed their fixture (`0fa41e5`) — and one clause of my first reading was wrong, so it is retracted here rather than
-  quietly rewritten: there is no mid-run delete.** [scripts/check-update-path.mjs](scripts/check-update-path.mjs) has exactly one `rmSync` (:76, inside
-  `removeTmp`), wired to `exit` (:80) and SIGINT/SIGTERM (:81), plus a single explicit call at :494 — and timestamping the output stream puts that call at
-  **t = 4.47 s** of a **7.38 s** idle run on this box (they see 8.52 s under their load; section starts at :0.08/3.14/3.74/5.52). So both arms of my 5 s test had
-  simply *reached* the gate's own delete; neither tested the grace at all, and my "3 MB / 2 MB net" figures were `df` deltas, which under-read a tree written
-  seconds earlier on APFS — price a leak with `du -sk` of the leftover directory instead.
+  **Re-measured after app-update fixed their fixture (`0fa41e5`), and the correction went both ways: my first reading was right about the mechanism,
+  my second (taking theirs) was wrong, and the timestamps settled it.** There *is* a mid-run delete — [scripts/check-update-path.mjs:500](scripts/check-update-path.mjs#L500)
+  calls `removeTmp()` explicitly and asserts the tree is gone at [:501-502](scripts/check-update-path.mjs#L501-L502); the `exit`/SIGINT/SIGTERM hooks (:80/:81) remain
+  as the net for a death inside sections 1-4, and `tmpDone` (:71-72) makes the whole thing idempotent so the later kill cannot double-delete. What I had wrong even in
+  the correct version was the money: my "3 MB / 2 MB net" figures were `df` deltas, which under-read a tree written seconds earlier on APFS — price a leak with
+  `du -sk` of the leftover directory. And what they had wrong was the timing: their t≈8.4 s came from log ordering, not measurement, because their timeline script matched
+  section headers only. Measured off the output stream, three idle runs on their box put the self-delete at **t = 5.31 / 5.40 / 5.42 s** with total wall
+  **8.16 / 8.29 / 8.28 s**; on this box it lands at **4.47 s** of **7.38 s**. So both arms of my original 5 s test had simply *reached* :500 — a cap sitting essentially
+  on top of that boundary tests the gate's own housekeeping, not the runner's grace.
   Move the cap to **4 s**, before that self-delete, and the escalation shows what it actually buys, same box same run: `KILL_GRACE_MS=0` leaves
   **107,888 KB (105 MB)** behind, no cleanup line, `exited signal SIGKILL`; the default 15 s prints `temp tree removed: 0.10 GB`, lets the gate exit by itself
   (`exited signal null`), and the post-run sweep finds **no leftover whatsoever**. app-update's independent `killpg`-at-5 s repro measured the same 105.1 MB, so
@@ -650,11 +655,19 @@ Sweep arithmetic, if anyone ever adds one: order by **bytes**, not by directory 
 and owner-scoped — 10 trees older than an hour with no live process holding them (checked with `pgrep` first), 28.6 GB freed; the two fresh trees from
 my escalation probes were left to me. Still no wildcard prune in the runner, for the reason recorded above.
 
-**A timeout cap shorter than a gate's own runtime kills something no grace can rescue.** [scripts/check-update-path.mjs](scripts/check-update-path.mjs) takes
-**7.38 s** idle here (**8.52 s** on its author's box); its staging copy lands around 5 s and its self-delete happens at 4.47 s. Every probe I ran at a 4-5 s cap was
-cutting a healthy run, not a hung one, and under load this gate would die under 12 s too. Two rules: read the gate's solo wall time before shrinking `--timeout`
-(the runner's defaults — 60 s quick, 300 s full — exist because tier membership says nothing about duration), and when a row does report a kill, note *where* it was
-cut, because a kill before the handler leaks bytes while a kill after it leaks nothing and the table shows both identically.
+**A gate has two different timeout boundaries, and collapsing them into "solo wall time" is what produced a wrong diagnosis twice in one hour.**
+[scripts/check-update-path.mjs](scripts/check-update-path.mjs) illustrates both:
+
+- **leak boundary** — where its own delete runs, [:500](scripts/check-update-path.mjs#L500): **4.47 s** of a **7.38 s** idle run on this box,
+  **5.31-5.42 s** of **8.16-8.29 s** on its author's. A cap below it strands the tree (measured: **107,888 KB = 105 MB** by `du -sk` at cap 4 s with no grace);
+  no grace shorter than the delete's own cost repairs that, which is why the grace default exists rather than being decorative.
+- **health boundary** — total wall: **7.38 s** here, **8.16-8.29 s** there, **8.52 s** sampled under `load1min ≈ 6`. The whole curve slides ~1 s between boxes and
+  further under load, so "the gate takes 8 s" is not a portable number.
+
+A cap landing *between* the two kills a run that has already cleaned up: the row prints a kill note, leaks nothing, and looks identical in the table to the case that
+leaks 105 MB. So the budget rule is margin over the **later** boundary at the load the tier actually runs at — ≥12 s for this gate — not margin over some remembered
+runtime. Read both boundaries by timestamping the output stream, which is also how their code comment now records them (`802418c`, comment-only) so nobody re-infers
+them from log ordering again.
 
 Where these ids are allowed to be seen is worth stating because it is lopsided in a way grep makes precise. The *pairing* crosses
 the boundary: the hub emits `audioMix` with `language/languageName/source/provider/addon/confirmed/claimed` at
