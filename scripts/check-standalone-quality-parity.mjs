@@ -264,9 +264,15 @@ const wfPath = path.join(ROOT, '.github', 'workflows', 'test.yml');
 if (fs.existsSync(wfPath)) {
   const yml = fs.readFileSync(wfPath, 'utf8');
   const gradleTest = yml.split('\n').find((l) => /gradlew/.test(l) && /\btest\b/.test(l));
+  // Deliberately loose on the command itself — any single line naming gradlew and `test` passes, so flag churn
+  // (--no-daemon, --stacktrace, a renamed task like testDebugUnitTest) cannot break this by accident. The shape
+  // that does break it is indirection: if test execution moves into a wrapper script, follow the reference and
+  // read that file rather than deleting the check, because the net still has to be real somewhere.
   check(!!gradleTest,
     'the android CI job still runs `gradlew test`, which is what makes abstaining from gradle here acceptable',
-    gradleTest || 'no line in test.yml both invokes gradlew and names `test`');
+    gradleTest || 'no line in test.yml both invokes gradlew and names `test` — if CI now shells out to a script, ' +
+      'point this check at that script instead of removing it; the claim this guards is that the tests run, not ' +
+      'that they are spelled in YAML');
 } else {
   bad('no .github/workflows/test.yml to confirm the JVM backstop against',
     'the abstain branch claims CI executes QualityParityTest; without the workflow file that claim is unchecked');
