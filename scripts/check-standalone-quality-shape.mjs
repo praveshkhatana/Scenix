@@ -68,6 +68,18 @@ function stripComments(text) {
   return text.split('\n').filter((line) => !/^\s*(\/\/|\*|\/\*)/.test(line)).join('\n');
 }
 
+// A slice of one declaration, bounded by the NEXT declaration rather than by a character count. A fixed window is
+// a formatting bet: task-22 added six lines of KDoc above `rowFacts` and a 900-char window would have started
+// reading mid-comment. Same lesson their emission gate learned the other way round — a fixed character budget or a
+// whole-file negation both fail on layout, so boundaries are taken from the next declaration instead.
+function namedWindow(src, declRegex) {
+  const m = src.match(declRegex);
+  if (!m) return '';
+  const rest = src.slice(m.index);
+  const next = rest.slice(1).search(/\n[ \t]{0,8}(private |internal )?(fun|val|var|const|class|object|\/(\/\*))/);
+  return next < 0 ? rest.slice(0, 2000) : rest.slice(0, next + 1);
+}
+
 // A bounded slice after a declaration, for expression-body Kotlin functions that have no block to match.
 function windowAfter(src, declRegex, span) {
   const m = src.match(declRegex);
@@ -160,7 +172,9 @@ else bad('the hub facts record is readable by this gate', `parsed only ${hubFact
 
 // Kotlin expression-body function: `fun rowFacts(f: Facts): Map<String, Any?> = linkedMapOf(...)`, so there is no
 // brace to match — take the window after the declaration and prove it is still the function we think it is.
-const rowFactsWindow = stripComments(windowAfter(kfSrc, /fun rowFacts\(/, 1200));
+const rowFactsWindow = stripComments(namedWindow(kfSrc, /fun rowFacts\(/));
+if (!/"band" to f\.band/.test(rowFactsWindow)) bad('the facts mirror window is still the facts mirror',
+  'namedWindow cut somewhere other than at the record — this gate would compare a fragment and call it parity');
 if (!/linkedMapOf<String, Any\?>\(/.test(rowFactsWindow)) bad('the standalone facts mirror is still a key-named map',
   'QualityFacts.rowFacts no longer builds a linkedMapOf of named keys — this gate would compare nothing');
 const saFactKeys = keys(rowFactsWindow.matchAll(/"(\w+)"\s+to/g));
