@@ -25,6 +25,31 @@ import { spawnSync } from 'node:child_process';
 const ROOT = path.resolve(import.meta.dirname, '..');
 const read = (p) => fs.readFileSync(path.join(ROOT, p), 'utf8');
 
+// One window builder for every source-scraping check in this file, because both directions of the same bug bit
+// tonight: a fixed character budget reads a shrunken vocabulary when comments move (qa-runner, `47616cd`), and a
+// terminator pattern that matches the declaration being sought returns an empty window that reads as a deleted
+// key (mine, `c8b8eef`, then again here when `\s*` swallowed the blank line above three builders and the scan
+// restarted on the header itself). So: find the signature, start the window after the declaration's own line, and
+// stop at a sibling declaration at the signature's indent or shallower. Callers guard on presence themselves —
+// an empty window must fail as a contract failure, never as a missing key.
+const namedWindow = (src, name) => {
+  const sig = src.search(new RegExp(`\\bfun ${name}\\(`));
+  if (sig < 0) return '';
+  const lineEnd = src.indexOf('\n', sig);
+  if (lineEnd < 0) return '';
+  // Indent of the declaration's own LINE, not of the matched name: the regex finds `fun`, which sits after
+  // `private `, so anchoring on the match would find no leading whitespace, infer a top-level function, and let
+  // the window run to end of file — which is how this version passed three checks by comparing everything.
+  const lineStart = src.lastIndexOf('\n', sig) + 1;
+  const indent = (src.slice(lineStart).match(/^([ \t]*)/) || [, ''])[1].length;
+  const rest = src.slice(lineEnd + 1);
+  const term = new RegExp(
+    `^[ \\t]{0,${indent}}(?:private |internal |suspend )?(?:fun|val|var|const|object|class)\\b` +
+    `|^[ \\t]{0,${indent}}/\\*\\*`, 'm');
+  const stop = rest.search(term);
+  return stop >= 0 ? rest.slice(0, stop) : rest;
+};
+
 const QualityFactsBandTest = (v) => typeof v === 'string' && /^\d{3,4}p$/.test(v);
 
 let failures = 0;
@@ -99,19 +124,11 @@ check(/peers = if \(peersRaw == null \|\| peersRaw < 0\) null else peersRaw/.tes
 // four other structures (add-on stream rows at :457, live variants at :812/:1795, the sources shelf at :2674, and
 // the inverted toggle answer at :1858) where it has always meant something else again, and a whole-file regex
 // would report this contract as broken for all of them.
-// Window by *sibling declaration*, not by one keyword: bounding on the next literal `private fun` cuts short
-// the moment a helper or a `val` moves between two builders, and a truncated record reads as a missing key —
-// the exact failure mode qa-runner's fixed-size window hit from the other direction an hour earlier.
-const altStart = hub.search(/\n\s*(?:private )?fun alternativesJson\(/);
-// Skip the declaration's own line first — it matches the terminator pattern itself, which is how this window
-// came back empty on its first run and reported a missing vocabulary that was really a slice of zero length.
-const bodyStart = altStart >= 0 ? hub.indexOf('\n', altStart + 1) + 1 : -1;
-const rest = bodyStart >= 0 ? hub.slice(bodyStart) : '';
-const nextDecl = rest.search(/^\s{4}(?:private |internal )?(?:fun|val|var|const|object|class)\b|^\s{4}\/\*\*/m);
-const altEnd = nextDecl >= 0 ? bodyStart + nextDecl : -1;
-const altBody = (altStart >= 0 && altEnd > altStart) ? hub.slice(altStart, altEnd) : '';
+const altStart = hub.indexOf('fun alternativesJson(');
+const altWindow = namedWindow(hub, 'alternativesJson');
+const altBody = altWindow;
 if (!altBody.includes('playlistQuality')) bad('the alternatives builder was found and is whole',
-  `window covers ${altBody.length} chars from index ${altStart} — if this is red after a refactor, the window ended early, not the vocabulary`);
+  `window covers ${altBody.length} chars from signature at ${altStart} — if this is red after a refactor, the window ended early, not the vocabulary`);
 check(/"playlistQuality", src\.quality/.test(altBody), 'an alternatives row names the scraped label for what it is');
 check(!/put\("quality", src\.quality\)/.test(altBody),
   'and answers no row-level `quality` to compete with the decision object at the top of the same answer');
@@ -134,6 +151,27 @@ check(/fun titleKey/.test(facts) && /titleKey/.test(qualityJs),
 // ---- 7. the reader really does read this shape -------------------------------------------------------
 check(/optJSONObject\("quality"\)/.test(player),
   'the player still reads reply.quality — standalone now answers something into it');
+
+// ---- 7b. the asymmetry is deliberate, and stated where it is enforced -------------------------------
+//
+// `quality` still means "the scraped playlist label" on four other surfaces of the same answer, and audio-pref
+// ruled that stays as it is (`67a534d`, answered when asked twice). Their reasoning, kept here because it is the
+// kind of judgement that decays into an oversight: the only reader left on those arrays is band-shaped and
+// self-limiting — PlayerActivity.kt:6436 pipes the value through qualityWord() and then requires ^\d{3,4}p$, so a
+// scraped label sitting in that key is ignored rather than misread; and those surfaces have phone/pairing and web
+// consumers whose readers neither of us enumerated, so renaming a wire key there for tidiness spends blast radius
+// better kept for the keys that actually broke a viewer's trust — `band` versus `playlistQuality` on rows people
+// press. Renaming any of them is still allowed, just not silently: move the readers in the same commit and update
+// this list with it.
+const SCRAPED_LABEL_SURFACES = ['sourceJson', 'itemJson', 'variantJson'];
+for (const fn of SCRAPED_LABEL_SURFACES) {
+  const body = namedWindow(hub, fn);
+  check(body.length > 40 && body.includes('put("quality"'),
+    `${fn} still answers row-level \u0060quality\u0060 as the scraped label — a deliberate asymmetry, see the note above` +
+      (body.length > 40 ? '' : ` (window was only ${body.length} chars: the scan failed, the vocabulary did not)`));
+}
+check(!altBody.includes('put("quality"'),
+  'and the asymmetry holds in the other direction: the rows a viewer presses carry no competing `quality`');
 
 // ---- 8. a fixture speaking for a television must speak a television's vocabulary -------------------------
 //
