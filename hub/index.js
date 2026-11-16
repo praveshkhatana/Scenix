@@ -3209,6 +3209,24 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
     // No addon offered a copy for this title. That is a verdict, not a spinner: answer once in the
     // same terminal shape the app's error card reads (code/detail/nextAction), so the press ends in
     // a card instead of a retry loop that can learn nothing new.
+    // But an empty shelf and a silent source are different sentences. When the sources are failing,
+    // say that instead -- "this title has no copies" is a claim about the title, and it is false.
+    const upstreamEmpty = addons.upstreamFailures;
+    if (upstreamEmpty.length) {
+      const namesEmpty = upstreamEmpty.slice(0, 4).map((u) => u.addon + ' (' + u.count + ')');
+      log('PLAY UPSTREAM DOWN', identity, namesEmpty.join(', '),
+        'no copy at all, and the sources are not answering');
+      return { status: 404, body: {
+        error: 'no playable source',
+        code: 'upstream-unavailable',
+        identity, title: kept.title || null,
+        detail: 'The sources that carry this title are not answering right now'
+          + (namesEmpty.length ? ' (' + namesEmpty.join(', ') + ')' : '') + '.',
+        nextAction: 'This is a fault at the source, not with this title. Wait a few minutes and try again.',
+        upstream: upstreamEmpty,
+        tried: [],
+      } };
+    }
     return { status: 404, body: {
       error: 'no playable source',
       code: 'no-copy',
@@ -4778,6 +4796,29 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
             ? ' — still inside the ' + clock.quality.applied + ' you chose for this title' : ''),
       } };
     }
+    // Every copy was refused, and the reason on the record is that the sources are not answering.
+    // This is the case that told the family "this title has no copies" when the truth was "the source
+    // that carries it is refusing us right now" -- measured live on the main hub, where 18,238 upstream
+    // failures over twelve hours were invisible to every viewer. Name the source instead of the copy.
+    const upstream = addons.upstreamFailures;
+    if (upstream.length) {
+      const names = upstream.slice(0, 4).map((u) => u.addon + ' (' + u.count + ')');
+      log('PLAY UPSTREAM DOWN', identity, names.join(', '),
+        'every copy refused; the sources that carry them are not answering');
+      return { status: 404, body: {
+        error: 'no playable source',
+        code: 'upstream-unavailable',
+        identity, title: kept.title || null,
+        detail: 'The sources that carry this title are not answering right now'
+          + (names.length ? ' (' + names.join(', ') + ')' : '') + '.',
+        nextAction: 'This is a fault at the source, not with this title. Wait a few minutes and try again,'
+          + ' or pick a different copy in Quality.',
+        upstream,
+        quality: qualityBody(clock.quality),
+        tried,
+        alternatives: listAlternatives(candidates, source, kept.title, ep),
+      } };
+    }
     return { status: 404, body: {
       error: 'no playable source',
       code: 'no-copy',
@@ -5981,6 +6022,12 @@ async function handle(req, res) {
       // handful of map reads, so it is asked live rather than read from a 15-second-old answer.
       try {
         if (body) body.gateway = Object.assign({}, body.gateway || {}, gateway.status());
+      } catch (e) { /* keep the memoised snapshot */ }
+      // Which add-on sources are refusing us right now. Asked live for the same reason as the blocks
+      // above: it changes within a minute, and a snapshot would let a recovered source keep claiming
+      // the silence. The family needs this to tell "the title has no copies" from "the source is down".
+      try {
+        if (body) body.addonUpstream = { failing: addons.upstreamFailures };
       } catch (e) { /* keep the memoised snapshot */ }
       return send(res, 200, body);
     }

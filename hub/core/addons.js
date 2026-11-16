@@ -1041,6 +1041,84 @@ function noteRateLimited(url) {
 }
 
 /*
+ * Which sources are currently not answering, and how loudly.
+ *
+ * A shelf that answers with no copies is a sentence the family reads as "this title has none", while the
+ * truth is often "the source that carries it is refusing us right now". Measured live on the main hub:
+ * the log carried 18,238 upstream failures in twelve hours and every one of them was invisible to the
+ * viewer -- the TV said "a service page, not a stream" for a copy that was never fetched. The house
+ * cannot act on a reason it is never told.
+ *
+ * So the failures are counted per source, with the last reason kept, and the count is asked for at
+ * play time. A source that has failed recently is *quiet*, and the hub says so instead of blaming the
+ * viewer's copy. The window is deliberately short: a source that answers again is healthy again, and a
+ * stale failure must never keep claiming credit for the silence.
+ */
+const UPSTREAM_WINDOW_MS = Number(process.env.ADDON_UPSTREAM_WINDOW_MS || 30 * 60 * 1000);
+const upstreamFailures = new Map(); // addon id -> { count, since, lastReason, lastAt }
+
+/**
+ * Record one upstream failure against the source it came from.
+ */
+function noteUpstreamFailure(addonId, reason) {
+  if (!addonId) return;
+  const row = upstreamFailures.get(addonId);
+  const now = Date.now();
+  if (row && (now - row.lastAt) < UPSTREAM_WINDOW_MS) {
+    row.count += 1;
+    row.lastReason = String(reason || row.lastReason || 'upstream did not answer');
+    row.lastAt = now;
+  } else {
+    upstreamFailures.set(addonId, {
+      count: 1,
+      since: now,
+      lastAt: now,
+      lastReason: String(reason || 'upstream did not answer'),
+    });
+  }
+}
+
+/**
+ * Clear a source's failure record the moment it answers again. Without this a source that failed once
+ * at boot would keep claiming the silence for the whole window, and the hub would tell the family
+ * their add-ons are down while they are plainly working.
+ */
+function clearUpstreamFailure(addonId) {
+  if (addonId) upstreamFailures.delete(addonId);
+}
+
+/**
+ * Forget every recorded failure. Used by the gate to start from a known state, and by anything that
+ * needs a clean slate (a re-mount of the add-on list, for instance).
+ */
+function clearAllUpstreamFailures() {
+  upstreamFailures.clear();
+}
+
+/**
+ * Pretend a failure happened `ms` ago. The ledger is time-based, so a gate that wants to prove the
+ * window has an honest way to cross it instead of waiting half an hour.
+ */
+function ageUpstreamFailure(addonId, ms) {
+  const row = upstreamFailures.get(addonId);
+  if (row) row.lastAt = Date.now() - Math.max(0, Number(ms) || 0);
+}
+
+/**
+ * The sources that are failing right now, worst first. Empty means every source answered recently.
+ */
+function upstreamFailuresNow() {
+  const now = Date.now();
+  const out = [];
+  for (const [id, row] of upstreamFailures) {
+    if ((now - row.lastAt) >= UPSTREAM_WINDOW_MS) { upstreamFailures.delete(id); continue; }
+    out.push({ addon: id, count: row.count, reason: row.lastReason, lastAt: row.lastAt });
+  }
+  out.sort((a, b) => b.count - a.count || a.addon.localeCompare(b.addon));
+  return out;
+}
+
+/*
  * The sibling rule for hosts that do not answer at all: connection refused, a dead catalog serving
  * HTML where JSON was promised, a TLS handshake that never completes. Without this, every keypress
  * re-pays the full fetch timeout for each broken source — measured as most of the play path's wait
@@ -1091,6 +1169,7 @@ function getJson(url, {
         scheduleCacheSave();
         let host = ''; try { host = new URL(String(url)).host; } catch (e) {}
         if (host) failing.delete(host); // the probe answered; the whole host is back
+        if (tag) clearUpstreamFailure(tag); // the source answered; it is not the reason for any silence
         return parsed;
       })
       .catch((e) => {
@@ -1099,6 +1178,10 @@ function getJson(url, {
         const msg = e.message || e.code || e.name || String(e);
         if (tag) log('ADDON UPSTREAM FAIL', tag, publicEndpoint(url), msg);
         if (/HTTP 429/.test(msg)) noteRateLimited(url); else noteFailing(url);
+        // Count it against the source, so a press can say "this source is not answering" instead of
+        // blaming the copy the viewer happened to pick. A 404 is not a failure: the addon answered and
+        // said it has no such title.
+        if (tag && !/HTTP 404/.test(msg)) noteUpstreamFailure(tag, msg);
         return hit ? hit.body : null;
       })
       .finally(() => inflight.delete(key));
@@ -2892,6 +2975,10 @@ async function discoverAddons({ query = '', limit = MAX_DISCOVER } = {}) {
 module.exports = {
   init, list, add, remove, setEnabled, byId, entries, resyncSeeds, seedAddons, clearCache,
   pendingFor, episodeAddress, forgetStreams, shelfReport,
+  // Which sources are refusing us right now. The play path asks for this so a shelf that answers empty
+  // can say "the source that carries this title is not answering" instead of implying the title has no
+  // copies at all. A getter: the answer is a moment in time, not a value captured at import.
+  get upstreamFailures() { return upstreamFailuresNow(); },
   configureInfo, setConfig, discoverAddons, optionSegments, redactSegment,
   // Background cache fill for every genre each mounted addon declares. `installed` holds the live objects -
   // `entries()` is the saved config and has no methods to call, which is the kind of mistake that makes a
@@ -2914,6 +3001,9 @@ module.exports = {
   },
   util: {
     langCodes, humanSize, parseStream, sourcesFromStreams, identityFor, remoteIdFor, mapType,
+    // The failure ledger's three verbs, exposed so a gate can prove the ledger's behaviour — the count,
+    // the recovery, and the window — without inventing a private copy of it.
+    noteUpstreamFailure, clearUpstreamFailure, clearAllUpstreamFailures, ageUpstreamFailure,
     manifestUrlFor, httpUrlFor, isPublicAddress, resolvePublicAddresses, redirectAllowed,
     normalizeProvenance, redirectPolicyFor, publicAddonError, publicStats, publicExternalRow,
     persistProvenance, addonCacheKey, ttlFor,
