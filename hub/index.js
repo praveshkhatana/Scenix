@@ -5140,6 +5140,12 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
   const pictureHasTrack = desiredLang ? hasAudioTrack(source, desiredLang)
     || hasAudioTrack(pictureProbe, desiredLang) : false;
   let donor = null;
+  // A donor mix is ffmpeg over bytes, so the search only makes sense on a box that has ffmpeg. Without
+  // it the picker would promise a pairing (`audioMix` in the answer, `mixedAudio` on the stream) that the
+  // serve path then cannot deliver, which is worse than refusing: the viewer sees two languages arriving
+  // and hears one. Refusing here also routes the answer to the `no-mix-binary` reason below, which blames
+  // this box instead of the shelf.
+  const canMix = remux.status().binFound === true;
   // The picture's own runtime, needed again by the mix metadata after the donor block closes.
   let pictureMs = 0;
   if (pictureHasTrack) {
@@ -5152,7 +5158,8 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
         + ' itself, so its own track was selected — no donor, no re-mux');
     }
   }
-  if (desiredLang && mixRequested && !pictureHasTrack && (forcedMix || !primaryHas) && !clientHanded) {
+  if (canMix && desiredLang && mixRequested && !pictureHasTrack && (forcedMix || !primaryHas)
+    && !clientHanded) {
     // A donor mix is ffmpeg over bytes. The hub never holds the bytes of a copy it handed to the
     // viewer's own engine, so promising a language here would mean fetching the whole torrent through
     // this box to change its sound — the answer is to say which language the chosen copy lacks and let

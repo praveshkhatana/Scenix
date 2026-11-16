@@ -174,6 +174,16 @@ const ok = (m) => { group++; console.log('  ok  ' + m); };
   // same contention fact quality-tier-press wrote down. Retrying the press is what keeps this gate from
   // reading a warm-up as a ranking decision.
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const pressOn = (h, profile, extra = {}, budgetMs = 20000) => pressWith(h, profile, extra, budgetMs);
+  const pressWith = async (h, profile, extra, budgetMs) => {
+    const t0 = Date.now();
+    let answer = null;
+    for (;;) {
+      answer = await h.post('/app/v1/play', { identity: ID, type: 'movie', profile, ...extra });
+      if (answer.status === 200 || Date.now() - t0 > budgetMs) return answer;
+      await sleep(400);
+    }
+  };
   const press = async (profile, extra = {}, budgetMs = 20000) => {
     const t0 = Date.now();
     let answer = null;
@@ -255,7 +265,33 @@ const ok = (m) => { group++; console.log('  ok  ' + m); };
     'whatever auto chose is what it says it chose: ' + JSON.stringify(aq).slice(0, 200));
   ok('auto unaffected by the pairing rule (' + ((auto.json.picked || {}).band || '?') + ')');
 
+  // Group 6: the same title on a hub that cannot mix at all. The owner asked that this case look
+  // different on screen, so the reason must be the binary — not "no Hindi exists", which blames the
+  // shelf, and not a band that quietly moved. Files were cut with the real ffmpeg; only the hub's
+  // lookup is pointed at a missing binary.
   await hub.close();
+  const bare = await bootHub({
+    label: 'audio-mix-no-binary',
+    profiles: [{ id: HINDI, name: 'Gate Mix Hindi', kind: 'adult', age: 18, languages: [],
+      prefs: { audioLanguages: ['hin', 'eng'], qualityCap: '4k', maxSizeGB: 12 } }],
+    env: { ADDONS_FILE: addonsFile, ADDON_ALLOW_PRIVATE: '1', PLAY_DEBUG: '1', GATEWAY: 'off',
+      FFMPEG_BIN: path.join(TMP, 'definitely-not-ffmpeg') },
+  });
+  const noBin = await pressOn(bare, HINDI, { quality: '1080p' });
+  assert.equal(noBin.status, 200, 'a hub without the mix binary still plays the pinned copy: '
+    + JSON.stringify(noBin.json).slice(0, 300));
+  assert.equal((noBin.json.picked || {}).band, '1080p',
+    'still no band movement when mixing is impossible: ' + (noBin.json.picked || {}).band);
+  const nq = noBin.json.quality || {};
+  assert.equal(nq.mixBlocked, 'no-mix-binary',
+    'and the refusal names the missing tool rather than blaming the shelf: ' + JSON.stringify(nq));
+  assert.ok(!noBin.json.audioMix, 'no mix is claimed when nothing could mix it');
+  const bareLog = bare.log().split('\n').filter((l) => l.includes('AUDIO MIX BLOCKED'));
+  assert.ok(bareLog.length && /why=no-mix-binary/.test(bareLog[0]),
+    'the log states the same cause: ' + (bareLog[0] || '(none)'));
+  ok(`no-binary hub refused with ${nq.mixBlocked} and kept ${nq.current}`);
+
+  await bare.close();
   for (const close of children) close();
   console.log(`AUDIO MIX PINNED BAND OK — ${group} groups: pinned band kept, sound paired from the`
     + ` donor copy, one video stream in the mix, refusal named instead of a silent drop`);
