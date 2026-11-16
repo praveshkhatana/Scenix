@@ -12,10 +12,19 @@ const source = await readFile(
   'utf8',
 );
 
+// The glow wrapper is handed the action as a trailing `onClick` lambda; the old trailing-lambda
+// call shape is a real regression here, not a style change: the wrapper takes isFocusable and
+// isClickable away from the row, so an action left on the row alone is never reachable.
 assert.match(
   source,
-  /Screens\.haloRow\(this, app, row, Screens\.listRadius\(app\)\)\s*\{\s*showProfileActions\(p\)\s*\}/,
+  /if \(app\.theme\.focusStyle == "glow"\)[\s\S]*?Screens\.haloRow\(this, app, row, Screens\.listRadius\(app\), onClick = \{ showProfileActions\(p\) \}\)/,
   'the glow-profile focus canvas must preserve the profile editor action',
+);
+// The ring packs keep the flat path: the row itself stays clickable, so it must carry the action too.
+assert.match(
+  source,
+  /Focus\.attach\(row, row, app, Screens\.listRadius\(app\), scale = false, elevate = false\)/,
+  'the ring focus path must keep the row itself as the focus target',
 );
 
 console.log('PROFILE EDITOR FOCUS GATE OK');

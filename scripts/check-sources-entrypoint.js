@@ -23,21 +23,30 @@ assert.doesNotMatch(
   'Sources must not sit in the left rail: it is a household control reached through Settings',
 );
 
-// Settings owns the entry, and it lives inside the guarded shelf under the row that locks it.
+// Settings owns the entry, and it lives inside the guarded shelf under the row that locks it. The
+// shelf is now the shared `guarded {}` helper every household panel routes through, so the Sources
+// panel reaches it as `guarded { addSourcesRows() }` rather than a group painter of its own.
 assert.match(
   settings,
-  /private fun paintGuardedGroups\(\)[\s\S]*?if \(!isSourcesUnlocked\(\)\) \{[\s\S]*?addRow\(\s*"Open household settings"/,
+  /private fun guarded\(build: \(\) -> Unit\): Boolean \{[\s\S]*?if \(!isSourcesUnlocked\(\)\) \{[\s\S]*?addRow\(\s*"Open household settings"/,
   'the Settings page must put Sources behind one visible, PIN-gated row',
 );
 assert.match(
   settings,
-  /private fun paintGuardedGroups\(\)[\s\S]*?requireSources \{ paint\(\) \}/,
+  /private fun guarded\(build: \(\) -> Unit\): Boolean \{[\s\S]*?\) \{ requireSources \{ paint\(\) \} \}/,
   'opening the guarded shelf must prove (or create) the household Settings PIN first',
+);
+// The guarded panels do not exist in the view tree until the PIN is proved: the helper builds the
+// requested rows only on the far side of the isSourcesUnlocked check.
+assert.match(
+  settings,
+  /if \(!isSourcesUnlocked\(\)\) \{[\s\S]*?return false\n\s*\}\s*\n\s*build\(\)/,
+  'the guarded rows must appear only after the household Settings PIN has been proved',
 );
 assert.match(
   settings,
-  /if \(!isSourcesUnlocked\(\)\) \{[\s\S]*?return\n\s*\}\s*\n\s*addSourcesRows\(\)/,
-  'the Sources rows must appear only after the household Settings PIN has been proved',
+  /private fun paintSourcesGroup\(\) \{[\s\S]*?guarded \{ addSourcesRows\(\) \}/,
+  'the Sources panel must be drawn through the guarded shelf, not beside it',
 );
 assert.match(
   settings,
