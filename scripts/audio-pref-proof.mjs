@@ -71,6 +71,10 @@ const CLIPS = [
       { lang: 'eng', title: 'ENGLISH_TONE', freq: 440, ch: 2, def: true },
       { lang: 'hin', title: 'HINDI_TONE', freq: 880, ch: 1, def: false },
     ],
+    // Subtitles in the SAME order the fixture answer numbers them (s:1 first), and with the same
+    // language flagged as the container's default. A preference that only works when the file happens
+    // to agree with it is not a preference.
+    subs: [{ lang: 'eng', def: true }, { lang: 'hin', def: false }],
   },
   {
     file: 'ap-1080.mkv', w: 1920, h: 1080,
@@ -78,10 +82,14 @@ const CLIPS = [
       { lang: 'hin', title: 'HINDI_TONE', freq: 880, ch: 1, def: false },
       { lang: 'eng', title: 'ENGLISH_TONE', freq: 440, ch: 2, def: true },
     ],
+    // Same languages, opposite row order — the pair exists to prove a pick travels by language and not
+    // by the position it had in the previous file.
+    subs: [{ lang: 'hin', def: false }, { lang: 'eng', def: true }],
   },
   {
     file: 'ap-tamil.mkv', w: 1920, h: 1080,
     tracks: [{ lang: 'tam', title: 'TAMIL_TONE', freq: 660, ch: 2, def: true }],
+    subs: [],
   },
 ];
 
@@ -102,8 +110,20 @@ function makeClips() {
     for (const t of clip.tracks) {
       args.push('-f', 'lavfi', '-i', `sine=frequency=${t.freq}:sample_rate=48000:duration=${CLIP_SECS}`);
     }
+    // Text tracks ride in the same file, in container order, so the ids a fixture answers with (`s:1`,
+    // `s:2`) name real streams and a subtitle pick lands on something the player can select. Each cue says
+    // its own language out loud: reading the selected track's language is then not trust in a tag.
+    const subs = clip.subs || [];
+    const srts = subs.map((sub, i) => {
+      const file = path.join(CLIP_DIR, `${clip.file}.s${i}.srt`);
+      fs.writeFileSync(file, `1\n00:00:02,000 --> 00:00:20,000\n${sub.lang.toUpperCase()}_SUB\n\n` +
+        `2\n00:00:22,000 --> 00:00:44,000\n${sub.lang.toUpperCase()}_SUB\n`);
+      return file;
+    });
+    for (const srt of srts) args.push('-f', 'srt', '-i', srt);
     args.push('-map', '0:v');
     clip.tracks.forEach((t, i) => args.push('-map', `${i + 1}:a`));
+    srts.forEach((_, i) => args.push('-map', `${1 + clip.tracks.length + i}:s`));
     args.push('-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '34',
       '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '96k',
       '-metadata:s:v:0', 'language=eng');
@@ -112,6 +132,11 @@ function makeClips() {
         '-metadata:s:a:' + i, 'title=' + t.title,
         '-ac:a:' + i, String(t.ch),
         '-disposition:a:' + i, t.def ? 'default' : '0');
+    });
+    subs.forEach((sub, i) => {
+      args.push('-c:s:' + i, 'srt',
+        '-metadata:s:s:' + i, 'language=' + sub.lang,
+        '-disposition:s:' + i, sub.def ? 'default' : '0');
     });
     args.push('-f', 'matroska', dest);
     const r = sh(FFMPEG, args);
@@ -286,13 +311,19 @@ function check(scenario, name, condition, evidence) {
 }
 
 function audioLines(text) {
-  return text.split('\n').filter((l) => /AUDIO PREF|AUDIO ACTIVE|AUDIO PICK|AUDIO MIX/.test(l));
+  return text.split('\n').filter((l) => /AUDIO PREF|AUDIO ACTIVE|AUDIO PICK|AUDIO MIX|SUB PREF|SUB PICK|TEXT ACTIVE/.test(l));
 }
 
 // Every scenario's raw span log stays on disk beside the verdict: a claim of "proven" has to be
 // checkable line by line by somebody who did not sit at the screen.
+const logSeq = {};
 function dumpLog(scenario, text) {
-  try { fs.writeFileSync(path.join(CLIP_DIR, `scenario-${scenario}-logcat.txt`), text); } catch {}
+  // One file per window rather than one per scenario: a scenario that reads the player twice (before a
+  // press, then after) overwrote its own earlier evidence, and the span worth checking afterwards was gone.
+  logSeq[scenario] = (logSeq[scenario] || 0) + 1;
+  try {
+    fs.writeFileSync(path.join(CLIP_DIR, `scenario-${scenario}-${String(logSeq[scenario]).padStart(2, '0')}-logcat.txt`), text);
+  } catch {}
 }
 
 function run(scenario, fn) {
@@ -422,6 +453,137 @@ run(4, () => {
     preparesAfter === preparesBefore && picAfter === picBefore,
     `AUDIO PREF lines before=${preparesBefore} after=${preparesAfter}; PICTURE lines before=${picBefore} after=${picAfter}`);
   check(4, 'English now plays (stereo tone proves the stream)', /lang=(en|eng)\b/.test(act) && /ch=2/.test(act), act.trim());
+});
+
+run(6, () => {
+  // The household named ONE list — Hindi first, English second, the copy's own language last — and they
+  // meant it for what they read as much as what they hear. This copy flags English subtitles as its
+  // default and puts Hindi SECOND, so a player that asks the file instead of the family shows English.
+  pin('fixtures-ap');
+  launchPlayer('ap-copy-720');
+  if (!waitPicture()) return check(6, 'picture came up', false, screenOwner ? `device busy: ${screenOwner} held the screen` : 'no PICTURE line');
+  const L0 = logs(); dumpLog(6, L0);
+  const prefA = L0.split('\n').filter((l) => /SUB PREF src=/.test(l))[0] || '';
+  const actA = L0.split('\n').filter((l) => /TEXT ACTIVE/.test(l)).pop() || '';
+  check(6, 'the household\u2019s written reading list picks the subtitle row before prepare, not the copy\u2019s flagged default',
+    /src=prefs/.test(prefA) && /order=hin,eng/.test(prefA) && /copy=eng,hin/.test(prefA) &&
+    /want=hin/.test(prefA) && /row=s:2/.test(prefA),
+    prefA.trim() || 'no SUB PREF line, so nothing read the ordered list for text');
+  check(6, 'Hindi subtitles are the live text track on the player',
+    /lang=(hi|hin)\b/.test(actA) && /\*/.test(actA), actA.trim() || 'no TEXT ACTIVE line');
+
+  // A pick inside the playing copy is a track change, not a decision to re-open the title. The sheet has
+  // three columns — Language, Subtitle, Options — and the Subtitle column lists only the files for whichever
+  // language its filter is on. Measured on emulator-5556, 2026-11-16: with Hindi selected by the ordered list
+  // the English file was simply absent from the Subtitle column until its language row was pressed, so one
+  // tap on the word "English" moves the filter and picks nothing. Both presses, in a viewer's order.
+  // Scenario 4 leaves its Audio sheet open, and pressing a bottom-bar chip while another sheet owns the
+  // screen lands on whatever that sheet drew: in the 04:40 IST full run the Subtitles press fell through to
+  // a Quality row, a second copy was prepared mid-assertion, and everything downstream failed for a reason
+  // that had nothing to do with subtitles. So close what is open before opening what we want, and say which
+  // chip was pressed when an assertion about the sheet comes up empty.
+  const bare = (t) => t.replace(/^\s+/, '').replace(/^✓\s*/, '').trim();
+  const textsOf = (xml) => (xml.match(/text="([^"]*)"/g) || []).map((m) => m.slice(6, -1));
+  const sheetIsOpen = () => textsOf(uiDump()).some((x) => bare(x) === 'OPTIONS');
+  const closeSheets = () => {
+    for (let t = 0; t < 3 && sheetIsOpen(); t++) { adb(['shell', 'input', 'keyevent', '4']); sleep(700); }
+  };
+  // A dump taken too early returns the window BEHIND the sheet — measured twice (04:01, 04:30 IST), where a
+  // keyless read showed only playback chrome while the very next read, which presses a key first, showed all
+  // three columns. The loop settles the window with DPAD_UP and never presses ENTER.
+  const openSubtitleSheet = () => {
+    closeSheets();
+    let tap = null, list = [];
+    for (let t = 0; t < 3; t++) {
+      tap = tapNeedle('Subtitles');
+      for (let k = 0; k < 4; k++) {
+        sleep(600);
+        list = textsOf(uiDump());
+        if (list.some((x) => bare(x) === 'LANGUAGE')) return { tap, list };
+      }
+      closeSheets();
+    }
+    return { tap, list };
+  };
+
+  // Fresh clock before measuring a pick. These clips run 45 s, and opening a sheet that refuses to be read
+  // on the first dump costs seconds; measured at 04:54 IST the window from prepare to pick reached 48 s, the
+  // file ended, media3 re-prepared, and `PICTURE before=1 after=3` sat next to a log line saying
+  // `restart=false`. The film running out is not the pick restarting the film, so the title is opened again
+  // here and the pick is measured in the seconds that follow.
+  launchPlayer('ap-copy-720');
+  if (!waitPicture()) return check(6, 'a fresh copy came up for the in-copy pick test', false, 'no PICTURE line');
+
+  const sheet = openSubtitleSheet();
+  const before = logs();
+  const preparesBefore = audioLines(before).filter((l) => /AUDIO PREF src=|SUB PREF src=/.test(l)).length;
+  const picBefore = (before.match(/PICTURE /g) || []).length;
+  const hiAt = sheet.list.findIndex((t) => bare(t) === 'Hindi');
+  const enAt = sheet.list.findIndex((t) => bare(t) === 'English');
+  check(6, 'the Subtitles sheet lists the household\u2019s languages in the order they stated',
+    !!(sheet.tap && sheet.tap.ok) && hiAt >= 0 && enAt >= 0 && hiAt < enAt,
+    [`Subtitles chip: ${sheet.tap && sheet.tap.ok ? `pressed ${sheet.tap.at} \u2014 "${sheet.tap.tapped}"` : 'not found on screen'}`,
+      `language rows as drawn: Hindi at #${hiAt}, English at #${enAt}`].join('\n'));
+
+  const filter = tapNeedle('English');
+  sleep(1500);
+  const pick = tapNeedle('ENGLISH_SUB');
+  sleep(4000);
+  const L = logs(), a = audioLines(L);
+  dumpLog(6, L);
+  const picks = a.filter((l) => /SUB PICK/.test(l));
+  const actNow = a.filter((l) => /TEXT ACTIVE/.test(l)).pop() || '';
+  const preparesAfter = a.filter((l) => /AUDIO PREF src=|SUB PREF src=/.test(l)).length;
+  const picAfter = (L.match(/PICTURE /g) || []).length;
+  check(6, 'the language row then the English track inside this copy were pressed',
+    filter.ok && pick.ok,
+    [filter.ok ? `filter ${filter.at} \u2014 "${filter.tapped}"` : 'no English language row',
+      pick.ok ? `track ${pick.at} \u2014 "${pick.tapped}"` : 'no English file row once filtered: ' +
+        textsOf(uiDump()).join(' | ')].join('\n'));
+  check(6, 'that pick is recorded as a language and re-resolves nothing',
+    picks.some((l) => /lang=(en|eng)\b/.test(l) && /restart=false/.test(l)) &&
+    preparesAfter === preparesBefore && picAfter === picBefore,
+    [picks.join('\n').trim() || 'no SUB PICK line at all',
+      `pref lines before=${preparesBefore} after=${preparesAfter}; PICTURE before=${picBefore} after=${picAfter}`,
+      `prepares inside the window: ${L.split('\n').filter((l) => /PICTURE /.test(l)).slice(picBefore).join(' | ').trim() || 'none'}`,
+      `last playhead seen by the player: ${(L.match(/positionMs=\d+/g) || []).slice(-2).join(' ') || 'not logged'}`].join('\n'));
+  check(6, 'English subtitles are now the live text track', /lang=(en|eng)\b/.test(actNow), actNow.trim());
+
+  // Identical media, the other household: their list starts English. If Hindi were written into the
+  // player rather than read from the setting, both of these would come up Hindi.
+  pin('fixtures-ap-eng');
+  launchPlayer('ap-copy-720');
+  if (!waitPicture()) return check(6, 'second household picture came up', false, 'no PICTURE line');
+  const L2 = logs(); dumpLog(6, L2);
+  // This household left the reading box empty, so their hearing list is what governs text — the same
+  // fallback `hub/index.js:7273` applies (`subtitleLanguages || audioLanguages`); the two fixture sets
+  // differ in nothing but the order they left behind. The process is cold at prepare, so the first span can
+  // honestly read `src=none` (measured 05:01 IST, prefs not arrived yet) and the order shows up in the rerank
+  // instead; reading one fixed span would charge a startup race to the language rule. Spans are scoped to
+  // this title's own process, so an earlier launch cannot answer for it.
+  const pidOf = (l) => (l.match(/\s(\d+)\s+\d+\s+[IWE] ScenixPlayer/) || [])[1] || '';
+  const pidB = pidOf(L2.split('\n').filter((l) => /PICTURE /.test(l)).pop() || '');
+  const mineB = (l) => pidOf(l) === pidB;
+  const subB = L2.split('\n').filter((l) => /SUB PREF/.test(l) && mineB(l));
+  const settledB = subB.find((l) => /order=eng,hin/.test(l) && /want=eng/.test(l) && /row=s:1/.test(l)) || '';
+  const actB = L2.split('\n').filter((l) => /TEXT ACTIVE/.test(l) && mineB(l)).pop() || '';
+  check(6, 'an empty reading box follows the hearing list, and the same file answers the opposite order',
+    !!settledB && /lang=(en|eng)\b/.test(actB),
+    [`the span that ranked text off eng,hin: ${settledB.trim() || 'none — no span carried that order'}`,
+      `every SUB PREF span this title logged:\n${subB.map((l) => l.trim()).join('\n') || '(none)'}`,
+      actB.trim() || 'no TEXT ACTIVE line'].join('\n'));
+
+  // A copy with no text tracks at all must not be handed an invented language: nothing to match means the
+  // player keeps its hands off and lets this file be what it is.
+  pin('fixtures-ap');
+  launchPlayer('ap-copy-tamil');
+  if (!waitPicture()) return check(6, 'tamil copy picture came up', false, 'no PICTURE line');
+  const L3 = logs(); dumpLog(6, L3);
+  const prefC = L3.split('\n').filter((l) => /SUB PREF src=/.test(l)).pop() || '';
+  const actC = L3.split('\n').filter((l) => /TEXT ACTIVE/.test(l)).pop() || '';
+  check(6, 'a copy that carries no subtitles gets no invented language',
+    /copy=/.test(prefC) && /want=copy-default/.test(prefC) && /row=-/.test(prefC) && /lang=none/.test(actC),
+    [prefC.trim(), actC.trim()].join('\n'));
 });
 
 run(5, () => {

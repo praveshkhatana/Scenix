@@ -7,7 +7,8 @@
  * What it holds the player to, in one sentence each:
  *   - the household's order is fetched as user data and put into the selection parameters BEFORE prepare;
  *   - a copy's rows are matched by the language written on them, never by index or position;
- *   - nothing in the decision path contains a language constant;
+ *   - nothing in the decision path contains a language constant — for audio rows or for text rows,
+ *     because the household named ONE ordered list and meant it for what they hear and what they read;
  *   - a pick the current copy can satisfy changes the track without re-opening the title;
  *   - the proof fixtures are shaped so an index-carrying player would actually be caught.
  *
@@ -65,7 +66,8 @@ ok('player asks the hub for the profile\'s ordered list',
   lines(PLAYER, src).find((l) => /audioLanguages/.test(l)) || 'no audioLanguages read');
 
 ok('the source of the order is reported, so a stale cache cannot pass as live data',
-  /src=prefs/.test(src) && /prefAudioSource/.test(src));
+  /src=\$prefAudioSource/.test(src) && /src=\$prefSubSource/.test(src),
+  lines(PLAYER, src).filter((l) => /src=\$pref(Audio|Sub)Source/.test(l)).join('\n'));
 
 const rankBody = funBody(src, PLAYER, 'private fun applyAudioRanking');
 ok('the ordered list goes into TrackSelectionParameters through the plural API',
@@ -96,7 +98,19 @@ const decisionBodies = [
   ['recordedAudioRows', funBody(src, PLAYER, 'private fun recordedAudioRows')],
   ['carriedRow', funBody(src, PLAYER, 'private fun carriedRow')],
   ['loadAudioPreference', funBody(src, PLAYER, 'private fun loadAudioPreference')],
+  ['applyTextRanking', funBody(src, PLAYER, 'private fun applyTextRanking')],
+  ['recordedSubRows', funBody(src, PLAYER, 'private fun recordedSubRows')],
+  ['carriedSubRow', funBody(src, PLAYER, 'private fun carriedSubRow')],
+  ['reassertTextRanking', funBody(src, PLAYER, 'private fun reassertTextRanking')],
+  ['reassertAudioRanking', funBody(src, PLAYER, 'private fun reassertAudioRanking')],
+  ['buildSubtitleSheet', funBody(src, PLAYER, 'private fun buildSubtitleSheet')],
 ];
+// One-expression helpers have no body to brace-match; their whole rule lives on the declaration line.
+const oneLiner = (decl) => src.split('\n').find((l) => l.includes(decl)) || '';
+for (const [name, decl] of [['askSubOrder', 'private fun askSubOrder'], ['askOrder', 'private fun askOrder']]) {
+  const found = literalsIn(oneLiner(decl));
+  ok(`no hardcoded language code inside ${name}`, found.length === 0, found.join(', '));
+}
 for (const [name, body] of decisionBodies) {
   const found = literalsIn(body);
   ok(`no hardcoded language code inside ${name}`, found.length === 0,
@@ -111,6 +125,50 @@ for (const [name, body] of decisionBodies) {
   ok('the unstated-language tags are treated as no answer',
     /"und"/.test(prefSrc) && /"zxx"/.test(prefSrc));
 }
+
+/* ------------------------------------------ text reads the same ordered list ---- */
+
+const subPrefsLine = src.split('\n').find((l) => /optJSONArray\("subtitleLanguages"\)/.test(l)) || '';
+ok('the household may write a reading list, and falls back to the list they wrote for hearing',
+  /optJSONArray\("subtitleLanguages"\)/.test(src) && /\.ifEmpty \{ order \}/.test(src) &&
+  /prefSubSource = if \(\(prefs\.optJSONArray\("subtitleLanguages"\)\?\.length\(\) \?: 0\) > 0\) "prefs" else "audio"/.test(src),
+  subPrefsLine.trim() || 'no subtitleLanguages read from prefs');
+
+const textRankBody = funBody(src, PLAYER, 'private fun applyTextRanking');
+ok('the ordered list reaches the text side of TrackSelectionParameters the same way it reaches audio',
+  /setPreferredTextLanguages\(\*?ranked/.test(textRankBody),
+  lines(PLAYER, src).find((l) => /setPreferredTextLanguages/.test(l)) || 'no setPreferredTextLanguages call');
+
+const textRankIdx = src.indexOf('applyTextRanking(p, subRows)');
+ok('text ranking happens BEFORE prepare too — the frame is where media3 ranks tracks',
+  textRankIdx > 0 && textRankIdx < prepareIdx,
+  `applyTextRanking at line ${lineOf(src, 'applyTextRanking(p, subRows)')}, setMediaItem at line ${lineOf(src, 'p.setMediaItem(item, mediaStart)')}`);
+
+ok('a subtitle row is chosen by the language written on it, never by its number in the file',
+  /AudioPreference\.rowFor\(subRows, it\)/.test(src),
+  lines(PLAYER, src).find((l) => /rowFor\(subRows/.test(l)) || 'no language-based subtitle resolution');
+
+ok('a subtitle the viewer pressed is carried into the next copy by language',
+  /carriedSubRow\(subRows\)/.test(src) && /chosenSubLang/.test(funBody(src, PLAYER, 'private fun chooseSub')),
+  lines(PLAYER, src).find((l) => /carriedSubRow\(subRows\)/.test(l)) || 'no carry-by-language for text');
+
+ok('pressing Off is a choice that survives a copy switch',
+  /subChosen && pressedSub == null -> null/.test(src),
+  lines(PLAYER, src).find((l) => /pressedSub == null -> null/.test(l)) || 'Off falls back to the next copy\u2019s default');
+
+{
+  const sortLine = oneLiner('val textOrder = askSubOrder()');
+  ok('the Subtitles sheet orders languages by the household\u2019s list, not by a table of favourites',
+    /askSubOrder\(\)/.test(sortLine) && literalsIn(sortLine).length === 0,
+    lines(PLAYER, src).find((l) => /val textOrder = askSubOrder\(\)/.test(l)) || 'sheet does not read the ordered list');
+  ok('the hardcoded language sort is gone from the player entirely',
+    !/when \(it\) \{ "eng"/.test(src) && !/compareBy\(\{ when/.test(src),
+    'a when()-over-language in a sort is the defect in its smallest form');
+}
+
+ok('the live text track is read back off the player, so a proof can quote what is actually selected',
+  /TEXT ACTIVE lang=/.test(src) && /rows="/.test(src),
+  lines(PLAYER, src).find((l) => /TEXT ACTIVE lang=/.test(l)) || 'no active-text-track span');
 
 /* --------------------------------------------------- matched by language ---- */
 
@@ -162,6 +220,30 @@ ok('an unsatisfiable ask is announced, names the language it actually plays, and
 
 /* ------------------------------------------------- fixtures can catch a lie ---- */
 
+// What Settings writes for "Not set" is a BLANK at the front of the stored list
+// (SettingsActivity.kt:1574 showLanguagePicker puts the picked code first and keeps the rest; picking
+// "Not set" stores `""`). The player's answer has to be "nothing was asked", not "match the track that
+// names no language" — one undubbed row would otherwise light up as a chosen subtitle language forever.
+ok('a blank in the household list is dropped before it can rank anything',
+  /fun orderOf[\s\S]{0,300}filter \{ it\.isNotEmpty\(\) \}/.test(prefSrc),
+  'orderOf must strip blanks, or `["","hin"]` ranks an empty ask above Hindi');
+ok('an empty ask never matches a track that names no language',
+  /fun matches[\s\S]{0,300}if \(x\.isEmpty\(\) \|\| y\.isEmpty\(\)\) return false/.test(prefSrc) &&
+  /fun rowFor[\s\S]{0,200}if \(want\.isEmpty\(\)\) return null/.test(prefSrc),
+  'matches() and rowFor() both guard the empty string');
+
+// A ranking handed to media3 is not the end of the decision. On a cold start the copy was already prepared
+// against its own flagged row, so the language that arrives afterwards has to become the pending track too:
+// `applyPendingTracks()` runs again from onTracksChanged and would otherwise re-apply the old row and undo
+// the household's ask one frame later. Measured on emulator-5556, 2026-11-16 05:17 IST.
+{
+  const rerank = funBody(src, PLAYER, 'private fun reassertAudioRanking');
+  ok('a late-arriving order takes over the pending audio track instead of only re-ranking',
+    /pendingAudio = row\.id/.test(rerank) && /audioApplied = false/.test(rerank) &&
+    /audioBlockedCodecs\(\)/.test(rerank),
+    'reassertAudioRanking must move selectedAudioId/pendingAudio to the row its own language names');
+}
+
 const fix = JSON.parse(fs.readFileSync(FIXTURE, 'utf8'));
 const fixEng = JSON.parse(fs.readFileSync(FIXTURE_ENG, 'utf8'));
 const prefsA = JSON.parse(fs.readFileSync(path.join(APP, 'assets/fixtures-ap/prefs.json'), 'utf8'));
@@ -176,6 +258,25 @@ ok('proof fixture: the container default is NOT the asked-for language in either
   fix.play['ap-copy-720'].audioTracks.find((r) => r.default)?.language === 'eng' &&
   fix.play['ap-copy-1080'].audioTracks.find((r) => r.default)?.language === 'eng',
   'a player that only trusts the default flag plays English here and fails scenario 1');
+
+const subRowsOf = (key) => (fix.play[key].subtitleTracks || []).map((r) => `${r.language}@${r.id}`);
+ok('proof fixture: the two copies put the same SUBTITLE languages under different row ids',
+  subRowsOf('ap-copy-720').join() !== subRowsOf('ap-copy-1080').join(),
+  `720p ${subRowsOf('ap-copy-720').join(', ')}  vs  1080p ${subRowsOf('ap-copy-1080').join(', ')}`);
+ok('proof fixture: the flagged SUBTITLE default is not the asked-for language in either copy',
+  (fix.play['ap-copy-720'].subtitleTracks.find((r) => r.default)?.language === 'eng') &&
+  (fix.play['ap-copy-1080'].subtitleTracks.find((r) => r.default)?.language === 'eng'),
+  'a player that trusts the default flag shows English subs and fails scenario 6');
+ok('proof fixture: subtitle rows are declared in both households\u2019 copies, so text is tested at all',
+  Object.values(fixEng.play).every((x) => x && !Array.isArray(x.subtitleTracks) || (x.subtitleTracks || []).length > 0) &&
+  JSON.stringify(fixEng.play['ap-copy-720'].subtitleTracks) === JSON.stringify(fix.play['ap-copy-720'].subtitleTracks),
+  'identical media in both fixture sets: only the household\u2019s order differs');
+
+ok('proof fixture: one household spells out a READING list, the other leaves it to what they hear',
+  JSON.stringify(prefsA.prefs.subtitleLanguages) === '["hin","eng"]' &&
+  (prefsB.prefs.subtitleLanguages || []).length === 0,
+  `${JSON.stringify(prefsA.prefs.subtitleLanguages)} written vs ${JSON.stringify(prefsB.prefs.subtitleLanguages)} empty — ` +
+  'src=prefs and src=audio are different answers and both must stay exercised');
 
 ok('proof fixture: one copy carries neither asked-for language',
   fix.play['ap-copy-tamil'].audioTracks.every((r) => !['hin', 'eng'].includes(r.language)),

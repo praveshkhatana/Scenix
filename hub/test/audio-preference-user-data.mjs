@@ -12,7 +12,9 @@
  *   2. "flipping the stored order flips the seat" — the same two copies, pressed by two profiles whose lists
  *      are each other's reverse, are seated in the opposite order. A rule that treated the list as a SET
  *      would seat them the same way, which is exactly the bug this owner reported.
- *   3. "hi and hin are one language" — a household that only ever wrote the two-letter code gets the copy
+ *   3. the reading list is user data too — a written `subtitleLanguages` round-trips as its own ordered
+ *      list, separate from the audio one, and a profile that never wrote one is handed the audio order;
+ *   4. "hi and hin are one language" — a household that only ever wrote the two-letter code gets the copy
  *      whose measured track row is written with the three-letter code. The player has to be tolerant the
  *      same way because media3 reports `hi` for a Matroska row tagged `hin` (measured on emulator-5556,
  *      2026-11-16); if only one side tolerates it, the household's own first choice falls back.
@@ -152,6 +154,28 @@ function seatOrder(hub) {
 
     // put it back: group 2 presses this profile expecting Hindi first
     await hub.post('/app/v1/prefs', { profile: 'ap-hin-first', prefs: { audioLanguages: ['hin', 'eng'] } });
+
+    // ---- group 1b: the reading list is user data on this side of the wire too ------------
+    // The owner named ONE preference — what they want to hear and what they want to read. The player now
+    // ranks text tracks with it (PlayerActivity.applyTextRanking), so the field it reads has to behave here:
+    // a written subtitle order comes back as its own ordered list, untouched by the audio one, and a profile
+    // that never wrote one is answered with the hearing list — the fallback hub/index.js:7273 applies
+    // (`subtitleLanguages || p.audioLanguages`), which the player mirrors rather than reinvents.
+    const wroteSubs = await hub.post('/app/v1/prefs', { profile: 'ap-eng-first', prefs: { subtitleLanguages: ['hin', 'eng'] } });
+    const subRead = await hub.get('/app/v1/prefs?profileId=ap-eng-first');
+    ok('a written reading list round-trips as itself, separate from the hearing list',
+      wroteSubs.status === 200 && ((subRead.json?.prefs || {}).subtitleLanguages || []).join(',') === 'hin,eng'
+      && ((subRead.json?.prefs || {}).audioLanguages || []).join(',') === 'eng,hin',
+      `subtitleLanguages=${JSON.stringify(subRead.json?.prefs?.subtitleLanguages)} ` +
+      `audioLanguages=${JSON.stringify(subRead.json?.prefs?.audioLanguages)}`);
+
+    const neverWrote = await hub.get('/app/v1/prefs?profileId=ap-hin-first');
+    const inherited = (neverWrote.json?.prefs || {}).subtitleLanguages;
+    ok('a household that never wrote one is answered with the order they did write',
+      Array.isArray(inherited) && inherited.join(',') === 'hin,eng',
+      `subtitleLanguages=${JSON.stringify(inherited)} for a profile seeded with audioLanguages only`);
+
+    await hub.post('/app/v1/prefs', { profile: 'ap-eng-first', prefs: { subtitleLanguages: [] } });
 
     // ---- group 2: flipping the stored order flips the seat ------------------------------
     // The press runs on the panel's own BitTorrent engine, so it ends without bytes here; the seats it walked

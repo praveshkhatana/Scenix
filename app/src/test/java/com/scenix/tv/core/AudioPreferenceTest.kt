@@ -133,4 +133,40 @@ class AudioPreferenceTest {
         assertNotNull(ranked)
         assertEquals(listOf("hin"), ranked)
     }
+    // Subtitles go through the same object because the household named ONE preference — what they want to
+    // hear and what they want to read. Text rows carry no codec this device refuses, and their ids live in
+    // the container's own `s:` namespace; the rule under test is unchanged: language decides, position does
+    // not, and a copy that cannot answer keeps its own default instead of inventing a language.
+    private val subsEnglishFirst = listOf(AudioPreference.Row("s:1", "eng", ""), AudioPreference.Row("s:2", "hin", ""))
+    private val subsHindiFirst = listOf(AudioPreference.Row("s:1", "hin", ""), AudioPreference.Row("s:2", "eng", ""))
+    private val subsTamilOnly = listOf(AudioPreference.Row("s:1", "tam", ""))
+
+    @Test
+    fun `the ordered list picks what the viewer reads, at whichever row number this file put it`() {
+        val hindiFirst = AudioPreference.orderOf(listOf("hin", "eng"))
+        // Hindi is the second subtitle stream in one copy and the first in the other — the same title one
+        // step along the Quality ladder. Both must resolve to Hindi's row, by name.
+        assertEquals("s:2", AudioPreference.rowFor(subsEnglishFirst, "hin")?.id)
+        assertEquals("s:1", AudioPreference.rowFor(subsHindiFirst, "hin")?.id)
+        // A subtitle the viewer pressed on the previous copy is remembered as a language, so the new copy
+        // answers with ITS english row rather than whichever track shares the old number.
+        assertEquals("s:1", AudioPreference.rowFor(subsEnglishFirst, "eng")?.id)
+        assertEquals("s:2", AudioPreference.rowFor(subsHindiFirst, "eng")?.id)
+        // An ask no subtitle here can meet is no answer at all: the copy keeps its own default, and the
+        // player says so instead of quietly showing whatever came first.
+        assertNull(AudioPreference.wanted(hindiFirst, subsTamilOnly))
+        // Settings writes "Not set" as a blank at the FRONT of the stored list (`["", "hin", …]`,
+        // SettingsActivity.showLanguagePicker), so a blank has to mean "nothing asked here" and must never
+        // match a track whose own language is blank — that would light up an undubbed row as if it were a
+        // chosen language.
+        assertEquals(listOf("hin"), AudioPreference.orderOf(listOf("", "hin", "")))
+        assertTrue(AudioPreference.orderOf(listOf("", "")).isEmpty())
+        assertNull(AudioPreference.wanted(AudioPreference.orderOf(listOf("", "")), subsEnglishFirst))
+        assertNull(AudioPreference.rowFor(subsEnglishFirst, ""))
+        assertFalse(AudioPreference.matches("", "und"))
+
+        // The list handed to media3 for ranking is the household's order, not the file's stream order.
+        assertEquals(listOf("hin", "eng"), AudioPreference.ranking(hindiFirst, subsEnglishFirst))
+        assertEquals(listOf("hin", "eng"), AudioPreference.ranking(hindiFirst, subsHindiFirst))
+    }
 }

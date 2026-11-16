@@ -149,7 +149,22 @@
           }
         ],
         "copies": 3
-      }
+      },
+      "subtitleTracks": [
+        {
+          "id": "s:1",
+          "language": "eng",
+          "title": "ENGLISH_SUB",
+          "default": true
+        },
+        {
+          "id": "s:2",
+          "language": "hin",
+          "title": "HINDI_SUB",
+          "default": false
+        }
+      ],
+      "selectedSub": "s:1"
     },
     "ap-720": {
       "$ref": "ap-copy-720",
@@ -171,7 +186,22 @@
           }
         ],
         "copies": 1
-      }
+      },
+      "subtitleTracks": [
+        {
+          "id": "s:1",
+          "language": "eng",
+          "title": "ENGLISH_SUB",
+          "default": true
+        },
+        {
+          "id": "s:2",
+          "language": "hin",
+          "title": "HINDI_SUB",
+          "default": false
+        }
+      ],
+      "selectedSub": "s:1"
     },
     "ap-copy-1080": {
       "url": "http://127.0.0.1:8123/ap-1080.mkv",
@@ -275,7 +305,22 @@
           }
         ],
         "copies": 3
-      }
+      },
+      "subtitleTracks": [
+        {
+          "id": "s:1",
+          "language": "hin",
+          "title": "HINDI_SUB",
+          "default": false
+        },
+        {
+          "id": "s:2",
+          "language": "eng",
+          "title": "ENGLISH_SUB",
+          "default": true
+        }
+      ],
+      "selectedSub": "s:2"
     },
     "ap-1080": {
       "$ref": "ap-copy-1080",
@@ -297,7 +342,22 @@
           }
         ],
         "copies": 1
-      }
+      },
+      "subtitleTracks": [
+        {
+          "id": "s:1",
+          "language": "hin",
+          "title": "HINDI_SUB",
+          "default": false
+        },
+        {
+          "id": "s:2",
+          "language": "eng",
+          "title": "ENGLISH_SUB",
+          "default": true
+        }
+      ],
+      "selectedSub": "s:2"
     },
     "ap-copy-tamil": {
       "url": "http://127.0.0.1:8123/ap-tamil.mkv",

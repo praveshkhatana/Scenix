@@ -217,6 +217,17 @@ class PlayerActivity : Activity() {
     private var audioUnmetLang = ""
     /** The codec of the row the viewer pressed, so a new copy can offer the same thing rather than its number. */
     private var chosenAudioCodec = ""
+    /**
+     * The ordered list for what the viewer READS. The household named one preference — "Hindi → English →
+     * content language" — and it governs sound and text alike, so this is their subtitle list when they
+     * spelled one out and [prefAudioOrder] otherwise. Two hardcoded sorts, one for each track type, is how
+     * a family's taste ends up hardcoded twice and wrong twice.
+     */
+    private var prefSubOrder = listOf<String>()
+    /** Where [prefSubOrder] came from: `prefs`, `cache` or `audio` (the household never split the two). */
+    private var prefSubSource = "none"
+    /** The LANGUAGE of the subtitle row the viewer pressed, kept across copies the way audio's is. */
+    private var chosenSubLang = ""
     private var subChosen = false
     private var speed = 1f
     /**
@@ -780,6 +791,8 @@ class PlayerActivity : Activity() {
         override fun onTracksChanged(tracks: Tracks) {
             startOnHighRung(tracks)
             applyPendingTracks()
+            // The settled answer, not the one read at the moment of the press: text selections land here.
+            logActiveText(player ?: return)
             applySubtitleStyle()
             paintChips()
             refreshTrackMenus()
@@ -997,6 +1010,7 @@ class PlayerActivity : Activity() {
         selectedAudioId = null
         selectedSubId = null
         subLangFilter = ""
+        chosenSubLang = ""
         audioChosen = false
         // A new title starts from the household's ordered list. The language a viewer pressed belongs to
         // the title they pressed it on; a Quality or copy switch inside THIS title keeps it, because
@@ -1059,6 +1073,10 @@ class PlayerActivity : Activity() {
             prefAudioOrder = it
             prefAudioSource = "cache"
         }
+        subPrefCache[profileId]?.let {
+            prefSubOrder = it
+            prefSubSource = "cache"
+        }
         val generation = ++prefAudioGen
         api.prefs(profileId) { prefs, error ->
             if (isFinishing || isDestroyed || generation != prefAudioGen) return@prefs
@@ -1073,11 +1091,19 @@ class PlayerActivity : Activity() {
             audioPrefCache[profileId] = order
             prefAudioOrder = order
             prefAudioSource = "prefs"
-            Log.i(TAG, "AUDIO PREF order=" + order.joinToString(",") + " src=prefs")
+            // Subtitles follow the household's own subtitle list when they wrote one, and their audio list
+            // when they did not — the setting was named once, for what they want to hear AND read.
+            val subOrder = AudioPreference.orderOf(prefs.optJSONArray("subtitleLanguages")).ifEmpty { order }
+            subPrefCache[profileId] = subOrder
+            prefSubOrder = subOrder
+            prefSubSource = if ((prefs.optJSONArray("subtitleLanguages")?.length() ?: 0) > 0) "prefs" else "audio"
+            Log.i(TAG, "AUDIO PREF order=" + order.joinToString(",") + " src=$prefAudioSource")
+            Log.i(TAG, "SUB PREF order=" + subOrder.joinToString(",") + " src=$prefSubSource")
             // The copy may have started before the setting arrived — a cold profile, a slow hub. Put the
             // order into the player now rather than waiting for a different copy to turn up; re-ranking
             // audio in place does not restart the stream or move the playhead.
             if (!audioChosen) reassertAudioRanking()
+            if (!subChosen) reassertTextRanking()
         }
     }
 
@@ -1146,8 +1172,98 @@ class PlayerActivity : Activity() {
         if (answer == null) return
         val rows = recordedAudioRows(audioTracks)
         val want = applyAudioRanking(p, rows)
+        // Ranking alone is the quiet half. On a cold start the picture was already prepared against this
+        // copy's own row, so the language that arrives afterwards has to become the pending track as well —
+        // otherwise the next `onTracksChanged` re-applies the row prepare chose and undoes the ask one frame
+        // later. Measured on emulator-5556, 2026-11-16 at 05:17 IST: `AUDIO PREF rerank want=hin` selected
+        // Hindi (`AUDIO ACTIVE lang=hi ch=1 rows=en;hi*`) and 63 ms after that the same player logged
+        // `lang=en rows=en*;hi`, because the pending track still named the row prepare had picked.
+        if (!audioChosen) {
+            val row = want?.let { AudioPreference.rowFor(rows, it, app.prefs.audioBlockedCodecs()) }
+            if (row != null && row.id != selectedAudioId) {
+                selectedAudioId = row.id
+                pendingAudio = row.id
+                audioApplied = false
+                applyPendingTracks()
+            }
+        }
         Log.i(TAG, "AUDIO PREF rerank want=" + (want ?: "copy-default") +
             " copy=" + rows.joinToString(",") { it.language.ifBlank { "und" } })
+    }
+
+    /** The subtitle rows of one copy exactly as the hub recorded them — same shape, different namespace. */
+    private fun recordedSubRows(rows: JSONArray): List<AudioPreference.Row> {
+        val ids = ArrayList<String>()
+        val langs = ArrayList<String?>()
+        val codecs = ArrayList<String?>()
+        for (i in 0 until rows.length()) {
+            val row = rows.optJSONObject(i) ?: continue
+            ids.add(str(row, "id").ifBlank { "s:$i" })
+            langs.add(str(row, "language").ifBlank { str(row, "lang") })
+            codecs.add(str(row, "codec"))
+        }
+        return AudioPreference.rowsOf(ids, langs, codecs)
+    }
+
+    /** What to rank subtitles by: the language this viewer pressed, then the household's reading list. */
+    private fun askSubOrder(): List<String> = AudioPreference.orderOf(listOf(chosenSubLang) + prefSubOrder)
+
+    /** A pressed subtitle carried into a new copy by its language, never by the number it had last time. */
+    private fun carriedSubRow(rows: List<AudioPreference.Row>): AudioPreference.Row? =
+        if (chosenSubLang.isBlank()) null else AudioPreference.rowFor(rows, chosenSubLang)
+
+    /**
+     * The same ordered list media3 ranks audio with, handed to it for text tracks before prepare. Ranking
+     * is the quiet half of the promise; the explicit row selection below is what makes the outcome certain
+     * when two rows in one file speak the wanted language.
+     */
+    private fun applyTextRanking(p: ExoPlayer, rows: List<AudioPreference.Row>): String? {
+        val order = askSubOrder()
+        val ranked = AudioPreference.ranking(order, rows)
+        if (ranked.isEmpty()) return null
+        p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+            .setPreferredTextLanguages(*ranked.toTypedArray())
+            .build()
+        return AudioPreference.wanted(order, rows)
+    }
+
+    /** A subtitle order that arrives after the picture started still applies, without touching the playhead. */
+    private fun reassertTextRanking() {
+        val p = player ?: return
+        if (answer == null) return
+        val rows = recordedSubRows(embeddedSubs)
+        val want = applyTextRanking(p, rows)
+        if (!subChosen) {
+            val row = want?.let { AudioPreference.rowFor(rows, it) }
+            if (row != null && row.id != selectedSubId) {
+                selectedSubId = row.id
+                pendingSub = row.id
+                subApplied = false
+                applyPendingTracks()
+            }
+        }
+        Log.i(TAG, "SUB PREF rerank want=" + (want ?: "copy-default") +
+            " copy=" + rows.joinToString(",") { it.language.ifBlank { "und" } })
+    }
+
+    /**
+     * The text track media3 actually has selected, in the same shape as [logActiveAudio]. It runs from
+     * onTracksChanged as well as from a press, because an override handed to media3 is not a done deal: the
+     * selection lands when the player re-ranks, and a proof that reads only the instant of the press reports
+     * what was true a moment ago. Measured on emulator-5556, 2026-11-16: an English subtitle pick showed
+     * `lang=hi` in the log taken inside the press and `en*` once the player had re-ranked.
+     */
+    private fun logActiveText(p: ExoPlayer) {
+        val groups = p.currentTracks.groups.filter { it.type == C.TRACK_TYPE_TEXT }
+        val chosen = groups.firstOrNull { g -> (0 until g.length).any { i -> g.isTrackSelected(i) } }
+            ?.let { g -> (0 until g.length).firstOrNull { i -> g.isTrackSelected(i) }?.let { i -> g.getTrackFormat(i) } }
+        Log.i(TAG, "TEXT ACTIVE lang=" + (chosen?.language ?: "none") +
+            " label=" + (chosen?.label ?: "-") +
+            " rows=" + groups.joinToString(";") { g ->
+                (0 until g.length).joinToString(",") { i ->
+                    (g.getTrackFormat(i).language ?: "und") + (if (g.isTrackSelected(i)) "*" else "")
+                }
+            })
     }
 
     /** What media3 has playing right now, logged so a proof reads the outcome off the player itself. */
@@ -1578,7 +1694,23 @@ class PlayerActivity : Activity() {
         } else {
             selectedAudioId = carriedRow(audioRows)?.id ?: decodableAudioId(answerAudio)
         }
-        if (!subChosen) selectedSubId = answerSub
+        // The same ordered list settles what the viewer reads. Their subtitle list if they wrote one, their
+        // audio list if they did not — the preference was stated once, for sound and text together — and the
+        // copy's own flagged default only wins where no rung of that list exists in this file. A subtitle the
+        // viewer pressed is carried by language for the same reason audio is: the next copy numbers its
+        // streams in its own order. Pressing Off is a choice too, and a new copy must not argue with it.
+        val subRows = recordedSubRows(embeddedSubs)
+        val wantedSubLang = if (subChosen) chosenSubLang else AudioPreference.wanted(askSubOrder(), subRows)
+        val pressedSub = selectedSubId
+        selectedSubId = when {
+            subChosen && chosenSubLang.isNotBlank() -> carriedSubRow(subRows)?.id ?: answerSub
+            // Pressing Off is a choice about this title, and the next copy does not get to argue with it.
+            subChosen && pressedSub == null -> null
+            // A pick this copy cannot express by language (an external file, a late hub caption) belonged to
+            // the copy that offered it; take what THIS one calls default rather than guessing at a number.
+            subChosen -> answerSub
+            else -> wantedSubLang?.let { AudioPreference.rowFor(subRows, it)?.id } ?: answerSub
+        }
 
         // Baseline UA first, then the answer's own headers on top: setDefaultRequestProperties REPLACES
         // the map, so a hub answer that carries only Referer must not also erase our fallback UA.
@@ -1634,6 +1766,12 @@ class PlayerActivity : Activity() {
             " copy=" + audioRows.joinToString(",") { it.language.ifBlank { "und" } } +
             " want=" + (preferredAudio ?: "copy-default") + " row=" + (selectedAudioId ?: "-") +
             " missing=" + audioUnmetLang.ifBlank { "-" } + " pos=" + mediaStart)
+        // Text goes in on the same rule and at the same moment: preparing is when media3 ranks tracks, so a
+        // reading preference applied after the first frame is a subtitle that flickers on a moment late.
+        applyTextRanking(p, subRows)
+        Log.i(TAG, "SUB PREF src=$prefSubSource order=" + askSubOrder().joinToString(",") +
+            " copy=" + subRows.joinToString(",") { it.language.ifBlank { "und" } } +
+            " want=" + (wantedSubLang ?: "copy-default") + " row=" + (selectedSubId ?: "-"))
         p.setMediaItem(item, mediaStart)
         // A source switch, an episode roll and a failover all reuse the same ExoPlayer; re-asserting
         // the session's trim here keeps a viewer's volume through every one of those paths.
@@ -1802,6 +1940,7 @@ class PlayerActivity : Activity() {
             }
             Log.i(TAG, "subtitles pending=" + pendingSub + " applied=" + subApplied
                 + " groups=" + textGroups.size + " " + detail)
+            logActiveText(p)
         }
         paintChips()
     }
@@ -1981,6 +2120,13 @@ class PlayerActivity : Activity() {
     private fun chooseSub(id: String?, keepOpen: Boolean = false) {
         subChosen = true
         selectedSubId = id
+        // What was pressed is remembered as a LANGUAGE, not as the row number it happens to have in this
+        // file: the next copy of the same title numbers its streams in its own order, which is how a Quality
+        // change used to change what a viewer was reading without anyone asking. Pressing Off clears it, and
+        // Off carries too — a choice about this title, not a default the next copy may overrule.
+        chosenSubLang = if (id == null) "" else recordedSubRows(embeddedSubs)
+            .firstOrNull { it.id == id }?.language.orEmpty()
+        Log.i(TAG, "SUB PICK id=" + (id ?: "off") + " lang=" + chosenSubLang.ifBlank { "-" } + " restart=false")
         if (id != null && id.startsWith("hub:")) {
             val index = id.removePrefix("hub:").toIntOrNull()
             if (index != null && index >= subsInItem) {
@@ -3386,8 +3532,13 @@ class PlayerActivity : Activity() {
             return
         }
         val choices = subChoices()
+        // Which languages to show first is the household's ordered list, not a table of favourites written
+        // into the menu: the same list that picked their audio picks what they read, and a language nobody
+        // in this house asked for sits behind it in name order rather than in second place by decree.
+        val textOrder = askSubOrder()
         val langs = choices.map { it.lang }.distinct().sortedWith(
-            compareBy({ when (it) { "eng" -> 0; "hin" -> 1; else -> 2 } }, { langName(it) })
+            compareBy({ lang -> textOrder.indexOfFirst { AudioPreference.matches(it, lang) }.let { r -> if (r < 0) textOrder.size else r } },
+                { langName(it) })
         )
         if (subLangFilter.isBlank() || langs.none { it == subLangFilter }) {
             subLangFilter = selectedSubLang(choices).ifBlank { langs.firstOrNull().orEmpty() }
@@ -6338,6 +6489,8 @@ class PlayerActivity : Activity() {
          * change made under Settings lands the next time Play is pressed.
          */
         private val audioPrefCache = HashMap<String, List<String>>()
+        /** The same for subtitles: one household, two track types, and neither should wait on a round trip. */
+        private val subPrefCache = HashMap<String, List<String>>()
         private const val STALL_AFTER_MS = 12_000L
         /**
          * The cushion the drain watchdog acts under: picture the player holds, in ms, below which the
