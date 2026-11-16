@@ -137,6 +137,11 @@ Two cautions, both about the gap between "discovered" and "actually running in C
   reads `app/src/qa/AndroidManifest.xml`, and that manifest has never been committed because the old unanchored
   `qa/` rule in `.gitignore` matched the QA build lane's own source set (see the comment there).
 
+  Re-measured later, at `65aa768`: **62 gates in the quick tier, 59 passed, 68.72 s wall**, three reds
+  (`check-phone-pairing.mjs`, `check-profile-editor-focus.mjs`, `check-sources-entrypoint.js`) — all app-side
+  surfaces another harness was editing in the same tree, none of them a hub or harness gate. A sweep count moves
+  with who is editing what; the sha beside it is what makes the number worth quoting.
+
 ## Flags
 
 - `--quick` — gates that answer in seconds (measured here on `e3f4a4b`: **43 gates, 39 s wall** at default parallelism on a
