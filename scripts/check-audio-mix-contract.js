@@ -59,8 +59,31 @@ async function ranked(sources) {
   ), 'utf8');
   assert.match(player, /val confirmed = o\.optBoolean\("confirmed"\)/,
     'the TV must inspect donor-confidence metadata');
-  assert.match(player, /verify before mixing/,
-    'the TV must disclose an unverified donor before a viewer chooses it');
+  // The disclosure is a named constant now, not a sentence in one screen. It used to be the literal
+  // `verify before mixing` inside PlayerActivity; that phrase is gone from the whole module, and the hedge
+  // lives once in AudioPreference.MIX_UNVERIFIED_SUFFIX, referenced by both note builders that face a viewer
+  // (the mixed row in the Audio sheet, and the donor row beside the ladder). Grepping prose would have gone
+  // red on a rephrase that changed nothing about what is disclosed — grepping the symbol goes red only when
+  // the disclosure itself moves.
+  const prefSrc = fs.readFileSync(path.join(
+    __dirname, '..', 'app', 'src', 'main', 'java', 'com', 'scenix', 'tv', 'core', 'AudioPreference.kt',
+  ), 'utf8');
+  assert.match(prefSrc, /const val MIX_UNVERIFIED_SUFFIX\s*=\s*"named, not measured"/,
+    'the unverified-donor hedge exists as one named constant rather than prose scattered per screen');
+  assert.ok((prefSrc.match(/MIX_UNVERIFIED_SUFFIX/g) || []).length >= 3,
+    'both note bodies build their hedge from that constant (declaration + two uses)');
+  assert.ok((player.match(/AudioPreference\.(pairingNote|donorRowNote)\(/g) || []).length >= 2,
+    'a constant nobody renders cannot satisfy this contract: the player draws these notes at both spots');
+  assert.doesNotMatch(
+    fs.readdirSync(path.join(__dirname, '..', 'app', 'src', 'main', 'java', 'com', 'scenix', 'tv'), { recursive: true })
+      .filter((f) => String(f).endsWith('.kt'))
+      // Code only: this catches a second rendered phrasing of the same claim, and must not be tripped by a
+      // comment explaining why the old wording was retired.
+      .map((f) => fs.readFileSync(path.join(__dirname, '..', 'app', 'src', 'main', 'java', 'com', 'scenix', 'tv', String(f)), 'utf8')
+        .split('\n').filter((l) => !/^\s*(\/\/|\*|\/\*)/.test(l)).join('\n'))
+      .join('\n'),
+    /verify before mixing/,
+    'the old inline phrasing must not come back beside the constant — two mouths, one claim');
   assert.match(player, /body\.put\("force", true\)/,
     'the explicit audio choice must still be sent as a request to the Hub');
 
