@@ -54,6 +54,16 @@ import java.util.concurrent.Executors
  * mislabelled release can never downgrade a television, and a build on another channel is reported
  * rather than installed.
  *
+ * THE DIGEST CONTRACT — a downloaded APK is checked against a digest the SOURCE published, never
+ * against one invented here:
+ *   · the hub path is handed `apk.sha256` in its status answer (and the same value rides the download
+ *     as `X-Scenix-Sha256`);
+ *   · the releases feed reads the asset's own `digest` field, `"sha256:<hex>"`.
+ * Both are compared over the bytes actually written, so a connection that died quietly mid-transfer
+ * cannot be offered to the installer as a success. A feed that publishes neither is downloaded
+ * unverified — and says so in the log, because silently treating "no digest" as "digest matched" is
+ * how a tampering path looks identical to a healthy one.
+ *
  * GitHub's API demands a User-Agent and answers anonymous requests for a public repo, so nothing here
  * needs a token beyond the household's own hub token (sent on the hub download so a shared-token hub
  * can serve its own APK).
@@ -199,8 +209,10 @@ object Updates {
                 val assets = root.optJSONArray("assets") ?: org.json.JSONArray()
                 var url = ""
                 var size = 0L
+                var digest = ""
                 var fallback = ""
                 var fallbackSize = 0L
+                var fallbackDigest = ""
                 val wantsArm64 = Build.SUPPORTED_ABIS.any { it.contains("arm64") }
                 for (i in 0 until assets.length()) {
                     val a = assets.optJSONObject(i) ?: continue
@@ -210,10 +222,14 @@ object Updates {
                     // A multi-abi release names the abi in the file; prefer this device's. A
                     // universal APK (the normal case here) names no abi and is always acceptable.
                     val abiMatched = if (wantsArm64) name.contains("arm64") else name.contains("armeabi")
-                    if (abiMatched && url.isBlank()) { url = dl; size = a.optLong("size", 0L) }
-                    if (fallback.isBlank()) { fallback = dl; fallbackSize = a.optLong("size", 0L) }
+                    // The digest travels WITH the asset it describes, read in the same iteration, so
+                    // the file we download and the hash we check always belong to each other. Taking
+                    // them from two loops is how a multi-asset release ends up verifying the wrong file.
+                    val sha = assetSha256(a.optString("digest", ""))
+                    if (abiMatched && url.isBlank()) { url = dl; size = a.optLong("size", 0L); digest = sha }
+                    if (fallback.isBlank()) { fallback = dl; fallbackSize = a.optLong("size", 0L); fallbackDigest = sha }
                 }
-                if (url.isBlank()) { url = fallback; size = fallbackSize }
+                if (url.isBlank()) { url = fallback; size = fallbackSize; digest = fallbackDigest }
                 if (url.isBlank()) {
                     done(null, "the newest release carries no APK")
                     return@execute
@@ -228,6 +244,13 @@ object Updates {
                     done(null, "the newest published build is channel $releaseChannel, this TV is $mine")
                     return@execute
                 }
+                // A feed that published no digest is said out loud rather than passed off as verified:
+                // an unverifiable download is a real reduction in trust, and a log line is the only
+                // place it can be admitted on a television.
+                if (digest.isBlank()) {
+                    Log.w(TAG, "release ${tag.ifBlank { "code $code" }} publishes no digest; " +
+                            "the APK will be installed unverified")
+                }
                 done(
                     Release(
                         code,
@@ -236,6 +259,7 @@ object Updates {
                         url,
                         size,
                         source = "releases",
+                        sha256 = digest,
                         channel = releaseChannel,
                     ),
                     null,
@@ -257,6 +281,20 @@ object Updates {
         }
         val parts = Regex("""\d+""").findAll(tag).mapNotNull { it.value.toIntOrNull() }.toList()
         return parts.lastOrNull() ?: 0
+    }
+
+    /**
+     * The sha256 an asset declares, in GitHub's `"digest": "sha256:<hex>"` shape, or "" when the feed
+     * published none. Kept separate from the URL so the caller cannot pair one asset's address with
+     * another asset's hash — that mistake would refuse a perfectly good build rather than admit it is
+     * unverified, which reads on a television as a corrupt download.
+     *
+     * Only sha256 is accepted: a weaker or unknown algorithm is treated as no digest at all, because
+     * downloading something and then checking it with md5 is not the assurance this path claims.
+     */
+    fun assetSha256(digest: String): String {
+        val m = Regex("""^\s*sha256:([0-9a-fA-F]{64})\s*$""").find(digest) ?: return ""
+        return m.groupValues[1].lowercase()
     }
 
     /**

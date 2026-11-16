@@ -477,6 +477,21 @@ function pushUpstreamCommit(origin, message) {
   assert.match(updates, /canRequestPackageInstalls/, 'install permission is checked before a download');
   assert.match(updates, /MessageDigest/, 'a downloaded APK is digested, not trusted by name');
 
+  // (b2) …and every release source actually HANDS the downloader a digest to check.
+  //
+  // `download()` only compares when something gave it an expected value: `release.sha256` (the hub's
+  // published digest) or an `X-Scenix-Sha256` response header, which is the *hub's* header. A GitHub
+  // release asset sends neither, so a Release built from the releases feed used to carry sha256 = ""
+  // and the check silently degraded to "installed unverified" — the very outcome the digest code and
+  // its comment advertise as covered. Asserting MessageDigest merely exists is what let that through:
+  // the defect was never the absence of hashing, it was the absence of anything to compare against.
+  // So the feed branch must read the digest out of the release payload it already parsed.
+  assert.match(updates, /assetSha256|"digest"/,
+    'the releases feed must read a published digest (GitHub asset `digest`: "sha256:<hex>"), or the '
+    + 'GitHub download path verifies nothing: no release.sha256 and no X-Scenix-Sha256 header exists there');
+  assert.match(updates, /Release\([\s\S]{0,400}?sha256\s*=/,
+    'the releases-feed Release must carry the digest it just read, not fall back to the "" default');
+
   // (c) the plumbing an install actually needs
   const manifest = readFileSync(path.join(ROOT, 'app', 'src', 'main', 'AndroidManifest.xml'), 'utf8');
   assert.match(manifest, /android\.permission\.REQUEST_INSTALL_PACKAGES/, 'no install permission, no self-update');
