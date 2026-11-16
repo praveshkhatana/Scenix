@@ -84,8 +84,10 @@ function readdir(dir) { return readdirSync(dir); }
 
 const describe = (rec) => {
   const age = Math.round((Date.now() - (Number(rec.acquiredAt) || Date.now())) / 1000);
-  const revs = (rec.reverses || []).map((r) => `${r.remote}->${r.local}`).join(' ') || 'no reverses registered';
-  return `pid ${rec.pid ?? '?'} on ${rec.host ?? '?'} holding ${rec.serial ?? '?'} as "${rec.label ?? '?'}" for ${age}s (${revs})`;
+  const revs = (rec.reverses || []).map((r) => `${r.remote}->${r.local}`).join(' ');
+  const fwds = (rec.forwards || []).map((r) => `fwd ${r.remote}->${r.local}`).join(' ');
+  const maps = [revs, fwds].filter(Boolean).join(' ') || 'no port mappings registered';
+  return `pid ${rec.pid ?? '?'} on ${rec.host ?? '?'} holding ${rec.serial ?? '?'} as "${rec.label ?? '?'}" for ${age}s (${maps})`;
 };
 
 /**
@@ -115,7 +117,7 @@ export function acquire(serial, opts = {}) {
       const fd = openSync(file, 'wx', 0o644);
       const rec = {
         v: 1, serial, pid: process.pid, host: hostname(), label,
-        reverses: [], acquiredAt: Date.now(), heartbeatAt: Date.now(),
+        reverses: [], forwards: [], acquiredAt: Date.now(), heartbeatAt: Date.now(),
       };
       writeSync(fd, JSON.stringify(rec)); closeSync(fd);
       const tookAfter = Date.now() - started;
@@ -171,11 +173,14 @@ function makeHandle(serial, file, rec) {
     const cur = readLock(file);
     if (cur && cur.pid === process.pid) { try { unlinkSync(file); } catch { /* already gone */ } }
   };
-  const noteReverse = (remote, local) => {
+  const noteMap = (bucket, remote, local) => {
     const cur = readLock(file);
     if (!cur || cur.pid !== process.pid) return false;
-    cur.reverses = cur.reverses || [];
-    if (!cur.reverses.some((r) => r.remote === remote)) cur.reverses.push({ remote, local: String(local) });
+    // Two directions of the same per-serial resource: `reverse` is device→host (the clip-server trick audio-pref's proof
+    // uses), `forward` is host→device (`tvsweep`'s DevTools port 9224). Recording both under one label would let a waiter
+    // conclude a reverse was stolen when only a forward moved, so the buckets stay named as they are in `adb`.
+    cur[bucket] = cur[bucket] || [];
+    if (!cur[bucket].some((r) => r.remote === remote)) cur[bucket].push({ remote, local: String(local) });
     cur.heartbeatAt = Date.now();
     try {
       const tmp = `${file}.tmp-${process.pid}`;
@@ -191,7 +196,10 @@ function makeHandle(serial, file, rec) {
   process.on('exit', onSignal);
   process.on('SIGINT', onSignal);
   process.on('SIGTERM', onSignal);
-  return { serial, file, label: rec.label, pid: process.pid, release, noteReverse, heartbeat: beat };
+  return { serial, file, label: rec.label, pid: process.pid, release,
+    noteReverse: (remote, local) => noteMap('reverses', remote, local),
+    noteForward: (remote, local) => noteMap('forwards', remote, local),
+    heartbeat: beat };
 }
 
 /**

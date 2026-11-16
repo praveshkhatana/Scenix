@@ -540,7 +540,10 @@ async function main() {
     console.log(`test-all: bench already claimed by ${contested.length} other harness(es); bench gates still run, and a red on one may be contention:`);
     for (const rec of contested) {
       const age = Math.round((Date.now() - (Number(rec.acquiredAt) || Date.now())) / 1000);
-      console.log(`  ${rec.serial}: pid ${rec.pid ?? '?'} as "${rec.label ?? '?'}" for ${age}s${(rec.reverses || []).length ? ` (reverses ${(rec.reverses || []).map((r) => `${r.remote}->${r.local}`).join(' ')})` : ''}`);
+      // Both directions of the per-serial port resource are named, because a waiter that sees only "tcp:9224" cannot tell
+      // whether someone stole its clip-server reverse or merely opened a DevTools forward in the other direction.
+      const maps = [...(rec.reverses || []).map((r) => `${r.remote}->${r.local}`), ...(rec.forwards || []).map((r) => `fwd ${r.remote}->${r.local}`)].join(' ');
+      console.log(`  ${rec.serial}: pid ${rec.pid ?? '?'} as "${rec.label ?? '?'}" for ${age}s${maps ? ` (${maps})` : ''}`);
     }
   }
   // Presence, not possession: the sweep tells anyone working by hand that it is driving devices right now, without ever
