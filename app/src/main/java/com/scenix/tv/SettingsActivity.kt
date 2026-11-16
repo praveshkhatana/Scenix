@@ -1580,7 +1580,13 @@ class SettingsActivity : Activity(), PhoneRemote.TextTarget {
         showPicker(title, options, current) { code ->
             val old = prefs?.optJSONArray(key)
             val list = JSONArray()
-            list.put(code)
+            // "Not set" is a choice of NO language, so it is stored as an empty list -- not as a list
+            // whose first entry is the empty string. A blank is not a language code, and writing one
+            // made every reader carry a special case: the hub received `["", "hin", "eng"]` and had to
+            // know that the first entry meant "nothing". The row still reads "Not set" either way
+            // (firstOf skips blanks), which is exactly why the mistake stayed invisible -- so the
+            // writer keeps the data honest and the reader does not have to apologise for it.
+            if (code.isNotBlank()) list.put(code)
             if (old != null) {
                 for (i in 0 until old.length()) {
                     val v = old.optString(i, "")

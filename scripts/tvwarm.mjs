@@ -14,8 +14,14 @@
  */
 'use strict';
 import { spawnSync } from 'node:child_process';
+import { requireDevice } from './tv-device.mjs';
 const ADB = process.env.ADB || 'adb';
 const DEV = process.env.DEV || 'emulator-5554';
+
+// The device this run is about to measure has to be attached, or there is no report to give.
+// See scripts/tv-device.mjs: a bench run that prints a table of "unknown" rows against a
+// television nobody switched on is a claim about a screen that was never touched.
+requireDevice(DEV, { adb: ADB, who: 'tvwarm' });
 const HUB = process.env.HUB_URL || 'http://10.0.2.2:8791';
 const PKG = process.env.PKG || 'com.scenix.tv.debug';
 const argv = process.argv.slice(2);

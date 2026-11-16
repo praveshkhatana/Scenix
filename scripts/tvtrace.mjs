@@ -22,11 +22,17 @@
 'use strict';
 import { spawnSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
+import { requireDevice } from './tv-device.mjs';
 
 const DEV = process.env.DEV || 'emulator-5554';
 const PKG = process.env.PKG || 'com.scenix.tv.debug';
 const HUB = process.env.HUB_URL || 'http://10.0.2.2:8791';
 const ADB = process.env.ADB || 'adb';
+
+// The device this run is about to measure has to be attached, or there is no report to give.
+// See scripts/tv-device.mjs: a bench run that prints a table of "unknown" rows against a
+// television nobody switched on is a claim about a screen that was never touched.
+requireDevice(DEV, { adb: ADB, who: 'tvtrace' });
 const flag = (n, d) => { const i = process.argv.indexOf('--' + n); return i >= 0 ? process.argv[i + 1] : d; };
 const RAW = flag('raw');                       // analyse an existing capture instead of taking one
 const OUT = flag('out', '/tmp/tvtrace.log');   // a fixed path silently destroyed the launch-panel dump when an

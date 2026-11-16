@@ -712,7 +712,8 @@ class PlayerActivity : Activity() {
                         Log.i(
                             TAG, "PICTURE +" + (System.currentTimeMillis() - pictureAskedAt) +
                                 "ms after asking for this copy" +
-                                if (currentSourceLabel.isBlank()) "" else " ($currentSourceLabel)",
+                                if (currentSourceLabel.isBlank()) "" else " ($currentSourceLabel)" +
+                                " cause=" + pictureShownCause,
                         )
                     }
                     bufferingSince = 0L
@@ -1054,7 +1055,7 @@ class PlayerActivity : Activity() {
         requestSubs(spec)
         // Read the household's ordered audio languages as user data, in parallel with asking for the copy.
         loadAudioPreference()
-        resolvePlay(spec, positionMs, WARM_TRIES, null)
+        resolvePlay(spec, positionMs, WARM_TRIES, null, cause = "play")
         if (live) prefetchLiveChannels()
     }
 
@@ -1301,9 +1302,13 @@ class PlayerActivity : Activity() {
         // The instant the viewer pressed Play, carried through every warming retry of the same press so the
         // time-to-picture line measures the wait the viewer felt, not just the last ask that happened to win.
         pressAt: Long = System.currentTimeMillis(),
+        // Which press this is: `play`, `audio`, `source`, `live`. Carried through the retry like
+        // pressAt is -- a retry is the same press asking again, not a new cause.
+        cause: String = "play",
     ) {
         val gen = ++requestGen
         pictureAskedAt = pressAt
+        pictureAskedCause = cause
         val body = bodyFor(spec, positionMs, source, emptySet())
         extra?.let { for (key in it.keys()) body.put(key, it.get(key)) }
         api.play(body) { reply, status, transport ->
@@ -1331,7 +1336,7 @@ class PlayerActivity : Activity() {
                 showCenter("The hub is preparing this copy…", true)
                 handler.postDelayed({
                     if (gen == requestGen && !isFinishing) {
-                        resolvePlay(spec, positionMs, warmTries - 1, source, extra, pressAt = pressAt)
+                        resolvePlay(spec, positionMs, warmTries - 1, source, extra, pressAt = pressAt, cause = cause)
                     }
                 }, wait)
                 return@play
@@ -1361,6 +1366,31 @@ class PlayerActivity : Activity() {
      * launch gate that promises a moving image in half a minute has to be able to say when one appeared.
      */
     @Volatile private var pictureAskedAt = 0L
+
+    /**
+     * Which press produced the current request generation: `play`, `audio`, `source`, `live`.
+     *
+     * Two different presses can emit byte-identical ask spans -- the language press and the subtitle
+     * press both reach the re-ask path, and both re-arm [requestGen] -- so a log line alone cannot
+     * say which action a given preparation belongs to. That is what makes "this press prepared
+     * nothing" unprovable from the outside: the silence and the extra prepare look the same. Naming
+     * the cause turns an inference into an attribution, and it is carried through the warming retry
+     * exactly like [pictureAskedAt] is, because a retry is the same press asking again.
+     */
+    @Volatile private var pictureAskedCause = ""
+
+    /**
+     * The cause of the press whose SOURCE IS ATTACHED to the player, captured at the moment of the
+     * attach rather than read at the moment of the first frame.
+     *
+     * The two differ, and the difference is the whole point. If the viewer picks a language while the
+     * first Play press is still waiting, the language press becomes the current request -- but the
+     * picture on the wall is still the one the first press asked for. Reading the ask-time field at
+     * frame time would label that picture `cause=audio`, which is a false claim about a frame that the
+     * audio press never caused. The attach is the moment the copy is chosen, so the cause is recorded
+     * there and the frame inherits it.
+     */
+    @Volatile private var pictureShownCause = ""
 
     /** The request generation whose picture has already been timed, so the line prints once per copy. */
     private var pictureTimedGen = -1
@@ -1795,6 +1825,8 @@ class PlayerActivity : Activity() {
             " copy=" + subRows.joinToString(",") { it.language.ifBlank { "und" } } +
             " want=" + (wantedSubLang ?: "copy-default") + " row=" + (selectedSubId ?: "-"))
         p.setMediaItem(item, mediaStart)
+        // The copy is attached now, so this is the press the first frame will belong to.
+        pictureShownCause = pictureAskedCause
         // A source switch, an episode roll and a failover all reuse the same ExoPlayer; re-asserting
         // the session's trim here keeps a viewer's volume through every one of those paths.
         p.volume = if (muted || volume <= 0.001f) 0f else volume
@@ -2362,7 +2394,7 @@ class PlayerActivity : Activity() {
         quietOrCenter("This copy stopped — trying another…")
         val lower = lowerAlternative()
         if (preferLowerSource(lower, spec, pos)) return
-        askSwitch(body, pos, playWhenReady = true, warmTries = 10, automatic = true)
+        askSwitch(body, pos, playWhenReady = true, warmTries = 10, automatic = true, cause = "source")
     }
 
     /**
@@ -2402,7 +2434,7 @@ class PlayerActivity : Activity() {
         quietOrCenter("Trying another copy…")
         val pos = if (positionMs > 0L) positionMs else player?.let { filmPosition(it) } ?: 0L
         askSwitch(bodyFor(spec, pos, chosen, tried.toMutableSet()), pos,
-            playWhenReady = true, warmTries = 4, automatic = true)
+            playWhenReady = true, warmTries = 4, automatic = true, cause = "source")
         return true
     }
 
@@ -2445,7 +2477,7 @@ class PlayerActivity : Activity() {
         }
         val exclude = tried.toMutableSet()
         quietOrCenter("Trying another copy…")
-        askSwitch(bodyFor(spec, pos, null, exclude), pos, playWhenReady = true, warmTries = 10, automatic = true)
+        askSwitch(bodyFor(spec, pos, null, exclude), pos, playWhenReady = true, warmTries = 10, automatic = true, cause = "source")
     }
 
     /** The best untried copy that is lighter than the one we are on, or null. */
@@ -2477,7 +2509,7 @@ class PlayerActivity : Activity() {
             .put("provider", str(source, "provider"))
         quietOrCenter("Trying a lighter copy…")
         askSwitch(bodyFor(spec, pos, picked, tried.toMutableSet()), pos,
-            playWhenReady = true, warmTries = 8, automatic = true)
+            playWhenReady = true, warmTries = 8, automatic = true, cause = "source")
         return true
     }
 
@@ -2499,9 +2531,11 @@ class PlayerActivity : Activity() {
         warmTries: Int,
         automatic: Boolean,
         quiet: Boolean = false,
+        cause: String = "source",
     ) {
         val gen = ++requestGen
         pictureAskedAt = System.currentTimeMillis()
+        pictureAskedCause = cause
         api.switchSource(body) { reply, status, transport ->
             if (gen != requestGen || isFinishing || isDestroyed) return@switchSource
             val url = str(reply, "url")
@@ -2523,7 +2557,7 @@ class PlayerActivity : Activity() {
                 )
                 handler.postDelayed({
                     if (gen == requestGen && !isFinishing) {
-                        askSwitch(body, positionMs, playWhenReady, warmTries - 1, automatic, quiet)
+                        askSwitch(body, positionMs, playWhenReady, warmTries - 1, automatic, quiet, cause = cause)
                     }
                 }, wait)
                 return@switchSource
@@ -3497,7 +3531,7 @@ class PlayerActivity : Activity() {
         }
         Log.i(TAG, "AUDIO MIX lang=" + (language ?: "-") + " donor=" + (from ?: "-") +
             " keepPicture=" + (source != null) + " re-resolve=true announced=true pos=" + pos)
-        resolvePlay(spec, pos, WARM_TRIES, source, extra)
+        resolvePlay(spec, pos, WARM_TRIES, source, extra, cause = "audio")
     }
 
     // ---- subtitle sheet: languages · files · style ----------------------------------------
@@ -4508,7 +4542,7 @@ class PlayerActivity : Activity() {
         if (!quiet) showCenter(if (manualPick) "Switching copy…" else "Letting the hub choose…", true)
         askSwitch(
             bodyFor(spec, pos, source, exclude), pos,
-            playWhenReady = playing, warmTries = 5, automatic = !manualPick, quiet = quiet,
+            playWhenReady = playing, warmTries = 5, automatic = !manualPick, quiet = quiet, cause = "source",
         )
     }
 
@@ -5252,7 +5286,7 @@ class PlayerActivity : Activity() {
                 .put("label", str(it, "label"))
                 .put("provider", str(it, "provider"))
         }
-        resolvePlay(spec, pos, WARM_TRIES, source)
+        resolvePlay(spec, pos, WARM_TRIES, source, cause = "source")
     }
 
     private fun clearError() {
@@ -5628,7 +5662,7 @@ class PlayerActivity : Activity() {
         showChrome(focus = true)
         showCenter("Tuning…", true)
         requestSubs(spec)
-        resolvePlay(spec, 0L, WARM_TRIES, null)
+        resolvePlay(spec, 0L, WARM_TRIES, null, cause = "live")
     }
 
     private fun showZapBadge(item: Item, at: Int = -1) {

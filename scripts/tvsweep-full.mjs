@@ -9,8 +9,14 @@
 import { execSync } from 'node:child_process';
 import { acquire, peek } from './bench-lock.mjs';
 import fs from 'node:fs';
+import { requireDevice } from './tv-device.mjs';
 
 const DEV = process.env.DEV || 'emulator-5558';
+
+// The device this run is about to measure has to be attached, or there is no report to give.
+// See scripts/tv-device.mjs: a bench run that prints a table of "unknown" rows against a
+// television nobody switched on is a claim about a screen that was never touched.
+requireDevice(DEV, { adb: process.env.ADB || 'adb', who: 'tvsweep-full' });
 const PKG = process.env.PKG || 'com.scenix.tv.debug';
 const DATA = process.env.DATA || '/tmp/games-build/hub/data/games';
 const OUT = process.env.OUT || '/tmp/sweep-results.jsonl';

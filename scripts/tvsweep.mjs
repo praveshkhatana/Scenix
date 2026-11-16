@@ -3,8 +3,14 @@
 // does the page actually run frames, and does remote input move pixels.
 import { execSync } from 'node:child_process';
 import { acquire, peek } from './bench-lock.mjs';
+import { requireDevice } from './tv-device.mjs';
 
 const DEV = process.env.DEV || 'emulator-5558';
+
+// The device this run is about to measure has to be attached, or there is no report to give.
+// See scripts/tv-device.mjs: a bench run that prints a table of "unknown" rows against a
+// television nobody switched on is a claim about a screen that was never touched.
+requireDevice(DEV, { adb: process.env.ADB || 'adb', who: 'tvsweep' });
 const PKG = 'com.scenix.tv';
 const adb = (c) => { try { return execSync(`adb -s ${DEV} shell ${c}`, { encoding: 'utf8' }).trim(); } catch (e) { return String(e.stdout || '').trim(); } };
 const sleep = (ms) => new Atomics.wait(Atomics.sharedMemory ? new Int32Array(new SharedArrayBuffer(4)) : new Int32Array(1), 0, 0, ms) && new Promise(() => {});

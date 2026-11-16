@@ -30,6 +30,7 @@
 'use strict';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import { requireDevice } from './tv-device.mjs';
 
 const { writeFileSync, existsSync, mkdirSync } = fs;
 
@@ -45,6 +46,11 @@ const DEV = process.env.DEV || 'emulator-5554';
 const PKG = process.env.PKG || 'com.scenix.tv.debug';
 const HUB = process.env.HUB_URL || 'http://10.0.2.2:8791';
 const ADB = process.env.ADB || 'adb';
+
+// The device this run is about to measure has to be attached, or there is no report to give.
+// See scripts/tv-device.mjs: a bench run that prints a table of "unknown" rows against a
+// television nobody switched on is a claim about a screen that was never touched.
+requireDevice(DEV, { adb: ADB, who: 'tvjank' });
 const STEPS = Math.max(1, parseInt(flag('steps', '6'), 10));
 // Household profile id to launch straight into Browse with; without it a cold start answers the picker.
 const PROFILE = flag('profile', '');
