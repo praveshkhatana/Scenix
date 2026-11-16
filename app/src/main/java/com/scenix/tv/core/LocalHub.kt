@@ -1323,6 +1323,42 @@ class LocalHub private constructor(context: Context) {
                     (provider.isNotBlank() && src.provider.equals(provider, true))
             }
         }
+        // The picture level this title was pinned to, if any. The press says it (`quality: "720p"`, or
+        // `auto` to let go again) and the TV keeps it for the show, because "this night needs less
+        // buffering" was said about the series rather than about one file inside it — same keying rule as
+        // the hub's `titleKey`, and the same contract: an explicit tier is honoured absolutely and never
+        // silently crossed. If nothing in this answer carries that tier the press says so and leaves the
+        // other copies listed; taking the nearest smaller band instead is the silent downgrade that makes a
+        // pinned choice untrustworthy the next evening.
+        val askedTier = s(body, "quality", "").trim().ifBlank { storedPin(profileId, address) }
+        val pinTier = QualityFacts.parseTier(askedTier)
+        rememberPin(profileId, address, askedTier)
+        var pinUnavailable: String? = null
+        var eligible = fresh
+        if (pinTier != null && fresh.isNotEmpty()) {
+            val keep = QualityFacts.seatForTier(fresh.map { factsOf(it) }, pinTier)
+            if (keep.kept.isEmpty()) {
+                pinUnavailable = keep.unavailable
+                val levels = QualityFacts.tiersOffered(sources.map { factsOf(it) })
+                Log.i("ScenixLocalHub", "play $address pinned=$pinTier refused: no copy at that level, " +
+                    "${levels.size} offered")
+                return JSONObject()
+                    .put("error", "nothing here is ${QualityFacts.bandName(pinTier)} — this TV lists every " +
+                        "level it was actually offered and kept the picture where you put it")
+                    .put("quality", jsonOf(QualityFacts.qualityBody(
+                        current = null,
+                        askedTier = pinTier,
+                        auto = false,
+                        unavailable = pinUnavailable,
+                        offered = levels,
+                        copies = sources.size,
+                        mixBlocked = QualityFacts.MIX_STANDALONE,
+                    )))
+                    .put("sources", JSONArray(sources.map { sourceJson(it) }))
+                    .put("alternatives", alternativesJson(sources, null))
+            }
+            eligible = keep.kept.map { fresh[it] }
+        }
         // Room for a torrent is not only what is free this second: the engine drops the oldest cached
         // copies before it refuses a new one, and seating on the bare free number pushed a 2.7 GB 1080p
         // copy behind every 480p one on a television with 3.8 GB free, so the better copy was never tried.
@@ -1334,7 +1370,7 @@ class LocalHub private constructor(context: Context) {
         // holds the front seat while a working 720p copy waits behind it.
         val queue = ArrayList<Source>()
         if (named != null) queue.add(named)
-        val rest = if (named != null) fresh.filter { it !== named } else fresh
+        val rest = if (named != null) eligible.filter { it !== named } else eligible
         // Which copy can play at all is decided by how many peers answer it; resolution only decides what
         // playing it looks like. Measured twice on the same class of title: on a hub whose shelf held 218
         // copies, six seats went to the best quality/size pairs, every copy tried had no peer, and a release
@@ -1449,13 +1485,13 @@ class LocalHub private constructor(context: Context) {
                 if (hoster != null && hoster.startsWith("http")) {
                     val d = Debrid.unrestrict(hoster, token)
                     if (d.url != null) {
-                        return playAnswer(debrid = d, cand = cand, season = season, episode = episode, tried = tried, alternates = sources)
+                        return playAnswer(debrid = d, cand = cand, season = season, episode = episode, tried = tried, alternates = sources, pinTier = pinTier)
                     }
                 }
             }
             val url = urlFor(address, cand)
             if (url == null) { tried.add("$label: stream link expired, open the title again"); continue }
-            return playAnswer(url = url, cand = cand, season = season, episode = episode, tried = tried, alternates = sources)
+            return playAnswer(url = url, cand = cand, season = season, episode = episode, tried = tried, alternates = sources, pinTier = pinTier)
         }
         if (coldWarm) return warmingAnswer(address, tried, sources)
         return JSONObject()
@@ -1524,6 +1560,7 @@ class LocalHub private constructor(context: Context) {
         alternates: List<Source> = emptyList(),
         warmMs: Long = -1L,
         warmedBytes: Long = -1L,
+        pinTier: String? = null,
     ): JSONObject {
         val episodeJson = if (season > 0 && episode > 0) JSONObject()
             .put("season", season).put("episode", episode) else JSONObject.NULL
@@ -1597,7 +1634,81 @@ class LocalHub private constructor(context: Context) {
         if (tried.isNotEmpty()) out.put("tried", JSONArray(tried))
         val alts = alternativesJson(alternates, cand, tried)
         if (alts.length() > 0) out.put("alternatives", alts)
+        // The same `quality{}` block the hub answers with, so one renderer can drive both modes instead of
+        // the player branching on which backend it happens to be talking to. `mixedFrom` is deliberately
+        // absent: this round a TV has no muxer (media3 1.4.1 only — no ffmpeg, no muxer dependency in the
+        // app), and an invented pairing is a promise the serve path cannot keep. `mixBlocked` says which
+        // party is missing, naming the backend rather than implying machinery we do not have.
+        val chosenFacts = factsOf(cand, prepared?.name, prepared?.hash)
+        val levels = QualityFacts.tiersOffered(alternates.map { factsOf(it, null, null) })
+        out.put("quality", jsonOf(QualityFacts.qualityBody(
+            current = chosenFacts,
+            askedTier = pinTier,
+            auto = pinTier == null,
+            unavailable = null,
+            offered = levels,
+            copies = alternates.size,
+            mixBlocked = QualityFacts.MIX_STANDALONE,
+        )))
         return out
+    }
+
+    /**
+     * What can honestly be said about one copy's picture, in the hub's key names. The engine's own filename
+     * for a torrent this TV accepted beats any add-on label, because it is what the file is called rather
+     * than what a row claimed; a counted swarm comes from this device's session when it holds one, and
+     * [SeatLiveness.UNKNOWN] stays `null` on the wire instead of becoming a confident zero.
+     */
+    private fun factsOf(src: Source, realName: String? = null, hashHint: String? = null): QualityFacts.Facts {
+        var peers = src.seeds
+        // A swarm this TV is holding itself is a measurement; an add-on's seeder figure is a cached claim.
+        // Only the first upgrades an unknown, and only for the copy whose hash we were given.
+        if (peers == SeatLiveness.UNKNOWN && !hashHint.isNullOrBlank()) {
+            val seen = try { (TorrentEngine.progressOf(hashHint)["seeds"] as? Int) ?: SeatLiveness.UNKNOWN }
+            catch (t: Throwable) { SeatLiveness.UNKNOWN }
+            if (seen != SeatLiveness.UNKNOWN) peers = seen
+        }
+        return QualityFacts.describe(
+            label = src.label,
+            quality = src.quality,
+            filename = realName,
+            peersRaw = if (peers == SeatLiveness.UNKNOWN) null else peers,
+        )
+    }
+
+    /** A Map answer as JSON, with Java nulls written as explicit JSON nulls rather than dropped keys. */
+    private fun jsonOf(values: Map<String, Any?>): JSONObject {
+        val out = JSONObject()
+        for ((k, v) in values) out.put(k, v ?: JSONObject.NULL)
+        return out
+    }
+
+    /** The picture level kept for this show on this profile, or "" when the viewer left it on auto. */
+    private fun storedPin(profileId: String?, address: String): String {
+        val who = profileId ?: "default"
+        val key = QualityFacts.titleKey(address)
+        return synchronized(lock) {
+            readProfilePrefs(who).optJSONObject("qualityPins")?.optString(key, "") ?: ""
+        }
+    }
+
+    /**
+     * Keep a pressed level for the show rather than for one file in it, and let `auto` clear it. Written
+     * through the same profile-prefs store the settings screen uses, so a pin belongs to the household that
+     * set it and travels with the profile.
+     */
+    private fun rememberPin(profileId: String?, address: String, askedTier: String) {
+        if (askedTier.isBlank() || profileId.isNullOrEmpty()) return
+        val who = profileId
+        val key = QualityFacts.titleKey(address)
+        val tier = QualityFacts.parseTier(askedTier)
+        synchronized(lock) {
+            val prefs = readProfilePrefs(who)
+            val pins = prefs.optJSONObject("qualityPins") ?: JSONObject()
+            if (tier == null) pins.remove(key) else pins.put(key, tier)
+            prefs.put("qualityPins", pins)
+            writeProfilePrefs(who, prefs)
+        }
     }
 
     /**
@@ -1626,10 +1737,24 @@ class LocalHub private constructor(context: Context) {
                 .put("provider", src.provider)
                 .put("label", src.label)
                 .put("kind", src.kind)
+                // The add-on's own words about size, kept under a name that says so. `quality` stays for
+                // every reader that already uses it — the player's failover and the web rows — because a
+                // token that means "a scraped playlist label" on a row and "the decision object" at the top
+                // of the answer is precisely the confusion this parity pass exists to end.
+                .put("playlistQuality", src.quality)
                 .put("quality", src.quality)
                 .put("mode", src.mode)
                 .put("sizeBytes", src.sizeBytes)
                 .put("score", src.score)
+                // The facts the hub puts beside every copy: which band this picture really is, where that
+                // was learned, how the print was made, and how many peers are answering it. A standalone
+                // row used to offer none of it, so the sheet task-10 asked for could not be drawn on a TV
+                // that plays by itself even once the screen existed.
+                .apply {
+                    // An explicit JSON null, not an absent key: "nobody counted this swarm" has to
+                    // read the same way on both backends, or a client cannot tell unknown from unstated.
+                    QualityFacts.rowFacts(factsOf(src)).forEach { (k, v) -> put(k, v ?: JSONObject.NULL) }
+                }
                 .put("why", JSONArray(src.why)))
             if (out.length() >= ALT_LIST_MAX) break
         }
