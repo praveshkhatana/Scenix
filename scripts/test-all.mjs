@@ -28,7 +28,7 @@
  */
 
 import { spawn, spawnSync } from 'node:child_process';
-import { readdirSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
@@ -464,6 +464,17 @@ const tail = (text, lines) => {
 
 async function main() {
   const found = discover();
+  // Bench-bound gates drive a screen that exactly one harness can hold. Detected by reading the source for an `adb`
+  // call rather than hand-listed, because the list would rot the day a gate starts or stops touching a device — and
+  // a stale entry silently re-opens the contention it was meant to prevent. Measured reason: two devices are attached
+  // to this box (`emulator-5554`, `192.168.0.45:5555`), and audio-pref's full proof read 37/40 with three reds whose
+  // dump showed player chrome where a sheet should have been — the press was fine, another harness had the screen.
+  // Only discovered gates matter here; the ones needing a device are already kept out of discovery (DEVICE_GATES).
+  const bench = new Set(
+    found.filter((check) => {
+      try { return /\badb\b/.test(readFileSync(path.join(ROOT, check.file), 'utf8')); } catch { return false; }
+    }).map((check) => check.name),
+  );
   const wanted = found.filter((check) => {
     if (only.length) return only.some((needle) => check.name.includes(needle) || check.file.includes(needle));
     // A skipped gate always runs when its own opt-in variable is set — TEST_HUB_URL names a household hub,
@@ -515,9 +526,13 @@ async function main() {
   // Gates whose verdicts carry an absolute timing budget run after everything else, alone. Their numbers
   // move with contention rather than behaviour, so sharing the machine with them turns a green branch red
   // for a reason no one can act on. The cost is wall time only: nothing is skipped and no bar is lowered.
-  const solo = wanted.filter((check) => ISOLATED.has(check.name));
-  const crowd = wanted.filter((check) => !ISOLATED.has(check.name));
-  console.log(`test-all: ${solo.length} gate(s) will run alone at the end (they judge wall-clock numbers)`);
+  const solo = wanted
+    .filter((check) => ISOLATED.has(check.name) || bench.has(check.name))
+    .sort((a, b) => Number(bench.has(a.name)) - Number(bench.has(b.name))); // timing judges first, bench last
+  const crowd = wanted.filter((check) => !ISOLATED.has(check.name) && !bench.has(check.name));
+  const soloClock = solo.filter((check) => ISOLATED.has(check.name)).length;
+  console.log(`test-all: ${solo.length} gate(s) will run alone at the end (${soloClock} judge wall-clock numbers, ` +
+    `${solo.length - soloClock} hold a bench that only one harness can use at a time)`);
   const queue = crowd.slice();
   const workers = Array.from({ length: Math.min(jobs, queue.length) }, async () => {
     while (queue.length) {
@@ -535,6 +550,12 @@ async function main() {
     results.push(result);
     const mark = `${result.status}${result.killedBy ? ` (${result.killedBy})` : ''}`;
     console.log(`${pad(result.check.name, width)}${pad(result.check.tier, 18)}${pad(mark, 8)}${result.seconds.toFixed(2)}s (alone)${result.box}`);
+    if (bench.has(check.name) && result.status !== 'PASS') {
+      // A red on a bench gate is two different claims: the behaviour changed, or another harness had the screen when
+      // this one looked. They look identical in a sweep and cost very different triage, so the run says which to do
+      // first — audio-pref measured 37/40 with three unrelated-looking reds against 5/5 twice on the same APK alone.
+      console.log(`  bench-bound: re-run it by itself before calling this a regression — node scripts/test-all.mjs --only ${check.name.replace(/\.(mjs|cjs|js)$/, '')}`);
+    }
   }
 
   results.sort((a, b) => a.check.name.localeCompare(b.check.name));
