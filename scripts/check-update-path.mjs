@@ -35,7 +35,8 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
-  copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync,
+  copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync,
+  writeFileSync,
 } from 'node:fs';
 import net from 'node:net';
 import http from 'node:http';
@@ -45,6 +46,37 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const TMP = mkdtempSync(path.join(os.tmpdir(), 'scenix-update-check-'));
+// This gate copies a whole checkout — hub, hub/data, the published APK — into TMP and used to leave it where
+// it stood on every run, green or red: measured 09:3x IST, 73 of these trees holding ≈89.6 GB in one day,
+// while the volume sat at 100%. That is how a full disk arrived dressed as a contract failure, the assertion
+// text being a copyfile ENOSPC ("no playable source" for an identity the fixtures certainly carry). Remove the
+// tree at exit and print what it cost, so the next leak cannot hide behind a passing run. SCENIX_KEEP_TMP=1
+// keeps it for inspection.
+let tmpDone = false;
+let lastTmpBytes = 0;
+function dirBytes(dir, depth = 0) {
+  let total = 0;
+  let entries = [];
+  try { entries = readdirSync(dir, { withFileTypes: true }); } catch { return 0; }
+  for (const e of entries) {
+    const p = path.join(dir, e.name);
+    if (e.isDirectory() && depth < 6) total += dirBytes(p, depth + 1);
+    else { try { total += statSync(p).size; } catch {} }
+  }
+  return total;
+}
+function removeTmp() {
+  if (tmpDone) return;
+  tmpDone = true;
+  if (process.env.SCENIX_KEEP_TMP === '1') { console.log(`temp tree kept: ${TMP}`); return; }
+  try {
+    lastTmpBytes = dirBytes(TMP);
+    rmSync(TMP, { recursive: true, force: true, maxRetries: 3 });
+    console.log(`temp tree removed: ${(lastTmpBytes / 1e9).toFixed(2)} GB`);
+  } catch (e) { console.log('temp cleanup failed: ' + e.message); }
+}
+process.on('exit', removeTmp);
+for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { removeTmp(); process.exit(1); });
 const ok = (m) => console.log('  ok  ' + m);
 
 // Git needs an identity in a temp tree, and must not reach for this machine's signing setup.
@@ -438,6 +470,16 @@ function pushUpstreamCommit(origin, message) {
     /cache-path name="updates"/, 'FileProvider must publish exactly cache/updates');
   assert.match(hubSource, /hubupdate\.serveApk\(req, res\)/, 'the hub must still route ?apk=1 to the file');
   ok('manifest, FileProvider path and the hub route are all wired for a real install');
+
+  // The gate's own footprint belongs to its contract: one run spends ≈8.30 GB of temp tree (measured at exit,
+  // 09:4x IST) and used to leave it where it stood, green or red — 62 stale trees holding ≈60 GB on a volume
+  // that then read 100%. That is how a full disk reached this file dressed as a contract failure, the assertion
+  // text being `ENOSPC … copyfile` inside a check about whether a title is playable. Delete the tree here and
+  // fail loudly if something later unregisters the cleanup, so the leak cannot return quietly behind a pass.
+  removeTmp();
+  assert.ok(!existsSync(TMP),
+    'this gate must delete its own temp tree; a leftover is sold to the next run as ENOSPC');
+  ok(`and it removed its own temp tree (${(lastTmpBytes / 1e9).toFixed(2)} GB) instead of leaving it for the next run`);
 
   console.log('\nUPDATE PATH CHECK OK — ' + Object.keys(VERSION).length + '-key contract, '
     + '8 install shapes, live routes on :ephemeral, app-side guards');
