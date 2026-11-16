@@ -192,6 +192,27 @@ function makeHandle(serial, file, rec) {
   return { serial, file, label: rec.label, pid: process.pid, release, noteReverse, heartbeat: beat };
 }
 
+/**
+ * Every script under the given directories that drives a device, decided by reading for an `adb` call. One implementation
+ * on purpose: the sweep schedules off this list and a gate can assert that every name on it participates in the lock, so
+ * the roster cannot rot when somebody adds a tenth bench script. Returns repo-relative paths, sorted.
+ */
+export function adbTouchingScripts(dirs = ['scripts', 'hub/test'], root = process.cwd()) {
+  const out = [];
+  for (const dir of dirs) {
+    let names = [];
+    try { names = readdir(join(root, dir)); } catch { continue; }
+    for (const name of names.sort()) {
+      if (!/\.(mjs|cjs|js)$/.test(name)) continue;
+      const rel = join(dir, name);
+      let src = '';
+      try { src = readFileSync(join(root, rel), 'utf8'); } catch { continue; }
+      if (/\badb\b/.test(src)) out.push(rel);
+    }
+  }
+  return out;
+}
+
 /** Non-acquiring probe for anything that only wants to warn: what the sweep calls. */
 export function contention() {
   return holders().filter((rec) => rec.live && rec.pid !== process.pid);

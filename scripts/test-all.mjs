@@ -28,8 +28,8 @@
  */
 
 import { spawn, spawnSync } from 'node:child_process';
-import { readdirSync, readFileSync } from 'node:fs';
-import { contention } from './bench-lock.mjs';
+import { readdirSync } from 'node:fs';
+import { contention, adbTouchingScripts } from './bench-lock.mjs';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
@@ -471,11 +471,8 @@ async function main() {
   // to this box (`emulator-5554`, `192.168.0.45:5555`), and audio-pref's full proof read 37/40 with three reds whose
   // dump showed player chrome where a sheet should have been — the press was fine, another harness had the screen.
   // Only discovered gates matter here; the ones needing a device are already kept out of discovery (DEVICE_GATES).
-  const bench = new Set(
-    found.filter((check) => {
-      try { return /\badb\b/.test(readFileSync(path.join(ROOT, check.file), 'utf8')); } catch { return false; }
-    }).map((check) => check.name),
-  );
+  const adbList = new Set(adbTouchingScripts(['scripts', 'hub/test'], ROOT));
+  const bench = new Set(found.map((check) => check.file).filter((file) => adbList.has(file)).map((f) => f.split('/').pop()));
   const wanted = found.filter((check) => {
     if (only.length) return only.some((needle) => check.name.includes(needle) || check.file.includes(needle));
     // A skipped gate always runs when its own opt-in variable is set — TEST_HUB_URL names a household hub,
