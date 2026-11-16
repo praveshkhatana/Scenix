@@ -158,11 +158,18 @@ const saFactKeys = keys(rowFactsWindow.matchAll(/"(\w+)"\s+to/g));
 if (saFactKeys.length >= 6) ok(`standalone rowFacts mirrors ${saFactKeys.length} keys: ${saFactKeys.sort().join(', ')}`);
 else bad('the standalone facts mirror is readable by this gate', `parsed only ${saFactKeys.length} keys from QualityFacts.rowFacts`);
 
-// One known gap, stated rather than smoothed over: it fails loudly the day a second gap appears.
-const ALLOWED_FACT_GAPS = { bandRank: 'not mirrored in QualityFacts.rowFacts as of 52e0db8; see docs/testing.md' };
+// No facts gap right now. The one this allowlist existed for — `bandRank`, reported by this gate and not fixed
+// by its author's round — is closed at the parity landing: `QualityFacts.rowFacts` mirrors it, serialised as an
+// Int whenever the rank is whole, because Kotlin models ranks as Doubles (1440p sits at 4.5) while JavaScript
+// writes 1080p's rank as `4`, and a television answering `4.0` would be byte-incomparable with the hub for no
+// reason a reader can see. Empty rather than deleted on purpose: the day a new gap appears this fails loudly,
+// and the cure is a stated reason here, not a quieter check.
+const ALLOWED_FACT_GAPS = {};
 const factGaps = hubFactKeys.filter((k) => !saFactKeys.includes(k));
 const unlistedGaps = factGaps.filter((k) => !(k in ALLOWED_FACT_GAPS));
-if (!unlistedGaps.length) ok(`facts gaps stay inside the stated one (${Object.keys(ALLOWED_FACT_GAPS).join(', ')})` + (factGaps.length ? ' — still a gap worth closing, not a silence' : ''));
+if (!unlistedGaps.length) ok(factGaps.length
+  ? `facts gaps stay inside the stated ones (${Object.keys(ALLOWED_FACT_GAPS).join(', ')}) — still worth closing, not a silence`
+  : 'the two facts records name the same fields: no gap allowed here, none found');
 else bad('every hub facts field is mirrored on the TV or listed as a known gap with a reason',
   `newly missing and unexplained: ${unlistedGaps.join(', ')}`);
 

@@ -301,8 +301,24 @@ object QualityFacts {
     }
 
     /** A row's facts in the key names every client already reads beside a copy. */
+    /**
+     * The facts record exactly as it goes on the wire beside one copy.
+     *
+     * Same nine keys as the hub's `describe()` — qa-runner's shape gate compares the two records key by key, and
+     * found that `bandRank` was being dropped here even though `Facts` carried it. `peers` is the one key the
+     * hub's own record does not hold, because the hub sources a swarm per row (`peersOf`) rather than per name.
+     *
+     * `bandRank` serialises as an Int whenever it is a whole number: ranks are Doubles in Kotlin because 1440p
+     * sits at 4.5 between 1080p and 4K, while JavaScript has one number type and the hub writes 1080p's rank as
+     * `4`. A television answering `4.0` would be byte-incomparable with the hub for no reason any reader can
+     * see, so only a half-step level ever carries a decimal point.
+     *
+     * Deliberately comment-free below: this body is a record, and both this file's own readers and the gates
+     * that scrape it treat it as one table.
+     */
     fun rowFacts(f: Facts): Map<String, Any?> = linkedMapOf<String, Any?>(
         "band" to f.band,
+        "bandRank" to f.bandRank?.let { if (it % 1.0 == 0.0) it.toInt() else it },
         "bandFrom" to f.bandFrom,
         "grade" to f.grade,
         "gradeName" to f.gradeName,

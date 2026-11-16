@@ -203,4 +203,28 @@ class QualityParityTest {
                 File("../hub/index.js").readText().contains("'$id'"))
         }
     }
+
+    @Test
+    fun aRowCarriesEveryFactsKeyTheHubReturns() {
+        // The hub's `describe()` returns nine facts; a standalone row must answer the same record, not eight
+        // of them with one quietly dropped because no renderer asked for it yet. `bandRank` was exactly that:
+        // `Facts` had the value, `rowFacts` left it off the wire, and the shape gate found the hole.
+        val f = QualityFacts.describe(label = "Big.Show.S01E01.1080p.WEBRip.mkv", peersRaw = 12)
+        assertEquals(
+            setOf(
+                "band", "bandRank", "bandFrom", "grade", "gradeName", "gradeRank", "gradeFrom",
+                "resolution", "peers",
+            ),
+            QualityFacts.rowFacts(f).keys,
+        )
+        val wire = QualityFacts.rowFacts(f)
+        assertEquals("1080p", f.band)
+        // Asserted off the record that goes out, not the field: ranks are Doubles in Kotlin because 1440p is
+        // 4.5, and JavaScript writes a whole rank as `4`. A television answering `4.0` would be byte-
+        // incomparable with the hub for no reason a reader can see, so a whole rank must serialise as an Int.
+        assertEquals(4, wire["bandRank"])
+        assertEquals(4.5, QualityFacts.rowFacts(QualityFacts.describe(label = "Film.2026.1440p.BluRay"))["bandRank"])
+        assertEquals(5, f.gradeRank)
+        assertEquals(12, f.peers)
+    }
 }

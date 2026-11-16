@@ -84,7 +84,7 @@ check(/require\(mixBlocked in MIX_BLOCKED_IDS\)/.test(facts),
 // ---- 5. rows carry the row facts, with unknown kept unknown -----------------------------------------
 check(/QualityFacts\.rowFacts\(factsOf\(src\)\)\.forEach \{ \(k, v\) -> put\(k, v \?: JSONObject\.NULL\) \}/.test(hub),
   'every alternative row carries band/grade/resolution/peers as explicit nulls, not dropped keys');
-for (const key of ['band', 'bandFrom', 'grade', 'gradeName', 'gradeRank', 'resolution', 'peers']) {
+for (const key of ['band', 'bandRank', 'bandFrom', 'grade', 'gradeName', 'gradeRank', 'resolution', 'peers']) {
   check(new RegExp(`"${key}" to `).test(facts), `row fact ${key} is emitted by the shared builder`);
 }
 check(/peers = if \(peersRaw == null \|\| peersRaw < 0\) null else peersRaw/.test(facts),
