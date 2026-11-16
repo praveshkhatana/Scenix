@@ -656,6 +656,19 @@ and never why a pairing was refused — the four cause ids currently have exactl
 draws them, a gate that asserts a refusal is guarding a contract the user cannot yet see, which is a reason to keep the log-line half of the
 assertion and not a reason to drop it.
 
+**Standalone answers the same endpoint in a different shape, and the gap is per-token rather than total.** The television reads
+`reply.optJSONObject("quality")` at [PlayerActivity.kt:1654](app/src/main/java/com/scenix/tv/PlayerActivity.kt#L1654); the embedded standalone hub
+([core/LocalHub.kt](app/src/main/java/com/scenix/tv/core/LocalHub.kt)) emits **no such object**. Counted token by token in that file: `band`, `bandFrom`,
+`grade`, `gradeName`, `gradeRank`, `resolution`, `peers`, `mixedFrom`, `mixBlocked` — all **0**. Yet `quality` appears **11** times, always as a *string*
+(`c.optString("quality")` at :457, `src.quality` at :1629 and :2544, `v.quality` at :1665, `"highest"`/`"lowest"` at :1728), and `alternatives[]` exists on
+both sides with different columns: standalone's rows are `id / provider / label / kind / quality / mode / sizeBytes / score / why` at
+[LocalHub.kt:1625-1633](app/src/main/java/com/scenix/tv/core/LocalHub.kt#L1625-L1633), live variant rows slightly narrower at
+[:1657-1668](app/src/main/java/com/scenix/tv/core/LocalHub.kt#L1657-L1668). So a sheet that renders band and grade per row shows blanks or a scraped label
+in standalone mode — the field it looks for is "there", the meaning isn't. That is the concrete shape of the parity gap, and no gate in this roster currently
+compares the two vocabularies token by token: [scripts/check-standalone-addon-boundary.mjs](scripts/check-standalone-addon-boundary.mjs) guards which addons
+standalone may reach, not what its answers contain. Rule worth keeping, from playback-map's re-audit: **enumerate what a mechanism actually puts before
+claiming what it lacks** — the combined grep that reported "no quality object" was searching only the hub's words.
+
 Pruning arithmetic, for whoever does it: 62 of the 73 update-path trees were older than an hour, and removing them took the volume from
 **1.7 GiB free / 100% capacity** to **63 GiB / 93%**; only 293 of 2,223 gate temp directories predated a day, so a wildcard prune in a
 busy session deletes evidence other agents are still quoting — go by owner and age. This section used to say the pressure "belongs to
