@@ -25,6 +25,8 @@ import { spawnSync } from 'node:child_process';
 const ROOT = path.resolve(import.meta.dirname, '..');
 const read = (p) => fs.readFileSync(path.join(ROOT, p), 'utf8');
 
+const QualityFactsBandTest = (v) => typeof v === 'string' && /^\d{3,4}p$/.test(v);
+
 let failures = 0;
 let passed = 0;
 const ok = (m) => { passed++; console.log('  ok  ' + m); };
@@ -133,7 +135,33 @@ check(/fun titleKey/.test(facts) && /titleKey/.test(qualityJs),
 check(/optJSONObject\("quality"\)/.test(player),
   'the player still reads reply.quality — standalone now answers something into it');
 
-// ---- 8. run the Kotlin decisions when a JVM is reachable, and say so when it is not -------------------
+// ---- 8. a fixture speaking for a television must speak a television's vocabulary -------------------------
+//
+// Device fixtures are inputs to proofs, so they drift the way test doubles always drift: someone adds the key
+// the hub sends because it "looks incomplete", and a scenario then renders a shape no backend can produce. The
+// two drifts here were real and are named in audio-pref's own words back to me: an explicit `mixedFrom: null`
+// on a standalone arm (which reads as "looked for a pairing, found none" — the hub's meaning — where a TV has
+// nothing that could look) and `unavailable: false`, a third state beside band-name and null.
+const fixtureDirs = fs.readdirSync(path.join(ROOT, 'app', 'src', 'main', 'assets'))
+  .filter((d) => d.startsWith('fixtures-'));
+let arms = 0;
+for (const dir of fixtureDirs) {
+  const file = path.join(ROOT, 'app', 'src', 'main', 'assets', dir, 'home.json');
+  if (!fs.existsSync(file)) continue;
+  let j; try { j = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { continue; }
+  for (const [name, val] of Object.entries(j.play || {})) {
+    const ans = Array.isArray(val) ? val[0] : val;
+    const q = ans && ans.quality;
+    if (!q || q.mixBlocked !== 'standalone-no-mix') continue;
+    arms++;
+    check(!('mixedFrom' in q), `${dir}/${name}: a standalone arm answers no mixedFrom at all (null would claim a search this backend cannot run)`);
+    check(q.unavailable === null || QualityFactsBandTest(q.unavailable),
+      `${dir}/${name}: unavailable is a band name or null, never a boolean (three states for one field read as two)`);
+  }
+}
+check(arms >= 1, `fixture arms that speak as a television were found and checked (${arms}) — zero means this section compared nothing`);
+
+// ---- 9. run the Kotlin decisions when a JVM is reachable, and say so when it is not -------------------
 // A JVM alone is not enough: `testDebugUnitTest` needs the Android SDK too, and a machine with one and not
 // the other fails the build for a reason that has nothing to do with the contract. All three must be present
 // before this gate is allowed to claim it ran the Kotlin decisions.
