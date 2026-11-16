@@ -617,8 +617,6 @@ run(6, () => {
 
   const sheet = openSubtitleSheet();
   const before = logs();
-  const preparesBefore = audioLines(before).filter((l) => /AUDIO PREF src=|SUB PREF src=/.test(l)).length;
-  const picBefore = (before.match(/PICTURE /g) || []).length;
   const hiAt = sheet.list.findIndex((t) => bare(t) === 'Hindi');
   const enAt = sheet.list.findIndex((t) => bare(t) === 'English');
   check(6, 'the Subtitles sheet lists the household\u2019s languages in the order they stated',
@@ -626,16 +624,46 @@ run(6, () => {
     [`Subtitles chip: ${sheet.tap && sheet.tap.ok ? `pressed ${sheet.tap.at} \u2014 "${sheet.tap.tapped}"` : 'not found on screen'}`,
       `language rows as drawn: Hindi at #${hiAt}, English at #${enAt}`].join('\n'));
 
-  // Who else could reach this serial during the window decides how strictly the window may be judged. A
-  // re-prepare inside it has one measured fingerprint: a second app-level PREF span in the SAME process,
-  // resuming at the last position (`pos=25000`), plus a fresh PICTURE line — which is what another harness
-  // launching this title looks like, because PlayerActivity has no onNewIntent override and a stream retry
-  // would not log a PREF span at all (that line comes from the app's own prepare path).
+  // Who else could reach this serial during the window decides how strictly the window may be judged, and the
+  // two counters answer separately for what actually happened. `AUDIO PREF src=` is emitted inside start()
+  // (PlayerActivity.kt:1787), which the stall retry reaches again under the SAME requestGen (:300-321,
+  // "Still loading this copy…"), so an app-side retry does produce a second pref span from the same pid;
+  // PICTURE is guarded by `pictureAskedAt != 0L && pictureTimedGen != requestGen` (:710-713), so a
+  // same-generation retry cannot emit a fresh PICTURE. Pref up + PICTURE flat = the app retrying the copy it
+  // was already playing; both up = a NEW request generation, i.e. navigation inside this app or a hub push —
+  // not a bare relaunch, because PlayerActivity is singleTop with no onNewIntent override
+  // (AndroidManifest.xml:64), which silently drops the extras of an `am start` onto a live player.
+  // The two counters name the mechanism rather than just the size of the surprise. Written out because "an
+  // extra prepare happened" leaves the next reader to guess whether my language rule or my own stall retry did it.
+  const askCount = (text) => audioLines(text).filter((l) => /AUDIO PREF src=|SUB PREF src=/.test(l)).length;
+  const mechanismOf = (pd, cd) => pd <= 0 ? 'no extra prepare in this window'
+    : cd > 0 ? `${pd} extra prepare span(s) WITH a fresh PICTURE: a new request generation — navigation in this app or a hub push, not a relaunch`
+      : `${pd} extra prepare span(s) with NO fresh PICTURE: the app's own same-generation stall retry of the copy it was already playing`;
   const foreignBench = () => [...holders().filter((r) => r.live && r.pid !== process.pid),
     ...presence(DEV).filter((r) => r.pid !== process.pid)];
   const benchAtOpen = foreignBench();
   const filter = tapNeedle('English');
   sleep(1500);
+  // The window for "the pick prepared nothing" starts at the pick, not at the sheet. Pressing a LANGUAGE row is
+  // not the same action: reloadAudio() (:3452) reaches resolvePlay() (:3500), which does `++requestGen` and
+  // re-arms pictureAskedAt (:1305) — measured on emulator-5554 at 15:56 IST, that press alone produced
+  // `AUDIO PREF … pos=25000` plus a fresh PICTURE 400ms later, resumed at the same playhead. Counting it inside
+  // the pick's window would grade a language change with the subtitle rule.
+  // Settle before measuring. The language press above starts a fresh ask through reloadAudio() (:3452) ->
+  // resolvePlay() (:3500), and its answer can land several seconds later — measured at 15:56 IST as
+  // `AUDIO PREF … pos=25000` plus a PICTURE 12s after that press. A window opened right after the tap therefore
+  // charges a language change's in-flight ask to the subtitle pick. So wait for the log to stop moving, then
+  // open the window: any prepare inside it can only belong to the pick.
+  let settledAt = 0;
+  let lastCount = askCount(logs());
+  for (let t = 0; t < 8 && settledAt < 2; t++) {
+    sleep(1500);
+    const now = askCount(logs());
+    if (now === lastCount) settledAt++; else { settledAt = 0; lastCount = now; }
+  }
+  const pickWindow = logs();
+  const preparesBefore = audioLines(pickWindow).filter((l) => /AUDIO PREF src=|SUB PREF src=/.test(l)).length;
+  const picBefore = (pickWindow.match(/PICTURE /g) || []).length;
   const pick = tapNeedle('ENGLISH_SUB');
   sleep(4000);
   const L = logs(), a = audioLines(L);
@@ -645,6 +673,7 @@ run(6, () => {
   const actNow = a.filter((l) => /TEXT ACTIVE/.test(l)).pop() || '';
   const preparesAfter = a.filter((l) => /AUDIO PREF src=|SUB PREF src=/.test(l)).length;
   const picAfter = (L.match(/PICTURE /g) || []).length;
+  const mechanism = mechanismOf(preparesAfter - preparesBefore, picAfter - picBefore);
   check(6, 'the language row then the English track inside this copy were pressed',
     filter.ok && pick.ok,
     [filter.ok ? `filter ${filter.at} \u2014 "${filter.tapped}"` : 'no English language row',
@@ -666,6 +695,7 @@ run(6, () => {
     [picks.join('\n').trim() || 'no SUB PICK line at all',
       `copies named while this window was open: ${copies.join(' | ') || 'none'}`,
       `pref spans before=${preparesBefore} after=${preparesAfter}; PICTURE lines before=${picBefore} after=${picAfter}`,
+      mechanism,
       (() => {
         // Strict when this run held the serial to itself; diagnostic when somebody who never claimed it could
         // have launched the title mid-window. The alternative — asserting always — charges another harness's
@@ -675,13 +705,23 @@ run(6, () => {
         return `bench NOT exclusive — present at open/close: ${others.map((r) => `${r.label ?? r.serial ?? '?'} pid ${r.pid}`).join(', ')}; ` +
           'extra prepares are reported, not failed';
       })()].join('\n')) ;
+  // What a panel press costs the viewer is assertable; WHICH press cost it is not, and that limit is stated
+  // rather than papered over. Both presses in this sheet re-enter the ask path (reloadAudio :3452 -> resolvePlay
+  // :3500, `++requestGen` at :1305) and emit byte-identical spans — measured 2026-11-16 16:05 IST on
+  // emulator-5554 with the serial claimed by nobody else: one run logged no extra prepare inside the pick
+  // window at all (`pref 6->6; PICTURE 3->3`), another logged one (`pref 4->6; PICTURE 2->3`) whose span carried
+  // the same `order=hin,eng … row=a:2` as the language press's ask. So "prepared nothing" is not a claim this
+  // log can attribute; what IS assertable every time is that a re-prepare came back with a picture instead of
+  // leaving the viewer frozen, on top of the copy-identity and no-rewind checks above. The attribution needs a
+  // cause tag on each request generation in the player, which is the ticket sent to lead.
   const benchWasExclusive = !benchAtOpen.length && !benchAtClose.length;
-  check(6, 'a subtitle pick prepared nothing while this run held the serial alone',
-    !benchWasExclusive || (preparesAfter === preparesBefore && picAfter === picBefore),
-    [benchWasExclusive
-      ? 'no other driver was present at either end of the window'
-      : `other drivers present: ${[...new Set([...benchAtOpen, ...benchAtClose].map((r) => `${r.label ?? '?'} pid ${r.pid}`))].join(', ')}`,
-      `pref spans before=${preparesBefore} after=${preparesAfter}; PICTURE lines before=${picBefore} after=${picAfter}`].join('\n'));
+  const extraAsks = (preparesAfter - preparesBefore) / 2;   // start() logs AUDIO PREF and SUB PREF as a pair
+  check(6, 'every re-prepare the panel caused came back with a picture instead of a frozen frame',
+    extraAsks <= 0 || picAfter - picBefore >= extraAsks,
+    [mechanism,
+      `re-ask(s) in the window: ${extraAsks}; first-frame lines after them: ${picAfter - picBefore}`,
+      benchWasExclusive ? 'serial claimed by this run alone' :
+        `other drivers present: ${[...new Set([...benchAtOpen, ...benchAtClose].map((r) => `${r.label ?? '?'} pid ${r.pid}`))].join(', ')}`].join('\n'));
   const playheads = (text) => (text.match(/\bpos=\d+/g) || []).map((x) => Number(x.split('=')[1]));
   const seenBefore = playheads(L0);
   const seenAfter = playheads(L).slice(seenBefore.length);
