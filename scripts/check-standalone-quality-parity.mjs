@@ -214,14 +214,39 @@ const wrapper = path.join(ROOT, 'app', 'gradlew');
 // own (or set SCENIX_JVM=1 under the runner) and it executes them in front of you.
 const wantJvm = process.env.SCENIX_JVM === '1' || !process.env.TEST_ALL;
 if (wantJvm && fs.existsSync(wrapper) && fs.existsSync(jdk) && fs.existsSync(sdk)) {
-  const r = spawnSync('./gradlew', ['testDebugUnitTest', '--tests', '*QualityParityTest*', '--offline', '-q'], {
+  // A zero exit status from gradle proves only that some code passed at some point. qa-runner measured it at
+  // `c14c55a`: the same arguments back-to-back answered `UP-TO-DATE` in 436 ms while executing nothing, serving a
+  // report another run had written — and unlike the stale-classes and old-APK traps in the same family, there is
+  // no failure text to notice, only a duration that looks like a fast machine. So ask for execution, then read
+  // the evidence rather than the status: the report must be newer than this run started, and its counts are what
+  // the ok line reports. A cached answer can no longer be mistaken for a verdict.
+  const startedAt = Date.now();
+  const r = spawnSync('./gradlew', ['testDebugUnitTest', '--tests', '*QualityParityTest*', '--offline', '--rerun-tasks'], {
     cwd: path.join(ROOT, 'app'),
     env: { ...process.env, JAVA_HOME: jdk, ANDROID_HOME: sdk },
     encoding: 'utf8',
     timeout: 900_000,
   });
-  if (r.status === 0) ok('gradle testDebugUnitTest: QualityParityTest green (band/grade parsing, pin refusal, no invented pairing)');
-  else bad(`gradle testDebugUnitTest failed: ${(r.stderr || r.stdout || '').split('\n').slice(-6).join('\n         ')}`);
+  const report = path.join(ROOT, 'app', 'build', 'test-results', 'testDebugUnitTest',
+    'TEST-com.scenix.tv.core.QualityParityTest.xml');
+  let stat = null;
+  try { stat = fs.statSync(report); } catch { /* no report at all */ }
+  const counts = stat ? (fs.readFileSync(report, 'utf8').match(/tests="(\d+)" skipped="(\d+)" failures="(\d+)" errors="(\d+)"/) || []) : [];
+  if (r.status !== 0) {
+    bad(`gradle testDebugUnitTest failed: ${(r.stderr || r.stdout || '').split('\n').filter(Boolean).slice(-6).join('\n         ')}`);
+  } else if (!stat || stat.mtimeMs < startedAt - 5_000) {
+    bad('gradle exited 0 but wrote no fresh JUnit report — the task was served from cache, so nothing was executed here',
+      `report: ${report}` + (stat ? ` mtime ${new Date(stat.mtimeMs).toISOString()} vs run start ${new Date(startedAt).toISOString()}` : ' (missing)') +
+      '\n         a green that ran nothing is worse than an abstain that says so; this step now asks for --rerun-tasks');
+  } else if (counts.length < 5) {
+    bad('the JUnit report exists but its counts could not be read — the ok line would have been a claim without evidence',
+      `first line: ${fs.readFileSync(report, 'utf8').split('\n').find((l) => l.includes('<testsuite')) || '(no testsuite element)'}`);
+  } else {
+    const [tests, skipped, failed, errored] = counts.slice(1).map(Number);
+    check(failed === 0 && errored === 0 && tests > 0 && skipped === 0,
+      `gradle testDebugUnitTest executed: ${tests} tests, ${skipped} skipped, ${failed} failures, ${errored} errors ` +
+      `(report written ${Math.round((Date.now() - stat.mtimeMs) / 1000)}s ago) — band/grade parsing, pin refusal, no invented pairing`);
+  }
 } else {
   const why = wantJvm
     ? 'no JDK/SDK/gradlew on this machine'
