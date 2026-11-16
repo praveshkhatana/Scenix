@@ -2,6 +2,7 @@
 // then judge it like a person would — did the stage mount (carve log), is there a canvas,
 // does the page actually run frames, and does remote input move pixels.
 import { execSync } from 'node:child_process';
+import { acquire, peek } from './bench-lock.mjs';
 
 const DEV = process.env.DEV || 'emulator-5558';
 const PKG = 'com.scenix.tv';
@@ -10,6 +11,34 @@ const sleep = (ms) => new Atomics.wait(Atomics.sharedMemory ? new Int32Array(new
 const wait = (ms) => { try { execSync(`sleep ${ms / 1000}`); } catch (e) {} };
 
 const CANDIDATES = JSON.parse(execSync('cat /tmp/tvcands.json', { encoding: 'utf8' }));
+
+// The serial these scripts drive is claimed through the same lock the runner schedules off, so a playtest
+// sweep and a device proof cannot sit on one emulator without naming each other first. Presence is printed
+// before waiting, because otherwise a script that politely queues behind a peer looks like a hung one.
+const benchWaitMs = Number(process.env.SCENIX_BENCH_WAIT_MS || 120_000);
+(() => {
+  const b = peek(DEV);
+  if (!b.free && b.holder) {
+    const h = b.holder;
+    console.log(`bench ${DEV}: ${b.stale ? 'an abandoned lock from' : 'held by'} pid ${h.pid ?? '?'} ` +
+      `on ${h.host ?? '?'} as "${h.label ?? '?'}" — waiting up to ${benchWaitMs}ms (SCENIX_BENCH_WAIT_MS)`);
+  }
+})();
+const bench = acquire(DEV, { label: 'tvsweep', waitMs: benchWaitMs });
+if (bench.waitedMs > 0 || bench.note) console.log(`bench ${DEV}: waited ${bench.waitedMs}ms${bench.note ? ' — ' + bench.note : ''}`);
+
+let tornDown = false;
+function leaveDeviceAsFound() {
+  if (tornDown) return;
+  tornDown = true;
+  // The forward is part of what was borrowed. Left behind, the next harness finds host tcp:9224 pointed at a
+  // socket for a device pid that no longer exists, and debugs its own player for a mapping someone else made.
+  try { execSync(`adb -s ${DEV} forward --remove tcp:9224`, { stdio: 'ignore' }); } catch (e) {}
+  // Release last, so a peer never sees a free serial whose forward is still live.
+  try { bench.handle && bench.handle.release(); } catch (e) {}
+}
+process.on('exit', leaveDeviceAsFound);
+for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { leaveDeviceAsFound(); process.exit(143); });
 
 function carveVerdict() {
   const log = adb(`logcat -d -s ScenixGame`);
@@ -23,6 +52,9 @@ async function pageProbe() {
   const pid = adb(`pidof ${PKG}`);
   if (!pid) return { canvas: false, frames: 0, err: 'dead' };
   try { execSync(`adb -s ${DEV} forward tcp:9224 localabstract:webview_devtools_remote_${pid}`, { stdio: 'ignore' }); } catch (e) {}
+  // Registered only once the mapping exists, and with the real abstract name, so a reader of the lock can see
+  // which device socket this run would have left dangling.
+  if (bench.handle) bench.handle.noteForward('tcp:9224', `localabstract:webview_devtools_remote_${pid}`);
   let targets;
   try { targets = await (await fetch('http://127.0.0.1:9224/json')).json(); } catch (e) { return { canvas: '', frames: 0, dom: 0, err: 'cdp:' + e.code }; }
   const page = targets.find((t) => t.type === 'page');
