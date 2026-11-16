@@ -609,11 +609,11 @@ and both closures are measured rather than asserted:
   (`KILL_GRACE_MS=0` restores the old behaviour). The length is a measurement, not a preference — the handler has to be able to
   *finish*, not merely start. At an 8 s cap on the worst leaker: a 5 s grace left the row reading `exited signal SIGKILL` with
   **7.28 GB** behind it (df delta over the run), while 15 s printed `temp tree removed: 8.30 GB`, the gate exited on its own
-  (`exited signal null`) and the whole run cost **8 MB net**. The price is bounded and honest: only rows that timed out get longer, by at most the grace. **Read a timeout row's wall time as
-`limit + up to grace`, not as the gate's runtime.** A gate that ignores SIGTERM, or sits in an uninterruptible syscall, now costs the
-full grace before the group dies and its hook may print nothing at all — so a `timeout 60s` row can legitimately report ~75 s with
-nothing wrong anywhere. Compare a re-timed gate against the tier notes only after subtracting the grace; chasing that difference as a
-regression wastes an afternoon on the runner's own courtesy.
+  (`exited signal null`) and the whole run cost **8 MB net**. The price is bounded and honest: only rows that timed out get longer, by at most the grace.
+  **Read a timeout row's wall time as `limit + up to grace`, not as the gate's runtime.** A gate that ignores SIGTERM, or sits in an
+  uninterruptible syscall, now costs the full grace before the group dies and its hook may print nothing at all — so a `timeout 60s`
+  row can legitimately report ~75 s with nothing wrong anywhere. Compare a re-timed gate against the tier notes only after subtracting
+  the grace; chasing that difference as a regression wastes an afternoon on the runner's own courtesy.
 - **Gate (`b985cde`)**: [scripts/check-update-path.mjs](scripts/check-update-path.mjs) removes its tree at exit including SIGINT/SIGTERM,
   prints what it spent, and now **asserts its own cleanup** ("a leftover is sold to the next run as ENOSPC"), so an edit that drops the
   handler fails loudly instead of quietly leasing gigabytes again; `SCENIX_KEEP_TMP=1` keeps the tree for inspection. One run costs
