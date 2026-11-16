@@ -41,7 +41,9 @@ This is what `node scripts/test-all.mjs --list` printed on 2026-11-15 at `afd797
 needs headless Chrome). Three more scripts (`tvsweep.mjs`, `tvsweep-full.mjs`, `tvjank.mjs`) need a device and
 are never discovered; `--list` names them under `not discovered` instead of leaving the reader to guess. Re-run
 `--list` rather than trusting this table — anything named to the pattern above joins the next commit's run with
-no registration step anywhere.
+no registration step anywhere. Re-counted the same way at `3c38653`: **70 discovered gates**, and the table below
+now has 70 rows — one gate (`check-gateway-warm-extension.cjs`, landed at `7811c6f`) had no row here at all until
+that re-count found it, which is the failure mode of keeping a table by hand.
 
 | gate | tier | what it keeps honest |
 | --- | --- | --- |
@@ -62,6 +64,7 @@ no registration step anywhere.
 | `scripts/check-debrid.js` | quick | the Real-Debrid adapter answers correctly without network |
 | `scripts/check-game-webview-boundary.js` | quick | JavaScript for games stays inside one deliberately small boundary |
 | `scripts/check-gateway-seam.mjs` | slow | the hub↔engine seam, auto-spawn and dialect detection over a fake engine |
+| `scripts/check-gateway-warm-extension.cjs` | quick | a warm budget expires on evidence, not on a clock — **4 checks**, exit 0 measured here at `3c38653` (their gate, landed at `7811c6f`; the row itself was missing until the roster was re-counted) |
 | `scripts/check-js-syntax.js` | quick | every tracked .js/.mjs/.cjs parses |
 | `scripts/check-native-settings-control-centre.mjs` | quick | the television's Settings stays a control centre: no design-system row in it, every setting reachable behind one search entry, Hub wording taken from the Hub's own answer |
 | `scripts/check-no-personal-identity.mjs` | quick | no author handle, personal-pages default or private LAN address in shipped code |
@@ -87,6 +90,7 @@ no registration step anywhere.
 | `scripts/check-standalone-quality-parity.mjs` | quick | the television's own backend answers the **same** `quality{}` shape as the hub — band ladder and grade vocabulary compared token by token against `hub/core/quality.js`, five mix causes registered in one Kotlin list, explicit JSON nulls instead of dropped keys, no `mixedFrom` invented on a box with no muxer, and a pinned level nothing here carries refused with `current:null` + `unavailable:<band>` rather than quietly downgraded. **Fixtures became a checked surface at `9f3e990`:** every `app/src/main/assets/fixtures-*/home.json` play answer that speaks as a television must omit `mixedFrom` outright and keep `unavailable` null or a band token, with an arm count asserted at the end of the section so a renamed marker cannot retire the rule by comparing nothing — the same presence-guard shape my shape gate uses on scraped regions **47 checks measured at `ef06218`, 46 inside `test-all`** (PASS at 0.09 s in-suite; exit 0 both ways — +2 was one pair (the reach boundary), +3 more was one widening of the same rule (cross-module scan plus the two Kotlin halves), not three changes): the 31st runs `gradlew testDebugUnitTest --tests '*QualityParityTest*'` and abstains under `TEST_ALL=1`, because a cold gradle competing with other agents' builds spends the whole quick-tier cap; CI's android job runs that class directly, so the abstention names where the proof lives rather than hiding it |
 | `scripts/check-standalone-quality-shape.mjs` | quick | the two backends use one **vocabulary**, key by key and in both directions — `quality{}` keys read out of [hub/index.js](hub/index.js) `qualityBody` and [core/QualityFacts.kt](app/src/main/java/com/scenix/tv/core/QualityFacts.kt) `qualityBody`, `offered[]` tier rows compared field by field, the facts record (`describe()` in [hub/core/quality.js](hub/core/quality.js) vs `rowFacts` in Kotlin), and every refusal id in `MIX_BLOCKED_IDS` checked for a producer so an id nobody can emit fails here. It boots nothing and cannot skip: a key missing standalone-side fails this gate and merely *skips* the gradle half of `check-standalone-quality-parity.mjs`. **23 checks, 0.06 s inside the runner at `82ae7b0`+`a24b155`**, no port taken. The gap it first reported — `bandRank`, present hub-side ([hub/core/quality.js:216](hub/core/quality.js#L216)), missing from `rowFacts` — is closed at `a24b155`, and the allowlist is now deliberately empty rather than deleted so a new gap fails loudly; the same commit added the numeric half of parity, which this gate now pins: Kotlin models ranks as Doubles (1440p sits at 4.5) where JavaScript writes 1080p's rank as `4`, so a bare mirror would print `4.0` beside the hub's `4` — key-name parity hides that, an assertion on the emitting line does not. Emission — does a real answer contain the keys — stays their gate's question; this one only asks whether the two sides mean the same words
 | `scripts/check-audio-preference-order.mjs` | quick | the ordered audio preference honoured in source and fixture data; headless on purpose, and it covers text **and** audio in one file so "no language literal in a decision body" cannot be satisfied on one half and broken on the other (**107 checks**, counted by running it at `1d3bfd3`: `audio preference structure holds (107 checks)`, exit 0 — 63 at `dd2c5ce`, 105 at `e67f13f`, 106 at `aef39ff`, 107 at `1d3bfd3`; every bump in this chain was produced by re-running the gate at the sha named beside it, never by copying a teammate's number. What the newest check guards is described below rather than here. — 63 at `dd2c5ce`, so this row was re-run and not re-read; a roster row that quotes a check count goes stale the moment someone extends the gate) |
+| `scripts/check-bench-lock-participation.mjs` | quick | audio-pref's audit that anything which maps a bench port also claims the lock — **14 checks**, exit 0 measured here at `3c38653` (0.11 s, quick tier; it lands in the solo tail because its source mentions `adb`, which is what deriving the bench set from the code is for) |
 | `scripts/check-fullscreen-budget.mjs` | quick | the full-screen layer rule enforced at pack-validation time: at most one full-screen bitmap plus one gradient veil, static during scroll, inside the measured GPU budget |
 | `scripts/check-probe-line-contract.mjs` | quick | the probe's log lines still match what `tvjank.mjs` parses — real captured lines as fixtures, so a renamed metric fails here instead of printing an empty section and looking smooth |
 | `scripts/check-row-plate-reuse.mjs` | quick | a focus change must not re-buy the plate it is painting (the shared builders used to allocate a drawable inside `onFocus`) |
@@ -95,6 +99,7 @@ no registration step anywhere.
 | `hub/test/quality-grade.mjs` | quick | one release name means one thing everywhere in the hub (SDRip / DVD / CAM grading) |
 | `hub/test/quality-tier-choice.mjs` | quick | the ranking rule honours the picture level the viewer picked for that title, `auto` vs a chosen band |
 | `hub/test/quality-tier-press.mjs` | quick | a Play press honours the picture level pinned for that title — boots a real hub against a fixture add-on whose copies differ in band (2160p/1080p/720p) and grade (BluRay/CAM/WEB-DL) and holds the parts that live in the route rather than the ranking rule, including a copy the device cannot storing no seat and a pinned level with nothing fittable refusing with the ladder named; **7 groups, 8.53 s measured** (the `quality-tier-choice` rule gate above scores the same field without a server)
+| `hub/test/rules-removed-copies.mjs` | quick | a profile rule that hides copies answers with a **number**, in the payload and in the same run's log, and still answers when another source is genuinely down — boots a hub against a fixture add-on; **9 checks**, exit 0 measured at `3c38653` (5.63 s through the runner) |
 | `scripts/check-standalone-web-boundary.mjs` | quick | the bundled web surface in standalone stays inside its boundary |
 | `scripts/check-studio-capture-safety.mjs` | quick | design-system capture cannot leak a real household address or key |
 | `scripts/check-theme-colours.mjs` | quick | eight hex digits are read as alpha+colour, never as one opaque value |
@@ -459,6 +464,20 @@ tell was a stack trace naming a line number their file no longer contains — it
 On the runner's side, [scripts/test-all.mjs](scripts/test-all.mjs) now derives a **bench set** by scanning discovered gates for an `adb` call rather than hand-listing them — a hand-list rots the day a gate starts or stops touching a device, and a stale entry silently re-opens the collision. Bench gates run solo after the wall-clock judges, the header says why (`2 judge wall-clock numbers, 1 hold a bench that only one harness can use at a time`), and a red names the re-run command. Measured width, stated so nobody over-reads it: exactly **1 of the 68 discovered gates** mentions `adb` ([scripts/check-native-settings-control-centre.mjs](scripts/check-native-settings-control-centre.mjs)); the heavier bench scripts (`tvsweep`, `tvwalk`, `tvjank`, `tvparity`, `tvtrace`, `tvwarm`, `audio-pref-proof`) sit outside discovery and run by hand, so runner isolation protects a sweep from itself and nothing else — one manual proof can still collide with another, or with a sweep. That gap is now closed by a shared arbiter: [scripts/bench-lock.mjs](scripts/bench-lock.mjs), a dependency-free per-**serial** lock (locks live under `os.tmpdir()/scenix-bench-lock/`, so they never dirty a worktree),
 importable as `acquire(serial, {label, waitMs, mode:'peek'})` / `peek` / `holders` / `contention` / `handle.noteReverse(remote, local)` and callable as `status | probe <serial> | hold <serial>`. Serial is the right unit rather than port: `adb reverse tcp:8123` maps to exactly one host port on a given serial, and audio-pref's clip URLs are baked into tracked fixture assets, so moving to `--port 8127` would mean rewriting four JSON files per run — which is why a holder line names the serial *and* every reverse it registered. The design had to honour three rules taken from how the incidents actually went: keyed by serial with reverses listed; **the sweep only peeks**, printing who holds the bench and running anyway, because a gate that goes red *because* of contention replaces one ambiguity with a false regression, whereas a manual proof blocks with a timeout, prints the holder's pid and age, then proceeds; and stealing is automatic, because nothing survives `kill -9`. Measured on this box: a SIGTERM'd holder releases cleanly, a **SIGKILLed** one leaves `STALE pid 78111 … holding emu-k as "k9" for 2s`, which the next acquirer steals and names (`stole from pid 78111, stolen=true`); a live pid whose heartbeat is 120 s old is stolen as abandoned (heartbeat 15 s, stale window 90 s, both overridable via `SCENIX_BENCH_HEARTBEAT_MS` / `SCENIX_BENCH_STALE_MS`); two different serials are held independently; and a truncated lock file counts as an abandoned **holder**, not as a free bench, so a crash mid-write cannot masquerade as an idle machine. The roster is text-based and therefore **over-inclusive by design**, which is the safe direction: a comment mentioning `adb` schedules a gate solo even if it never shells out. Measured live rather than hypothetical — while audio-pref was adding an uncommitted comment at [scripts/check-audio-preference-order.mjs:505](scripts/check-audio-preference-order.mjs#L505), the sweep header moved from `1 hold a bench` to `2 hold a bench` and their gate began running `(alone)` at 0.12 s. An extra solo slot costs wall time; a missed one costs a false regression.One trap caught while writing it: a holder that blocks the main thread synchronously cannot run its own signal handlers, so the first version of the CLI `hold` left its lock behind on SIGTERM — the demo became a stale lock until the wait was made asynchronous. The sweep's warn path is live and measured: with one holder present, the header printed `test-all: bench already claimed by 1 other harness(es); bench gates still run, and a red on one may be contention:` followed by `emulator-5554: pid 69902 as "qa-held" for 1s (reverses tcp:8123->8123)`, and the row still read PASS.
  A holder record keeps **two** mapping buckets — `reverses` (device→host, the clip-server trick) and `forwards` (host→device, `tvsweep`'s DevTools 9224) — because they are the same per-serial resource in opposite directions and a waiter that sees a bare `tcp:9224` cannot tell whether its reverse was stolen or someone merely opened a debugger. Measured across all three readers with one foreign holder registered in both buckets: `HELD pid 46179 … as "fwd-holder" for 1s (tcp:8123->8123 fwd tcp:9224->9224)`; the sweep's warning line prints the same pair; and `peek()` returns both arrays intact. **The same posture has a fourth face, and it is not about gradle: an abstain that cites an external safety net should assert that the net still exists.**
+A **third bucket** records why a holder re-asked rather than what it mapped: `handle.noteGeneration(tag)` appends
+to `generations: [{tag, known}]`, and `PLAY_CAUSES` exports the agreed vocabulary — `play | audio | source | live`
+— so the words written into a lock record are the words after `cause=` in the app's own picture line. The visible
+half is the sweep's contention header, which prints the tag beside the mappings. Measured render of a scratch
+holder on this box at `3c38653`, working tree carrying the bucket:
+
+```
+HELD  pid 89697 on Praveshs-MacBook-Pro.local holding emulator-GENPROBE as "gen-probe" for 1s (fwd tcp:9224->localabstract:webview_devtools_remote_4242 cause=audio)
+```
+
+One entry per tag per claim, because the question a waiter has is *did this holder touch the generation at all,
+and for what reason*; how many retries fired is the player's log's business. Nothing else moved — the write goes
+through the same heartbeat path the mapping notes use, an old record without the bucket renders as before, and
+liveness, staleness, and the presence readers were not touched.
 playback-map had repeated "CI's android job runs the same class via `gradlew test`" to three harnesses without opening [test.yml](../.github/workflows/test.yml), and the sentence happened to be true (:156 `./gradlew test lintDebug --no-daemon --stacktrace`). The risk is coupled rather than local: if CI is restructured so the android job builds without unit tests, then every fast path through that gate abstains from the Kotlin decisions *and* the net under it disappears at the same moment, and the only symptom is a total that stays green. So the gate now matches a line that both invokes `gradlew` and names `test`, and fails with that line or its absence — re-measured here at `5ebe61f`: 42 checks standalone, 41 inside the runner, exit 0 both ways. The marker alternative was offered and declined for a reason worth keeping: **a marker asserts intent, the command shape asserts behaviour.** A comment beside the
 invocation survives any edit that leaves it standing — including the edit where unit tests stop running — so matching it reinstates exactly the posture the check removed. The assertion is deliberately loose about churn that shouldn't matter (any single line naming `gradlew` and `test`, so flag changes or a
 renamed task pass) and breaks only on indirection, which is the change that genuinely moves test execution somewhere else; and at `f9adef2` the *failure detail* was changed too, to say "point the check at the script" rather than implying deletion, because **a red assertion about a missing net gets removed faster
@@ -553,6 +572,68 @@ Measured 2026-11-16 at 10:58 UTC: the first `--full` sweep recorded here came ou
 Fixed in [hub/test/_hub.mjs](hub/test/_hub.mjs): every boot attempt registers its log, and any non-zero exit prints those logs to stderr, **failure-shaped lines first** (`ADDON HOST DOWN`, `ADDON UPSTREAM FAIL`, `PLAY RULES REMOVED`, `EADDRINUSE`, `ECONNREFUSED`, timeouts) with the raw last 500 characters underneath, since a healthy hub spends most of its log on budget chatter and the tail alone is usually the least interesting part. Attempts whose log a throw already carried are marked printed so nothing appears twice, and `HUB_LOG_TAIL=0` silences the block. Measured after: a scratch gate with one add-on aimed at a closed port and a deliberate assertion failure now prints `ADDON HOST DOWN 127.0.0.1:1 not answering - waiting 60s before asking again` beside its stack, while green runs stay clean — zero tail blocks across a standalone `quality-tier-press` run and the whole 59-gate quick sweep (56/59, same three inherited reds).
 
 The candidate cause for that specific red, recorded as **unconfirmed** rather than asserted: [hub/core/addons.js:1128](hub/core/addons.js#L1128) sets `FAIL_COOLDOWN_MS` to 60 s by default, escalating toward 5 minutes on repeat failures (:1143), and a host inside cooldown gets **no new fetch even for keys with nothing cached** (:1157–1160). One timed-out round against a fixture add-on would therefore keep that hub answering `not found` for the rest of the gate's 20-second meta budget ([hub/test/quality-tier-press.mjs:151-158](hub/test/quality-tier-press.mjs#L151-L158)) — a signature that matches exactly. I could not force it with knobs: `ADDON_TIMEOUT_MS` clamps at 250 ms ([hub/core/addons.js:67](hub/core/addons.js#L67)) and the in-process add-on answered inside that even under eight busy loops, and neither `ADDON_TIMEOUT_MS=300` nor `ADDON_FAIL_COOLDOWN_MS=0` changed the outcome at 6-way concurrency. So this is a mechanism with a matching symptom, not a reproduced failure — and the tail printer exists precisely so the next occurrence names its own cause instead of joining the flake list.
+**What the harness does about that class of failure, out loud.** Every discovered gate under `hub/test/` is spawned
+by [scripts/test-all.mjs](scripts/test-all.mjs) with `ADDON_FAIL_COOLDOWN_MS=0` — the add-on failure circuit held
+open — and the sweep says so in its header before any row runs. Measured output on this box at `3c38653`:
+
+```
+test-all: add-on failure circuit open (ADDON_FAIL_COOLDOWN_MS=0) for 8 hub-tier gate(s); a green there does not prove the circuit never misfires
+```
+
+`SCENIX_ADDON_CIRCUIT=keep` restores the real cooldown and prints `closed as asked`; an explicit
+`ADDON_FAIL_COOLDOWN_MS` in the environment beats both. The policy keys on the **directory**, because the directory
+is what decides whether a gate can be blinded by the circuit at all: anything booting its own hub has a fixture
+add-on on localhost, and one contended timeout against it parks that fixture behind `upstream-unavailable` for a
+minute — inside assertion windows shorter than the cooldown. This is not a speed trick. Measured one run each way
+on a box sitting at load 12: my own rules gate took **5.63 s** with the circuit closed and **9.93 s** with it open,
+and a fixture that fails by `ECONNREFUSED` never engages the cooldown in the first place. What the disclosure buys
+is the reading: a green hub-tier row is a verdict about the rule under test, not evidence that the circuit never
+misfires on a saturated line.
+
+### A fixture add-on that declares half its contract makes a rules gate measure nothing
+
+From writing `hub/test/rules-removed-copies.mjs` at `3c38653` (**9 checks**, exit 0 measured twice standalone and
+5.63 s through the runner). Every point below was a red before it was understood:
+
+- The manifest must say `resources: ['meta', 'stream']` and `idPrefixes: ['imdb:']`. With the older
+  `types: ['meta', 'stream']` spelling the hub mounts the add-on, asks it for streams, and **discards every
+  answer**: `PLAY SOURCES imdb:… movie x0`, then a 404 that reads exactly like a rule refusal. Adding `stream`
+  alone was not enough either — while meta went undeclared, a mounted provider answered these identities with a
+  title of its own and the hub dropped my copies: the control play logged `sources=0` while the ruled play logged
+  three magnets. Declaring both resources put four fixture-named copies on the ruled title's gather line and two
+  on the control's. *Why* those copies were dropped (name-matching against the other provider's title) is an
+  inference; the two counts are the measurement.
+- An identity no rating board has named is treated as **generic adult** (`rules/maturity.js` through
+  `core/ratings.js`: "safer to hide from children than to guess"), so a kids press answers
+  `403 droppedByRule: maturity` before any copy-counting rule runs — a true sentence about a different rule.
+  Three runs in a row gave that answer for a real IMDb id; fictional ids plus one seeded `RATINGS_FILE` record
+  make the gate deterministic.
+- `DEFAULT_ADDONS_FILE='[]'` does **not** make a hub gate hermetic. The community defaults disappear and
+  `+ 6 native` providers stay mounted, still reaching out over the network. In a loaded sweep one of them timed
+  out and this gate's very first check — *the fixture title resolves* — went red with `meta answered 404`, which
+  is an outage on someone else's host being reported as a bug in a rule. A fixture that can answer meta should
+  answer its own.
+- Reading the hub's log in the same tick as the response that produced the line races a stdout `'data'` event. The
+  assertion saw `null` against a run whose printed log plainly contained `sources=3`.
+- Count what the add-on **offered**, not what one play reported. The kid's gather line counts what survived the
+  rule, so an `xN` assertion read 1 and looked like an unmounted add-on when the mount was fine; the version that
+  holds counts `<addonId>:` tokens on that identity's lines across the run.
+
+### A participation audit can go green by matching its own words (audio-pref, at `3c38653`)
+
+Their [scripts/check-bench-lock-participation.mjs](scripts/check-bench-lock-participation.mjs) — **14 checks**,
+exit 0 measured here at 0.11 s — asks whether every script that maps a bench port also claims the lock. Three
+traps are recorded in comments inside that file ([`:39`](scripts/check-bench-lock-participation.mjs#L39),
+[`44-48`](scripts/check-bench-lock-participation.mjs#L44-L48),
+[`:71`](scripts/check-bench-lock-participation.mjs#L71)); I read them there rather than re-deriving them:
+
+- The first draft's detector matched **its own regex literal**: a line containing an adb verb, a port, and the
+  word `adb` is precisely what the detector hunts for, so the gate indicted itself.
+- The arbiter's **usage string** reads like a mapping call site, which made `bench-lock.mjs` fail its own audit.
+  The arbiter records other people's mappings and owns none, so it is excluded by name.
+- A matcher keyed on the CLI spelling (`reverse --remove`) silently passes a caller using an **argument list**
+  (`adb(['reverse', '--remove', 'tcp:9224'])`), because those tokens never sit adjacent in source. Their rule
+  requires a quote-or-comma separator after the verb, which both spellings satisfy.
 A play body's `profile` is an **ID**, resolved by `store.profile(id)` (hub/index.js:7181), and an unknown ID —
 including `'default'`, and including an inline object, which stringifies to `[object Object]` — falls back to
 `list[0]` (hub/core/store.js:312). Nothing refuses it: measured on `hub/test/play-decision-ladder.mjs`, both

@@ -33,6 +33,13 @@ function ostmpdir() { try { return tmpdir(); } catch { return '/tmp'; } }
 export const HEARTBEAT_MS = Number(process.env.SCENIX_BENCH_HEARTBEAT_MS || 15_000);
 export const STALE_MS = Number(process.env.SCENIX_BENCH_STALE_MS || 90_000);
 
+/**
+ * The four reasons the player accepts for starting a new request generation, agreed with the player side so the
+ * words written into a lock record are the words that appear after `cause=` in the app's own `PICTURE` line. A gate
+ * can pin call sites against this list instead of trusting each script to invent a tag.
+ */
+export const PLAY_CAUSES = ['play', 'audio', 'source', 'live'];
+
 const safe = (serial) => String(serial).replace(/[^A-Za-z0-9._-]/g, '_');
 const lockPath = (serial) => join(LOCK_DIR, `${safe(serial)}.lock`);
 
@@ -86,7 +93,10 @@ const describe = (rec) => {
   const age = Math.round((Date.now() - (Number(rec.acquiredAt) || Date.now())) / 1000);
   const revs = (rec.reverses || []).map((r) => `${r.remote}->${r.local}`).join(' ');
   const fwds = (rec.forwards || []).map((r) => `fwd ${r.remote}->${r.local}`).join(' ');
-  const maps = [revs, fwds].filter(Boolean).join(' ') || 'no port mappings registered';
+  // A request generation this holder caused, by name rather than by timing (`cause=audio`), so a reader does not
+  // have to infer from a gap in the log that the viewer changed the audio and the app re-asked for the same copy.
+  const causes = (rec.generations || []).map((g) => `cause=${g.tag}`).join(' ');
+  const maps = [revs, fwds, causes].filter(Boolean).join(' ') || 'no port mappings registered';
   return `pid ${rec.pid ?? '?'} on ${rec.host ?? '?'} holding ${rec.serial ?? '?'} as "${rec.label ?? '?'}" for ${age}s (${maps})`;
 };
 
@@ -117,7 +127,7 @@ export function acquire(serial, opts = {}) {
       const fd = openSync(file, 'wx', 0o644);
       const rec = {
         v: 1, serial, pid: process.pid, host: hostname(), label,
-        reverses: [], forwards: [], acquiredAt: Date.now(), heartbeatAt: Date.now(),
+        reverses: [], forwards: [], generations: [], acquiredAt: Date.now(), heartbeatAt: Date.now(),
       };
       writeSync(fd, JSON.stringify(rec)); closeSync(fd);
       const tookAfter = Date.now() - started;
@@ -173,14 +183,14 @@ function makeHandle(serial, file, rec) {
     const cur = readLock(file);
     if (cur && cur.pid === process.pid) { try { unlinkSync(file); } catch { /* already gone */ } }
   };
-  const noteMap = (bucket, remote, local) => {
+  const noteEntry = (bucket, entry, alreadySeen) => {
     const cur = readLock(file);
     if (!cur || cur.pid !== process.pid) return false;
     // Two directions of the same per-serial resource: `reverse` is device→host (the clip-server trick audio-pref's proof
     // uses), `forward` is host→device (`tvsweep`'s DevTools port 9224). Recording both under one label would let a waiter
     // conclude a reverse was stolen when only a forward moved, so the buckets stay named as they are in `adb`.
     cur[bucket] = cur[bucket] || [];
-    if (!cur[bucket].some((r) => r.remote === remote)) cur[bucket].push({ remote, local: String(local) });
+    if (!cur[bucket].some(alreadySeen)) cur[bucket].push(entry);
     cur.heartbeatAt = Date.now();
     try {
       const tmp = `${file}.tmp-${process.pid}`;
@@ -190,6 +200,8 @@ function makeHandle(serial, file, rec) {
     } catch { return false; }
     return true;
   };
+  const noteMap = (bucket, remote, local) =>
+    noteEntry(bucket, { remote, local: String(local) }, (r) => r.remote === remote);
   // Signal-safe teardown, the same shape audio-pref's proof already uses. Nothing here survives `kill -9`, which is why
   // stealing is automatic instead of a courtesy.
   const onSignal = () => release();
@@ -199,6 +211,14 @@ function makeHandle(serial, file, rec) {
   return { serial, file, label: rec.label, pid: process.pid, release,
     noteReverse: (remote, local) => noteMap('reverses', remote, local),
     noteForward: (remote, local) => noteMap('forwards', remote, local),
+    // Which viewer action this holder knows it caused a new ask for. One entry per tag per claim: the question a
+    // reader has is "did this holder touch the generation at all, and for what reason", not how many times the
+    // retry fired — the player's own log answers that with its timestamps.
+    noteGeneration: (tag) => {
+      const value = String(tag);
+      return noteEntry('generations', { tag: value, known: PLAY_CAUSES.includes(value) },
+        (r) => r.tag === value);
+    },
     heartbeat: beat };
 }
 

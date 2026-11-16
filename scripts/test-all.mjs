@@ -359,6 +359,11 @@ async function boxSnapshot(rootPid, port) {
   return ` (box: ${bits.join(', ')})`;
 }
 
+const CIRCUIT_KEEP = process.env.SCENIX_ADDON_CIRCUIT === 'keep';
+// The tier the circuit policy keys on is the directory the gate lives in, not a list someone has to remember to
+// update: anything under hub/test/ boots its own hub, and that is the only kind of gate the circuit can blind.
+const isHubTier = (file) => String(file).split(path.sep).join('/').startsWith('hub/test/');
+
 function run(check, index) {
   const port = PORT_BASE + (index % BAND); // tests that boot the hub take their port from here
   // The band is 100 wide because this is a shared box: strays from other sessions squat on the low end, and a
@@ -384,6 +389,8 @@ function run(check, index) {
         ...(quarantine && quarantine.env ? quarantine.env : {}),
         TEST_PORT: String(port),
         TEST_ALL: '1',
+        ...(isHubTier(check.file) && !CIRCUIT_KEEP && process.env.ADDON_FAIL_COOLDOWN_MS === undefined
+          ? { ADDON_FAIL_COOLDOWN_MS: '0' } : {}),
       },
       stdio: ['ignore', 'pipe', 'pipe'],
       // Its own process group, so the timeout kill below reaches the hub the gate booted as well as the gate.
@@ -518,6 +525,22 @@ async function main() {
   const startedAll = Date.now();
   const width = Math.min(46, Math.max(...wanted.map((check) => check.name.length)) + 2);
   console.log(`test-all: ${wanted.length} gate(s), ${jobs} at a time, node ${process.version}, ${new Date().toISOString()}`);
+  // Say up front which gates are running with the add-on failure circuit open, and why that is a fact about the
+  // harness rather than about the product: the circuit (hub/core/addons.js FAIL_COOLDOWN_MS, 60 s by default)
+  // exists so a saturated household line does not pay a full timeout per request — a real viewer cost. A hub
+  // gate's fixture add-on is a local process, and one contended timeout against it is enough to make that hub
+  // refuse its own fixture for a minute, inside assertion windows that are usually shorter than the refusal.
+  // Measured once in a 64-gate `--full` sweep, where a hub gate failed on `not found` for exactly that reason
+  // and nothing in its output said so. So the circuit is opened for the hub tier here, out loud: a green hub
+  // gate proves the rule under test, not that the circuit never misfires. SCENIX_ADDON_CIRCUIT=keep runs them
+  // with the real cooldown; an explicit ADDON_FAIL_COOLDOWN_MS in the environment always wins.
+  const hubGates = wanted.filter((check) => isHubTier(check.file)).length;
+  if (hubGates) {
+    const state = CIRCUIT_KEEP ? 'closed as asked (SCENIX_ADDON_CIRCUIT=keep)'
+      : process.env.ADDON_FAIL_COOLDOWN_MS !== undefined ? `set by the operator to ${process.env.ADDON_FAIL_COOLDOWN_MS}ms`
+      : 'open (ADDON_FAIL_COOLDOWN_MS=0)';
+    console.log(`test-all: add-on failure circuit ${state} for ${hubGates} hub-tier gate(s); a green there does not prove the circuit never misfires`);
+  }
   console.log(`${pad('GATE', width)}${pad('TIER', 15)}${pad('RESULT', 8)}WALL`);
 
   const results = [];
@@ -541,8 +564,12 @@ async function main() {
     for (const rec of contested) {
       const age = Math.round((Date.now() - (Number(rec.acquiredAt) || Date.now())) / 1000);
       // Both directions of the per-serial port resource are named, because a waiter that sees only "tcp:9224" cannot tell
-      // whether someone stole its clip-server reverse or merely opened a DevTools forward in the other direction.
-      const maps = [...(rec.reverses || []).map((r) => `${r.remote}->${r.local}`), ...(rec.forwards || []).map((r) => `fwd ${r.remote}->${r.local}`)].join(' ');
+      // whether someone stole its clip-server reverse or merely opened a DevTools forward in the other direction. A cause
+      // tag is listed beside them for the same reason: it says which viewer action this holder knows it re-asked for
+      // (`cause=audio`), so a gap in someone else's log does not have to be read as a stolen screen.
+      const maps = [...(rec.reverses || []).map((r) => `${r.remote}->${r.local}`),
+        ...(rec.forwards || []).map((r) => `fwd ${r.remote}->${r.local}`),
+        ...(rec.generations || []).map((g) => `cause=${g.tag}`)].join(' ');
       console.log(`  ${rec.serial}: pid ${rec.pid ?? '?'} as "${rec.label ?? '?'}" for ${age}s${maps ? ` (${maps})` : ''}`);
     }
   }
