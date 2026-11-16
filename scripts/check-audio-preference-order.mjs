@@ -501,6 +501,27 @@ const refuseArmed = (() => {
     .map((a) => ({ id: a.quality.mixBlocked, q: a.quality }));
 })();
 (() => {
+  const ptext = fs.readFileSync(path.join(REPO, 'scripts/audio-pref-proof.mjs'), 'utf8');
+  // This proof drives a shared serial, and the serial carries two handles: the screen and `adb reverse`. Both
+  // are claimed through the one helper the runner schedules off, so the lock cannot rot into a comment.
+  ok('the device proof claims the bench it drives and releases it last',
+    /import \{ acquire, peek \} from '\.\/bench-lock\.mjs'/.test(ptext) &&
+    /acquire\(DEV, \{ label: 'audio-pref-proof'/.test(ptext) &&
+    /peek\(DEV\)/.test(ptext) &&
+    /benchHandle\.noteReverse\(`tcp:\$\{PORT\}`/.test(ptext) &&
+    /benchHandle && benchHandle\.release\(\)/.test(ptext),
+    lines('audio-pref-proof.mjs', ptext).filter((l) => /bench-lock|acquire\(|peek\(|noteReverse|release\(\)/.test(l)).slice(0, 5).join('\n'));
+  ok('a waiting run names the holder before it waits, so contention is visible at once',
+    /held by.*pid|an abandoned lock from/.test(ptext) && /waiting up to \$\{benchWaitMs\}ms/.test(ptext),
+    lines('audio-pref-proof.mjs', ptext).filter((l) => /held by|abandoned lock|waiting up to/.test(l)).slice(0, 3).join('\n'));
+  // logcat is cumulative and rotates on a shared bench, so reading span N of the whole buffer charges whoever
+  // filled the buffer first. The window has to be relative to a snapshot taken before the press.
+  ok('the Quality-change spans are scoped to the press, not counted off the whole buffer',
+    /prefsForThisPress = prefsAll\.slice\(prefsBefore\)/.test(ptext) && !/const second = prefs\[1\]/.test(ptext),
+    lines('audio-pref-proof.mjs', ptext).filter((l) => /prefsAll|prefsBefore|prefsForThisPress|const second =/.test(l)).slice(0, 4).join('\n'));
+})();
+
+(() => {
   // The band initials come from a value that must look like a band. Order matters for honesty: the scraped
   // release name is consulted before the row's legacy `quality` key, so one token never has to mean both the
   // ladder's decision object and a file's name for this row to make sense.

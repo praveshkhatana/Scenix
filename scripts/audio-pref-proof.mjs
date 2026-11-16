@@ -31,6 +31,7 @@ import { createHash } from 'node:crypto';
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
+import { acquire, peek } from './bench-lock.mjs';
 
 const REPO = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
 const argv = process.argv.slice(2);
@@ -351,12 +352,40 @@ function leaveDeviceAsFound() {
   tornDown = true;
   try { server.kill(); } catch {}
   try { adb(['reverse', '--remove', `tcp:${PORT}`]); } catch {}
+  // Release last: the lock has to outlive the reverse removal, or a peer sees a free bench whose forwarding is
+  // still pointed at my dying clip server.
+  try { benchHandle && benchHandle.release(); } catch {}
 }
 process.on('exit', leaveDeviceAsFound);
 for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { leaveDeviceAsFound(); process.exit(143); });
 
+// A shared serial has two handles, not one: the screen, and `adb reverse tcp:PORT`, which maps to exactly one
+// host socket per device. The clip URLs inside fixtures-ap*/home.json are tracked assets that say
+// 127.0.0.1:8123, so moving the port is not an escape hatch for me — claiming the serial for the length of this
+// run is. It stays a courtesy lock (qa-runner's bench-lock): wait for the holder, name them if they do not move,
+// and never fail the proof because somebody else was mid-sweep. A red I cause is mine; a red I merely share is
+// printed with the other pid in it.
+const benchWaitMs = Number(flag('bench-wait', process.env.SCENIX_BENCH_WAIT_MS || 120_000));
+// Say who holds it BEFORE waiting, so a shared bench is visible at once instead of looking like a hung proof.
+const before = peek(DEV);
+if (!before.free && before.holder) {
+  const h = before.holder;
+  const revs = (h.reverses || []).map((r) => `${r.remote}->${r.local}`).join(', ');
+  const age = Math.round((Date.now() - (Number(h.acquiredAt) || Date.now())) / 1000);
+  console.log(`bench ${DEV}: ${before.stale ? 'an abandoned lock from' : 'held by'} pid ${h.pid ?? '?'} ` +
+    `on ${h.host ?? '?'} as "${h.label ?? '?'}" for ${age}s${revs ? ` (${revs})` : ' (no reverses registered)'}` +
+    ` — waiting up to ${benchWaitMs}ms (SCENIX_BENCH_WAIT_MS or --bench-wait)`);
+}
+const bench = acquire(DEV, { label: 'audio-pref-proof', waitMs: benchWaitMs });
+if (bench.waitedMs > 0 || bench.note) {
+  console.log(`bench ${DEV}: waited ${bench.waitedMs}ms${bench.note ? ' — ' + bench.note : ''}`);
+}
+const benchHandle = bench.handle;
 const rev = adb(['reverse', `tcp:${PORT}`, `tcp:${PORT}`]);
 console.log(`adb reverse tcp:${PORT}: ${rev.ok ? 'set' : 'failed (' + rev.out.trim().slice(0, 120) + ')'}`);
+// The reverse is part of what is claimed, so a reader of the lock can see which port this run would have closed
+// if it had been interrupted — the exact half-dead forwarding a later agent otherwise debugs blind.
+if (rev.ok && benchHandle) benchHandle.noteReverse(`tcp:${PORT}`, String(PORT));
 for (const host of ['127.0.0.1', '10.0.2.2']) {
   const probe = adb(['shell', `sh -c 'printf "GET /ap-720.mkv HTTP/1.0\r\n\r\n" | nc -w 4 ${host} ${PORT} | head -c 12'`]);
   console.log(`device -> ${host}:${PORT}: ${(probe.out || '').trim() || 'no answer'}${probe.ok ? '' : ' (nc failed)'}`);
@@ -477,14 +506,22 @@ run(3, () => {
   sleep(1500);
   const L = logs(), a = audioLines(L);
   dumpLog(3, L);
-  const prefs = a.filter((l) => /AUDIO PREF src=prefs/.test(l));
-  const second = prefs[1] || '';
+  // logcat is cumulative and rotates under shared use of this bench, so "the second prefs span in the buffer"
+  // is not the same statement as "the span for the copy I just asked for": measured 2026-11-16 14:39 IST a
+  // contended run failed this check on a span carrying `pos=25000`, which belonged to an earlier window, while
+  // the same build reads 5/5 solo. So compare against the snapshot taken before the press: the spans that are
+  // new since then answer for the press, and the newest of those is what the new copy was prepared with.
+  const prefsAll = a.filter((l) => /AUDIO PREF src=prefs/.test(l));
+  const prefsBefore = (audioLines(before).filter((l) => /AUDIO PREF src=prefs/.test(l)) || []).length;
+  const prefsForThisPress = prefsAll.slice(prefsBefore);
+  const second = prefsForThisPress.slice(-1)[0] || '';
   const act = a.filter((l) => /AUDIO ACTIVE/.test(l)).pop() || '';
   check(3, 'Quality press reached another copy', pick.ok && !!second,
     [pick.ok ? `tapped ${pick.at}` : 'copy row not found in sheet: ' + sheet.slice(0, 200), second.trim()].join('\n'));
   check(3, 'the language preference re-applies to the new copy by language, not index',
     /copy=hin,eng/.test(second) && /want=hin/.test(second) && /row=a:1/.test(second) && /lang=(hi|hin)\b/.test(act) && /ch=1/.test(act),
-    [second.trim(), act.trim()].join('\n'));
+    [`spans new since the press: ${prefsForThisPress.length} (buffer held ${prefsAll.length} in total, ` +
+      `${prefsBefore} before it)\n` + prefsForThisPress.join('\n').trim(), act.trim()].join('\n'));
   const pos = Number(/pos=(\d+)/.exec(second)?.[1] || 0);
   check(3, 'playhead carried across the Quality change (started from positionMs 4000)', pos >= 4000, `pos=${pos}`);
 });
