@@ -436,6 +436,20 @@ run(3, () => {
   tapNeedle('Quality');
   sleep(1500);
   let sheet = uiDump();
+  // Two failures used to look identical here: the sheet was open and its rows had not drawn yet, and the
+  // sheet never opened at all because another harness held the screen on this shared bench (measured
+  // 2026-11-16 07:56 IST, where three scenario-3 assertions went red while the same build read 5/5 twice in
+  // isolation — the dump held only playback chrome, no ladder). Pressing again while a sheet is already open
+  // toggles it shut, so a second press happens only when no ladder rows are present at all, and each extra
+  // press says what the previous read actually contained.
+  const ladderSeen = (xml) => /Fixture ·|text="\s*✓/.test(xml);
+  for (let t = 1; t <= 3 && !ladderSeen(sheet); t++) {
+    console.log(`    no ladder in that read (${(sheet.match(/text="[^"]{3,}"/g) || [])
+      .map((x) => x.slice(6, -1)).slice(0, 4).join(' | ')}) — pressing Quality again, attempt ${t}`);
+    tapNeedle('Quality');
+    sleep(1500);
+    sheet = uiDump();
+  }
   try { fs.writeFileSync(path.join(CLIP_DIR, 'scenario-3-quality-sheet.xml'), sheet); } catch {}
   console.log('    quality sheet rows: ' + (sheet.match(/text="[^"]{3,}"/g) || [])
     .map((t) => t.slice(6, -1)).slice(0, 12).join(' | '));
