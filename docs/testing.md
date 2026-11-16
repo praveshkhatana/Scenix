@@ -309,8 +309,9 @@ mechanism is the first thing to check, and the measurement to reproduce it is `-
 
 The mix-refusal vocabulary, spelled out because gates assert these strings rather than prose about them. When a pinned
 band cannot carry the household's language and no donor copy exists, the hub must not move the picture — it names the
-reason instead. The four names come from [hub/index.js:5228-5233](hub/index.js#L5228-L5233) (chain opens at :5228 with
-`no-mix-binary`; `:5229` is `handed-to-device-engine`, `:5232` `claimed-not-proven`, `:5233` `no-donor-for-that-language`)
+reason instead. The four names come from [hub/index.js:5254-5259](hub/index.js#L5254-L5259) (`:5254` `no-mix-binary`, `:5255`
+`handed-to-device-engine`, `:5258` `claimed-not-proven`, `:5259` `no-donor-for-that-language`) — re-anchored tonight because the chain had moved
+upward by 26 lines since this section was written, which is the same drift the tier-label note below warns about: an anchor is a measurement, not a name
 and are deliberately **stable identifiers, not human sentences**:
 
 | Name | What it tells the viewer, and what it rules out as an excuse |
@@ -646,15 +647,27 @@ my escalation probes were left to me. Still no wildcard prune in the runner, for
 
 Where these ids are allowed to be seen is worth stating because it is lopsided in a way grep makes precise. The *pairing* crosses
 the boundary: the hub emits `audioMix` with `language/languageName/source/provider/addon/confirmed/claimed` at
-[hub/index.js:5280-5289](hub/index.js#L5280-L5289), and [PlayerActivity.kt:1620](app/src/main/java/com/scenix/tv/PlayerActivity.kt#L1620)
-and [:4760](app/src/main/java/com/scenix/tv/PlayerActivity.kt#L4760) read that object while [:3387](app/src/main/java/com/scenix/tv/PlayerActivity.kt#L3387)
-renders `"mixed from " + audioMix.source`; the television also *sends* the toggle ([on/off at :843](app/src/main/java/com/scenix/tv/PlayerActivity.kt#L843),
+[hub/index.js:5299+](hub/index.js#L5299), and [PlayerActivity.kt:1620](app/src/main/java/com/scenix/tv/PlayerActivity.kt#L1620)
+and [:4790](app/src/main/java/com/scenix/tv/PlayerActivity.kt#L4790) read that object (it used to render `"mixed from " + audioMix.source` inline at
+:3387; it now calls `AudioPreference.pairingNote(mixFacts(answer))`); the television also *sends* the toggle ([on/off at :843](app/src/main/java/com/scenix/tv/PlayerActivity.kt#L843),
 [:3447](app/src/main/java/com/scenix/tv/PlayerActivity.kt#L3447), [:3456](app/src/main/java/com/scenix/tv/PlayerActivity.kt#L3456)). The *refusal* does not:
-`mixBlocked` and `mixedFrom` return **zero** matches anywhere under `app/src/main/java` (against 8 for `audioMix`), even though the hub ships
+`mixBlocked` and `mixedFrom` returned **zero** matches anywhere under `app/src/main/java` (against 8 for `audioMix`), even though the hub ships
 `quality.mixedFrom` at [hub/index.js:2944](hub/index.js#L2944). So a viewer can be told a sound came from somewhere, never which copy it came from,
 and never why a pairing was refused — the four cause ids currently have exactly two readers, the log line and the two gates above. Until task-13
 draws them, a gate that asserts a refusal is guarding a contract the user cannot yet see, which is a reason to keep the log-line half of the
 assertion and not a reason to drop it.
+
+That last sentence went stale inside the hour, and the correction is worth keeping visible rather than quietly rewritten. Measured at HEAD (`814df79`) the
+counts above still hold exactly — `mixBlocked` 0, `mixedFrom` 0, `audioMix` 8. In tonight's **working tree**, with [core/QualityFacts.kt](app/src/main/java/com/scenix/tv/core/QualityFacts.kt)
+untracked and `PlayerActivity.kt` modified-and-unstaged, they are `mixBlocked` **6**, `mixedFrom` **3**, `audioMix` **9**, plus `pairingNote` 3 and
+`refusalNote` 2: audio-pref is drawing exactly the half this section said nobody renders, and their own gate now asserts it ("refusalNote answers the hub's
+'no-mix-binary' in the viewer's terms"). Two things follow, and neither is a defect claim about uncommitted work. First, app-side line numbers here are
+provisional while its author has the file dirty — cite the symbol (`AudioPreference.refusalNote`, `QualityFacts.MIX_BLOCKED_IDS`) and let the number be re-found.
+Second, the app's new validator enumerates **five** ids, adding `standalone-no-mix` at
+[QualityFacts.kt:255](app/src/main/java/com/scenix/tv/core/QualityFacts.kt#L255), and greps across `hub/`, `app/src/main` and `scripts/` find **no producer** of that
+string anywhere. That is my unreachable-cause trap with the polarity swapped: an id the reader *validates* (`require(mixBlocked in MIX_BLOCKED_IDS)` at
+[:293](app/src/main/java/com/scenix/tv/core/QualityFacts.kt#L293)) but no writer emits leaves the app holding a sentence it can never be shown, and every gate in this
+roster presses only the hub's four. Asked audio-pref whether the standalone side is meant to emit it; if it is, the pairing needs a gate before the fifth id is real.
 
 **Standalone answers the same endpoint in a different shape, and the gap is per-token rather than total.** The television reads
 `reply.optJSONObject("quality")` at [PlayerActivity.kt:1654](app/src/main/java/com/scenix/tv/PlayerActivity.kt#L1654); the embedded standalone hub
