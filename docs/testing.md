@@ -610,6 +610,12 @@ and both closures are measured rather than asserted:
   *finish*, not merely start. At an 8 s cap on the worst leaker: a 5 s grace left the row reading `exited signal SIGKILL` with
   **7.28 GB** behind it (df delta over the run), while 15 s printed `temp tree removed: 8.30 GB`, the gate exited on its own
   (`exited signal null`) and the whole run cost **8 MB net**. The price is bounded and honest: only rows that timed out get longer, by at most the grace.
+  **Re-measured after app-update fixed their fixture (`0fa41e5`), that contrast was partly a measurement of their pile rather than of signal
+  semantics.** At a 5 s cap on the same gate with the tree down to **0.10 GB**, both arms cleaned: 5 s grace printed `temp tree removed: 0.10 GB`
+  at **3 MB net**, and even `KILL_GRACE_MS=0` cost **2 MB** — the gate now deletes its own tree mid-run and asserts it happened, so a kill arriving
+  later finds nothing left to leak. What survives the retest is the rule, not the number: the grace has to exceed what the handler must *delete*,
+  and that scales with fixture bytes (over 5 s at 8.3 GB, comfortably inside it at 0.1 GB). The default stays 15 s deliberately — it costs nothing
+  unless a row times out, and timed-out-while-holding-a-big-tree is precisely the case it covers.
   **Read a timeout row's wall time as `limit + up to grace`, not as the gate's runtime.** A gate that ignores SIGTERM, or sits in an
   uninterruptible syscall, now costs the full grace before the group dies and its hook may print nothing at all — so a `timeout 60s`
   row can legitimately report ~75 s with nothing wrong anywhere. Compare a re-timed gate against the tier notes only after subtracting
@@ -617,9 +623,26 @@ and both closures are measured rather than asserted:
 - **Gate (`b985cde`)**: [scripts/check-update-path.mjs](scripts/check-update-path.mjs) removes its tree at exit including SIGINT/SIGTERM,
   prints what it spent, and now **asserts its own cleanup** ("a leftover is sold to the next run as ENOSPC"), so an edit that drops the
   handler fails loudly instead of quietly leasing gigabytes again; `SCENIX_KEEP_TMP=1` keeps the tree for inspection. One run costs
-  **8.30 GB**, which explains 73 trees in a day better than any prose about housekeeping — those survivors held **89.6 GB** of the
+  **8.30 GB** at the time of writing (since `0fa41e5` the same run costs **0.10 GB**; see the sparse-cache entry below for why those two numbers
+differ by 80×), which explained 73 trees in a day better than any prose about housekeeping — those survivors held **89.6 GB** of the
   94.7 GB total (largest ≈ 29.4 GB) while every hub-test prefix combined held ~5.8 GB (`play-ladder` 2.18, `seat*` 1.56, `seam` 1.35,
   `handoff` 0.69, `addon-transport` near-empty).
+
+**`du -sh` understates a directory you are about to copy — here by more than 200×.** [hub/data/engine-cache](hub/data/engine-cache) holds three
+`.data` objects whose apparent sizes are 5.9 + 1.0 + 0.8 GB (**7.6 GB** total, one with `blocks=0` per `stat`), while `du -sh hub/data/engine-cache`
+reports **34 MB** and `du -sh hub` reports **131 MB**. Holes cost nothing until something writes through them, and a copy writes through all of them:
+that is how one run of [scripts/check-update-path.mjs](scripts/check-update-path.mjs) allocated **8.30 GB** of real disk from a source tree that looked
+tiny. The staging filter had sliced *source* paths with a *destination* offset, so it excluded nothing; fixed at `0fa41e5`, same 20 assertions green,
+**8.30 GB → 0.10 GB per run**. Rule for pricing a fixture: compare `ls -l` against `du -sh`, and price the operation the gate performs rather than the
+directory it reads. Two changes that looked like fixes and measured as nothing, recorded so nobody retries them: `ENGINE_MAX_MB=1024` cannot evict a
+torrent that is live (those bytes were copied in, not written during the run), and redirecting `BUILTIN_CACHE_DIR` moved nothing even though
+[hub/gateway.js:75](hub/gateway.js#L75) reads that name.
+
+Sweep arithmetic, if anyone ever adds one: order by **bytes**, not by directory count — app-update's measurement had `scenix-update-check-*` at
+11 trees / **30 GB** while the count leaders were nearly free (`scenix-seam` 604 dirs / 1.4 GB, `scenix-addon-transport` 363 / ~0 B, `scenix-handoff`
+280 / 713 MB, `scenix-seat` 122 / 864 MB), so an age-and-count sweep spends its whole budget on empty directories. Their own prune stayed conservative
+and owner-scoped — 10 trees older than an hour with no live process holding them (checked with `pgrep` first), 28.6 GB freed; the two fresh trees from
+my escalation probes were left to me. Still no wildcard prune in the runner, for the reason recorded above.
 
 Where these ids are allowed to be seen is worth stating because it is lopsided in a way grep makes precise. The *pairing* crosses
 the boundary: the hub emits `audioMix` with `language/languageName/source/provider/addon/confirmed/claimed` at
