@@ -312,7 +312,9 @@ The mix-refusal vocabulary, spelled out because gates assert these strings rathe
 band cannot carry the household's language and no donor copy exists, the hub must not move the picture — it names the
 reason instead. The four names come from [hub/index.js:5254-5259](hub/index.js#L5254-L5259) (`:5254` `no-mix-binary`, `:5255`
 `handed-to-device-engine`, `:5258` `claimed-not-proven`, `:5259` `no-donor-for-that-language`) — re-anchored tonight because the chain had moved
-upward by 26 lines since this section was written, which is the same drift the tier-label note below warns about: an anchor is a measurement, not a name
+upward by 26 lines since this section was written, which is the same drift the tier-label note below warns about: an anchor is a measurement, not a name — and like any measurement it has to be re-taken rather than
+relied upon. Prefer a greppable handle (`grep -n 'removeTmp' scripts/check-update-path.mjs`, or the assertion's own text) to the number, so a citation survives the edit that
+moved it; app-update committed to announcing old→new line numbers in the message whenever they touch that file, which is the right habit but not one a doc should depend on.
 and are deliberately **stable identifiers, not human sentences**:
 
 | Name | What it tells the viewer, and what it rules out as an excuse |
@@ -658,7 +660,9 @@ my escalation probes were left to me. Still no wildcard prune in the runner, for
 **A gate has two different timeout boundaries, and collapsing them into "solo wall time" is what produced a wrong diagnosis twice in one hour.**
 [scripts/check-update-path.mjs](scripts/check-update-path.mjs) illustrates both:
 
-- **leak boundary** — where its own delete runs, [:500](scripts/check-update-path.mjs#L500): **4.47 s** of a **7.38 s** idle run on this box,
+- **leak boundary** — where its own delete runs: the bare `removeTmp();` immediately above the assertion whose text begins *"this gate must delete its own temp tree"*
+  (:500 and :501-502 at the time of writing, found by name with `grep -n 'removeTmp\|delete its own temp tree' scripts/check-update-path.mjs`; guarded idempotent by
+  `tmpDone` at the head of the function, :71-72). It fires at **4.47 s** of a **7.38 s** idle run on this box,
   **5.31-5.42 s** of **8.16-8.29 s** on its author's. A cap below it strands the tree (measured: **107,888 KB = 105 MB** by `du -sk` at cap 4 s with no grace);
   no grace shorter than the delete's own cost repairs that, which is why the grace default exists rather than being decorative.
 - **health boundary** — total wall: **7.38 s** here, **8.16-8.29 s** there, **8.52 s** sampled under `load1min ≈ 6`. The whole curve slides ~1 s between boxes and
