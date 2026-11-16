@@ -187,7 +187,8 @@ class AudioPreferenceTest {
         val inferred = AudioPreference.pairingNote(
             AudioPreference.MixFacts(pinnedBand = "1080p", donorBand = "720p", donorLabel = "CAM", confirmed = false),
         )
-        assertTrue("an inferred pairing is hedged: $inferred", inferred.contains("claim"))
+        assertTrue("an inferred pairing is hedged: $inferred",
+            inferred.contains(AudioPreference.MIX_UNVERIFIED_SUFFIX))
 
         // A standalone backend answers with no quality object at all, so every field can be absent. An
         // absent fact has to read as "not stated" — a blank segment would look like a broken panel, and a

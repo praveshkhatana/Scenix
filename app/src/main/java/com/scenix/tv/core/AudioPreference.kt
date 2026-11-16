@@ -166,6 +166,14 @@ object AudioPreference {
      * all, so every field can be absent, and an absent fact must read as *not stated* rather than as a
      * blank or a guess: the viewer cannot tell whose gap they are looking at otherwise.
      */
+    /**
+     * The words an unmeasured pairing carries, in one place so a reader of any screen — or of another
+     * agent's gate — can find the disclosure by name instead of matching whatever phrasing was current when
+     * it was written. A filename that claims a language is not the same claim as tracks that prove it, and
+     * on a box with ffmpeg but no ffprobe every pairing this round is the weaker kind.
+     */
+    const val MIX_UNVERIFIED_SUFFIX = "named, not measured"
+
     data class MixFacts(
         val pinnedBand: String = "",
         val donorBand: String = "",
@@ -188,7 +196,7 @@ object AudioPreference {
         }
         // Unconfirmed means the hub never measured the language in the file; saying "this has it" would be
         // the app overstating a filename.
-        val evidence = if (f.confirmed) "" else " — its name is the only claim"
+        val evidence = if (f.confirmed) "" else " — $MIX_UNVERIFIED_SUFFIX"
         return "$kept · $from$evidence"
     }
 
@@ -204,7 +212,7 @@ object AudioPreference {
             donorBand.isNotBlank() -> "the $donorBand copy"
             else -> "another copy of this title"
         }
-        return if (confirmed) "mixed from $who" else "from $who · named, not measured"
+        return if (confirmed) "mixed from $who" else "from $who · $MIX_UNVERIFIED_SUFFIX"
     }
 
     /**

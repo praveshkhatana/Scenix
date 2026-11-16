@@ -1658,7 +1658,7 @@ class PlayerActivity : Activity() {
             // different party: this box's tools, our own engine holding the bytes, an unproven claim in a
             // filename, or a shelf with nothing on it. No id means no sentence — the generic tail below
             // still covers a backend that never grew the field.
-            val mixBlockedId = quality?.optString("mixBlocked").orEmpty().orEmpty()
+            val mixBlockedId = str(quality, "mixBlocked")
             val whyRefused = AudioPreference.refusalNote(mixBlockedId, pinnedTier.orEmpty())
             // Recorded so a run can show which reason reached the player instead of leaving the reader to
             // infer it from the sentence on screen — and so an id with no sentence here is visible as one.
@@ -3421,12 +3421,15 @@ class PlayerActivity : Activity() {
         val mix = answer?.optJSONObject("audioMix")
         // The level the viewer pinned and still has. `auto === false` with a named current is the hub's
         // contract for "this title is held at one level", asserted hub-side rather than assumed here.
-        val pinned = if (q != null && !q.optBoolean("auto", true)) q.optString("current") else ""
-        val label = listOfNotNull(mixed?.optString("label"), mix?.optString("source"), mix?.optString("provider"))
+        // Read through `str`, which answers a JSON null with blank: the standalone backend sends explicit
+        // nulls rather than absent keys, and org.json turns an absent-safe optString on a null into the four
+        // letters n-u-l-l, which would otherwise appear on screen as a copy called "null".
+        val pinned = if (q != null && !q.optBoolean("auto", true)) str(q, "current") else ""
+        val label = listOfNotNull(str(mixed, "label"), str(mix, "source"), str(mix, "provider"))
             .firstOrNull { it.isNotBlank() }.orEmpty()
         return AudioPreference.MixFacts(
             pinnedBand = pinned,
-            donorBand = mixed?.optString("band").orEmpty(),
+            donorBand = str(mixed, "band"),
             donorLabel = label,
             confirmed = (mixed ?: mix)?.optBoolean("confirmed", false) ?: false,
         )

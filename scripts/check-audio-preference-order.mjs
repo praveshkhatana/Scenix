@@ -396,9 +396,9 @@ for (const [name, body] of [['pairingNote', pairingBody], ['refusalNote', refusa
   ok(`${name} decides without a language constant of its own`,
     literalsIn(body).length === 0, literalsIn(body).join(', '));
 }
-ok('an unconfirmed pairing says the claim is only a name, not that the file has the sound',
-  /if \(f\.confirmed\) ""/.test(pairingBody) && /only claim|name is the only/.test(pairingBody),
-  lines(PREF, pairingBody).find((l) => /claim/.test(l)) || 'no hedge for inferred evidence');
+ok('an unconfirmed pairing is hedged by name, not stated as a fact about the file',
+  /if \(f\.confirmed\) ""/.test(pairingBody) && /MIX_UNVERIFIED_SUFFIX/.test(pairingBody),
+  lines(PREF, pairingBody).find((l) => /MIX_UNVERIFIED_SUFFIX/.test(l)) || 'no named hedge for inferred evidence');
 ok('a donor this source does not name reads as unnamed rather than as an empty segment',
   /does not name/.test(pairingBody),
   lines(PREF, pairingBody).find((l) => /does not name/.test(l)) || 'no fallback wording');
@@ -415,9 +415,43 @@ for (const id of blockIds) {
 ok('an id this app has never heard produces no sentence rather than a guess',
   /else -> null/.test(refusalBody), lines(PREF, refusalBody).find((l) => /else -> null/.test(l)) || 'no unknown-id branch');
 ok('the unmet-language announcement takes the hub’s reason when it gave one, and the generic wording otherwise',
-  /val mixBlockedId = quality\?\.optString\("mixBlocked"\)/.test(src) &&
-  /AudioPreference\.refusalNote\(mixBlockedId/.test(src) && /whyRefused \?:/.test(src),
+  /val mixBlockedId = str\(quality, "mixBlocked"\)/.test(src) &&
+  /AudioPreference\.refusalNote\(mixBlockedId/.test(src) &&
+  /whyRefused\?\.let \{ "\. \$it" \} \?:/.test(src),
   lines(PLAYER, src).filter((l) => /mixBlockedId|refusalNote\(mixBlockedId|whyRefused \?:/.test(l)).join('\n'));
+
+/* ------------------------------- the disclosure another agent's gate reads ---- */
+
+// scripts/check-audio-mix-contract.js asserts, by literal regex, that an unmeasured pairing is labelled as
+// one on the picker. That wording moved into core with the rest of the mix vocabulary, so both ends are
+// pinned here: the disclosure exists under a name any other gate can target instead of a phrasing, and the
+// reading of the hub's `confirmed` flag stays where that gate expects it.
+const pairBody = funBody(prefSrc, PREF, 'fun pairingNote');
+const donorBody = funBody(prefSrc, PREF, 'fun donorRowNote');
+ok('the unverified-pairing disclosure lives under one name both notes use',
+  /const val MIX_UNVERIFIED_SUFFIX = "named, not measured"/.test(prefSrc),
+  lines(PREF, prefSrc).find((l) => /MIX_UNVERIFIED_SUFFIX = /.test(l)) || 'no named disclosure constant');
+ok('and both places a viewer can meet a borrowed sound carry it',
+  /MIX_UNVERIFIED_SUFFIX/.test(pairBody) && /MIX_UNVERIFIED_SUFFIX/.test(donorBody),
+  [...lines(PREF, pairBody), ...lines(PREF, donorBody)].filter((l) => /MIX_UNVERIFIED_SUFFIX/.test(l)).join('\n'));
+ok('the picker still reads the hub’s confirmed flag as a boolean, not as text',
+  /val confirmed = o\.optBoolean\("confirmed"\)/.test(src),
+  lines(PLAYER, src).find((l) => /val confirmed = o\.optBoolean\("confirmed"\)/.test(l)) || 'flag read missing');
+
+// The standalone backend answers the same shape with explicit JSON nulls where the hub omits a key. Android's
+// optString turns a JSON null into the four-letter word, so a panel built that way shows a copy called
+// "null" — the mix facts have to go through the reader that answers null as blank.
+const mixBody = funBody(src, PLAYER, 'private fun mixFacts');
+ok('mix facts read every answer field through the null-safe getter',
+  /str\(q, "current"\)/.test(mixBody) && /str\(mixed, "band"\)/.test(mixBody) &&
+  /str\(mixed, "label"\)/.test(mixBody) && !/optString\("(?:current|band|label)"\)/.test(mixBody),
+  lines(PLAYER, mixBody).filter((l) => /str\(|optString\(/.test(l)).join('\n'));
+ok('the refusal cause is read the same way, so a standalone null does not log an id called null',
+  /val mixBlockedId = str\(quality, "mixBlocked"\)/.test(src),
+  lines(PLAYER, src).find((l) => /val mixBlockedId =/.test(l)) || 'cause read not null-safe');
+ok('the shared getter is the one that treats a JSON null as absent',
+  /if \(o == null \|\| o\.isNull\(name\)\) def else o\.optString\(name, def\)/.test(src),
+  lines(PLAYER, src).filter((l) => /isNull\(name\)/.test(l)).join('\n'));
 
 /* ------------------------------------------ the refusal cause, on screen ---- */
 
