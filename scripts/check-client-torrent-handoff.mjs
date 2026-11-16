@@ -34,6 +34,14 @@ const ROOT = path.resolve(HERE, '..');
 
 // Three copies of one movie, sized and labelled so quality ranking puts the 2.68 GB file first and the
 // 481 MB file second. If the free-space gate works, a panel with 900 MB must be handed the second one.
+// One copy of a second film, named as carrying Spanish, on a hub that hands the swarm to the panel and so
+// cannot read the file to check the claim. That is the only way `handed-to-device-engine` — a reason string
+// with no live assertion anywhere else in the suite — can be reached at all.
+const AUDIO_TITLE = 'tt0000012';
+const AUDIO_COPIES = [
+  { infoHash: 'dddd4444eeee5555ffff6666aaaa1111bbbb2222', title: 'Fixture Audio Movie 2026 720p SPANISH x264', name: '720p', videoSize: '900000000' },
+];
+
 const COPIES = [
   { infoHash: 'aaaa1111bbbb2222cccc3333dddd4444eeee5555', title: 'Fixture Movie 2026 1080p x264', name: '1080p', videoSize: '2684354560' },
   { infoHash: 'bbbb2222cccc3333dddd4444eeee5555ffff6666', title: 'Fixture Movie 2026 720p x265', name: '720p', videoSize: '481440000' },
@@ -54,7 +62,15 @@ function record(name, ok, detail) {
 // Same reason as check-gateway-seam.mjs: the id has to exist in the hub being pressed, or the household that
 // answers is whichever record store.profile() falls back to.
 const PROFILE_ID = 'gate-handoff-adult';
-const GATE_PROFILES = [{ id: PROFILE_ID, name: 'Gate Handoff', kind: 'adult', age: 18, languages: [] }];
+// A SECOND household for the audio press at the end, never reused by the presses above: putting an
+// `audioLanguages` pref on the existing one would feed `audioFirst` into their ranking and move the very
+// copies the free-space and pin assertions depend on.
+const AUDIO_PROFILE_ID = 'gate-handoff-audio';
+const GATE_PROFILES = [
+  { id: PROFILE_ID, name: 'Gate Handoff', kind: 'adult', age: 18, languages: [] },
+  { id: AUDIO_PROFILE_ID, name: 'Gate Handoff Audio', kind: 'adult', age: 18, languages: [],
+    prefs: { audioLanguages: ['spa'], qualityCap: '4k', maxSizeGB: 12 } },
+];
 
 function tempDataDir(addonUrl) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'scenix-handoff-'));
@@ -79,9 +95,12 @@ function startFixtureAddon() {
         }));
       }
       if (url.includes('/stream/')) {
+        // The audio press asks for a different title so the three copies above — and every ordering claim
+        // built on them — stay exactly as they were.
+        const rows = url.includes(AUDIO_TITLE) ? AUDIO_COPIES : COPIES;
         res.writeHead(200, { 'content-type': 'application/json' });
         return res.end(JSON.stringify({
-          streams: COPIES.map((c) => ({
+          streams: rows.map((c) => ({
             infoHash: c.infoHash,
             fileIdx: 0,
             title: `${c.title} · ${c.videoSize}`,
@@ -249,6 +268,28 @@ async function main() {
   record('a pinned tier seats its own copy even when it is the larger file',
     pinned.status === 200 && String(pinned.json.label || '').includes('1080p'),
     `${pinned.status} ${pinned.json.label || pinned.json.error || ''}`);
+
+  // The fourth mix-refusal cause, pressed where it is the only one that can be true: the bytes belong to
+  // the panel's engine, so this hub cannot mux a donor sound into them. The pinned band must not move
+  // because mixing is impossible, and the reason must blame the hand-off rather than the shelf.
+  const handedAudio = await press(PORT_A, {
+    identity: 'imdb:' + AUDIO_TITLE, profile: AUDIO_PROFILE_ID, torrentClient: true,
+    engineFreeMB: 6000, quality: '720p',
+  });
+  const haq = handedAudio.json.quality || {};
+  record('a handed-off copy states that this hub could not mix its sound',
+    handedAudio.status === 200 && handedAudio.json.mode === 'client-torrent'
+      && haq.mixBlocked === 'handed-to-device-engine'
+      && !handedAudio.json.audioMix && !haq.mixedFrom,
+    `${handedAudio.status} mode=${handedAudio.json.mode} mixBlocked=${JSON.stringify(haq.mixBlocked)} `
+      + JSON.stringify(handedAudio.json).slice(0, 150));
+  record('and the pinned band held while it said so',
+    String(handedAudio.json.label || '').includes('720p') && haq.current === '720p',
+    `${handedAudio.json.label} current=${haq.current}`);
+  record('the same token is in the log line, not only the JSON',
+    /AUDIO MIX BLOCKED.*why=handed-to-device-engine/.test(hubs[0].getLog()),
+    hubs[0].getLog().split('\n').filter((l) => l.includes('AUDIO MIX BLOCKED')).pop()?.slice(0, 150)
+      || 'no AUDIO MIX BLOCKED line');
 
   // The hub must not have touched its gateway for this answer, and must say who fetched what.
   const log = hubs[0].getLog();
