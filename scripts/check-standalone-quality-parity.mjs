@@ -190,6 +190,39 @@ check(!/\b(?:BANDS|GRADES)\s*=[^=]/.test(qDeclFree) &&
   !/\b(?:BANDS|GRADES)\.(?:push|concat|splice|sort|reverse|unshift)\s*\(/.test(qsrc),
   'and nothing reassigns or appends to them at run time — a dynamic vocabulary would make literal parity partial, not wrong');
 
+// The boundary above reads one file, and qa-runner named the two escapes that leaves in principle: a module
+// reaching across (`quality.BANDS.push(…)` in hub/index.js never passes a regex over core/quality.js), and the
+// Kotlin table's own literal-ness, which the comparison scrapes but this check did not constrain. Neither escape
+// exists today — grep finds `\bBANDS\b|\bGRADES\b` nowhere outside quality.js — so this closes a seam rather than
+// fixing a hole, and it costs a loop. Scan scope is deliberate: every `.js` under hub/, because cross-module
+// mutation is the escape; and only `core/` on the Kotlin side, because `BANDS`/`GRADES` are short generic names that
+// would collide with unrelated code further out in the app tree.
+const walk = (dir, ext, out = []) => {
+  for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, e.name);
+    if (e.isDirectory()) walk(full, ext, out);
+    else if (e.name.endsWith(ext)) out.push(full);
+  }
+  return out;
+};
+const MUTATED = /\b(?:BANDS|GRADES)\.(?:push|concat|splice|sort|reverse|unshift|add|set)\s*\(/;
+const reboundIn = (src) => src.replace(/^(?:const|let|var)\s+(?:BANDS|GRADES)\s*=|^\s*(?:private |internal )?val\s+(?:BANDS|GRADES)\s*=/gm, '');
+const offenders = [];
+for (const f of walk(path.join(ROOT, 'hub'), '.js')) {
+  const src = fs.readFileSync(f, 'utf8');
+  if (MUTATED.test(src) || /\b(?:BANDS|GRADES)\s*=[^=]/.test(reboundIn(src))) offenders.push(path.relative(ROOT, f));
+}
+check(offenders.length === 0,
+  'no hub module rebinds or appends to the band/grade tables from outside their own file',
+  offenders.join(', ') || 'every .js under hub/ scanned');
+const kotlinCore = walk(path.join(ROOT, 'app', 'src', 'main', 'java', 'com', 'scenix', 'tv', 'core'), '.kt')
+  .map((f) => fs.readFileSync(f, 'utf8')).join('\n');
+check(/(?:private |internal )?val BANDS\s*=\s*listOf\(/.test(facts) && /(?:private |internal )?val GRADES\s*=\s*listOf\(/.test(facts),
+  'the television\'s own tables are declared as immutable literals — the parity claim holds for both sides');
+check(!MUTATED.test(kotlinCore),
+  'and nothing in the core package appends to them at run time',
+  'scanned every .kt under com/scenix/tv/core');
+
 // ---- 8. a fixture speaking for a television must speak a television's vocabulary -------------------------
 //
 // Device fixtures are inputs to proofs, so they drift the way test doubles always drift: someone adds the key
