@@ -220,16 +220,36 @@
 
 /* Rail badges in the scene pack are dark glass pills, not slabs of brand: the brand is near-white here,
    so a filled badge over near-white art reads as an empty box. The new flag is amber, the score white,
-   live is the pack's own red — the same three marks the television's rails carry. */
-:root[data-card="below"] .badge {
+   live is the pack's own red — the same three marks the television's rails carry. Every pack carries
+   the same badge pill: dark glass, white-border hairline, ink text, with the per-badge colour
+   applied on top. */
+:root[data-card="below"] .badge,
+:root[data-card="glass"] .badge,
+:root[data-card="frame"] .badge,
+:root[data-card="overlay"] .badge {
   background: rgba(8, 10, 14, .72); border: calc(1px * var(--s)) solid rgba(255, 255, 255, .16);
   color: var(--ink1); font-weight: 600; -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px);
 }
-:root[data-card="below"] .badge.new { color: var(--kids); }
-:root[data-card="below"] .badge.mt { color: var(--match); }
-:root[data-card="below"] .badge.rate { color: var(--ink); }
-:root[data-card="below"] .badge.live { color: var(--live); }
-:root[data-card="below"] .badge.live i { background: currentColor; }
+:root[data-card="below"] .badge.new,
+:root[data-card="glass"] .badge.new,
+:root[data-card="frame"] .badge.new,
+:root[data-card="overlay"] .badge.new { color: var(--kids); }
+:root[data-card="below"] .badge.mt,
+:root[data-card="glass"] .badge.mt,
+:root[data-card="frame"] .badge.mt,
+:root[data-card="overlay"] .badge.mt { color: var(--match); }
+:root[data-card="below"] .badge.rate,
+:root[data-card="glass"] .badge.rate,
+:root[data-card="frame"] .badge.rate,
+:root[data-card="overlay"] .badge.rate { color: var(--ink); }
+:root[data-card="below"] .badge.live,
+:root[data-card="glass"] .badge.live,
+:root[data-card="frame"] .badge.live,
+:root[data-card="overlay"] .badge.live { color: var(--live); }
+:root[data-card="below"] .badge.live i,
+:root[data-card="glass"] .badge.live i,
+:root[data-card="frame"] .badge.live i,
+:root[data-card="overlay"] .badge.live i { background: currentColor; }
 
 /* The rails hold art only; the name arrives with the focus, the way the television's do. */
 :root[data-card="below"] .cards .card .ctitle { opacity: 0; }
