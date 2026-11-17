@@ -535,11 +535,16 @@ const RECYCLE_ROWS_BELOW = 2;
 function laneFor(root) {
   let lane = lanes.get(root);
   if (!lane) {
-    lane = { scroller: root, rows: [], frame: 0, preloadPx: 1200, onScroll: null };
+    lane = { scroller: root, rows: [], frame: 0, preloadPx: 1200, onScroll: null, lastScroll: 0 };
     lanes.set(root, lane);
   }
   return lane;
 }
+
+/* Scroll below this many pixels is ignored — a micro-adjustment does not change which rows are near
+   the viewport, so there is no point forcing a full layout read for it. Keeps the main thread free
+   during fast D-pad walks and touch scrolls. */
+const SCROLL_DELTA_PX = 4;
 
 function rowHoldsFocus(node) {
   const held = getFocus();
@@ -677,7 +682,13 @@ export function lazyMount(rowNode, { root = null, preload = '1200px' } = {}) {
   }
   const lane = laneFor(root);
   if (!lane.onScroll) {
-    lane.onScroll = () => schedule(lane);
+    lane.onScroll = () => {
+      const now = lane.scroller.scrollTop;
+      const delta = Math.abs(now - lane.lastScroll);
+      if (delta < SCROLL_DELTA_PX) return;
+      lane.lastScroll = now;
+      schedule(lane);
+    };
     lane.scroller.addEventListener('scroll', lane.onScroll, { passive: true });
   }
   lane.preloadPx = Math.max(0, parseFloat(preload) || 1200);
