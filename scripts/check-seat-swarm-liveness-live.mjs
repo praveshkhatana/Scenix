@@ -173,6 +173,12 @@ function seatsFromLog(log, id) {
     priority: 10,
     provenance: { kind: 'manual' },
   }]));
+  // The hub's addon host always merges its seed list (defaultAddons(), seeded from
+  // DEFAULT_ADDONS_FILE = hub/addons.example.json, which carries cinemeta at
+  // v3-cinemeta.strem.io) into whatever ADDONS_FILE names. Point DEFAULT_ADDONS_FILE at an
+  // empty list so this fixture hub mounts only its own add-on and never reaches the internet.
+  const defaultsFile = path.join(addonsDir, 'defaults.json');
+  fs.writeFileSync(defaultsFile, JSON.stringify([]));
 
   // A torrent only becomes playable through a gateway, and the seat the household receives is only decided
   // on a copy that can actually be served. Without this the route answers 404 "no gateway" and the gate
@@ -183,34 +189,48 @@ function seatsFromLog(log, id) {
   // `connect ECONNREFUSED 127.0.0.1:8444` for every copy) — and a second run is exactly what the shared
   // runner does. `pickPort()` is the harness's own allocator and honours `TEST_PORT` when the runner assigns
   // one, so this gate now coexists with its siblings instead of fighting them for a socket.
-  const enginePort = Number(process.env.SEATSWARM_ENGINE_PORT || 0) || await pickPort();
-  const engine = spawn(process.execPath, [
-    path.join(ROOT, 'scripts', 'fake-torrent-engine.mjs'),
-    '--engine-port', String(enginePort),
-    '--file', path.join(ROOT, 'hub', 'media', 'sample.mp4'),
-    '--mbps', '60',
-    '--seeders', '18',
-    // Start the engine already holding all nine copies, so a press meets instant metadata instead of nine
-    // cold magnets. The engine's own note on `--hold` is the reason this is a flag and not the default: with
-    // no `--hold` it knows nothing about a cold hash until a press adds it, which is right for the gates that
-    // test the cold path. Here it is wrong — the walk seats six copies, spends its whole patience asking about
-    // metadata that has not arrived, and answers 503 "no byte of it arrived in 1001ms (cold copy, still
-    // reading)" in roughly one run in three. That is the measurement budget under a cold fixture, not a fact
-    // about the ranking this gate exists to protect, and it made the gate flaky for reasons unrelated to it.
-    // Holding the copies removes the timing lottery without touching a single peer count: `--hold` seeds the
-    // engine's `added` map, so every answer about a hash keeps the shape the other gates already assert.
-    '--hold', COPIES.map((_, i) => hex(i + 1)).join(','),
-  ], { cwd: ROOT, stdio: ['ignore', 'pipe', 'pipe'] });
+  const baseEnginePort = Number(process.env.SEATSWARM_ENGINE_PORT || 0) || await pickPort([Number(process.env.TEST_PORT) || 0]);
+  // `pickPort()`'s probe-then-bind is not atomic: two gates running in parallel can both observe a port as
+  // free and then race to bind it, and the loser's engine dies of `EADDRINUSE`. Retry with a fresh port each
+  // time so a neighbour gate does not red this one.
+  let enginePort = baseEnginePort;
+  let engine = null;
+  let engineReady = null;
   let engineLog = '';
-  engine.stdout.on('data', (b) => { engineLog += b.toString(); });
-  engine.stderr.on('data', (b) => { engineLog += b.toString(); });
-  // The engine binds a beat after it is spawned (measured ~100 ms), and it is a fixed port, not an ephemeral
-  // one, so it can also lose a race with a previous run's socket. Waiting for its `GET /` reachability probe -
-  // the same one the hub's own gateway uses - is the difference between a real ranking failure and a hub that
-  // answered "engine unreachable: ECONNREFUSED" for 45 s while the choice under test was never exercised.
-  const engineReady = await waitForEngine(enginePort, engine, () => engineLog);
+  const maxAttempts = 6;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    const attemptLog = [];
+    engine = spawn(process.execPath, [
+      path.join(ROOT, 'scripts', 'fake-torrent-engine.mjs'),
+      '--engine-port', String(enginePort),
+      '--file', path.join(ROOT, 'hub', 'media', 'sample.mp4'),
+      '--mbps', '60',
+      '--seeders', '18',
+      // Start the engine already holding all nine copies, so a press meets instant metadata instead of nine
+      // cold magnets. The engine's own note on `--hold` is the reason this is a flag and not the default: with
+      // no `--hold` it knows nothing about a cold hash until a press adds it, which is right for the gates that
+      // test the cold path. Here it is wrong — the walk seats six copies, spends its whole patience asking about
+      // metadata that has not arrived, and answers 503 "no byte of it arrived in 1001ms (cold copy, still
+      // reading)" in roughly one run in three. That is the measurement budget under a cold fixture, not a fact
+      // about the ranking this gate exists to protect, and it made the gate flaky for reasons unrelated to it.
+      // Holding the copies removes the timing lottery without touching a single peer count: `--hold` seeds the
+      // engine's `added` map, so every answer about a hash keeps the shape the other gates already assert.
+      '--hold', COPIES.map((_, i) => hex(i + 1)).join(','),
+    ], { cwd: ROOT, stdio: ['ignore', 'pipe', 'pipe'] });
+    engine.stdout.on('data', (b) => { attemptLog.push(b.toString()); engineLog += b.toString(); });
+    engine.stderr.on('data', (b) => { attemptLog.push(b.toString()); engineLog += b.toString(); });
+    engineReady = await waitForEngine(enginePort, engine, () => attemptLog.join(''));
+    if (engineReady.ok) break;
+    const bindFail = /EADDRINUSE/.test(attemptLog.join(''));
+    if (attempt < maxAttempts && bindFail) {
+      try { engine.kill('SIGTERM'); } catch {}
+      enginePort = await pickPort([baseEnginePort, enginePort]);
+      continue;
+    }
+    break;
+  }
   if (!engineReady.ok) {
-    die(new Error(`the fixture torrent engine never came up on 127.0.0.1:${enginePort} (${engineReady.why}); ` +
+    die(new Error(`the fixture torrent engine never came up on 127.0.0.1:${enginePort} (${engineReady && engineReady.why ? engineReady.why : 'unknown'}); ` +
       `the seat cannot be ranked without a gateway.\n--- engine output ---\n${engineLog.slice(-1200)}`));
   }
 
@@ -227,6 +247,7 @@ function seatsFromLog(log, id) {
         TORR_URL: `http://127.0.0.1:${enginePort}`,
         PROBE_ENABLED: '0',
         PROBE_CACHE_ENABLED: '0',
+        DEFAULT_ADDONS_FILE: defaultsFile,
       },
     });
 
