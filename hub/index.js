@@ -4732,6 +4732,57 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
       clearNoByte({ hash: r.hash, fileId: r.fileId });
     } else if (rateIsReal) {
       swarmMbps = swarmMbps ? swarmMbps * 0.6 + got * 0.4 : got;
+      // A low verdict that the measurement itself disproved. The rule above takes the WORST window on
+      // purpose (a hub that measured the average played a copy that stalled 30 s in, and its viewer paid
+      // for that reading), but a swarm does not deliver evenly: it bursts its whole head into window one
+      // and then waits on the pieces the remaining windows were hoping for. When the burst landed in the
+      // cushion the seconds it bought now cover the film the viewer is about to watch — 20.6 MB is 86 s
+      // of a 1.9 Mbps release — the same `prepared-buffered` evidence this function seats an untouched
+      // copy on, just built by the measurement rather than inherited from a warm engine. Measured on the
+      // emulator: the engine handed over 20.6 MB in window one at 134 Mbps, three windows behind it went
+      // quiet, and the press refused the copy out of hand while those bytes sat in RAM — and every press
+      // after that paid the expiry again, since a refused copy is re-measured from cold.
+      //
+      // The decay is deliberately NOT forgiven. `starved` is the one verdict this module trusts about a dying
+      // cushion, and it is gated on far more than a quiet window: `declareStarved` refuses to set it while
+      // the cushion still holds more than `graceSec` of picture ("a deep cushion and a slow window is a
+      // blip the buffer is there to absorb") and refuses it entirely unless a screen was actually reading.
+      // The raw `slowRun` counter is NOT that verdict — it counts the closed windows of the sample this very
+      // measurement is taking, so it is high on every bursty swarm and low on none. Measured on
+      // imdb:tt43655467: a copy that delivered 20.6 MB in window one and then went quiet scored
+      // `slowRun=3` against a 90-second cushion, and testing that counter refused the copy while its own
+      // starve detector had declined to record anything against it.
+      const filled = readahead.statsFor({ hash: r.hash, fileId: r.fileId });
+      const fillSec = filled && Number.isFinite(Number(filled.bufferedSec)) ? Number(filled.bufferedSec) : null;
+      const filledEnough = (filled && Number(filled.bufferedMB) >= readyFloorMB)
+        || (fillSec != null && fillSec >= readySec);
+      const failedOnTheFloor = !!(buffered && buffered.starved) || !!(filled && filled.starved);
+      // `heldNow` is deliberately NOT reused here. It is read from a snapshot the engine's list route gave
+      // the walk before it started, and the engine answers `0 files` while it is still resolving the
+      // metadata of exactly the torrent it then served 20 MB of — measured on imdb:tt43655467, where the
+      // snapshot said unheld and the socket in this copy's own buffer then read 20.6 MB of it. The proof
+      // that the engine serves this file is the bytes the sample itself moved, not a map filled before
+      // the sample ran. A dead engine moves none, so nothing is loosened.
+      const provedThisSample = Number(m && m.bytes) > 0;
+      if (filledEnough && provedThisSample && !failedOnTheFloor
+        && Boolean(needs) && got > 0 && got < needs * speedBar) {
+        log('PLAY SEAT', identity, labelOf(cand), 'evidence=prepared-buffered',
+          'bufferedMB=' + Math.round(filled.bufferedMB * 10) / 10,
+          'bufferedSec=' + (fillSec == null ? '?' : Math.round(fillSec)),
+          'need=' + (needs == null ? '?' : needs.toFixed(1)) + ' Mbps',
+          'worst-window ' + got.toFixed(1) + ' Mbps' + (buffered && buffered.neverMoved ? ' neverMoved' : ''));
+        o.checked = true;
+        o.cached = true;
+        o.bufferedMB = Math.round(filled.bufferedMB * 10) / 10;
+        if (Number.isFinite(needs)) o.neededMbps = Number(needs.toFixed(2));
+        if (Number.isFinite(got)) o.measuredMbps = Number(got.toFixed(2));
+        gateway.clearCold(r.hash);
+        readahead.clearSlow(r.hash);
+        clearNoByte({ hash: r.hash, fileId: r.fileId });
+        out = o; source = cand;
+        clock.mark('walk', Date.now() - walkAt);
+        break;
+      }
       noteRate({ hash: r.hash, fileId: r.fileId }, got, needs);
       log('PLAY RATE MEASURED', identity, labelOf(cand),
         'mbps=' + got.toFixed(1), 'need=' + (needs == null ? '?' : needs.toFixed(1)),

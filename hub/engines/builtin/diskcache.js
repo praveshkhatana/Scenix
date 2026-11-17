@@ -55,12 +55,16 @@ class DiskCache {
       cachedir.ensureDir(this.dir);
       this.fd = fs.openSync(this.file, 'a+');
       const st = fs.fstatSync(this.fd);
+      // Actual allocated bytes (sparse holes don't count): a fresh file has 0 blocks, so resume bits
+      // claiming pieces cannot be credible and are rejected — the cache is treated as empty and the
+      // torrent is re-fetched instead of serving zeros for pieces that were never on disk.
+      const heldBytes = st.blocks * 512;
       if (st.size !== this.map.totalLength) {
         // A file left short by an interrupted run (or created before we knew the length) must be grown
         // before any piece can land at its true offset, or writes past EOF come back as holes.
         fs.ftruncateSync(this.fd, this.map.totalLength);
       }
-      if (resumeBits) {
+      if (resumeBits && credible(this.map, resumeBits, heldBytes)) {
         for (let i = 0; i < this.map.pieceCount; i++) {
           if (bitfield.get(resumeBits, i)) bitfield.set(this.have, i, true);
         }
@@ -147,5 +151,16 @@ class DiskCache {
 }
 
 function len_(a, b) { return b - a; }
+
+/** True only when the pieces claimed by `bits` fit inside the bytes actually held on disk. Sums the
+ * claimed piece byte lengths and refuses when they exceed `heldBytes` — an orphan resume whose data
+ * file was deleted (or never allocated) is not credible and is treated as an empty cache. */
+function credible(map, bits, heldBytes) {
+  let claimed = 0;
+  for (let i = 0; i < map.pieceCount; i++) {
+    if (bitfield.get(bits, i)) claimed += map.lenOfPiece(i);
+  }
+  return claimed <= heldBytes;
+}
 
 module.exports = { DiskCache };

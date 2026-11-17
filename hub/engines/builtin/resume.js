@@ -32,6 +32,10 @@ const HEADER = MAGIC.length + 4 + 4 + 4 + 40; // magic, version, pieceLen, piece
 function save(dir, hash, map, bits) {
   if (!dir || !hash || !map || !bits) return false; // nothing to checkpoint, and no reason to throw
   const file = cachedir.resumeFile(dir, String(hash));
+  const dataFile = cachedir.dataFile(dir, String(hash));
+  let st;
+  try { st = fs.statSync(dataFile); } catch (e) { return false; } // no data file: nothing to resume
+  if (st.size === 0) return false; // empty data file: resume would claim pieces that are not on disk
   try {
     const head = Buffer.alloc(HEADER);
     MAGIC.copy(head, 0);
