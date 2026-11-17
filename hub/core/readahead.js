@@ -943,6 +943,38 @@ function slowFor(who) { const k = keyOf(who); return k ? isSlow(k) : null; }
 function clearSlowFor(who) { const k = keyOf(who); if (k) clearSlow(k); }
 
 /**
+ * What this hub has actually watched a copy do, in the words a refusal needs.
+ *
+ * Why this exists: the picker already measures every copy it seats, and when a copy delivers nothing it
+ * writes "measured 0.0 Mbps over 4080ms" into `tried[]` — a complete, honest diagnosis. What it then did
+ * with that diagnosis was serve the copy anyway as the best of a bad lot, and the viewer spent the next
+ * fifteen seconds finding out on the television. The measurement was never the missing part; the missing
+ * part was a single place that answers, from the cushion's own bookkeeping rather than from a fresh
+ * guess, "has THIS copy ever put a byte on the wire, and for how long have we been asking?".
+ *
+ * `everBytes` is the discriminator that matters and it is deliberately not "rate is low". A copy that
+ * once carried bytes and has now gone quiet is a swarm that stalled — a different fault, with a different
+ * remedy (fail over, as StallBudget.kt already does). A copy that has NEVER carried a byte while this hub
+ * held an open read is a copy that is not there, and saying so is the one thing that turns a generic
+ * "nothing would play this title" into a cause the household can act on.
+ *
+ * Returns null when there is no cushion for this copy at all, which is not evidence either way.
+ */
+function noBytesFor(who) {
+  const copy = get(who);
+  if (!copy) return null;
+  return {
+    everBytes: !!copy.everBytes,
+    askedMs: copy.openedAt ? Math.max(0, Date.now() - copy.openedAt) : null,
+    ttfbMs: copy.ttfbMs,
+    error: copy.error || null,
+    shortReads: copy.shortReads || 0,
+    givenUp: !!copy.givenUp,
+    holds: Math.round((copy.held() / MB) * 10) / 10,
+  };
+}
+
+/**
  * Hosts that answered a real byte request with "not there" — a 4xx out of the origin itself, not our
  * slowness bookkeeping — and how long they stay out of favour. This matters because one addon's links
  * share a host: measured on the live cache, 309 DesiFlix copies sat on a Heroku app that had been
@@ -1973,7 +2005,7 @@ async function cushionUrl(url, headers, opts = {}) {
 
 module.exports = {
   cfg, acquire, get, drop, dropSiblings, noteNeed, isSlow, clearSlow, keyOf, slowFor, clearSlowFor,
-  markDeadHost, deadHostFor, originRefusal,
+  markDeadHost, deadHostFor, originRefusal, noBytesFor,
   sustain, preBuffer, prime, serve, status, wrapInput, parseWho, setSelfOrigin, engineUrlOf, live,
   statsFor, cushionUrl,
 };

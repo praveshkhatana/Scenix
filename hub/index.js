@@ -4070,10 +4070,18 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
   let reminted = false; // one throw-away of the cached stream answer per play press
   const walkAt = Date.now();
   let windowsPaid = 0; // timed measurement windows this press has paid for
+  let deadMeasured = false; // this press already measured a copy at ~0 bytes — stop paying for more
   for (const cand of queue) {
     clock.counts.tries++;
     const addon = addonOf(cand);
     if (!addon || typeof addon.play !== 'function') continue;
+    // A copy already proven dead this session (measured ~0 bytes on an earlier press) is not re-timed:
+    // the strike lives in noByte and the seat order already pushed it behind every live copy. Paying to
+    // re-measure it is the stall the viewer feels.
+    if (provenDead(cand)) {
+      tried.push(labelOf(cand) + ': already proven dead — skipped without re-measuring');
+      continue;
+    }
     const left = deadline - Date.now();
     if (left <= 0) { tried.push('out of time after ' + queue.indexOf(cand) + ' tries'); break; }
     // The label tests, run BEFORE paying for the mint. Asking an aggregator for an address costs
@@ -4573,7 +4581,8 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
     // and at least one window actually paid, the copies still unjudged keep their seat in Quality and are
     // named in tried[] — the walk simply stops opening new windows over them.
     if (windowsPaid >= 1 && clock.counts.tries > 1
-      && Date.now() - walkAt > PLAY_MEASURE_BUDGET_MS) {
+      && Date.now() - walkAt > PLAY_MEASURE_BUDGET_MS
+      && !deadMeasured) {
       tried.push(labelOf(cand) + ': not timed in this press — ' + windowsPaid
         + ' other ' + (windowsPaid === 1 ? 'copy was' : 'copies were')
         + ' measured and this press has spent its ' + PLAY_MEASURE_BUDGET_MS + 'ms of measuring');
@@ -4746,8 +4755,17 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
       // A look this long that produced nothing is evidence the file itself is not in the swarm — the
       // season pack that is warm in metadata while its later episodes are unseeded is the measured case.
       // Record it so the next press seats the copy behind the ones that have not failed, instead of
-      // spending the same four seconds proving the same thing again.
-      if (m.ms >= 3000 && (m.windows || []).length >= 2) noteNoByte({ hash: r.hash, fileId: r.fileId }, m.ms);
+      // spending the same four seconds proving the same thing again. Zero bytes over any paid window is
+      // itself a dead signal — do not wait for a particular elapsed time, because under load each
+      // measurement window is shorter and the strike would never reach the seat order before the next
+      // press. The strike expires after PLAY_NOBYTE_WINDOW_MS (90 s), so a cold-but-real copy gets a
+      // fresh try on the viewer's next retry.
+      if (m.bytes === 0) {
+        deadMeasured = true;
+        noteNoByte({ hash: r.hash, fileId: r.fileId }, m.ms);
+      } else if (m.ms >= 3000 && (m.windows || []).length >= 2) {
+        noteNoByte({ hash: r.hash, fileId: r.fileId }, m.ms);
+      }
       o.warming = true;
       o.measuredBytes = 0;
       o.neededMbps = Number.isFinite(needs) ? Number(needs.toFixed(2)) : null;
@@ -4800,6 +4818,13 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
       o.checked = true;
       if (m.probe) o.probe = m.probe;
       o.measuredBytes = m.bytes || 0;
+      // A copy that delivered zero bytes over a paid window is proven dead this press:
+      // record the strike so the next press does not pay to measure it again, and tell
+      // the walk to keep measuring the remaining copies instead of serving an unmeasured one.
+      if (m.bytes === 0) {
+        deadMeasured = true;
+        noteNoByte({ hash: r.hash, fileId: r.fileId }, m.ms);
+      }
       o.slow = true;
       o.neededMbps = Number(needs.toFixed(2));
       o.measuredMbps = Number(got.toFixed(2));
@@ -4839,7 +4864,16 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
     size: Number(f.cand && f.cand.sizeBytes) || Infinity,
   }));
   scored.sort((x, y) => (y.bytes - x.bytes) || (y.seeders - x.seeders) || (x.size - y.size));
-  const fallback = (scored[0] && scored[0].f) || lastResort;
+  // The sort above prefers the copy that moved the most bytes, and a copy that moved ZERO bytes is still
+  // eligible. That is the whole defect: a copy this press watched deliver nothing, over a window it paid
+  // for, is not "the best of a bad lot" — it is a copy the hub has already proven cannot carry the
+  // picture, and handing it over spends the viewer's patience twice (once measuring it, once discovering
+  // it on the TV). It stays a legal answer only when nothing at all is known against it: a missing
+  // `measuredBytes` means no timed window ever ran on this seat, which is an absence of evidence and not
+  // evidence of absence.
+  const priced = scored.find((x) => (x.f.o && x.f.o.measuredBytes) > 0) || null;
+  const unpriced = scored.find((x) => !(x.f.o && x.f.o.measuredBytes > 0)) || null;
+  const fallback = (priced && priced.f) || (unpriced && unpriced.f) || lastResort;
   if (!out && !fallback && magnetOnly && !explicit) {
     // This is the honest end of the adult/late-night report: every copy the hub found is a torrent,
     // and this hub has no way to turn one into an address the TV can open. It is a capability fact,
@@ -4932,6 +4966,49 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
     } };
   }
   if (!out && fallback) {
+    // Every copy on this title was priced and none of them can carry it. Serving the least-bad one is how
+    // a measured 0.0 Mbps copy reached a television and froze 73 minutes into a film. A 0 Mbps measurement
+    // is not a slow copy, it is a copy that is not there; the difference between this and the warming
+    // answer is that warming is a promise time can keep and this is not.
+    const fb = fallback.o || {};
+    const fbMbps = Number(fb.measuredMbps);
+    const fbNeed = Number(fb.neededMbps);
+    const neverMoved = !(Number(fb.measuredBytes) > 0);
+    // 0.35 is MIN_TRUSTED_MBPS from hub/core/readahead.js, which already justifies the number: below it an
+    // estimate is not a rate. Deliberately NOT `fbMbps < fbNeed` — a copy measuring 0.9 Mbps against a
+    // 0.8 Mbps need is genuinely watchable and must still be served. Only the "effectively nothing" band
+    // is refused, because only that band is certain to freeze the picture.
+    const fbBytes = fb.measuredBytes !== undefined ? Number(fb.measuredBytes) : -1;
+    // Refuse a copy that delivered zero bytes over a paid window even when measuredMbps was
+    // never resolved because the press spent its budget on an earlier seat. A copy that
+    // never moved a byte is proven dead, not merely unmeasured. An unmeasured copy
+    // (measuredBytes never set) is not refused here — it simply has no verdict yet.
+    if ((Number.isFinite(fbMbps) && fbMbps < 0.35 && Number.isFinite(fbNeed)) || (fb.measuredBytes !== undefined && fbBytes === 0)) {
+      const label = labelOf(fallback.cand);
+      tried.push(label + ': measured ' + fbMbps.toFixed(1) + ' Mbps against the ~' + fbNeed.toFixed(1)
+        + ' Mbps this file needs — the best of ' + tried.length + ' copies this press priced');
+      log('PLAY ALL COPIES DEAD', identity, labelOf(fallback.cand),
+        'mbps=' + fbMbps.toFixed(1), 'need=' + fbNeed.toFixed(1),
+        'tried=' + tried.length, 'neverMoved=' + neverMoved);
+      // 404 and not 503 on purpose: a 503 invites the app's warming retry loop, and the app retrying
+      // re-measures the same dead copies for another twenty seconds. A 404 ends the press in an error card
+      // that names the cause, which is what the client's `deadCopyCheck` path already renders.
+      return { status: 404, body: {
+        error: 'every copy of this title was measured and none of them is delivering it',
+        code: neverMoved ? 'copies-silent' : 'copies-too-slow',
+        identity, title: kept.title || null, tried,
+        detail: 'The hub opened ' + tried.length + ' copies of this title and timed them. The best one, '
+          + label + ', delivered ' + fbMbps.toFixed(1) + ' Mbps over ' + Math.round(PLAY_MEASURE_BUDGET_MS / 1000)
+          + 's of measuring while this file needs about ' + fbNeed.toFixed(1) + ' Mbps to play without'
+          + ' stopping. ' + (neverMoved
+            ? 'None of them sent the hub a single byte.'
+            : 'They are sending bytes, just not enough of them.'),
+        nextAction: tierAdvice(clock.quality)
+          || 'Try another copy in Quality, or add a source that will serve this hub.',
+        quality: qualityBody(clock.quality),
+        alternatives: listAlternatives(candidates, fallback.cand, kept.title, ep),
+      } };
+    }
     out = fallback.o;
     source = fallback.cand;
     tried.push('nothing better than ' + labelOf(source));

@@ -11,9 +11,12 @@
  * `{action:'add'}` / `{action:'get'}`, and `GET /play/{hash}/{fileId}` as the seekable byte stream.
  *
  * Because it is ours, it can also do things a real swarm will not do on request: answer metadata late
- * (`--metadata-ms`), serve at a fixed rate no matter how fast the disk is (`--mbps`), or refuse to send a
- * single byte (`--silent`) — which is how a test proves the hub's cushioning and its honest failure paths
- * instead of hoping a swarm behaves one afternoon.
+ * (`--metadata-ms`), serve at a fixed rate no matter how fast the disk is (`--mbps`), refuse to send a
+ * single byte (`--silent`), or send a fast burst and then go quiet with the socket still open
+ * (`--burst-mb`) — which is how a test proves the hub's cushioning and its honest failure paths instead
+ * of hoping a swarm behaves one afternoon. `--burst-mb` exists because that last shape is the one that
+ * stalled a real television: a copy whose sample AVERAGED 17.59 Mbps while delivering nothing after the
+ * first second.
  *
  * It also carries a second role: `--addon-port` serves a two-title fixture add-on over the Stremio addon
  * protocol, so a whole play decision can be tested with nothing but this process.
@@ -36,6 +39,15 @@ const NO_SWARM = process.argv.includes('--no-swarm');   // a swarm that never st
 const METADATA_MS = Number(arg('metadata-ms', 0));      // pretend the swarm is slow to hand over names
 const MBPS = Number(arg('mbps', 0));                    // 0 = as fast as the loopback allows
 const SILENT = flag('silent');                          // headers answer, bytes never do
+// The live shape that stalled a real television: a fast burst, then the swarm goes quiet with the socket
+// still open. Measured on the owner's hub, `imdb:tt34890576` served a copy whose sample read
+// `mbps=0.0 avg=17.59 windows=[{1075ms,66.8},{1002ms,0},{1000ms,0},{986ms,0}]` — the average said 17.59
+// Mbps and the copy delivered nothing at all after the first second. `--silent` cannot express this (it
+// never sends a byte), and `--mbps` cannot either (it sustains its rate forever), which is why the hub's
+// min-of-valid-windows verdict had no offline fixture. `--burst-mb` writes N MB as fast as loopback
+// allows, then holds the socket open and silent for the rest of the press.
+const BURST_MB = Number(arg('burst-mb', 0));             // MB to send fast, then go silent
+const BURST_HOLD_MS = Number(arg('burst-hold-ms', 30000)); // how long to hold the socket after the burst
 const REFUSE_READ = flag('refuse-read');            // names the copy in its listing, then 404s the byte route
 const SEEDERS = Number(arg('seeders', 12));
 // OPT-IN per hash, EMPTY BY DEFAULT: `--hold <hash>[,<hash>…]` starts the engine already holding those
@@ -108,6 +120,37 @@ function servePlay(req, res, hash, fileId) {
   }
   const d = data();
   const total = d.length;
+  // The burst-then-silent host. Response headers first, then N MB as fast as loopback allows, then the
+  // socket stays open and NOTHING else ever arrives. This is the one host shape that makes the hub's
+  // min-of-valid-windows verdict visible from outside: average in the tens of Mbps, every later window 0.
+  if (BURST_MB > 0) {
+    res.writeHead(200, {
+      'content-type': 'video/x-matroska',
+      'accept-ranges': 'bytes',
+      // Deliberately the whole file, exactly as `--silent` does: the host claims there is a film here and
+      // then declines to send it, so the hub cannot call the copy short, only silent.
+      'content-length': total,
+    });
+    const want = Math.min(total, Math.round(BURST_MB * 1024 * 1024));
+    const step = 64 * 1024;
+    let sent = 0;
+    const burst = () => {
+      if (sent >= want) {
+        // The burst is done. Hold the socket open, silent, until the test tears it down. `--silent` holds
+        // forever and never sends anything; this holds forever and has already sent something, which is
+        // precisely the state that fooled the average-based reading of a copy's health.
+        return;
+      }
+      const take = Math.min(step, want - sent);
+      res.write(d.subarray(sent, sent + take));
+      sent += take;
+      setImmediate(burst);
+    };
+    const timer = setTimeout(() => { try { res.destroy(); } catch (e) {} }, BURST_HOLD_MS);
+    req.on('close', () => { clearTimeout(timer); res.destroy(); });
+    burst();
+    return;
+  }
   const range = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range || '');
   let start = 0;
   let end = total - 1;

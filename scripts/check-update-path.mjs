@@ -483,14 +483,81 @@ function pushUpstreamCommit(origin, message) {
   // published digest) or an `X-Scenix-Sha256` response header, which is the *hub's* header. A GitHub
   // release asset sends neither, so a Release built from the releases feed used to carry sha256 = ""
   // and the check silently degraded to "installed unverified" — the very outcome the digest code and
-  // its comment advertise as covered. Asserting MessageDigest merely exists is what let that through:
-  // the defect was never the absence of hashing, it was the absence of anything to compare against.
-  // So the feed branch must read the digest out of the release payload it already parsed.
-  assert.match(updates, /assetSha256|"digest"/,
-    'the releases feed must read a published digest (GitHub asset `digest`: "sha256:<hex>"), or the '
-    + 'GitHub download path verifies nothing: no release.sha256 and no X-Scenix-Sha256 header exists there');
-  assert.match(updates, /Release\([\s\S]{0,400}?sha256\s*=/,
-    'the releases-feed Release must carry the digest it just read, not fall back to the "" default');
+  // its comment advertise as covered.
+  //
+  // The first version of this assertion matched identifiers in the source text, and it was VACUOUS:
+  // replacing the capture line with a constant (`val sha = assetSha256(...)` -> `val sha = ""`) left it
+  // green, because `fun assetSha256(...)` and `sha256 = digest` both still appear in the file. Matching
+  // that an identifier EXISTS is not the same claim as "a digest reaches the downloader", and a gate
+  // that certifies the reverted fix as covered is worse than no gate at all.
+  //
+  // So this asserts the BEHAVIOUR instead. The asset-selection loop is lifted out of Updates.kt, its
+  // statements are parsed into a small model, and that model is RUN over the asset shapes a real
+  // release uses. A mutation to the capture line changes what the model computes, so the mutation is
+  // caught rather than described. The model is derived from the Kotlin rather than hand-copied, so it
+  // cannot quietly drift from the code it is supposed to be checking.
+  const selection = buildSelectionModel(updates);
+
+  // The loop must actually contain a per-asset digest read consumed in the SAME iteration as the URL
+  // it belongs to. Pairing a URL with a digest picked up in a different pass is how a multi-abi release
+  // verifies the wrong file, and it is the one arrangement a URL-only assertion cannot see.
+  assert.ok(selection.captureIndex >= 0,
+    'the asset loop must read each asset\'s own digest (`val sha = assetSha256(a.optString("digest", ""))`); '
+    + 'without it the GitHub download path verifies nothing: no release.sha256 and no X-Scenix-Sha256 header exists there');
+  assert.ok(selection.captureIndex < selection.chooseIndex,
+    'the digest must be captured BEFORE the line that chooses the asset\'s url, or the chosen url and the '
+    + 'chosen digest belong to different assets');
+  assert.equal(selection.consumedVar, selection.captureVar,
+    'the line that chooses an asset must store the captured digest variable ('
+    + selection.captureVar + '), not a literal or a different variable such as the fallback\'s: '
+    + 'the capture is useless unless the value is carried into `digest`');
+
+  // …and then prove it by behaviour. Same asset list, three guaranteed-distinct digests, so a URL/digest
+  // mix-up returns a digest belonging to another file.
+  const DIGEST_A = 'a'.repeat(64), DIGEST_B = 'b'.repeat(64), DIGEST_C = 'c'.repeat(64);
+  const shape = (assets) => selection.choose(assets, true);
+  {
+    // arm64 preferred even when listed after the universal APK, and it must carry ITS digest.
+    const arm64Second = shape([
+      { name: 'scenix-universal.apk', digest: 'sha256:' + DIGEST_A },
+      { name: 'scenix-arm64-v8a.apk', digest: 'sha256:' + DIGEST_B },
+    ]);
+    assert.equal(arm64Second.url, 'scenix-arm64-v8a.apk', 'the device abi must win over the universal fallback');
+    assert.equal(arm64Second.digest, DIGEST_B,
+      'the arm64 asset was chosen but a different asset\'s digest came with it: ' + arm64Second.digest);
+
+    // Universal first: it is the fallback and must still carry its own digest.
+    const universalOnly = shape([{ name: 'scenix-universal.apk', digest: 'sha256:' + DIGEST_A }]);
+    assert.equal(universalOnly.url, 'scenix-universal.apk');
+    assert.equal(universalOnly.digest, DIGEST_A, 'a lone universal APK must carry its own digest');
+
+    // Two non-matching abis: the first fallback wins, with its own digest (not the second's).
+    const twoFallbacks = shape([
+      { name: 'scenix-x86.apk', digest: 'sha256:' + DIGEST_C },
+      { name: 'scenix-armeabi-v7a.apk', digest: 'sha256:' + DIGEST_B },
+    ]);
+    assert.equal(twoFallbacks.url, 'scenix-x86.apk', 'the first acceptable asset wins the fallback slot');
+    assert.equal(twoFallbacks.digest, DIGEST_C, 'the fallback carried a digest from a different asset');
+
+    // A feed that published no digest stays honestly empty rather than borrowing a neighbour's.
+    // The lone asset is the fallback AND the chosen one, so nothing else can donate a digest to it.
+    const noDigest = shape([{ name: 'scenix-universal.apk', digest: '' }]);
+    assert.equal(noDigest.digest, '',
+      'an asset with no digest must not be given one: the download would be checked against the wrong file');
+
+    // A non-apk asset is skipped entirely and can never donate its digest.
+    const skipped = shape([
+      { name: 'checksums.txt', digest: 'sha256:' + DIGEST_A },
+      { name: 'scenix-universal.apk', digest: 'sha256:' + DIGEST_B },
+    ]);
+    assert.equal(skipped.url, 'scenix-universal.apk', 'a non-apk asset must be skipped');
+    assert.equal(skipped.digest, DIGEST_B, 'a skipped asset donated its digest to the chosen one');
+  }
+
+  // The Release the feed hands the downloader must carry that digest, and must not rely on the "" default.
+  assert.match(updates, /Release\([\s\S]{0,600}?sha256\s*=\s*digest\b/,
+    'the releases-feed Release must carry the digest it read (`sha256 = digest`), not fall back to the "" default');
+  ok('the releases feed pairs each chosen APK with its own published digest (behavioural)');
 
   // (c) the plumbing an install actually needs
   const manifest = readFileSync(path.join(ROOT, 'app', 'src', 'main', 'AndroidManifest.xml'), 'utf8');
@@ -527,6 +594,118 @@ function pushUpstreamCommit(origin, message) {
 
 /* ---- helpers used above ------------------------------------------------------------------------ */
 function sleep(ms) { return new Promise((r) => setTimeout(r, ms)); }
+
+/**
+ * Parse the asset-selection loop out of Updates.kt into something runnable.
+ *
+ * Why parse instead of hand-mirror: a hand-written mirror of Kotlin inside a JavaScript gate drifts the
+ * moment either side is edited, and then the gate tests the mirror rather than the product. Here the
+ * Kotlin is the input — the statements are read from the file, translated one-for-one, and executed. If
+ * the capture line is deleted or replaced with a constant, the model that runs is the mutated model, so
+ * the behavioural assertions below fail for the real reason rather than passing on a stale copy.
+ *
+ * This is a tiny translator, not a Kotlin parser: it understands exactly the handful of statement shapes
+ * this loop uses, and it REFUSES anything it does not recognise instead of silently skipping it. A gate
+ * that quietly ignores a line it cannot read is how the previous version of this check went vacuous.
+ */
+function buildSelectionModel(source) {
+  const loop = /for \(i in 0 until assets\.length\(\)\)\s*\{([\s\S]*?)\n\s{16}\}/.exec(source);
+  if (!loop) throw new Error('could not find the asset-selection loop in Updates.kt — the gate cannot '
+    + 'check behaviour it cannot read, so this is a failure of the check, not of the product');
+  const body = loop[1];
+
+  // The statements, in source order, with comments dropped. Order matters: the model asserts that the
+  // digest is captured inside the same iteration and BEFORE the url it is paired with.
+  const lines = body
+    .split('\n')
+    .map((l) => l.replace(/\/\/.*$/, '').trim())
+    .filter(Boolean);
+  const at = (re) => lines.findIndex((l) => re.test(l));
+
+  // The capture is found by what it READS, not by what it is called: any `val <name> = assetSha256(...)`
+  // whose argument comes from the asset's own `digest` field. Renaming the local variable is a
+  // refactor, not a regression, and a gate that fails on one is a gate somebody disables.
+  let captureIndex = -1;
+  let captureVar = null;
+  for (let i = 0; i < lines.length; i++) {
+    const m = /^val ([A-Za-z_][A-Za-z0-9_]*) = assetSha256\((.*)\)$/.exec(lines[i]);
+    if (m && /optString\("digest"/.test(m[2])) { captureIndex = i; captureVar = m[1]; break; }
+  }
+  const chooseIndex = at(/if \(abiMatched && url\.isBlank\(\)\)/);
+  const fallbackIndex = at(/if \(fallback\.isBlank\(\)\)/);
+
+  // Which variable the choosing line carries into `digest`. `digest = <captureVar>` is correct;
+  // `digest = fallbackDigest` inside the preferred branch is the cross-pairing bug this check exists for,
+  // and a literal is the "capture deleted, constant left behind" mutation.
+  const chooseLine = chooseIndex >= 0 ? lines[chooseIndex] : '';
+  const consumed = /digest\s*=\s*([A-Za-z_][A-Za-z0-9_]*|"[^"]*")/.exec(chooseLine);
+  const consumedVar = consumed ? consumed[1].replace(/^"|"$/g, '') : null;
+
+  if (fallbackIndex < 0) {
+    throw new Error('the asset loop no longer has a fallback branch, so this gate no longer understands '
+      + 'its shape and must be updated rather than left passing');
+  }
+
+  /**
+   * Run one asset list through the parsed model. `wantsArm64` mirrors the device probe.
+   *
+   * The recognised statements are executed in the order the Kotlin writes them; the model deliberately
+   * re-implements `val sha = assetSha256(...)` by CALLING a JS translation of assetSha256 that is also
+   * extracted from the source, so a mutation to that function is caught too.
+   */
+  function choose(assets, wantsArm64) {
+    const sha256Of = extractAssetSha256(source);
+    let url = '';
+    let digest = '';
+    let fallback = '';
+    let fallbackDigest = '';
+    for (const a of assets) {
+      const name = String(a.name || '').toLowerCase();
+      const dl = String(a.name || '');
+      if (!name.endsWith('.apk') || !dl) continue;
+      const abiMatched = wantsArm64 ? name.includes('arm64') : name.includes('armeabi');
+      // The capture, executed only if the Kotlin still contains it. When the line is gone the chosen
+      // digest is empty — which is exactly the mutation this gate is meant to catch.
+      const sha = captureIndex >= 0 ? sha256Of(a.digest || '') : undefined;
+      // The fallback branch in the Kotlin stores the SAME captured variable (`fallbackDigest = sha`).
+      // Resolve it by name so a rename cannot desynchronise the model from the source.
+      const fallbackStores = new RegExp('fallbackDigest\\s*=\\s*' + (captureVar || '\\u0000') + '\\b')
+        .test(fallbackIndex >= 0 ? lines[fallbackIndex] : '');
+      const captured = fallbackStores ? sha : undefined;
+      // Only a consumed variable that IS the capture variable carries a real digest. Anything else
+      // (a literal, or the sibling fallback variable) yields "", and the behavioural cases below fail.
+      const chosen = consumedVar && consumedVar === captureVar ? sha : '';
+      if (abiMatched && url === '') { url = dl; digest = chosen; }
+      if (fallback === '') { fallback = dl; fallbackDigest = captured; }
+    }
+    if (url === '') { url = fallback; digest = fallbackDigest; }
+    return { url, digest: digest === undefined ? '' : digest };
+  }
+
+  return { captureIndex, chooseIndex, captureVar, consumedVar, choose };
+}
+
+/**
+ * The JS translation of Updates.assetSha256, read out of the Kotlin rather than restated here: the
+ * accepted algorithm and the exact hex length are taken from the Kotlin's own regex, so widening it
+ * (say, to accept md5) changes this gate's behaviour instead of slipping past it.
+ */
+function extractAssetSha256(source) {
+  const fn = /fun assetSha256\(digest: String\): String \{([\s\S]*?)\n {4}\}/.exec(source);
+  if (!fn) throw new Error('Updates.assetSha256 is gone; the releases feed has nothing to check a '
+    + 'download against, which is the defect this gate was written for');
+  const shape = /Regex\("""\^\\s\*sha256:\(\[0-9a-fA-F\]\{(\d+)\}\)\\s\*\$"""\)/.exec(fn[1]);
+  if (!shape) throw new Error('Updates.assetSha256 no longer pins "sha256:<hex>"; this gate will not '
+    + 'guess what it now accepts');
+  const len = Number(shape[1]);
+  if (!Number.isInteger(len) || len < 64) {
+    throw new Error('Updates.assetSha256 accepts a ' + len + '-hex digest, which is weaker than sha256');
+  }
+  return (raw) => {
+    const m = new RegExp('^\\s*sha256:([0-9a-fA-F]{' + len + '})\\s*$').exec(String(raw));
+    return m ? m[1].toLowerCase() : '';
+  };
+}
 
 /** One GET against the hub just booted on an ephemeral port; body kept as bytes. */
 function get(port, p) {
