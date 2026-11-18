@@ -571,6 +571,30 @@ class ShelfActivity : Activity() {
         }
     }
 
+    /**
+     * The strip must never print the same word twice. [shortLabel] collapses a long hub row title to
+     * one word, which quietly merges different rows - "Popular on Netflix" and "Popular this week"
+     * both become POPULAR - and a strip reading POPULAR · POPULAR · FEATURED · FEATURED tells the
+     * viewer nothing about what either tab opens. A repeated label therefore borrows the next word of
+     * its own title; only when even that collides does it take a number.
+     */
+    private fun distinctLabels(shelves: List<Shelf>): List<Shelf> {
+        val seen = HashMap<String, Int>()
+        return shelves.map { shelf ->
+            val base = shortLabel(shelf.label)
+            var label = base
+            if ((seen[base] ?: 0) > 0) {
+                val extra = shelf.label.split(' ').drop(1)
+                    .firstOrNull { it.isNotBlank() && !it.all { c -> !c.isLetterOrDigit() } }
+                    ?.let { shortLabel(it) }
+                if (extra != null && extra != base) label = "$base $extra"
+            }
+            val n = (seen[label] ?: 0) + 1
+            seen[label] = n
+            shelf.copy(label = if (n > 1) "$label ${n - 1}" else label)
+        }
+    }
+
     // ---- the strip and rail ---------------------------------------------------------------------
 
     private fun buildShelves(list: List<Shelf>) {
@@ -585,9 +609,9 @@ class ShelfActivity : Activity() {
         // long enough to look like an ANR. The rail only ever shows a screenful, so each shelf is
         // capped here - deeper rows keep their "see all" depth on the hub, the browser page does
         // not need it.
-        val capped = list.map { shelf ->
+        val capped = distinctLabels(list.map { shelf ->
             if (shelf.cards.size <= 36) shelf else shelf.copy(cards = shelf.cards.take(36))
-        }
+        })
         val all = LinkedHashMap<String, Card>()
         for (shelf in capped) {
             var n = 0
@@ -902,7 +926,12 @@ class ShelfActivity : Activity() {
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
         when (keyCode) {
             KeyEvent.KEYCODE_MENU -> {
-                startActivity(Intent(this, SettingsActivity::class.java).putExtra(SettingsActivity.EXTRA_PROFILE, profileId))
+                // The legend at the foot of this page reads "≡ SECTIONS", and for two builds MENU
+                // opened Settings instead - a key that promises one door and walks you through
+                // another. MENU now does what the legend says: it opens the same zone panel that
+                // pressing LEFT on the first tile opens. Settings stays where it always was, as a
+                // door inside that panel and in the top bar.
+                leftRail.open(zone)
                 return true
             }
             KeyEvent.KEYCODE_BUTTON_L1 -> {
