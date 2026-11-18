@@ -7,6 +7,7 @@ import android.os.Bundle
 import android.text.InputFilter
 import android.text.InputType
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
@@ -18,17 +19,35 @@ import com.scenix.tv.core.AppContext
 import com.scenix.tv.core.Motion
 import com.scenix.tv.core.Screens
 import com.scenix.tv.core.Focus
+import com.scenix.tv.core.TvKeypad
 import com.scenix.tv.core.Views
 
 /**
  * One native text field, for the few settings that are genuinely text: an add-on or source-pack URL,
  * a Debrid token, a playlist address. It is deliberately a separate screen rather than a dialog so
- * the platform IME has the whole panel, the D-pad can walk its keys, and Back always means cancel.
+ * the D-pad can walk its keys and Back always means cancel.
+ *
+ * The typing itself belongs to [TvKeypad], the shared remote keypad. This class of set raises no soft
+ * keyboard for a focused EditText at all, which left this field readable but impossible to fill. The
+ * field stays a real EditText as the display of what has been entered: only the phantom IME is switched
+ * off, so a hardware keyboard (a desktop, an ADB session) can still type straight into it, ENTER and
+ * space included.
  */
 class TextEntryActivity : Activity() {
 
     private lateinit var app: AppContext
     private lateinit var field: EditText
+
+    /** The accept control. Focus lands back here whenever the keypad sheet closes. */
+    private lateinit var accept: TextView
+
+    private var promptTitle = "Enter a value"
+
+    /** The PIN variant keeps its digits-only contract even though the keypad grid can type anything. */
+    private var numericPin = false
+
+    /** One sheet at a time: a stray OK must not stack a second keypad over the first. */
+    private var keypadOpen = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -38,7 +57,8 @@ class TextEntryActivity : Activity() {
         val value = intent?.getStringExtra(EXTRA_VALUE).orEmpty()
         val hint = intent?.getStringExtra(EXTRA_HINT).orEmpty()
         val plainText = intent?.getBooleanExtra(EXTRA_PLAIN_TEXT, false) == true
-        val numericPin = intent?.getBooleanExtra(EXTRA_NUMERIC_PIN, false) == true
+        numericPin = intent?.getBooleanExtra(EXTRA_NUMERIC_PIN, false) == true
+        promptTitle = title.ifBlank { promptTitle }
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -46,7 +66,7 @@ class TextEntryActivity : Activity() {
             if (wall != null) background = wall else setBackgroundColor(app.theme.bg)
             setPadding(app.theme.gutter, app.theme.px(42f), app.theme.gutter, app.theme.px(34f))
         }
-        root.addView(Views.text(app, "li", 30f, app.theme.ink, title.ifBlank { "Enter a value" }, bold = true))
+        root.addView(Views.text(app, "li", 30f, app.theme.ink, promptTitle, bold = true))
         if (hint.isNotBlank()) {
             root.addView(Views.text(app, "meta", 18f, app.theme.ink3, hint, maxLines = 2),
                 LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {

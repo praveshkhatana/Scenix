@@ -274,3 +274,213 @@
    must be out of the pointer path entirely, not merely transparent — an invisible full-screen layer is
    exactly what a phone tap lands on. */
 .boot.gone { visibility: hidden; pointer-events: none; }
+
+/* ==========================================================================
+   Phones and small tablets — the tier that measures itself against the viewport
+
+   Every rule above this point sizes the interface in TV pixels multiplied by `--s`, and `--s` bottoms out
+   at 0.72 on a phone (js/theme.js `computeScale`: base = min(w/1920, h/1080), floored for portrait). That
+   is the whole mobile problem: nothing is wrong with the TV geometry, it is simply being asked to describe a
+   390 px screen. Measured on the live hub at 390x844 under the shipped scenix-ps5 pack, before this block:
+
+     - the billboard was 562 px of an 844 px viewport — 67% of the screen before any catalogue appeared;
+     - a poster tile came out 346 px wide, so every shelf showed 1.06 cards and 17 shelves ran 7070 px deep;
+     - no shelf had a snap point (`scroll-snap-type: none` everywhere in the codebase), so a flick settled
+       with half a tile under the thumb;
+     - a card's title exists only while the card is focused or hovered (`.card .ctitle { opacity: 0 }`,
+       revealed by `.card.foc` / `:hover`) and a touchscreen does either, so shelves were unnamed art;
+     - badges rendered at 8.64 px and secondary text at 10.8 px;
+     - the search field's text measured 15.84 px inside a 21 px-tall box, and Safari zooms the whole page
+       when a focused field is set smaller than 16 px;
+     - the modal box is `var(--modal-w)` = 780 canvas px = 561 px, wider than the viewport, centred by a
+       `place-content: center` grid, so a PIN pad lost its left and right edges;
+     - nothing overflowed horizontally only because `.screen` sets `overflow-x: hidden` — the page was
+       masking the problem, not laying itself out to fit.
+
+   Two tiers, both width-gated so a television (>=1280) and a desktop window keep what the packs author:
+
+     <=900px  compact chrome, type floors, viewport-derived cards, snap shelves, phone-keyboard forms
+     <=620px  one-hand: two tiles across a shelf, hero capped to the real viewport
+
+   `!important` is used only where js/theme.js writes the same custom property as an inline style on <html>
+   — the same reason app.css's own phone gutter carries it — and on the two heights a pack authors from its
+   own tokens. Nothing here hides a control to make a layout fit.
+   ========================================================================== */
+
+@media (max-width: 900px) {
+  /* ---- scale: the numbers a hand at arm's length can read and press ---- */
+  :root {
+    /* index.html asks for `viewport-fit=cover`, so y=0 is under the status bar. Every screen reserves room
+       for the bar through `--nav-h`; putting the inset in the token moves the whole page with it instead of
+       shifting the bar alone out of step with the content under it. */
+    --gutter: clamp(14px, 4vw, 34px) !important;
+    --row-gap: clamp(18px, 5vw, 44px) !important;
+    --nav-h: calc(clamp(52px, 14vw, 62px) + env(safe-area-inset-top, 0px)) !important;
+    --touch-min: 44px;
+    --modal-w: min(92vw, calc(780px * var(--s))) !important;
+
+    /* Display type shrinks with the viewport but never below what a phone can read; body text gets a floor
+       only, so a theme that ships larger type keeps it. The right-hand term is app.css's authored default,
+       which is also what each token falls back to, so no size here can exceed what the theme asked for. */
+    --t-brand: max(20px, calc(34px * var(--s))) !important;
+    --t-nav: max(14px, calc(22px * var(--s))) !important;
+    --t-mark: min(max(26px, 7vw), calc(40px * var(--s))) !important;
+    --t-h1: min(max(30px, 8.5vw), calc(104px * var(--s))) !important;
+    --t-h2: min(max(22px, 6vw), calc(56px * var(--s))) !important;
+    --t-h3: min(max(18px, 4.6vw), calc(34px * var(--s))) !important;
+    --t-sub: max(14.5px, calc(24px * var(--s))) !important;
+    --t-mat: max(13px, calc(26px * var(--s))) !important;
+    --t-button: max(15.5px, calc(26px * var(--s))) !important;
+    --t-chip: max(13.5px, calc(20px * var(--s))) !important;
+    --t-row-title: min(max(17px, 4.4vw), calc(32px * var(--s))) !important;
+    --t-explore: max(13.5px, calc(18px * var(--s))) !important;
+    --t-caption: max(13.5px, calc(19px * var(--s))) !important;
+    --t-meta: max(12.5px, calc(17px * var(--s))) !important;
+    --t-badge: max(11px, calc(15px * var(--s))) !important;
+    --t-li: max(15.5px, calc(22px * var(--s))) !important;
+    --t-li-meta: max(13px, calc(20px * var(--s))) !important;
+    --t-readout: max(14px, calc(20px * var(--s))) !important;
+    /* A field under 16 px makes iOS focus the control and zoom the page, which then stays zoomed. */
+    --t-field: max(16px, calc(22px * var(--s))) !important;
+    --t-profile: max(18px, calc(32px * var(--s))) !important;
+    --t-key: max(22px, calc(48px * var(--s))) !important;
+    --t-panel-title: max(17px, calc(26px * var(--s))) !important;
+    --t-panel-row: max(15px, calc(23px * var(--s))) !important;
+    --t-panel-note: max(13px, calc(18px * var(--s))) !important;
+
+    /* One column count drives every rail, grid and wall at this width, so a card can never be wider than
+       the screen that is showing it. `--m-w` is the resulting tile width. */
+    --m-cols: 3;
+    --m-gap: clamp(9px, 2.6vw, 15px);
+    --m-w: calc((100vw - 2 * var(--gutter) - (var(--m-cols) - 1) * var(--m-gap)) / var(--m-cols));
+  }
+
+  /* ---- shelves: sized from the viewport, ratio kept from the theme ----
+     A pack's height token is paired with its own width token, so dividing one by the other gives the ratio
+     the theme authored (a kids poster stays tall, a ps5 landscape row stays wide) while the width comes from
+     the screen. Without that pair the tile would inherit the TV's pixel height and stretch. */
+  .cards.poster, .cards.rank {
+    --gap: var(--m-gap) !important;
+    --card-w: var(--m-w) !important;
+    --card-h: calc(var(--card-poster-h, 402px) * (var(--m-w) / var(--card-poster-w, 268px))) !important;
+  }
+  .cards.landscape {
+    --gap: var(--m-gap) !important;
+    --card-w: var(--m-w) !important;
+    --card-h: calc(var(--card-cont-h, 402px) * (var(--m-w) / var(--card-cont-w, 268px))) !important;
+  }
+  .cards.channel {
+    --gap: var(--m-gap) !important;
+    --card-w: var(--m-w) !important;
+    --card-h: calc(var(--card-chan-h, 402px) * (var(--m-w) / var(--card-chan-w, 268px))) !important;
+  }
+  /* `.cards.game` is the one row family app.css sizes with literal pixels rather than a card block. */
+  .cards.game {
+    --gap: var(--m-gap) !important;
+    --card-w: var(--m-w) !important;
+    --card-h: calc(var(--m-w) * 9 / 16) !important;
+  }
+
+  /* The rail's vertical padding is the room a focused card scales into on a television. On a phone the same
+     40 + 76 canvas px was costing ~85 px of every shelf, seventeen shelves deep. The bottom still has to
+     clear a caption sitting under the art, so it keeps a real floor.
+     `min-height` on an empty rail is documented in app.css as having to stay in step with this padding. */
+  .cards {
+    padding: calc(10px * var(--s)) var(--gutter) clamp(38px, 10vw, 56px);
+    /* A flick should end on a tile, not across two. Proximity rather than mandatory: a shelf that ends
+       mid-card because there is nothing left to snap to must stay that way. */
+    scroll-snap-type: x proximity;
+    scroll-padding-inline: var(--gutter);
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+  }
+  .cards > .card, .episodes > .ep, .home-chips > .home-chip { scroll-snap-align: start; }
+  .episodes, .home-chips { scroll-snap-type: x proximity; scroll-padding-inline: var(--gutter); }
+  .cards:empty { min-height: calc(var(--card-h, 0px) + 10px * var(--s) + clamp(38px, 10vw, 56px)); }
+  .row > h3 { margin-bottom: calc(10px * var(--s)); }
+  .rows { padding-bottom: calc(24px * var(--s)); }
+
+  /* Grid walls (search results, browse, category lists) take the same measure. app.css's own narrow rule
+     set these cards to a literal 150 canvas px, which at --s 0.72 is a 108 px thumbnail. */
+  .grid { gap: var(--m-gap); }
+  .grid .card { width: var(--m-w); }
+  .grid .card .art {
+    height: calc(var(--card-poster-h, 402px) * (var(--m-w) / var(--card-poster-w, 268px)));
+  }
+
+  /* ---- the bar ---- */
+  .nav { gap: calc(4px * var(--s)); padding-left: calc(var(--gutter) * .55); padding-right: calc(var(--gutter) * .55); }
+  .nav-items { scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+  .nav-item {
+    font-size: max(13.5px, calc(15px * var(--s)));
+    padding: calc(7px * var(--s)) clamp(8px, 2.4vw, 14px);
+    border-radius: 999px;
+  }
+
+  /* ---- heroes ---- */
+  /* A billboard authored as 790 canvas px of a 1080 canvas leaves a phone less than half its screen for the
+     catalogue. `svh` is the height the browser actually has once its own chrome is counted. The pack's own
+     height token still wins where it is smaller than the cap. */
+  .billboard, .screen.home[data-home-hero] .home-billboard {
+    height: clamp(200px, 46svh, calc(var(--billboard-h) + 158px * var(--s))) !important;
+  }
+  .detail-hero { height: clamp(200px, 44svh, calc(760px * var(--s))); }
+  /* Split detail packs start their words at 420 canvas px to clear an editorial poster; at --s 0.72 that is
+     a 302 px left margin on a 390 px screen, leaving one word per line. The poster stays, sized to the
+     viewport, and the words move beside it instead of behind it. */
+  .detail-hero .dh, :root[data-detail="split"] .detail-hero .dh {
+    left: var(--gutter); right: var(--gutter); bottom: calc(16px * var(--s));
+  }
+  :root[data-detail="split"] .detail-hero .dh-poster {
+    width: clamp(84px, 22vw, 150px); height: auto; aspect-ratio: 2 / 3;
+    bottom: calc(16px * var(--s));
+  }
+  :root[data-detail="split"] .detail-hero .dh {
+    padding-left: calc(clamp(84px, 22vw, 150px) + 14px);
+  }
+
+  /* ---- forms, which are typed into with a software keyboard ---- */
+  .field.native { min-height: 48px; align-items: center; }
+  .field-input { min-height: var(--touch-min); font-size: max(16px, var(--t-field)); }
+  .chip, .seg button, .iconbtn { min-height: var(--touch-min); }
+  .search-shell .field { width: 100%; }
+
+  /* ---- dialogs ---- */
+  .mbox { max-height: min(86svh, calc(100svh - 24px)); overflow-y: auto; }
+  .mbox.wheel, .mbox.check, .mbox.actions, .mbox.pin, .mbox.source-detail {
+    width: min(92vw, var(--modal-w));
+  }
+  .mfoot { padding-bottom: env(safe-area-inset-bottom, 0px); }
+
+  /* The last shelf, the settings pane and the profile grid all end at hardware they cannot scroll past. */
+  .rows, .settings-pane, .pwrap { padding-bottom: env(safe-area-inset-bottom, 0px); }
+}
+
+@media (max-width: 620px) {
+  :root { --m-cols: 2; }
+  /* One-handed: the shelf title and its "Explore all" verb share a line that was measured for a remote. */
+  .row > h3 { font-size: max(16px, var(--t-row-title)); gap: calc(8px * var(--s)); }
+  .bb-btns { gap: calc(8px * var(--s)); }
+}
+
+/* A touchscreen neither hovers nor holds a focus ring on the tile a viewer is looking at, so the reveal
+   that carries a card's name on a television never fires here. The name becomes part of the tile instead —
+   the same treatment `card: below` packs already give their cards, applied to the packs that gate it. */
+@media (hover: none) and (pointer: coarse) {
+  .card .ctitle { opacity: 1; transform: none; }
+  .card .art.has-logo .clogo, .card .art .clogo { opacity: 1; transform: none; }
+  /* A card with no title in the art keeps the caption under it visible rather than invisible. */
+  .card:not(:has(.ctitle)):not(:has(.cname)) .cap { opacity: 1; transform: none; }
+}
+
+/* The gate the household meets first. `.pfs` is a single row of 280-canvas-px portraits with 72 px of air
+   between them, and js/screens/profiles.js slides that row to bring the focused face to the centre. At 390 px
+   two faces plus their gap measure 455 px, so the row is wider than the screen before it moves and every
+   face but one is cut in half — the first thing a phone viewer sees is a page that looks broken. Faces are
+   measured against the viewport here too, the row is allowed to wrap, and the wordmark clears the safe area. */
+@media (max-width: 900px) {
+  .pwrap { --avatar: min(calc(38vw), calc(280px * var(--s))); }
+  .pfs { flex-wrap: wrap; justify-content: center; gap: clamp(10px, 3.2vw, 24px); }
+  .avatar .a { border-radius: clamp(10px, 3vw, 18px); }
+  .pbrand { top: calc(env(safe-area-inset-top, 0px) + 16px); }
+}

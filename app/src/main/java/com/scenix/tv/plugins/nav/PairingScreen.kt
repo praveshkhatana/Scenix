@@ -48,6 +48,9 @@ object PairingScreen {
      */
     private const val SCAN_STOP_MS = 8_000L
 
+    /** After a manual Stop the listener still has its listen window to close; four seconds covers it. */
+    private const val STOP_WAIT_MS = 4_000L
+
     /** One line of feedback on the field: what was wrong with the address just typed. */
     private var addressError: String? = null
 
@@ -160,7 +163,7 @@ object PairingScreen {
             "Find Hubs on this network",
             "Discovery only — no connection is made",
             if (scanning) "STOP" else "SEARCH",
-        ) { if (scanning) stopScan() else scan(host) }
+        ) { if (scanning) stopScan(host) else scan(host) }
 
         // ---- or an address nobody announced ---------------------------------------------------
         section(ctx, col, "CONNECT MANUALLY")
@@ -238,20 +241,7 @@ object PairingScreen {
         // The run cannot outlive its own usefulness: eight seconds covers the listen window plus a
         // health check per candidate, and past that the search is given up on instead of hanging the
         // screen the viewer is trying to leave.
-        val deadline = Runnable {
-            scanDeadline = null
-            if (gen == scanGen && scanning) {
-                // Retire this run by name, so an answer that lands after the viewer stopped waiting for
-                // one cannot quietly restyle the row they are looking at.
-                scanGen++
-                scanning = false
-                scanCancelled = true
-                paintSearchAction()
-                paintHubs(host)
-            }
-        }
-        scanDeadline = deadline
-        main.postDelayed(deadline, SCAN_STOP_MS)
+        armDeadline(host, gen, SCAN_STOP_MS)
         HubDiscovery.scan(
             ctx.app,
             ctx.app.getString(R.string.ssdp_search_target),
@@ -277,16 +267,35 @@ object PairingScreen {
         }
     }
 
-    /** Stop means stop: this run's answer is discarded as soon as the radio window closes. */
-    private fun stopScan() {
+    /** Stop means stop: this run's answer is discarded as soon as the listener reports. */
+    private fun stopScan(host: ScreenHost) {
         if (!scanning) return
-        scanGen++
+        val gen = ++scanGen
         scanCancelled = true
-        scanDeadline?.let { main.removeCallbacks(it) }
-        scanDeadline = null
-        // The listener is still inside its window, so the row says so until it reports; searching again
-        // before then would only be told that a search is already running.
+        // Discovery cannot be pulled back once it has broadcast, so the row says what is happening and
+        // the wait is ended here — otherwise a listener that never reports would leave it stopped forever
+        // with no way to search again.
+        armDeadline(host, gen, STOP_WAIT_MS)
         paintSearchAction()
+    }
+
+    /** Give a run an end date. Past it the state resolves and a late answer is thrown away. */
+    private fun armDeadline(host: ScreenHost, gen: Int, ms: Long) {
+        scanDeadline?.let { main.removeCallbacks(it) }
+        val deadline = Runnable {
+            scanDeadline = null
+            if (gen == scanGen && scanning) {
+                // Retired by number, so an answer that lands after the viewer stopped waiting for one
+                // cannot quietly restyle the row they are looking at.
+                scanGen++
+                scanning = false
+                scanCancelled = true
+                paintSearchAction()
+                paintHubs(host)
+            }
+        }
+        scanDeadline = deadline
+        main.postDelayed(deadline, ms)
     }
 
     /** The button reads as the action it currently offers — search, or the way out of one. */

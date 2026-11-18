@@ -55,6 +55,8 @@ class YouTubeActivity : Activity() {
     private var category = "trending"
     private var cards: List<YtCard> = emptyList()
     private var query = ""
+    /** The honest one-line state under the heading, kept so a screen rebuild can repeat it. */
+    private var lastNote = ""
 
     /** Stale-response guards: the newest feed/search/play request is the only one allowed to paint. */
     private var feedGen = 0
@@ -127,7 +129,7 @@ class YouTubeActivity : Activity() {
         for (cat in tube.feedCategories()) addCategoryChip(chips, cat)
         val chipScroll = HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
-            addView(chips, HorizontalScrollView.LayoutParams(
+            addView(chips, FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         }
         root.addView(chipScroll, LinearLayout.LayoutParams(
@@ -166,8 +168,7 @@ class YouTubeActivity : Activity() {
         ).apply { marginEnd = theme.px(14f) })
         chipFor[cat] = chip
         Focus.attach(chip, chip, app, theme.px(999f), scale = false, elevate = false, control = true,
-            onClick = { loadFeed(cat) },
-            onFocus = { focused -> if (focused) chipFor[category]?.let { paintChip(it, true) } })
+            onClick = { loadFeed(cat) })
         paintChip(chip, cat == category)
     }
 
@@ -213,7 +214,7 @@ class YouTubeActivity : Activity() {
     private fun loadFeed(cat: String) {
         category = cat
         query = ""
-        chipFor.keys.forEach { paintChip(it, it == cat) }
+        chipFor.forEach { (name, chip) -> paintChip(chip, name == cat) }
         setNote("Loading ${labelFor(cat).lowercase()}…")
         showBusy()
         val gen = ++feedGen
@@ -411,6 +412,7 @@ class YouTubeActivity : Activity() {
     }
 
     private fun setNote(text: String) {
+        lastNote = text
         statusLine?.text = text
     }
 
@@ -526,6 +528,12 @@ class YouTubeActivity : Activity() {
     override fun onStop() {
         super.onStop()
         if (mode == MODE_PLAYER) releasePlayer()
+    }
+
+    /** HOME and back to this screen: playback released itself, so put the viewer back on the grid. */
+    override fun onStart() {
+        super.onStart()
+        if (mode == MODE_PLAYER && player == null) showBrowse()
     }
 
     override fun onDestroy() {

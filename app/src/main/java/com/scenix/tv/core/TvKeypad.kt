@@ -62,7 +62,9 @@ object TvKeypad {
             ).apply { topMargin = theme.px(14f); bottomMargin = theme.px(18f) })
 
             // Weighted rows: the sheet scales with the screen instead of hard-coding a TV canvas.
-            for (spec in listOf("1234567890", "qwertyuiop", "asdfghjkl", "zxcvbnm")) {
+            // The last row is not decoration — a hub address (`http://192.168.0.24:8788`) and an access
+            // token are both untypeable without dot, colon, slash and dash.
+            for (spec in listOf("1234567890", "qwertyuiop", "asdfghjkl", "zxcvbnm", ".:/_-?,@#=")) {
                 val row = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
                 spec.forEach { c -> addKey(row, labelFor(c), weight = 1f) { type(c) } }
                 card.addView(row, LinearLayout.LayoutParams(

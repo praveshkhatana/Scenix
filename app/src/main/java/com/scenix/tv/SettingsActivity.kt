@@ -2540,7 +2540,6 @@ class SettingsActivity : Activity(), PhoneRemote.TextTarget {
         // pays for a whole language list.
         private const val PICKER_TAIL = 4
         private const val REQ_LOCAL_TREE = 9001
-        private const val REQ_PACK_URL = 9002
         private const val REQ_LOCAL_PERMISSION = 9003
         private const val MAX_PACK_BYTES = 64 * 1024
         private const val MAX_PACK_REDIRECTS = 3

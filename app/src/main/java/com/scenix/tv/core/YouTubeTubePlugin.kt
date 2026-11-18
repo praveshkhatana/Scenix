@@ -30,9 +30,13 @@ class YouTubeTubePlugin(private val appContext: android.content.Context) {
     /** Innertube API key embedded in the official Android YouTube app (public, not secret). */
     private val INNERTUBE_KEY = "AIzaSyAO_FJ2SlqU8Q4STEHLGCil7_Y9_11ZcW8"
 
-    /** Client identifiers to rotate through when YouTube throttles or blocks one. */
+    /**
+     * Player clients, ordered by what they are actually worth trying. Measured keyless from this
+     * network: WEB and TVHTML5 answer HTTP 200 with a well-formed player response; IOS and ANDROID
+     * are answered HTTP 400 "Precondition check failed", so they sit last instead of first.
+     */
     private val CLIENTS = listOf(
-        "WEB", "WEB_EMBED", "TVHTML5", "TV_EMBEDDED", "ANDROID", "ANDROID_TESTSUITE", "IOS", "MWEB"
+        "WEB", "TVHTML5", "MWEB", "TV_EMBEDDED", "WEB_EMBED", "ANDROID_TESTSUITE", "IOS", "ANDROID"
     )
 
     /**
@@ -289,13 +293,15 @@ class YouTubeTubePlugin(private val appContext: android.content.Context) {
     }
 
     /** True when this payload is YouTube asking for a sign-in before it will play. */
-    private fun botBlocked(payload: String): Boolean = try {
-        val ps = JSONObject(payload).optJSONObject("playabilityStatus") ?: return false
-        val reason = ps.optString("reason", "").lowercase()
-        val status = ps.optString("status", "").uppercase()
-        reason.contains("bot") || reason.contains("sign in") || status == "LOGIN_REQUIRED"
-    } catch (t: Throwable) {
-        false
+    private fun botBlocked(payload: String): Boolean {
+        return try {
+            val ps = JSONObject(payload).optJSONObject("playabilityStatus") ?: return false
+            val reason = ps.optString("reason", "").lowercase()
+            val status = ps.optString("status", "").uppercase()
+            reason.contains("bot") || reason.contains("sign in") || status == "LOGIN_REQUIRED"
+        } catch (t: Throwable) {
+            false
+        }
     }
 
     /**
@@ -320,23 +326,30 @@ class YouTubeTubePlugin(private val appContext: android.content.Context) {
             val streaming = root.optJSONObject("streamingData")
                 ?: return Parsed(emptyList(), "", status, reason)
 
-            // --- DASH adaptive formats (primary) ---
+            // --- DASH adaptive formats ---
             val dash = streaming.optJSONArray("adaptiveFormats") ?: JSONArray()
+            var audioCiphered = true
             for (i in 0 until dash.length()) {
                 val f = dash.optJSONObject(i) ?: continue
                 val itag = f.optInt("itag", -1)
                 val height = f.optInt("height", 0)
                 val mimeType = f.optString("mimeType", "")
                 val codec = codecFor(mimeType)
-                val url = cipherUrl(f)
-                if (url.isBlank()) continue
+                val url = streamUrl(f)
+                if (url.first.isBlank()) continue
 
                 if (mimeType.contains("audio/")) {
                     // Keep the best separate audio track; it is merged with the chosen video.
+                    // A ciphered audio track is worse than a clean lower-bitrate one — it 403s.
                     val bitrate = f.optLong("bitrate", 0L)
-                    if (url.isNotBlank() && bitrate >= audioBestBitrate) {
-                        audioBestBitrate = bitrate
-                        audioUrl = url
+                    val better = url.first.isNotBlank() &&
+                        (url.second != audioCiphered || bitrate > audioBestBitrate) &&
+                        (audioUrl.isBlank() || !url.second || audioCiphered)
+                    if (better) {
+                        audioBestBitrate = bitrateOf(f)
+                        audioBestBitrate = audioBestBitrateOf(f)
+                        audioCiphered = url.second
+                        audioUrl = url.first
                     }
                     continue
                 }
@@ -345,27 +358,35 @@ class YouTubeTubePlugin(private val appContext: android.content.Context) {
                 if (height > capHeight()) continue                   // 4K+ capped away
                 video.add(
                     Stream(
-                        url = url,
+                        url = url.first,
                         codec = codec,
                         height = height,
                         fps = f.optInt("fps", 0),
-                        bitrate = f.optLong("bitrate", 0L),
+                        bitrate = bitrateOf(f),
                         hasAudio = itag == 18 || itag == 22,
                         muxedItag = itag == 18 || itag == 22,
+                        ciphered = url.second,
+                        manifest = false,
                         label = f.optString("qualityLabel", "")
                     )
                 )
             }
 
-            // --- HLS fallback: carries its own audio, but the manifest may be ciphered ---
-            val hls = streaming.optString("hlsFormatUrl", "").ifBlank {
+            // --- HLS master: carries its own audio and is adaptive, so it leads when unciphered ---
+            val hlsRaw = streaming.optString("hlsFormatUrl", "").ifBlank {
                 streaming.optString("hlsManifestUrl", "")
             }
-            if (hls.isNotBlank()) {
-                video.add(Stream(hls, "", 0, 0, 0L, true, false, "HLS"))
+            if (hlsRaw.isNotBlank()) {
+                video.add(
+                    Stream(
+                        url = hlsRaw, codec = "", height = 0, fps = 0, bitrate = 0L,
+                        hasAudio = true, muxedItag = false,
+                        ciphered = manifestCiphered(hlsRaw), manifest = true, label = "HLS"
+                    )
+                )
             }
 
-            // --- Progressive MP4 (muxed itag 18/22): last-resort, so ranked below adaptive ---
+            // --- Progressive MP4 (muxed itag 18/22): plays with one URL but caps quality, so last ---
             val progressive = streaming.optJSONArray("formats") ?: JSONArray()
             for (i in 0 until progressive.length()) {
                 val f = progressive.optJSONObject(i) ?: continue
@@ -375,27 +396,35 @@ class YouTubeTubePlugin(private val appContext: android.content.Context) {
                 val codec = codecFor(mimeType)
                 if (codec == "av1" && !av1Capable) continue
                 if (height > capHeight()) continue
-                val url = cipherUrl(f)
-                if (url.isBlank()) continue
-                if (video.any { it.url == url }) continue
+                val url = streamUrl(f)
+                if (url.first.isBlank()) continue
+                if (video.any { it.url == url.first }) continue
                 video.add(
                     Stream(
-                        url = url,
+                        url = url.first,
                         codec = codec,
                         height = height,
                         fps = 0,
-                        bitrate = f.optLong("bitrate", 0L),
+                        bitrate = bitrateOf(f),
                         hasAudio = true,
                         muxedItag = true,
+                        ciphered = url.second,
+                        manifest = false,
                         label = f.optString("qualityLabel", "")
                     )
                 )
             }
 
             // --- Live dash manifest, when that is all there is ---
-            val dashUrl = streaming.optString("dashManifestUrl", "")
-            if (hls.isBlank() && dashUrl.isNotBlank()) {
-                video.add(Stream(dashUrl, "", 0, 0, 0L, true, false, "DASH"))
+            val dashRaw = streaming.optString("dashManifestUrl", "")
+            if (hlsRaw.isBlank() && dashRaw.isNotBlank()) {
+                video.add(
+                    Stream(
+                        url = dashRaw, codec = "", height = 0, fps = 0, bitrate = 0L,
+                        hasAudio = true, muxedItag = false,
+                        ciphered = manifestCiphered(dashRaw), manifest = true, label = "DASH"
+                    )
+                )
             }
         } catch (t: Throwable) {
             Log.w(TAG, "tube: parse failed", t)
