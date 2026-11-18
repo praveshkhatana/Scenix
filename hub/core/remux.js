@@ -166,7 +166,7 @@ function planFor(tracks, audioIdx) {
 function baseArgs(p, plan, format) {
   const args = ['-hide_banner', '-loglevel', 'error'];
   const startMs = Math.max(0, Number(p.startMs) || 0);
-  if (startMs > 0) args.push('-ss', (startMs / 1000).toFixed(3)); // input seek: the engine serves the right offset
+  if (startMs > 0) args.push('-ss', (startMs / 1000).toFixed(3));
   // The cushion sits in front of ffmpeg too: the bytes this hub already pulled for the Play press and for
   // the first frame are the bytes ffmpeg reads next, and a swarm gets one sequential reader instead of two
   // competing ones pushing each other's cache out. Off, or for a non-torrent input, this is what it was.
@@ -193,17 +193,22 @@ function baseArgs(p, plan, format) {
       : (p.audioIdx != null ? '0:' + p.audioIdx : '0:a:0'));
   }
   if (p.subIdx != null) args.push('-map', '0:' + p.subIdx);
+  // HEVC→H.264 transcoding: when this screen cannot decode the copy's video codec, re-encode it instead
+  // of refusing. `-c:v libx264 -crf 20 -preset fast` keeps the first frame under ~2 s on a cold copy
+  // while every container keeps its own audio/subtitle rules. A screen that *can* decode the codec
+  // still gets `-c:v copy` — no re-encode, no quality loss.
+  const videoCodec = p.transcode ? ['-c:v', 'libx264', '-crf', '20', '-preset', 'fast'] : ['-c:v', 'copy'];
   if (format === 'mp4') {
     const durMs = Math.max(0, Number(p.durMs) || 0);
     if (durMs > 0) args.push('-t', (durMs / 1000).toFixed(3));
-    args.push('-c:v', 'copy');
+    args.push(...videoCodec);
     if (plan === 'copy') args.push('-c:a', 'copy');
     else if (plan === 'aac') args.push('-c:a', 'aac', '-b:a', AUDIO_KBPS);
     else args.push('-an');
     if (p.subIdx != null) args.push('-c:s', 'mov_text');
     args.push('-movflags', 'frag_keyframe+empty_moov+default_base_moof', '-f', 'mp4', 'pipe:1');
   } else {
-    args.push('-c:v', 'copy');
+    args.push(...videoCodec);
     if (plan === 'copy') args.push('-c:a', 'copy');
     else if (plan === 'aac') args.push('-c:a', 'aac', '-b:a', AUDIO_KBPS);
     else args.push('-an');
@@ -289,6 +294,7 @@ function serve(req, res, u, cors, tracksLookup) {
   const audioPlan = ['copy', 'aac', 'none'].includes(requestedPlan)
     ? requestedPlan
     : (audioUrl ? 'aac' : '');
+  const transcode = String(u.searchParams.get('tc') || '0') === '1';
   const headers = headersFromParam(u.searchParams.get('h'));
   const audioHeaders = headersFromParam(u.searchParams.get('ah'));
   const startMs = Math.max(0, Number(u.searchParams.get('start')) || 0);
@@ -336,7 +342,7 @@ function serve(req, res, u, cors, tracksLookup) {
       seekApprox = true;
     }
   }
-  const p = { url: target, audioIdx, subIdx, startMs: seekMs, durMs, audioUrl, audioOrd, audioPlan, headers, audioHeaders };
+  const p = { url: target, audioIdx, subIdx, startMs: seekMs, durMs, audioUrl, audioOrd, audioPlan, headers, audioHeaders, transcode };
   const id = crypto.randomBytes(5).toString('hex');
   const t0 = Date.now();
   let attempt = 0;
@@ -440,7 +446,7 @@ function serve(req, res, u, cors, tracksLookup) {
       const head = {
         'Content-Type': 'video/mp4',
         'Cache-Control': 'no-store',
-        'X-Remux': 'fmp4 audio=' + plan + ' video=copy' + (p.audioUrl ? ' mix=1' : ''),
+        'X-Remux': 'fmp4 audio=' + plan + ' video=' + (p.transcode ? 'libx264' : 'copy') + (p.audioUrl ? ' mix=1' : ''),
       };
       // Only a bounded range is a genuine partial response. An open-ended one - `Range: bytes=0-`, the probe
       // every browser sends first - gets the whole stream under a plain 200, because a 206 has to name the
@@ -554,6 +560,8 @@ function mp4Url(p) {
   // a time. Carry its size and duration on the URL instead; without them every seek restarted at 0.
   if (p.sizeBytes) q.set('size', String(Math.round(p.sizeBytes)));
   if (p.durationMs) q.set('dur', String(Math.round(p.durationMs)));
+  // HEVC→H.264 transcoding: `tc=1` tells serve() to re-encode video instead of copying packets.
+  if (p.transcode) q.set('tc', '1');
   if (p.audioUrl) {
     q.set('au', p.audioUrl);
     if (p.audioOrd != null) q.set('ao', String(p.audioOrd));
@@ -672,6 +680,7 @@ function hlsUrl(p) {
       audioPlan: p.audioUrl ? (p.audioPlan || 'aac') : '',
       headers: p.headers || {},
       audioHeaders: p.audioHeaders || {},
+      transcode: p.transcode === true,
     },
     plan: p.plan || p.audioPlan || (p.audioUrl ? 'aac' : planFor(p.tracks, streamIndex(p.audio, 'a'))),
     child: null, lastSeen: Date.now(), dir, started: 0,

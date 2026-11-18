@@ -249,9 +249,9 @@ class Theme private constructor(
         /**
          * The pack a device falls back to when its saved theme is not shipped any more. Packs come
          * and go — a household left holding a retired id must land on a real look, not a half-loaded
-         * one — so one id owns that answer and every fallback reads it.
+         * one — so one id owns that answer and every fallback reads it. PS5 is the default.
          */
-        const val DEFAULT_ID = "scenix-apple"
+        const val DEFAULT_ID = "scenix-ps5"
 
         /**
          * One selectable theme. Curated packs come from assets/themes.json; an INSTALLED pack is a
@@ -301,7 +301,7 @@ class Theme private constructor(
             val all = catalog(assets)
             // The Clean pack was retired in favour of Glass. A device still holding its id lands on
             // the pack that replaced it instead of silently reverting to Apple.
-            if (id == "scenix-clean") all.firstOrNull { it.id == "scenix-glass" }?.let { return it.asset }
+            if (id == "scenix-clean") all.firstOrNull { it.id == "scenix-ps5" }?.let { return it.asset }
             return all.firstOrNull { it.id == id }?.asset
                 ?: all.firstOrNull { it.id == DEFAULT_ID }?.asset
                 ?: ASSET
@@ -338,7 +338,7 @@ class Theme private constructor(
 
         fun assetFor(context: android.content.Context, assets: AssetManager, id: String): String {
             val all = catalog(context, assets)
-            if (id == "scenix-clean") all.firstOrNull { it.id == "scenix-glass" }?.let { return it.asset }
+            if (id == "scenix-clean") all.firstOrNull { it.id == "scenix-ps5" }?.let { return it.asset }
             return all.firstOrNull { it.id == id }?.asset ?: ASSET
         }
 

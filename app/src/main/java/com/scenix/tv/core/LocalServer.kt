@@ -2,8 +2,11 @@ package com.scenix.tv.core
 
 import android.content.Context
 import android.content.res.AssetManager
+import android.util.Log
 import org.json.JSONArray
 import org.json.JSONObject
+import java.net.URLDecoder
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * The HTTP half of standalone mode. The native client speaks the `/app/v1` contract over HTTP exactly
@@ -17,6 +20,7 @@ import org.json.JSONObject
 class LocalServer private constructor(
     private val hub: LocalHub,
     assets: AssetManager,
+    private val context: android.content.Context,
 ) : LoopbackServer(
     assets,
     // Every interface, on a fixed port: a standalone TV is a hub for this house too, and typing
@@ -161,7 +165,7 @@ class LocalServer private constructor(
             }
 
             path.startsWith("/app/v1/meta/") -> {
-                val item = hub.metaJson(decode(path.removePrefix("/app/v1/meta/")), query["type"])
+                val item = hub.metaJson(decode(path.removePrefix("/app/v1/meta/")), query["type"], query["profile"])
                 if (item == null) res.json(404, JSONObject().put("error", "unknown title"))
                 else res.json(200, JSONObject().put("item", item))
             }
@@ -214,6 +218,18 @@ class LocalServer private constructor(
                     if (o == null) res.json(400, JSONObject().put("error", "body must be JSON"))
                     else res.json(200, hub.listPostJson(o))
                 } else res.json(200, hub.listJson(query["profile"] ?: query["profileId"]))
+            }
+
+            path == "/app/v1/reaction" -> {
+                val o = parse(body)
+                if (o == null) res.json(400, JSONObject().put("error", "body must be JSON"))
+                else res.json(200, hub.reactionJson(o))
+            }
+
+            path == "/app/v1/seen" -> {
+                val o = parse(body)
+                if (o == null) res.json(400, JSONObject().put("error", "body must be JSON"))
+                else res.json(200, hub.seenJson(o))
             }
 
             path == "/app/v1/prefs" -> {
@@ -454,6 +470,23 @@ class LocalServer private constructor(
 
             path.startsWith("/app/v1/torrent/") -> torrent(res, method, path)
 
+            path.startsWith("/app/v1/transcode/") -> {
+                // Standalone-mode HEVC→H.264 transcoding: the answer carries a /app/v1/transcode/<url-encoded>
+                // address when the screen cannot decode the copy's native codec. ffmpeg re-encodes video to
+                // H.264 in fragmented MP4 and pipes it out; audio is copied when MP4 can carry it.
+                if (method != "GET") {
+                    res.json(405, JSONObject().put("error", "method not allowed"))
+                    return
+                }
+                val encoded = path.removePrefix("/app/v1/transcode/")
+                val sourceUrl = java.net.URLDecoder.decode(encoded, "UTF-8")
+                if (!sourceUrl.startsWith("http://", true) && !sourceUrl.startsWith("https://", true)) {
+                    res.json(400, JSONObject().put("error", "transcode needs an http(s) source"))
+                    return
+                }
+                transcodeStream(res, sourceUrl)
+            }
+
             else -> notFound(res, path)
         }
     }
@@ -598,6 +631,37 @@ class LocalServer private constructor(
         res.end()
     }
 
+    /**
+     * Standalone-mode transcoding: ffmpeg re-encodes `sourceUrl` to H.264 fragmented MP4 and pipes
+     * it to this HTTP response. Mirrors `hub/core/remux.js` `tc=1`. The client sees an ordinary
+     * seekable HTTP address; ffmpeg dies when the connection closes.
+     */
+    private fun transcodeStream(res: Res, sourceUrl: String) {
+        // Write the HTTP head first with no Content-Length (stream length is unknown — the
+        // connection close signals end of body, same as a hub's progressive MP4 answer).
+        res.begin(200, "video/mp4", -1, extra = mapOf("X-Transcoded" to "h264"))
+
+        // Block this route handler until the client disconnects or ffmpeg finishes. The socket
+        // stays open for the duration of the transcode; LoopbackServer closes it when route()
+        // returns. This ties up one pool thread per transcode — acceptable for single-playback TV.
+        val latch = java.util.concurrent.CountDownLatch(1)
+        val cancel = AtomicBoolean(false)
+        val sessionId = VideoTranscoder.get(context).transcode(
+            sourceUrl, res.output(), cancel,
+            onWriteFailed = { cancel.set(true); latch.countDown() },
+            onComplete = { latch.countDown() }
+        )
+        res.onClose {
+            cancel.set(true)
+            latch.countDown()
+        }
+
+        try { latch.await() } catch (_: InterruptedException) {}
+        cancel.set(true)
+
+        Log.i("ScenixLocalServer", "transcode session=$sessionId source=$sourceUrl done")
+    }
+
     private fun Long?.orZero(): Long = this ?: 0L
 
     private fun addonErrorCode(error: String): Int = when (error) {
@@ -630,7 +694,7 @@ class LocalServer private constructor(
             synchronized(this) {
                 instance?.let { return it.port }
                 val s = try {
-                    LocalServer(LocalHub.get(context), context.assets)
+                    LocalServer(LocalHub.get(context), context.assets, context)
                 } catch (t: Throwable) {
                     // The screens fall back to the paired hub when this answers 0; leave a record of
                     // why the TV's own server did not start, or the fallback looks like a config bug.

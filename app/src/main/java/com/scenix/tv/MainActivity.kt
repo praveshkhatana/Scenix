@@ -65,16 +65,17 @@ class MainActivity : AppCompatActivity(), ScreenHost {
         // [--ez qa_coi true] [--ez qa_pad true] [--ez qa_ua true]` opens one game in its own player.
         // MainActivity is exported for the TV launcher/deep links, so this arbitrary-address harness
         // must not exist in a production build merely because the private game player is not exported.
-        if ((applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0) intent.getStringExtra("qa_url")?.let { u ->
+        if ((applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0 && BuildConfig.FEATURE_GAMES) intent.getStringExtra("qa_url")?.let { u ->
             if (u.isNotBlank()) {
-                val play = if (intent.getBooleanExtra("qa_coi", false))
-                    android.content.Intent(this, CoiGameActivity::class.java)
-                else android.content.Intent(this, GameActivity::class.java)
-                play.putExtra(GameActivity.EXTRA_URL, u)
-                    .putExtra(GameActivity.EXTRA_TITLE, intent.getStringExtra("qa_title") ?: "")
-                    .putExtra(GameActivity.EXTRA_FALLBACK, intent.getStringExtra("qa_fallback") ?: "")
-                    .putExtra(GameActivity.EXTRA_PAD, intent.getBooleanExtra("qa_pad", false))
-                    .putExtra(GameActivity.EXTRA_DESKTOP_UA, intent.getBooleanExtra("qa_ua", false))
+                val play = android.content.Intent(
+                    if (intent.getBooleanExtra("qa_coi", false)) "com.scenix.tv.action.coi-game"
+                    else "com.scenix.tv.action.game"
+                ).setPackage(packageName)
+                play.putExtra("url", u)
+                    .putExtra("title", intent.getStringExtra("qa_title") ?: "")
+                    .putExtra("fallback", intent.getStringExtra("qa_fallback") ?: "")
+                    .putExtra("pad", intent.getBooleanExtra("qa_pad", false))
+                    .putExtra("desktop_ua", intent.getBooleanExtra("qa_ua", false))
                 startActivity(play)
                 finish()
                 return

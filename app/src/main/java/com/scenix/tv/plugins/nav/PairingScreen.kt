@@ -1,5 +1,9 @@
 package com.scenix.tv.plugins.nav
 
+import android.app.Activity
+import android.content.Context
+import android.os.Handler
+import android.os.Looper
 import android.text.Editable
 import android.text.TextWatcher
 import android.util.TypedValue
@@ -9,6 +13,7 @@ import android.view.ViewGroup
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.TextView
 import com.scenix.tv.R
 import com.scenix.tv.core.AppContext
 import com.scenix.tv.core.Focus
@@ -16,6 +21,7 @@ import com.scenix.tv.core.HubAddress
 import com.scenix.tv.core.HubDiscovery
 import com.scenix.tv.core.Prefs
 import com.scenix.tv.core.ScreenHost
+import com.scenix.tv.core.TvKeypad
 import com.scenix.tv.core.Views
 
 /**
@@ -35,16 +41,61 @@ import com.scenix.tv.core.Views
 object PairingScreen {
     const val id = "pairing"
 
+    /**
+     * A search window is three seconds of listening plus a health check per answer; eight seconds is
+     * well past that, so this is the point where a run that never reported back is given up on rather
+     * than left running under a page the viewer cannot move.
+     */
+    private const val SCAN_STOP_MS = 8_000L
+
     /** One line of feedback on the field: what was wrong with the address just typed. */
     private var addressError: String? = null
 
+    // ---- one search, and a way out of it -------------------------------------------------------
+    //
+    // The first render used to ask the network again every time it repainted, and a scan's answer used
+    // to repaint the whole page: on a network where nobody announces a hub those two fed each other in
+    // a loop — search, nothing, rebuild the stack, search — which is why the page kept refreshing and
+    // would not scroll. A search now runs once per press, answers into its own list, and can be stopped.
+
+    private val main = Handler(Looper.getMainLooper())
+
+    /** A search this screen started is in flight. */
+    private var scanning = false
+
+    /** True once the viewer pressed Stop: the answer still arrives, but it is thrown away. */
+    private var scanCancelled = false
+
+    /** Bumped by Stop and by the watchdog; an answer from an older run is not applied. */
+    private var scanGen = 0
+
+    /** The automatic first look happens once per visit, not once per repaint. */
+    private var autoSearchRan = false
+
+    private var scanDeadline: Runnable? = null
+
+    // The pieces a search result updates in place, so no answer rebuilds the page under the focus.
+    private var hubList: LinearLayout? = null
+    private var searchActionLabel: TextView? = null
+    private var activityRef: Activity? = null
+    private var ctxRef: AppContext? = null
+    /** The one-line complaint under CONNECT HUB, kept so a rejected address paints without a rebuild. */
+    private var addressErrorView: TextView? = null
+
     /** Clear the field error when the screen is entered again, not when it repaints around it. */
-    fun reset() { addressError = null }
+    fun reset() {
+        addressError = null
+        autoSearchRan = false
+    }
 
     fun render(host: ScreenHost) {
         val ctx = host.app
         val theme = ctx.theme
         val container = host.container()
+        // The setup surface is built inside the launching Activity, so its context is the only handle
+        // to the Activity a value entry needs; a screen is never handed the Activity itself.
+        activityRef = activityOf(container)
+        ctxRef = ctx
 
         val root = LinearLayout(ctx.app)
         root.orientation = LinearLayout.VERTICAL
@@ -98,21 +149,18 @@ object PairingScreen {
             col,
             "A Hub keeps profiles, source health and TV settings in one place. It is the recommended choice for a shared home.",
         )
-        if (HubDiscovery.isScanning()) {
-            infoRow(ctx, col, "Looking for Hubs on this network\u2026")
-        } else {
-            val found = ctx.prefs.discoveredHubs()
-            if (found.isEmpty()) {
-                quietState(
-                    ctx,
-                    col,
-                    "No Hub discovered yet",
-                    "Start your Hub, then search again. You can also connect with an address below.",
-                )
-            }
-            for (hub in found) hubRow(ctx, col, hub, host)
-        }
-        actionRow(ctx, col, "Find Hubs on this network", "Discovery only — no connection is made", "SEARCH") { scan(host) }
+        // The answers get a container of their own so a search can rewrite these rows and nothing else;
+        // repainting the whole page is what pulled the focus away and made the column unscrollable.
+        val list = LinearLayout(ctx.app).apply { orientation = LinearLayout.VERTICAL }
+        hubList = list
+        col.addView(list, lp(0))
+        paintHubs(host)
+        searchActionLabel = actionRow(
+            ctx, col,
+            "Find Hubs on this network",
+            "Discovery only — no connection is made",
+            if (scanning) "STOP" else "SEARCH",
+        ) { if (scanning) stopScan() else scan(host) }
 
         // ---- or an address nobody announced ---------------------------------------------------
         section(ctx, col, "CONNECT MANUALLY")
@@ -134,10 +182,16 @@ object PairingScreen {
             "Run the Hub on a computer that can stay on, then open its web control centre to manage profiles and sources. Return here to search or enter its address.",
         )
 
-        // A screen that opens onto an empty list is a screen that looks broken, so the first render
-        // asks the network once. The watcher has usually already done this pass; isScanning keeps the
-        // two from broadcasting at the same time.
-        if (!HubDiscovery.isScanning() && ctx.prefs.discoveredHubs().isEmpty()) scan(host, silent = true)
+        // A screen that opens onto an empty list is a screen that looks broken, so the first look asks
+        // the network once. The watcher has usually already done this pass; isScanning keeps the two
+        // from broadcasting at the same time. It is one look per visit: re-arming it on every repaint is
+        // what turned "no hub answers here" into a search that never stopped.
+        if (!autoSearchRan) {
+            autoSearchRan = true
+            if (!scanning && !HubDiscovery.isScanning() && ctx.prefs.discoveredHubs().isEmpty()) {
+                scan(host, silent = true)
+            }
+        }
     }
 
     // ---- what the choices do ----------------------------------------------------------------
@@ -167,25 +221,116 @@ object PairingScreen {
         host.openShell()
     }
 
+    /**
+     * One search. It answers into the hub list rather than by rebuilding the page, so the viewer's
+     * place in the column and the focus stop they are standing on both survive the answer.
+     */
     private fun scan(host: ScreenHost, silent: Boolean = false) {
         val ctx = host.app
         // A second search while one is in flight answers at once with nothing, which would read to the
         // viewer as "no hub" — so the one in flight is left to finish.
-        if (HubDiscovery.isScanning()) return
+        if (scanning || HubDiscovery.isScanning()) return
+        val gen = ++scanGen
+        scanning = true
+        scanCancelled = false
+        paintSearchAction()
+        paintHubs(host)
+        // The run cannot outlive its own usefulness: eight seconds covers the listen window plus a
+        // health check per candidate, and past that the search is given up on instead of hanging the
+        // screen the viewer is trying to leave.
+        val deadline = Runnable {
+            scanDeadline = null
+            if (gen == scanGen && scanning) {
+                // Retire this run by name, so an answer that lands after the viewer stopped waiting for
+                // one cannot quietly restyle the row they are looking at.
+                scanGen++
+                scanning = false
+                scanCancelled = true
+                paintSearchAction()
+                paintHubs(host)
+            }
+        }
+        scanDeadline = deadline
+        main.postDelayed(deadline, SCAN_STOP_MS)
         HubDiscovery.scan(
             ctx.app,
             ctx.app.getString(R.string.ssdp_search_target),
             ctx.app.resources.getInteger(R.integer.ssdp_search_ms),
         ) { found ->
-            val known = LinkedHashMap(ctx.prefs.discoveredHubs().associateBy { it.url })
-            for (f in found) known[f.url] = f
-            ctx.prefs.setDiscoveredHubs(ArrayList(known.values))
-            // The answer arrives on the UI thread; repaint in place so the stack does not grow every
-            // time the remote lands on Search.
-            if (host.currentScreenId() == id) host.refresh()
-            if (!silent) host.toast(if (found.isEmpty()) "No hub answered" else "Found ${found.size} hub(s)")
+            scanDeadline?.let { main.removeCallbacks(it) }
+            scanDeadline = null
+            // An answer the viewer stopped waiting for, or that a watchdog already gave up on, changes
+            // nothing but the button's state.
+            val stale = gen != scanGen
+            scanning = false
+            scanCancelled = false
+            if (!stale) {
+                val known = LinkedHashMap(ctx.prefs.discoveredHubs().associateBy { it.url })
+                for (f in found) known[f.url] = f
+                ctx.prefs.setDiscoveredHubs(ArrayList(known.values))
+                if (!silent) host.toast(if (found.isEmpty()) "No hub answered" else "Found ${found.size} hub(s)")
+            }
+            if (host.currentScreenId() == id) {
+                paintSearchAction()
+                paintHubs(host)
+            }
         }
-        if (host.currentScreenId() == id) host.refresh()
+    }
+
+    /** Stop means stop: this run's answer is discarded as soon as the radio window closes. */
+    private fun stopScan() {
+        if (!scanning) return
+        scanGen++
+        scanCancelled = true
+        scanDeadline?.let { main.removeCallbacks(it) }
+        scanDeadline = null
+        // The listener is still inside its window, so the row says so until it reports; searching again
+        // before then would only be told that a search is already running.
+        paintSearchAction()
+    }
+
+    /** The button reads as the action it currently offers — search, or the way out of one. */
+    private fun paintSearchAction() {
+        searchActionLabel?.text = when {
+            scanning && scanCancelled -> "STOPPING\u2026"
+            scanning -> "STOP"
+            else -> "SEARCH"
+        }
+    }
+
+    /** Rebuild the hub rows and the waiting note in place — nothing above them moves. */
+    private fun paintHubs(host: ScreenHost) {
+        val ctx = host.app
+        val list = hubList ?: return
+        list.removeAllViews()
+        if (scanning || HubDiscovery.isScanning()) {
+            infoRow(ctx, list, "Looking for Hubs on this network\u2026")
+            if (scanning) infoRow(
+                ctx, list,
+                "Press STOP on the row below to finish looking.",
+            )
+            return
+        }
+        val found = ctx.prefs.discoveredHubs()
+        if (found.isEmpty()) {
+            quietState(
+                ctx,
+                list,
+                "No Hub discovered yet",
+                "Start your Hub, then search again. You can also connect with an address below.",
+            )
+        }
+        for (hub in found) hubRow(ctx, list, hub, host)
+    }
+
+    /** The Activity behind a screen view, found through its context chain. */
+    private fun activityOf(view: View): Activity? {
+        var c: Context? = view.context
+        while (c is android.content.ContextWrapper) {
+            if (c is Activity) return c
+            c = c.baseContext
+        }
+        return null
     }
 
     // ---- small builders -----------------------------------------------------------------------
@@ -290,9 +435,23 @@ object PairingScreen {
             android.text.InputType.TYPE_TEXT_VARIATION_URI or
             android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
         field.inputType = inputType
+        // CONNECT reads this value rather than re-reading the view, so what is typed is kept beside it.
+        var current = field.text?.toString() ?: ""
         val flp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         flp.topMargin = theme.px(9f)
         box.addView(field, flp)
+        // This class of set raises no soft keyboard for a focused field, which left this one readable
+        // but impossible to fill. The shared D-pad keypad owns the typing; the field stays as the
+        // display of what has been entered.
+        field.showSoftInputOnFocus = false
+        field.isClickable = true
+        field.setOnClickListener {
+            typeValue("Hub address", field.text?.toString().orEmpty()) { typed ->
+                val value = typed.trim()
+                field.setText(value)
+                current = value
+            }
+        }
         Focus.attach(
             field,
             field,
@@ -304,7 +463,6 @@ object PairingScreen {
             control = true,
         )
 
-        var current = field.text?.toString() ?: ""
         field.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, st: Int, c: Int, a: Int) {}
             override fun onTextChanged(s: CharSequence?, st: Int, b: Int, c: Int) {}
@@ -333,6 +491,15 @@ object PairingScreen {
         token.inputType = android.text.InputType.TYPE_CLASS_TEXT or
             android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD or
             android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+        // Same rule as the address: the keypad types it, the field shows it, and the watcher below keeps
+        // saving whatever ends up in the field.
+        token.showSoftInputOnFocus = false
+        token.isClickable = true
+        token.setOnClickListener {
+            typeValue("Access token", token.text?.toString().orEmpty()) { typed ->
+                token.setText(typed.trim())
+            }
+        }
         token.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, st: Int, c: Int, a: Int) {}
             override fun onTextChanged(s: CharSequence?, st: Int, b: Int, c: Int) {}
@@ -366,7 +533,9 @@ object PairingScreen {
             val url = HubDiscovery.normalise(current)
             if (url == null) {
                 addressError = "That is not an address. Try the form http://<hub-host>:8788"
-                if (host.currentScreenId() == id) host.refresh()
+                // Painted where it belongs, not by rebuilding the page: a repaint used to throw away the
+                // address just typed along with the viewer's place in the column.
+                paintAddressError()
             } else {
                 addressError = null
                 chooseHub(host, url, "")
@@ -384,13 +553,32 @@ object PairingScreen {
         )
         row.addView(save, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
 
-        if (addressError != null) {
-            val err = Views.text(ctx, "liMeta", 21f, theme.color("warn", "#F2C33A"), addressError ?: "", maxLines = 2)
-            val elp = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-            elp.marginStart = theme.px(24f)
-            row.addView(err, elp)
-        }
+        // The line is built once and shown when there is something to say, so a rejected address does
+        // not need a page rebuild to be seen.
+        val err = Views.text(ctx, "liMeta", 21f, theme.color("warn", "#F2C33A"), addressError.orEmpty(), maxLines = 2)
+        val elp = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        elp.marginStart = theme.px(24f)
+        row.addView(err, elp)
+        addressErrorView = err
         box.addView(row, slp)
+        paintAddressError()
+    }
+
+    /** Show or hide the one-line complaint about the typed address, without touching anything else. */
+    private fun paintAddressError() {
+        val view = addressErrorView ?: return
+        view.text = addressError.orEmpty()
+        view.visibility = if (addressError.isNullOrBlank()) View.GONE else View.VISIBLE
+    }
+
+    /**
+     * Ask for a value on the shared remote keypad. A screen is never handed the Activity, but its views
+     * are built inside one, so the keypad is opened from the Activity this page was drawn into.
+     */
+    private fun typeValue(title: String, initial: String, onValue: (String) -> Unit) {
+        val activity = activityRef ?: return
+        val ctx = ctxRef ?: return
+        TvKeypad.prompt(activity, ctx, title, initial, onValue)
     }
 
     // ---- setup surface ------------------------------------------------------------------------
@@ -528,7 +716,7 @@ object PairingScreen {
         value: String,
         action: String,
         onClick: () -> Unit,
-    ) {
+    ): TextView {
         val theme = ctx.theme
         val radius = theme.radius("panel", 18f)
         val row = LinearLayout(ctx.app).apply {
@@ -570,6 +758,8 @@ object PairingScreen {
             onClick = onClick,
         )
         col.addView(row, lp(theme.px(10f)))
+        // The caller keeps the label so a search can rename its own button while it runs.
+        return actionView
     }
 
     /** Two lines stacked inside a horizontal row: the name, and the address under it. */

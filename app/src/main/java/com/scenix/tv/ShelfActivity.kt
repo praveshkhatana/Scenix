@@ -234,8 +234,15 @@ class ShelfActivity : Activity() {
         setContentView(root)
         Motion.enter(theme, root)
         startClock()
-        api.caps(profileId) { caps ->
-            if (!isFinishing && !isDestroyed && caps != null) barCaps = caps
+        api.caps(profileId) { answer ->
+            if (!isFinishing && !isDestroyed && answer != null) {
+                // The doors follow this answer, the page does not. Redrawing the rows keeps the zone,
+                // the shelf and the tile under the remote — a panel that rebuilt the whole screen on
+                // every flip of an add-on that is still warming up read as a stuck, reloading app.
+                val painted = railCaps()
+                barCaps = answer
+                if (painted != answer) leftRail.setEntries(railEntries())
+            }
         }
         loadZone(focus = true)
         api.profiles { profiles, _ ->
@@ -349,22 +356,54 @@ class ShelfActivity : Activity() {
 
     // ---- zones and data ------------------------------------------------------------------------
 
-    private fun railEntries(): List<LeftRail.Entry> = listOf(
-        LeftRail.Entry("Switch profile", R.drawable.ic_rail_profile, "profile") {
-            startActivity(Intent(this, ProfilesActivity::class.java))
-        },
-        LeftRail.Entry("Search", R.drawable.ic_nav_search, "search") {
-            startActivity(Intent(this, SearchActivity::class.java).putExtra(SearchActivity.EXTRA_PROFILE, profileId))
-        },
-        LeftRail.Entry("Home", R.drawable.ic_rail_home, "home") { setZone(ZONE_HOME) },
-        LeftRail.Entry("Movies", R.drawable.ic_rail_movies, "movies") { setZone(ZONE_MOVIES) },
-        LeftRail.Entry("Series", R.drawable.ic_rail_series, "series") { setZone(ZONE_SERIES) },
-        LeftRail.Entry("Games", R.drawable.ic_rail_games, "games") { setZone(ZONE_GAMES) },
-        LeftRail.Entry("Live TV", R.drawable.ic_rail_live, "live") { setZone(ZONE_LIVE) },
-        LeftRail.Entry("Settings", R.drawable.ic_nav_settings, "settings") {
-            startActivity(Intent(this, SettingsActivity::class.java).putExtra(SettingsActivity.EXTRA_PROFILE, profileId))
-        },
-    )
+    /**
+     * The zone panel draws the app's one destination list, the same [LeftRail.DOORS] Home's rail
+     * draws in the same order, so a viewer who moves between the classic pages and this console page
+     * finds the identical menu. A door is missing only because the household never installed that
+     * add-on — or because this flavour ships no games screens at all — never because of the pack the
+     * page is wearing.
+     */
+    private fun railEntries(): List<LeftRail.Entry> =
+        LeftRail.doors(railCaps().games && BuildConfig.FEATURE_GAMES, railCaps().live)
+            .map { door -> LeftRail.Entry(door.label, door.iconRes, door.route) { railGo(door.route) } }
+
+    /**
+     * What the doors may offer. Until this hub answers, both optional doors are drawn rather than
+     * guessed away: a section the viewer cannot find at all is worse than one that steps out of the
+     * way a moment later. The answer re-draws the rows in place — see onCreate's caps callback.
+     */
+    private fun railCaps(): FeatureCaps = barCaps
+        ?: app.prefs.addonCaps()?.let { FeatureCaps(live = it.first, games = it.second) }
+        ?: FeatureCaps(live = true, games = true)
+
+    /** Resolve one shared route id. Zones swap in place; the rest open their own screen. */
+    private fun railGo(route: String) {
+        when (route) {
+            "profile" -> startActivity(
+                // Same law as Home: the gate returns to the browse instance underneath rather than
+                // piling another one up, so a profile switch cannot leave pages that keep rebuilding.
+                Intent(this, ProfilesActivity::class.java)
+                    .putExtra(ProfilesActivity.EXTRA_FROM_BROWSE, true)
+            )
+            "search" -> startActivity(
+                Intent(this, SearchActivity::class.java)
+                    .putExtra(SearchActivity.EXTRA_PROFILE, profileId)
+            )
+            "youtube" -> startActivity(
+                Intent(this, YouTubeActivity::class.java)
+                    .putExtra(YouTubeActivity.EXTRA_PROFILE, profileId)
+            )
+            "settings" -> startActivity(
+                Intent(this, SettingsActivity::class.java)
+                    .putExtra(SettingsActivity.EXTRA_PROFILE, profileId)
+            )
+            ZONE_MOVIES -> setZone(ZONE_MOVIES)
+            ZONE_SERIES -> setZone(ZONE_SERIES)
+            ZONE_GAMES -> setZone(ZONE_GAMES)
+            ZONE_LIVE -> setZone(ZONE_LIVE)
+            else -> setZone(ZONE_HOME)
+        }
+    }
 
     private fun setZone(next: String) {
         if (next == zone) return
@@ -824,25 +863,25 @@ class ShelfActivity : Activity() {
 
     private fun open(item: Card) {
         when (item.kind) {
-            "game" -> item.game?.let { g ->
+            "game" -> item.game?.let { g -> if (BuildConfig.FEATURE_GAMES) runCatching {
                 startActivity(
-                    Intent(this, GameHubActivity::class.java)
-                        .putExtra(GameHubActivity.EXTRA_IDENTITY, g.identity)
-                        .putExtra(GameHubActivity.EXTRA_TITLE, g.title)
-                        .putExtra(GameHubActivity.EXTRA_POSTER, g.poster)
-                        .putExtra(GameHubActivity.EXTRA_BACKDROP, g.backdrop)
-                        .putExtra(GameHubActivity.EXTRA_URL, g.playUrl)
-                        .putExtra(GameHubActivity.EXTRA_FALLBACK, g.fallbackUrl)
-                        .putExtra(GameHubActivity.EXTRA_COI, g.coi)
-                        .putExtra(GameHubActivity.EXTRA_PAD, g.pad)
-                        .putExtra(GameHubActivity.EXTRA_KB, g.kb)
-                        .putExtra(GameHubActivity.EXTRA_TOUCH, g.touch)
-                        .putExtra(GameHubActivity.EXTRA_DESKTOP_UA, g.ua == "desktop")
-                        .putExtra(GameHubActivity.EXTRA_DESC, g.desc)
-                        .putExtra(GameHubActivity.EXTRA_CATEGORY, g.category)
-                        .putExtra(GameHubActivity.EXTRA_PROFILE, profileId)
+                    Intent("com.scenix.tv.action.game-hub").setPackage(packageName)
+                        .putExtra("identity", g.identity)
+                        .putExtra("title", g.title)
+                        .putExtra("poster", g.poster)
+                        .putExtra("backdrop", g.backdrop)
+                        .putExtra("url", g.playUrl)
+                        .putExtra("fallback", g.fallbackUrl)
+                        .putExtra("coi", g.coi)
+                        .putExtra("pad", g.pad)
+                        .putExtra("kb", g.kb)
+                        .putExtra("touch", g.touch)
+                        .putExtra("desktopUa", g.ua == "desktop")
+                        .putExtra("desc", g.desc)
+                        .putExtra("category", g.category)
+                        .putExtra("profile", profileId)
                 )
-            }
+            } }
             "channel" -> startActivity(
                 Intent(this, PlayerActivity::class.java)
                     .putExtra(PlayerActivity.EXTRA_PROFILE, profileId)

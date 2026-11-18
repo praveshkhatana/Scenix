@@ -1,6 +1,6 @@
 {
   "id": "scene.apple",
-  "name": "Apple",
+  "name": "Scene",
   "version": "1.0.0",
   "targets": [
     "android-tv",

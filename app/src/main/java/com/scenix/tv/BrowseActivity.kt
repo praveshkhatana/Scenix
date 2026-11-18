@@ -157,13 +157,18 @@ class BrowseActivity : Activity() {
     // explicit: UP from the featured tiles lands on the bar, DOWN from the bar returns to the top.
     private var navAnchor: View? = null
     private var pillGroup: ViewGroup? = null
-    /** Ordered remote stops in the floating Apple-style navigation pill. */
+    /** Ordered remote stops in this pack's top bar — whichever grammar the pack drew. */
     private var pillStops: List<View> = emptyList()
     private var shelfListId = View.NO_ID
     // The left rail is the way to another screen from the middle of the page. Netflix and YouTube
     // put navigation on the left edge for the same reason: asking a viewer to scroll
     // back to a top bar to change tabs is a trap. It is an overlay, so the shelf keeps its place.
     private var leftRail: LeftRail? = null
+    // The chrome (bar + rail) is the only part of this page whose shape depends on the optional
+    // add-ons, so it is kept addressable: a later answer redraws those doors in place instead of
+    // rebuilding Home underneath the viewer.
+    private var topBarView: View? = null
+    private var topBarTransparent = false
     /** The page shell, so an empty library can explain itself above every theme layout. */
     private var shellView: FrameLayout? = null
     private var emptyPanel: LinearLayout? = null
@@ -578,38 +583,61 @@ class BrowseActivity : Activity() {
      * back to the top; the rail closes onto the exact tile they left.
      */
     private fun buildLeftRail(shell: FrameLayout) {
-        val nav = barCaps ?: effectiveCaps()
-        val entries = ArrayList<LeftRail.Entry>()
-        entries += LeftRail.Entry("Switch profile", R.drawable.ic_rail_profile, "profile") {
-            startActivity(Intent(this, ProfilesActivity::class.java))
-        }
-        entries += LeftRail.Entry("Search", R.drawable.ic_nav_search, "search") {
-            startActivity(Intent(this, SearchActivity::class.java).putExtra(SearchActivity.EXTRA_PROFILE, profileId))
-        }
-        entries += LeftRail.Entry("Home", R.drawable.ic_rail_home, "home") { goTab("") }
-        entries += LeftRail.Entry("Movies", R.drawable.ic_rail_movies, "movies") { goTab("movies") }
-        entries += LeftRail.Entry("Series", R.drawable.ic_rail_series, "series") { goTab("series") }
-        if (nav.games) {
-            entries += LeftRail.Entry("Games", R.drawable.ic_rail_games, "games") {
-                startActivity(Intent(this, GamesActivity::class.java).putExtra(GamesActivity.EXTRA_PROFILE, profileId))
-            }
-        }
-        if (nav.live) {
-            entries += LeftRail.Entry("Live TV", R.drawable.ic_rail_live, "live") {
-                startActivity(Intent(this, LiveChannelsActivity::class.java).putExtra(LiveChannelsActivity.EXTRA_PROFILE, profileId))
-            }
-        }
         // Sources are a household control, not an everyday destination: the only door is Settings →
         // Access & safety, where the household Settings PIN is asked before the directory is drawn.
         // A left-rail entry here bypassed that gate for every adult profile.
-        entries += LeftRail.Entry("Settings", R.drawable.ic_nav_settings, "settings") {
-            startActivity(Intent(this, SettingsActivity::class.java).putExtra(SettingsActivity.EXTRA_PROFILE, profileId))
-        }
-        val rail = LeftRail(this, app, entries)
+        val rail = LeftRail(this, app, railEntries())
         leftRail = rail
         shell.addView(rail, FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
         ))
+    }
+
+    /**
+     * This page's doors, drawn from the shared [LeftRail.DOORS] list and gated only by what the
+     * household installed and what this flavour ships — never by the pack the page is wearing.
+     */
+    private fun railEntries(): List<LeftRail.Entry> = (barCaps ?: effectiveCaps()).let { nav ->
+        LeftRail.doors(nav.games && BuildConfig.FEATURE_GAMES, nav.live)
+            .map { door -> LeftRail.Entry(door.label, door.iconRes, door.route) { railGo(door.route) } }
+    }
+
+    /**
+     * Resolve one shared route id to this page's action. The ids come from [LeftRail.DOORS], so a
+     * destination added there arrives on Home and on the console hub at the same time.
+     */
+    private fun railGo(route: String) {
+        when (route) {
+            "profile" -> startActivity(
+                // The bar's face already does this: say where we came from so the gate reuses this
+                // instance (CLEAR_TOP/SINGLE_TOP) instead of stacking another BrowseActivity on top of
+                // it. Unstacked, every profile switch left a page behind, and the page behind answered
+                // with its own caps query and rebuild — which read as the screen reloading again and
+                // again.
+                Intent(this, ProfilesActivity::class.java)
+                    .putExtra(ProfilesActivity.EXTRA_FROM_BROWSE, true)
+            )
+            "search" -> startActivity(
+                Intent(this, SearchActivity::class.java)
+                    .putExtra(SearchActivity.EXTRA_PROFILE, profileId)
+            )
+            "youtube" -> startActivity(
+                Intent(this, YouTubeActivity::class.java)
+                    .putExtra(YouTubeActivity.EXTRA_PROFILE, profileId)
+            )
+            "games" -> startActivity(
+                Intent("com.scenix.tv.action.games").setPackage(packageName).putExtra("profile", profileId)
+            )
+            "live" -> startActivity(
+                Intent(this, LiveChannelsActivity::class.java)
+                    .putExtra(LiveChannelsActivity.EXTRA_PROFILE, profileId)
+            )
+            "settings" -> startActivity(
+                Intent(this, SettingsActivity::class.java)
+                    .putExtra(SettingsActivity.EXTRA_PROFILE, profileId)
+            )
+            else -> goTab(if (route == "home") "" else route)
+        }
     }
 
     private fun shouldOpenRail(focus: View?): Boolean {
@@ -670,8 +698,13 @@ class BrowseActivity : Activity() {
         val next = intent?.getStringExtra(EXTRA_PROFILE).orEmpty()
         if (next.isNotBlank()) profileId = next
         // A pill tab switch lands back here with a different tab. Same activity, same pill — the
-        // page rebuilds around the new section and the pill shows where you now stand.
-        if (intent?.getStringExtra(EXTRA_TAB).orEmpty() != section) recreate() else load()
+        // page rebuilds around the new section and the pill shows where you now stand. A profile
+        // switch arrives on this same path carrying only EXTRA_PROFILE, and reading its absent tab
+        // as "Home" recreated the whole page and threw the viewer out of the section they were in.
+        // Only a tab that was actually sent, and differs from where we stand, needs a new page;
+        // otherwise keep the section and reload its data for the new face.
+        val tab = intent?.getStringExtra(EXTRA_TAB)
+        if (tab != null && tab != section) recreate() else load()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -1120,18 +1153,21 @@ class BrowseActivity : Activity() {
     private fun topBar(transparent: Boolean = false): View {
         val nav = TopNav(
             this, app, profileId, section, transparent, shelfListId,
-            showsGames = (barCaps ?: effectiveCaps()).games,
+            showsGames = (barCaps ?: effectiveCaps()).games && BuildConfig.FEATURE_GAMES,
             showsLive = (barCaps ?: effectiveCaps()).live,
             profileView = profileDisc(),
             callbacks = object : TopNav.Callbacks {
                 override fun goTab(route: String) = this@BrowseActivity.goTab(route)
                 override fun onGames() {
-                    startActivity(Intent(this@BrowseActivity, GamesActivity::class.java)
-                        .putExtra(GamesActivity.EXTRA_PROFILE, profileId))
+                    startActivity(Intent("com.scenix.tv.action.games").setPackage(packageName).putExtra("profile", profileId))
                 }
                 override fun onLive() {
                     startActivity(Intent(this@BrowseActivity, LiveChannelsActivity::class.java)
                         .putExtra(LiveChannelsActivity.EXTRA_PROFILE, profileId))
+                }
+                override fun onYouTube() {
+                    startActivity(Intent(this@BrowseActivity, YouTubeActivity::class.java)
+                        .putExtra(YouTubeActivity.EXTRA_PROFILE, profileId))
                 }
                 override fun onSearch() {
                     startActivity(Intent(this@BrowseActivity, SearchActivity::class.java)
@@ -1152,6 +1188,8 @@ class BrowseActivity : Activity() {
         pillGroup = nav.group
         pillStops = nav.stops
         liveNav = nav.liveStop
+        topBarView = nav
+        topBarTransparent = transparent
         if (transparent) chromeBar = nav
         return nav
     }
@@ -1205,7 +1243,8 @@ class BrowseActivity : Activity() {
      * answers once — the legacy signals (a live row means live TV; Games keeps its old behaviour).
      */
     private fun effectiveCaps(): FeatureCaps =
-        caps ?: FeatureCaps(live = liveSeen, games = true)
+        caps ?: app.prefs.addonCaps()?.let { FeatureCaps(live = it.first, games = it.second) }
+            ?: FeatureCaps(live = liveSeen, games = true)
 
     private fun load() {
         hideSectionEmpty()
@@ -1213,18 +1252,58 @@ class BrowseActivity : Activity() {
         // The two optional modes are doors to installed add-ons, so ask what this household has.
         // This runs beside the rows, not in front of them: a tiny answer must never hold the page,
         // and an unreachable hub must not wait out this request before showing its own error. The
-        // bar was painted from the last known answer; if the household changed its add-ons since,
-        // one rebuild gives the page the doors that exist now.
+        // bar and the rail were painted from the last known answer; a different answer redraws only
+        // those doors, in place, wherever the viewer happens to be standing.
         api.caps(profileId) { answer ->
             if (isFinishing || isDestroyed) return@caps
             if (answer != null) {
-                val rendered = barCaps
                 caps = answer
                 app.prefs.setAddonCaps(answer.live, answer.games)
-                if (rendered != null && rendered != answer) recreate()
+                // Doors, not the page. A hub re-warming its optional add-ons answers this differently
+                // from one poll to the next, and the blind recreate() here turned that flicker into
+                // Home reloading over and under the viewer's thumb (owner, 2026-11-18: "profile
+                // screen pe tap karne ke baad screen reload ho rahi hai baar baar"). Only the bar's
+                // and the rail's doors depend on this answer, so only those are redrawn — the shelves,
+                // the scroll position and the focused tile stay exactly where they were.
+                if (barCaps != answer) {
+                    barCaps = answer
+                    repaintChrome()
+                }
             }
         }
         loadHome()
+    }
+
+    /**
+     * Redraw the two pieces of chrome whose doors follow the add-on answer, in the slots they already
+     * occupy. Nothing else on the page knows or cares which optional add-ons the household installed.
+     */
+    private fun repaintChrome() {
+        repaintTopBar()
+        repaintLeftRail()
+        updateBrandFade()
+    }
+
+    private fun repaintTopBar() {
+        val old = topBarView ?: return
+        val parent = old.parent as? ViewGroup ?: return
+        val index = parent.indexOfChild(old)
+        if (index < 0) return
+        val wasOnBar = old.hasFocus()
+        parent.removeViewAt(index)
+        val fresh = topBar(topBarTransparent)
+        parent.addView(fresh, index, old.layoutParams)
+        // A bar that had faded out over the shelves must not flash back at full alpha while the new
+        // one waits for the next focus change to be re-measured.
+        fresh.alpha = old.alpha
+        if (wasOnBar) navAnchor?.requestFocus()
+    }
+
+    private fun repaintLeftRail() {
+        // The rows are replaced inside the open panel, so the scrim, the slide-in position and the
+        // row the remote was standing on all survive; only a doorway that no longer exists — or has
+        // just arrived — changes shape.
+        leftRail?.setEntries(railEntries())
     }
 
     private fun loadHome() {
@@ -1286,9 +1365,13 @@ class BrowseActivity : Activity() {
             // withdraws: a hub mid re-warm briefly answers with stale empty rows, and a tab that
             // keeps changing shape under the thumb is worse than one that arrives late.
             if (rows.any { it.id == "live" || it.card == "channel" }) liveSeen = true
-            if (caps == null && liveSeen) {
+            if (caps == null && liveSeen && !(barCaps?.live ?: false)) {
+                // The earned door must appear on both surfaces at once: a Live stop in the bar with no
+                // matching row in the rail is exactly how the two menus drifted apart before.
+                barCaps = FeatureCaps(live = true, games = barCaps?.games ?: true)
                 liveNav?.visibility = View.VISIBLE
                 wirePillFocus()
+                repaintLeftRail()
             }
             // Live has a whole tab and a wall of its own; the Home shelves are for films and shows,
             // so the old live strip is no longer parked on the front page.
@@ -1829,20 +1912,10 @@ class BrowseActivity : Activity() {
                         onSelected = ::onSlideFocused,
                         onStep = ::stepHero,
                         onHeroFocused = ::onChromeFocused,
-                        onSection = { target ->
-                            if (target == "live") {
-                                startActivity(
-                                    Intent(this@BrowseActivity, LiveChannelsActivity::class.java)
-                                        .putExtra(LiveChannelsActivity.EXTRA_PROFILE, profileId)
-                                )
-                            } else if (target == "games") {
-                                startActivity(
-                                    Intent(this@BrowseActivity, GamesActivity::class.java)
-                                        .putExtra(GamesActivity.EXTRA_PROFILE, profileId)
-                                )
-                            } else if (target == "home") goTab("")
-                            else goTab(target)
-                        },
+                        // A composition's own strip (Kids tabs, the console category line) names the
+                        // same shared route ids as the rail, so one resolver answers all of them and no
+                        // page invents its own subset of the destinations.
+                        onSection = { target -> railGo(target) },
                         onProfile = {
                             startActivity(
                                 Intent(this@BrowseActivity, ProfilesActivity::class.java)
@@ -1869,8 +1942,10 @@ class BrowseActivity : Activity() {
                             }
                         },
                         section = this@BrowseActivity.section,
+                        // Same gate as the bar and the rail: a lite build has no games screens to
+                        // open, whatever the hub says about its add-ons.
                         showsLive = effectiveCaps().live,
-                        showsGames = effectiveCaps().games,
+                        showsGames = effectiveCaps().games && BuildConfig.FEATURE_GAMES,
                     ),
                 )
                 surface.root.layoutParams = RecyclerView.LayoutParams(

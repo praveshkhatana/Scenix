@@ -114,13 +114,6 @@
             android:screenOrientation="sensorLandscape"
             android:windowSoftInputMode="adjustResize" />
 
-        <activity
-            android:name=".GamesActivity"
-            android:configChanges="density|keyboard|keyboardHidden|navigation|orientation|screenLayout|screenSize|smallestScreenSize|uiMode"
-            android:exported="false"
-            android:screenOrientation="sensorLandscape"
-            android:windowSoftInputMode="adjustResize" />
-
         <!-- One console-library grammar for every zone: Home, Movies, Series, Games, Live. -->
         <activity
             android:name=".ShelfActivity"
@@ -130,41 +123,15 @@
             android:windowSoftInputMode="adjustResize" />
 
         <!-- A game's own console-style page: tabs, facts, sessions, and the START box. -->
-        <activity
-            android:name=".GameHubActivity"
-            android:configChanges="density|keyboard|keyboardHidden|navigation|orientation|screenLayout|screenSize|smallestScreenSize|uiMode"
-            android:exported="false"
-            android:screenOrientation="sensorLandscape"
-            android:windowSoftInputMode="adjustResize" />
 
         <!-- The game player keeps its own keyboard/navigation config contract: a pad pairing or a
              controller arriving must not restart the WebView and drop the running game. -->
-        <activity
-            android:name=".GameActivity"
-            android:configChanges="density|keyboard|keyboardHidden|navigation|orientation|screenLayout|screenSize|smallestScreenSize|uiMode"
-            android:exported="false"
-            android:hardwareAccelerated="true"
-            android:screenOrientation="sensorLandscape"
-            android:windowSoftInputMode="adjustResize" />
 
         <!-- The embedded-engine player: same contract as the WebView player, Gecko underneath, so
              a pad pairing or a controller arriving must not restart the running game either. -->
-        <activity
-            android:name=".CoiGameActivity"
-            android:configChanges="density|keyboard|keyboardHidden|navigation|orientation|screenLayout|screenSize|smallestScreenSize|uiMode"
-            android:exported="false"
-            android:hardwareAccelerated="true"
-            android:screenOrientation="sensorLandscape"
-            android:windowSoftInputMode="adjustResize" />
 
         <!-- Household controllers: live list of connected pads, a raw button test, and the door to
              Android's Bluetooth pairing. -->
-        <activity
-            android:name=".ControllersActivity"
-            android:configChanges="density|keyboard|keyboardHidden|navigation|orientation|screenLayout|screenSize|smallestScreenSize|uiMode"
-            android:exported="false"
-            android:screenOrientation="sensorLandscape"
-            android:windowSoftInputMode="adjustResize" />
 
         <activity
             android:name=".DebridActivity"
@@ -262,6 +229,14 @@
             android:name=".BrowseActivity"
             android:configChanges="density|keyboard|keyboardHidden|navigation|orientation|screenLayout|screenSize|smallestScreenSize|uiMode"
             android:exported="true"
+            android:launchMode="singleTop"
+            android:screenOrientation="sensorLandscape"
+            android:windowSoftInputMode="adjustResize" />
+
+        <activity
+            android:name=".YouTubeActivity"
+            android:configChanges="density|keyboard|keyboardHidden|navigation|orientation|screenLayout|screenSize|smallestScreenSize|uiMode"
+            android:exported="false"
             android:launchMode="singleTop"
             android:screenOrientation="sensorLandscape"
             android:windowSoftInputMode="adjustResize" />

@@ -12,7 +12,7 @@
  * and content-description labels plus the mounted node count.
  *
  *   DEV=emulator-5554 HUB_URL=http://10.0.2.2:8791 node scripts/tvparity.mjs
- *   node scripts/tvparity.mjs --pack scenix-netflix     # sets the debug app's theme pref first
+ *   node scripts/tvparity.mjs --pack scenix-cinema     # sets the debug app's theme pref first
  *   node scripts/tvparity.mjs --rows 14                 # how far down Home to walk
  *
  * Needs a device (adb), like tvjank; it is not discovered by test-all.mjs because it matches no check-*

@@ -299,7 +299,7 @@ const GATEWAY_FIT = 0.85; // keep 15% of the measured pipe for the player's own 
 const PLAY_PROBE_BUDGET_MS = Number(process.env.PLAY_PROBE_BUDGET_MS || probe.limits.BUDGET_MS);
 const PLAY_PROBE_MAX = Number(process.env.PLAY_PROBE_MAX || 6); // measured candidates per decision
 const DAYS = Number(process.env.DAYS || 45); // "just added" window
-const THEME_ID = process.env.THEME_ID || 'scenix-apple';
+const THEME_ID = process.env.THEME_ID || 'scenix-ps5';
 const HEALTH_CACHE_MS = 15000;
 const UPSTREAM_UA = process.env.ADDON_UA || 'Mozilla/5.0 (Linux; Android 11) AppleWebKit/537.36 ScenixHub/0.1';
 
@@ -3595,7 +3595,7 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
   // to clear is a property of the client as much as of the file (PLAY_NATIVE_HEADROOM_SCALE explains why
   // a TV and a browser are not held to the same number).
   const asked = String(opts.container || 'any').toLowerCase();
-  const container = ['any', 'mp4', 'hls'].includes(asked) ? asked : 'any';
+  let container = ['any', 'mp4', 'hls'].includes(asked) ? asked : 'any';
   const nativeClient = container === 'any';
   // Which codecs this device says it can decode, in the device's own words. A client that names nothing
   // imposes no constraint - the TV plays whatever the torrent holds - so this only ever narrows the
@@ -5374,8 +5374,10 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
   // fragmented MP4 by core/remux.js, audio copied when MP4 can carry it and AAC only when it cannot.
   // `hls` is the optional playlist for players that want segments.
   //
-  // Nothing in this file transcodes video. This box has an i5-8500T and no GPU; decoding 1080p24 to
-  // re-encode it is how a remux turns into a slideshow.
+  // When the chosen copy's video codec is not decodable on this screen, the picker below forces
+  // `container = mp4` and the hub re-encodes video to H.264 in core/remux.js (`-c:v libx264`) instead of
+  // copying packets. This box has an i5-8500T and no GPU; a 1080p24 re-encode is a fallback, not the
+  // default — screens that can decode the codec still get `-c:v copy`.
   out.container = container; // validated once, before the picker, so the bar and the answer agree
   out.remuxed = false;
   // The app hands this straight to DefaultHttpDataSource. An empty object is an answer, not an
@@ -5416,8 +5418,16 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
   // report, and are left unknown rather than guessed at.
   out.videoCodec = (picture && picture.video && picture.video.codec) || source.videoCodec || null;
   if (decodable.length && out.videoCodec && !decodable.includes(ranking.codecFamily(out.videoCodec))) {
+    // This screen cannot draw the copy's native video codec. Rather than refusing, transcode it:
+    // force the mp4 container so ffmpeg can re-encode to H.264 while the player still gets one
+    // seekable address. The actual `-c:v libx264` happens in core/remux.js when `tc=1`.
+    out.needsTranscode = true;
+    if (container === 'any') {
+      container = 'mp4';
+      out.container = 'mp4';
+    }
     extraWhy.push('this device cannot decode ' + ranking.codecFamily(out.videoCodec)
-      + ', and no copy of this title it can play was found');
+      + ' — transcoding to H.264 so it can play');
   }
   // The picture probe is the best truth, but it is not always there: a cold torrent's header read
   // runs out of the play budget, and the addon's own track list is then the only fact about the copy
@@ -5837,6 +5847,9 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
       startMs: Math.max(0, Number(opts.positionMs) || 0),
       headers: engineHeaders,
       audioHeaders: donor && donor.target.headers ? donor.target.headers : null,
+      // The chosen copy's video codec is not decodable on this screen — ffmpeg re-encodes it to
+      // H.264 instead of copying packets.
+      transcode: out.needsTranscode === true,
     };
     const rel = out.container === 'mp4'
       ? remux.mp4Url(common)
@@ -5847,12 +5860,13 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
     out.remuxed = true;
     out.remux = {
       container: out.container,
-      video: 'copy',
+      video: out.needsTranscode ? 'libx264' : 'copy',
       audio: plan,
       audioCodec: donor ? null : (chosenAudio ? chosenAudio.codec : null),
       subtitle: out.selectedSub ? 'mov_text' : null,
       mixedAudio: !!donor,
       startMs: Math.max(0, Number(opts.positionMs) || 0),
+      transcode: out.needsTranscode === true,
     };
     extraWhy.push(donor
       ? 'container: fragmented MP4, video copied, donor audio re-encoded into the film'
@@ -6162,12 +6176,12 @@ function themeCatalog() {
 }
 
 /** A requested theme and the browser renderer's truthful effective choice. */
-function resolveWebTheme(requested = String(settings.get().theme || 'scenix-apple')) {
+function resolveWebTheme(requested = String(settings.get().theme || 'scenix-ps5')) {
   const themes = themeCatalog();
-  const wanted = String(requested || '').trim() || 'scenix-apple';
+  const wanted = String(requested || '').trim() || 'scenix-ps5';
   const requestedChoice = themes.find((theme) => theme.id === wanted);
-  const fallback = themes.find((theme) => theme.id === 'scenix-apple') || themes[0]
-    || { id: 'scenix-apple', name: 'Apple', asset: 'theme-apple.json', targets: ['web'] };
+  const fallback = themes.find((theme) => theme.id === 'scenix-ps5') || themes[0]
+    || { id: 'scenix-ps5', name: 'Netflix', asset: 'theme-netflix.json', targets: ['web'] };
   return {
     themes,
     wanted,

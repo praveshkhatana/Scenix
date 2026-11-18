@@ -1090,3 +1090,24 @@
   .screen.home[data-home-navigation="utility"] .home-owned-nav { min-height: calc(122px * var(--s)); }
   .screen.home[data-home-navigation="utility"] .home-owned-section { padding-inline: calc(10px * var(--s)); }
 }
+
+/*
+  Scene's navigation is authored as a TV object: one centred pill, `top: calc(20px * var(--s))`,
+  `white-space: nowrap`, sized by its contents. On a phone the contents are wider than the viewport, so the
+  pill runs off both edges — the last tab sits past the right edge with nothing to scroll it into view — and
+  `top: 20px * var(--s)` puts it under the status bar of a device whose page asks for `viewport-fit=cover`.
+  The pill stays a pill; it stops being wider than the screen and it clears the safe area. Width-gated, so a
+  television keeps the centred geometry the prototype specified.
+*/
+@media (max-width: 900px) {
+  :root[data-web-pack="curated"][data-theme="scenix-scene"] .nav {
+    top: calc(env(safe-area-inset-top, 0px) + 6px);
+    left: var(--gutter); right: var(--gutter);
+    transform: none; width: auto; max-width: none;
+  }
+  /* The pill's own row of tabs becomes the scroller, which is what the shell already does for the bar;
+     without it the tabs past the pill's right edge cannot be reached by thumb. */
+  :root[data-web-pack="curated"][data-theme="scenix-scene"] .nav-items {
+    scrollbar-width: none; -webkit-overflow-scrolling: touch;
+  }
+}

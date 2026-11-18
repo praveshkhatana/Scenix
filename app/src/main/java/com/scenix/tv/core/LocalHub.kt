@@ -7,6 +7,7 @@ import com.scenix.tv.R
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.net.URLEncoder
 import java.security.MessageDigest
 import java.security.SecureRandom
 import javax.crypto.SecretKeyFactory
@@ -41,6 +42,8 @@ class LocalHub private constructor(context: Context) {
     private val appContext = context.applicationContext
     private val assets = appContext.assets
     private val addons = AddonClient(appContext)
+    /** YouTube/Innertube stream extraction — SmartTube-style tube support as a plugin. */
+    private val tube = YouTubeTubePlugin(appContext)
 
     /** Everything this app owns for itself: settings, profiles, what it has seen, where people stopped. */
     private val data = File(appContext.filesDir, "scenix").apply { mkdirs() }
@@ -49,6 +52,7 @@ class LocalHub private constructor(context: Context) {
     private val libraryFile = File(data, "library.json")
     private val progressFile = File(data, "progress.json")
     private val listFile = File(data, "list.json")
+    private val reactionFile = File(data, "reaction.json")
     private val prefStore = File(data, "profile-prefs.json")
     // A standalone browser is still a separate caller from the native Settings screen. Keep proof
     // of an administrator unlock in memory, with a short expiry, rather than treating the local
@@ -86,7 +90,7 @@ class LocalHub private constructor(context: Context) {
             .put("subtitleLanguages", o.optJSONArray("subtitleLanguages") ?: JSONArray())
             .put("adult", o.optBoolean("adult", false))
             .put("cacheTtlHours", o.optInt("cacheTtlHours", 6))
-            .put("theme", o.optString("theme", "scenix-apple"))
+            .put("theme", o.optString("theme", "scenix-ps5"))
             .put("debrid", o.optJSONObject("debrid") ?: defaultDebrid())
             .put("live", o.optJSONObject("live") ?: JSONObject())
             // Only the internal model sees the verifier. [publicSettings] replaces it with the
@@ -110,11 +114,61 @@ class LocalHub private constructor(context: Context) {
     private val DEFAULT_STANDALONE_ADDONS = listOf(
         mapOf("id" to "cinemeta", "name" to "Cinemeta",
             "url" to "https://v3-cinemeta.strem.io/manifest.json", "enabled" to true, "priority" to 40),
+        // Torrentio is what makes Play actually play: metadata addons answer catalogues, but a
+        // standalone TV needs a stream source the local engine can seat and stream. Without it the
+        // fresh-install walk found zero copies and every press answered "nothing here is a file
+        // this TV can open on its own".
+        mapOf("id" to "torrentio", "name" to "Torrentio",
+            "url" to "https://torrentio.strem.io/manifest.json", "enabled" to true, "priority" to 41),
         mapOf("id" to "opensubtitles", "name" to "OpenSubtitles v3",
-            "url" to "https://opensubtitles-v3.strem.io/manifest.json", "enabled" to true, "priority" to 41),
+            "url" to "https://opensubtitles-v3.strem.io/manifest.json", "enabled" to true, "priority" to 42),
         mapOf("id" to "watchhub", "name" to "WatchHub",
-            "url" to "https://watchhub.strem.io/manifest.json", "enabled" to true, "priority" to 42),
+            "url" to "https://watchhub.strem.io/manifest.json", "enabled" to true, "priority" to 43),
     )
+
+    /**
+     * Which factory list an install has already been brought up to. Bumping this number is how a new
+     * release ships an added default source to televisions that stored their list before it existed.
+     */
+    private val ADDON_SEED_VERSION = 2
+
+    /**
+     * Bring an older standalone install up to a factory list it predates.
+     *
+     * The seed above only applies to an install that never stored a source list, so a television that
+     * saved its addons before this build shipped a stream source keeps a catalogue that plays nothing:
+     * metadata answers, Play finds no copy. One additive pass appends the factory sources that are
+     * missing. The stamp file makes it run once per install, which is what keeps a source the owner
+     * deleted later deleted.
+     */
+    private fun migrateAddonSeeds() {
+        synchronized(lock) {
+            val done = try {
+                File(data, "addon-seed").readText().trim().toIntOrNull() ?: 0
+            } catch (t: Throwable) {
+                0
+            }
+            if (done >= ADDON_SEED_VERSION) return
+            val stored = readJson(settingsFile).optJSONArray("addons") ?: return
+            val have = HashSet<String>()
+            for (i in 0 until stored.length()) have += stored.optJSONObject(i)?.optString("id").orEmpty()
+            val missing = DEFAULT_STANDALONE_ADDONS.filter { (it["id"] ?: "") !in have }
+            if (missing.isNotEmpty()) {
+                val next = JSONArray(stored.toString())
+                missing.forEach { next.put(JSONObject(it)) }
+                writeJson(
+                    settingsFile,
+                    JSONObject(readJson(settingsFile).toString()).put("addons", next),
+                )
+                Log.i(TAG, "standalone seed v$ADDON_SEED_VERSION added ${missing.size} source(s)")
+            }
+            try {
+                File(data, "addon-seed").writeText(ADDON_SEED_VERSION.toString())
+            } catch (t: Throwable) {
+                Log.w(TAG, "addon seed stamp unwritable; will re-run next start", t)
+            }
+        }
+    }
 
     /** Merge what the caller sent into what is stored, so a screen that edits one field keeps the rest. */
     fun setSettings(body: JSONObject): JSONObject = synchronized(lock) {
@@ -126,7 +180,7 @@ class LocalHub private constructor(context: Context) {
         }
         if (body.has("adult")) merged.put("adult", body.optBoolean("adult", false))
         if (body.has("cacheTtlHours")) merged.put("cacheTtlHours", body.optInt("cacheTtlHours", 6))
-        if (body.has("theme")) merged.put("theme", body.optString("theme", "scenix-apple"))
+        if (body.has("theme")) merged.put("theme", body.optString("theme", "scenix-ps5"))
         if (body.has("debrid")) {
             // A token is write-only: null removes it, a blank string keeps the stored one.
             val cur = merged.optJSONObject("debrid") ?: defaultDebrid()
@@ -484,7 +538,7 @@ class LocalHub private constructor(context: Context) {
         .put("subtitleLanguages", JSONArray())
         .put("adult", false)
         .put("cacheTtlHours", 6)
-        .put("theme", "scenix-apple")
+        .put("theme", "scenix-ps5")
         .put("debrid", defaultDebrid())
         .put("lock", JSONObject().put("enabled", false).put("pinHash", ""))
         .put("live", JSONObject())
@@ -501,8 +555,8 @@ class LocalHub private constructor(context: Context) {
             val text = assets.open("themes.json").bufferedReader().use { it.readText() }
             JSONObject(text).optJSONArray("themes") ?: JSONArray()
         } catch (t: Throwable) {
-            JSONArray().put(JSONObject().put("id", "scenix-apple")
-                .put("name", "Apple").put("asset", "theme-apple.json").put("pack", "Scene")
+            JSONArray().put(JSONObject().put("id", "scenix-ps5")
+                .put("name", "Game").put("asset", "theme-ps5.json").put("pack", "Classic")
                 .put("targets", JSONArray().put("android-tv").put("web")))
         }
     }
@@ -536,24 +590,22 @@ class LocalHub private constructor(context: Context) {
     /** `GET /app/v1/theme`: selected browser tokens, with an explicit effective id on fallback. */
     fun themeJson(): JSONObject {
         val themes = themeCatalog()
-        val wanted = settings().optString("theme", "scenix-apple")
+        val wanted = settings().optString("theme", "scenix-ps5")
         var choice: JSONObject? = null
         for (i in 0 until themes.length()) {
             val o = themes.optJSONObject(i) ?: continue
             if (o.optString("id") == wanted) { choice = o; break }
         }
-        // A stale/TV-only shared preference must be visible as a fallback, never represented as if
-        // the browser drew it. Prefer Apple as the stable web reference before the first entry.
         if (choice == null) {
             for (i in 0 until themes.length()) {
                 val candidate = themes.optJSONObject(i) ?: continue
-                if (candidate.optString("id") == "scenix-apple") { choice = candidate; break }
+                if (candidate.optString("id") == "scenix-ps5") { choice = candidate; break }
             }
         }
         if (choice == null && themes.length() > 0) choice = themes.optJSONObject(0)
-        val id = choice?.optString("id") ?: "scenix-apple"
-        val name = choice?.optString("name") ?: "Apple"
-        val asset = choice?.optString("asset")?.takeIf { it.isNotBlank() } ?: "theme-apple.json"
+        val id = choice?.optString("id") ?: "scenix-ps5"
+        val name = choice?.optString("name") ?: "Game"
+        val asset = choice?.optString("asset")?.takeIf { it.isNotBlank() } ?: "theme-ps5.json"
         val tokens = try {
             JSONObject(assets.open(asset).bufferedReader().use { it.readText() })
         } catch (t: Throwable) {
@@ -625,7 +677,7 @@ class LocalHub private constructor(context: Context) {
             .put("id", "standalone")
             .put("name", appContext.getString(R.string.app_name))
             .put("version", appContext.getString(R.string.app_name) + " standalone")
-            .put("theme", settings().optString("theme", "scenix-apple"))
+            .put("theme", settings().optString("theme", "scenix-ps5"))
             .put("api", "/app/v1")
             .put("capabilities", caps)
             .put("addons", addonsJson())
@@ -1036,8 +1088,16 @@ class LocalHub private constructor(context: Context) {
         return if (total <= 1) q else q + " · " + short
     }
 
-    fun homeJson(profileId: String?): JSONObject =
-        JSONObject().put("rows", JSONArray(buildRows(profileId).map { rowJson(it) }))
+    fun homeJson(profileId: String?): JSONObject {
+        val rows = JSONArray(buildRows(profileId).map { rowJson(it) })
+        val out = JSONObject().put("rows", rows)
+        out.put("xxxEnabled", profileId?.let { readProfilePrefs(it).optBoolean("xxxEnabled", false) } ?: false)
+        out.put("profileKids", profileId?.let { pid ->
+            val p = profileList().firstOrNull { s(it, "id", "") == pid }
+            p != null && (s(p, "kind", "").equals("kids", true) || p.optBoolean("isKids", false))
+        } ?: false)
+        return out
+    }
 
     fun rowJson(rowId: String, profileId: String?): JSONObject? =
         buildRows(profileId).firstOrNull { it.id == rowId }?.let { rowJson(it) }
@@ -1062,8 +1122,14 @@ class LocalHub private constructor(context: Context) {
             found.addAll(localItems().filter { it.title.contains(term, true) })
         }
         val ceiling = kidsCeiling(profileId)
+        val xxxEnabled = profileId?.let { readProfilePrefs(it).optBoolean("xxxEnabled", false) } ?: false
+        val isKids = profileId?.let { pid ->
+            val p = profileList().firstOrNull { s(it, "id", "") == pid }
+            p != null && (s(p, "kind", "").equals("kids", true) || p.optBoolean("isKids", false))
+        } ?: false
         val items = dedupe(found)
             .filterNot { ceiling >= 0 && impliedAge(it.maturity) > ceiling }
+            .filterNot { !xxxEnabled && !isKids && isAdultContent(it) }
             .sortedByDescending { it.match }
         val rows = JSONArray()
         if (items.isNotEmpty()) {
@@ -1170,7 +1236,7 @@ class LocalHub private constructor(context: Context) {
         name.substringBeforeLast('.').replace('.', ' ').replace('_', ' ').replace(Regex("\\s+"), " ").trim()
             .ifBlank { name }
 
-    fun metaJson(identity: String, type: String?): JSONObject? {
+    fun metaJson(identity: String, type: String?, profileId: String?): JSONObject? {
         localEntry(identity)?.let { e ->
             val item = localItems().firstOrNull { it.identity == e.id } ?: return null
             rememberItem(item)
@@ -1209,11 +1275,21 @@ class LocalHub private constructor(context: Context) {
             eps = adoptEpisodeSiblings(merged, eps)
             Log.i("ScenixLocalHub", "meta $identity joined -> ${eps.size} episodes")
         }
+        // Stamp per-profile state: My List, progress, reaction, seen.
+        val who = profileId?.ifBlank { "default" } ?: "default"
+        val myListIds = readJson(listFile).optJSONArray(who) ?: JSONArray()
+        val inList = (0 until myListIds.length()).any { myListIds.optString(it) == merged.identity }
+        val reactionRoot = readJson(reactionFile)
+        val reactionForWho = reactionRoot.optJSONObject(who) ?: JSONObject()
+        val reaction = s(reactionForWho, merged.identity, "")
+        val seen = reactionForWho.optBoolean(merged.identity + ":seen", false)
         // Sources are a separate resource in this protocol, so they are looked up here, once, on a
-        // round trip the viewer is already waiting for. Which profile is watching is not part of a
-        // meta call, so the ceiling applied here is the one this app was left on.
+        // round trip the viewer is already waiting for.
         val withSources = merged.copy(
             episodes = eps,
+            inList = inList,
+            reaction = reaction,
+            seen = seen,
             sources = applyCaps(collectSources(identity, merged.type, wait = true), null),
             subtitleLanguages = if (manifestsHaveSubs()) settings().optStringList("subtitleLanguages") else emptyList(),
         )
@@ -1245,6 +1321,12 @@ class LocalHub private constructor(context: Context) {
         // A series is one tile with many addresses: the addon names an episode `<show>:<season>:<episode>`.
         val address = if (season > 0 && episode > 0) "$identity:$season:$episode" else identity
         val profileId = s(body, "profile", "").ifBlank { null }
+        // What this screen's player can decode — the hub echoes this back as `codecs` in its play
+        // request, and standalone mode must honor it the same way so HEVC lands on the transcoder
+        // instead of a player that will refuse the first frame.
+        val clientCodecs = body.optJSONArray("codecs")?.let { arr ->
+            (0 until arr.length()).mapNotNull { arr.optString(it) }.filter { it.isNotBlank() }
+        } ?: emptyList()
         if (type == "channel" || liveVariants.containsKey(identity) || identity.startsWith("live:")) {
             channelsJson(waitForFirst = true)
             val variants = liveVariants[identity].orEmpty()
@@ -1438,7 +1520,7 @@ class LocalHub private constructor(context: Context) {
                 if (token.isNotBlank() && magnet != null) {
                     val d = Debrid.resolveMagnet(magnet, season, episode, token)
                     if (d.url != null) {
-                        return playAnswer(debrid = d, cand = cand, season = season, episode = episode, tried = tried, alternates = sources)
+                        return playAnswer(debrid = d, cand = cand, season = season, episode = episode, tried = tried, alternates = sources, clientCodecs = clientCodecs)
                     }
                 }
                 if (magnet == null) { tried.add("$label: this copy has no magnet the local engine can use"); continue }
@@ -1463,6 +1545,7 @@ class LocalHub private constructor(context: Context) {
                         tried = tried, alternates = sources,
                         warmMs = System.currentTimeMillis() - openAt,
                         warmedBytes = handed.warmedBytes.toLong(),
+                        clientCodecs = clientCodecs,
                     )
                     is TorrentHandoff.Outcome.Waiting -> {
                         tried.add("$label: ${handed.reason}")
@@ -1488,13 +1571,13 @@ class LocalHub private constructor(context: Context) {
                 if (hoster != null && hoster.startsWith("http")) {
                     val d = Debrid.unrestrict(hoster, token)
                     if (d.url != null) {
-                        return playAnswer(debrid = d, cand = cand, season = season, episode = episode, tried = tried, alternates = sources, pinTier = pinTier)
+                        return playAnswer(debrid = d, cand = cand, season = season, episode = episode, tried = tried, alternates = sources, pinTier = pinTier, clientCodecs = clientCodecs)
                     }
                 }
             }
             val url = urlFor(address, cand)
             if (url == null) { tried.add("$label: stream link expired, open the title again"); continue }
-            return playAnswer(url = url, cand = cand, season = season, episode = episode, tried = tried, alternates = sources, pinTier = pinTier)
+            return playAnswer(url = url, cand = cand, season = season, episode = episode, tried = tried, alternates = sources, pinTier = pinTier, clientCodecs = clientCodecs)
         }
         if (coldWarm) return warmingAnswer(address, tried, sources)
         return JSONObject()
@@ -1564,6 +1647,7 @@ class LocalHub private constructor(context: Context) {
         warmMs: Long = -1L,
         warmedBytes: Long = -1L,
         pinTier: String? = null,
+        clientCodecs: List<String> = emptyList(),
     ): JSONObject {
         val episodeJson = if (season > 0 && episode > 0) JSONObject()
             .put("season", season).put("episode", episode) else JSONObject.NULL
@@ -1573,6 +1657,35 @@ class LocalHub private constructor(context: Context) {
             .put("headers", JSONObject())
             .put("episode", episodeJson)
             .put("nextEpisode", nextJson)
+        // Decide the final delivery URL before building the mode-specific block. If the chosen
+        // copy's video codec is not decodable on this screen, wrap it in the standalone transcode
+        // endpoint so ffmpeg re-encodes to H.264 instead of the player refusing the file.
+        val deliveryUrl = when {
+            prepared != null -> "/app/v1/torrent/${prepared.hash}/${prepared.fileId}"
+            debrid != null -> debrid!!.url ?: ""
+            else -> url ?: ""
+        }
+        val finalUrl = if (needsTranscode(cand.videoCodec, clientCodecs) && deliveryUrl.isNotBlank()) {
+            "/app/v1/transcode/" + java.net.URLEncoder.encode(deliveryUrl, "UTF-8")
+        } else deliveryUrl
+
+        // YouTube/Tube sources need Innertube stream extraction before the player can open them.
+        // Resolve the video ID through YouTubeTubePlugin and pick the best stream this screen can decode.
+        val tubeResolvedUrl = if (cand.kind == "yt" || cand.kind == "tube") {
+            val videoId = extractYouTubeId(finalUrl)
+            if (videoId.isNotBlank()) {
+                val streams = tube.streamsFor(videoId)
+                val playable = streams.firstOrNull { s -> needsTranscode(s.videoCodec, clientCodecs).not() }
+                    ?: streams.firstOrNull()
+                if (playable != null) {
+                    // Re-check transcoding for the resolved YouTube stream
+                    val resolvedUrl = playable.url
+                    if (needsTranscode(playable.videoCodec, clientCodecs) && resolvedUrl.isNotBlank()) {
+                        "/app/v1/transcode/" + java.net.URLEncoder.encode(resolvedUrl, "UTF-8")
+                    } else resolvedUrl
+                } else finalUrl
+            } else finalUrl
+        } else finalUrl
         when {
             prepared != null -> {
                 // What this device's own engine can say about the copy at the moment the answer is minted.
@@ -1595,7 +1708,7 @@ class LocalHub private constructor(context: Context) {
                 val ask = minOf(TorrentHandoff.FIRST_CHUNK_BYTES.toLong(),
                     if (prepared.size > 0) prepared.size else Long.MAX_VALUE)
                 out
-                    .put("url", "/app/v1/torrent/${prepared.hash}/${prepared.fileId}")
+                    .put("url", tubeResolvedUrl)
                     .put("kind", "http")
                     .put("mode", "gateway") // libtorrent streams it; the player sees ordinary HTTP
                     .put("proxied", true)
@@ -1621,7 +1734,7 @@ class LocalHub private constructor(context: Context) {
                         .put("ms", if (warmMs >= 0L) warmMs else 0L))
             }
             debrid != null -> out
-                .put("url", debrid.url)
+                .put("url", tubeResolvedUrl)
                 .put("kind", debrid.kind)
                 .put("mode", "debrid")
                 .put("sizeBytes", if (debrid.fileSize > 0) debrid.fileSize else cand.sizeBytes)
@@ -1629,7 +1742,7 @@ class LocalHub private constructor(context: Context) {
                 .put("debrid", JSONObject().put("provider", "real-debrid").put("providerLabel", "Real-Debrid"))
                 .put("why", JSONArray(listOf("${cand.provider} \u00B7 served by Real-Debrid")))
             else -> out
-                .put("url", url)
+                .put("url", tubeResolvedUrl)
                 .put("kind", cand.kind)
                 .put("mode", "direct")     // this device reads the file itself: no gateway, no re-mux
                 .put("why", JSONArray(cand.why))
@@ -2314,6 +2427,32 @@ class LocalHub private constructor(context: Context) {
         JSONObject().put("ok", true).put("identity", identity).put("progress", fresh)
     }
 
+    fun reactionJson(body: JSONObject): JSONObject = synchronized(lock) {
+        val who = s(body, "profile", "default").ifBlank { "default" }
+        val identity = s(body, "identity", "")
+        if (identity.isBlank()) return JSONObject().put("error", "identity required")
+        val reaction = s(body, "reaction", "")
+        val root = readJson(reactionFile)
+        val forWho = root.optJSONObject(who) ?: JSONObject()
+        forWho.put(identity, reaction)
+        root.put(who, forWho)
+        writeJson(reactionFile, root)
+        JSONObject().put("ok", true).put("identity", identity).put("reaction", reaction)
+    }
+
+    fun seenJson(body: JSONObject): JSONObject = synchronized(lock) {
+        val who = s(body, "profile", "default").ifBlank { "default" }
+        val identity = s(body, "identity", "")
+        if (identity.isBlank()) return JSONObject().put("error", "identity required")
+        val seen = body.optBoolean("seen", false)
+        val root = readJson(reactionFile)
+        val forWho = root.optJSONObject(who) ?: JSONObject()
+        forWho.put(identity + ":seen", seen)
+        root.put(who, forWho)
+        writeJson(reactionFile, root)
+        JSONObject().put("ok", true).put("identity", identity).put("seen", seen)
+    }
+
     // ---- My List, on this box (standalone mode speaks the same /app/v1/list contract as the hub) --
 
     fun listJson(profileId: String?): JSONObject = synchronized(lock) {
@@ -2427,6 +2566,17 @@ class LocalHub private constructor(context: Context) {
     private fun buildRows(profileId: String?): List<LocalRow> {
         val out = ArrayList<LocalRow>()
 
+        // Featured / hero row: the best titles this box knows — newest releases first, with match
+        // and rating stamped — designed to sit behind a hero plate on the home screen.
+        val library = libraryItems()
+        val featured = library.filter { it.poster?.isNotBlank() == true || it.backdrop?.isNotBlank() == true }
+            .sortedByDescending { it.releasedAt }
+            .sortedByDescending { it.match }
+            .take(ROW_MAX)
+        if (featured.isNotEmpty()) {
+            out.add(LocalRow("featured", "Featured", "hero", 1, "all", featured))
+        }
+
         // Continue watching: what this profile stopped, most recently stopped first. A tile the
         // viewer dismissed (dismissedAt) stays out until the next progress post rebuilds the entry.
         val who = profileId ?: "default"
@@ -2457,15 +2607,29 @@ class LocalHub private constructor(context: Context) {
         }
 
         // Recently added: this app's own memory of what it has put on a shelf, newest first.
-        val library = libraryItems().filter { it.addedAt > 0 }.sortedByDescending { it.addedAt }.take(ROW_MAX)
-        if (library.isNotEmpty()) out.add(LocalRow("justadded", "Recently added", "poster", 10, "all", library))
+        val recentlyAdded = libraryItems().filter { it.addedAt > 0 }.sortedByDescending { it.addedAt }.take(ROW_MAX)
+        if (recentlyAdded.isNotEmpty()) out.add(LocalRow("justadded", "Recently added", "poster", 10, "all", recentlyAdded))
 
         // Live TV: the household's hidden channels and groups were already removed by channelItems();
         // now the profile's own lineup and order, then health and the stable zap number. This is the
         // same order the hub's rows/live.js applies, so the remote walks the same wall on either host.
+        //
+        // Adult gating applies here too: kids profiles never see adult/latenight channels, and
+        // adult profiles only see them when xxxEnabled is on. Channels carry maturity/title tags
+        // that isAdultContent() reads, the same check the on-demand rows apply below.
         val profileLive = readProfilePrefs(who).optJSONObject("live")
+        val ceiling = kidsCeiling(who)
+        val xxxEnabled = who?.let { readProfilePrefs(it).optBoolean("xxxEnabled", false) } ?: false
+        val isKids = who?.let { pid ->
+            val p = profileList().firstOrNull { s(it, "id", "") == pid }
+            p != null && (s(p, "kind", "").equals("kids", true) || p.optBoolean("isKids", false))
+        } ?: false
         var liveChannels = channelItems().filter {
             it.identity !in ids(profileLive?.optJSONArray("hidden")).toSet()
+                // Kids profiles: never show adult/mature channels regardless of xxxEnabled.
+                && (ceiling < 0 || impliedAge(it.maturity) <= ceiling)
+                // Adult profiles: only show xxx/latenight/adult-tagged channels when xxxEnabled is on.
+                && (xxxEnabled || isKids || !isAdultContent(it))
         }
         val only = ids(profileLive?.optJSONArray("only"))
         if (only.isNotEmpty()) {
@@ -2531,20 +2695,39 @@ class LocalHub private constructor(context: Context) {
         //
         // A kids profile also sees only what its maturity label allows. The page this backend serves runs
         // no rules of its own, so the ceiling is applied here, where the shelves are built.
-        val ceiling = kidsCeiling(profileId)
         val seen = LinkedHashSet<String>()
         val merged = ArrayList<LocalRow>()
         for (r in out) {
             val items = ArrayList<Item>()
             for (it in r.items) {
                 if (r.id.startsWith("addon:") && !seen.add(it.identity)) continue
+                // Kids profiles: never show adult/mature content regardless of xxxEnabled.
                 if (ceiling >= 0 && impliedAge(it.maturity) > ceiling) continue
+                // Adult profiles: only show xxx/latenight/adult-tagged content when xxxEnabled is on.
+                if (!xxxEnabled && !isKids && isAdultContent(it)) continue
                 items.add(it)
             }
             if (items.isNotEmpty()) merged.add(r.copy(items = items))
         }
         merged.forEach { rememberLibrary(it.items) }
         return merged.sortedBy { it.order }
+    }
+
+    /**
+     * True when an item carries an adult/maturity label (R, NC-17, TV-MA, XXX, 18+) or its
+     * row identity/tags say adult. Kids profiles must never see these; adult profiles only see
+     * them when `xxxEnabled` is switched on in household settings.
+     */
+    private fun isAdultContent(it: Item): Boolean {
+        val m = it.maturity.trim().lowercase()
+        if (m.isNotEmpty() && m != "null") {
+            if (listOf("r", "nc-17", "tv-ma", "xxx", "18+", "adult").any { m.contains(it) }) return true
+            Regex("(\\d{1,2})\\s*(\\+|plus)?").find(m)?.groupValues?.getOrNull(1)?.toIntOrNull()?.let {
+                if (it >= 18) return true
+            }
+        }
+        val t = it.title.lowercase()
+        return t.contains("xxx") || t.contains("adult") || t.contains("latenight") || t.contains("late night")
     }
 
     // ---- addon answers -> the shared item model -------------------------------------------------
@@ -2573,6 +2756,16 @@ class LocalHub private constructor(context: Context) {
         val match = rating.toDoubleOrNull()?.let { (it * 10).roundToInt() } ?: 0
         val runtime = runtimeMs(s(m, "runtime", ""))
         val episodes = episodesFromMeta(m)
+        val castArr = m.optJSONArray("cast")
+        val cast = if (castArr != null) {
+            (0 until castArr.length()).mapNotNull { i -> castArr.optString(i) }.filter { it.isNotBlank() }
+        } else emptyList()
+        val director = s(m, "director", "")
+        val tagline = s(m, "tagline", "")
+        val advisoriesArr = m.optJSONArray("advisories")
+        val advisories = if (advisoriesArr != null) {
+            (0 until advisoriesArr.length()).mapNotNull { i -> advisoriesArr.optString(i) }.filter { it.isNotBlank() }
+        } else emptyList()
         return JSONObject()
             .put("identity", identityFor(remote, am.spec.id))
             .put("type", t)
@@ -2582,13 +2775,19 @@ class LocalHub private constructor(context: Context) {
             .put("backdrop", s(m, "background", s(m, "logo", "")))
             .put("logo", s(m, "logo", ""))
             .put("match", match)
+            .put("rating", rating.toDoubleOrNull() ?: JSONObject.NULL)
+            .put("ratingSource", "imdb")
             .put("genres", JSONArray(jsonStrings(m.optJSONArray("genres"))))
             .put("languages", JSONArray(jsonStrings(m.optJSONArray("language"))))
             .put("overview", s(m, "description", ""))
+            .put("tagline", tagline)
+            .put("director", director)
+            .put("cast", JSONArray(cast as List<*>))
+            .put("advisories", JSONArray(advisories as List<*>))
             .put("releasedAt", released ?: 0L)
             .put("durationMs", runtime ?: 0L)
             .put("addedAt", parseIso(s(m, "released", "")) ?: 0L)
-            .put("episodes", JSONArray(episodes))
+            .put("episodes", JSONArray(episodes as List<*>))
     }
 
     /**
@@ -2644,10 +2843,19 @@ class LocalHub private constructor(context: Context) {
         .put("identity", i.identity).put("type", i.type).put("title", i.title).put("year", i.year)
         .put("poster", i.poster ?: "").put("backdrop", i.backdrop ?: "").put("logo", i.logo ?: "")
         .put("match", i.match).put("maturity", i.maturity).put("durationMs", i.durationMs)
+        .put("rating", if (i.rating > 0) i.rating else JSONObject.NULL)
+        .put("ratingSource", i.ratingSource.takeIf { it.isNotBlank() } ?: JSONObject.NULL)
         .put("genres", JSONArray(i.genres)).put("languages", JSONArray(i.languages))
         .put("addedAt", i.addedAt).put("releasedAt", i.releasedAt).put("inCinemas", i.inCinemas)
         .put("kids", i.kids)
-        .put("subtitleLanguages", JSONArray(i.subtitleLanguages))
+        .put("tagline", i.tagline.takeIf { it.isNotBlank() } ?: JSONObject.NULL)
+        .put("director", i.director.takeIf { it.isNotBlank() } ?: JSONObject.NULL)
+        .put("cast", JSONArray(i.cast as List<*>))
+        .put("advisories", JSONArray(i.advisories as List<*>))
+        .put("subtitleLanguages", JSONArray(i.subtitleLanguages as List<*>))
+        .put("inList", i.inList)
+        .put("reaction", i.reaction.takeIf { it.isNotBlank() } ?: JSONObject.NULL)
+        .put("seen", i.seen)
         .put("progress", i.progress?.let { p ->
             JSONObject()
                 .put("positionMs", p.positionMs).put("watchedMs", p.watchedMs)
@@ -2765,6 +2973,9 @@ class LocalHub private constructor(context: Context) {
         // A settings read is cheap and does not touch the network; this is what makes the live row
         // exist on the first frame after a restart.
         loadLiveCache()
+        // One pass per install, before any request reads the source list, so an older standalone TV
+        // gets the stream source this build ships with instead of an empty Play result.
+        migrateAddonSeeds()
     }
     private val liveHealth = LiveHealth(File(data, "live-health.json"))
     private val localLibrary = LocalLibrary(appContext, File(data, "local-index.json"))
@@ -2877,6 +3088,37 @@ class LocalHub private constructor(context: Context) {
         "480" -> 2
         "360" -> 1
         else -> 0
+    }
+
+    /** True when the source's native video codec won't decode on this screen and ffmpeg should
+     * re-encode to H.264 instead of serving the copy unchanged. Mirrors hub/core/remux.js `tc=1`. */
+    private fun needsTranscode(videoCodec: String, clientCodecs: List<String>): Boolean {
+        if (videoCodec.isBlank()) return false
+        val family = videoCodec.lowercase()
+        // HEVC is the big one — the emulator can't decode it; most Android TVs can't either past 4K.
+        if (family.contains("hevc") || family.contains("h265")) return true
+        // AV1 and VP9 decode is spotty on TV-class boxes; keep it simple and transcode anything
+        // not obviously H.264/AVC which every screen understands.
+        if (family.contains("av1") || family.contains("vp9")) return true
+        if (family.contains("h264") || family.contains("avc")) return false
+        // Unknown codecs: try direct and let the player fall back to transcode on decode failure.
+        return false
+    }
+
+    /** Pull a YouTube video ID out of a full youtube.com/youtu.be URL, or return the string as-is
+     * when it already looks like an 11-character video ID. */
+    private fun extractYouTubeId(urlOrId: String): String {
+        val s = urlOrId.trim()
+        if (s.matches(Regex("^[a-zA-Z0-9_-]{11}$"))) return s
+        // youtu.be/ID
+        val m = s.contains("youtu.be/")
+        if (m) return s.substringAfter("youtu.be/").takeWhile { it != '/' && it != '?' && it != '&' }
+        // youtube.com/watch?v=ID or youtube.com/embed/ID
+        val v = s.substringAfter("v=")
+        if (v != s) return v.takeWhile { it != '&' && it != '#' }
+        val e = s.substringAfter("embed/")
+        if (e != s) return e.takeWhile { it != '/' && it != '?' && it != '&' }
+        return ""
     }
 
     // ---- identity namespaces --------------------------------------------------------------------

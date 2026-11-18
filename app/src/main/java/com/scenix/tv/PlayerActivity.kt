@@ -136,6 +136,18 @@ class PlayerActivity : Activity() {
     private var loadedAnswer: JSONObject? = null
     private var answer: JSONObject? = null
     private var live = false
+    /** Cached next-episode play reply for instant "Play next" with zero buffering. */
+    private var prefetchedNextReply: JSONObject? = null
+    /** Whether a prefetch request is currently in flight. */
+    private var prefetchInFlight = false
+    /** Sponsor segments for the current video, from sponsor.ajay.app: [startMs, endMs] pairs. */
+    private var sponsorSegments: List<Pair<Long, Long>> = emptyList()
+    /** Whether a sponsor lookup is in flight. */
+    private var sponsorLookupInFlight = false
+    /** The sponsor segment the viewer is currently inside or approaching (within 5s). */
+    private var currentSponsorSegment: Pair<Long, Long>? = null
+    /** Chip for skipping a sponsor segment, mirrors skipChip. */
+    private var skipAdChip: TextView? = null
     /** Debug catalogue: draw the real chrome on a sample title, without asking the hub for a copy. */
     private var previewMode = false
     /** Whether the chrome is up; captions ride above it when it is, and drop to the safe area when not. */
@@ -1611,6 +1623,11 @@ class PlayerActivity : Activity() {
         durationMs = reply.optLong("durationMs", 0L)
         displayTitle = str(reply, "title").ifBlank { spec?.title.orEmpty() }
         nextEpisode = reply.optJSONObject("nextEpisode")
+        // SponsorBlock: look up sponsor segments for this video so viewers can skip ads.
+        if (!live) {
+            val identity = str(reply, "identity")
+            if (identity.isNotBlank()) fetchSponsorSegments(identity)
+        }
         alternatives = reply.optJSONArray("alternatives") ?: JSONArray()
         audioTracks = reply.optJSONArray("audioTracks") ?: JSONArray()
         // Reset only when the title/episode changes; a source or rung switch keeps the same book.
@@ -1857,6 +1874,13 @@ class PlayerActivity : Activity() {
         updatePosition()
         updatePlayLabel()
         if (!controlsVisible() || currentFocus == null) showChrome(focus = true) else armHide()
+        // Binge prefetch: once this episode is playing, ask the hub for the next episode's stream
+        // in the background so "Play next" starts instantly with no extra round-trip.
+        val next = nextEpisode
+        if (!live && next != null && next.optInt("season", 0) > 0 &&
+            next.optInt("episode", 0) > 0) {
+            prefetchNextEpisode()
+        }
     }
 
     private fun buildItem(reply: JSONObject): MediaItem {
@@ -4796,6 +4820,15 @@ class PlayerActivity : Activity() {
             remaining.text = " / " + clock(dur)
         }
         seekLine.invalidate()
+        // SponsorBlock: track sponsor segments as the playhead moves.
+        updateSponsorChip(pos)
+        // Autoplay next: if the episode is within one countdown of ending and a next episode
+        // exists, show the UP NEXT card early so the viewer can read it before the end.
+        val ne = nextEpisode
+        if (!live && ne != null && nextCard == null && autoplayMs > 0) {
+            val remaining = dur - pos
+            if (remaining > 0 && remaining <= autoplayMs) showNextCard(ne)
+        }
     }
 
     private fun updatePlayLabel() {
@@ -5440,12 +5473,177 @@ class PlayerActivity : Activity() {
         undoSpec = old
         undoPositionMs = maxPosition
         hideNextCard()
+        // Use the prefetched play reply if we have one — zero extra hub round-trip, instant start.
+        if (prefetchedNextReply != null) {
+            val nextSpec = PlaySpec(old.identity, old.type, season, episode, old.title)
+            this.spec = nextSpec
+            start(prefetchedNextReply!!, 0L, playWhenReady = true)
+            prefetchedNextReply = null
+            prefetchInFlight = false
+            showUndo()
+            return
+        }
         // The spec's title is the SERIES title: the hub answers a show with the show's name, and the
         // old guard compared that to the episode name and refused every next episode. The episode's
         // own name belongs in the meta line, which the answer's `episode` already fills.
         open(PlaySpec(old.identity, old.type, season, episode, old.title), 0L)
         showUndo()
     }
+
+    /**
+     * Prefetch the next episode's stream URL in the background so "Play next" starts instantly.
+     * Called once the current episode is playing; fires a single /app/v1/play ask for the next
+     * episode and caches the reply. No UI impact if it fails — the normal open() path is the fallback.
+     */
+    private fun prefetchNextEpisode() {
+        if (prefetchInFlight || prefetchedNextReply != null) return
+        val next = nextEpisode ?: return
+        val season = next.optInt("season", 0)
+        val episode = next.optInt("episode", 0)
+        if (season <= 0 || episode <= 0) return
+        val current = spec ?: return
+        // Don't prefetch the same episode we're already playing.
+        if (current.season == season && current.episode == episode) return
+        prefetchInFlight = true
+        val nextSpec = PlaySpec(current.identity, current.type, season, episode, current.title)
+        val body = bodyFor(nextSpec, 0L, null, emptySet())
+        api.play(body) { reply, status, error ->
+            prefetchInFlight = false
+            if (status in 200..299) {
+                val url = str(reply, "url")
+                if (url.isNotBlank() && isPlayable(url)) {
+                    prefetchedNextReply = reply
+                    Log.i("ScenixBinge", "prefetched S${season}E${episode}: $url")
+                }
+            }
+        }
+    }
+
+    /**
+     * SponsorBlock: fetch sponsor segments for the current video from sponsor.ajay.app.
+     * The service returns a JSON array of {start, end, category} segments in seconds.
+     * Only "sponsor" category segments are surfaced as skippable.
+     */
+    private fun fetchSponsorSegments(identity: String) {
+        if (sponsorLookupInFlight || identity.isBlank()) return
+        sponsorLookupInFlight = true
+        val url = "https://sponsor.ajay.app/api/skipSegments?videoID=" + java.net.URLEncoder.encode(identity, "UTF-8")
+        val thread = Thread {
+            try {
+                val conn = java.net.URL(url).openConnection() as java.net.HttpURLConnection
+                conn.requestMethod = "GET"
+                conn.connectTimeout = 8_000
+                conn.readTimeout = 8_000
+                conn.setRequestProperty("User-Agent", "Scenix/0.1")
+                val code = conn.responseCode
+                val segments = if (code == 200) {
+                    val body = conn.inputStream.bufferedReader().readText()
+                    parseSponsorSegments(body)
+                } else {
+                    conn.errorStream?.bufferedReader()?.readText()?.let { Log.w("ScenixSponsor", "HTTP $code: $it") }
+                    emptyList<Pair<Long, Long>>()
+                }
+                handler.post {
+                    sponsorLookupInFlight = false
+                    sponsorSegments = segments
+                    Log.i("ScenixSponsor", "found ${segments.size} sponsor segments for $identity")
+                    if (segments.isNotEmpty()) showSponsorChip()
+                }
+            } catch (e: Exception) {
+                handler.post {
+                    sponsorLookupInFlight = false
+                    Log.w("ScenixSponsor", "sponsor lookup failed for $identity", e)
+                }
+            }
+        }
+        thread.isDaemon = true
+        thread.start()
+    }
+
+    private fun parseSponsorSegments(body: String): List<Pair<Long, Long>> {
+        val out = mutableListOf<Pair<Long, Long>>()
+        try {
+            val arr = org.json.JSONArray(body)
+            for (i in 0 until arr.length()) {
+                val seg = arr.optJSONObject(i) ?: continue
+                val cat = str(seg, "category")
+                if (!cat.equals("sponsor", ignoreCase = true)) continue
+                val startMs = (seg.optDouble("start", 0.0) * 1000).toLong()
+                val endMs = (seg.optDouble("end", 0.0) * 1000).toLong()
+                if (endMs > startMs) out.add(startMs to endMs)
+            }
+        } catch (e: Exception) {
+            Log.w("ScenixSponsor", "failed to parse sponsor response", e)
+        }
+        return out
+    }
+
+    /** Show a "Skip ad" chip when the viewer is inside or about to enter a sponsor segment. */
+    private fun showSponsorChip() {
+        if (sponsorSegments.isEmpty() || skipAdChip != null) return
+        val chip = chip("Skip ad", compact = true) { skipAd() }
+        skipAdChip = chip
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        row.addView(chip, wrap())
+        val card = cardBox()
+        card.addView(row, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { topMargin = theme.px(16f) })
+        val width = theme.px(420f)
+        overlay.addView(card, FrameLayout.LayoutParams(
+            width, ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.END
+            rightMargin = theme.gutter
+            topMargin = theme.px(90f) // below the header
+        })
+        skipAdCard = card
+        chip.post { chip.requestFocus() }
+        // Auto-hide after 10 seconds if not clicked
+        val r = Runnable { hideSponsorChip() }
+        sponsorChipHide = r
+        handler.postDelayed(r, 10_000L)
+    }
+
+    private fun skipAd() {
+        val now = mediaPosition(player?.currentPosition ?: 0L)
+        val segment = sponsorSegments.firstOrNull { (start, end) -> now >= start && now <= end }
+            ?: sponsorSegments.firstOrNull { (start, end) -> start > now && start - now <= 5_000 }
+        if (segment == null) {
+            hideSponsorChip()
+            return
+        }
+        currentSponsorSegment = segment
+        player?.seekTo(mediaPosition(segment.second))
+        hideSponsorChip()
+        updatePosition()
+        announce("Skipped ad (${((segment.second - segment.first) / 1000).toInt()}s)")
+    }
+
+    private fun hideSponsorChip() {
+        sponsorChipHide?.let { handler.removeCallbacks(it) }
+        sponsorChipHide = null
+        skipAdCard?.let { overlay.removeView(it) }
+        skipAdCard = null
+        skipAdChip = null
+    }
+
+    /** Check whether the current playhead is inside a sponsor segment and refresh the chip. */
+    private fun updateSponsorChip(nowMs: Long) {
+        if (sponsorSegments.isEmpty()) return
+        val segment = sponsorSegments.firstOrNull { (start, end) ->
+            nowMs >= start - 5_000 && nowMs <= end
+        }
+        currentSponsorSegment = segment
+        if (segment != null && skipAdCard == null) showSponsorChip()
+        else if (segment == null && skipAdCard != null) hideSponsorChip()
+    }
+
+    private var skipAdCard: LinearLayout? = null
+    private var sponsorChipHide: Runnable? = null
 
     private fun showUndo() {
         hideUndo()

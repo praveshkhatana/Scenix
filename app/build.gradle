@@ -156,6 +156,21 @@ android {
 
     // The update identity is compiled in as BuildConfig fields, so an APK can be built for a different
     // release feed without editing Kotlin source. AGP 8 leaves this off by default.
+    // full ships everything, including the games browser container (GeckoView).
+    // lite drops games entirely: no GeckoView, arm64 only — far smaller download.
+    flavorDimensions "size"
+    productFlavors {
+        full {
+            dimension "size"
+            buildConfigField 'boolean', 'FEATURE_GAMES', 'true'
+        }
+        lite {
+            dimension "size"
+            buildConfigField 'boolean', 'FEATURE_GAMES', 'false'
+            ndk { abiFilters 'arm64-v8a' }
+        }
+    }
+
     buildFeatures {
         buildConfig true
     }
@@ -313,7 +328,7 @@ dependencies {
     // SharedArrayBuffer, which Android WebView never grants. GeckoView carries it, in-app.
     // Pinned to the 128 ESR: its transitive deps (core 1.13.1, kotlin 1.9.24) are exactly this
     // project's toolchain — newer GV builds demand compileSdk 35+ and break AGP 8.5.2.
-    implementation 'org.mozilla.geckoview:geckoview:128.0.20240725162350'
+    fullImplementation 'org.mozilla.geckoview:geckoview:128.0.20240725162350'
 
     // Standalone torrent engine: libtorrent compiled for this TV's 32-bit ARM ABI.
     implementation 'org.libtorrent4j:libtorrent4j:2.1.0-35'
@@ -328,6 +343,13 @@ dependencies {
     // pipeline underneath, which is the tier this Android 11 television actually runs.
     // MIT; `LiquidGlassKit.kt` is the only file that imports it, so the pack's numbers stay in tokens.
     implementation 'com.github.QWEA0:liquidglass:v2.0.11'
+
+    // Standalone-mode video transcoding: HEVC→H.264 fallback for screens that cannot decode
+    // the source's native codec. Mirrors hub/core/remux.js `tc=1` but runs inside this TV on
+    // loopback, so standalone mode plays what hub mode plays.
+    // ffmpeg-kit (com.github.arthenica:ffmpeg-kit-full:6.0-3.1) is blocked by jitpack.io 401;
+    // using ffmpeg-android (io.github.pao11:ffmpeg-android:1.1.0) from Maven Central instead.
+    implementation 'io.github.pao11:ffmpeg-android:1.1.0'
 
     // Phone-pairing QR is drawn by core/QrCode.kt: byte mode, error-correction M, no barcode library.
     testImplementation 'junit:junit:4.13.2'

@@ -222,6 +222,10 @@ abstract class LoopbackServer(
 
     /** One request's worth of answers, written to one socket: every route answers exactly once. */
     protected inner class Res(private val stream: OutputStream, val headers: Map<String, String>) {
+
+        /** Close handlers run when the client hangs up; routes use them to kill ffmpeg etc. */
+        private val onCloseHandlers = mutableListOf<() -> Unit>()
+
         fun json(code: Int, o: JSONObject) =
             send(code, "application/json; charset=utf-8", o.toString().toByteArray(Charsets.UTF_8))
 
@@ -247,8 +251,6 @@ abstract class LoopbackServer(
                 503 -> "Service Unavailable"
                 else -> "Error"
             }
-            // The same rule a hub's static server uses: text is re-checked every time, so a page that changed
-            // in a rebuild is never hidden behind a cache, and a picture that cannot change on this TV is kept.
             val cache = if (type.startsWith("text/") || type.startsWith("application/json") ||
                 type.startsWith("video/")
             ) {
@@ -259,13 +261,19 @@ abstract class LoopbackServer(
             val head = buildString {
                 append("HTTP/1.1 ").append(code).append(' ').append(status).append("\r\n")
                 append("Content-Type: ").append(type).append("\r\n")
-                append("Content-Length: ").append(length).append("\r\n")
+                if (length >= 0) append("Content-Length: ").append(length).append("\r\n")
                 append("Cache-Control: ").append(cache).append("\r\n")
                 for ((k, v) in extra) append(k).append(": ").append(v).append("\r\n")
                 append("Connection: close\r\n\r\n")
             }
             write(head.toByteArray(Charsets.UTF_8))
         }
+
+        /** Raw stream for long-lived streaming responses (transcode). Caller manages framing. */
+        fun output(): OutputStream = stream
+
+        /** Register a callback run when this response's client disconnects. */
+        fun onClose(cb: () -> Unit) { onCloseHandlers.add(cb) }
 
         fun write(bytes: ByteArray): Boolean = write(bytes, 0, bytes.size)
 
@@ -277,11 +285,18 @@ abstract class LoopbackServer(
             // The player closes a range connection when it seeks. Reporting that is what stops a
             // torrent stream from reading the rest of a film into a socket nobody is listening to.
             Log.w(TAG, "response write failed: ${t.message}")
+            runCloseHandlers()
             false
         }
 
         fun end() {
             try { stream.flush() } catch (t: Throwable) { Log.w(TAG, "response flush failed: ${t.message}") }
+        }
+
+        private fun runCloseHandlers() {
+            for (cb in onCloseHandlers) {
+                try { cb() } catch (_: Throwable) {}
+            }
         }
     }
 

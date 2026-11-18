@@ -8,6 +8,7 @@ import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
+import com.scenix.tv.R
 
 /**
  * The host overlay menu on the left edge.
@@ -31,12 +32,24 @@ class LeftRail(
         val run: () -> Unit,
     )
 
+    /**
+     * One destination in the app's one destination law: its label, its glyph, the route the host
+     * resolves, and the optional add-on it waits for. Every navigation surface draws from this list —
+     * BrowseActivity's rail, ShelfActivity's zone panel, and the two TopNav bars present the same set
+     * in the same order — so a pack can never ship a thinner menu than another pack by accident.
+     * A door with a [gate] is missing only because the household never installed that add-on, never
+     * because of the theme it happens to wear.
+     */
+    data class Door(val label: String, val iconRes: Int, val route: String, val gate: String? = null)
+
     private val theme = app.theme
     private val width = theme.px(340f)
     private val scrim: View
     private val panel: LinearLayout
     private val rows = ArrayList<View>()
     private var returnFocus: View? = null
+    /** The section this rail was opened over, so a late caps answer can put focus back on its row. */
+    private var openedSection: String? = null
 
     var isOpen: Boolean = false
         private set
@@ -75,6 +88,20 @@ class LeftRail(
                 bottomMargin = theme.px(18f)
             },
         )
+        addView(panel, LayoutParams(width, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.START))
+        setEntries(entries)
+    }
+
+    /**
+     * Replace the destination rows in place. The hub answers which optional add-ons a household
+     * installed only after the page was painted, and on a warming hub that answer can still change;
+     * recreating the activity over it reloaded the screen under the viewer's thumb. The caption stays
+     * at index 0 — only the rows below it are replaceable — and an open door keeps the row the remote
+     * was standing on.
+     */
+    fun setEntries(entries: List<Entry>) {
+        while (panel.childCount > 1) panel.removeViewAt(panel.childCount - 1)
+        rows.clear()
         for (entry in entries) {
             val row = railRow(entry)
             rows += row
@@ -82,24 +109,32 @@ class LeftRail(
                 ViewGroup.LayoutParams.MATCH_PARENT, theme.px(66f)
             ).apply { bottomMargin = theme.px(4f) })
         }
-        addView(panel, LayoutParams(width, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.START))
+        if (isOpen) {
+            val target = rows.firstOrNull { it.contentDescription == wantedRowLabel(openedSection.orEmpty()) }
+                ?: rows.firstOrNull()
+            target?.requestFocus()
+        }
+    }
+
+    /** The row a rail opened over [section] should hand focus to. */
+    private fun wantedRowLabel(section: String): String = when (section) {
+        "movies" -> "Movies"
+        "series" -> "Series"
+        "youtube" -> "YouTube"
+        "games" -> "Games"
+        "live" -> "Live TV"
+        else -> "Home"
     }
 
     fun open(section: String) {
         if (isOpen) return
         isOpen = true
+        openedSection = section
         returnFocus = activity.currentFocus
         scrim.visibility = View.VISIBLE
         panel.visibility = View.VISIBLE
         panel.animate().translationX(0f).setDuration(180L).start()
-        val wanted = when (section) {
-            "movies" -> "Movies"
-            "series" -> "Series"
-            "games" -> "Games"
-            "live" -> "Live TV"
-            else -> "Home"
-        }
-        val target = rows.firstOrNull { it.contentDescription == wanted } ?: rows.firstOrNull()
+        val target = rows.firstOrNull { it.contentDescription == wantedRowLabel(section) } ?: rows.firstOrNull()
         target?.post {
             if (isOpen && !activity.isFinishing && !activity.isDestroyed) target.requestFocus()
         }
@@ -108,6 +143,7 @@ class LeftRail(
     fun close() {
         if (!isOpen) return
         isOpen = false
+        openedSection = null
         scrim.visibility = View.GONE
         panel.animate().translationX(-width.toFloat()).setDuration(160L).withEndAction {
             if (!isOpen) panel.visibility = View.GONE
@@ -180,5 +216,41 @@ class LeftRail(
                 icon.setColorFilter(if (focused) focusInk else idleIcon)
             })
         return row
+    }
+
+    companion object {
+        /** The gates a door can wait on: an optional add-on this household may not have installed. */
+        const val GATE_GAMES = "games"
+        const val GATE_LIVE = "live"
+
+        /**
+         * The destination law, in the order the remote walks it. BrowseActivity's rail and
+         * ShelfActivity's zone panel both draw this list through [doors], and TopNav's two bars carry
+         * the same nine stops in this same order in whatever grammar their pack chose. Change it here
+         * and every surface changes with it; that is the point — the owner asked why one theme's menu
+         * was fuller than another's, and a hand-copied list per screen is how that drifted.
+         */
+        val DOORS = listOf(
+            Door("Switch profile", R.drawable.ic_rail_profile, "profile"),
+            Door("Search", R.drawable.ic_nav_search, "search"),
+            Door("Home", R.drawable.ic_rail_home, "home"),
+            Door("Movies", R.drawable.ic_rail_movies, "movies"),
+            Door("Series", R.drawable.ic_rail_series, "series"),
+            // YouTube is built in, so no gate: it is the app's own ad-free browse/search section,
+            // not a door into somebody's add-on.
+            Door("YouTube", R.drawable.ic_rail_youtube, "youtube"),
+            Door("Games", R.drawable.ic_rail_games, "games", GATE_GAMES),
+            Door("Live TV", R.drawable.ic_rail_live, "live", GATE_LIVE),
+            Door("Settings", R.drawable.ic_nav_settings, "settings"),
+        )
+
+        /** The doors this household can actually use — an add-on nobody installed gets no dead row. */
+        fun doors(showsGames: Boolean, showsLive: Boolean): List<Door> = DOORS.filter { door ->
+            when (door.gate) {
+                GATE_GAMES -> showsGames
+                GATE_LIVE -> showsLive
+                else -> true
+            }
+        }
     }
 }

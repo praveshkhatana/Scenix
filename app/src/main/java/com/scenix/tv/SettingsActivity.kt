@@ -26,6 +26,7 @@ import com.scenix.tv.core.PhonePairing
 import com.scenix.tv.core.PhoneRemote
 import com.scenix.tv.core.Screens
 import com.scenix.tv.core.Theme
+import com.scenix.tv.core.TvKeypad
 import com.scenix.tv.core.Updates
 import com.scenix.tv.core.Views
 import org.json.JSONArray
@@ -741,8 +742,10 @@ class SettingsActivity : Activity(), PhoneRemote.TextTarget {
     /** This TV's own hardware and app: controllers, updates and the build it is running. */
     private fun paintThisTv() {
         addGroup("This TV")
-        addRow("Controllers", controllersSummary(), "Pair and test controllers") {
-            startActivity(Intent(this, ControllersActivity::class.java))
+        if (BuildConfig.FEATURE_GAMES) {
+            addRow("Controllers", controllersSummary(), "Pair and test controllers") {
+                startActivity(Intent("com.scenix.tv.action.controllers").setPackage(packageName))
+            }
         }
         // Auto-update (core/Updates.kt): the builds live as GitHub Releases on the project repo.
         // The check is the app's; the install is always the person's — the dialog offers, Android
@@ -1258,11 +1261,6 @@ class SettingsActivity : Activity(), PhoneRemote.TextTarget {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (resultCode != RESULT_OK) return
-        if (requestCode == REQ_PACK_URL) {
-            val url = data?.getStringExtra(TextEntryActivity.EXTRA_RESULT)?.trim().orEmpty()
-            if (url.isNotBlank()) installPack(url)
-            return
-        }
         if (requestCode != REQ_LOCAL_TREE) return
         val uri = data?.data ?: return
         try {
@@ -1957,12 +1955,12 @@ class SettingsActivity : Activity(), PhoneRemote.TextTarget {
         for (c in installed) options.add("remove:" + c.id to "Remove " + c.name)
         showPicker("Extra themes", options, "") { value ->
             when {
-                value == "add" -> startActivityForResult(
-                    Intent(this, TextEntryActivity::class.java)
-                        .putExtra(TextEntryActivity.EXTRA_TITLE, "Install a theme from a link")
-                        .putExtra(TextEntryActivity.EXTRA_HINT, "https://…/pack.json"),
-                    REQ_PACK_URL,
-                )
+                // The link is typed on the shared remote keypad: this set raises no soft keyboard for a
+                // focused field, so the old entry screen could be opened and still not be filled in.
+                value == "add" -> TvKeypad.prompt(this, app, "Install a theme from a link", "") { typed ->
+                    val url = typed.trim()
+                    if (url.isNotBlank()) installPack(url)
+                }
                 value.startsWith("remove:") -> removePack(value.removePrefix("remove:"))
             }
         }

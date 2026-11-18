@@ -3,6 +3,7 @@ app/build/
 app/.gradle/
 .gradle/
 app/local.properties
+app/release.keystore
 *.apk
 
 # scripts/{sync-verified,gen_fixtures,…}.py import PIL, so Python caches appear next to tracked sources

@@ -41,7 +41,7 @@ const DEFAULTS = {
   hubName: 'Scenix Hub',
   // The visual theme selected for the browser/native chrome. The token files live in web/assets and
   // are the same shape as the Android assets; an unknown id falls back to the shipped default pack.
-  theme: 'scenix-apple',
+  theme: 'scenix-ps5',
   // ISO-639-2/T codes, the form the hub's own rules and profiles work in (hin, eng, pan).
   // Empty means: no language filter at all — every copy the addons return is allowed.
   languages: [],

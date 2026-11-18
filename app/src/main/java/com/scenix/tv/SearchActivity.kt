@@ -27,6 +27,7 @@ import com.scenix.tv.core.Focus
 import com.scenix.tv.core.PhoneRemote
 import com.scenix.tv.core.Item
 import com.scenix.tv.core.Screens
+import com.scenix.tv.core.TvKeypad
 import com.scenix.tv.core.Views
 
 /**
@@ -52,6 +53,10 @@ class SearchActivity : Activity(), PhoneRemote.TextTarget {
     private val handler = Handler(Looper.getMainLooper())
     private val query = StringBuilder()
     private var searchGen = 0
+    /** This screen's own view tree, so a Back press can tell the shared keypad from the page. */
+    private lateinit var contentRoot: View
+    /** A thin first answer is retried once; the pending retry is kept here so typing can cancel it. */
+    private var retrySearch: Runnable? = null
 
     private val searchNow = Runnable { runSearch() }
 
@@ -96,6 +101,17 @@ class SearchActivity : Activity(), PhoneRemote.TextTarget {
             rightMargin = app.theme.gutter
             topMargin = app.theme.px(18f)
         })
+        // The plate is a control, not a caption. OK opens the shared remote keypad: this class of set
+        // raises no soft keyboard for a focused field, so a query that could only be typed by picking
+        // letters one at a time was effectively untypeable for anyone with a long title in mind.
+        queryShell.isFocusable = true
+        queryShell.isClickable = true
+        queryShell.contentDescription = "Search query. Press OK to type with the on-screen keypad."
+        queryShell.setOnClickListener { openKeypad() }
+        Focus.attach(
+            queryShell, queryShell, app, app.theme.radius("field", 14f),
+            scale = false, elevate = false, glowInset = app.theme.focusGlowInsetSm, control = true,
+        )
 
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -112,6 +128,7 @@ class SearchActivity : Activity(), PhoneRemote.TextTarget {
         })
 
         setContentView(root)
+        contentRoot = root
 
         Motion.enter(app.theme, root)
         buildKeyboard()
@@ -278,8 +295,41 @@ class SearchActivity : Activity(), PhoneRemote.TextTarget {
         }
     }
 
+    /**
+     * Type the whole query in one go on the shared remote keypad — the same sheet every other value in
+     * this app is entered with. The letter grid stays where it is for one-press searches; the keypad is
+     * for the title already in mind, which the grid made laborious and the soft keyboard impossible.
+     */
+    private fun openKeypad() {
+        TvKeypad.prompt(this, app, "Search", query.toString()) { text ->
+            query.setLength(0)
+            query.append(text.trim().take(48))
+            renderQuery()
+            scheduleSearch()
+        }
+    }
+
+    /**
+     * True while the shared keypad holds the remote. Its sheet is added to the window outside this
+     * screen's view tree, so a focus chain that walks past [contentRoot] means the page does not own
+     * the next key — Back belongs to the sheet, not to the query below it.
+     */
+    private fun keypadHasRemote(): Boolean {
+        if (!::contentRoot.isInitialized) return false
+        var view: View? = currentFocus
+        while (view != null && view !== contentRoot) {
+            val parent = view.parent
+            if (parent !is View) return true
+            view = parent
+        }
+        return false
+    }
+
     private fun scheduleSearch() {
         handler.removeCallbacks(searchNow)
+        // A pending quiet retry belongs to the old letters; the new ones will run their own search.
+        retrySearch?.let { handler.removeCallbacks(it) }
+        retrySearch = null
         val q = query.toString().trim()
         if (q.length < 2) {
             searchGen++
@@ -299,14 +349,36 @@ class SearchActivity : Activity(), PhoneRemote.TextTarget {
         handler.postDelayed(searchNow, 320)
     }
 
-    private fun runSearch() {
-        val q = query.toString().trim()
+    private fun runSearch(queryText: String = query.toString().trim(), attempt: Int = 1) {
+        val q = queryText
         if (q.length < 2) return
         val gen = ++searchGen
-        api.search(profileId, q) { items, error ->
+        api.search(profileId, q) { answered, error ->
             if (gen != searchGen || isFinishing || isDestroyed) return@search
-            if (items == null) {
-                status.text = error ?: "The hub is not answering"
+            val items = answered ?: emptyList()
+            // The hub client answers a failed request with an empty list and the reason beside it, so
+            // an empty list alone cannot say "nothing matches". Reading it that way left this screen
+            // showing an empty grid under "Nothing found" when the hub had never been asked anything —
+            // the viewer's "search shows nothing". Show the hub's own words, and say what to do next.
+            if (error != null) {
+                results.adapter = null
+                results.visibility = View.INVISIBLE
+                emptyResults.visibility = View.VISIBLE
+                emptyResults.text = "The hub did not answer this search. Choose a letter again to ask it."
+                status.text = error
+                return@search
+            }
+            if (items.isEmpty() && attempt == 1) {
+                // A hub that has just woken answers the first search before its source catalogues have
+                // filled, and that thin answer used to be the last word on screen. One quiet retry is
+                // what the shelves and the detail page already do for the same race.
+                status.text = "Searching…"
+                val retry = Runnable {
+                    retrySearch = null
+                    if (!isFinishing && !isDestroyed && query.toString().trim() == q) runSearch(q, 2)
+                }
+                retrySearch = retry
+                handler.postDelayed(retry, 900)
                 return@search
             }
             status.text = when {
@@ -314,9 +386,18 @@ class SearchActivity : Activity(), PhoneRemote.TextTarget {
                 items.size == 1 -> "1 title"
                 else -> "${items.size} titles"
             }
-            results.adapter = ResultAdapter(items)
-            results.visibility = View.VISIBLE
-            emptyResults.visibility = View.GONE
+            if (items.isEmpty()) {
+                // An empty result set still needs a sentence in the pane: an invisible grid over the
+                // pack's wall reads as a broken page, not as a library with nothing of that name.
+                results.adapter = null
+                results.visibility = View.INVISIBLE
+                emptyResults.visibility = View.VISIBLE
+                emptyResults.text = "Nothing in this library answers \"$q\""
+            } else {
+                results.adapter = ResultAdapter(items)
+                results.visibility = View.VISIBLE
+                emptyResults.visibility = View.GONE
+            }
         }
     }
 
@@ -337,7 +418,9 @@ class SearchActivity : Activity(), PhoneRemote.TextTarget {
             return super.dispatchKeyEvent(event)
         }
         if (event.keyCode == KeyEvent.KEYCODE_BACK && event.action == KeyEvent.ACTION_DOWN) {
-            if (query.isNotEmpty()) {
+            // While the shared keypad is up, Back closes the sheet; it must not also clear the query
+            // underneath, which would leave a dismissed keyboard and an emptied search.
+            if (!keypadHasRemote() && query.isNotEmpty()) {
                 query.setLength(0)
                 renderQuery()
                 scheduleSearch()
@@ -437,10 +520,14 @@ class SearchActivity : Activity(), PhoneRemote.TextTarget {
             }
             holder.badge.text = facts.joinToString(" · ")
             holder.badge.visibility = if (facts.isEmpty()) View.GONE else View.VISIBLE
-            BrowseImages.load(holder.art, item.poster ?: item.backdrop, cardW)
+            // A source that stores its own art hands back a hub-relative path, and the image loader has
+            // no base to resolve it against — the tile then stays blank while the row is really there.
+            // Every other screen absolutizes first, so the search grid does too.
+            val art = item.poster ?: item.backdrop
+            BrowseImages.load(holder.art, if (art.isNullOrBlank()) null else api.absolute(art), cardW)
             if (!item.logo.isNullOrBlank()) {
                 holder.logo.visibility = View.VISIBLE
-                BrowseImages.load(holder.logo, item.logo, cardW) { ok ->
+                BrowseImages.load(holder.logo, api.absolute(item.logo ?: ""), cardW) { ok ->
                     holder.logo.visibility = if (ok) View.VISIBLE else View.GONE
                     holder.name.visibility = if (ok) View.GONE else View.VISIBLE
                 }

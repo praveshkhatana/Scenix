@@ -24,13 +24,10 @@ let T = {};
  */
 export const CURATED_WEB_PACKS = Object.freeze({
   'scenix-dark':    { hero: 'full', rows: 'poster', card: 'overlay', focus: 'ring' },
-  'scenix-midnight': { hero: 'centered', rows: 'landscape', card: 'glass', focus: 'glow' },
   'scenix-ember':   { hero: 'split', rows: 'poster', card: 'frame', focus: 'lift' },
-  'scenix-apple':   { homeLayout: 'apple', hero: 'full', rows: 'landscape', card: 'below', focus: 'glow', nav: 'pill' },
-  'scenix-netflix': { homeLayout: 'netflix', hero: 'full', rows: 'landscape', card: 'overlay', focus: 'ring', nav: 'classic' },
+  'scenix-scene':   { homeLayout: 'apple', hero: 'full', rows: 'landscape', card: 'below', focus: 'glow', nav: 'pill' },
   'scenix-ps5':     { homeLayout: 'ps5', hero: 'rail', rows: 'landscape', card: 'glass', focus: 'glow', nav: 'ps5' },
   'scenix-kids':    { homeLayout: 'kids', hero: 'full', rows: 'poster', card: 'below', focus: 'glow', nav: 'kids' },
-  'scenix-glass':   { homeLayout: 'glass', hero: 'full', rows: 'poster', card: 'below', focus: 'glow', nav: 'clean' },
 });
 
 /* group + key -> the CSS custom property it drives. Lengths are multiplied by --s. */

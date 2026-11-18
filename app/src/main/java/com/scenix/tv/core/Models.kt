@@ -141,6 +141,17 @@ data class Source(
     val score: Double = 0.0,         // the hub's ranking; higher first
     val why: List<String> = emptyList(),   // why the hub ranked it this way, shown to the viewer
     /**
+     * The source's video codec family, when this app can tell: h264, hevc, av1, vp9, mpeg4.
+     * Empty when unknown — the client then tries direct and falls back to transcode on decode failure.
+     */
+    val videoCodec: String = "",
+    /**
+     * The resolved stream URL when this Source is a direct media address (e.g. a YouTube stream
+     * extracted through Innertube). Empty when the URL lives elsewhere (hub answer, addon stream
+     * resolved through urlFor, local file, torrent magnet).
+     */
+    val url: String = "",
+    /**
      * Answering peers for a P2P copy, as far as anyone knows: what the add-on stated on its own row, or what
      * a hub's engine counted for it. [SeatLiveness.UNKNOWN] when nobody said. It changes which copy a Play
      * press asks for first — see [SeatLiveness] — and it used to be parsed by a hub and thrown away here.
@@ -159,6 +170,8 @@ data class Source(
             mode = s(o, "mode", ""),
             score = o.optDouble("score", 0.0),
             why = strList(o.optJSONArray("why")),
+            videoCodec = s(o, "videoCodec", ""),
+            url = s(o, "url", ""),
             // A hub that counted peers on this press says so; a null means it never learned, which is not
             // the same claim as "zero peers".
             seeds = if (o.has("seeders") && !o.isNull("seeders")) o.optInt("seeders", SeatLiveness.UNKNOWN)
@@ -231,6 +244,14 @@ data class Item(
     val progress: Progress? = null,
     val kids: Boolean = false,       // optional hub annotation; kids-guard uses it if present
     val sources: List<Source> = emptyList(),
+    /** Cast member names, when the addon knows them. */
+    val cast: List<String> = emptyList(),
+    /** Director name, when the addon knows it. */
+    val director: String = "",
+    /** Tagline shown under the title on the detail page. */
+    val tagline: String = "",
+    /** Content advisories (violence, language, etc.) shown on the detail page. */
+    val advisories: List<String> = emptyList(),
     /**
      * Episodes of a series, when the hub knows them. A series is ONE tile with many addresses: this is
      * what lets the Play button say "Play S1 E1" instead of guessing, and what lets the player queue the
@@ -244,6 +265,10 @@ data class Item(
      * delivers, so a card can show its state and a hold can take it out again without asking first.
      */
     val inList: Boolean = false,
+    /** This viewer's reaction: like / love / dislike / none. */
+    val reaction: String = "",
+    /** Whether this viewer marked the title as seen. */
+    val seen: Boolean = false,
 ) {
     /** Artwork to draw for a card of this item, given the card's aspect. */
     fun artFor(wide: Boolean): String? =
@@ -284,6 +309,12 @@ data class Item(
             episodes = epList(o.optJSONArray("episodes")),
             subtitleLanguages = strList(o.optJSONArray("subtitleLanguages") ?: o.optJSONArray("subs")),
             inList = o.optBoolean("inList", false),
+            cast = strList(o.optJSONArray("cast")),
+            director = s(o, "director", ""),
+            tagline = s(o, "tagline", ""),
+            advisories = strList(o.optJSONArray("advisories")),
+            reaction = s(o, "reaction", ""),
+            seen = o.optBoolean("seen", false),
         )
 
         fun list(a: JSONArray?): List<Item> {

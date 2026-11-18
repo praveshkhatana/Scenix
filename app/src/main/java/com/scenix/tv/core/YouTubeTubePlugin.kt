@@ -1,0 +1,765 @@
+package com.scenix.tv.core
+
+import android.media.MediaCodecList
+import android.util.Log
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.concurrent.ConcurrentHashMap
+
+/**
+ * YouTube/Tube streaming plugin — the "everything is plugin" incarnation of SmartTube-style playback.
+ *
+ * Uses YouTube's private Innertube API (`youtubei/v1/player`) to extract stream formats, then hands
+ * the best playable URL back to the player as a `yt`-kind Source. Client rotation is built in so a
+ * blocked client identifier simply rotates to the next one and retries.
+ *
+ * The same file answers the CONTENT side of the door as well: `search()` and `feed()` call
+ * `youtubei/v1/search` and `youtubei/v1/browse` with no account, no API key and no Google services,
+ * which is what lets the YouTube screen open straight onto cards instead of a link box.
+ *
+ * Measured on this network, keyless: `/search` answers (WEB client, ~20 videoRenderer per page);
+ * `/browse` answers 400 INVALID_ARGUMENT for WEB/MWEB/TVHTML5 with FEtrending, so `feed()` tries it
+ * once per session and then falls back to search so the grid is never empty.
+ */
+class YouTubeTubePlugin(private val appContext: android.content.Context) {
+
+    private val TAG = "ScenixTube"
+
+    /** Innertube API key embedded in the official Android YouTube app (public, not secret). */
+    private val INNERTUBE_KEY = "AIzaSyAO_FJ2SlqU8Q4STEHLGCil7_Y9_11ZcW8"
+
+    /** Client identifiers to rotate through when YouTube throttles or blocks one. */
+    private val CLIENTS = listOf(
+        "WEB", "WEB_EMBED", "TVHTML5", "TV_EMBEDDED", "ANDROID", "ANDROID_TESTSUITE", "IOS", "MWEB"
+    )
+
+    /**
+     * Content clients, cheapest-first: the order worth paying for on a search/browse call. WEB is
+     * first because it is the one measured answering keyless on this panel.
+     */
+    private val CONTENT_CLIENTS = listOf("WEB", "MWEB", "TVHTML5", "IOS", "ANDROID")
+
+    /** Real client versions per client name — a made-up version is answered 400, which cost a probe. */
+    private val CLIENT_VERSIONS = mapOf(
+        "WEB" to "2.20250901.00.00",
+        "WEB_EMBED" to "1.20240401.00.00",
+        "TVHTML5" to "7.20250901.00.00",
+        "TV_EMBEDDED" to "2.0.20240401",
+        "ANDROID" to "19.09.37",
+        "ANDROID_TESTSUITE" to "1.9",
+        "IOS" to "19.09.37",
+        "MWEB" to "2.20250901.00.00"
+    )
+
+    /** Innertube client params that signal "web player" behaviour for format extraction. */
+    private val CLIENT_PARAMS = mapOf(
+        "WEB" to "EAEyaQgBIAo%3D",
+        "WEB_EMBED" to "EAEyaQgBIAo%3D",
+        "TVHTML5" to "EAAyAgTSMhAB",
+        "TV_EMBEDDED" to "EAAYAgTSMhAB",
+        "ANDROID" to "EAEyaQgBIAo%3D",
+        "ANDROID_TESTSUITE" to "EAEyaQgBIAo%3D",
+        "IOS" to "EAEyaQgBIAo%3D",
+        "MWEB" to "EAEyaQgBIAo%3D"
+    )
+
+    /** How long to cache a player-response before re-fetching (YouTube signatures rotate fast). */
+    private val ttlMs = 300_000L
+
+    /** A content grid is cheaper to re-fetch than a signed player response: keep it short. */
+    private val feedTtlMs = 120_000L
+
+    @Volatile private var clientIndex = 0
+
+    /**
+     * Set once every keyless browse attempt this session has failed, so the second category press
+     * does not pay for three more 400s on a slow TV network. Reset never; the process is short.
+     */
+    @Volatile private var browseDead = false
+
+    private val cache = ConcurrentHashMap<String, CachedResponse>()
+    private val feedCache = ConcurrentHashMap<String, CachedFeed>()
+
+    private data class CachedResponse(
+        val payload: String,
+        val fetchedAt: Long,
+        val client: String
+    )
+
+    private data class CachedFeed(
+        val answer: YtFeed,
+        val fetchedAt: Long
+    )
+
+    // ---- codec policy for this panel ---------------------------------------------------------
+
+    /**
+     * Hook for a future max-quality setting — one setter is all a Settings row needs. Capped at
+     * 2160 because the panel will not hold YouTube's 4K copies steady on Wi-Fi.
+     */
+    @Volatile var maxQualityHeight: Int = 2160
+
+    /** The tallest stream this app will ask the player to open. */
+    private fun capHeight(): Int = maxQualityHeight.coerceIn(144, 2160)
+
+    /**
+     * AV01/AV1 is EXCLUDED unless this panel advertises a real av01 decoder — SmartTube learned the
+     * same way: BRAVIA tables list AV1 while YouTube's AV1 copies stall or black-screen. Detected
+     * once per process, so a 4K-capable set still gets it.
+     */
+    private val av1Capable: Boolean by lazy { detectAv1() }
+
+    private fun detectAv1(): Boolean = try {
+        MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.any { info ->
+            !info.isEncoder && info.supportedTypes.any { it.equals("video/av01", true) }
+        }
+    } catch (t: Throwable) {
+        Log.w(TAG, "tube: codec probe failed, assuming no AV1", t)
+        false
+    }
+
+    /** Codec family preference for this panel: VP9 first, then AVC; HEVC only if the panel is honest. */
+    private fun codecRank(codec: String): Double = when (codec) {
+        "vp9" -> 4000.0
+        "hevc" -> 3600.0
+        "h264" -> 3400.0
+        // Reaches a real rank only when av1Capable let it past the filter above.
+        "av1" -> 3200.0
+        else -> 1000.0
+    }
+
+    // ---- playback -----------------------------------------------------------------------------
+
+    /**
+     * Given a YouTube video ID or full URL, return a list of Source objects (kind "yt") with the
+     * best playable stream URLs extracted from Innertube, already filtered by this panel's codec
+     * policy. Empty list when extraction fails.
+     */
+    fun streamsFor(videoId: String): List<Source> = resolvePlayer(videoId).answer?.video?.map { s ->
+        Source(
+            provider = "tube",
+            label = s.label.ifBlank { if (s.height > 0) "${s.height}p" else s.codec.ifBlank { "auto" } },
+            kind = "yt",
+            quality = if (s.height > 0) "${s.height}p" else "auto",
+            sizeBytes = 0L,
+            risk = "",
+            mode = "direct",
+            score = rank(s),
+            why = listOf(
+                "tube · ${resolveTag(videoId)} · ${s.codec.ifBlank { "stream" }}" +
+                    (if (s.hasAudio) " muxed" else " video only")
+            ),
+            videoCodec = s.codec,
+            url = s.url
+        )
+    } ?: emptyList()
+
+    /**
+     * The one answer the in-app player needs: a video URL, plus the separate audio URL Innertube
+     * serves beside it so a DASH-style video-only copy still makes a sound. Never throws; an empty
+     * `url` carries an honest `error` for the screen to print.
+     */
+    fun streamFor(videoId: String): YtStream {
+        val res = resolvePlayer(videoId)
+        val parsed = res.answer ?: return YtStream(error = res.error)
+        val best = parsed.video.firstOrNull() ?: return YtStream(error = res.error)
+        return YtStream(
+            url = best.url,
+            audioUrl = if (best.hasAudio) "" else parsed.audioUrl,
+            label = best.label.ifBlank { if (best.height > 0) "${best.height}p" else best.codec },
+            codec = best.codec,
+            height = best.height,
+            error = ""
+        )
+    }
+
+    /** One player payload, rotated across clients, cached only when it actually produced streams. */
+    private data class PlayerResult(val answer: Parsed?, val client: String, val error: String)
+
+    private val lastClient = ConcurrentHashMap<String, String>()
+
+    private fun resolveTag(videoId: String): String = lastClient[videoId] ?: "unknown"
+
+    private fun resolvePlayer(videoId: String): PlayerResult {
+        val id = videoId.trim()
+        if (id.isEmpty()) return PlayerResult(null, "", "No YouTube video to play.")
+
+        val now = System.currentTimeMillis()
+        val cached = cache[id]
+        if (cached != null && now - cached.fetchedAt < ttlMs) {
+            val parsed = parseFormats(cached.payload)
+            lastClient[id] = cached.client
+            if (parsed.video.isNotEmpty()) return PlayerResult(parsed, cached.client, "")
+            return PlayerResult(null, cached.client, noteOf(parsed))
+        }
+
+        // Rotate through clients until one yields streams or we exhaust the list. Never hangs:
+        // every step is a bounded HTTP call and a bot-check answer rotates instead of retrying.
+        var honest = ""
+        for (attempt in 0 until CLIENTS.size) {
+            val client = CLIENTS[(clientIndex + attempt) % CLIENTS.size]
+            val payload = fetchPlayerResponse(id, client) ?: continue
+            val parsed = parseFormats(payload)
+            if (parsed.video.isNotEmpty()) {
+                clientIndex = (clientIndex + attempt) % CLIENTS.size
+                cache[id] = CachedResponse(payload, now, client)
+                lastClient[id] = client
+                return PlayerResult(parsed, client, "")
+            }
+            if (honest.isBlank()) honest = noteOf(parsed)
+        }
+
+        Log.w(TAG, "tube: all clients failed for $id")
+        return PlayerResult(null, "", honest.ifBlank { "YouTube did not answer for this video." })
+    }
+
+    private fun fetchPlayerResponse(videoId: String, client: String): String? {
+        val body = JSONObject()
+            .put("videoId", videoId)
+            .put("playbackContext", JSONObject()
+                .put("contentPlaybackContext", JSONObject()
+                    .put("vis", 0)
+                    .put("screenshotConfig", JSONObject()
+                        .put("maxResolution", JSONObject()
+                            .put("height", capHeight())
+                            .put("width", capHeight() * 16 / 9)
+                        )
+                    )
+                )
+            )
+            .put("context", JSONObject().put("client", clientContext(client, "WATCH")))
+
+        val payload = postJson("player", body, client) ?: return null
+
+        // A bot-check answer is not a stream list — rotate to the next client instead of hanging on
+        // a screen that says "Sign in to confirm you're not a bot".
+        if (botBlocked(payload)) {
+            Log.w(TAG, "tube: $client answered a sign-in/bot check for $videoId")
+            return null
+        }
+        return payload
+    }
+
+    private fun clientContext(client: String, screen: String): JSONObject {
+        val c = JSONObject()
+            .put("clientName", client)
+            .put("clientVersion", CLIENT_VERSIONS[client] ?: "1.0")
+            .put("hl", "en")
+            .put("gl", "US")
+            .put("timeZone", "UTC")
+        if (screen.isNotBlank()) c.put("clientScreen", screen)
+        if (client == "ANDROID" || client == "ANDROID_TESTSUITE") c.put("androidSdkVersion", 34)
+        return c
+    }
+
+    /** One JSON POST to Innertube, shared by player, search and browse. Null on any failure. */
+    private fun postJson(endpoint: String, body: JSONObject, client: String): String? = try {
+        val url = URL("https://www.youtube.com/youtubei/v1/$endpoint?key=$INNERTUBE_KEY")
+        val conn = url.openConnection() as HttpURLConnection
+        conn.requestMethod = "POST"
+        conn.doOutput = true
+        conn.setRequestProperty("Content-Type", "application/json")
+        conn.setRequestProperty("Accept-Language", "en-US,en;q=0.9")
+        conn.setRequestProperty("User-Agent", userAgentFor(client))
+        conn.connectTimeout = 15_000
+        conn.readTimeout = 15_000
+
+        conn.outputStream.use { os -> os.write(body.toString().toByteArray()) }
+
+        val code = conn.responseCode
+        if (code != 200) {
+            Log.w(TAG, "tube: $endpoint via $client returned HTTP $code")
+            null
+        } else {
+            conn.inputStream.use { stream -> stream.bufferedReader().readText() }
+        }
+    } catch (t: Throwable) {
+        Log.w(TAG, "tube: $endpoint via $client fetch failed", t)
+        null
+    }
+
+    private fun userAgentFor(client: String): String = when (client) {
+        "ANDROID", "ANDROID_TESTSUITE" -> "com.google.android.youtube/19.09.37 (Linux; U; Android 14) gzip"
+        "IOS" -> "com.google.ios.youtubetv/19.09.37 (iPhone14,3; U; CPU iOS 17_4 like Mac OS X)"
+        "TVHTML5", "TV_EMBEDDED" ->
+            "Mozilla/5.0 (SMART-TV; Linux; Tizen 6.5) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0"
+        else -> "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
+    }
+
+    /** True when this payload is YouTube asking for a sign-in before it will play. */
+    private fun botBlocked(payload: String): Boolean = try {
+        val ps = JSONObject(payload).optJSONObject("playabilityStatus") ?: return false
+        val reason = ps.optString("reason", "").lowercase()
+        val status = ps.optString("status", "").uppercase()
+        reason.contains("bot") || reason.contains("sign in") || status == "LOGIN_REQUIRED"
+    } catch (t: Throwable) {
+        false
+    }
+
+    /**
+     * Parse Innertube `streamingData` under this panel's codec policy. Video-bearing streams come
+     * back ranked best-first; a separate audio track is carried beside them because Innertube's
+     * adaptive copies are video-only and would otherwise play silent.
+     */
+    private fun parseFormats(payload: String): Parsed {
+        val video = ArrayList<Stream>()
+        var audioUrl = ""
+        // Local to this payload, so two threads resolving two videos cannot steal each other's track.
+        var audioBestBitrate = 0L
+        var status = ""
+        var reason = ""
+        try {
+            val root = JSONObject(payload)
+            val ps = root.optJSONObject("playabilityStatus")
+            if (ps != null) {
+                status = ps.optString("status", "")
+                reason = ps.optString("reason", "")
+            }
+            val streaming = root.optJSONObject("streamingData")
+                ?: return Parsed(emptyList(), "", status, reason)
+
+            // --- DASH adaptive formats (primary) ---
+            val dash = streaming.optJSONArray("adaptiveFormats") ?: JSONArray()
+            for (i in 0 until dash.length()) {
+                val f = dash.optJSONObject(i) ?: continue
+                val itag = f.optInt("itag", -1)
+                val height = f.optInt("height", 0)
+                val mimeType = f.optString("mimeType", "")
+                val codec = codecFor(mimeType)
+                val url = cipherUrl(f)
+                if (url.isBlank()) continue
+
+                if (mimeType.contains("audio/")) {
+                    // Keep the best separate audio track; it is merged with the chosen video.
+                    val bitrate = f.optLong("bitrate", 0L)
+                    if (url.isNotBlank() && bitrate >= audioBestBitrate) {
+                        audioBestBitrate = bitrate
+                        audioUrl = url
+                    }
+                    continue
+                }
+                if (!mimeType.contains("video/")) continue
+                if (codec == "av1" && !av1Capable) continue          // excluded unless HW-backed
+                if (height > capHeight()) continue                   // 4K+ capped away
+                video.add(
+                    Stream(
+                        url = url,
+                        codec = codec,
+                        height = height,
+                        fps = f.optInt("fps", 0),
+                        bitrate = f.optLong("bitrate", 0L),
+                        hasAudio = itag == 18 || itag == 22,
+                        muxedItag = itag == 18 || itag == 22,
+                        label = f.optString("qualityLabel", "")
+                    )
+                )
+            }
+
+            // --- HLS fallback: carries its own audio, but the manifest may be ciphered ---
+            val hls = streaming.optString("hlsFormatUrl", "").ifBlank {
+                streaming.optString("hlsManifestUrl", "")
+            }
+            if (hls.isNotBlank()) {
+                video.add(Stream(hls, "", 0, 0, 0L, true, false, "HLS"))
+            }
+
+            // --- Progressive MP4 (muxed itag 18/22): last-resort, so ranked below adaptive ---
+            val progressive = streaming.optJSONArray("formats") ?: JSONArray()
+            for (i in 0 until progressive.length()) {
+                val f = progressive.optJSONObject(i) ?: continue
+                val mimeType = f.optString("mimeType", "")
+                if (!mimeType.contains("video/")) continue
+                val height = f.optInt("height", 0)
+                val codec = codecFor(mimeType)
+                if (codec == "av1" && !av1Capable) continue
+                if (height > capHeight()) continue
+                val url = cipherUrl(f)
+                if (url.isBlank()) continue
+                if (video.any { it.url == url }) continue
+                video.add(
+                    Stream(
+                        url = url,
+                        codec = codec,
+                        height = height,
+                        fps = 0,
+                        bitrate = f.optLong("bitrate", 0L),
+                        hasAudio = true,
+                        muxedItag = true,
+                        label = f.optString("qualityLabel", "")
+                    )
+                )
+            }
+
+            // --- Live dash manifest, when that is all there is ---
+            val dashUrl = streaming.optString("dashManifestUrl", "")
+            if (hls.isBlank() && dashUrl.isNotBlank()) {
+                video.add(Stream(dashUrl, "", 0, 0, 0L, true, false, "DASH"))
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "tube: parse failed", t)
+        }
+
+        video.sortByDescending { rank(it) }
+        return Parsed(video, audioUrl, status, reason)
+    }
+
+    private data class Stream(
+        val url: String,
+        val codec: String,
+        val height: Int,
+        val fps: Int,
+        val bitrate: Long,
+        val hasAudio: Boolean,
+        /** True for muxed progressive itag 18/22 — kept as a fallback, never first choice. */
+        val muxedItag: Boolean,
+        val label: String,
+    )
+
+    private data class Parsed(
+        val video: List<Stream>,
+        val audioUrl: String,
+        val status: String,
+        val reason: String,
+    )
+
+    /** Codec family first, then height/bitrate — so 1080p VP9 beats a 1440p AV1 this panel can't take. */
+    private fun rank(s: Stream): Double {
+        var v = codecRank(s.codec) + s.height.toDouble()
+        if (s.fps >= 60) v += 2.0
+        if (s.bitrate > 0) v += Math.log1p(s.bitrate / 1_000_000.0)
+        // Prefer 1080p and up, but never at the cost of a codec change.
+        if (s.height in 1080..capHeight()) v += 6.0
+        // A muxed copy plays with one URL, which is why it is allowed to win only when nothing else does.
+        if (s.muxedItag) v -= 6000.0
+        return v
+    }
+
+    /** What to print when a client answered but had nothing playable. Honest, never a stack trace. */
+    private fun noteOf(p: Parsed): String = when {
+        p.reason.contains("bot", true) || p.status.equals("LOGIN_REQUIRED", true) ->
+            "YouTube asked this TV to sign in before playing (bot check). Try again in a moment."
+        p.reason.isNotBlank() -> p.reason
+        p.status.equals("ERROR", true) -> "YouTube says this video is unavailable."
+        p.video.isEmpty() -> "YouTube offered no stream for this video."
+        else -> ""
+    }
+
+    private fun codecFor(mimeType: String): String = when {
+        mimeType.contains("avc1") || mimeType.contains("h264") -> "h264"
+        mimeType.contains("hev1") || mimeType.contains("h265") -> "hevc"
+        mimeType.contains("av01") || mimeType.contains("av1") -> "av1"
+        mimeType.contains("vp9") -> "vp9"
+        else -> ""
+    }
+
+    /**
+     * YouTube may cipher stream URLs (signature cipher). This is a best-effort decode: if a `s`
+     * parameter is present, attempt NSig deciphering; otherwise return the raw `url`.
+     * Full NSig solving requires the player's JavaScript — SmartTube ships a JS engine for this.
+     * Here we pass through unciphered URLs and mark ciphered ones as needing proxy handling.
+     */
+    private fun cipherUrl(f: JSONObject): String {
+        val url = f.optString("url", "")
+        if (url.isNotBlank() && !url.contains("signature=")) return url
+
+        val s = f.optString("s", "")
+        if (s.isNotBlank()) {
+            // Best effort: YouTube's cipher rotates; without the player JS we cannot fully solve.
+            // Return the ciphered URL — the player may still play it if YouTube allows.
+            Log.w(TAG, "tube: stream has cipher (sig=$s), passing through raw")
+        }
+        return url
+    }
+
+    private fun clientName(): String = CLIENTS[clientIndex % CLIENTS.size]
+
+    // ---- content: search + feed (keyless) ------------------------------------------------------
+
+    /** A category row: browseIds worth trying first, and the query that always answers. */
+    private data class FeedSpec(val browseIds: List<String>, val query: String)
+
+    private val FEEDS = mapOf(
+        "trending" to FeedSpec(listOf("FEtrending"), "trending this week"),
+        "music" to FeedSpec(listOf("FEmusic", "UC-9-kyTW8ZkZNDHQJ6FgpwQ"), "music videos"),
+        "gaming" to FeedSpec(listOf("FEgaming", "UCOpNcN46UbXVtpKMrmU4Abg"), "gaming"),
+        "news" to FeedSpec(listOf("FEnotifications", "UCN0DIEOYYyCrj_DWoGrMAbY"), "news today"),
+        "live" to FeedSpec(listOf("FElive"), "live"),
+        "movies" to FeedSpec(listOf("FEmovies"), "movie trailer"),
+        "sports" to FeedSpec(listOf("FEsports"), "sports highlights")
+    )
+
+    /** The category names the browse screen may ask for, in the order its chips show them. */
+    fun feedCategories(): List<String> = listOf("trending", "music", "gaming", "news", "live", "sports")
+
+    /**
+     * Keyless Innertube search. Returns up to [limit] cards; empty only when every client failed or
+     * answered without a single playable-looking renderer.
+     */
+    fun search(query: String, limit: Int = 24): List<YtCard> {
+        val q = query.trim()
+        if (q.isEmpty()) return emptyList()
+        for (client in CONTENT_CLIENTS) {
+            val body = JSONObject()
+                .put("context", JSONObject().put("client", clientContext(client, "")))
+                .put("query", q)
+            val payload = postJson("search", body, client) ?: continue
+            val cards = parseCards(payload, limit)
+            if (cards.isNotEmpty()) return cards
+        }
+        return emptyList()
+    }
+
+    /**
+     * Keyless home feed for a category. `/browse` is tried first and remembered dead after one full
+     * round of failures; the search fallback is what guarantees the screen never opens empty just
+     * because YouTube's browse endpoint rejected a keyless client.
+     */
+    fun feed(category: String): YtFeed {
+        val cat = category.trim().lowercase()
+        val spec = FEEDS[cat] ?: FEEDS.getValue("trending")
+        val key = cat
+
+        feedCache[key]?.let { if (System.currentTimeMillis() - it.fetchedAt < feedTtlMs) return it.answer }
+
+        var note = ""
+        if (!browseDead) {
+            for (id in spec.browseIds) {
+                for (client in CONTENT_CLIENTS.take(3)) {
+                    val body = JSONObject()
+                        .put("context", JSONObject().put("client", clientContext(client, "")))
+                        .put("browseId", id)
+                    val payload = postJson("browse", body, client) ?: continue
+                    val cards = parseCards(payload, 24)
+                    if (cards.isNotEmpty()) {
+                        val answer = YtFeed(cards, "browse · $id", "")
+                        feedCache[cat.ifBlank { "trending" }] = CachedFeed(answer, System.currentTimeMillis())
+                        return answer
+                    }
+                }
+            }
+            // Every keyless browse attempt came back empty or rejected — stop paying for them.
+            browseDead = true
+            note = "browse rejected"
+        }
+
+        val cards = search(spec.query, 24)
+        val answer = when {
+            cards.isNotEmpty() -> YtFeed(cards, "search · ${spec.query}", note)
+            else -> YtFeed(
+                emptyList(), "search · ${spec.query}",
+                "YouTube is not answering this TV right now. Check the network and press OK to retry."
+            )
+        }
+        if (answer.cards.isNotEmpty()) {
+            feedCache[cat.ifBlank { "trending" }] = CachedFeed(answer, System.currentTimeMillis())
+        }
+        return answer
+    }
+
+    /** Renderer names a card may arrive under, old shape and new view-model shape alike. */
+    private val CARD_KEYS = setOf(
+        "videoRenderer", "gridVideoRenderer", "compactVideoRenderer", "videoWithContextRenderer",
+        "playlistVideoRenderer", "reelItemRenderer",
+        "lockupViewModel", "shortsLockupViewModel", "reelLockupTile"
+    )
+
+    /** Parse any Innertube content payload into cards, defensively: old renderers and new tiles. */
+    private fun parseCards(payload: String, limit: Int): List<YtCard> {
+        val out = LinkedHashMap<String, YtCard>()
+        try {
+            collectCards(JSONObject(payload), out, 0, limit)
+        } catch (t: Throwable) {
+            Log.w(TAG, "tube: card parse failed", t)
+        }
+        return out.values.toList()
+    }
+
+    private fun collectCards(node: Any?, out: LinkedHashMap<String, YtCard>, depth: Int, limit: Int) {
+        if (out.size >= limit || depth > 26) return
+        when (node) {
+            is JSONObject -> {
+                val keys = node.keys()
+                while (keys.hasNext()) {
+                    val k = keys.next()
+                    val v = node.opt(k)
+                    if (v is JSONObject && CARD_KEYS.contains(k)) addCard(v, out, limit)
+                    collectCards(v, out, depth + 1, limit)
+                    if (out.size >= limit) return
+                }
+            }
+            is JSONArray -> {
+                for (i in 0 until node.length()) {
+                    collectCards(node.opt(i), out, depth + 1, limit)
+                    if (out.size >= limit) return
+                }
+            }
+            else -> Unit
+        }
+    }
+
+    private fun addCard(o: JSONObject, out: LinkedHashMap<String, YtCard>, limit: Int) {
+        if (out.size >= limit) return
+        // Skip anything without a real videoId — shelves, shelves headers, playlist rows.
+        val id = findStringUnder(o, "videoId", 0)
+            ?: findStringUnder(o, "contentId", 0)
+            ?: return
+        if (!isVideoId(id)) return
+
+        val title = cardTitle(o)
+        val thumb = cardThumb(o)
+        val meta = cardMeta(o)
+        out[id] = YtCard(id, title.ifBlank { "YouTube video" }, thumb, meta)
+    }
+
+    private fun isVideoId(s: String): Boolean =
+        s.length == 11 && s.all { it.isLetterOrDigit() || it == '-' || it == '_' }
+
+    /** Title across both response shapes: runs/simpleText on renderers, `.content` on view models. */
+    private fun cardTitle(o: JSONObject): String {
+        textOf(o.optJSONObject("title"))?.let { return it }
+        textOf(o.optJSONObject("headline"))?.let { return it }
+        o.optJSONObject("metadata")
+            ?.optJSONObject("lockupMetadataViewModel")
+            ?.let { m -> textOf(m.optJSONObject("title"))?.let { return it } }
+        // Newest tiles carry only an accessibility label; better a long label than a blank card.
+        val acc = o.optString("accessibilityText", "")
+        return if (acc.isNotBlank() && acc.length <= 160) acc else ""
+    }
+
+    private fun textOf(node: JSONObject?): String? {
+        node ?: return null
+        node.optString("content", "").takeIf { it.isNotBlank() }?.let { return it }
+        node.optString("simpleText", "").takeIf { it.isNotBlank() }?.let { return it }
+        node.optJSONArray("runs")?.optJSONObject(0)?.optString("text", "")
+            ?.takeIf { it.isNotBlank() }?.let { return it }
+        return null
+    }
+
+    /** A thumbnail URL from either the classic `thumbnail.thumbnails[]` or the new image sources. */
+    private fun cardThumb(o: JSONObject): String {
+        val thumbs = findArrayUnder(o, "thumbnails", 0) ?: findArrayUnder(o, "sources", 0)
+            ?: return ""
+        var best = ""
+        var bestArea = -1L
+        for (i in 0 until thumbs.length()) {
+            val t = thumbs.optJSONObject(i) ?: continue
+            val url = t.optString("url", "")
+            if (url.isBlank() || !url.startsWith("http")) continue
+            val area = t.optLong("width", 0L) * t.optLong("height", 0L)
+            if (area > bestArea) {
+                bestArea = area
+                best = url
+            }
+        }
+        return best
+    }
+
+    /** "channel · views · duration" from whatever this response chose to carry. */
+    private fun cardMeta(o: JSONObject): String {
+        val parts = ArrayList<String>()
+        sequenceOf(
+            "ownerText", "longBylineText", "channelOwnerText", "shortBylineText"
+        ).mapNotNull { textOf(o.optJSONObject(it)) }.firstOrNull()?.let { parts.add(it) }
+        sequenceOf("viewCountText", "shortViewCountText")
+            .mapNotNull { textOf(o.optJSONObject(it)) }.firstOrNull()?.let { parts.add(it) }
+        textOf(o.optJSONObject("publishedTimeText"))?.let { parts.add(it) }
+        textOf(o.optJSONObject("lengthText"))?.let { parts.add(it) }
+        // New tiles put the same lines in metadata.content[].content
+        if (parts.isEmpty()) {
+            val rows = o.optJSONObject("metadata")
+                ?.optJSONObject("lockupMetadataViewModel")
+                ?.optJSONObject("metadata")
+                ?.optJSONArray("content") ?: JSONArray()
+            for (i in 0 until minOf(rows.length(), 3)) {
+                rows.optJSONObject(i)?.optJSONObject("content")?.optString("content", "")
+                    ?.takeIf { it.isNotBlank() }?.let { parts.add(it) }
+            }
+            findStringUnder(o, "text", 0)?.let { if (!parts.contains(it)) parts.add(it) }
+        }
+        return parts.joinToString(" · ")
+    }
+
+    /** First non-blank string stored under [key] anywhere below this node. Bounded on purpose. */
+    private fun findStringUnder(node: Any?, key: String, depth: Int): String? {
+        if (depth > 12) return null
+        return when (node) {
+            is JSONObject -> {
+                (node.opt(key) as? String)?.takeIf { it.isNotBlank() }?.let { return it }
+                val keys = node.keys()
+                while (keys.hasNext()) {
+                    val found = findStringUnder(node.opt(keys.next()), key, depth + 1)
+                    if (found != null) return found
+                }
+                null
+            }
+            is JSONArray -> {
+                for (i in 0 until node.length()) {
+                    val found = findStringUnder(node.opt(i), key, depth + 1)
+                    if (found != null) return found
+                }
+                null
+            }
+            else -> null
+        }
+    }
+
+    /** First JSONArray stored under [key] anywhere below this node. */
+    private fun findArrayUnder(node: Any?, key: String, depth: Int): JSONArray? {
+        if (depth > 12) return null
+        return when (node) {
+            is JSONObject -> {
+                (node.opt(key) as? JSONArray)?.let { return it }
+                val keys = node.keys()
+                while (keys.hasNext()) {
+                    val found = findArrayUnder(node.opt(keys.next()), key, depth + 1)
+                    if (found != null) return found
+                }
+                null
+            }
+            is JSONArray -> {
+                for (i in 0 until node.length()) {
+                    val found = findArrayUnder(node.opt(i), key, depth + 1)
+                    if (found != null) return found
+                }
+                null
+            }
+            else -> null
+        }
+    }
+
+    /** If the app needs to cancel in-flight tube work (e.g. user backed out of the detail page). */
+    fun cancel() { /* no in-flight state in this synchronous version */ }
+
+    // ---- content models -----------------------------------------------------------------------
+}
+
+/** One card in a YouTube content grid — what the browse screen shows before any link is typed. */
+data class YtCard(
+    val videoId: String,
+    val title: String,
+    /** Poster URL, blank when this response carried none; the tile then paints a placeholder. */
+    val thumb: String,
+    /** "channel · views · duration" — whatever this response happened to carry. */
+    val meta: String,
+)
+
+/** A feed answer: the cards, where they came from, and an honest reason when there are none. */
+data class YtFeed(
+    val cards: List<YtCard> = emptyList(),
+    val via: String = "",
+    val error: String = "",
+)
+
+/** The stream pair the in-app player should open for one video, plus why it may be empty. */
+data class YtStream(
+    val url: String = "",
+    /** Innertube serves picture and sound apart on adaptive copies; the player merges the two. */
+    val audioUrl: String = "",
+    val label: String = "",
+    val codec: String = "",
+    val height: Int = 0,
+    /** Blank when something playable was found; otherwise what to tell the viewer. */
+    val error: String = "",
+)

@@ -40,24 +40,18 @@ const KNOWN_TARGETS = new Set([PLATFORM_TV, PLATFORM_WEB]);
  * painted-but-not-implemented theme to a household.
  */
 const REQUIRED_WEB_PACKS = new Map([
-  ['scenix-dark', { hero: 'full', rows: 'poster', card: 'overlay', focus: 'ring' }],
-  ['scenix-midnight', { hero: 'centered', rows: 'landscape', card: 'glass', focus: 'glow' }],
-  ['scenix-ember', { hero: 'split', rows: 'poster', card: 'frame', focus: 'lift' }],
-  ['scenix-apple', { homeLayout: 'apple', hero: 'full', rows: 'landscape', card: 'below', focus: 'glow', nav: 'pill' }],
-  ['scenix-netflix', { homeLayout: 'netflix', hero: 'full', rows: 'landscape', card: 'overlay', focus: 'ring', nav: 'classic' }],
   ['scenix-ps5', { homeLayout: 'ps5', hero: 'rail', rows: 'landscape', card: 'glass', focus: 'glow', nav: 'ps5' }],
+  ['scenix-dark', { hero: 'full', rows: 'poster', card: 'overlay', focus: 'ring' }],
   ['scenix-kids', { homeLayout: 'kids', hero: 'full', rows: 'poster', card: 'below', focus: 'glow', nav: 'kids' }],
-  ['scenix-glass', { homeLayout: 'glass', hero: 'full', rows: 'poster', card: 'below', focus: 'glow', nav: 'clean' }],
+  ['scenix-scene', { homeLayout: 'apple', hero: 'full', rows: 'landscape', card: 'below', focus: 'glow', nav: 'pill' }],
+  ['scenix-ember', { hero: 'split', rows: 'poster', card: 'frame', focus: 'lift' }],
 ]);
 const WEB_PACK_SELECTORS = new Map([
-  ['scenix-dark', 'data-hero="full"'],
-  ['scenix-midnight', 'data-hero="centered"'],
-  ['scenix-ember', 'data-card="frame"'],
-  ['scenix-apple', 'data-theme="scenix-apple"'],
-  ['scenix-netflix', 'data-hero="full"'],
   ['scenix-ps5', 'data-home-layout="ps5"'],
+  ['scenix-dark', 'data-hero="full"'],
   ['scenix-kids', 'data-home-layout="kids"'],
-  ['scenix-glass', 'data-home-layout="glass"'],
+  ['scenix-scene', 'data-theme="scenix-scene"'],
+  ['scenix-ember', 'data-card="frame"'],
 ]);
 const TOKEN_GROUPS = [
   ['colors', 'color'],
@@ -353,7 +347,7 @@ function checkHomeSurfaceContract(androidAssets) {
     if (!cssSource.includes(selector)) fail(`web pack stylesheet is missing owned Home navigation selector ${selector}`);
   }
 
-  for (const id of ['scenix-apple', 'scenix-netflix', 'scenix-ps5', 'scenix-glass', 'scenix-kids']) {
+  for (const id of ['scenix-scene', 'scenix-ps5', 'scenix-kids']) {
     const hero = androidAssets.get(id)?.json?.pack?.homeHero;
     if (typeof hero !== 'string' || !hero) {
       fail(`${id} must declare a structural pack.homeHero for the shared Home renderer`);
