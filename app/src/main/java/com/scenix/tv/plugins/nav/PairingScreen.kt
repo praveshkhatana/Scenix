@@ -85,6 +85,13 @@ object PairingScreen {
     /** The one-line complaint under CONNECT HUB, kept so a rejected address paints without a rebuild. */
     private var addressErrorView: TextView? = null
 
+    /**
+     * What is sitting in the HUB ADDRESS field, kept beside the view. SEARCH probes it: an address a
+     * person can already read on their screen should not depend on a UDP broadcast surviving Wi-Fi
+     * delivery to come back as a row they can press.
+     */
+    private var typedAddress: String = ""
+
     /** Clear the field error when the screen is entered again, not when it repaints around it. */
     fun reset() {
         addressError = null
@@ -174,7 +181,16 @@ object PairingScreen {
         standaloneCard(ctx, col, host)
         infoRow(
             ctx, col,
-            "Standalone plays direct HTTP sources managed on this TV. It does not provide a shared browser control centre, P2P copies or Live TV.",
+            // This sentence used to describe standalone as the crippled mode - "does not provide … P2P
+            // copies or Live TV" - which is not true and was never the plan. Without a Hub this TV *is*
+            // the backend: same API on its own port, its own add-on list (install one with the keypad),
+            // Live TV from an M3U pasted under Settings › Live TV playlist, and P2P copies from whatever
+            // stream add-on answers. What pairing actually adds is one shared household: every TV reads
+            // and writes the same library, progress and add-on set, and one control centre in a browser.
+            "Without a Hub this TV runs on its own: it plays direct HTTP sources, installs its own add-ons, " +
+                "tunes Live TV from a playlist you paste here, and takes P2P copies from stream add-ons. " +
+                "A Hub shares that across the house - one library, one progress, one set of add-ons for " +
+                "every screen - and gives you a control centre in any browser.",
         )
 
         // ---- installing a hub, for someone who has never had one ------------------------------
@@ -242,10 +258,33 @@ object PairingScreen {
         // health check per candidate, and past that the search is given up on instead of hanging the
         // screen the viewer is trying to leave.
         armDeadline(host, gen, SCAN_STOP_MS)
+        // Ask about everything this TV already has a reason to try, before anything is announced. The
+        // field's own value is first because it is what the viewer is looking at; the remembered and
+        // previously-found addresses follow, and [HubDiscovery] adds a bounded sweep of this /24 after
+        // them so a hub nobody has typed yet is still found without any UDP arriving.
+        val seeds = buildList {
+            typedAddress.takeIf { it.isNotBlank() }?.let { add(it) }
+            ctx.prefs.hubUrl("").takeIf { it.isNotBlank() }?.let { add(it) }
+            ctx.prefs.hubLastWorking()?.let { add(it) }
+            addAll(ctx.prefs.discoveredHubs().map { it.url })
+            addAll(
+                ctx.app.getString(R.string.hub_urls).split(',').map { it.trim() }.filter { it.isNotEmpty() },
+            )
+        }
         HubDiscovery.scan(
             ctx.app,
             ctx.app.getString(R.string.ssdp_search_target),
             ctx.app.resources.getInteger(R.integer.ssdp_search_ms),
+            seeds,
+            // Painted as each hub is confirmed rather than when the search ends: a /24 sweep answers
+            // over a couple of seconds, and a row that appears while the rest is still running is a
+            // row the viewer can press without waiting for the slowest quiet address out there.
+            onFound = { hub ->
+                if (gen == scanGen) {
+                    remember(ctx, hub)
+                    if (host.currentScreenId() == id) paintHubs(host)
+                }
+            },
         ) { found ->
             scanDeadline?.let { main.removeCallbacks(it) }
             scanDeadline = null
@@ -255,9 +294,7 @@ object PairingScreen {
             scanning = false
             scanCancelled = false
             if (!stale) {
-                val known = LinkedHashMap(ctx.prefs.discoveredHubs().associateBy { it.url })
-                for (f in found) known[f.url] = f
-                ctx.prefs.setDiscoveredHubs(ArrayList(known.values))
+                for (f in found) remember(ctx, f)
                 if (!silent) host.toast(if (found.isEmpty()) "No hub answered" else "Found ${found.size} hub(s)")
             }
             if (host.currentScreenId() == id) {
@@ -265,6 +302,31 @@ object PairingScreen {
                 paintHubs(host)
             }
         }
+    }
+
+    /** Keep one confirmed hub in the remembered list without dropping the others found before it. */
+    private fun remember(ctx: AppContext, hub: HubAddress) {
+        val known = LinkedHashMap(ctx.prefs.discoveredHubs().associateBy { it.url })
+        val held = known[hub.url]
+        // A hub that announced a name keeps it; an address confirmed by a probe alone adds none.
+        known[hub.url] = if (held != null && held.name.isNotBlank() && hub.name.isBlank()) held else hub
+        ctx.prefs.setDiscoveredHubs(ArrayList(known.values))
+    }
+
+    /**
+     * The address this TV was already told about, whether or not anything ever announced it. It comes
+     * from what was selected or what last answered — not from the search results, because the pairing
+     * list used to read only [Prefs.discoveredHubs], and an address that arrived through the launch
+     * extra or a typed CONNECT is stored under the hub key alone. That is why a television which had
+     * been working showed "No Hub discovered yet" next to its own pre-filled address: the hub was
+     * remembered, it was just never in the list this page paints.
+     */
+    private fun savedHub(ctx: AppContext): HubAddress? {
+        val url = HubDiscovery.normalise(
+            listOf(ctx.prefs.hubUrl(""), ctx.prefs.hubLastWorking().orEmpty())
+                .firstOrNull { it.isNotBlank() },
+        ) ?: return null
+        return HubAddress(url, ctx.prefs.discoveredHubs().firstOrNull { it.url == url }?.name.orEmpty())
     }
 
     /** Stop means stop: this run's answer is discarded as soon as the listener reports. */
@@ -312,16 +374,20 @@ object PairingScreen {
         val ctx = host.app
         val list = hubList ?: return
         list.removeAllViews()
-        if (scanning || HubDiscovery.isScanning()) {
+        val looking = scanning || HubDiscovery.isScanning()
+        if (looking) {
             infoRow(ctx, list, "Looking for Hubs on this network\u2026")
             if (scanning) infoRow(
                 ctx, list,
                 "Press STOP on the row below to finish looking.",
             )
-            return
         }
-        val found = ctx.prefs.discoveredHubs()
-        if (found.isEmpty()) {
+        // The address this TV already uses is the first row of its own list, whatever the network
+        // answers. It is the one thing on this screen a person has already proven works, and a search
+        // that comes back with nothing must not take it away from them.
+        val saved = savedHub(ctx)
+        val found = ctx.prefs.discoveredHubs().filterNot { it.url == saved?.url }
+        if (saved == null && found.isEmpty() && !looking) {
             quietState(
                 ctx,
                 list,
@@ -329,7 +395,10 @@ object PairingScreen {
                 "Start your Hub, then search again. You can also connect with an address below.",
             )
         }
-        for (hub in found) hubRow(ctx, list, hub, host)
+        if (saved != null) {
+            hubRow(ctx, list, saved, host, label = "PREVIOUSLY USED", detail = "The address this TV connected to before.")
+        }
+        for (hub in found) hubRow(ctx, list, hub, host, label = "DISCOVERED", detail = "Announced itself on this network.")
     }
 
     /** The Activity behind a screen view, found through its context chain. */
@@ -344,7 +413,14 @@ object PairingScreen {
 
     // ---- small builders -----------------------------------------------------------------------
 
-    private fun hubRow(ctx: AppContext, col: LinearLayout, hub: HubAddress, host: ScreenHost) {
+    private fun hubRow(
+        ctx: AppContext,
+        col: LinearLayout,
+        hub: HubAddress,
+        host: ScreenHost,
+        label: String = "DISCOVERED",
+        detail: String = "Announced itself on this network.",
+    ) {
         val theme = ctx.theme
         val radius = theme.radius("panel", 18f)
         val card = LinearLayout(ctx.app).apply {
@@ -353,7 +429,7 @@ object PairingScreen {
             background = panelFill(ctx, radius)
             isFocusable = true
             isClickable = true
-            contentDescription = "${hub.display()}. Discovered Hub at ${hub.url}. Press Select to connect."
+            contentDescription = "${hub.display()}. $label Hub at ${hub.url}. $detail Press Select to connect."
         }
         val top = LinearLayout(ctx.app).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -363,7 +439,10 @@ object PairingScreen {
             Views.text(ctx, "li", 26f, theme.ink, hub.display(), bold = true, maxLines = 1),
             LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
         )
-        val discovered = Views.text(ctx, "meta", 15f, theme.brand, "DISCOVERED", bold = true)
+        // The chip says how this row got here. A remembered address and an announced one are both worth
+        // pressing, but they are not the same kind of known, and a viewer choosing between them should
+        // be able to tell which is which without reading the address.
+        val discovered = Views.text(ctx, "meta", 15f, theme.brand, label.uppercase(), bold = true)
         discovered.letterSpacing = 0.12f
         discovered.setPadding(theme.px(13f), theme.px(7f), theme.px(13f), theme.px(7f))
         discovered.background = Views.rounded(theme.colorOr("chipBg", theme.surface2), theme.radius("chip", 12f))
@@ -446,6 +525,7 @@ object PairingScreen {
         field.inputType = inputType
         // CONNECT reads this value rather than re-reading the view, so what is typed is kept beside it.
         var current = field.text?.toString() ?: ""
+        typedAddress = current
         val flp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         flp.topMargin = theme.px(9f)
         box.addView(field, flp)
@@ -475,7 +555,12 @@ object PairingScreen {
         field.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, st: Int, c: Int, a: Int) {}
             override fun onTextChanged(s: CharSequence?, st: Int, b: Int, c: Int) {}
-            override fun afterTextChanged(s: Editable?) { current = s?.toString() ?: "" }
+            override fun afterTextChanged(s: Editable?) {
+                current = s?.toString() ?: ""
+                // SEARCH asks this address directly, so typing an address and pressing SEARCH finds a
+                // hub that never announces itself — no CONNECT press needed first.
+                typedAddress = current
+            }
         })
 
         // Optional. A hub with HUB_TOKEN set answers Basic auth; the TV supplies the household token
