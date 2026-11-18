@@ -31,15 +31,23 @@ class YouTubeTubePlugin(private val appContext: android.content.Context) {
     private val INNERTUBE_KEY = "AIzaSyAO_FJ2SlqU8Q4STEHLGCil7_Y9_11ZcW8"
 
     /**
-     * Player clients, ordered by what they are actually worth asking. Measured on this TV and by
-     * probe: the browser families (TVHTML5, MWEB, WEB, TV_EMBEDDED, WEB_EMBED) answer HTTP 200 with
-     * the corrected per-client body, while ANDROID and IOS answer HTTP 400 "Precondition check
-     * failed" even with a minimal body and their own API keys — that is Google's gateway refusing
-     * the key/client pair, not our JSON, so no amount of body fixing unlocks them. They are out of
-     * the rotation; the browser families are what this build can actually ask.
+     * Player clients, ordered by what they are actually worth asking. Re-measured on this network:
+     * the browser families answer HTTP 200 but hand back UNPLAYABLE — "The page needs to be
+     * reloaded." — with zero formats, because those clients now demand a Proof-of-Origin token that
+     * only a real browser mints. A 200 carrying no streams is still a dead end.
+     *
+     * The app clients do not ask for that token. ANDROID, ANDROID_VR and IOS answer keyless and
+     * cookieless, and every format they return already carries a server-signed `url`: measured 27
+     * adaptive copies for ANDROID/20.10.38 (2160p VP9 and AV1 plus separate audio tracks) and 16 plus
+     * an HLS master for IOS/20.10.4. Every one of those URLs answered a byte-range request with
+     * HTTP 206, real bytes and a Content-Range, which is playback working without a login.
+     *
+     * What made the mobile clients look dead was the version, not the client name: the 19.09.37 this
+     * file used to send is answered with a payload that carries no `playabilityStatus` at all. So the
+     * app clients lead the rotation, with the browser families behind them as a second opinion.
      */
     private val CLIENTS = listOf(
-        "TVHTML5", "MWEB", "WEB", "TV_EMBEDDED", "WEB_EMBED"
+        "ANDROID", "ANDROID_VR", "IOS", "TVHTML5", "MWEB", "WEB"
     )
 
     /**
@@ -48,16 +56,22 @@ class YouTubeTubePlugin(private val appContext: android.content.Context) {
      */
     private val CONTENT_CLIENTS = listOf("WEB", "MWEB", "TVHTML5")
 
-    /** Real client versions per client name — a made-up version is answered 400, which cost a probe. */
+    /**
+     * Real client versions per client name — a made-up version is answered 400, which cost a probe,
+     * and a stale one is answered with a payload that has no streams in it (that is exactly what
+     * 19.09.37 did to ANDROID and IOS). These are the values read off live YouTube traffic on this
+     * network; they rot within weeks, and an Android bump is a free change here rather than a release.
+     */
     private val CLIENT_VERSIONS = mapOf(
-        "WEB" to "2.20250901.00.00",
+        "WEB" to "2.20261116.00.00",
         "WEB_EMBED" to "1.20240401.00.00",
         "TVHTML5" to "7.20250901.00.00",
         "TV_EMBEDDED" to "2.0.20240401",
-        "ANDROID" to "19.09.37",
+        "ANDROID" to "20.10.38",
+        "ANDROID_VR" to "1.56.04",
         "ANDROID_TESTSUITE" to "1.9",
-        "IOS" to "19.09.37",
-        "MWEB" to "2.20250901.00.00"
+        "IOS" to "20.10.4",
+        "MWEB" to "2.20261117.01.00"
     )
 
     /** Innertube client params that signal "web player" behaviour for format extraction. */
@@ -226,6 +240,9 @@ class YouTubeTubePlugin(private val appContext: android.content.Context) {
 
     private val lastClient = ConcurrentHashMap<String, String>()
 
+    /** Tag for a payload read off the watch page instead of Innertube, so logs say where it came from. */
+    private val WATCH_CLIENT = "WATCH"
+
     private fun resolveTag(videoId: String): String = lastClient[videoId] ?: "unknown"
 
     private fun resolvePlayer(videoId: String): PlayerResult {
@@ -235,7 +252,7 @@ class YouTubeTubePlugin(private val appContext: android.content.Context) {
         val now = System.currentTimeMillis()
         val cached = cache[id]
         if (cached != null && now - cached.fetchedAt < ttlMs) {
-            val parsed = parseFormats(cached.payload)
+            val parsed = parseFormats(cached.payload, YouTubeSig.watchPlayerJs(id))
             lastClient[id] = cached.client
             if (parsed.video.isNotEmpty()) return PlayerResult(parsed, cached.client, "")
             return PlayerResult(null, cached.client, noteOf(parsed))
@@ -257,7 +274,22 @@ class YouTubeTubePlugin(private val appContext: android.content.Context) {
             if (honest.isBlank()) honest = noteOf(parsed)
         }
 
-        Log.w(TAG, "tube: all clients failed for $id")
+        // Every Innertube client refused. The watch page is the one surface still publishing a player
+        // response to a cookieless GET, so read it and hand it to the same parser. Its formats carry
+        // their address inside `signatureCipher`; [YouTubeSig] unlocks them when the bundle this
+        // payload names exposes the transform, and marks them ciphered when it does not (build
+        // b559f50c hides it), which keeps them below anything an app client handed over cleanly.
+        YouTubeSig.fetchWatchPage(id)?.let { page ->
+            val parsed = parseFormats(page, YouTubeSig.watchPlayerJs(id))
+            if (parsed.video.isNotEmpty()) {
+                cache[id] = CachedResponse(page, now, WATCH_CLIENT)
+                lastClient[id] = WATCH_CLIENT
+                return PlayerResult(parsed, WATCH_CLIENT, "")
+            }
+            if (honest.isBlank()) honest = noteOf(parsed)
+        }
+
+        Log.w(TAG, "tube: no source produced a stream for $id")
         return PlayerResult(null, "", honest.ifBlank { "YouTube did not answer for this video." })
     }
 
@@ -370,9 +402,15 @@ class YouTubeTubePlugin(private val appContext: android.content.Context) {
         ""
     }
 
+    /**
+     * The UA each client really sends. Probes answered the same either way keyless, but a UA that
+     * contradicts `clientVersion` is the kind of inconsistency Google starts refusing later, so the
+     * version number here is kept in step with [CLIENT_VERSIONS] on purpose.
+     */
     private fun userAgentFor(client: String): String = when (client) {
-        "ANDROID", "ANDROID_TESTSUITE" -> "com.google.android.youtube/19.09.37 (Linux; U; Android 14) gzip"
-        "IOS" -> "com.google.ios.youtubetv/19.09.37 (iPhone14,3; U; CPU iOS 17_4 like Mac OS X)"
+        "ANDROID", "ANDROID_TESTSUITE" -> "com.google.android.youtube/20.10.38 (Linux; U; Android 14) gzip"
+        "ANDROID_VR" -> "com.google.android.youtube/1.56.04 (Linux; U; Android 14) gzip"
+        "IOS" -> "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 17_4 like Mac OS X) gzip"
         "TVHTML5", "TV_EMBEDDED" ->
             "Mozilla/5.0 (SMART-TV; Linux; Tizen 6.5) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0"
         else -> "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
@@ -395,7 +433,7 @@ class YouTubeTubePlugin(private val appContext: android.content.Context) {
      * back ranked best-first; a separate audio track is carried beside them because Innertube's
      * adaptive copies are video-only and would otherwise play silent.
      */
-    private fun parseFormats(payload: String): Parsed {
+    private fun parseFormats(payload: String, jsUrlHint: String? = null): Parsed {
         val video = ArrayList<Stream>()
         var audioUrl = ""
         // Local to this payload, so two threads resolving two videos cannot steal each other's track.
@@ -409,6 +447,10 @@ class YouTubeTubePlugin(private val appContext: android.content.Context) {
                 status = ps.optString("status", "")
                 reason = ps.optString("reason", "")
             }
+            // Which player bundle this payload's ciphers belong to. Innertube app clients have already
+            // signed their own URLs, so this is only consulted by formats that arrive ciphered; a watch
+            // page payload names no bundle of its own, hence [jsUrlHint] from YouTubeSig.
+            val jsUrl = YouTubeSig.playerJsUrl(root) ?: jsUrlHint
             val streaming = root.optJSONObject("streamingData")
                 ?: return Parsed(emptyList(), "", status, reason)
 
@@ -421,7 +463,7 @@ class YouTubeTubePlugin(private val appContext: android.content.Context) {
                 val height = f.optInt("height", 0)
                 val mimeType = f.optString("mimeType", "")
                 val codec = codecFor(mimeType)
-                val url = streamUrl(f)
+                val url = streamUrl(f, jsUrl)
                 if (url.first.isBlank()) continue
 
                 if (mimeType.contains("audio/")) {
@@ -481,7 +523,7 @@ class YouTubeTubePlugin(private val appContext: android.content.Context) {
                 val codec = codecFor(mimeType)
                 if (codec == "av1" && !av1Capable) continue
                 if (height > capHeight()) continue
-                val url = streamUrl(f)
+                val url = streamUrl(f, jsUrl)
                 if (url.first.isBlank()) continue
                 if (video.any { it.url == url.first }) continue
                 video.add(
@@ -590,17 +632,23 @@ class YouTubeTubePlugin(private val appContext: android.content.Context) {
     }
 
     /**
-     * A format's URL and whether YouTube hid it behind a signature. Solving that needs the player's
-     * JavaScript (SmartTube ships an engine for it); we do not, so a ciphered URL is still offered —
-     * but ranked last, because it typically answers HTTP 403 at fetch time.
+     * A format's URL and whether it still needs unlocking.
+     *
+     * The old test treated any URL containing `sig=` as unsolved, which is backwards: a URL the server
+     * signs itself (`…&sig=<resolved>&lsig=…`) is exactly what ANDROID / IOS / ANDROID_VR hand over,
+     * and those were measured serving bytes with HTTP 206. Only an address whose token arrives as
+     * `signatureCipher` / `s` still needs work, and [YouTubeSig.solvedUrl] does that work — it
+     * decompiles the transform from the player bundle this payload names, rebuilds the address from
+     * the cipher's own embedded `url=` plus its `sp=` parameter, and leaves the format flagged when
+     * the current bundle hides the transform (build b559f50c does), so such a copy ranks last rather
+     * than failing at fetch time with an address we invented.
      */
-    private fun streamUrl(f: JSONObject): Pair<String, Boolean> {
-        val url = f.optString("url", "")
-        if (url.isNotBlank() && !url.contains("signature=") && !url.contains("sig=")) return Pair(url, false)
-
-        val s = f.optString("s", "")
-        if (s.isNotBlank()) Log.w(TAG, "tube: format ${f.optInt("itag", -1)} is ciphered (sig=$s)")
-        return Pair(url, true)
+    private fun streamUrl(f: JSONObject, jsUrl: String?): Pair<String, Boolean> {
+        val solved = YouTubeSig.solvedUrl(f, jsUrl)
+        if (solved.second && f.optString("signatureCipher", "").isNotBlank()) {
+            Log.w(TAG, "tube: format ${f.optInt("itag", -1)} left ciphered; its token stayed unsolved")
+        }
+        return solved
     }
 
     /** Bitrate as a long; YouTube sometimes sends it as a double, which optLong would drop. */

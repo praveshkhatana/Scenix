@@ -81,13 +81,29 @@ export function screen(ctx) {
     paintAvatar(face, created || draft, 0);
   }
 
-  /* ------------------------------------------------------------- the name keypad */
+  /* ------------------------------------------------------------- the name keypad
+
+     A phone or a tablet has a keyboard of its own and a clipboard, and it cannot drive a pad of keys counted out
+     in canvas pixels: at 390 px a QWERTY row is wider than the screen. Those devices get a real `<input>`, which
+     is the only thing that makes the OS keyboard appear at all. A television in the Scenix shell — and a desktop
+     browser, where people already walk this pad with a remote or an IR keyboard — keeps the pad. The pointer test
+     is the same one css/web-shell.css styles against, so the field and the styling never disagree. */
+
+  const tv = !!window.Scenix;
+  const touch = window.matchMedia('(hover: none) and (pointer: coarse)').matches;
+  const nativeEntry = !tv && touch;
 
   const entry = entryField({
     placeholder: 'Type a name',
     glyph: 'user',
-    // `entryField` paints once as it is built, so this runs before `entry` exists: the value arrives as an
-    // argument rather than being read back off the object being declared.
+    native: nativeEntry,
+    // A name, not a query: `text` gives the phone a Return key instead of Search and leaves autocapitalisation
+    // to the profile's own words rather than lowercasing someone's name.
+    inputType: 'text',
+    autocapitalize: 'names',
+    label: 'Profile name',
+    // Pressing Return on a phone keyboard is the same decision as the button under the form.
+    onCommit: () => { if (!created) make(); },
     onChange: (text) => { draft.name = String(text || '').trim(); paintTile(); },
   });
 
@@ -274,8 +290,15 @@ export function screen(ctx) {
   const left = el('div', { class: 'padd-left' }, tile, kindBox, ageBox, pinBox);
   const right = el('div', { class: 'padd-right' },
     el('h1', { text: 'New profile' }),
-    el('p', { class: 'sub', text: 'Type a name on the keypad. The card on the left is the one this person will use.' }),
-    entry.field, entry.kbd);
+    el('p', {
+      class: 'sub',
+      text: nativeEntry
+        ? 'Type a name — the card on the left is the one this person will use.'
+        : 'Type a name on the keypad. The card on the left is the one this person will use.',
+    }),
+    entry.field);
+  // A phone or a laptop gets the field only; its own keyboard is already on the way.
+  if (!nativeEntry) right.appendChild(entry.kbd);
   const foot = el('div', { class: 'padd-foot' }, create);
 
   wrap.appendChild(el('div', { class: 'padd-top' }, left, right));

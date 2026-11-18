@@ -39,6 +39,14 @@ import kotlin.math.roundToInt
  */
 class LocalHub private constructor(context: Context) {
 
+    /**
+     * Declared first, deliberately. Kotlin initialises in declaration order, and the [init] block far
+     * below reaches this monitor through [readJson]; while the field lived at the bottom of the file
+     * every construction died with "NullPointerException: Null reference used for synchronization", so
+     * LocalHub never existed — the phone remote printed port 0 and standalone playback had no server.
+     */
+    private val lock = Any()
+
     private val appContext = context.applicationContext
     private val assets = appContext.assets
     private val addons = AddonClient(appContext)
@@ -142,6 +150,7 @@ class LocalHub private constructor(context: Context) {
      * deleted later deleted.
      */
     private fun migrateAddonSeeds() {
+        // Runs inside the constructor, once per install, before any request can read the source list.
         synchronized(lock) {
             val done = try {
                 File(data, "addon-seed").readText().trim().toIntOrNull() ?: 0
@@ -3568,7 +3577,7 @@ class LocalHub private constructor(context: Context) {
 
     // ---- small helpers --------------------------------------------------------------------------
 
-    private val lock = Any()
+    // `lock` lives at the top of this class, not here: construction-time code already takes it.
 
     private fun readJson(f: File): JSONObject = synchronized(lock) {
         try {

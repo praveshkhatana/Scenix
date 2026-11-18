@@ -549,6 +549,11 @@
   /* "95m left" is pinned to the bottom edge of the card because on a television nothing else is ever painted
      there. Here it landed exactly on the title band, so it moves under the art, into the rail's own padding. */
   .card:not(:has(.cap)) .now { top: 100%; bottom: auto; margin-top: calc(4px * var(--s)); }
+  /* A focused television card grows a panel over its own top edge — cast line, synopsis, three round action
+     buttons — because a viewer standing on a card cannot otherwise read it. On a touchscreen that ring is placed
+     by the app the moment results appear: nobody is standing anywhere, and the panel lands on the heading and the
+     row above, hiding content nobody asked to hide. Tapping the card opens all of it as a screen. */
+  .card .exp { display: none; }
 
   /* Each portrait carries its own Edit control, and on a television it exists only while that face holds
      focus: `opacity: 0; pointer-events: none` otherwise. On a touchscreen nothing ever holds focus, so the
@@ -562,6 +567,11 @@
     min-height: var(--touch-min); padding: calc(8px * var(--s)) calc(14px * var(--s));
   }
   .avatar .pedit.foc { transform: translateX(-50%); }
+  /* The same corner was already spoken for: `.pini` prints a profile's initials in the top-left of every face,
+     sized for a row read from three metres away, and the centred Edit pill walked straight over it ("A" under
+     "Edit", "K1" under "Edit"). On a phone the name beneath the face already says who this is; the badge is the
+     redundant half, and the control is the one that has to stay tappable. */
+  .avatar .pini { display: none; }
 }
 
 /* The gate the household meets first. `.pfs` is a single row of 280-canvas-px portraits with 72 px of air
@@ -584,6 +594,21 @@
   .pfs { transform: none !important; }
   .avatar.keep { transform: none; }
   .avatar .pc, .avatar .pini { min-width: 24px; min-height: 24px; }
+  /* A kid portrait carries its rating cap as a second pill ("Kids" "15"). That row reuses the generic `.chips`
+     class, which is a page-level row: it brings `padding: 0 var(--gutter)` and `margin-bottom: calc(30px *
+     var(--s))`. On a portrait both are nonsense — 16 px of gutter falls on each side of an 87 px box, so the row
+     wraps and "15" lands on top of the profile's name, and the 21 px margin lifts the whole row up into the name
+     lane even when it does not wrap. A portrait's chip row has no gutter, no margin, and nothing to wrap onto;
+     the name is lifted clear of it so the two get lanes at the bottom of the face. */
+  .avatar .chips { padding: 0; margin: 0; flex-wrap: nowrap; gap: calc(4px * var(--s)); left: calc(8px * var(--s)); right: calc(8px * var(--s)); bottom: calc(6px * var(--s)); }
+  .avatar .pc { min-height: 0; padding: calc(2px * var(--s)) calc(7px * var(--s)); font-size: max(10.5px, calc(13px * var(--s))); white-space: nowrap; }
+  /* And the two lanes of a portrait's furniture have to be lanes: the name and the rating pills share the
+     bottom of the face, so the name is lifted clear of the pill row instead of being printed through it. */
+  .avatar .nm { bottom: calc(42px * var(--s)); }
+  /* A profile being made carries three pills — "Kids", its age ceiling, and "PIN" — which is more row than a
+     phone portrait is wide, and a row that cannot wrap spills off the face. The third pill tightens the row. */
+  .avatar .chips:has(.pc:nth-child(3)) { gap: calc(3px * var(--s)); }
+  .avatar .chips:has(.pc:nth-child(3)) .pc { padding: calc(2px * var(--s)) calc(5px * var(--s)); font-size: max(10px, calc(12px * var(--s))); }
   .avatar .a { border-radius: clamp(10px, 3vw, 18px); }
   .pbrand { top: calc(env(safe-area-inset-top, 0px) + 16px); }
 }
@@ -712,4 +737,18 @@
   .plive { font-size: max(11.5px, calc(13px * var(--s))); }
   .settings-pane .li .lv { font-size: max(11.5px, calc(13px * var(--s))); }
   .settings-pane .li .note { font-size: max(11.5px, calc(13px * var(--s))); }
+}
+
+/* ── text entry on a touchscreen ────────────────────────────────────────────────────────────────────────
+
+   js/keyboard.js draws a real `<input>` when the pointer is coarse and nothing hovers, because that is the only
+   way a phone or a tablet brings up its own keyboard — a `<div>` cannot receive it and cannot be pasted into.
+   iOS refuses to focus a field whose text is smaller than 16 px without zooming the whole page, and every length
+   in this interface is a canvas pixel times --s, which falls under 16 px on a tablet (at 768×1024, --s is 0.5).
+   The floor is keyed to the same pointer test the script asks, so a desktop browser or a television, which keep
+   the drawn keypad, are untouched by it. */
+
+@media (hover: none) and (pointer: coarse) {
+  .field.native { align-items: center; }
+  .field-input { min-height: 44px; font-size: max(16px, var(--t-field)); }
 }
