@@ -164,6 +164,45 @@ class LocalServer private constructor(
                 res.json(200, found.put("q", term).put("items", flat))
             }
 
+            // The surfaces a hub answers that this backend used to leave unrouted, so every screen that
+            // reaches them drew an error plate on a standalone TV. Each keeps the hub's response shape —
+            // the same page reads either backend — and where this TV holds no such data at all it answers
+            // honestly empty instead of failing.
+            path == "/app/v1/genre" && method == "GET" -> {
+                val genre = (query["name"] ?: query["genre"] ?: "").trim()
+                if (genre.isEmpty()) res.json(400, JSONObject().put("error", "genre name required"))
+                else res.json(200, hub.genreJson(genre, query["profile"]))
+            }
+
+            path == "/app/v1/addon-catalog" && method == "GET" -> {
+                val shelf = hub.addonCatalogJson(
+                    query["addon"] ?: "", query["catalog"] ?: "", query["profile"],
+                )
+                if (shelf == null) res.json(404, JSONObject().put("error", "no such addon catalog"))
+                else res.json(200, shelf)
+            }
+
+            path == "/app/v1/live/channels" && method == "GET" ->
+                res.json(200, hub.liveChannelsJson(query["profile"]))
+
+            path == "/app/v1/community-addon-directory" && method == "GET" ->
+                res.json(200, hub.communityDirectoryJson(query["type"], query["q"]))
+
+            path.startsWith("/app/v1/community-addon-directory/") && method == "GET" ->
+                // The directory above holds no entries on this TV, so there is no opaque entry id to open;
+                // the hub's own words for that case answer here.
+                res.json(
+                    404,
+                    JSONObject()
+                        .put("error", "no such community source")
+                        .put("id", decode(path.removePrefix("/app/v1/community-addon-directory/"))),
+                )
+
+            path.startsWith("/app/v1/source-setups/") && method == "GET" ->
+                // A setup code is a session minted by a community install, which a standalone TV does not
+                // run; the hub's answer for a code it does not hold is the honest one here.
+                res.json(404, JSONObject().put("error", "setup code is unavailable or expired"))
+
             path.startsWith("/app/v1/meta/") -> {
                 val item = hub.metaJson(decode(path.removePrefix("/app/v1/meta/")), query["type"], query["profile"])
                 if (item == null) res.json(404, JSONObject().put("error", "unknown title"))

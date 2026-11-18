@@ -125,9 +125,11 @@ class LocalHub private constructor(context: Context) {
         // Torrentio is what makes Play actually play: metadata addons answer catalogues, but a
         // standalone TV needs a stream source the local engine can seat and stream. Without it the
         // fresh-install walk found zero copies and every press answered "nothing here is a file
-        // this TV can open on its own".
+        // this TV can open on its own". The host is `strem.fun`, not `strem.io`: the .io name has no
+        // A record at all (the TV's resolver answers "unknown host"), so a source seeded with it can
+        // never fetch a manifest and every Play press lands on zero streams.
         mapOf("id" to "torrentio", "name" to "Torrentio",
-            "url" to "https://torrentio.strem.io/manifest.json", "enabled" to true, "priority" to 41),
+            "url" to "https://torrentio.strem.fun/manifest.json", "enabled" to true, "priority" to 41),
         mapOf("id" to "opensubtitles", "name" to "OpenSubtitles v3",
             "url" to "https://opensubtitles-v3.strem.io/manifest.json", "enabled" to true, "priority" to 42),
         mapOf("id" to "watchhub", "name" to "WatchHub",
@@ -136,9 +138,11 @@ class LocalHub private constructor(context: Context) {
 
     /**
      * Which factory list an install has already been brought up to. Bumping this number is how a new
-     * release ships an added default source to televisions that stored their list before it existed.
+     * release ships an added default source to televisions that stored their list before it existed,
+     * and how a one-time repair of a stored source reaches them (v3: Torrentio's protocol host moved from
+     * the unresolvable `torrentio.strem.io` to `torrentio.strem.fun`).
      */
-    private val ADDON_SEED_VERSION = 2
+    private val ADDON_SEED_VERSION = 3
 
     /**
      * Bring an older standalone install up to a factory list it predates.
@@ -159,17 +163,34 @@ class LocalHub private constructor(context: Context) {
             }
             if (done >= ADDON_SEED_VERSION) return
             val stored = readJson(settingsFile).optJSONArray("addons") ?: return
+            val next = JSONArray(stored.toString())
+            // One narrow repair rides along with the additive pass. Torrentio serves the add-on protocol
+            // on `torrentio.strem.fun`; this build once seeded `torrentio.strem.io`, a name that has no
+            // A record at all (the television's own resolver answers "unknown host"), so an install made
+            // before that change holds a stream source that can never fetch a manifest: metadata answers,
+            // Play finds no copy. Only an entry whose own host is exactly that dead name is moved; its
+            // path, options and priority stay, and a source the owner pointed elsewhere is untouched.
+            var moved = 0
+            for (i in 0 until next.length()) {
+                val entry = next.optJSONObject(i) ?: continue
+                val url = entry.optString("url", "")
+                val fixed = movedDeadHost(url)
+                if (fixed != url) {
+                    entry.put("url", fixed)
+                    moved++
+                }
+            }
             val have = HashSet<String>()
-            for (i in 0 until stored.length()) have += stored.optJSONObject(i)?.optString("id").orEmpty()
+            for (i in 0 until next.length()) have += next.optJSONObject(i)?.optString("id").orEmpty()
             val missing = DEFAULT_STANDALONE_ADDONS.filter { (it["id"] ?: "") !in have }
-            if (missing.isNotEmpty()) {
-                val next = JSONArray(stored.toString())
-                missing.forEach { next.put(JSONObject(it)) }
+            missing.forEach { next.put(JSONObject(it)) }
+            if (moved > 0 || missing.isNotEmpty()) {
                 writeJson(
                     settingsFile,
                     JSONObject(readJson(settingsFile).toString()).put("addons", next),
                 )
-                Log.i(TAG, "standalone seed v$ADDON_SEED_VERSION added ${missing.size} source(s)")
+                Log.i(TAG, "standalone seed v$ADDON_SEED_VERSION added ${missing.size} source(s), " +
+                    "moved $moved source(s) off a dead host")
             }
             try {
                 File(data, "addon-seed").writeText(ADDON_SEED_VERSION.toString())
@@ -177,6 +198,23 @@ class LocalHub private constructor(context: Context) {
                 Log.w(TAG, "addon seed stamp unwritable; will re-run next start", t)
             }
         }
+    }
+
+    /**
+     * The one host this build knows to have moved: Torrentio's add-on protocol lives on
+     * `torrentio.strem.fun`, and the `torrentio.strem.io` name seeded by earlier builds answers no
+     * DNS query at all. Everything but the host is kept — a configured path such as
+     * `/sizefilter=200MB-1.5GB/manifest.json`, its query, and any port — and any other host is
+     * returned exactly as it came.
+     */
+    private fun movedDeadHost(url: String): String = try {
+        val uri = java.net.URI(url.trim())
+        val dead = "torrentio.strem.io"
+        if ((uri.scheme?.equals("http", true) == true || uri.scheme?.equals("https", true) == true) &&
+            uri.host?.equals(dead, ignoreCase = true) == true
+        ) url.trim().replaceFirst(dead, "torrentio.strem.fun") else url
+    } catch (_: Throwable) {
+        url
     }
 
     /** Merge what the caller sent into what is stored, so a screen that edits one field keeps the rest. */
@@ -1149,6 +1187,196 @@ class LocalHub private constructor(context: Context) {
             )
         }
         return JSONObject().put("rows", rows)
+    }
+
+    /**
+     * A category page in the shape a hub answers `/app/v1/genre` with: `{genre, items}`.
+     *
+     * A genre is a category query, not a title-word search — "Crime" has to bring crime titles, not titles
+     * named Crime. Two things this TV genuinely holds answer it: the titles it has already met, matched on
+     * their own genre words, and the installed addons' genre shelves, which take the protocol's `genre=`
+     * extra (Cinemeta redirects it to a real filtered catalogue). Every result is checked against the genre
+     * word once more before it is shown, so an addon that ignored the filter cannot pass its front page off
+     * as a category. A tile's slug ("sci-fi") is resolved back to the spelling the addons filter on
+     * ("Sci-Fi") through the library's own words first, because a spelling mismatch would otherwise answer
+     * zero for the wrong reason.
+     */
+    fun genreJson(name: String, profileId: String?): JSONObject {
+        val want = name.trim()
+        val key = want.lowercase()
+        val held = (libraryItems() + localItems())
+            .filter { it.genres.any { g -> g.trim().lowercase() == key } }
+        var display = want
+        for (item in held) {
+            val exact = item.genres.firstOrNull { g -> g.trim().lowercase() == key }
+            if (exact != null) {
+                display = exact.trim()
+                break
+            }
+        }
+        val found = ArrayList<Item>(held)
+        outer@ for (am in addonManifests()) {
+            if (!am.has("catalog")) continue
+            val catalogs = am.body.optJSONArray("catalogs") ?: continue
+            var asked = 0
+            for (i in 0 until catalogs.length()) {
+                val c = catalogs.optJSONObject(i) ?: continue
+                val type = communityType(s(c, "type", "")) ?: continue
+                val catalogId = s(c, "id", "")
+                if (catalogId.isBlank() || asked >= GENRE_CATALOGS_PER_ADDON) continue
+                asked++
+                val metas = addons.catalog(
+                    am, type, catalogId, "genre=$display", wait = false, ttlMs = ttlMs(),
+                ) ?: continue
+                for (item in itemsFromMetas(metas, am, type)) {
+                    if (item.genres.any { g -> g.trim().lowercase() == key }) found.add(item)
+                }
+                if (found.size >= GENRE_ITEM_CEILING) break@outer
+            }
+        }
+        val items = gatedFor(dedupe(found), profileId)
+            .sortedByDescending { it.match }
+            .take(GENRE_ITEM_CEILING)
+        return JSONObject()
+            .put("genre", want)
+            .put("items", JSONArray(items.map { itemJson(it) }))
+    }
+
+    /**
+     * One catalogue of one installed addon, in the shape a hub answers `/app/v1/addon-catalog` with:
+     * `{addon, catalog, items}`. Null when this TV has no such addon or the addon publishes no such
+     * catalogue — the hub calls that 404 "no such addon catalog" and this backend repeats it rather than
+     * inventing a page that shows nothing.
+     */
+    fun addonCatalogJson(addonId: String, catalogId: String, profileId: String?): JSONObject? {
+        val wanted = addonId.trim()
+        val catalog = catalogId.trim()
+        if (wanted.isEmpty() || catalog.isEmpty()) return null
+        val am = addonManifests().firstOrNull { it.spec.id == wanted } ?: return null
+        if (!am.has("catalog")) return null
+        val declared = am.body.optJSONArray("catalogs")?.let { arr ->
+            (0 until arr.length()).mapNotNull { arr.optJSONObject(it) }.firstOrNull { c ->
+                s(c, "id", "") == catalog && communityType(s(c, "type", "")) != null
+            }
+        } ?: return null
+        val type = communityType(s(declared, "type", "")) ?: return null
+        // This is a deliberate press on one named shelf, so wait for the answer instead of returning an
+        // empty page that the screen has to retry; the cache behind it keeps later presses instant.
+        val metas = addons.catalog(am, type, catalog, "", wait = true, ttlMs = ttlMs()) ?: JSONArray()
+        val items = gatedFor(dedupe(itemsFromMetas(metas, am, type)), profileId)
+        return JSONObject()
+            .put("addon", wanted)
+            .put("catalog", catalog)
+            .put("items", JSONArray(items.map { itemJson(it) }))
+    }
+
+    /**
+     * The Community directory in the shape a hub answers it with, including the acknowledgement envelope
+     * the screen treats as fail-closed. A standalone TV fetches no community catalogue of its own — the
+     * list is the Hub's editorial job — so it answers the contract honestly with an empty `entries`, which
+     * renders as "no community sources here" instead of an error plate.
+     */
+    fun communityDirectoryJson(type: String?, q: String?): JSONObject {
+        val asked = communityType(type.orEmpty())
+        val term = q.orEmpty().trim()
+        return JSONObject()
+            .put("version", 1)
+            .put("trust", "community")
+            .put("nonEndorsed", true)
+            .put(
+                "notice",
+                "Community sources are not reviewed or endorsed. Review privacy, legality, and " +
+                    "availability before installation.",
+            )
+            .put(
+                "acknowledgement",
+                JSONObject().put("required", true).put("field", "nonEndorsementAcknowledged"),
+            )
+            .put(
+                "filters",
+                JSONObject().put("types", JSONArray(listOf("channel", "movie", "other", "series"))),
+            )
+            .put(
+                "query",
+                JSONObject()
+                    .put("type", asked?.let { if (it == "tv") "channel" else it } ?: JSONObject.NULL)
+                    .put("q", if (term.isBlank()) JSONObject.NULL else term),
+            )
+            .put("entries", JSONArray())
+    }
+
+    /**
+     * The live wall as one profile may watch it, in the shape a hub answers `/app/v1/live/channels` with:
+     * `{channels, lineup, unlisted, groups, status}`. `channels` is in zap order — the order the remote
+     * walks — and `unlisted` says how many channels the lineup is holding back, so the screen can say
+     * "your lineup shows 12 of 358" rather than quietly hiding the rest. This TV has no programme guide,
+     * so `now`/`next` are honestly null; everything else comes from the playlist it parsed and probed.
+     */
+    fun liveChannelsJson(profileId: String?): JSONObject {
+        val live = settings().optJSONObject("live") ?: JSONObject()
+        val hidden = ids(live.optJSONArray("hidden")).toSet()
+        val groupsHidden = ids(live.optJSONArray("groupsHidden")).toSet()
+        val only = ids(live.optJSONArray("only"))
+        val order = ids(live.optJSONArray("order"))
+        val lineup = (only + order).toSet()
+        val wall = channelsJson(waitForFirst = true)
+        val channels = JSONArray()
+        var listed = 0
+        for (i in 0 until wall.length()) {
+            val c = wall.optJSONObject(i) ?: continue
+            val identity = s(c, "identity", s(c, "id", ""))
+            if (identity.isBlank()) continue
+            val groups = jsonStrings(c.optJSONArray("groups"))
+            if (identity in hidden || groups.any { it in groupsHidden }) continue
+            listed++
+            val probed = liveHealth.get(identity)
+            val number = liveHealth.numberFor(identity)
+            val error = probed?.optString("error", "")?.trim().orEmpty()
+            channels.put(
+                JSONObject()
+                    .put("identity", identity)
+                    .put("channel", identity)
+                    .put("name", s(c, "name", ""))
+                    .put("group", s(c, "group", ""))
+                    .put("groups", JSONArray(groups))
+                    .put("logo", s(c, "logo", ""))
+                    .put("number", if (number > 0) number else JSONObject.NULL)
+                    .put("quality", s(c, "quality", ""))
+                    .put("health", liveHealth.healthOf(identity))
+                    .put("error", if (error.isBlank()) JSONObject.NULL else error)
+                    .put("checkedAt", probed?.optLong("checkedAt", 0L)?.takeIf { it > 0L } ?: JSONObject.NULL)
+                    .put("now", JSONObject.NULL)
+                    .put("next", JSONObject.NULL)
+                    .put("inLineup", identity in lineup),
+            )
+        }
+        val playlist = live.optString("playlist").trim()
+        return JSONObject()
+            .put("channels", channels)
+            .put("lineup", JSONObject().put("only", JSONArray(only)).put("order", JSONArray(order))
+                .put("hidden", JSONArray(ids(live.optJSONArray("hidden")))))
+            .put("unlisted", (wall.length() - listed).coerceAtLeast(0))
+            .put("groups", liveGroups(wall))
+            .put(
+                "status",
+                JSONObject()
+                    .put("playlist", if (playlist.isBlank()) JSONObject.NULL else playlist)
+                    .put("channels", wall.length())
+                    .put("lastError", if (playlist.isBlank()) "no playlist configured" else JSONObject.NULL),
+            )
+    }
+
+    /** The two guards a shelf applies to any list of items: a child's ceiling, and adult content elsewhere. */
+    private fun gatedFor(items: List<Item>, profileId: String?): List<Item> {
+        val ceiling = kidsCeiling(profileId)
+        val xxxEnabled = profileId?.let { readProfilePrefs(it).optBoolean("xxxEnabled", false) } ?: false
+        val isKids = profileId?.let { pid ->
+            val p = profileList().firstOrNull { s(it, "id", "") == pid }
+            p != null && (s(p, "kind", "").equals("kids", true) || p.optBoolean("isKids", false))
+        } ?: false
+        return items
+            .filterNot { ceiling >= 0 && impliedAge(it.maturity) > ceiling }
+            .filterNot { !xxxEnabled && !isKids && isAdultContent(it) }
     }
 
     /**
@@ -2806,6 +3034,37 @@ class LocalHub private constructor(context: Context) {
      */
     private fun episodesFromMeta(m: JSONObject): List<JSONObject> {
         val out = ArrayList<JSONObject>()
+        // One show, one seat: an addon that publishes the same list under two keys must not
+        // count an episode twice, and the season/episode pair is the only address the Play path
+        // can use (`<identity>:<season>:<episode>`, see playJson).
+        val seats = HashSet<Pair<Int, Int>>()
+        fun add(
+            season: Int,
+            number: Int,
+            title: String,
+            thumb: String = "",
+            synopsis: String = "",
+            releasedAt: Long = 0L,
+        ) {
+            if (season <= 0 || number <= 0) return
+            if (!seats.add(season to number)) return
+            out.add(
+                JSONObject().put("season", season).put("episode", number).put("title", title)
+                    .put("synopsis", synopsis)
+                    .put("releasedAt", if (releasedAt > 0L) releasedAt else JSONObject.NULL)
+                    .put("thumb", thumb)
+            )
+        }
+        // The same text under whichever names an addon happens to use. Cinemeta says `thumbnail` and
+        // `overview`; a community season map says `thumb` and `description`; the hub's own episode
+        // records say `thumb` and `synopsis`. One read, three spellings, no field invented here.
+        fun art(o: JSONObject): String = s(o, "thumbnail", s(o, "thumb", ""))
+        fun blurb(o: JSONObject): String = s(o, "overview", s(o, "synopsis", s(o, "description", "")))
+        fun airMs(o: JSONObject): Long {
+            val stated = o.optLong("releasedAt", 0L)
+            if (stated > 0L) return stated
+            return parseIso(s(o, "released", s(o, "firstAired", s(o, "release", "")))) ?: 0L
+        }
         // Some addons publish a season/episode map, some publish the flat episode list under
         // `episodes` and no `seasons` at all (the community soaps do exactly this). Read both;
         // answering zero for a show that HAS a published list is what read as "no episodes".
@@ -2816,25 +3075,61 @@ class LocalHub private constructor(context: Context) {
                 val number = numberFromEpisode(s(e, "id", ""))
                 val n = number ?: e.optInt("number", e.optInt("episode", 0))
                 val season = e.optInt("season", seasonFromEpisode(s(e, "id", "")) ?: 0)
-                if (season > 0 && n > 0) {
-                    out.add(JSONObject().put("season", season).put("episode", n).put("title", s(e, "title", "")))
+                add(season, n, s(e, "title", ""), art(e), blurb(e), airMs(e))
+            }
+        }
+        val seasons = m.optJSONArray("seasons")
+        if (seasons != null) {
+            for (i in 0 until seasons.length()) {
+                val season = seasons.optJSONObject(i) ?: continue
+                val number = season.optInt("number", season.optInt("index", i + 1))
+                val eps = season.optJSONArray("episodes") ?: continue
+                for (j in 0 until eps.length()) {
+                    val e = eps.optJSONObject(j) ?: continue
+                    add(
+                        number, e.optInt("number", j + 1),
+                        s(e, "name", s(e, "title", "")), art(e), blurb(e), airMs(e)
+                    )
                 }
             }
         }
-        val seasons = m.optJSONArray("seasons") ?: return out
-        for (i in 0 until seasons.length()) {
-            val season = seasons.optJSONObject(i) ?: continue
-            val number = season.optInt("number", season.optInt("index", i + 1))
-            val eps = season.optJSONArray("episodes") ?: continue
-            for (j in 0 until eps.length()) {
-                val e = eps.optJSONObject(j) ?: continue
-                val n = e.optInt("number", j + 1)
-                if (number > 0 && n > 0) {
-                    out.add(JSONObject().put("season", number).put("episode", n).put("title", s(e, "title", "")))
-                }
+        // Cinemeta — the default source for every series on this TV — publishes neither key. Its
+        // series meta carries the episode list under `videos`, one entry per episode as
+        // `{id:"<imdb>:<season>:<episode>", name, season, number, episode, thumbnail, released}`;
+        // the hub reads that same array and ships it as `episodes`. Reading only `episodes`/`seasons`
+        // answered Game of Thrones with 0 episodes while the hub answered the same title with 73, and
+        // the sibling join could not rescue it, because every sibling answer from the same addon is
+        // thin in exactly the same way.
+        // Season 0 entries are specials/extras and the hub leaves them out, so they stay out here too.
+        val videos = m.optJSONArray("videos")
+        if (videos != null) {
+            for (j in 0 until videos.length()) {
+                val v = videos.optJSONObject(j) ?: continue
+                val idNumber = numberFromEpisode(s(v, "id", ""))
+                val n = firstPositive(v, "number", "episode").takeIf { it > 0 } ?: idNumber ?: 0
+                val season = v.optInt("season", seasonFromEpisode(s(v, "id", "")) ?: 0)
+                add(season, n, s(v, "name", s(v, "title", "")), art(v), blurb(v), airMs(v))
             }
+        }
+        if (out.isEmpty() && s(m, "type", "") == "series") {
+            Log.i(
+                "ScenixLocalHub",
+                "meta ${s(m, "id", "")} published no episodes: " +
+                    "episodes=${m.optJSONArray("episodes")?.length() ?: "-"} " +
+                    "seasons=${m.optJSONArray("seasons")?.length() ?: "-"} " +
+                    "videos=${m.optJSONArray("videos")?.length() ?: "-"}"
+            )
         }
         return out
+    }
+
+    /** The first of these keys that carries a positive integer, else 0. */
+    private fun firstPositive(o: JSONObject, vararg keys: String): Int {
+        for (k in keys) {
+            val n = o.optInt(k, 0)
+            if (n > 0) return n
+        }
+        return 0
     }
 
     /** A community episode id is often `<show>:<season>:<episode>`; read the numbers off it. */
@@ -2858,6 +3153,9 @@ class LocalHub private constructor(context: Context) {
         .put("addedAt", i.addedAt).put("releasedAt", i.releasedAt).put("inCinemas", i.inCinemas)
         .put("kids", i.kids)
         .put("tagline", i.tagline.takeIf { it.isNotBlank() } ?: JSONObject.NULL)
+        // The hub names this key `overview` and the detail page reads exactly that, so standalone must
+        // answer the same word or the description is simply missing under every theme.
+        .put("overview", i.overview)
         .put("director", i.director.takeIf { it.isNotBlank() } ?: JSONObject.NULL)
         .put("cast", JSONArray(i.cast as List<*>))
         .put("advisories", JSONArray(i.advisories as List<*>))
@@ -2870,7 +3168,7 @@ class LocalHub private constructor(context: Context) {
                 .put("positionMs", p.positionMs).put("watchedMs", p.watchedMs)
                 .put("episode", p.episode?.let { JSONObject().put("season", it.season).put("episode", it.episode).put("title", it.title) } ?: JSONObject.NULL)
         } ?: JSONObject.NULL)
-        .put("episodes", JSONArray(i.episodes.map { JSONObject().put("season", it.season).put("episode", it.episode).put("title", it.title) }))
+        .put("episodes", JSONArray(i.episodes.map { episodeJson(it) }))
         // A channel's health and zap number live on `live`, not on the item: the player reads
         // `item.live.number` for its station badge, and without this block every standalone channel
         // showed a zero in place of its number.
@@ -2885,6 +3183,17 @@ class LocalHub private constructor(context: Context) {
                 .put("error", l.error.takeIf { it.isNotBlank() } ?: JSONObject.NULL)
         } ?: JSONObject.NULL)
         .put("sources", JSONArray(i.sources.map { sourceJson(it) }))
+
+    /**
+     * One episode as the hub spells it — `season, episode, title, synopsis, releasedAt, thumb`. The
+     * detail page paints `thumb` on the episode tile and prints `synopsis` beside it, so a standalone
+     * answer that ships only the numbers loses both, even when the addon knew them.
+     */
+    private fun episodeJson(e: Episode): JSONObject = JSONObject()
+        .put("season", e.season).put("episode", e.episode).put("title", e.title)
+        .put("synopsis", e.synopsis)
+        .put("releasedAt", if (e.releasedAt > 0L) e.releasedAt else JSONObject.NULL)
+        .put("thumb", e.thumb)
 
     private fun sourceJson(src: Source): JSONObject = JSONObject()
         .put("provider", src.provider).put("label", src.label).put("kind", src.kind)
@@ -3484,6 +3793,9 @@ class LocalHub private constructor(context: Context) {
                 type = if (keep.type == "movie" && it.type != "movie") it.type else keep.type,
                 year = if (keep.year != 0) keep.year else it.year,
                 match = if (keep.match != 0) keep.match else it.match,
+                // The detail page prints `overview`; an addon that had no description must not end up
+                // with none just because a thin answer was seen first.
+                overview = keep.overview.ifBlank { it.overview },
                 durationMs = if (keep.durationMs != 0L) keep.durationMs else it.durationMs,
                 releasedAt = if (keep.releasedAt != 0L) keep.releasedAt else it.releasedAt,
                 addedAt = if (keep.addedAt != 0L) keep.addedAt else it.addedAt,
@@ -3499,9 +3811,10 @@ class LocalHub private constructor(context: Context) {
     }
 
     /**
-     * One identity's episodes, from every source that has them: deduped by season/episode (the richer
-     * title wins) and sorted. A thin addon and a complete one both speak for the same show; neither
-     * is allowed to blank the other out.
+     * One identity's episodes, from every source that has them: deduped by season/episode and sorted.
+     * A thin addon and a complete one both speak for the same show; neither is allowed to blank the
+     * other out, so each seat keeps the best of every field the addons stated — title, artwork,
+     * synopsis, air date.
      */
     private fun unionEpisodes(a: List<Episode>, b: List<Episode>): List<Episode> {
         val bySeat = LinkedHashMap<Pair<Int, Int>, Episode>()
@@ -3509,7 +3822,12 @@ class LocalHub private constructor(context: Context) {
             if (e.season <= 0 || e.episode <= 0) continue
             val key = e.season to e.episode
             val old = bySeat[key]
-            if (old == null || old.title.isBlank() && e.title.isNotBlank()) bySeat[key] = e
+            bySeat[key] = old?.copy(
+                title = old.title.ifBlank { e.title },
+                thumb = old.thumb.ifBlank { e.thumb },
+                synopsis = old.synopsis.ifBlank { e.synopsis },
+                releasedAt = if (old.releasedAt > 0L) old.releasedAt else e.releasedAt,
+            ) ?: e
         }
         return bySeat.values.sortedWith(compareBy({ it.season }, { it.episode }))
     }
@@ -3538,8 +3856,7 @@ class LocalHub private constructor(context: Context) {
                     if (!s(m, "name", "").equals(term, ignoreCase = true)) continue
                     val full = addons.meta(am, type, siblingId, wait = true, ttlMs = ttlMs()) ?: continue
                     Log.i("ScenixLocalHub", "join: sibling $siblingId meta -> ${episodesFromMeta(full).size} episodes")
-                    out = unionEpisodes(out, episodesFromMeta(full)
-                        .map { Episode(it.optInt("season", 0), it.optInt("episode", 0), s(it, "title", "")) })
+                    out = unionEpisodes(out, episodesFromMeta(full).map { Episode.from(it) })
                     if (out.size >= 5) return out
                 }
                 if (out.size >= 5) return out
@@ -3672,6 +3989,10 @@ class LocalHub private constructor(context: Context) {
         private const val TAG = "ScenixLocal"
         private const val ROW_MAX = 30
         private const val MAX_CATALOGS_PER_ADDON = 6
+        // A category page walks a bounded slice of the installed addons: enough catalogues to get past one
+        // addon's first page, few enough that a genre press stays inside the screen's patience.
+        private const val GENRE_CATALOGS_PER_ADDON = 2
+        private const val GENRE_ITEM_CEILING = 120
         private const val LIBRARY_MAX = 800
         // Where the faces this build happens to carry live inside the APK, and the shape of the slug each is
         // named by. Both come from how a hub stores them, so the same path answers on either backend.

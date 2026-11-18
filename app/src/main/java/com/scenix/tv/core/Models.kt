@@ -203,7 +203,20 @@ data class Source(
  * as `<show>:<season>:<episode>`, so playing a particular episode is only a matter of naming it in the
  * play request — the tile itself stays the series, which is what keeps rows, dedupe and Continue sane.
  */
-data class Episode(val season: Int, val episode: Int, val title: String = "") {
+data class Episode(
+    val season: Int,
+    val episode: Int,
+    val title: String = "",
+    /**
+     * The addon's own artwork for this hour. Empty means the detail page falls back to the series
+     * poster, which is what every tile looked like before this field existed.
+     */
+    val thumb: String = "",
+    /** What the addon says happens in this episode; the detail page prints it under the title. */
+    val synopsis: String = "",
+    /** When it aired, in epoch ms; 0 means the addon never said, which is not a claim of "never". */
+    val releasedAt: Long = 0L,
+) {
     /** What a person reads on a button: "S1 E4". */
     fun label(): String = "S${season} E${episode}"
 
@@ -212,6 +225,23 @@ data class Episode(val season: Int, val episode: Int, val title: String = "") {
 
     /** The episode line for the player: "S01E04 · Cripples, Bastards and Broken Things". */
     fun named(): String = if (title.isBlank()) code() else "${code()} \u00B7 $title"
+
+    companion object {
+        /**
+         * One episode record as both backends spell it — `{season, episode, title, thumb, synopsis,
+         * releasedAt}` — so an episode list read from a hub answer and one built here from an addon's
+         * `videos` arrive at the detail page with the same keys.
+         */
+        @JvmStatic
+        fun from(o: JSONObject): Episode = Episode(
+            season = o.optInt("season", 0),
+            episode = o.optInt("episode", 0),
+            title = s(o, "title", ""),
+            thumb = s(o, "thumb", ""),
+            synopsis = s(o, "synopsis", ""),
+            releasedAt = o.optLong("releasedAt", 0L),
+        )
+    }
 }
 
 /**
@@ -250,6 +280,12 @@ data class Item(
     val director: String = "",
     /** Tagline shown under the title on the detail page. */
     val tagline: String = "",
+    /**
+     * What the title is about, in the addon's own words. The hub spells this key `overview` and takes it
+     * from an addon's `description`; the detail page reads `overview`, so a standalone answer that leaves
+     * the key out shows no synopsis at all under any theme.
+     */
+    val overview: String = "",
     /** Content advisories (violence, language, etc.) shown on the detail page. */
     val advisories: List<String> = emptyList(),
     /**
@@ -312,6 +348,8 @@ data class Item(
             cast = strList(o.optJSONArray("cast")),
             director = s(o, "director", ""),
             tagline = s(o, "tagline", ""),
+            // `overview` is the hub's key; an addon meta object names the same text `description`.
+            overview = s(o, "overview", s(o, "description", "")),
             advisories = strList(o.optJSONArray("advisories")),
             reaction = s(o, "reaction", ""),
             seen = o.optBoolean("seen", false),
@@ -350,9 +388,9 @@ data class Item(
             val out = ArrayList<Episode>(a.length())
             for (i in 0 until a.length()) {
                 val o = a.optJSONObject(i) ?: continue
-                val s = o.optInt("season", 0)
-                val e = o.optInt("episode", 0)
-                if (s > 0 && e > 0) out.add(Episode(s, e, s(o, "title", "")))
+                // A season or episode nobody numbered cannot be addressed, so it cannot be played.
+                val ep = Episode.from(o)
+                if (ep.season > 0 && ep.episode > 0) out.add(ep)
             }
             return out
         }

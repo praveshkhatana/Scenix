@@ -2,6 +2,7 @@ package com.scenix.tv.core
 
 import android.content.Context
 import android.util.Log
+import com.scenix.tv.R
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedInputStream
@@ -136,7 +137,15 @@ class AddonManifest(val spec: AddonSpec, val body: JSONObject) {
  * Cache lives under `filesDir`, so it survives a restart, costs nothing to clear, and never touches
  * another app's storage. One file per URL: `{ at, url, body }`.
  */
-class AddonClient(context: Context) {
+class AddonClient(appContext: Context) {
+
+    /**
+     * The application context, kept for the life of this client. A constructor parameter is visible only
+     * while the object is being built, so anything that asks a question later — which Hub address this
+     * household paired with, which strings this build ships — needs this holder. It is the application
+     * context rather than whatever screen created the client, so no Activity can be held past its own life.
+     */
+    private val context = appContext.applicationContext
 
     private val dir = File(context.filesDir, "scenix/addon-cache").apply { mkdirs() }
     private val pool = java.util.concurrent.Executors.newFixedThreadPool(2, ThreadFactory { r ->
@@ -146,6 +155,31 @@ class AddonClient(context: Context) {
     /** When each source last told this TV to stop asking, and when it last failed to answer at all. */
     private val refusedUntil = HashMap<String, Long>()
     private val silentUntil = HashMap<String, Long>()
+
+    /**
+     * The Hub origins this television is configured to talk to, as `host:port`.
+     *
+     * A Hub is itself an add-on — it answers `/manifest.json`, `/catalog/…` and `/meta/…` on its own
+     * address — so the sources a household installed on the Hub can be installed here by pointing at
+     * the Hub. Those addresses are LAN, which [publicEndpoint] refuses by design, so a paired Hub gets
+     * exactly one exception: an endpoint whose authority is the same host AND port the app already
+     * treats as its Hub (the selected address, or when nothing is selected the last one that answered
+     * plus the ones the LAN announced — the same list `HubWatch`/`HubEndpoint` probe; the build ships
+     * no default addresses). It is keyed on the authority, never on the address class: `192.168.0.99`
+     * stays blocked while this TV's Hub is `192.168.0.24`, and a loopback Hub origin is dropped here
+     * because that would mean the television fetching from itself.
+     */
+    private fun hubAuthorities(): Set<String> = try {
+        val prefs = Prefs(context)
+        prefs.hubUrlCandidates(context.getString(R.string.hub_urls))
+            .mapNotNull { canonicalHttpUri(it.trim()) }
+            .filter { !isLoopbackHost(it.host.orEmpty()) }
+            .map { authorityOf(it) }
+            .filter { it.isNotBlank() }
+            .toSet()
+    } catch (_: Throwable) {
+        emptySet()
+    }
 
     /** Fetch a manifest. `wait` = block this thread for the answer; otherwise cache-only. */
     fun manifest(spec: AddonSpec, wait: Boolean, ttlMs: Long): AddonManifest? {
@@ -216,10 +250,7 @@ class AddonClient(context: Context) {
     private fun json(url: String, wait: Boolean, ttlMs: Long): JSONObject? {
         // A persisted cache is not a trust exception. Validate before reading it so an old or
         // hand-edited settings file cannot make the app reuse data for a loopback/LAN endpoint.
-        val safeUrl = publicEndpoint(url)?.uri?.toString() ?: run {
-            Log.w(TAG, "blocked non-public add-on endpoint")
-            return null
-        }
+        val safeUrl = publicEndpointFor(url, hubAuthorities())?.uri?.toString() ?: return null
         val hit = readCache(safeUrl)
         if (hit != null) {
             val fresh = System.currentTimeMillis() - hit.first < ttlMs
@@ -271,7 +302,7 @@ class AddonClient(context: Context) {
      * SNI and certificate verification while its TCP socket remains pinned to that checked address.
      */
     private fun fetch(rawUrl: String): JSONObject? {
-        var endpoint = publicEndpoint(rawUrl) ?: return null
+        var endpoint = publicEndpointFor(rawUrl, hubAuthorities()) ?: return null
         val deadline = System.currentTimeMillis() + ADDON_WAIT_MS
         for (hop in 0..MAX_REDIRECTS) {
             val response = fetchPinned(endpoint, deadline) ?: return null
@@ -282,7 +313,7 @@ class AddonClient(context: Context) {
                 }
                 val next = try { response.headers["location"]?.let { endpoint.uri.resolve(it) } }
                     catch (_: Throwable) { null }
-                endpoint = next?.let { publicEndpoint(it.toString()) } ?: run {
+                endpoint = next?.let { publicEndpointFor(it.toString(), hubAuthorities()) } ?: run {
                     Log.w(TAG, "add-on redirect was not a public HTTP(S) endpoint")
                     return null
                 }
@@ -672,6 +703,61 @@ class AddonClient(context: Context) {
             val uri = canonicalHttpUri(raw) ?: return null
             val addresses = resolvePublicAddresses(uri) ?: return null
             return PublicEndpoint(uri, addresses)
+        }
+
+        /**
+         * [publicEndpoint] with this television's Hub origin allowed as one narrow exception, and a log
+         * line that names the reason an endpoint was refused.
+         *
+         * The public rule is tried first and untouched: a name that answers publicly needs no exception.
+         * Only when it refuses is the Hub considered, and only for an endpoint whose host AND port are
+         * identical to the Hub's — never for the LAN as a class. The answer list is still read in full
+         * and every address in it is what [fetchPinned] connects to, so a Hub origin that rebinds to
+         * loopback, or that mixes public with private answers, is refused exactly like any other source.
+         */
+        private fun publicEndpointFor(raw: String, hubAuthorities: Set<String>): PublicEndpoint? {
+            val uri = canonicalHttpUri(raw) ?: return null
+            val addresses = resolvePublicAddresses(uri)
+            if (addresses != null) return PublicEndpoint(uri, addresses)
+            val host = uri.host?.trim()?.lowercase().orEmpty()
+            val answers = try { InetAddress.getAllByName(host) } catch (_: Throwable) { null }
+            if (answers == null || answers.isEmpty()) {
+                // One lookup failure used to be reported as "non-public", which told the owner their
+                // address was wrong when the resolver simply had nothing to say. torrentio.strem.io is
+                // exactly that case on this household's network: no A record at all.
+                Log.w(TAG, "add-on host $host could not be resolved by this TV")
+                return null
+            }
+            if (!hubAuthorities.contains(authorityOf(uri))) {
+                Log.w(TAG, "blocked non-public add-on endpoint ($host)")
+                return null
+            }
+            val usable = answers.filter { a ->
+                !a.isLoopbackAddress && !a.isAnyLocalAddress && !a.isLinkLocalAddress && !a.isMulticastAddress
+            }
+            if (usable.size != answers.size) {
+                Log.w(TAG, "add-on host $host is this TV's Hub origin but resolves to a loopback address")
+                return null
+            }
+            return PublicEndpoint(uri, answers.toList())
+        }
+
+        /** `host:port` with the scheme default written out, so two origins compare exactly. */
+        private fun authorityOf(uri: URI): String {
+            val host = uri.host?.trim()?.lowercase().orEmpty()
+            if (host.isBlank()) return ""
+            val bracketed = if (host.contains(':')) "[$host]" else host
+            val port = if (uri.port >= 0) uri.port else if (uri.scheme.equals("https", true)) 443 else 80
+            return "$bracketed:$port"
+        }
+
+        /** Loopback by name or by literal bytes. A Hub origin that is loopback never earns the exception. */
+        private fun isLoopbackHost(host: String): Boolean {
+            val h = host.trim().removePrefix("[").removeSuffix("]").lowercase()
+            if (h.isBlank() || h == "localhost" || h.endsWith(".localhost")) return true
+            if (!isIpLiteral(h)) return false
+            val parsed = try { InetAddress.getByName(h) } catch (_: Throwable) { return true }
+            return parsed.isLoopbackAddress || parsed.isAnyLocalAddress
         }
 
         /** Normalize without following input fragments or allowing opaque/credential-bearing URLs. */
