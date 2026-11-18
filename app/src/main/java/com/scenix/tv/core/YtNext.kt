@@ -181,8 +181,11 @@ object YtNext {
             return when (key) {
             // YouTube's current TV tile: id on the tap command, art and copy split across header/metadata.
             "tileRenderer" -> {
+                // Music/guide tiles carry no watchEndpoint on the tap command; their id sits under the
+                // long-press menu or as contentId, so fall back to the bounded search for one.
                 val id = o.optJSONObject("onSelectCommand")
                     ?.optJSONObject("watchEndpoint")?.optString("videoId").orEmpty()
+                    .ifBlank { firstVideoId(o, 0) }
                 if (!isVideoId(id)) return null
                 val header = o.optJSONObject("header")?.optJSONObject("tileHeaderRenderer")
                 val meta = o.optJSONObject("metadata")?.optJSONObject("tileMetadataRenderer")

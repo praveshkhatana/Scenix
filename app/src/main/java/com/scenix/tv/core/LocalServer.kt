@@ -209,28 +209,31 @@ class LocalServer private constructor(
                 else res.json(200, JSONObject().put("item", item))
             }
 
+            path.startsWith("/app/v1/stream/") && method == "GET" -> {
+                // A browser or pairing client asks what a title can be watched from, without the TV's
+                // player session. This TV already owns that resolver — it is the one that found the seats
+                // this household played — so the answer comes from here rather than sending the caller to a
+                // hub that says it only exposes the local API. It runs `play` and nothing else, because a
+                // second stream lookup would mean a second decision about what this TV can play.
+                val wanted = decode(path.removePrefix("/app/v1/stream/"))
+                if (wanted.isBlank()) res.json(400, JSONObject().put("error", "identity required"))
+                else servePlayAnswer(
+                    res,
+                    hub.streamJson(
+                        wanted, query["type"], query["profile"],
+                        query["season"]?.toIntOrNull() ?: 0, query["episode"]?.toIntOrNull() ?: 0,
+                    ),
+                    wanted,
+                )
+            }
+
             path == "/app/v1/play" || path == "/app/v1/switch" -> {
                 // `switch` asks the same question a second time: give me another source for this title. A
                 // hub re-probes the file and re-decides; this TV has nothing to re-probe, so it asks its
                 // addons again and answers in the same shape.
                 val o = parse(body)
                 if (o == null) res.json(400, JSONObject().put("error", "body must be JSON"))
-                else {
-                    val answered = hub.playJson(o)
-                    if (!answered.has("identity")) answered.put("identity", o.optString("identity", ""))
-                    // A local torrent answer is a path this server owns. Make it absolute for the page
-                    // and the native player, which do not share this server's base URL otherwise.
-                    val u = answered.optString("url", "")
-                    if (u.startsWith("/app/v1/torrent/") || u.startsWith("/app/v1/local/")) {
-                        answered.put("url", "http://127.0.0.1:$port$u")
-                    }
-                    val code = when {
-                        !answered.has("error") -> 200
-                        answered.optBoolean("warming") -> 503
-                        else -> 409
-                    }
-                    res.json(code, answered)
-                }
+                else servePlayAnswer(res, hub.playJson(o), o.optString("identity", ""))
             }
 
             path == "/app/v1/progress" -> {
@@ -538,6 +541,27 @@ class LocalServer private constructor(
             .put("gate", "settings-lock")
             .put("sessionRequired", true))
         return false
+    }
+
+    /**
+     * How this server answers a stream resolution — the player's POST and the browser-facing GET share it,
+     * including which status code each outcome carries. `identity` is only a backfill for the cases where the
+     * resolver bailed out before it stamped one on the answer.
+     */
+    private fun servePlayAnswer(res: Res, answered: JSONObject, identity: String = "") {
+        if (!answered.has("identity") && identity.isNotBlank()) answered.put("identity", identity)
+        // A local torrent answer is a path this server owns. Make it absolute for the page
+        // and the native player, which do not share this server's base URL otherwise.
+        val u = answered.optString("url", "")
+        if (u.startsWith("/app/v1/torrent/") || u.startsWith("/app/v1/local/")) {
+            answered.put("url", "http://127.0.0.1:$port$u")
+        }
+        val code = when {
+            !answered.has("error") -> 200
+            answered.optBoolean("warming") -> 503
+            else -> 409
+        }
+        res.json(code, answered)
     }
 
     /**

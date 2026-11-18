@@ -1,0 +1,793 @@
+package com.scenix.tv.core
+
+import android.content.Context
+import android.util.Log
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.SocketTimeoutException
+import java.net.URL
+import java.util.concurrent.ConcurrentHashMap
+
+/**
+ * Immich, read from the television.
+ *
+ * Two features use this file and they must stay separate, because the household asked for two
+ * separate decisions: the **Gallery** is a browsing room whose scope is one or more albums picked over
+ * the API, and the **Screensaver** is an unattended slideshow that may draw from different albums,
+ * from a random slice of the library, or be off entirely. Neither may widen the other's scope by
+ * accident, so each carries its own album list in [ImmichSettings].
+ *
+ * Read-only is enforced rather than promised: [exchange] accepts only `GET`, plus `POST` on
+ * routes under `/api/search/` (Immich v3 search takes a body, and those endpoints change nothing). No
+ * path through this object that can issue PUT, PATCH or DELETE, so a future screen cannot delete,
+ * trash, favourite or re-tag a family photo by wiring the wrong button. Measured against the
+ * household server — 192.168.0.24:2283, Immich 3.4.1 — album contents are not readable at
+ * `GET /api/albums/{id}/assets`: that route exists only as PUT/DELETE, i.e. as a mutation, and answers
+ * 404 to GET. An album's assets are therefore asked for through `POST /api/search/metadata`.
+ *
+ * The credential never rides in a URL. The server does accept `?apiKey=` on media URLs (measured: a
+ * bogus value answers HTTP 401 `{"message":"Invalid API key"}`), and this deployment sits behind
+ * nginx 1.24, which writes whole query strings into its access log. A screensaver renderer that put
+ * the key in the image URL would leak the household's master credential into a log file it cannot
+ * rotate. So [thumbUrl] and friends return a bare URL and [authHeaders] carries the key out-of-band.
+ * Where a shared-link token is configured instead, it is read-only and scoped to the albums that link
+ * shares, so it may safely ride in the URL — that difference is what [mediaNeedsHeader] reports.
+ */
+object ImmichClient {
+
+    private const val TAG = "ScenixImmich"
+
+    /** Immich's own API prefix. Every path below was measured against a running 3.4.1 server. */
+    private const val API = "/api"
+
+    /**
+     * Page size for asset listings: the spec's default (250) and comfortably one small JSON body on a
+     * 1 GB panel. [MAX_PAGES] bounds how far the cursor loop walks for a single screen.
+     */
+    private const val PAGE_SIZE = 250
+    private const val MAX_PAGES = 8
+
+    /** Cap on one response body, so a surprise 40 MB answer cannot starve the panel mid-scroll. */
+    private const val MAX_BODY = 6 * 1024 * 1024
+
+    /** How long a cached album list or asset window is believed before the server is asked again. */
+    private const val ALBUM_TTL_MS = 5L * 60L * 1000L
+    private const val ASSET_TTL_MS = 10L * 60L * 1000L
+
+    /** Bounds on the metadata this TV keeps; a 30,000-photo library stays a list of small records. */
+    private const val ALBUM_CACHE_MAX = 400
+    private const val SNAPSHOT_FILE = "immich_albums.json"
+
+    // ------------------------------------------------------------- what the screens draw ----
+
+    /** One album — the unit the Gallery scope is chosen in. Read-only: name, count, cover. */
+    data class Album(
+        val id: String,
+        val name: String,
+        val assetCount: Int,
+        val coverAssetId: String?,
+        val updatedAt: String,
+        val startDate: String,
+        val endDate: String,
+    )
+
+    /** One photo or clip. Only the fields a tile and a slideshow need are kept. */
+    data class Asset(
+        val id: String,
+        /** "IMAGE" | "VIDEO" | "AUDIO" | "OTHER", straight from the server's `type`. */
+        val type: String,
+        val fileName: String,
+        val takenAt: String,
+        val durationSec: Long,
+        val width: Int,
+        val height: Int,
+        /** Read for filtering only; the TV never writes it back. See the class comment above. */
+        val isFavorite: Boolean,
+        val livePhotoVideoId: String?,
+    ) {
+        val isVideo: Boolean get() = type == "VIDEO"
+    }
+
+    /** Why a screen is empty, so the screen can print a sentence instead of an endless spinner. */
+    enum class Failure {
+        NOT_CONFIGURED, NO_ROUTE, TIMEOUT, UNAUTHORIZED, NOT_FOUND, SERVER, PARSE, READ_ONLY_REFUSED
+    }
+
+    /** Every Immich call answers with one of these. Nothing throws at a UI thread. */
+    class Reply<T>(val value: T?, val failure: Failure? = null) {
+        val ok: Boolean get() = failure == null
+        /** The wording the Gallery grid, the slideshow card or the Settings status row shows. */
+        fun message(): String = when (failure) {
+            null -> ""
+            Failure.NOT_CONFIGURED -> "Immich is not set up on this television"
+            Failure.NO_ROUTE -> "Nothing is answering at that address. Check the Immich server URL."
+            Failure.TIMEOUT -> "The Immich server took too long to answer"
+            Failure.UNAUTHORIZED -> "Immich rejected the key. Re-enter it in Settings."
+            Failure.NOT_FOUND -> "That album is no longer on the Immich server"
+            Failure.SERVER -> "The Immich server reported an error"
+            Failure.PARSE -> "The Immich answer could not be read"
+            Failure.READ_ONLY_REFUSED -> "Scenix only reads from Immich"
+        }
+    }
+
+    /** What a reachability check found: the server, its version and whether the key opens it. */
+    data class ProbeResult(
+        val reachable: Boolean,
+        val version: String,
+        val keyAccepted: Boolean,
+        val failure: Failure?,
+    )
+
+    // --------------------------------------------------------------------------- transport --
+
+    private const val JSON_MIME = "application/json"
+
+    /** A raw HTTP answer kept as text: Immich returns bare arrays for some lists, objects for others. */
+    private class Raw(val ok: Boolean, val status: Int, val text: String, val error: String?)
+
+    /**
+     * The single door every Immich request walks through.
+     *
+     * `POST` is admitted only under `/api/search/`, because in v3 those are the read endpoints that
+     * need a body. Anything else — `PUT /albums/{id}/assets`, `DELETE /assets/{id}`, `POST /albums` —
+     * is refused here rather than trusted to the caller, and that is what keeps both features read
+     * only no matter what the UI grows next.
+     */
+    private fun exchange(cfg: ImmichConfig, path: String, method: String, body: String?): Raw {
+        if (method != "GET" && method != "POST") {
+            return Raw(false, 0, "", "read-only client refused $method $path")
+        }
+        if (method == "POST" && !path.startsWith("$API/search/")) {
+            return Raw(false, 0, "", "read-only client refused $method $path")
+        }
+        var conn: HttpURLConnection? = null
+        try {
+            conn = (URL(base(cfg) + path).openConnection() as HttpURLConnection).apply {
+                requestMethod = method
+                connectTimeout = cfg.timeoutMs
+                readTimeout = cfg.timeoutMs
+                instanceFollowRedirects = true
+                useCaches = false
+                setRequestProperty("Accept", JSON_MIME)
+                setRequestProperty("User-Agent", "Scenix/0.2 (Android TV; Immich client)")
+                // Header, never query string: see the class comment about the nginx access log.
+                for ((k, v) in authHeaders(cfg)) setRequestProperty(k, v)
+                if (body != null) {
+                    doOutput = true
+                    setRequestProperty("Content-Type", JSON_MIME)
+                }
+            }
+            if (body != null) conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+            val status = conn.responseCode
+            val stream = if (status in 200..299) conn.inputStream else conn.errorStream
+            val text = readCapped(stream)
+            val error = if (status in 200..299) null else describe(status, text)
+            return Raw(status in 200..299, status, text, error)
+        } catch (t: SocketTimeoutException) {
+            return Raw(false, 0, "", "timeout")
+        } catch (t: Throwable) {
+            // A NAS that is asleep and an address this TV cannot name look identical from here. The
+            // caller tells them apart by the failure kind; this line carries no credential.
+            Log.d(TAG, "immich $method ${redact(path)} failed: ${t.javaClass.simpleName}")
+            return Raw(false, 0, "", "unreachable")
+        } finally {
+            conn?.disconnect()
+        }
+    }
+
+    private fun readCapped(stream: java.io.InputStream?): String {
+        val s = stream ?: return ""
+        return s.bufferedReader().use { r ->
+            val sb = StringBuilder()
+            val buf = CharArray(8 * 1024)
+            var n = r.read(buf)
+            while (n > 0 && sb.length < MAX_BODY) {
+                sb.append(buf, 0, n)
+                n = r.read(buf)
+            }
+            sb.toString()
+        }
+    }
+
+    /** Immich's own words are specific enough to show a person ("Invalid API key", 401). */
+    private fun describe(status: Int, text: String): String {
+        val msg = try { JSONObject(text).optString("message") } catch (t: Throwable) { "" }
+        if (msg.isNotBlank()) return "$msg ($status)"
+        return if (text.isBlank()) "HTTP $status" else "HTTP $status ${text.take(120)}"
+    }
+
+    /** Headers that authenticate one Immich request. The account key is header-only, never in a URL. */
+    fun authHeaders(cfg: ImmichConfig): Map<String, String> {
+        val h = LinkedHashMap<String, String>()
+        if (cfg.apiKey.isNotBlank()) h["x-api-key"] = cfg.apiKey
+        return h
+    }
+
+    // ----------------------------------------------------------------------- public reads --
+
+    /**
+     * Is an Immich server answering at this address, and does this key open it?
+     * `GET /api/server/version` needs no credential at all (measured: HTTP 200 with no key), while
+     * `GET /api/albums/statistics` does — so a dead NAS and a wrong key stay two separate sentences on
+     * the Settings screen instead of collapsing into one spinner.
+     */
+    fun probe(cfg: ImmichConfig): ProbeResult {
+        if (cfg.baseUrl.isBlank()) return ProbeResult(false, "", false, Failure.NOT_CONFIGURED)
+        val ver = exchange(cfg, "$API/server/version", "GET", null)
+        if (!ver.ok) return ProbeResult(false, "", false, classify(ver.status, ver.error))
+        val version = versionText(ver.text)
+        val auth = exchange(cfg, "$API/albums/statistics", "GET", null)
+        return if (auth.ok) ProbeResult(true, version, true, null)
+        else ProbeResult(true, version, false, classify(auth.status, auth.error))
+    }
+
+    private fun versionText(text: String): String = try {
+        val o = JSONObject(text)
+        "${o.optInt("major")}.${o.optInt("minor")}.${o.optInt("patch")}"
+    } catch (t: Throwable) {
+        ""
+    }
+
+    /**
+     * Every album this credential can see, newest-updated first.
+     *
+     * Measured, and confirmed by the published OpenAPI spec: `GET /api/albums` answers a bare JSON
+     * array with no pagination envelope, so a household with 500 albums pays for them in one call and
+     * [ALBUM_CACHE_MAX] is what keeps that bounded on a television. The album DTO carries `assetCount`
+     * but not the assets themselves — v3 moved contents behind the search endpoint.
+     */
+    fun albums(cfg: ImmichConfig, force: Boolean = false): Reply<List<Album>> {
+        if (cfg.baseUrl.isBlank()) return Reply(null, Failure.NOT_CONFIGURED)
+        val cached = albumCache[cfg.baseUrl]
+        if (!force && cached != null && now() - cached.at < ALBUM_TTL_MS) return Reply(cached.items)
+
+        val r = exchange(cfg, "$API/albums", "GET", null)
+        if (!r.ok) return Reply(null, classify(r.status, r.error))
+        val arr = parseArray(r.text) ?: return Reply(emptyList(), Failure.PARSE)
+        val list = ArrayList<Album>()
+        for (i in 0 until minOf(arr.length(), ALBUM_CACHE_MAX)) {
+            parseAlbum(arr.optJSONObject(i))?.let { list.add(it) }
+        }
+        list.sortByDescending { it.updatedAt }
+        albumCache[cfg.baseUrl] = Entry(list, now())
+        writeSnapshot(list)
+        return Reply(list)
+    }
+
+    /**
+     * The assets of one album, oldest-taken-first so a slideshow walks a story in order.
+     *
+     * The body carries the v3 structured filter (`filter.albumIds.allOf`, `filter.type.anyOf`) and the
+     * flat `albumIds`/`type` as well, which 3.4 still honours though the spec marks them deprecated —
+     * one request therefore works on a current server and on an older one. Pagination follows the
+     * `nextCursor` the response hands back; a server that answers the deprecated numeric `nextPage`
+     * instead is followed numerically, and [MAX_PAGES] stops either loop running away on a big album.
+     */
+    fun albumAssets(
+        cfg: ImmichConfig,
+        albumId: String,
+        images: Boolean = true,
+        videos: Boolean = true,
+        limit: Int = PAGE_SIZE * MAX_PAGES,
+    ): Reply<List<Asset>> {
+        if (cfg.baseUrl.isBlank()) return Reply(null, Failure.NOT_CONFIGURED)
+        if (albumId.isBlank()) return Reply(null, Failure.NOT_FOUND)
+        val key = "${cfg.baseUrl}|$albumId|$images$videos"
+        cachedAssets(key)?.let { return Reply(it) }
+
+        val wanted = types(images, videos)
+        val out = ArrayList<Asset>()
+        var cursor: String? = null
+        var page = 1
+        var rounds = 0
+        while (out.size < limit && rounds++ < MAX_PAGES) {
+            val body = JSONObject()
+                .put("size", PAGE_SIZE)
+                .put("withExif", false)
+                .put("withPeople", false)
+                .put("filter", JSONObject()
+                    .put("albumIds", JSONObject().put("allOf", JSONArray(listOf(albumId))))
+                    .put("type", JSONObject().put("anyOf", JSONArray(wanted))))
+                .put("orderBy", JSONObject().put("field", "fileCreatedAt").put("direction", "ASC"))
+                // Deprecated mirror of the filter, for a server older than v3.2.
+                .put("albumIds", JSONArray(listOf(albumId)))
+                .put("type", if (wanted.size == 1) wanted.first() else "ALL")
+            if (cursor != null) body.put("cursor", cursor) else body.put("page", page)
+
+            val r = exchange(cfg, "$API/search/metadata", "POST", body.toString())
+            if (!r.ok) return Reply(null, classify(r.status, r.error))
+            val envelope = try { JSONObject(r.text) } catch (t: Throwable) { null }
+            val bucket = envelope?.optJSONObject("assets") ?: envelope
+            val items = bucket?.optJSONArray("items") ?: bucket?.optJSONArray("assets")
+            if (items != null) {
+                for (i in 0 until items.length()) parseAsset(items.optJSONObject(i))?.let { out.add(it) }
+            }
+            val nextCursor = bucket?.optString("nextCursor").orEmpty()
+            val nextPage = bucket?.optInt("nextPage", 0) ?: 0
+            val total = bucket?.optInt("total", -1) ?: -1
+            if (out.size >= limit) break
+            when {
+                nextCursor.isNotBlank() -> cursor = nextCursor
+                nextPage > 0 && nextPage != page -> page = nextPage
+                else -> break
+            }
+            if (total in 0..out.size) break
+        }
+        out.sortBy { it.takenAt }
+        assetEntries[key] = AssetEntry(out, now())
+        return Reply(out)
+    }
+
+    /**
+     * The Screensaver's cheap answer when the owner did not name albums: let the server pick.
+     * `POST /api/search/random` answers an array of assets and changes nothing, so it sits inside the
+     * read-only rule like every other call here.
+     */
+    fun randomAssets(
+        cfg: ImmichConfig,
+        albumIds: List<String>,
+        images: Boolean = true,
+        videos: Boolean = false,
+        count: Int = 50,
+    ): Reply<List<Asset>> {
+        if (cfg.baseUrl.isBlank()) return Reply(null, Failure.NOT_CONFIGURED)
+        val filter = JSONObject()
+        if (albumIds.isNotEmpty()) filter.put("albumIds", JSONObject().put("allOf", JSONArray(albumIds)))
+        if (!images || !videos) filter.put("type", JSONObject().put("anyOf", JSONArray(types(images, videos))))
+        val body = JSONObject()
+            .put("size", count.coerceIn(1, 500))
+            .put("filter", filter)
+            .put("withExif", false)
+            .put("withPeople", false)
+        if (albumIds.isNotEmpty()) body.put("albumIds", JSONArray(albumIds))
+        val r = exchange(cfg, "$API/search/random", "POST", body.toString())
+        if (!r.ok) return Reply(null, classify(r.status, r.error))
+        val out = ArrayList<Asset>()
+        parseArray(r.text)?.let { a ->
+            for (i in 0 until a.length()) parseAsset(a.optJSONObject(i))?.let { out.add(it) }
+        }
+        return Reply(out)
+    }
+
+    /** The favourites the owner starred on their phone. Read here, never written from the TV. */
+    fun favoriteAssets(
+        cfg: ImmichConfig,
+        images: Boolean = true,
+        videos: Boolean = false,
+        limit: Int = PAGE_SIZE,
+    ): Reply<List<Asset>> {
+        if (cfg.baseUrl.isBlank()) return Reply(null, Failure.NOT_CONFIGURED)
+        val body = JSONObject()
+            .put("size", limit.coerceIn(1, 1000))
+            .put("filter", JSONObject()
+                .put("isFavorite", JSONObject().put("eq", true))
+                .put("type", JSONObject().put("anyOf", JSONArray(types(images, videos)))))
+            .put("isFavorite", true)
+            .put("withExif", false)
+            .put("withPeople", false)
+        val r = exchange(cfg, "$API/search/metadata", "POST", body.toString())
+        if (!r.ok) return Reply(null, classify(r.status, r.error))
+        val envelope = try { JSONObject(r.text) } catch (t: Throwable) { null }
+        val items = envelope?.optJSONObject("assets")?.optJSONArray("items")
+            ?: envelope?.optJSONArray("items")
+        val out = ArrayList<Asset>()
+        items?.let { a -> for (i in 0 until a.length()) parseAsset(a.optJSONObject(i))?.let { out.add(it) } }
+        return Reply(out)
+    }
+
+    // --------------------------------------------------------------------- media url shapes --
+
+    /**
+     * The picture a tile draws. `size` is Immich's own ladder — measured accepted values are
+     * `thumbnail`, `preview`, `fullsize`, `original`. A card grid asks for `thumbnail`, the full-screen
+     * view asks for `preview`, and a slideshow frame that must fill a 1080p wall without resampling
+     * asks for `fullsize`. The older `/api/thumbnails/{id}` route answers 404 on this server, so
+     * nothing here tries it first.
+     */
+    fun thumbUrl(cfg: ImmichConfig, assetId: String, size: String = cfg.thumbSize): String =
+        base(cfg) + "$API/assets/$assetId/thumbnail?size=" + size + shareSuffix(cfg)
+
+    /** The file itself: what "open the real photo" opens, and what a clip plays from. */
+    fun originalUrl(cfg: ImmichConfig, assetId: String): String =
+        base(cfg) + "$API/assets/$assetId/original" + shareSuffix(cfg)
+
+    /**
+     * The server-rendered HLS playlist for a clip — measured at
+     * `/api/assets/{id}/video/stream/main.m3u8`. Worth using when a phone-shot HEVC original is too
+     * heavy for this panel and the server's own H.264 variant is not; the playlist and its segments
+     * are served by Immich, so one set of [authHeaders] covers the whole stream.
+     */
+    fun hlsUrl(cfg: ImmichConfig, assetId: String): String =
+        base(cfg) + "$API/assets/$assetId/video/stream/main.m3u8" + shareSuffix(cfg)
+
+    /**
+     * True when a media URL has to be opened with [authHeaders] attached. A shared-link token may ride
+     * in the URL and is scoped to one album by construction; an account key must not, because it opens
+     * the whole library and the front proxy logs query strings.
+     */
+    fun mediaNeedsHeader(cfg: ImmichConfig): Boolean = cfg.shareKey.isBlank()
+
+    private fun base(cfg: ImmichConfig) = cfg.baseUrl.trim().trimEnd('/')
+
+    private fun shareSuffix(cfg: ImmichConfig): String =
+        if (cfg.shareKey.isNotBlank()) "&key=" + urlEncode(cfg.shareKey) else ""
+
+    // ---------------------------------------------------------------------------- parsing --
+
+    private fun types(images: Boolean, videos: Boolean): List<String> {
+        val t = ArrayList<String>()
+        if (images) t.add("IMAGE")
+        if (videos) t.add("VIDEO")
+        return t
+    }
+
+    private fun parseAlbum(o: JSONObject?): Album? {
+        if (o == null) return null
+        val id = o.optString("id").takeIf { it.isNotBlank() } ?: return null
+        return Album(
+            id = id,
+            name = o.optString("albumName").ifBlank { "Untitled album" },
+            assetCount = o.optInt("assetCount"),
+            coverAssetId = o.optString("albumThumbnailAssetId").takeIf { it.isNotBlank() },
+            updatedAt = o.optString("updatedAt"),
+            startDate = o.optString("startDate"),
+            endDate = o.optString("endDate"),
+        )
+    }
+
+    private fun parseAsset(o: JSONObject?): Asset? {
+        if (o == null) return null
+        val id = o.optString("id").takeIf { it.isNotBlank() } ?: return null
+        var width = o.optInt("width")
+        var height = o.optInt("height")
+        // v3 carries the real pixel size under exifInfo when EXIF was asked for; a grid does not ask,
+        // so 0 stays 0 and the tile sizes itself from the container instead of guessing.
+        o.optJSONObject("exifInfo")?.let { e ->
+            if (width == 0) width = e.optInt("imageWidth")
+            if (height == 0) height = e.optInt("imageHeight")
+        }
+        return Asset(
+            id = id,
+            type = o.optString("type", "IMAGE").uppercase(),
+            fileName = o.optString("originalFileName"),
+            takenAt = o.optString("fileCreatedAt").ifBlank { o.optString("localDateTime") },
+            durationSec = o.optLong("duration", 0L),
+            width = width,
+            height = height,
+            isFavorite = o.optBoolean("isFavorite", false),
+            livePhotoVideoId = o.optString("livePhotoVideoId").takeIf { it.isNotBlank() },
+        )
+    }
+
+    /** Accept the bare-array answers and the wrapped ones, because Immich uses both shapes. */
+    private fun parseArray(text: String): JSONArray? {
+        val t = text.trim()
+        if (t.isEmpty()) return null
+        return try {
+            if (t.startsWith("[")) JSONArray(t)
+            else JSONObject(t).optJSONArray("albums") ?: JSONObject(t).optJSONArray("items")
+        } catch (bad: Throwable) {
+            null
+        }
+    }
+
+    private fun classify(status: Int, error: String?): Failure = when {
+        status == 401 || status == 403 -> Failure.UNAUTHORIZED
+        status == 404 -> Failure.NOT_FOUND
+        status >= 500 -> Failure.SERVER
+        status == 0 && error == "timeout" -> Failure.TIMEOUT
+        status == 0 -> Failure.NO_ROUTE
+        error?.contains("read-only", ignoreCase = true) == true -> Failure.READ_ONLY_REFUSED
+        else -> Failure.PARSE
+    }
+
+    /** Strip anything credential-shaped before a URL reaches logcat or a toast. */
+    private fun redact(url: String): String =
+        url.replace(Regex("([?&])(apiKey|key|token)=[^&]*"), "$1$2=[set]")
+
+    private fun urlEncode(v: String): String =
+        java.net.URLEncoder.encode(v, "UTF-8").replace("+", "%20")
+
+    private fun now(): Long = System.currentTimeMillis()
+
+    // --------------------------------------------------------------------------- caches --
+
+    private class Entry(val items: List<Album>, val at: Long)
+    private class AssetEntry(val items: List<Asset>, val at: Long)
+
+    private val albumCache = ConcurrentHashMap<String, Entry>()
+    private val assetEntries = ConcurrentHashMap<String, AssetEntry>()
+
+    private fun cachedAssets(key: String): List<Asset>? {
+        val e = assetEntries[key] ?: return null
+        if (now() - e.at > ASSET_TTL_MS) {
+            assetEntries.remove(key)
+            return null
+        }
+        return e.items
+    }
+
+    /** Drop both caches after the owner edits the URL, the key or an album pick. */
+    fun forget() {
+        albumCache.clear()
+        assetEntries.clear()
+    }
+
+    /**
+     * The album list mirrored to disk. A television boots into a cold network — DNS not warm, the NAS
+     * still waking — and an empty Gallery reads as "Immich is broken" when it is only slow. A screen
+     * paints [cachedAlbums] first and replaces it the moment the server answers.
+     */
+    private fun writeSnapshot(list: List<Album>) {
+        val ctx = appContext ?: return
+        try {
+            val arr = JSONArray()
+            for (a in list.take(200)) {
+                arr.put(
+                    JSONObject()
+                        .put("id", a.id).put("albumName", a.name).put("assetCount", a.assetCount)
+                        .put("albumThumbnailAssetId", a.coverAssetId ?: "")
+                        .put("updatedAt", a.updatedAt).put("startDate", a.startDate)
+                        .put("endDate", a.endDate)
+                )
+            }
+            java.io.File(ctx.cacheDir, SNAPSHOT_FILE).writeText(arr.toString())
+        } catch (t: Throwable) {
+            Log.d(TAG, "album snapshot not written: ${t.javaClass.simpleName}")
+        }
+    }
+
+    /** The stored album snapshot, for the first frame of a cold Gallery page. Empty if there is none. */
+    fun cachedAlbums(context: Context): List<Album> {
+        init(context)
+        val ctx = appContext ?: return emptyList()
+        return try {
+            val file = java.io.File(ctx.cacheDir, SNAPSHOT_FILE)
+            if (!file.exists()) return emptyList()
+            val arr = JSONArray(file.readText())
+            (0 until arr.length()).mapNotNull { i -> parseAlbum(arr.optJSONObject(i)) }
+        } catch (t: Throwable) {
+            emptyList()
+        }
+    }
+
+    @Volatile private var appContext: Context? = null
+
+    /** Bound once at startup so the snapshot can be kept without threading a Context through calls. */
+    fun init(context: Context) {
+        if (appContext == null) appContext = context.applicationContext
+    }
+
+    /**
+     * Named so a mistake stays loud. Anything that tries to change the household's library through
+     * this client lands here and gets a refusal the UI can show, instead of quietly deleting a photo.
+     */
+    fun refuseMutation(path: String): Reply<Nothing> {
+        Log.w(TAG, "mutation refused on $path — Scenix reads from Immich")
+        return Reply(null, Failure.READ_ONLY_REFUSED)
+    }
+
+    // ------------------------------------------------------------------- settings model -----
+
+    /** The connection both features were configured with. Immutable, so an open page cannot drift it. */
+    data class ImmichConfig(
+        val enabled: Boolean,
+        val baseUrl: String,
+        /** Account key. Header-only. Blank means "not set", which the UI must say out loud. */
+        val apiKey: String,
+        /** Optional album-scoped shared-link token: read-only by design, safe inside a media URL. */
+        val shareKey: String,
+        /** The Gallery's entire world. Empty means the door is closed, not "show everything". */
+        val galleryAlbumIds: List<String>,
+        /** `off` | `gallery` | `albums` | `random` | `favorites`; never implied by the Gallery choice. */
+        val screensaverMode: String,
+        val screensaverAlbumIds: List<String>,
+        /** Whether the slideshow may play clips at all; off keeps it a photo slide. */
+        val screensaverVideo: Boolean,
+        val screensaverShuffle: Boolean,
+        /** How long the room must be quiet before an unattended TV starts showing family photos. */
+        val screensaverIdleMs: Long,
+        /** How many items the slideshow keeps warm in memory. Bounded on purpose. */
+        val screensaverCap: Int,
+        /** Which rung of Immich's ladder a card grid asks for. */
+        val thumbSize: String,
+        /** Which rung a full-screen frame asks for: `preview` or `fullsize`. */
+        val fullSize: String,
+        val timeoutMs: Int,
+    ) {
+        /** True when the Gallery door has something to show. Empty scope means closed, not "all". */
+        val galleryOpen: Boolean
+            get() = enabled && baseUrl.isNotBlank() && galleryAlbumIds.isNotEmpty()
+
+        /** What the Screensaver should draw. Never inferred from the Gallery choice. */
+        val screensaverOpen: Boolean
+            get() = enabled && baseUrl.isNotBlank() &&
+                screensaverMode != ImmichSettings.MODE_OFF &&
+                (screensaverMode != ImmichSettings.MODE_ALBUMS || screensaverAlbumIds.isNotEmpty())
+
+        /** A credential worth typing at all: the account key, or a scoped shared-link token. */
+        val hasCredential: Boolean get() = apiKey.isNotBlank() || shareKey.isNotBlank()
+    }
+
+    // ------------------------------------------------------------------- settings model -----
+
+    /**
+     * The keys both features are stored under, in the app's existing `scenix` preference file, with
+     * readers and writers that never throw. They live here rather than in [Prefs] so the Settings owner
+     * can bind rows without editing a shared file — and so the Gallery's scope and the Screensaver's
+     * scope can never be merged into one key by whoever grows the next screen.
+     */
+    object ImmichSettings {
+
+        // ---- connection, shared by both features --------------------------------------------
+        const val KEY_ENABLED = "immich_enabled"
+        const val KEY_BASE_URL = "immich_base_url"
+        const val KEY_API_KEY = "immich_api_key"
+        const val KEY_SHARE_KEY = "immich_share_key"
+        const val KEY_TIMEOUT_MS = "immich_timeout_ms"
+
+        // ---- Gallery: the scope chosen album-by-album over the API ---------------------------
+        const val KEY_GALLERY_ALBUM_IDS = "immich_gallery_album_ids"
+        const val KEY_GALLERY_ALBUM_NAMES = "immich_gallery_album_names"
+
+        // ---- Screensaver: its own source, which may be a different set of albums ------------
+        const val KEY_SS_MODE = "immich_screensaver_mode"
+        const val KEY_SS_ALBUM_IDS = "immich_screensaver_album_ids"
+        const val KEY_SS_ALBUM_NAMES = "immich_screensaver_album_names"
+        const val KEY_SS_VIDEO = "immich_screensaver_video"
+        const val KEY_SS_SHUFFLE = "immich_screensaver_shuffle"
+        const val KEY_SS_IDLE_MS = "immich_screensaver_idle_ms"
+        const val KEY_SS_CAP = "immich_screensaver_cap"
+
+        // ---- picture ladder -----------------------------------------------------------------
+        const val KEY_THUMB_SIZE = "immich_thumb_size"
+        const val KEY_FULL_SIZE = "immich_full_size"
+
+        // ---- status the Settings row prints; written by rememberProbe() ----------------------
+        const val KEY_LAST_SERVER_VERSION = "immich_server_version"
+        const val KEY_LAST_PROBE_MS = "immich_probe_at"
+        const val KEY_LAST_PROBE_STATE = "immich_probe_state"
+
+        /** The Screensaver's honest states. Anything else behaves as "off". */
+        const val MODE_OFF = "off"
+        const val MODE_GALLERY = "gallery"   // reuse the Gallery's albums, photos only unless allowed
+        const val MODE_ALBUMS = "albums"     // its own named albums, chosen separately
+        const val MODE_RANDOM = "random"     // the server picks from the allowed scope
+        const val MODE_FAVORITES = "favorites"
+
+        private const val DEFAULT_IDLE_MS = 300_000L
+
+        private fun prefs(context: Context) =
+            context.getSharedPreferences("scenix", Context.MODE_PRIVATE)
+
+        /**
+         * The address a person typed on the remote, made safe before it is stored: a scheme is added
+         * when they wrote only a host and port, the trailing slash is dropped, and Immich's own API
+         * prefix is peeled off so a pasted "…/api" does not turn into "…/api/api" at request time.
+         * Repairing the input beats rejecting it — the television keyboard makes this typing painful.
+         */
+        fun normaliseBaseUrl(raw: String): String {
+            var v = raw.trim().trimEnd('/')
+            if (v.isEmpty()) return ""
+            if (!v.startsWith("http://") && !v.startsWith("https://")) v = "http://$v"
+            while (v.endsWith("/api")) v = v.dropLast(4)
+            return v
+        }
+
+        /** Read the whole config. A blank URL and a blank key are real states, not errors to hide. */
+        fun load(context: Context): ImmichConfig {
+            val sp = prefs(context)
+            return ImmichConfig(
+                enabled = sp.getBoolean(KEY_ENABLED, false),
+                baseUrl = normaliseBaseUrl(sp.getString(KEY_BASE_URL, "").orEmpty()),
+                apiKey = sp.getString(KEY_API_KEY, "").orEmpty().trim(),
+                shareKey = sp.getString(KEY_SHARE_KEY, "").orEmpty().trim(),
+                galleryAlbumIds = csv(sp.getString(KEY_GALLERY_ALBUM_IDS, "").orEmpty()),
+                screensaverMode = sp.getString(KEY_SS_MODE, MODE_OFF).orEmpty()
+                    .ifBlank { MODE_OFF }.lowercase(),
+                screensaverAlbumIds = csv(sp.getString(KEY_SS_ALBUM_IDS, "").orEmpty()),
+                screensaverVideo = sp.getBoolean(KEY_SS_VIDEO, false),
+                screensaverShuffle = sp.getBoolean(KEY_SS_SHUFFLE, true),
+                screensaverIdleMs = sp.getLong(KEY_SS_IDLE_MS, DEFAULT_IDLE_MS),
+                screensaverCap = sp.getInt(KEY_SS_CAP, 250).coerceIn(25, 1000),
+                thumbSize = sp.getString(KEY_THUMB_SIZE, "thumbnail").orEmpty()
+                    .ifBlank { "thumbnail" },
+                fullSize = sp.getString(KEY_FULL_SIZE, "preview").orEmpty().ifBlank { "preview" },
+                timeoutMs = sp.getInt(KEY_TIMEOUT_MS, 8_000).coerceIn(2_000, 30_000),
+            )
+        }
+
+        // The setters the Settings rows and the hub's control centre write through. Kept granular so a
+        // remote edit of one fact cannot blank out another.
+
+        fun setEnabled(context: Context, on: Boolean) =
+            prefs(context).edit().putBoolean(KEY_ENABLED, on).apply().also { forget() }
+
+        fun setBaseUrl(context: Context, url: String) =
+            prefs(context).edit().putString(KEY_BASE_URL, normaliseBaseUrl(url)).apply().also { forget() }
+
+        /** Header-only credential. The value is never logged and never placed in a media URL. */
+        fun setApiKey(context: Context, key: String) =
+            prefs(context).edit().putString(KEY_API_KEY, key.trim()).apply().also { forget() }
+
+        /** Optional album-scoped read-only token from an Immich shared link. */
+        fun setShareKey(context: Context, key: String) =
+            prefs(context).edit().putString(KEY_SHARE_KEY, key.trim()).apply().also { forget() }
+
+        /** The Gallery's scope: albums picked from `GET /api/albums`, ids and names kept in step. */
+        fun setGalleryScope(context: Context, albumIds: List<String>, names: List<String>) {
+            prefs(context).edit()
+                .putString(KEY_GALLERY_ALBUM_IDS, albumIds.joinToString(","))
+                .putString(KEY_GALLERY_ALBUM_NAMES, names.joinToString(","))
+                .apply()
+            forget()
+        }
+
+        /** The Screensaver's own source. Passing MODE_GALLERY borrows the Gallery scope, nothing else. */
+        fun setScreensaverSource(
+            context: Context,
+            mode: String,
+            albumIds: List<String> = emptyList(),
+            names: List<String> = emptyList(),
+        ) {
+            prefs(context).edit()
+                .putString(KEY_SS_MODE, mode.lowercase())
+                .putString(KEY_SS_ALBUM_IDS, albumIds.joinToString(","))
+                .putString(KEY_SS_ALBUM_NAMES, names.joinToString(","))
+                .apply()
+            forget()
+        }
+
+        fun setScreensaverVideo(context: Context, allow: Boolean) =
+            prefs(context).edit().putBoolean(KEY_SS_VIDEO, allow).apply().also { forget() }
+
+        fun setScreensaverShuffle(context: Context, shuffle: Boolean) =
+            prefs(context).edit().putBoolean(KEY_SS_SHUFFLE, shuffle).apply()
+
+        /** Quiet time before an unattended television starts showing family photos. */
+        fun setScreensaverIdleMs(context: Context, ms: Long) =
+            prefs(context).edit().putLong(KEY_SS_IDLE_MS, ms.coerceIn(30_000L, 3_600_000L)).apply()
+
+        fun setScreensaverCap(context: Context, cap: Int) =
+            prefs(context).edit().putInt(KEY_SS_CAP, cap.coerceIn(25, 1000)).apply()
+
+        /** The two rungs of Immich's ladder this TV asks for; anything outside the ladder is refused. */
+        fun setSizes(context: Context, thumb: String, full: String) {
+            val t = thumb.lowercase().takeIf { it in LADDER } ?: "thumbnail"
+            val f = full.lowercase().takeIf { it in LADDER } ?: "preview"
+            prefs(context).edit().putString(KEY_THUMB_SIZE, t).putString(KEY_FULL_SIZE, f).apply()
+        }
+
+        private val LADDER = setOf("thumbnail", "preview", "fullsize", "original")
+
+        /** Remember what a probe proved, so the Settings row can state facts without a new call. */
+        fun rememberProbe(context: Context, result: ProbeResult) {
+            prefs(context).edit()
+                .putString(KEY_LAST_SERVER_VERSION, result.version)
+                .putLong(KEY_LAST_PROBE_MS, now())
+                .putString(KEY_LAST_PROBE_STATE, when {
+                    !result.reachable -> "unreachable"
+                    !result.keyAccepted -> "key-rejected"
+                    else -> "connected"
+                })
+                .apply()
+        }
+
+        fun lastProbeState(context: Context): String =
+            prefs(context).getString(KEY_LAST_PROBE_STATE, "").orEmpty()
+
+        fun lastServerVersion(context: Context): String =
+            prefs(context).getString(KEY_LAST_SERVER_VERSION, "").orEmpty()
+
+        /** The stored names that go with the stored ids, for printing a scope back to the owner. */
+        fun galleryNames(context: Context): List<String> =
+            csv(prefs(context).getString(KEY_GALLERY_ALBUM_NAMES, "").orEmpty())
+
+        fun screensaverNames(context: Context): List<String> =
+            csv(prefs(context).getString(KEY_SS_ALBUM_NAMES, "").orEmpty())
+
+        private fun csv(raw: String): List<String> =
+            raw.split(',').map { it.trim() }.filter { it.isNotBlank() }
+    }
+}

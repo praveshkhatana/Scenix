@@ -524,13 +524,30 @@ class YouTubeActivity : Activity() {
     }
 
     private fun labelFor(cat: String): String = when (cat.lowercase()) {
-        "trending" -> "Trending"
+        // Not "Trending". Keyless `/browse FEtrending` is answered HTTP 400 by every client, with and
+        // without consent cookies, and the `feed/trending` web page ships an empty `richGridRenderer`
+        // shell — 16 KB of a 979 KB page, zero video ids. So this section can only ever be what the
+        // next line admits it is: a search. Calling it "Trending" promises a chart the app cannot fetch.
+        "trending" -> "Popular searches"
         "music" -> "Music"
         "gaming" -> "Gaming"
         "news" -> "News"
         "live" -> "Live"
         "sports" -> "Sports"
         else -> cat.replaceFirstChar { it.uppercase() }
+    }
+
+    /**
+     * The one honest line under the heading: where these cards actually came from.
+     *
+     * YouTube answers keyless `/browse` for a channel id but not for any `FE*` section id, so most
+     * sections here are searches. [YouTubeTubePlugin] reports which one it used in `via`; this turns
+     * that into a sentence instead of letting the label imply curation that never happened.
+     */
+    private fun feedSourceNote(label: String, via: String): String = when {
+        via.startsWith("browse · ") -> "$label — YouTube's own list for this"
+        via.startsWith("search · ") -> "$label — YouTube search for “${via.removePrefix("search · ")}”"
+        else -> label
     }
 
     /** D-pad keypad search — the app's own TV keypad, so no second keyboard is built here. */
@@ -555,10 +572,9 @@ class YouTubeActivity : Activity() {
             runOnUiThread {
                 if (isFinishing || gen != feedGen || mode != MODE_BROWSE) return@runOnUiThread
                 cards = answer.cards
-                val where = answer.via.ifBlank { "YouTube" }
                 setNote(if (answer.cards.isEmpty()) answer.error.ifBlank {
                     "No cards came back for ${labelFor(cat).lowercase()}."
-                } else "${labelFor(cat)} · via $where${if (answer.error.isNotBlank()) " (${answer.error})" else ""}")
+                } else feedSourceNote(labelFor(cat), answer.via))
                 renderFeed()
             }
         }, "scenix-tube-feed").apply { isDaemon = true }.start()

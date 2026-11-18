@@ -1217,6 +1217,14 @@ class LocalHub private constructor(context: Context) {
             }
         }
         val found = ArrayList<Item>(held)
+        // A genre tile is a deliberate press, not an auto-shelf that must paint in milliseconds, so these
+        // asks wait for the shelf instead of answering from remembered titles alone. Waiting is still capped:
+        // at most GENRE_CATALOGS_PER_ADDON shelves per add-on, each fetch bounded by the add-on client's own
+        // 12 s budget (AddonClient.ADDON_WAIT_MS), and once GENRE_WAIT_BUDGET_MS has gone the remaining
+        // shelves refresh in the background and answer on the next press. Worst case for this press is that
+        // budget plus the one fetch already in flight. Measured on this household: Crime answered its full
+        // shelf in 1.5 s, and a cold Horror press went from 21 remembered titles to 91 real ones.
+        val deadline = System.currentTimeMillis() + GENRE_WAIT_BUDGET_MS
         outer@ for (am in addonManifests()) {
             if (!am.has("catalog")) continue
             val catalogs = am.body.optJSONArray("catalogs") ?: continue
@@ -1233,7 +1241,9 @@ class LocalHub private constructor(context: Context) {
                 val ask = declaredGenreOption(c, key, display) ?: continue
                 asked++
                 val metas = addons.catalog(
-                    am, type, catalogId, "genre=$ask", wait = false, ttlMs = ttlMs(),
+                    am, type, catalogId, "genre=$ask",
+                    wait = System.currentTimeMillis() < deadline,
+                    ttlMs = ttlMs(),
                 ) ?: continue
                 for (item in itemsFromMetas(metas, am, type)) {
                     if (item.genres.any { g -> g.trim().lowercase() == key }) found.add(item)
@@ -1566,6 +1576,33 @@ class LocalHub private constructor(context: Context) {
         )
         rememberItem(withSources)
         return itemJson(withSources)
+    }
+
+    /**
+     * Stream resolution for a caller that is not this TV's own player — a paired browser or a casting page
+     * that asks `GET /app/v1/stream/<id>` the way it asks a hub. It hands the question to [playJson] and
+     * returns that answer, so there is exactly one place in this backend that decides what can be watched:
+     * the same gates, the same codec negotiation, the same gateway decision, and the same envelope the app
+     * already parses.
+     *
+     * Worth recording because it surprised us: the hub answers 404 `{"error":"not found"}` at this very path
+     * (measured on `192.168.0.24:8788`), since it resolves streams only through `POST /app/v1/play`. So this
+     * path is an addition to the standalone contract, not a hub match, and its empty case is the play
+     * answer's own shape rather than an invented one.
+     */
+    fun streamJson(
+        identity: String,
+        type: String?,
+        profileId: String?,
+        season: Int = 0,
+        episode: Int = 0,
+    ): JSONObject {
+        val body = JSONObject().put("identity", identity)
+        if (!type.isNullOrBlank()) body.put("type", type)
+        if (!profileId.isNullOrBlank()) body.put("profile", profileId)
+        if (season > 0) body.put("season", season)
+        if (episode > 0) body.put("episode", episode)
+        return playJson(body)
     }
 
     fun playJson(body: JSONObject): JSONObject {
@@ -4027,6 +4064,9 @@ class LocalHub private constructor(context: Context) {
         // addon's first page, few enough that a genre press stays inside the screen's patience.
         private const val GENRE_CATALOGS_PER_ADDON = 2
         private const val GENRE_ITEM_CEILING = 120
+        // How long one genre press may spend fetching shelves before it answers with what it has. Each
+        // individual fetch is already capped by the add-on client (12 s); this caps the press.
+        private const val GENRE_WAIT_BUDGET_MS = 15_000L
         private const val LIBRARY_MAX = 800
         // Where the faces this build happens to carry live inside the APK, and the shape of the slug each is
         // named by. Both come from how a hub stores them, so the same path answers on either backend.

@@ -51,10 +51,13 @@ class YouTubeTubePlugin(private val appContext: android.content.Context) {
     )
 
     /**
-     * Content clients, cheapest-first: the order worth paying for on a search/browse call. WEB is
-     * first because it is the one measured answering keyless on this panel.
+     * Content clients, cheapest-first: the order worth paying for on a search/browse call. Measured
+     * keyless here: Music browse 140 KB / 0.4 s on TVHTML5 against 3.94 MB / 2.4 s on WEB, Gaming
+     * browse 70 cards on TVHTML5 against 24 on WEB, and search 2.33 MB / 119 cards on TVHTML5
+     * against 1.17 MB / 35 on WEB — so the TV client is asked first, WEB and MWEB stay behind it as
+     * the fallback chain for whatever it stops answering.
      */
-    private val CONTENT_CLIENTS = listOf("WEB", "MWEB", "TVHTML5")
+    private val CONTENT_CLIENTS = listOf("TVHTML5", "WEB", "MWEB")
 
     /**
      * Real client versions per client name — a made-up version is answered 400, which cost a probe,
@@ -91,6 +94,12 @@ class YouTubeTubePlugin(private val appContext: android.content.Context) {
 
     /** A content grid is cheaper to re-fetch than a signed player response: keep it short. */
     private val feedTtlMs = 120_000L
+    /**
+     * Cards a curated browse row must carry before it is accepted as good enough. Measured on this
+     * set: the cheap TVHTML5 answer gives Music 7 cards, WEB gives 24; Gaming reaches the 24 cap
+     * from TVHTML5 itself. Twelve is the line below which a shelf reads as half-empty on a TV.
+     */
+    private val feedFloor = 12
 
     @Volatile private var clientIndex = 0
 
@@ -714,19 +723,38 @@ class YouTubeTubePlugin(private val appContext: android.content.Context) {
 
         var note = ""
         if (!browseDead) {
+            /* Cheap-first, but with a quality floor — both halves measured on this TV. TVHTML5
+             * answers a channel browse in 0.4 s / 140 KB yet thin (Music: 7 cards), while WEB costs
+             * 3.9 MB for 24 and Gaming fills the 24 cap from TVHTML5 alone. A seven-card shelf
+             * looks broken on a big screen, so a thin first answer is worth exactly one more
+             * fetch; after that the richer of the two wins and no further clients are paid for. */
+            var best: YtFeed? = null
+            var thinRetries = 1
             for (id in spec.browseIds) {
-                for (client in CONTENT_CLIENTS.take(3)) {
+                for (client in CONTENT_CLIENTS) {
                     val body = JSONObject()
                         .put("context", JSONObject().put("client", clientContext(client, "")))
                         .put("browseId", id)
                     val payload = postJson("browse", body, client) ?: continue
                     val cards = parseCards(payload, 24)
-                    if (cards.isNotEmpty()) {
-                        val answer = YtFeed(cards, "browse · $id", "")
-                        feedCache[cat.ifBlank { "trending" }] = CachedFeed(answer, System.currentTimeMillis())
-                        return answer
-                    }
+                    if (cards.isEmpty()) continue
+                    val answer = YtFeed(cards, "browse · $id", "")
+                    val previous = best
+                    if (previous == null || answer.cards.size > previous.cards.size) best = answer
+                    val richer = best
+                    if (richer != null && richer.cards.size >= feedFloor) break
+                    // Below the floor: buy exactly one more client, then stop and show the richest.
+                    if (thinRetries-- <= 0) break
                 }
+                val filled = best
+                if (filled != null && filled.cards.size >= feedFloor) {
+                    feedCache[cat.ifBlank { "trending" }] = CachedFeed(filled, System.currentTimeMillis())
+                    return filled
+                }
+            }
+            best?.let {
+                feedCache[cat.ifBlank { "trending" }] = CachedFeed(it, System.currentTimeMillis())
+                return it
             }
             // Every keyless browse attempt came back empty or rejected — stop paying for them.
             browseDead = true
@@ -751,7 +779,10 @@ class YouTubeTubePlugin(private val appContext: android.content.Context) {
     private val CARD_KEYS = setOf(
         "videoRenderer", "gridVideoRenderer", "compactVideoRenderer", "videoWithContextRenderer",
         "playlistVideoRenderer", "reelItemRenderer",
-        "lockupViewModel", "shortsLockupViewModel", "reelLockupTile"
+        "lockupViewModel", "shortsLockupViewModel", "reelLockupTile",
+        // The TV client's own shelves (Music/Gaming channel browse) answer only in this renderer:
+        // 10 tiles / 7 ids on Music, 82 tiles / 70 ids on Gaming, and no other renderer at all.
+        "tileRenderer"
     )
 
     /** Parse any Innertube content payload into cards, defensively: old renderers and new tiles. */
@@ -812,6 +843,13 @@ class YouTubeTubePlugin(private val appContext: android.content.Context) {
         o.optJSONObject("metadata")
             ?.optJSONObject("lockupMetadataViewModel")
             ?.let { m -> textOf(m.optJSONObject("title"))?.let { return it } }
+        // TV shelves arrive as tileRenderer, whose copy sits under tileMetadataRenderer/title; the
+        // header variant appears on carousel tiles that carry no metadata block at all.
+        o.optJSONObject("metadata")
+            ?.optJSONObject("tileMetadataRenderer")
+            ?.let { t -> textOf(t.optJSONObject("title"))?.let { return it } }
+        textOf(o.optJSONObject("header")?.optJSONObject("tileHeaderRenderer")?.optJSONObject("title"))
+            ?.let { return it }
         // Newest tiles carry only an accessibility label; better a long label than a blank card.
         val acc = o.optString("accessibilityText", "")
         return if (acc.isNotBlank() && acc.length <= 160) acc else ""
@@ -821,8 +859,15 @@ class YouTubeTubePlugin(private val appContext: android.content.Context) {
         node ?: return null
         node.optString("content", "").takeIf { it.isNotBlank() }?.let { return it }
         node.optString("simpleText", "").takeIf { it.isNotBlank() }?.let { return it }
-        node.optJSONArray("runs")?.optJSONObject(0)?.optString("text", "")
-            ?.takeIf { it.isNotBlank() }?.let { return it }
+        // Runs are fragments of one sentence ("49" + " videos"), so they are joined, not truncated to
+        // the first piece; the space already lives inside the later runs.
+        node.optJSONArray("runs")?.let { runs ->
+            val sb = StringBuilder()
+            for (i in 0 until minOf(runs.length(), 12)) {
+                runs.optJSONObject(i)?.optString("text", "")?.let { sb.append(it) }
+            }
+            sb.toString().trim().takeIf { it.isNotBlank() }?.let { return it }
+        }
         return null
     }
 
@@ -855,7 +900,23 @@ class YouTubeTubePlugin(private val appContext: android.content.Context) {
             .mapNotNull { textOf(o.optJSONObject(it)) }.firstOrNull()?.let { parts.add(it) }
         textOf(o.optJSONObject("publishedTimeText"))?.let { parts.add(it) }
         textOf(o.optJSONObject("lengthText"))?.let { parts.add(it) }
-        // New tiles put the same lines in metadata.content[].content
+        // A TV tile spells channel / views / age out as lines[], and wears its runtime as an overlay
+        // badge on the artwork instead of a lengthText field.
+        if (parts.isEmpty()) {
+            val rows = o.optJSONObject("metadata")?.optJSONObject("tileMetadataRenderer")
+                ?.optJSONArray("lines") ?: JSONArray()
+            for (i in 0 until minOf(rows.length(), 3)) {
+                val items = rows.optJSONObject(i)?.optJSONObject("lineRenderer")?.optJSONArray("items")
+                    ?: continue
+                for (j in 0 until minOf(items.length(), 4)) {
+                    val txt = textOf(
+                        items.optJSONObject(j)?.optJSONObject("lineItemRenderer")?.optJSONObject("text")
+                    )
+                    if (!txt.isNullOrBlank() && txt != "•") parts.add(txt)
+                }
+            }
+        }
+        cardDuration(o)?.let { if (!parts.contains(it)) parts.add(it) }
         if (parts.isEmpty()) {
             val rows = o.optJSONObject("metadata")
                 ?.optJSONObject("lockupMetadataViewModel")
@@ -868,6 +929,18 @@ class YouTubeTubePlugin(private val appContext: android.content.Context) {
             findStringUnder(o, "text", 0)?.let { if (!parts.contains(it)) parts.add(it) }
         }
         return parts.joinToString(" · ")
+    }
+
+    /** A TV tile wears its runtime ("34:36") as an overlay badge, not as a lengthText field. */
+    private fun cardDuration(o: JSONObject): String? {
+        val overlays = o.optJSONObject("header")?.optJSONObject("tileHeaderRenderer")
+            ?.optJSONArray("thumbnailOverlays") ?: return null
+        for (i in 0 until minOf(overlays.length(), 4)) {
+            val badge = overlays.optJSONObject(i)
+                ?.optJSONObject("thumbnailOverlayTimeStatusRenderer") ?: continue
+            textOf(badge.optJSONObject("text"))?.takeIf { it.isNotBlank() }?.let { return it }
+        }
+        return null
     }
 
     /** First non-blank string stored under [key] anywhere below this node. Bounded on purpose. */

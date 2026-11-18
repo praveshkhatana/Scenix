@@ -10,6 +10,9 @@ edits flagged IN FLIGHT in §5 (`LocalHub.kt`, `AddonClient.kt`, `HubDiscovery.k
 `hub/core/discovery.js`, …); other agents are moving that tree right now, so a number may drift by a few lines. Where a
 rule changed between HEAD and the working tree, the row says which is which. I edited nothing but this file.
 
+The adoption-lens companion — surface by surface, where this product can be *better* than Stremio for an ordinary
+household and what the next small move is on each — is [BETTER-THAN-STREMIO.md](BETTER-THAN-STREMIO.md).
+
 ## 0. Executive summary
 
 - The two backends already speak **one contract**: `hub/index.js:9-15` documents `/app/v1/*` as the product API, and
