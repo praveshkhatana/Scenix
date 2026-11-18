@@ -1199,7 +1199,9 @@ class LocalHub private constructor(context: Context) {
      * word once more before it is shown, so an addon that ignored the filter cannot pass its front page off
      * as a category. A tile's slug ("sci-fi") is resolved back to the spelling the addons filter on
      * ("Sci-Fi") through the library's own words first, because a spelling mismatch would otherwise answer
-     * zero for the wrong reason.
+     * zero for the wrong reason. That lookup happens twice over: the library's spelling first, because it
+     * is free and instant, and then each catalogue's own declared option list, because the request planner
+     * refuses an extra value the manifest never offered.
      */
     fun genreJson(name: String, profileId: String?): JSONObject {
         val want = name.trim()
@@ -1224,9 +1226,14 @@ class LocalHub private constructor(context: Context) {
                 val type = communityType(s(c, "type", "")) ?: continue
                 val catalogId = s(c, "id", "")
                 if (catalogId.isBlank() || asked >= GENRE_CATALOGS_PER_ADDON) continue
+                // Ask in the words this addon publishes. A tile carries a slug ("sci-fi"); Cinemeta filters
+                // its shelf on "Sci-Fi"; and the request planner refuses an extra value the manifest did
+                // not declare, so an undeclared question would come back as an unfiltered shelf. The
+                // catalogue's own option list is what resolves one spelling into the other.
+                val ask = declaredGenreOption(c, key, display) ?: continue
                 asked++
                 val metas = addons.catalog(
-                    am, type, catalogId, "genre=$display", wait = false, ttlMs = ttlMs(),
+                    am, type, catalogId, "genre=$ask", wait = false, ttlMs = ttlMs(),
                 ) ?: continue
                 for (item in itemsFromMetas(metas, am, type)) {
                     if (item.genres.any { g -> g.trim().lowercase() == key }) found.add(item)
@@ -1240,6 +1247,33 @@ class LocalHub private constructor(context: Context) {
         return JSONObject()
             .put("genre", want)
             .put("items", JSONArray(items.map { itemJson(it) }))
+    }
+
+    /**
+     * The value to put after `genre=` for one catalogue declaration: the addon's own option that answers
+     * to the requested genre, or [fallback] when the catalogue declares a genre extra without listing its
+     * options. Null means this catalogue cannot be asked — it publishes no genre extra, or it publishes one
+     * whose options do not contain this genre. Guessing past that is how a category page ends up showing a
+     * front shelf wearing a genre's name.
+     */
+    private fun declaredGenreOption(catalog: JSONObject, wantKey: String, fallback: String): String? {
+        val extras = catalog.optJSONArray("extra") ?: catalog.optJSONArray("extras") ?: return null
+        for (i in 0 until extras.length()) {
+            val e = extras.optJSONObject(i) ?: continue
+            if (s(e, "name", s(e, "key", "")).trim().lowercase() != "genre") continue
+            val options = jsonStrings(e.optJSONArray("options"))
+            if (options.isEmpty()) return fallback.trim()
+            return options.firstOrNull { genreWordsMatch(it, wantKey) }?.trim()
+        }
+        return null
+    }
+
+    /** "Sci-Fi" against "sci-fi", and "Fantasy" against "fantasy": the same category as a tile spells it. */
+    private fun genreWordsMatch(value: String, wantKey: String): Boolean {
+        val got = value.trim().lowercase()
+        if (got == wantKey) return true
+        val compact = got.replace(Regex("[^a-z0-9]+"), "")
+        return compact.isNotEmpty() && compact == wantKey.replace(Regex("[^a-z0-9]+"), "")
     }
 
     /**
