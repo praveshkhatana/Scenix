@@ -128,7 +128,7 @@ class DebridActivity : Activity() {
             startActivityForResult(
                 Intent(this, TextEntryActivity::class.java)
                     .putExtra(TextEntryActivity.EXTRA_TITLE, "Debrid token")
-                    .putExtra(TextEntryActivity.EXTRA_HINT, "Paste the private API token"),
+                    .putExtra(TextEntryActivity.EXTRA_HINT, "Type or paste the private API token"),
                 REQ_TOKEN,
             )
         }

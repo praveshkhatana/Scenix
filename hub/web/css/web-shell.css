@@ -336,7 +336,7 @@
     --t-explore: max(13.5px, calc(18px * var(--s))) !important;
     --t-caption: max(13.5px, calc(19px * var(--s))) !important;
     --t-meta: max(12.5px, calc(17px * var(--s))) !important;
-    --t-badge: max(11px, calc(15px * var(--s))) !important;
+    --t-badge: max(12px, calc(15px * var(--s))) !important;
     --t-li: max(15.5px, calc(22px * var(--s))) !important;
     --t-li-meta: max(13px, calc(20px * var(--s))) !important;
     --t-readout: max(14px, calc(20px * var(--s))) !important;
@@ -386,7 +386,7 @@
      clear a caption sitting under the art, so it keeps a real floor.
      `min-height` on an empty rail is documented in app.css as having to stay in step with this padding. */
   .cards {
-    padding: calc(10px * var(--s)) var(--gutter) clamp(38px, 10vw, 56px);
+    padding: calc(10px * var(--s)) var(--gutter) clamp(44px, 12vw, 60px);
     /* A flick should end on a tile, not across two. Proximity rather than mandatory: a shelf that ends
        mid-card because there is nothing left to snap to must stay that way. */
     scroll-snap-type: x proximity;
@@ -396,7 +396,7 @@
   }
   .cards > .card, .episodes > .ep, .home-chips > .home-chip { scroll-snap-align: start; }
   .episodes, .home-chips { scroll-snap-type: x proximity; scroll-padding-inline: var(--gutter); }
-  .cards:empty { min-height: calc(var(--card-h, 0px) + 10px * var(--s) + clamp(38px, 10vw, 56px)); }
+  .cards:empty { min-height: calc(var(--card-h, 0px) + 10px * var(--s) + clamp(44px, 12vw, 60px)); }
   .row > h3 { margin-bottom: calc(10px * var(--s)); }
   .rows { padding-bottom: calc(24px * var(--s)); }
 
@@ -410,7 +410,21 @@
 
   /* ---- the bar ---- */
   .nav { gap: calc(4px * var(--s)); padding-left: calc(var(--gutter) * .55); padding-right: calc(var(--gutter) * .55); }
-  .nav-items { scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+  /* app.css squeezes the eight destinations into whatever the bar is wide instead of letting the strip
+     scroll: the items shrink to 44 px each while their labels refuse to wrap, so a phone reads
+     "MoviesSeries GamesLive TVMy list" — nine words printed over each other. A touch strip keeps its own
+     widths, breathes between them, and scrolls. The home bar's section chips had the same squeeze. */
+  .nav-items { gap: calc(6px * var(--s)); }
+  .nav-items > .nav-item { flex: 0 0 auto; }
+  .screen.home .home-owned-nav .home-owned-sections { gap: calc(6px * var(--s)); }
+  .screen.home .home-owned-nav .home-owned-sections > * { flex: 0 0 auto; }
+  .nav-items {
+    scrollbar-width: none; -webkit-overflow-scrolling: touch;
+    /* The bar holds eight destinations and a phone fits five; a tab that fades at the edge reads as
+       "there is more here" where a hard cut reads as "the page is broken". */
+    -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 26px), rgba(0, 0, 0, 0));
+            mask-image: linear-gradient(90deg, #000 calc(100% - 26px), rgba(0, 0, 0, 0));
+  }
   .nav-item {
     font-size: max(13.5px, calc(15px * var(--s)));
     padding: calc(7px * var(--s)) clamp(8px, 2.4vw, 14px);
@@ -425,6 +439,55 @@
     height: clamp(200px, 46svh, calc(var(--billboard-h) + 158px * var(--s))) !important;
   }
   .detail-hero { height: clamp(200px, 44svh, calc(760px * var(--s))); }
+  /* The hero's words hang off the bottom of a box the packs size in canvas pixels — ps5 anchors them
+     `calc(150px + …)` above the base of a 790 px billboard. When the box is capped to the phone viewport the
+     text block does not shrink with it: measured at 390x844 the stack is 593 px tall inside a 388 px hero, so
+     its first 241 px sat above the top of the artwork, on top of the brand wordmark and the utility bar.
+     The block is pinned inside the box instead, with a height budget that leaves the bar clear. */
+  /* A phone hero puts its words on top of whatever the artwork is doing at the top of the frame, which on a
+     bright sky or a white title card leaves the bar's chips unreadable. One gradient band, the same depth as
+     the bar, is what a television gets from its own 790 px of darkened artwork. */
+  .billboard::before, .home-billboard::before {
+    content: ''; position: absolute; left: 0; right: 0; top: 0; z-index: 3; pointer-events: none;
+    height: var(--hero-clear);
+    background: linear-gradient(180deg, rgba(0, 0, 0, .58) 0%, rgba(0, 0, 0, .18) 60%, rgba(0, 0, 0, 0) 100%);
+  }
+  :root { --hero-clear: calc(var(--nav-h) + 30px); }
+  .bb {
+    left: var(--gutter); right: var(--gutter); width: auto;
+    top: auto; bottom: clamp(12px, 4svh, 40px) !important;
+    max-height: calc(100% - var(--hero-clear) - clamp(12px, 4svh, 40px));
+  }
+  .bb .logo { width: auto; max-width: min(62vw, 320px); max-height: clamp(44px, 12svh, 86px); }
+  .bb .sub { margin-top: calc(8px * var(--s)); max-width: none; }
+  .bb .bb-cast { margin-top: calc(6px * var(--s)); }
+  /* Three full-width stacked buttons measured 252 px of the hero on a phone. They become one wrapping row,
+     which is what a thumb reaches for: Play first, then the rest. */
+  .bb-btns { display: flex; flex-wrap: wrap; align-items: center; gap: calc(8px * var(--s)); margin-top: calc(10px * var(--s)); }
+  .bb-btns .btn { flex: 1 1 96px; min-width: 0; padding: calc(12px * var(--s)) calc(14px * var(--s)); }
+  /* Home carries its own bar inside the page on the packs that own their navigation, and at television sizes
+     that bar is two bands tall — the wordmark on one line, the section chips and quick actions under it. Over a
+     phone hero those 121 px of chrome sit on top of the title artwork: "ALL MOVIES SERIES LIVE" was being read
+     through the WILDWOOD logotype. The duplicate wordmark goes, for the same reason app.css hides `.brand`
+     below 760 px, and what is left becomes one scrolling line that the hero's own clearance already accounts
+     for. */
+  .screen.home .home-owned-nav.nav {
+    display: flex; flex-wrap: nowrap; align-items: center; justify-content: space-between;
+    gap: calc(8px * var(--s)); height: var(--nav-h);
+  }
+  .screen.home .home-owned-nav .home-owned-sections { order: 1; }
+  .screen.home .home-owned-nav .home-owned-utilities { order: 2; }
+  .screen.home .home-owned-nav .home-owned-brand { display: none; }
+  .screen.home .home-owned-nav .home-owned-sections { flex: 1 1 auto; min-width: 0; }
+  .screen.home .home-owned-nav .home-owned-utilities { flex: none; }
+
+  /* The first shelf slides up under the billboard so its heading reads as part of the artwork. That needs the
+     artwork to have room to give: ps5 pulls 36 canvas px, the base sheet 60. Against a capped hero the shelf
+     landed on the hero's own credit line, which is why "Continue watching" printed straight through
+     "Oct 2026 · Animation · 2h 12m". On a phone the shelves simply start below the hero. */
+  :root { --hero-pull: 0px !important; }
+  .rows.pulled { margin-top: 0 !important; }
+
   /* Split detail packs start their words at 420 canvas px to clear an editorial poster; at --s 0.72 that is
      a 302 px left margin on a 390 px screen, leaving one word per line. The poster stays, sized to the
      viewport, and the words move beside it instead of behind it. */
@@ -458,6 +521,13 @@
 
 @media (max-width: 620px) {
   :root { --m-cols: 2; }
+  /* Below two hands' width the hero keeps what a viewer decides with: artwork, title, rating, one line of
+     synopsis, the actions. The recommendation kicker and the cast credit line are the first things a phone
+    viewer stops reading, and they were costing three lines of an already full hero. */
+  .bb .kicker, .bb-cast, .bb-meta { display: none; }
+  .bb .logo { max-height: clamp(40px, 10svh, 64px); }
+  .bb-btns .btn { min-height: var(--touch-min); padding: calc(9px * var(--s)) calc(12px * var(--s)); }
+  .bb .sub { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
   /* One-handed: the shelf title and its "Explore all" verb share a line that was measured for a remote. */
   .row > h3 { font-size: max(16px, var(--t-row-title)); gap: calc(8px * var(--s)); }
   .bb-btns { gap: calc(8px * var(--s)); }
@@ -469,8 +539,29 @@
 @media (hover: none) and (pointer: coarse) {
   .card .ctitle { opacity: 1; transform: none; }
   .card .art.has-logo .clogo, .card .art .clogo { opacity: 1; transform: none; }
+  /* app.css hides a written title when the artwork carries the logo, but only through
+     `.art.has-logo + .ctitle`, which is not how js/plugins.js nests them: the logo is a child of the art and
+     the written title follows it inside the same box. On a touchscreen both were revealed at once, so every
+     branded card read its own name twice, in two typefaces, on top of itself. The artwork wins. */
+  .card:has(.art.has-logo) .ctitle { display: none; }
   /* A card with no title in the art keeps the caption under it visible rather than invisible. */
   .card:not(:has(.ctitle)):not(:has(.cname)) .cap { opacity: 1; transform: none; }
+  /* "95m left" is pinned to the bottom edge of the card because on a television nothing else is ever painted
+     there. Here it landed exactly on the title band, so it moves under the art, into the rail's own padding. */
+  .card:not(:has(.cap)) .now { top: 100%; bottom: auto; margin-top: calc(4px * var(--s)); }
+
+  /* Each portrait carries its own Edit control, and on a television it exists only while that face holds
+     focus: `opacity: 0; pointer-events: none` otherwise. On a touchscreen nothing ever holds focus, so the
+     control was permanently invisible and permanently un-tappable — a phone viewer could not reach profile
+     settings, lock a kids profile or delete one at all. It is given a home on the face instead of floating
+     below it, where it would have needed the row's full gap to stay on screen. */
+  .avatar .pedit {
+    opacity: 1; pointer-events: auto;
+    transform: translateX(-50%);
+    top: calc(8px * var(--s)); bottom: auto;
+    min-height: var(--touch-min); padding: calc(8px * var(--s)) calc(14px * var(--s));
+  }
+  .avatar .pedit.foc { transform: translateX(-50%); }
 }
 
 /* The gate the household meets first. `.pfs` is a single row of 280-canvas-px portraits with 72 px of air
@@ -480,7 +571,145 @@
    measured against the viewport here too, the row is allowed to wrap, and the wordmark clears the safe area. */
 @media (max-width: 900px) {
   .pwrap { --avatar: min(calc(38vw), calc(280px * var(--s))); }
-  .pfs { flex-wrap: wrap; justify-content: center; gap: clamp(10px, 3.2vw, 24px); }
+  .pfs {
+    flex-wrap: wrap; justify-content: center; gap: clamp(10px, 3.2vw, 24px);
+    /* A grid item sizes to its own max-content width, which is why `flex-wrap` alone never wrapped this row:
+       the row stayed 462 px wide on a 360 px screen. Give it the screen and it wraps on its own. */
+    width: calc(100vw - 2 * var(--gutter)); max-width: 660px;
+  }
+  /* js/screens/profiles.js keeps the focused face centred by writing an inline `translateX` onto the row.
+     On a television that is how a five-metre viewer tracks which face is selected; here it wrote
+     `translateX(120px)` onto a row that already fits the screen, which pushed a whole column of faces past
+     the right edge. The row is already centred, so on a phone it stays where it is laid out. */
+  .pfs { transform: none !important; }
+  .avatar.keep { transform: none; }
+  .avatar .pc, .avatar .pini { min-width: 24px; min-height: 24px; }
   .avatar .a { border-radius: clamp(10px, 3vw, 18px); }
   .pbrand { top: calc(env(safe-area-inset-top, 0px) + 16px); }
+}
+
+  /* Both the add-profile form and the search screen type through an on-screen remote keyboard whose rows are
+     counted out in canvas pixels: ten 72 px columns plus gaps is 780 px against a 390 px phone, so every row
+     lost its last five keys off the right edge with nothing to scroll them back — a phone viewer could type
+     some names but never the letters that lived past column 7. The rows now divide the width the phone has
+     and each key keeps a thumb-sized height. */
+  /* Add-a-profile is two columns on a television: the face being built on the left, the keypad and the
+     questions on the right. That left column is 400 canvas px wide, which on a phone leaves roughly thirty
+     pixels for everything else — the instructions came out one word per line and the keyboard fell off the
+     right edge. On a phone it is one column, in reading order: the face, then what it asks, then the keys
+     that answer. */
+  .padd-top { flex-direction: column; align-items: stretch; gap: calc(20px * var(--s)); }
+  .padd-left { width: 100%; }
+  .padd-tile { align-self: center; }
+
+  .kbd { gap: calc(5px * var(--s)); }
+  /* Dividing the row into equal fractions is what fits, but a row of twenty letters then hands each key
+     16 px — narrower than a thumb. Keys keep a floor wide enough to press and wrap onto another line when a
+     row genuinely cannot fit. */
+  .kbd .kr {
+    display: flex; flex-wrap: wrap; justify-content: center; align-items: center;
+    width: 100%; max-width: 560px; justify-self: center; gap: calc(5px * var(--s));
+  }
+  .kbd .key {
+    flex: 0 1 auto; width: clamp(29px, 7.7vw, 52px); height: clamp(44px, 8svh, 56px);
+    font-size: max(15px, calc(20px * var(--s)));
+  }
+  .kbd .key.wide { width: clamp(66px, 17vw, 108px); }
+  .search .kbd .key { height: clamp(44px, 7svh, 50px); }
+  /* A `big` action button is sized by its padding, which shrinks with the canvas: at a tablet width the same
+     button measured 160 x 36. Every action keeps a thumb-height here; televisions keep what they had. */
+  .btn, .btn.big { min-height: var(--touch-min); }
+  .sugbtn { min-height: var(--touch-min); padding: calc(9px * var(--s)) calc(13px * var(--s)); }
+
+/* ---- text floors: every rule this app sets with bare canvas pixels -------------------------------
+   Most type in this stylesheet family is sized from a `--t-*` token and is floored above. Not all of it is:
+   80 rules across app.css, screens.css, hero.css and packs.css write `font-size: calc(Npx * var(--s))`
+   directly. Those are the sizes that measured 7.5 px and 9 px on a tablet-sized window (768x1024 gives
+   --s 0.5, because scale is min(w/1920, h/1080) with no floor above 760 px wide), including card names,
+   settings notes, episode numbers, PIN keys and the search keyboard. Each rule below mirrors the original
+   selector exactly — so it wins only by cascade order, never by a specificity fight — and keeps the
+   theme's own size wherever it is already big enough. Badge glyphs inside fixed circles keep a lower floor
+   so they cannot burst their box.
+   ----------------------------------------------------------------------------------------------- */
+@media (max-width: 900px) {
+  .ply-ghost { font-size: max(14px, calc(30px * var(--s))); }
+  .ply-title .pt { font-size: max(14px, calc(30px * var(--s))); }
+  body.kids .row > h3 { font-size: max(14px, calc(30px * var(--s))); }
+  .episodes.h .ep .epn { font-size: max(14px, calc(26px * var(--s))); }
+  .p9 .key { font-size: max(14px, calc(26px * var(--s))); }
+  .padd-fact > h3 { font-size: max(14px, calc(26px * var(--s))); }
+  .padd-langs > h3 { font-size: max(14px, calc(26px * var(--s))); }
+  .settings-pane .li .lname , .channel-manager .li .lname , .psheet .li .lname , .padd .li .lname { font-size: max(14px, calc(26px * var(--s))); }
+  .source-directory-card-name { font-size: max(13px, calc(25px * var(--s))); }
+  .card.seeall .seeall-t { font-size: max(13px, calc(24px * var(--s))); }
+  .detail .seasonpick .lname { font-size: max(13px, calc(24px * var(--s))); }
+  .episodes.v .en { font-size: max(13px, calc(24px * var(--s))); }
+  .kbd .key { font-size: max(13px, calc(24px * var(--s))); }
+  .ply-zap .nm { font-size: max(13px, calc(24px * var(--s))); }
+  .settings-pane .li .lv , .channel-manager .li .lv , .psheet .li .lv , .padd .li .lv { font-size: max(13px, calc(24px * var(--s))); }
+  .detail-body .blurb { font-size: max(13px, calc(23px * var(--s))); }
+  .avpick .who { font-size: max(13px, calc(22px * var(--s))); }
+  .detail .seasonpick .lv { font-size: max(13px, calc(22px * var(--s))); }
+  .episodes.h .ep .nostill { font-size: max(13px, calc(22px * var(--s))); }
+  .episodes.v .epart.nostill { font-size: max(13px, calc(22px * var(--s))); }
+  .manage { font-size: max(13px, calc(22px * var(--s))); }
+  .mclose { font-size: max(13px, calc(22px * var(--s))); }
+  .firstrun .fr-step i { font-size: max(13px, calc(21px * var(--s))); }
+  .iconbtn { font-size: max(13px, calc(21px * var(--s))); }
+  .ply-chip { font-size: max(13px, calc(21px * var(--s))); }
+  .ply-panel .small { font-size: max(13px, calc(21px * var(--s))); }
+  .detail .sect-empty p { font-size: max(13px, calc(20px * var(--s))); }
+  .detail-body .trend , .bb .trend { font-size: max(13px, calc(20px * var(--s))); }
+  .detail-hero .trend { font-size: max(13px, calc(20px * var(--s))); }
+  .dh-rating b { font-size: max(13px, calc(20px * var(--s))); }
+  .kbd .key.wide { font-size: max(13px, calc(20px * var(--s))); }
+  .mbox p { font-size: max(13px, calc(20px * var(--s))); }
+  .p9 .key.sm { font-size: max(13px, calc(20px * var(--s))); }
+  .ply-hud .ps { font-size: max(13px, calc(20px * var(--s))); }
+  .ply-status { font-size: max(13px, calc(20px * var(--s))); }
+  .search .kbd .key { font-size: max(13px, calc(20px * var(--s))); }
+  .avatar .nm { font-size: max(13px, calc(19px * var(--s))); }
+  .avatar .pini { font-size: max(13px, calc(19px * var(--s))); }
+  .card .ctitle { font-size: max(13px, calc(19px * var(--s))); }
+  .episodes.v .esy { font-size: max(13px, calc(19px * var(--s))); }
+  .firstrun .kicker { font-size: max(13px, calc(19px * var(--s))); }
+  .matbox { font-size: max(13px, calc(19px * var(--s))); }
+  .mbox .err { font-size: max(13px, calc(19px * var(--s))); }
+  .mbox .wnote { font-size: max(13px, calc(19px * var(--s))); }
+  .nextup .nx { font-size: max(13px, calc(19px * var(--s))); }
+  .ply-title .ps { font-size: max(13px, calc(19px * var(--s))); }
+  .psheet .li .btn { font-size: max(13px, calc(19px * var(--s))); }
+  .rate { font-size: max(13px, calc(19px * var(--s))); }
+  .settings-pane .sgroup > h3 { font-size: max(13px, calc(19px * var(--s))); }
+  .times { font-size: max(13px, calc(19px * var(--s))); }
+  .avatar .pedit { font-size: max(13px, calc(18px * var(--s))); }
+  .avhint { font-size: max(13px, calc(18px * var(--s))); }
+  .detail-body .kicker , .bb .kicker { font-size: max(13px, calc(18px * var(--s))); }
+  .detail-hero .kicker , .detail-hero .trend { font-size: max(13px, calc(18px * var(--s))); }
+  .detail-loading .dl-text { font-size: max(13px, calc(18px * var(--s))); }
+  .firstrun .fr-step span { font-size: max(13px, calc(18px * var(--s))); }
+  .genre-art .gcount { font-size: max(13px, calc(18px * var(--s))); }
+  .mbox.pin .key.sm { font-size: max(13px, calc(18px * var(--s))); }
+  .ply-loadtext { font-size: max(13px, calc(18px * var(--s))); }
+  .settings-pane .sgroup > p.note { font-size: max(13px, calc(18px * var(--s))); }
+  .whint { font-size: max(13px, calc(18px * var(--s))); }
+  .bb .why { font-size: max(13px, calc(17px * var(--s))); }
+  .pmark span { font-size: max(13px, calc(17px * var(--s))); }
+  .settings-pane .li .lname { font-size: max(13px, calc(17px * var(--s))); }
+  .avatar .pc { font-size: max(12.5px, calc(16px * var(--s))); }
+  .avmore { font-size: max(12.5px, calc(16px * var(--s))); }
+  .card.seeall .seeall-n { font-size: max(12.5px, calc(16px * var(--s))); }
+  .avatar-chip .a .ini { font-size: max(12.5px, calc(15px * var(--s))); }
+  .avcred { font-size: max(12.5px, calc(15px * var(--s))); }
+  .avface span { font-size: max(12.5px, calc(15px * var(--s))); }
+  .avlabel { font-size: max(12.5px, calc(15px * var(--s))); }
+  .cast .role { font-size: max(12.5px, calc(15px * var(--s))); }
+  .mrow .pc { font-size: max(12.5px, calc(15px * var(--s))); }
+  .pcadv { font-size: max(12.5px, calc(15px * var(--s))); }
+  .pccert { font-size: max(12.5px, calc(15px * var(--s))); }
+  .search .kbd .key.wide { font-size: max(12.5px, calc(15px * var(--s))); }
+  .settings-rail .sitem { font-size: max(12.5px, calc(15px * var(--s))); }
+  .plive { font-size: max(11.5px, calc(13px * var(--s))); }
+  .settings-pane .li .lv { font-size: max(11.5px, calc(13px * var(--s))); }
+  .settings-pane .li .note { font-size: max(11.5px, calc(13px * var(--s))); }
 }

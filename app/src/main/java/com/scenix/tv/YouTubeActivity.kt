@@ -3,7 +3,9 @@ package com.scenix.tv
 import android.app.Activity
 import android.content.Intent
 import android.graphics.Color
+import android.net.Uri
 import android.os.Bundle
+import android.util.Log
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -20,6 +22,8 @@ import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.dash.DashMediaSource
+import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.source.MergingMediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.ui.PlayerView
@@ -51,6 +55,17 @@ class YouTubeActivity : Activity() {
 
     /** Which half of this screen is on top; BACK from the player returns to the grid, not out. */
     private var mode = MODE_BROWSE
+
+    /**
+     * The copies YouTube offered for what is on screen, best first, and which one is loaded now.
+     * When Media3 fails on one, the listener moves to the next instead of ending the video.
+     */
+    private var playQueue: List<YtStream> = emptyList()
+    // The video currently in the player, so a total failure can still be handed to another YouTube app.
+    private var playingId: String = ""
+    private var playIdx = 0
+    private var playerView: PlayerView? = null
+    private var playLabel: TextView? = null
 
     private var category = "trending"
     private var cards: List<YtCard> = emptyList()
@@ -84,6 +99,11 @@ class YouTubeActivity : Activity() {
     private fun showBrowse() {
         mode = MODE_BROWSE
         releasePlayer()
+        // The player screen's views are about to be replaced; drop them so a later card builds fresh.
+        playerView = null
+        playLabel = null
+        playQueue = emptyList()
+        playIdx = 0
         val theme = app.theme
 
         // Tile geometry comes from the active pack so this grid matches every other rail; a 16:9
@@ -425,16 +445,18 @@ class YouTubeActivity : Activity() {
         setNote("Preparing ${card.title.take(48)}…")
         val gen = ++playGen
         Thread({
-            val stream = tube.streamFor(card.videoId)
+            val queue = tube.candidatesFor(card.videoId, MAX_TRIES)
             runOnUiThread {
                 if (isFinishing || gen != playGen || mode != MODE_BROWSE) { resolving = false; return@runOnUiThread }
                 resolving = false
-                if (stream.url.isBlank()) {
-                    // Honest, and the grid stays where it was: no crash, no blank screen.
-                    setNote(stream.error.ifBlank { "No playable copy of this video." })
+                if (queue.isEmpty()) {
+                    // Nothing came back keyless. Rather than resolve a second time on the UI thread,
+                    // offer the player this TV already has; if there is none, say so and keep the grid.
+                    if (handOffToExternalPlayer(card.videoId)) return@runOnUiThread
+                    setNote("No playable copy of this video — try another, or press Search.")
                     return@runOnUiThread
                 }
-                openPlayer(stream, card.title)
+                openPlayer(queue, card.title, card.videoId)
             }
         }, "scenix-tube-resolve").apply { isDaemon = true }.start()
     }
@@ -450,68 +472,153 @@ class YouTubeActivity : Activity() {
         resolving = true
         val gen = ++playGen
         Thread({
-            val stream = tube.streamFor(videoId)
+            val queue = tube.candidatesFor(videoId, MAX_TRIES)
             runOnUiThread {
                 if (isFinishing || gen != playGen) return@runOnUiThread
                 resolving = false
-                if (stream.url.isBlank()) {
+                if (queue.isEmpty()) {
                     showBrowse()
-                    setNote(stream.error.ifBlank { "Nothing playable for that link." })
+                    if (handOffToExternalPlayer(videoId)) return@runOnUiThread
+                    setNote("Nothing playable for that link.")
                     return@runOnUiThread
                 }
-                openPlayer(stream, title)
+                openPlayer(queue, title, videoId)
             }
         }, "scenix-tube-resolve").apply { isDaemon = true }.start()
     }
 
-    /** The playback half: PlayerView + Media3, unchanged in shape from the link-only version. */
-    private fun openPlayer(s: YtStream, title: String) {
-        mode = MODE_PLAYER
-        val theme = app.theme
-        val root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
-        val view = PlayerView(this).apply {
-            useController = true
-            controllerAutoShow = true
-            setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
-            setShutterBackgroundColor(Color.BLACK)
-        }
-        root.addView(view, FrameLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-        val label = Views.text(app, "li", 20f, Color.WHITE, title.ifBlank { "YouTube" }, bold = true)
-        label.setPadding(theme.px(36f), theme.px(24f), theme.px(36f), 0)
-        label.setShadowLayer(theme.px(8f).toFloat(), 0f, 0f, Color.BLACK)
-        root.addView(label, FrameLayout.LayoutParams(
-            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
-        ).apply { gravity = Gravity.TOP or Gravity.START })
-        setContentView(root)
+    /**
+     * The playback half: one PlayerView, and a queue of copies to load into it. The shape is the same
+     * as the link-only version; what is new is that a failure moves to the next copy instead of
+     * ending the video.
+     */
+    private fun openPlayer(queue: List<YtStream>, title: String, videoId: String = "") {
+        playQueue = queue
+        playingId = videoId
+        playIdx = 0
+        if (mode != MODE_PLAYER || playerView == null) {
+            mode = MODE_PLAYER
+            val theme = app.theme
+            val root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
+            val view = PlayerView(this).apply {
+                useController = true
+                controllerAutoShow = true
+                setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
+                setShutterBackgroundColor(Color.BLACK)
+            }
+            playerView = view
+            root.addView(view, FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+            val label = Views.text(app, "li", 20f, Color.WHITE, title.ifBlank { "YouTube" }, bold = true)
+            label.setPadding(theme.px(36f), theme.px(24f), theme.px(36f), 0)
+            label.setShadowLayer(theme.px(8f).toFloat(), 0f, 0f, Color.BLACK)
+            playLabel = label
+            root.addView(label, FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { gravity = Gravity.TOP or Gravity.START })
+            setContentView(root)
 
-        val p = ExoPlayer.Builder(this).build()
-        view.player = p
-        player = p
+            releasePlayer()
+            val p = ExoPlayer.Builder(this).build()
+            player = p
+            view.player = p
+            // One listener for the life of the screen: it is what turns a refused copy into the next try.
+            p.addListener(object : Player.Listener {
+                override fun onPlayerError(error: PlaybackException) {
+                    Log.w(TAG, "tube: playback failed on copy ${playIdx + 1}: ${error.errorCodeName}")
+                    onCandidateFailed(error.errorCodeName)
+                }
+            })
+        } else {
+            playLabel?.text = title.ifBlank { "YouTube" }
+        }
+        playCurrent("")
+    }
+
+    /** Load the copy at [playIdx]. `progress`, when set, explains the move to the viewer. */
+    private fun playCurrent(progress: String) {
+        val p = player ?: return
+        val s = playQueue.getOrNull(playIdx) ?: return
+        if (progress.isNotBlank()) playLabel?.text = progress
 
         // YouTube stream URLs are picky about the caller: they answer 403 to a default agent.
         val http = DefaultHttpDataSource.Factory()
-            .setUserAgent("Mozilla/5.0 (SMART-TV; Linux; Tizen 6.5) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0")
+            .setUserAgent(PLAYER_UA)
             .setAllowCrossProtocolRedirects(true)
             .setConnectTimeoutMs(15_000)
             .setReadTimeoutMs(20_000)
-        val factory = ProgressiveMediaSource.Factory(http)
-        val video = factory.createMediaSource(MediaItem.fromUri(s.url))
-        val source = if (s.audioUrl.isNotBlank()) {
-            // Innertube's adaptive copies carry picture and sound apart; merging them is the difference
-            // between a watchable video and a silent one.
-            MergingMediaSource(video, factory.createMediaSource(MediaItem.fromUri(s.audioUrl)))
-        } else video
-        p.setMediaSource(source)
-        p.prepare()
-        p.playWhenReady = true
-        p.addListener(object : Player.Listener {
-            override fun onPlayerError(error: PlaybackException) {
-                label.text = "Playback failed: ${error.errorCodeName}. " +
-                    "This copy needs a decoder this TV does not have — press BACK to go back to the grid."
-                label.visibility = View.VISIBLE
+        try {
+            val source = when (s.kind) {
+                // A master manifest already carries audio and adapts quality by itself, so it goes to
+                // the Media3 module that understands it rather than being read as one file.
+                "hls" -> HlsMediaSource.Factory(http).createMediaSource(MediaItem.fromUri(s.url))
+                "dash" -> DashMediaSource.Factory(http).createMediaSource(MediaItem.fromUri(s.url))
+                else -> {
+                    val f = ProgressiveMediaSource.Factory(http)
+                    val video = f.createMediaSource(MediaItem.fromUri(s.url))
+                    if (s.audioUrl.isNotBlank()) {
+                        // Innertube's adaptive copies carry picture and sound apart; merging them is the
+                        // difference between a watchable video and a silent one.
+                        MergingMediaSource(video, f.createMediaSource(MediaItem.fromUri(s.audioUrl)))
+                    } else video
+                }
             }
-        })
+            p.setMediaSource(source)
+            p.prepare()
+            p.playWhenReady = true
+        } catch (t: Throwable) {
+            Log.w(TAG, "tube: could not load copy ${playIdx + 1}", t)
+            onCandidateFailed(t.javaClass.simpleName)
+        }
+    }
+
+    /**
+     * Media3 refused this copy. Move to the next candidate YouTube offered — at most [MAX_TRIES] in
+     * total — and when those run out, say so plainly instead of quoting YouTube's web-page wording.
+     */
+    private fun onCandidateFailed(code: String) {
+        if (mode != MODE_PLAYER) return
+        val next = playIdx + 1
+        if (next < playQueue.size) {
+            playIdx = next
+            val s = playQueue[next]
+            playCurrent("That copy failed ($code) — trying ${s.label.ifBlank { "another" }} " +
+                "(${next + 1} of ${playQueue.size})…")
+            return
+        }
+        // Our own copy of YouTube gave up. This TV already runs SmartTube for YouTube, and that app
+        // carries a signed-in player we cannot reproduce keyless — so hand the link over instead of
+        // leaving the viewer at a dead screen.
+        if (playingId.isNotBlank() && handOffToExternalPlayer(playingId)) return
+        playLabel?.text = "YouTube refused this video — none of the ${playQueue.size} copies it offered " +
+            "would play ($code). Press BACK to go back to the grid."
+        releasePlayer()
+        playerView?.player = null
+    }
+
+    /** Apps on this TV that play a plain YouTube link properly. Measured on the BRAVIA: an implicit
+     *  VIEW with setPackage does not resolve (SmartTube only claims those links while it is set as the
+     *  system's YouTube handler), so both the package and its entry activity are named. */
+    private val externalPlayers = listOf(
+        "org.smarttube.stable" to "com.liskovsoft.smartyoutubetv2.tv.ui.main.SplashActivity",
+        "org.smarttube" to "com.liskovsoft.smartyoutubetv2.tv.ui.main.SplashActivity",
+    )
+
+    private fun handOffToExternalPlayer(videoId: String): Boolean {
+        val link = Uri.parse("https://www.youtube.com/watch?v=$videoId")
+        for ((pkg, entry) in externalPlayers) {
+            val intent = Intent(Intent.ACTION_VIEW, link).setClassName(pkg, entry)
+            if (intent.resolveActivity(packageManager) == null) continue
+            playLabel?.text = "Playing in ${pkg.substringAfterLast('.')}…"
+            releasePlayer()
+            playerView?.player = null
+            return try {
+                startActivity(intent); true
+            } catch (e: Exception) {
+                false
+            }
+        }
+        return false
     }
 
     /** BACK out of playback returns to the grid the viewer came from. */
@@ -555,8 +662,14 @@ class YouTubeActivity : Activity() {
         const val EXTRA_URL = "url"
         const val EXTRA_TITLE = "title"
         const val EXTRA_PROFILE = "profile"
+        private const val TAG = "ScenixTube"
         private const val MODE_BROWSE = 0
         private const val MODE_PLAYER = 1
+        /** How many copies of a video one press is allowed to try before giving up honestly. */
+        private const val MAX_TRIES = 3
+        /** YouTube answers 403 to a generic agent; a TV-shaped one gets through. */
+        private const val PLAYER_UA =
+            "Mozilla/5.0 (SMART-TV; Linux; Tizen 6.5) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0"
         /** One door for future in-app callers (detail-page trailers, share intents). */
         fun intent(activity: Activity, url: String): Intent =
             Intent(activity, YouTubeActivity::class.java).putExtra(EXTRA_URL, url)

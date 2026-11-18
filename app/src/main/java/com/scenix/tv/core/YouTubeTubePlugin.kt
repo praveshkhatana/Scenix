@@ -31,19 +31,22 @@ class YouTubeTubePlugin(private val appContext: android.content.Context) {
     private val INNERTUBE_KEY = "AIzaSyAO_FJ2SlqU8Q4STEHLGCil7_Y9_11ZcW8"
 
     /**
-     * Player clients, ordered by what they are actually worth trying. Measured keyless from this
-     * network: WEB and TVHTML5 answer HTTP 200 with a well-formed player response; IOS and ANDROID
-     * are answered HTTP 400 "Precondition check failed", so they sit last instead of first.
+     * Player clients, ordered by what they are actually worth asking. Measured on this TV and by
+     * probe: the browser families (TVHTML5, MWEB, WEB, TV_EMBEDDED, WEB_EMBED) answer HTTP 200 with
+     * the corrected per-client body, while ANDROID and IOS answer HTTP 400 "Precondition check
+     * failed" even with a minimal body and their own API keys — that is Google's gateway refusing
+     * the key/client pair, not our JSON, so no amount of body fixing unlocks them. They are out of
+     * the rotation; the browser families are what this build can actually ask.
      */
     private val CLIENTS = listOf(
-        "WEB", "TVHTML5", "MWEB", "TV_EMBEDDED", "WEB_EMBED", "ANDROID_TESTSUITE", "IOS", "ANDROID"
+        "TVHTML5", "MWEB", "WEB", "TV_EMBEDDED", "WEB_EMBED"
     )
 
     /**
      * Content clients, cheapest-first: the order worth paying for on a search/browse call. WEB is
      * first because it is the one measured answering keyless on this panel.
      */
-    private val CONTENT_CLIENTS = listOf("WEB", "MWEB", "TVHTML5", "IOS", "ANDROID")
+    private val CONTENT_CLIENTS = listOf("WEB", "MWEB", "TVHTML5")
 
     /** Real client versions per client name — a made-up version is answered 400, which cost a probe. */
     private val CLIENT_VERSIONS = mapOf(
@@ -124,14 +127,18 @@ class YouTubeTubePlugin(private val appContext: android.content.Context) {
         false
     }
 
-    /** Codec family preference for this panel: VP9 first, then AVC; HEVC only if the panel is honest. */
+    /**
+     * Codec family preference for this panel — VP9 first, then AVC; HEVC only if the panel is honest.
+     * Deliberately a small bonus (max 40) so it orders copies *inside* one reliability tier and can
+     * never lift a ciphered copy above a clean one.
+     */
     private fun codecRank(codec: String): Double = when (codec) {
-        "vp9" -> 4000.0
-        "hevc" -> 3600.0
-        "h264" -> 3400.0
+        "vp9" -> 40.0
+        "hevc" -> 36.0
+        "h264" -> 34.0
         // Reaches a real rank only when av1Capable let it past the filter above.
-        "av1" -> 3200.0
-        else -> 1000.0
+        "av1" -> 32.0
+        else -> 0.0
     }
 
     // ---- playback -----------------------------------------------------------------------------
@@ -161,22 +168,57 @@ class YouTubeTubePlugin(private val appContext: android.content.Context) {
     } ?: emptyList()
 
     /**
-     * The one answer the in-app player needs: a video URL, plus the separate audio URL Innertube
-     * serves beside it so a DASH-style video-only copy still makes a sound. Never throws; an empty
-     * `url` carries an honest `error` for the screen to print.
+     * The one answer the in-app player needs: the best of [candidatesFor]. Kept for callers that only
+     * want a single URL; an empty `url` carries an honest `error` for the screen to print.
      */
     fun streamFor(videoId: String): YtStream {
+        candidatesFor(videoId, 1).firstOrNull()?.let { return it }
         val res = resolvePlayer(videoId)
-        val parsed = res.answer ?: return YtStream(error = res.error)
-        val best = parsed.video.firstOrNull() ?: return YtStream(error = res.error)
-        return YtStream(
-            url = best.url,
-            audioUrl = if (best.hasAudio) "" else parsed.audioUrl,
-            label = best.label.ifBlank { if (best.height > 0) "${best.height}p" else best.codec },
-            codec = best.codec,
-            height = best.height,
+        return YtStream(error = res.error.ifBlank { "YouTube offered no playable copy of this video." })
+    }
+
+    /**
+     * The copies worth trying, best first. A video-only DASH copy is paired with the best audio track
+     * YouTube offered beside it so playback is not silent; a self-contained muxed copy is always kept
+     * as the last entry, because one URL that carries both tracks rescues a failed adaptive pair.
+     */
+    fun candidatesFor(videoId: String, max: Int = 3): List<YtStream> {
+        val parsed = resolvePlayer(videoId).answer ?: return emptyList()
+        // Drop copies that would play silent when a soundtrack exists to merge with.
+        val pool = parsed.video.filter { s -> s.hasAudio || parsed.audioUrl.isNotBlank() }
+            .ifEmpty { parsed.video }
+
+        fun toCandidate(s: Stream): YtStream = YtStream(
+            url = s.url,
+            audioUrl = if (s.hasAudio || s.manifest) "" else parsed.audioUrl,
+            label = s.label.ifBlank {
+                if (s.height > 0) "${s.height}p" else s.codec.ifBlank { if (s.manifest) "adaptive" else "copy" }
+            },
+            codec = s.codec,
+            height = s.height,
+            kind = when {
+                !s.manifest -> "direct"
+                s.label.equals("DASH", true) -> "dash"
+                else -> "hls"
+            },
+            ciphered = s.ciphered,
             error = ""
         )
+
+        val picked = ArrayList<YtStream>()
+        for (s in pool) {
+            if (picked.size >= max) break
+            if (s.url.isBlank() || picked.any { it.url == s.url }) continue
+            picked.add(toCandidate(s))
+        }
+        // A muxed copy carries both tracks in one URL, so it rescues a failed adaptive pair: it is
+        // worth the last slot even though its ranking put it there. Never displaces a single-shot ask.
+        val muxed = pool.firstOrNull { it.muxedItag && it.url.isNotBlank() }
+        if (muxed != null && picked.size >= 2 && picked.none { it.url == muxed.url }) {
+            if (picked.size >= max) picked.removeAt(picked.size - 1)
+            picked.add(toCandidate(muxed))
+        }
+        return picked
     }
 
     /** One player payload, rotated across clients, cached only when it actually produced streams. */
@@ -222,18 +264,20 @@ class YouTubeTubePlugin(private val appContext: android.content.Context) {
     private fun fetchPlayerResponse(videoId: String, client: String): String? {
         val body = JSONObject()
             .put("videoId", videoId)
-            .put("playbackContext", JSONObject()
+            .put("context", JSONObject().put("client", clientContext(client, "WATCH")))
+
+        // The quality cap is a TV-family field; browser and mobile clients answer 400 for it.
+        if (client == "TVHTML5" || client == "TV_EMBEDDED") {
+            body.put("playbackContext", JSONObject()
                 .put("contentPlaybackContext", JSONObject()
-                    .put("vis", 0)
                     .put("screenshotConfig", JSONObject()
                         .put("maxResolution", JSONObject()
                             .put("height", capHeight())
                             .put("width", capHeight() * 16 / 9)
                         )
                     )
-                )
-            )
-            .put("context", JSONObject().put("client", clientContext(client, "WATCH")))
+                ))
+        }
 
         val payload = postJson("player", body, client) ?: return null
 
@@ -243,18 +287,43 @@ class YouTubeTubePlugin(private val appContext: android.content.Context) {
             Log.w(TAG, "tube: $client answered a sign-in/bot check for $videoId")
             return null
         }
+        logVerdict(videoId, client, payload)
         return payload
     }
 
+    /**
+     * YouTube's own verdict, printed whenever an HTTP 200 carries no streams. The transport code hid
+     * this on the TV: the answer was UNPLAYABLE "The page needs to be reloaded.", not a 4xx.
+     */
+    private fun logVerdict(videoId: String, client: String, payload: String) {
+        try {
+            val root = JSONObject(payload)
+            if (root.optJSONObject("streamingData") != null) return
+            val ps = root.optJSONObject("playabilityStatus") ?: return
+            Log.w(TAG, "tube: $client gave no streams for $videoId — status=" +
+                ps.optString("status", "?") + " reason=" + ps.optString("reason", "-"))
+        } catch (t: Throwable) {
+            Log.w(TAG, "tube: verdict parse failed", t)
+        }
+    }
+
+    /** Per-client context. Fields a client does not know are exactly what earned it an HTTP 400. */
     private fun clientContext(client: String, screen: String): JSONObject {
         val c = JSONObject()
             .put("clientName", client)
             .put("clientVersion", CLIENT_VERSIONS[client] ?: "1.0")
             .put("hl", "en")
             .put("gl", "US")
-            .put("timeZone", "UTC")
-        if (screen.isNotBlank()) c.put("clientScreen", screen)
-        if (client == "ANDROID" || client == "ANDROID_TESTSUITE") c.put("androidSdkVersion", 34)
+        when (client) {
+            // The TV families carry consent flags; mobile clients reject unknown ones.
+            "TVHTML5", "TV_EMBEDDED" -> c.put("timeZone", "UTC")
+                .put("contentCheckOk", true)
+                .put("racyCheckOk", true)
+            "ANDROID", "ANDROID_TESTSUITE" -> c.put("androidSdkVersion", 34)
+                .put("androidVersion", 34)
+            "IOS" -> c.put("deviceModel", "iPhone14,3")
+        }
+        if (screen.isNotBlank() && (client == "WEB" || client == "MWEB")) c.put("clientScreen", screen)
         return c
     }
 
@@ -274,7 +343,7 @@ class YouTubeTubePlugin(private val appContext: android.content.Context) {
 
         val code = conn.responseCode
         if (code != 200) {
-            Log.w(TAG, "tube: $endpoint via $client returned HTTP $code")
+            Log.w(TAG, "tube: $endpoint via $client returned HTTP $code${errorBrief(conn)}")
             null
         } else {
             conn.inputStream.use { stream -> stream.bufferedReader().readText() }
@@ -282,6 +351,23 @@ class YouTubeTubePlugin(private val appContext: android.content.Context) {
     } catch (t: Throwable) {
         Log.w(TAG, "tube: $endpoint via $client fetch failed", t)
         null
+    }
+
+    /** What YouTube says is wrong with the request, so a 400 names the field instead of just failing. */
+    private fun errorBrief(conn: HttpURLConnection): String = try {
+        val raw = (conn.errorStream ?: conn.inputStream)?.bufferedReader()?.use { it.readText() } ?: ""
+        var msg = ""
+        if (raw.startsWith("{")) {
+            val err = JSONObject(raw).optJSONObject("error")
+            if (err != null) {
+                msg = err.optString("message", "")
+                if (msg.isBlank()) msg = err.optJSONArray("errors")?.optJSONObject(0)?.optString("message", "") ?: ""
+            }
+        }
+        if (msg.isBlank()) msg = raw.take(140).replace("\n", " ")
+        if (msg.isBlank()) "" else " — $msg"
+    } catch (t: Throwable) {
+        ""
     }
 
     private fun userAgentFor(client: String): String = when (client) {
@@ -339,17 +425,16 @@ class YouTubeTubePlugin(private val appContext: android.content.Context) {
                 if (url.first.isBlank()) continue
 
                 if (mimeType.contains("audio/")) {
-                    // Keep the best separate audio track; it is merged with the chosen video.
-                    // A ciphered audio track is worse than a clean lower-bitrate one — it 403s.
-                    val bitrate = f.optLong("bitrate", 0L)
-                    val better = url.first.isNotBlank() &&
-                        (url.second != audioCiphered || bitrate > audioBestBitrate) &&
-                        (audioUrl.isBlank() || !url.second || audioCiphered)
-                    if (better) {
-                        audioBestBitrate = bitrateOf(f)
-                        audioBestBitrate = audioBestBitrateOf(f)
-                        audioCiphered = url.second
+                    // Keep one separate audio track to merge with the chosen video. A clean lower-bitrate
+                    // track beats a ciphered high one: the ciphered URL 403s before playback starts.
+                    val bitrate = bitrateOf(f)
+                    val take = audioUrl.isBlank() ||
+                        (!url.second && audioCiphered) ||
+                        (url.second == audioCiphered && bitrate > audioBestBitrate)
+                    if (take) {
                         audioUrl = url.first
+                        audioCiphered = url.second
+                        audioBestBitrate = bitrate
                     }
                     continue
                 }
@@ -443,6 +528,13 @@ class YouTubeTubePlugin(private val appContext: android.content.Context) {
         val hasAudio: Boolean,
         /** True for muxed progressive itag 18/22 — kept as a fallback, never first choice. */
         val muxedItag: Boolean,
+        /**
+         * True when YouTube hid this URL behind a signature we cannot solve without the player's
+         * JavaScript. Such a URL usually answers HTTP 403, so it ranks below every clean one.
+         */
+        val ciphered: Boolean,
+        /** True for an HLS/DASH master: one URL that already carries audio and adapts quality. */
+        val manifest: Boolean,
         val label: String,
     )
 
@@ -453,15 +545,26 @@ class YouTubeTubePlugin(private val appContext: android.content.Context) {
         val reason: String,
     )
 
-    /** Codec family first, then height/bitrate — so 1080p VP9 beats a 1440p AV1 this panel can't take. */
+    /**
+     * Reliability decides the tier, then codec family, then picture size. An unciphered HLS master
+     * is one URL that carries audio and adapts by itself, so it leads; a ciphered copy sits below
+     * every clean one because it needs player JavaScript to become playable at all; muxed itag 18/22
+     * is penultimate, above only a ciphered muxed copy. The quality bonus stays small (height/10) so
+     * a bigger number can never outvote a tier.
+     */
     private fun rank(s: Stream): Double {
-        var v = codecRank(s.codec) + s.height.toDouble()
+        var v = when {
+            s.manifest && !s.ciphered -> 9000.0
+            !s.ciphered && !s.muxedItag -> 7000.0 + codecRank(s.codec)
+            s.manifest -> 3500.0
+            s.ciphered && !s.muxedItag -> 3000.0 + codecRank(s.codec)
+            s.muxedItag && !s.ciphered -> 2000.0
+            else -> 1000.0
+        }
+        v += (s.height.coerceAtMost(2160) / 10.0)
         if (s.fps >= 60) v += 2.0
         if (s.bitrate > 0) v += Math.log1p(s.bitrate / 1_000_000.0)
-        // Prefer 1080p and up, but never at the cost of a codec change.
         if (s.height in 1080..capHeight()) v += 6.0
-        // A muxed copy plays with one URL, which is why it is allowed to win only when nothing else does.
-        if (s.muxedItag) v -= 6000.0
         return v
     }
 
@@ -469,6 +572,9 @@ class YouTubeTubePlugin(private val appContext: android.content.Context) {
     private fun noteOf(p: Parsed): String = when {
         p.reason.contains("bot", true) || p.status.equals("LOGIN_REQUIRED", true) ->
             "YouTube asked this TV to sign in before playing (bot check). Try again in a moment."
+        // YouTube's own wording here is about its web page, which means nothing on a TV screen.
+        p.reason.contains("page needs to be reloaded", true) ->
+            "YouTube would not hand this video to the TV. Try again, or open another copy."
         p.reason.isNotBlank() -> p.reason
         p.status.equals("ERROR", true) -> "YouTube says this video is unavailable."
         p.video.isEmpty() -> "YouTube offered no stream for this video."
@@ -484,23 +590,29 @@ class YouTubeTubePlugin(private val appContext: android.content.Context) {
     }
 
     /**
-     * YouTube may cipher stream URLs (signature cipher). This is a best-effort decode: if a `s`
-     * parameter is present, attempt NSig deciphering; otherwise return the raw `url`.
-     * Full NSig solving requires the player's JavaScript — SmartTube ships a JS engine for this.
-     * Here we pass through unciphered URLs and mark ciphered ones as needing proxy handling.
+     * A format's URL and whether YouTube hid it behind a signature. Solving that needs the player's
+     * JavaScript (SmartTube ships an engine for it); we do not, so a ciphered URL is still offered —
+     * but ranked last, because it typically answers HTTP 403 at fetch time.
      */
-    private fun cipherUrl(f: JSONObject): String {
+    private fun streamUrl(f: JSONObject): Pair<String, Boolean> {
         val url = f.optString("url", "")
-        if (url.isNotBlank() && !url.contains("signature=")) return url
+        if (url.isNotBlank() && !url.contains("signature=") && !url.contains("sig=")) return Pair(url, false)
 
         val s = f.optString("s", "")
-        if (s.isNotBlank()) {
-            // Best effort: YouTube's cipher rotates; without the player JS we cannot fully solve.
-            // Return the ciphered URL — the player may still play it if YouTube allows.
-            Log.w(TAG, "tube: stream has cipher (sig=$s), passing through raw")
-        }
-        return url
+        if (s.isNotBlank()) Log.w(TAG, "tube: format ${f.optInt("itag", -1)} is ciphered (sig=$s)")
+        return Pair(url, true)
     }
+
+    /** Bitrate as a long; YouTube sometimes sends it as a double, which optLong would drop. */
+    private fun bitrateOf(f: JSONObject): Long = try {
+        f.optDouble("bitrate", 0.0).toLong()
+    } catch (t: Throwable) {
+        f.optLong("bitrate", 0L)
+    }
+
+    /** A manifest URL carrying `sig=`/`signature=` is ciphered like any other URL. */
+    private fun manifestCiphered(url: String): Boolean =
+        url.contains("signature=") || url.contains("sig=")
 
     private fun clientName(): String = CLIENTS[clientIndex % CLIENTS.size]
 
@@ -789,6 +901,13 @@ data class YtStream(
     val label: String = "",
     val codec: String = "",
     val height: Int = 0,
+    /**
+     * How the player should load this URL: "direct" is one progressive file, "hls" and "dash" are
+     * master manifests that already carry audio and adapt quality by themselves.
+     */
+    val kind: String = "direct",
+    /** True when YouTube ciphered this URL; such a copy usually answers HTTP 403. */
+    val ciphered: Boolean = false,
     /** Blank when something playable was found; otherwise what to tell the viewer. */
     val error: String = "",
 )

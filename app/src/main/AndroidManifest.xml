@@ -23,6 +23,15 @@
          the app cannot see the system installer at all — startActivity then fails with "no activity
          found" and the update stops one step short of Android's own confirm screen. -->
     <queries>
+        <!-- When our own keyless player gives up we offer the link to a YouTube player this TV already
+             has (SmartTube). Without this query the package is invisible to resolveActivity on 11+. -->
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="https" android:host="www.youtube.com" />
+        </intent>
+        <!-- Named outright as well: the entry activity is addressed by component, which needs no filter. -->
+        <package android:name="org.smarttube.stable" />
+        <package android:name="org.smarttube" />
         <intent>
             <action android:name="android.intent.action.VIEW" />
             <data android:mimeType="application/vnd.android.package-archive" />

@@ -75,6 +75,9 @@ object TvKeypad {
             val controls = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
             addKey(controls, "Aa", weight = 1f) { shifted = !shifted; relabel() }
             addKey(controls, "Space", weight = 1.8f) { buffer.append(' '); paintReadout() }
+            // An add-on address or a debrid token is long enough that pecking it one key at a time is a
+            // punishment, and the value is usually already on the device clipboard. Offer it as one key.
+            addKey(controls, "Paste", weight = 1.3f) { paste() }
             addKey(controls, "Delete", weight = 1.4f) {
                 if (buffer.isNotEmpty()) buffer.deleteCharAt(buffer.length - 1); paintReadout()
             }
@@ -139,6 +142,24 @@ object TvKeypad {
             val value = buffer.toString()
             dismiss()
             onResult(value)
+        }
+
+        /**
+         * Paste the clipboard into the value being typed. Android lets only the focused app read the
+         * clip, and this sheet is mounted by the focused activity, so the read is allowed here.
+         */
+        private fun paste() {
+            val cm = activity.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+            val clip = cm?.primaryClip
+            if (clip == null || clip.itemCount == 0) {
+                readout.text = "Clipboard is empty"
+                return
+            }
+            // A copied URL rarely arrives alone — it comes with a newline or a trailing space.
+            val text = clip.getItemAt(0).coerceToText(activity).toString().trim()
+            if (text.isEmpty()) return
+            buffer.append(text)
+            paintReadout()
         }
 
         private fun dismiss() {
