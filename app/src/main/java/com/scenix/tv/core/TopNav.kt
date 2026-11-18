@@ -99,6 +99,10 @@ internal class TopNav(
             background = Views.rounded(theme.surface2, theme.px(999f), theme.px(1f), theme.line)
         }
         val pillProfile = profileView.apply { id = View.generateViewId() }
+        // The face is an image with no text of its own, so in this grammar the household stop was the
+        // only one a screen reader stayed silent on — Dark says "Profile", Kids says "Profiles", Game
+        // says "Switch profile". Same door, same name.
+        if (pillProfile.contentDescription.isNullOrBlank()) pillProfile.contentDescription = "Profile"
         pill.addView(pillProfile)
         val homeTab = navTab("Home", active = section.isBlank()) { callbacks.goTab("") }.apply {
             id = View.generateViewId()
