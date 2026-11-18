@@ -318,6 +318,15 @@ object YouTubeSig {
     private val opsByBuild = ConcurrentHashMap<String, List<Op>>()
 
     /**
+     * Build ids whose bundle could not be read, and the moment that ban expires. A watch-page payload
+     * hands over thirty ciphered formats at once; without this window each of them would fetch the same
+     * 1.5 MB bundle again after one CDN blip.
+     */
+    private val unreadableUntil = ConcurrentHashMap<String, Long>()
+
+    private const val UNREADABLE_RETRY_MS = 60_000L
+
+    /**
      * The transform for a player bundle, fetched and decompiled at most once per build id.
      * [fetcher] is injected so HTTP policy stays in one place and a body can be fed in directly.
      */
@@ -326,14 +335,24 @@ object YouTubeSig {
         if (url.isBlank()) return emptyList()
         val build = buildId(url)
         opsByBuild[build]?.let { return it }
+        val deadline = unreadableUntil[build] ?: 0L
+        if (deadline > System.currentTimeMillis()) {
+            Log.w(TAG, "sig: build $build bundle unreadable this round; retry after $deadline")
+            return emptyList()
+        }
         val js = try {
             fetcher(url)
         } catch (t: Throwable) {
             Log.w(TAG, "sig: player JS fetch failed for $build", t)
             null
         }
-        // A failed read is not cached: the next resolve may reach the CDN after the blip.
-        if (js.isNullOrBlank()) return emptyList()
+        if (js.isNullOrBlank()) {
+            // A failed read is held briefly instead of either retried per format or remembered forever:
+            // the next resolve after the window may reach the CDN fine.
+            unreadableUntil[build] = System.currentTimeMillis() + UNREADABLE_RETRY_MS
+            return emptyList()
+        }
+        unreadableUntil.remove(build)
         val ops = extractOps(js)
         opsByBuild[build] = ops
         Log.i(TAG, "sig: build $build exposes ${ops.size} signature op(s)")
