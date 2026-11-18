@@ -7,6 +7,7 @@ import android.net.Uri
 import android.os.Bundle
 import android.util.Log
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
@@ -31,6 +32,7 @@ import com.scenix.tv.core.AppContext
 import com.scenix.tv.core.Focus
 import com.scenix.tv.core.Views
 import com.scenix.tv.core.YtCard
+import com.scenix.tv.core.YtNext
 import com.scenix.tv.core.YtStream
 import com.scenix.tv.core.YouTubeTubePlugin
 import com.scenix.tv.core.TvKeypad
@@ -45,6 +47,13 @@ import com.scenix.tv.core.TvKeypad
  *
  * A link still works: launched with [EXTRA_URL] (a watch/youtu.be/shorts URL or a bare 11-char ID)
  * it goes straight to the same resolver and plays, which is what the rails and detail pages use.
+ *
+ * Inside this screen the viewer is in YouTube, so the navigation feels like YouTube: a slide-out menu
+ * of the sections this screen can answer, category tabs, and an up-next run under the player that rolls
+ * over when a video ends. Scenix keeps exactly ONE door here — the first row of that menu, the Scenix
+ * mark labelled "Scenix Home" — plus BACK, which peels off one layer at a time: player, then menu, then
+ * this whole screen. Nothing from Scenix's own rails is mixed into the YouTube grid; one app, one voice
+ * per screen, and one obvious way out.
  */
 @OptIn(UnstableApi::class)
 class YouTubeActivity : Activity() {
@@ -86,6 +95,36 @@ class YouTubeActivity : Activity() {
     private var tileGap = 0
     private var artH = 0
 
+    // ---- YouTube mode's own menu -----------------------------------------------------------------
+    /**
+     * The slide-out menu of YouTube mode. It lives INSIDE this screen — a layer over the grid rather
+     * than another Activity — because the way back to Scenix has to cost nothing: finishing this
+     * activity reveals the Scenix home that is already alive underneath it, instead of building a
+     * second one.
+     */
+    private var guideScrim: View? = null
+    private var guidePanel: LinearLayout? = null
+    private val guideRows = ArrayList<View>()
+    private var guideOpen = false
+    /** Where the thumb stood before the menu opened, so closing hands it straight back. */
+    private var guideReturn: View? = null
+
+    // ---- what comes next -------------------------------------------------------------------------
+    /** Views of the player screen's up-next band; rebuilt whenever the player screen is built. */
+    private var nextRow: LinearLayout? = null
+    private var nextNote: TextView? = null
+    /** Tile width of that band, so the band's height and its cards are always the same arithmetic. */
+    private var nextTileW = 0
+    /** The up-next run for whatever is in the player now; empty until YouTube answers. */
+    private var upNext: List<YtCard> = emptyList()
+    /** The video YouTube's own answer would roll into, when its payload named one. */
+    private var autoplayId = ""
+    /** Armed while a video is playing and unfinished — the only state where an ending may chain. */
+    private var autoplayArmed = false
+    /** Stale guards for the up-next work, the same job [feedGen] does for the grid. */
+    private var nextGen = 0
+    private var resolvingNext = false
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         app = (application as ScenixApp).ctx
@@ -104,6 +143,15 @@ class YouTubeActivity : Activity() {
         playLabel = null
         playQueue = emptyList()
         playIdx = 0
+        // The up-next band belongs to the player screen, so its views go with it — along with any
+        // answer still on the road for the video that just stopped.
+        nextRow = null
+        nextNote = null
+        upNext = emptyList()
+        autoplayId = ""
+        autoplayArmed = false
+        resolvingNext = false
+        nextGen++
         val theme = app.theme
 
         // Tile geometry comes from the active pack so this grid matches every other rail; a 16:9
@@ -123,6 +171,10 @@ class YouTubeActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
+        // The door to the menu sits top-left, where a viewer already looks for it in YouTube.
+        head.addView(actionChip("Menu") { openGuide() }, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { marginEnd = theme.px(26f) })
         head.addView(Views.text(app, "h2", 38f, theme.ink, "YouTube", bold = true))
         head.addView(actionChip("Search") { askSearch() }, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
@@ -137,7 +189,8 @@ class YouTubeActivity : Activity() {
 
         statusLine = Views.text(app, "liMeta", 20f, theme.ink2,
             lastNote.ifBlank {
-                if (query.isNotBlank()) "Search: $query" else "Ad-free, no account. Pick a category or search."
+                if (query.isNotBlank()) "Search: $query"
+                else "Ad-free, no account. Menu holds YouTube's sections; BACK returns to Scenix."
             },
             maxLines = 1)
         root.addView(statusLine!!, LinearLayout.LayoutParams(
@@ -171,9 +224,268 @@ class YouTubeActivity : Activity() {
         root.addView(scroll, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
 
-        setContentView(root)
+        // This screen's own views are about to be replaced, so any menu that was open went with them.
+        guideOpen = false
+        guideScrim = null
+        guidePanel = null
+        guideReturn = null
+
+        // The grid and the menu are siblings in one frame: the menu slides OVER the grid, so closing it
+        // leaves the exact row of cards the viewer was looking at rather than rebuilding the page.
+        val frame = FrameLayout(this).apply { setBackgroundColor(theme.bg) }
+        frame.addView(root, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        frame.addView(buildGuide(), FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        setContentView(frame)
 
         if (cards.isEmpty()) loadFeed(category) else renderFeed()
+        showBackHintOnce()
+    }
+
+    // ---- YouTube mode's menu ---------------------------------------------------------------------
+
+    /**
+     * The menu of YouTube mode, in the shape YouTube's TV app uses: one left column of rows, opened over
+     * the page, closed by BACK or by choosing a row.
+     *
+     * Two rules the rest of this file obeys:
+     *  - It lists ONLY the sections [YouTubeTubePlugin] can actually answer here — search and the
+     *    category feeds. There is no Home, Subscriptions or History row, because keyless `/browse`
+     *    answers HTTP 400 for every one of those ids and a row that opens an empty shelf teaches the
+     *    viewer that this app is broken.
+     *  - Its FIRST row is the only way back to Scenix: the mark, labelled "Scenix Home". One door,
+     *    always in the same place, above everything YouTube-specific. It finishes this activity, which
+     *    reveals the BrowseActivity still alive underneath (both are `singleTop`), so the home page the
+     *    viewer left is exactly as they left it — no rebuild, no second hub query, no reload loop.
+     */
+    private fun buildGuide(): FrameLayout {
+        val theme = app.theme
+        val width = theme.px(340f)
+
+        val scrim = View(this).apply {
+            setBackgroundColor(Color.argb(170, 0, 0, 0))
+            visibility = View.GONE
+            isClickable = true
+            setOnClickListener { closeGuide() }
+        }
+        guideScrim = scrim
+
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.argb(245, 9, 10, 14))
+            setPadding(theme.px(24f), theme.px(26f), theme.px(18f), theme.px(24f))
+            visibility = View.GONE
+            translationX = -width.toFloat()
+            elevation = theme.px(18f).toFloat()
+        }
+        panel.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            addView(Views.text(app, "li", 20f, theme.ink2, "YOUTUBE", bold = true).apply {
+                letterSpacing = 0.18f
+            }, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        }, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { bottomMargin = theme.px(20f) })
+
+        guideRows.clear()
+        panel.addView(guideRow("Scenix Home", R.drawable.brand_mark, brand = true) { leaveToScenix() },
+            rowParams())
+        panel.addView(guideRow("Search", R.drawable.ic_nav_search) { askSearch() }, rowParams())
+        for (cat in tube.feedCategories()) {
+            panel.addView(guideRow(labelFor(cat), iconFor(cat)) { loadFeed(cat) }, rowParams())
+        }
+        guidePanel = panel
+
+        val frame = FrameLayout(this).apply {
+            clipChildren = false
+            clipToPadding = false
+        }
+        frame.addView(scrim, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        frame.addView(panel, FrameLayout.LayoutParams(width, ViewGroup.LayoutParams.MATCH_PARENT))
+        return frame
+    }
+
+    private fun rowParams(): LinearLayout.LayoutParams = LinearLayout.LayoutParams(
+        ViewGroup.LayoutParams.MATCH_PARENT, app.theme.px(66f)
+    ).apply { bottomMargin = app.theme.px(4f) }
+
+    /** One menu row: mark or icon on the left, label beside it, the shared halo when focused. */
+    private fun guideRow(label: String, iconRes: Int, brand: Boolean = false, onPress: () -> Unit): View {
+        val theme = app.theme
+        val radius = theme.px(12f)
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(theme.px(16f), 0, theme.px(16f), 0)
+            isFocusable = true
+            isClickable = true
+            contentDescription = label
+            background = Views.rounded(Color.TRANSPARENT, radius)
+        }
+        val icon = ImageView(this).apply {
+            setImageResource(iconRes)
+            // The Scenix mark is the one thing in here that is not YouTube's, so it keeps its own
+            // colour instead of being washed to the row's ink like every other icon.
+            setColorFilter(if (brand) theme.brand else theme.ink2,
+                android.graphics.PorterDuff.Mode.SRC_IN)
+            scaleType = ImageView.ScaleType.FIT_CENTER
+        }
+        row.addView(icon, LinearLayout.LayoutParams(
+            if (brand) theme.px(34f) else theme.px(24f),
+            if (brand) theme.px(34f) else theme.px(24f)))
+        row.addView(Views.text(app, "li", 23f, if (brand) theme.brand else theme.ink, label, bold = true),
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { marginStart = theme.px(18f) })
+        guideRows += row
+        Focus.attach(row, row, app, radius, scale = false, elevate = false,
+            onClick = { chooseGuide(onPress) },
+            onFocus = { focused ->
+                if (focused) {
+                    row.background = Views.rounded(Color.WHITE, radius)
+                } else {
+                    paintGuideRows()
+                }
+                for (i in 0 until row.childCount) {
+                    val c = row.getChildAt(i)
+                    if (c is ImageView) c.setColorFilter(
+                        if (focused) Color.BLACK else if (brand) theme.brand else theme.ink2,
+                        android.graphics.PorterDuff.Mode.SRC_IN)
+                    if (c is TextView) c.setTextColor(
+                        if (focused) Color.BLACK else if (brand) theme.brand else theme.ink)
+                }
+            },
+            // While the menu is up the arrows belong to the menu. LEFT must not run Android's default
+            // focus search THROUGH the scrim onto the dimmed cards behind it — that strands a half-open
+            // door over a page the viewer stopped looking at — and the column holds at its ends. RIGHT
+            // walks back out through the same door the menu came in by.
+            arrow = { code ->
+                when (code) {
+                    KeyEvent.KEYCODE_DPAD_RIGHT -> { closeGuide(); true }
+                    KeyEvent.KEYCODE_DPAD_LEFT -> true
+                    KeyEvent.KEYCODE_DPAD_UP -> guideRows.firstOrNull() === row
+                    KeyEvent.KEYCODE_DPAD_DOWN -> guideRows.lastOrNull() === row
+                    else -> false
+                }
+            })
+        return row
+    }
+
+    /** Icons for the sections this screen can answer, from the set the home page already ships. */
+    private fun iconFor(cat: String): Int = when (cat.lowercase()) {
+        "trending" -> R.drawable.ic_chip_trend
+        "music" -> R.drawable.ic_chip_play
+        "gaming" -> R.drawable.ic_rail_games
+        "news" -> R.drawable.ic_chip_globe
+        "live" -> R.drawable.ic_rail_live
+        "sports" -> R.drawable.ic_chip_star
+        else -> R.drawable.ic_chevron_right
+    }
+
+    /** A row was chosen: the menu goes away first, then its action runs. */
+    private fun chooseGuide(press: () -> Unit) {
+        closeGuide()
+        press()
+    }
+
+    /**
+     * Mark which section this screen is actually showing: that row wears a plate, the way YouTube's
+     * guide marks the page you are on. Repainted on every opening because the category can change from
+     * the chips without this menu being rebuilt.
+     */
+    private fun paintGuideRows() {
+        val theme = app.theme
+        val radius = theme.px(12f)
+        val wanted = if (query.isNotBlank()) "Search" else labelFor(category)
+        for (row in guideRows) {
+            if (row.isFocused) continue
+            row.background = Views.rounded(
+                if (row.contentDescription == wanted) theme.surface2 else Color.TRANSPARENT,
+                radius, theme.px(1f), if (row.contentDescription == wanted) theme.line else Color.TRANSPARENT
+            )
+        }
+    }
+
+    private fun openGuide() {
+        val panel = guidePanel ?: return
+        if (guideOpen) return
+        guideOpen = true
+        guideReturn = currentFocus
+        paintGuideRows()
+        guideScrim?.visibility = View.VISIBLE
+        panel.visibility = View.VISIBLE
+        panel.animate().translationX(0f).setDuration(180L).start()
+        // The door opens on its first row — the way out — so a lost viewer finds it without hunting.
+        guideRows.firstOrNull()?.post {
+            if (guideOpen && !isFinishing && !isDestroyed) guideRows.firstOrNull()?.requestFocus()
+        }
+    }
+
+    private fun closeGuide() {
+        val panel = guidePanel ?: return
+        if (!guideOpen) return
+        guideOpen = false
+        guideScrim?.visibility = View.GONE
+        val width = panel.width.takeIf { it > 0 } ?: app.theme.px(340f)
+        panel.animate().translationX(-width.toFloat()).setDuration(160L).withEndAction {
+            if (!guideOpen) panel.visibility = View.GONE
+        }.start()
+        guideReturn?.takeIf { it.isAttachedToWindow }?.requestFocus()
+        guideReturn = null
+    }
+
+    /**
+     * The one door out of YouTube mode. `finish()` is the whole trick: BrowseActivity launched this
+     * screen and is still alive underneath it, so going home means uncovering it, never rebuilding it.
+     */
+    private fun leaveToScenix() {
+        autoplayArmed = false
+        releasePlayer()
+        finish()
+    }
+
+    /**
+     * Once per install, on first entry: a chip that says how to get out. It fades by itself, and the
+     * flag lives in Scenix's own preference file so the lesson is taught once and clearing app data
+     * re-teaches it — the same file [com.scenix.tv.core.Prefs] uses, written here directly because
+     * that helper has no key for this screen yet.
+     */
+    private fun showBackHintOnce() {
+        val theme = app.theme
+        val sp = getSharedPreferences(PREFS_FILE, MODE_PRIVATE)
+        if (sp.getBoolean(PREF_YT_HINT, false)) return
+        sp.edit().putBoolean(PREF_YT_HINT, true).apply()
+
+        val hint = Views.text(app, "badge", 17f, Color.WHITE, "BACK returns to Scenix",
+            bold = true, gravity = Gravity.CENTER).apply {
+            setPadding(theme.px(24f), theme.px(13f), theme.px(24f), theme.px(13f))
+            background = Views.rounded(Color.argb(225, 8, 9, 12), theme.px(999f),
+                theme.px(1f), Color.argb(140, 255, 255, 255))
+            setShadowLayer(theme.px(6f).toFloat(), 0f, 0f, Color.BLACK)
+            // A label the remote should never stop on: it says something, it does nothing.
+            isFocusable = false
+            isClickable = false
+        }
+        (window.decorView as? ViewGroup)?.let { decor ->
+            if (decor is FrameLayout) {
+                decor.addView(hint, FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+                    bottomMargin = theme.px(48f)
+                })
+            }
+        }
+        if (theme.motionEnabled) {
+            hint.animate().alpha(0f).setStartDelay(4_000L).setDuration(700L)
+                .withEndAction { hint.visibility = View.GONE }.start()
+        } else {
+            hint.postDelayed({ hint.visibility = View.GONE }, 4_000L)
+        }
     }
 
     /** A category tab: it swaps the feed in place, which is what makes this feel like a channel. */
@@ -327,7 +639,9 @@ class YouTubeActivity : Activity() {
             }
             for (j in 0 until cols) {
                 val card = cards.getOrNull(i + j) ?: break
-                row.addView(makeCard(card))
+                // The left-hand column answers LEFT with the menu, the way YouTube's TV grid does;
+                // every other arrow belongs to Android's focus search, which walks rows by geometry.
+                row.addView(makeCard(card, j == 0))
             }
             box.addView(row)
             i += cols
@@ -339,7 +653,7 @@ class YouTubeActivity : Activity() {
     }
 
     /** One card: 16:9 poster, two title lines, one meta line — focus lifts it like every other tile. */
-    private fun makeCard(card: YtCard): View {
+    private fun makeCard(card: YtCard, leftEdge: Boolean = false): View {
         val theme = app.theme
         val w = tileW
         val radius = theme.px(6f)
@@ -403,6 +717,11 @@ class YouTubeActivity : Activity() {
             scaleTo = 1.08f,
             onClick = { openCard(card) },
             onFocus = { focused -> keyline.visibility = if (focused) View.VISIBLE else View.INVISIBLE },
+            arrow = { code ->
+                if (leftEdge && !guideOpen && code == KeyEvent.KEYCODE_DPAD_LEFT) {
+                    openGuide(); true
+                } else false
+            },
         )
         return root
     }
@@ -500,11 +819,17 @@ class YouTubeActivity : Activity() {
             mode = MODE_PLAYER
             val theme = app.theme
             val root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
+            // The up-next row owns a band at the bottom of the screen, so the player hands that band
+            // over instead of letting its transport bar sit on top of the cards. A very slightly smaller
+            // picture is the honest trade, and it is how YouTube's own TV app lays suggestions out.
+            nextTileW = theme.px(theme.packInt("ytNextTileWidth", 220).toFloat())
+            val stripH = nextTileW * 9 / 16 + theme.px(112f)
             val view = PlayerView(this).apply {
                 useController = true
                 controllerAutoShow = true
                 setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
                 setShutterBackgroundColor(Color.BLACK)
+                setPadding(0, 0, 0, stripH)
             }
             playerView = view
             root.addView(view, FrameLayout.LayoutParams(
@@ -516,23 +841,33 @@ class YouTubeActivity : Activity() {
             root.addView(label, FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
             ).apply { gravity = Gravity.TOP or Gravity.START })
+            root.addView(buildNextStrip(), FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, stripH
+            ).apply { gravity = Gravity.BOTTOM or Gravity.START })
             setContentView(root)
 
             releasePlayer()
             val p = ExoPlayer.Builder(this).build()
             player = p
             view.player = p
-            // One listener for the life of the screen: it is what turns a refused copy into the next try.
+            // One listener for the life of the screen: it is what turns a refused copy into the next try,
+            // and an ending video into the next video.
             p.addListener(object : Player.Listener {
                 override fun onPlayerError(error: PlaybackException) {
                     Log.w(TAG, "tube: playback failed on copy ${playIdx + 1}: ${error.errorCodeName}")
+                    autoplayArmed = false
                     onCandidateFailed(error.errorCodeName)
+                }
+
+                override fun onPlaybackStateChanged(state: Int) {
+                    if (state == Player.STATE_ENDED) onVideoEnded()
                 }
             })
         } else {
             playLabel?.text = title.ifBlank { "YouTube" }
         }
         playCurrent("")
+        loadUpNext(videoId)
     }
 
     /** Load the copy at [playIdx]. `progress`, when set, explains the move to the viewer. */
@@ -566,10 +901,214 @@ class YouTubeActivity : Activity() {
             p.setMediaSource(source)
             p.prepare()
             p.playWhenReady = true
+            // This video is now allowed to roll into the next one when it ends. BACK takes that
+            // permission away, and so does a candidate that refused to play.
+            autoplayArmed = true
         } catch (t: Throwable) {
             Log.w(TAG, "tube: could not load copy ${playIdx + 1}", t)
             onCandidateFailed(t.javaClass.simpleName)
         }
+    }
+
+    // ---- what comes next -------------------------------------------------------------------------
+
+    /**
+     * The band under the player: a heading, an honest status line, and one row of up-next cards. It is
+     * built once per player screen and re-filled per video, because rebuilding it mid-playback would
+     * move the thumb out from under whoever is holding the remote.
+     */
+    private fun buildNextStrip(): View {
+        val theme = app.theme
+        val strip = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.argb(235, 8, 9, 12))
+            clipChildren = false
+            clipToPadding = false
+        }
+        val head = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(theme.px(36f), theme.px(14f), theme.px(36f), 0)
+        }
+        head.addView(Views.text(app, "li", 20f, Color.WHITE, "Next up", bold = true))
+        val note = Views.text(app, "meta", 15f, theme.ink3, "", maxLines = 1)
+        nextNote = note
+        strip.addView(head, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        strip.addView(note, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply {
+            leftMargin = theme.px(36f); topMargin = theme.px(4f)
+        })
+
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        nextRow = row
+        val scroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            clipToPadding = false
+            setPadding(theme.px(36f), 0, theme.px(36f), 0)
+            addView(row, FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        }
+        strip.addView(scroll, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
+        ).apply { topMargin = theme.px(10f) })
+        return strip
+    }
+
+    /** Fetch the run off the UI thread: `/next` is a second network call and must not stall playback. */
+    private fun loadUpNext(videoId: String) {
+        upNext = emptyList()
+        autoplayId = ""
+        // Clear the old run first: a strip still showing the previous video's suggestions reads as if
+        // YouTube had nothing to offer the one now playing.
+        renderNextRow()
+        setNextNote("Finding what comes next…")
+        if (videoId.isBlank()) {
+            setNextNote("Pick another card when this one ends.")
+            renderNextRow()
+            return
+        }
+        val gen = ++nextGen
+        Thread({
+            val answer = YtNext.related(videoId, UP_NEXT_LIMIT)
+            runOnUiThread {
+                // A late answer for a video the viewer already left must not repaint the strip.
+                if (isFinishing || isDestroyed || gen != nextGen || mode != MODE_PLAYER) return@runOnUiThread
+                upNext = answer.cards.filter { it.videoId.isNotBlank() && it.videoId != videoId }
+                autoplayId = when {
+                    answer.autoplayId.isNotBlank() && answer.autoplayId != videoId -> answer.autoplayId
+                    else -> upNext.firstOrNull()?.videoId.orEmpty()
+                }
+                setNextNote(when {
+                    upNext.isEmpty() && autoplayId.isBlank() ->
+                        answer.error.ifBlank { "YouTube offered nothing next — pick another card." }
+                    // YouTube's own app counts down before rolling over; this one rolls the moment the
+                    // video ends, so the note says what will actually happen rather than quoting its
+                    // countdown seconds back at the viewer.
+                    autoplayId.isNotBlank() -> "Rolling into the next one as soon as this ends."
+                    else -> "Choose a card below to play it here."
+                })
+                renderNextRow()
+            }
+        }, "scenix-tube-next").apply { isDaemon = true }.start()
+    }
+
+    /** The one line under the "Next up" heading: what this band is doing or why it is empty. */
+    private fun setNextNote(text: String) {
+        nextNote?.text = text
+    }
+
+    /** Paint the row: small 16:9 posters, one title line, tapping one plays it in this same player. */
+    private fun renderNextRow() {
+        val row = nextRow ?: return
+        val theme = app.theme
+        row.removeAllViews()
+        if (upNext.isEmpty()) return
+        val w = nextTileW
+        val h = w * 9 / 16
+        for (card in upNext.take(UP_NEXT_LIMIT)) {
+            row.addView(makeNextCard(card, w, h), LinearLayout.LayoutParams(
+                w, h + theme.px(44f)
+            ).apply { marginEnd = theme.px(18f) })
+        }
+    }
+
+    private fun makeNextCard(card: YtCard, w: Int, artH2: Int): View {
+        val theme = app.theme
+        val radius = theme.px(6f)
+        val root = LinearLayout(this).apply {
+            id = View.generateViewId()
+            orientation = LinearLayout.VERTICAL
+            isFocusable = true
+            isClickable = true
+            clipChildren = false
+            clipToPadding = false
+            contentDescription = "${card.title}. Play next"
+        }
+        val art = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            setBackgroundColor(theme.surface2)
+            clipToOutline = true
+            outlineProvider = object : android.view.ViewOutlineProvider() {
+                override fun getOutline(v: View, o: android.graphics.Outline) {
+                    o.setRoundRect(0, 0, v.width, v.height, radius.toFloat())
+                }
+            }
+        }
+        root.addView(art, LinearLayout.LayoutParams(w, artH2))
+        BrowseImages.load(art, card.thumb, w)
+        root.addView(Views.text(app, "meta", 15f, Color.WHITE, card.title, bold = true, maxLines = 1),
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = theme.px(8f) })
+        // A compact control: the ring and a lift only, since these cards sit in a fixed band where a
+        // scale-up would be clipped by the strip.
+        Focus.attach(root, root, app, radius, scale = false, elevate = false, control = true,
+            glowInset = theme.focusGlowInsetSm, onClick = { playUpNext(card) })
+        return root
+    }
+
+    /** Tap an up-next card: it replaces what is playing, from the start, in the same PlayerView. */
+    private fun playUpNext(card: YtCard) {
+        if (resolvingNext) return
+        resolvingNext = true
+        autoplayArmed = false
+        setNextNote("Preparing ${card.title.take(40)}…")
+        val gen = ++playGen
+        Thread({
+            val queue = tube.candidatesFor(card.videoId, MAX_TRIES)
+            runOnUiThread {
+                resolvingNext = false
+                if (isFinishing || isDestroyed || gen != playGen || mode != MODE_PLAYER) return@runOnUiThread
+                if (queue.isEmpty()) {
+                    setNextNote("No playable copy of that one — try another.")
+                    if (handOffToExternalPlayer(card.videoId)) return@runOnUiThread
+                    return@runOnUiThread
+                }
+                openPlayer(queue, card.title, card.videoId)
+            }
+        }, "scenix-tube-next-resolve").apply { isDaemon = true }.start()
+    }
+
+    /**
+     * A video finished. YouTube's TV app rolls straight into its own suggested next, so this does too —
+     * but only when the ending was the video's, not the viewer's: BACK disarms first, and a chained
+     * video is armed again by [playCurrent], which is what keeps the chain from running away after a
+     * press nobody meant.
+     */
+    private fun onVideoEnded() {
+        if (!autoplayArmed || mode != MODE_PLAYER || resolvingNext) return
+        autoplayArmed = false
+        val target = autoplayId.ifBlank { upNext.firstOrNull()?.videoId.orEmpty() }
+        if (target.isBlank()) {
+            playLabel?.text = "Finished. Press BACK to go back to the grid."
+            setNextNote("YouTube offered nothing next — pick another card.")
+            return
+        }
+        val card = upNext.firstOrNull { it.videoId == target }
+        chainTo(target, card?.title.orEmpty())
+    }
+
+    private fun chainTo(videoId: String, title: String) {
+        if (resolvingNext) return
+        resolvingNext = true
+        setNextNote("Up next: ${title.ifBlank { videoId }.take(40)}…")
+        val gen = ++playGen
+        Thread({
+            val queue = tube.candidatesFor(videoId, MAX_TRIES)
+            runOnUiThread {
+                resolvingNext = false
+                if (isFinishing || isDestroyed || gen != playGen || mode != MODE_PLAYER) return@runOnUiThread
+                if (queue.isEmpty()) {
+                    setNextNote("Nothing playable for what was next — press BACK for the grid.")
+                    playLabel?.text = "Finished. That next pick would not play here."
+                    if (handOffToExternalPlayer(videoId)) return@runOnUiThread
+                    return@runOnUiThread
+                }
+                openPlayer(queue, title, videoId)
+            }
+        }, "scenix-tube-autoplay").apply { isDaemon = true }.start()
     }
 
     /**
@@ -609,7 +1148,9 @@ class YouTubeActivity : Activity() {
         for ((pkg, entry) in externalPlayers) {
             val intent = Intent(Intent.ACTION_VIEW, link).setClassName(pkg, entry)
             if (intent.resolveActivity(packageManager) == null) continue
-            playLabel?.text = "Playing in ${pkg.substringAfterLast('.')}…"
+            // Say what happened, not which package answered: a viewer does not read a reverse-DNS id,
+            // and naming someone else's app on screen makes Scenix look like a launcher for it.
+            playLabel?.text = "Handing this one to another YouTube app on this TV…"
             releasePlayer()
             playerView?.player = null
             return try {
@@ -621,10 +1162,24 @@ class YouTubeActivity : Activity() {
         return false
     }
 
-    /** BACK out of playback returns to the grid the viewer came from. */
+    /**
+     * BACK peels YouTube off one layer at a time, which is the only rule a viewer has to remember:
+     * the menu closes before the player closes, and the player closes before this screen does. The
+     * last step uncovers the Scenix home page that launched this activity — it does not rebuild it.
+     */
     @Suppress("DEPRECATION")
     override fun onBackPressed() {
-        if (mode == MODE_PLAYER) showBrowse() else super.onBackPressed()
+        when {
+            // The menu only ever exists over the grid, so it is peeled off in browse mode alone.
+            guideOpen && mode == MODE_BROWSE -> closeGuide()
+            mode == MODE_PLAYER -> {
+                // The viewer stopped this video; stopping is not the same as its ending, so nothing
+                // may roll on into the next one.
+                autoplayArmed = false
+                showBrowse()
+            }
+            else -> super.onBackPressed()
+        }
     }
 
     private fun releasePlayer() {
@@ -667,6 +1222,12 @@ class YouTubeActivity : Activity() {
         private const val MODE_PLAYER = 1
         /** How many copies of a video one press is allowed to try before giving up honestly. */
         private const val MAX_TRIES = 3
+        /** Cards in the up-next band. More than this is a wall of thumbnails under a film. */
+        private const val UP_NEXT_LIMIT = 10
+        /** Scenix's one preference file, named here rather than through `core/Prefs.kt` (no key yet). */
+        private const val PREFS_FILE = "scenix"
+        /** Written the first time this install sees the YouTube grid: the BACK hint is taught once. */
+        private const val PREF_YT_HINT = "yt_back_hint_shown"
         /** YouTube answers 403 to a generic agent; a TV-shaped one gets through. */
         private const val PLAYER_UA =
             "Mozilla/5.0 (SMART-TV; Linux; Tizen 6.5) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0"
