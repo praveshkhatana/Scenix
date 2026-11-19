@@ -46,6 +46,7 @@ import androidx.media3.ui.PlayerView
 import com.scenix.tv.core.AppContext
 import com.scenix.tv.core.HomeLayoutSpec
 import com.scenix.tv.core.Item
+import com.scenix.tv.core.LeftRail
 import com.scenix.tv.core.TopNav
 import com.scenix.tv.core.Progress
 import com.scenix.tv.core.Screens
@@ -122,10 +123,13 @@ class YouTubeActivity : Activity() {
     private var resolving = false
 
     // Browse-screen views, rebuilt whenever the screen is (re)shown.
-    private var feedBox: LinearLayout? = null
+    /** The box the skeleton and the empty state are painted into; the grid itself is its own scroller. */
+    private var feedBox: FrameLayout? = null
+    private var busyView: View? = null
+    private var emptyView: View? = null
     /** The home page's stack of shelves, and the grid a search answer uses instead of them. */
     private var shelvesScroll: ScrollView? = null
-    private var gridScroll: ScrollView? = null
+    private var gridScroll: View? = null
     private var statusLine: TextView? = null
     private val chipFor = LinkedHashMap<String, View>()
     private var tileW = 0
@@ -139,10 +143,8 @@ class YouTubeActivity : Activity() {
      * activity reveals the Scenix home that is already alive underneath it, instead of building a
      * second one.
      */
-    private var guideScrim: View? = null
-    private var guidePanel: LinearLayout? = null
-    private val guideRows = ArrayList<View>()
-    private var guideOpen = false
+    /** The household's own left-hand sections panel, mounted from the shared component. */
+    private var leftRail: LeftRail? = null
     /** Where the thumb stood before the menu opened, so closing hands it straight back. */
     private var guideReturn: View? = null
 
@@ -266,6 +268,8 @@ class YouTubeActivity : Activity() {
     private var homeSurface: HomeSurface? = null
     private var navBar: View? = null
     private var heroSlides: List<Item> = emptyList()
+    private var tubeLive = false
+    private var tubeGames = true
     private var heroIndex = 0
     private var navAnchorId = View.NO_ID
     private val railNotes = LinkedHashMap<String, TextView>()
@@ -358,7 +362,9 @@ class YouTubeActivity : Activity() {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = Screens.wall(app) ?: ColorDrawable(theme.bg)
-            setPadding(0, theme.space("railTopGap", 18f), 0, 0)
+            // No top padding: the hub's bar occupies the first `px(96)` row from the top edge, and a
+            // page that pads above it puts the same tabs 27 device-px lower than home.
+            setPadding(0, 0, 0, 0)
             isFocusable = false
         }
 
@@ -369,6 +375,11 @@ class YouTubeActivity : Activity() {
         val ownsNavigation = spec.navigation == HomeLayoutSpec.Navigation.UTILITY ||
             spec.navigation == HomeLayoutSpec.Navigation.NONE
         if (!ownsNavigation) {
+            // Which doors the bar prints is the add-on's answer, not this page's guess — the same
+            // persisted caps Browse reads, so home and ScenixTube never disagree about Games or Live TV.
+            val caps = app.prefs.addonCaps()
+            tubeLive = caps?.first ?: false
+            tubeGames = (caps?.second ?: true) && BuildConfig.FEATURE_GAMES
             navBar = tubeTopBar()
             root.addView(navBar!!, LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, theme.px(96f)))
@@ -415,22 +426,28 @@ class YouTubeActivity : Activity() {
         root.addView(shelves, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
 
-        val grid = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
+        // The search answer scrolls inside its own RecyclerView. A vertical list handed to this page's
+        // outer scroll column was measured with no height bound at all and painted as an empty room —
+        // 24 results, not one tile — so the grid is now the scroller and can never be given zero.
+        val gridHost = FrameLayout(this).apply {
             clipChildren = false
             clipToPadding = false
             visibility = View.GONE
         }
-        feedBox = grid
-        val gridScroll = ScrollView(this).apply {
-            isVerticalScrollBarEnabled = false
+        val grid = RecyclerView(this).apply {
+            layoutManager = GridLayoutManager(this@YouTubeActivity, columns())
+            itemAnimator = null
+            clipChildren = false
             clipToPadding = false
-            addView(grid, FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            setPadding(theme.gutter, theme.space("railGlowPad", 44f), theme.gutter,
+                theme.space("railGlowPad", 44f))
         }
-        gridScroll.visibility = View.GONE
-        this.gridScroll = gridScroll
-        root.addView(gridScroll, LinearLayout.LayoutParams(
+        feedRail = grid
+        gridHost.addView(grid, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        feedBox = gridHost
+        this.gridScroll = gridHost
+        root.addView(gridHost, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
 
         // The hub's status row: same slot height, same type token, and it says nothing until there is
@@ -441,9 +458,7 @@ class YouTubeActivity : Activity() {
         showGrid(query.isNotBlank())
 
         // This screen's own views are about to be replaced, so any menu that was open went with them.
-        guideOpen = false
-        guideScrim = null
-        guidePanel = null
+        leftRail = null
         guideReturn = null
 
         // The grid and the menu are siblings in one frame: the menu slides OVER the grid, so closing it
@@ -451,8 +466,10 @@ class YouTubeActivity : Activity() {
         val frame = FrameLayout(this).apply { setBackgroundColor(theme.bg) }
         frame.addView(root, FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-        frame.addView(buildGuide(), FrameLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        // The sections panel is not this page's drawing: it is the same component every other Scenix page
+        // mounts — same rows, same focus pill, same scrim — fed by the shared door list and gated by the
+        // caps the bar already reads. KEYCODE_MENU opens it here exactly as it does on home.
+        buildTubeRail(frame)
         setContentView(frame)
 
         // The shelves fill themselves: Scenix's own lists need no network, the section rows come from the
@@ -471,11 +488,26 @@ class YouTubeActivity : Activity() {
      * Movies / Series / Live / Games / Settings / Profile land on exactly the pages they do from home,
      * and the bar's geometry and wordmark come from whichever pack is active.
      */
+    /**
+     * The left-hand sections panel, built from [LeftRail] rather than redrawn here. Its doors come from the
+     * shared [LeftRail.doors] list and are gated only by what the household installed — the same caps that
+     * gate the top bar — so ScenixTube can never show a thinner or a fatter menu than home.
+     */
+    private fun buildTubeRail(shell: FrameLayout) {
+        val rail = LeftRail(this, app,
+            LeftRail.doors(tubeGames, tubeLive).map { door ->
+                LeftRail.Entry(door.label, door.iconRes, door.route) { tubeGoTab(door.route) }
+            })
+        leftRail = rail
+        shell.addView(rail, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+    }
+
     private fun tubeTopBar(): View {
         val nav = TopNav(
             this, app, profileId, "youtube", false, R.id.shelf_list,
-            showsGames = BuildConfig.FEATURE_GAMES,
-            showsLive = true,
+            showsGames = tubeGames,
+            showsLive = tubeLive,
             profileView = tubeProfileDisc(),
             callbacks = object : TopNav.Callbacks {
                 override fun goTab(route: String) = tubeGoTab(route)
@@ -560,8 +592,8 @@ class YouTubeActivity : Activity() {
             onSettings = { tubeGoTab("settings") },
             onShelf = { shelfId -> focusBand(shelfId) },
             section = "youtube",
-            showsLive = true,
-            showsGames = BuildConfig.FEATURE_GAMES,
+            showsLive = tubeLive,
+            showsGames = tubeGames,
         ))
         homeSurface = surface
         heroIndex = heroIndex.coerceIn(0, (slides.size - 1).coerceAtLeast(0))
@@ -630,76 +662,6 @@ class YouTubeActivity : Activity() {
 
     // ---- YouTube mode's menu ---------------------------------------------------------------------
 
-    /**
-     * The menu of YouTube mode, in the shape YouTube's TV app uses: one left column of rows, opened over
-     * the page, closed by BACK or by choosing a row.
-     *
-     * Two rules the rest of this file obeys:
-     *  - It lists ONLY the sections [YouTubeTubePlugin] can actually answer here — search and the
-     *    category feeds. There is no Home, Subscriptions or History row, because keyless `/browse`
-     *    answers HTTP 400 for every one of those ids and a row that opens an empty shelf teaches the
-     *    viewer that this app is broken.
-     *  - Its FIRST row is the only way back to Scenix: the mark, labelled "Scenix Home". One door,
-     *    always in the same place, above everything YouTube-specific. It finishes this activity, which
-     *    reveals the BrowseActivity still alive underneath (both are `singleTop`), so the home page the
-     *    viewer left is exactly as they left it — no rebuild, no second hub query, no reload loop.
-     */
-    private fun buildGuide(): FrameLayout {
-        val theme = app.theme
-        // The panel's measure is the pack's, not a number this file invented: the console pack declares a
-        // 580 canvas-px menu column and a 18 canvas-px corner, so that is the door that opens here.
-        val width = theme.px(theme.token("menu", "width", 580.0).toFloat())
-
-        val scrim = View(this).apply {
-            // The same veil the hub's pickers stand behind, so an open menu dims the page by the amount the
-            // pack asked for instead of by a black wash chosen per screen.
-            setBackgroundColor(Screens.dimColor(app))
-            visibility = View.GONE
-            isClickable = true
-            setOnClickListener { closeGuide() }
-        }
-        guideScrim = scrim
-
-        val panel = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            background = Screens.modalFill(app)
-            setPadding(theme.space("panelPad", 30f), theme.space("panelPadV", 26f),
-                theme.space("panelPad", 30f), theme.space("panelPadV", 26f))
-            visibility = View.GONE
-            translationX = -width.toFloat()
-            elevation = theme.focusElevationPx.toFloat()
-        }
-        panel.addView(LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            // The page name in the voice every other page uses for a section head: `rowTitle` type, opened
-            // out by the same tracking. A different word-size per screen is how a page stops looking themed.
-            addView(Views.text(app, "rowTitle", 28f, theme.colorOr("rowInk", theme.ink), "ScenixTube",
-                bold = true).apply { letterSpacing = 0.16f }, LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        }, LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-        ).apply { bottomMargin = theme.space("captionGap", 12f) })
-
-        guideRows.clear()
-        panel.addView(guideRow("Scenix Home", R.drawable.brand_mark, brand = true) { leaveToScenix() },
-            rowParams())
-        panel.addView(guideRow("Search", R.drawable.ic_nav_search) { askSearch() }, rowParams())
-        for (cat in tube.feedCategories()) {
-            panel.addView(guideRow(labelFor(cat), iconFor(cat)) { jumpToBand(cat) }, rowParams())
-        }
-        guidePanel = panel
-
-        val frame = FrameLayout(this).apply {
-            clipChildren = false
-            clipToPadding = false
-        }
-        frame.addView(scrim, FrameLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-        frame.addView(panel, FrameLayout.LayoutParams(width, ViewGroup.LayoutParams.MATCH_PARENT))
-        return frame
-    }
-
     private fun rowParams(): LinearLayout.LayoutParams = LinearLayout.LayoutParams(
         ViewGroup.LayoutParams.MATCH_PARENT,
         theme_rowHeight()
@@ -708,74 +670,6 @@ class YouTubeActivity : Activity() {
     /** One menu row's height, from the pack's panel geometry rather than from a constant here. */
     private fun theme_rowHeight(): Int =
         app.theme.px(app.theme.token("panel", "rowHeight", 70.0).toFloat())
-
-    /** One menu row: mark or icon on the left, label beside it, the shared halo when focused. */
-    private fun guideRow(label: String, iconRes: Int, brand: Boolean = false, onPress: () -> Unit): View {
-        val theme = app.theme
-        // A menu row is a list row: the shared plate (`listItem` radius, the pack's `listFill` and its focused
-        // fill, `listItem` height) rather than a white pill painted per screen.
-        val radius = Screens.listRadius(app)
-        val row = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            minimumHeight = Screens.listHeight(app)
-            setPadding(theme.space("panelPad", 30f) / 2, 0, theme.space("panelPad", 30f) / 2, 0)
-            isFocusable = true
-            isClickable = true
-            contentDescription = label
-            background = Screens.rowFill(app)
-        }
-        val icon = ImageView(this).apply {
-            setImageResource(iconRes)
-            // The Scenix mark is the one thing in here that is not YouTube's, so it keeps its own
-            // colour instead of being washed to the row's ink like every other icon.
-            setColorFilter(if (brand) theme.brand else theme.ink2,
-                android.graphics.PorterDuff.Mode.SRC_IN)
-            scaleType = ImageView.ScaleType.FIT_CENTER
-        }
-        row.addView(icon, LinearLayout.LayoutParams(
-            if (brand) theme.px(34f) else theme.px(24f),
-            if (brand) theme.px(34f) else theme.px(24f)))
-        row.addView(Views.text(app, "li", 23f, if (brand) theme.brand else theme.ink, label, bold = true),
-            LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { marginStart = theme.px(18f) })
-        guideRows += row
-        Focus.attach(row, row, app, radius, scale = false, elevate = false,
-            onClick = { chooseGuide(onPress) },
-            onFocus = { focused ->
-                if (focused) {
-                    row.background = Screens.rowFillFocused(app) ?: Screens.rowFill(app)
-                } else {
-                    paintGuideRows()
-                }
-                // The focused plate carries the pack's own hover surface and its ink, so a lit row is the
-                // hub's lit row; only the Scenix mark keeps its brand colour through the change.
-                val onPlate = theme.colorOr("listInkFocused", theme.ink)
-                for (i in 0 until row.childCount) {
-                    val c = row.getChildAt(i)
-                    if (c is ImageView) c.setColorFilter(
-                        if (focused) theme.brand else if (brand) theme.brand else theme.ink2,
-                        android.graphics.PorterDuff.Mode.SRC_IN)
-                    if (c is TextView) c.setTextColor(
-                        if (focused) onPlate else if (brand) theme.brand else theme.ink)
-                }
-            },
-            // While the menu is up the arrows belong to the menu. LEFT must not run Android's default
-            // focus search THROUGH the scrim onto the dimmed cards behind it — that strands a half-open
-            // door over a page the viewer stopped looking at — and the column holds at its ends. RIGHT
-            // walks back out through the same door the menu came in by.
-            arrow = { code ->
-                when (code) {
-                    KeyEvent.KEYCODE_DPAD_RIGHT -> { closeGuide(); true }
-                    KeyEvent.KEYCODE_DPAD_LEFT -> true
-                    KeyEvent.KEYCODE_DPAD_UP -> guideRows.firstOrNull() === row
-                    KeyEvent.KEYCODE_DPAD_DOWN -> guideRows.lastOrNull() === row
-                    else -> false
-                }
-            })
-        return row
-    }
 
     /** Icons for the sections this screen can answer, from the set the home page already ships. */
     private fun iconFor(cat: String): Int = when (cat.lowercase()) {
@@ -795,55 +689,20 @@ class YouTubeActivity : Activity() {
     }
 
     /**
-     * Mark which section this screen is actually showing: that row wears a plate, the way YouTube's
-     * guide marks the page you are on. Repainted on every opening because the category can change from
-     * the chips without this menu being rebuilt.
-     */
-    private fun paintGuideRows() {
-        val wanted = if (query.isNotBlank()) "Search" else labelFor(category)
-        for (row in guideRows) {
-            if (row.isFocused) continue
-            // The row that names the page this screen is showing wears the pack's list plate; every other
-            // row sits on nothing. Both are the shared fill so a marked row matches a marked row elsewhere.
-            row.background = if (row.contentDescription == wanted) Screens.rowFill(app)
-            else Views.rounded(Color.TRANSPARENT, Screens.listRadius(app))
-        }
-    }
-
-    private fun openGuide() {
-        val panel = guidePanel ?: return
-        if (guideOpen) return
-        guideOpen = true
-        guideReturn = currentFocus
-        paintGuideRows()
-        guideScrim?.visibility = View.VISIBLE
-        panel.visibility = View.VISIBLE
-        panel.animate().translationX(0f)
-            .setDuration(app.theme.token("anim", "screenFadeMs", 180.0).toLong()).start()
-        // The door opens on its first row — the way out — so a lost viewer finds it without hunting.
-        guideRows.firstOrNull()?.post {
-            if (guideOpen && !isFinishing && !isDestroyed) guideRows.firstOrNull()?.requestFocus()
-        }
-    }
-
-    private fun closeGuide() {
-        val panel = guidePanel ?: return
-        if (!guideOpen) return
-        guideOpen = false
-        guideScrim?.visibility = View.GONE
-        val width = panel.width.takeIf { it > 0 } ?: app.theme.px(340f)
-        panel.animate().translationX(-width.toFloat())
-            .setDuration(app.theme.token("anim", "screenFadeMs", 180.0).toLong()).withEndAction {
-            if (!guideOpen) panel.visibility = View.GONE
-        }.start()
-        guideReturn?.takeIf { it.isAttachedToWindow }?.requestFocus()
-        guideReturn = null
-    }
-
-    /**
      * The one door out of YouTube mode. `finish()` is the whole trick: BrowseActivity launched this
      * screen and is still alive underneath it, so going home means uncovering it, never rebuilding it.
      */
+    /** Open the household's panel over this page, standing on ScenixTube's own row. */
+    private fun openGuide() {
+        val rail = leftRail ?: return
+        if (rail.isOpen) return
+        rail.open("youtube")
+    }
+
+    private fun closeGuide() {
+        leftRail?.close()
+    }
+
     private fun leaveToScenix() {
         autoplayArmed = false
         releasePlayer()
@@ -1046,10 +905,15 @@ class YouTubeActivity : Activity() {
     }
 
     /** Honest loading state: a skeleton row of posters plus a spinner, so the grid never flashes blank. */
+    /** Honest loading state: a skeleton row of posters plus a spinner, so the grid never flashes blank. */
     private fun showBusy() {
         val box = feedBox ?: return
         val theme = app.theme
-        box.removeAllViews()
+        busyView?.let { box.removeView(it) }
+        val col = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(theme.gutter, theme.space("railGlowPad", 44f), theme.gutter, 0)
+        }
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         repeat(columns()) {
             val plate = View(this).apply {
@@ -1060,7 +924,8 @@ class YouTubeActivity : Activity() {
             }
             row.addView(plate)
         }
-        box.addView(row)
+        col.addView(row, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         val wait = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -1074,7 +939,10 @@ class YouTubeActivity : Activity() {
             LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
             ).apply { marginStart = theme.px(16f) })
-        box.addView(wait)
+        col.addView(wait)
+        box.addView(col, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        busyView = col
     }
 
     private fun columns(): Int {
@@ -1087,14 +955,25 @@ class YouTubeActivity : Activity() {
      * collection page uses, so a search result here and one in the hub are cut from the same cloth — same
      * corner, same caption block, same glow when the thumb lifts a tile.
      */
+    /**
+     * Paint the grid: the hub's own tile, laid out in rows of equal width by the same adapter every other
+     * collection page uses, so a search result here and one in the hub are cut from the same cloth — same
+     * corner, same caption block, same glow when the thumb lifts a tile. The list is its own scroller, which
+     * is why a 24-result answer can no longer measure itself to nothing.
+     */
     private fun renderFeed() {
         val box = feedBox ?: return
-        val theme = app.theme
-        box.removeAllViews()
+        val rail = feedRail ?: return
+        busyView?.let { box.removeView(it) }
+        busyView = null
+        emptyView?.let { box.removeView(it) }
+        emptyView = null
         if (cards.isEmpty()) {
-            box.addView(emptyState(), LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = theme.space("rowGap", 38f) })
+            rail.visibility = View.GONE
+            val note = emptyState()
+            box.addView(note, FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            emptyView = note
             return
         }
         val items = cards.map { card ->
@@ -1105,28 +984,10 @@ class YouTubeActivity : Activity() {
                 poster = card.thumb.ifBlank { null }, backdrop = card.thumb.ifBlank { null },
             )
         }
-        val rail = RecyclerView(this).apply {
-            layoutManager = GridLayoutManager(this@YouTubeActivity, columns())
-            itemAnimator = null
-            clipChildren = false
-            clipToPadding = false
-            setPadding(theme.gutter, theme.space("railGlowPad", 44f), theme.gutter,
-                theme.space("railGlowPad", 44f))
-            adapter = ShelfAdapter(this@YouTubeActivity, tubeHost,
-                BrowseRow("feed", labelFor(category), "poster", items))
-        }
-        feedRail = rail
-        // A vertical list inside this page's scroll column would measure nothing at all — the page hands out
-        // no height bound. So the grid states its own: rows of the pack's poster, plus the captions under
-        // them, plus the glow padding top and bottom.
-        val columns = columns().coerceAtLeast(1)
-        val rows = (items.size + columns - 1) / columns
-        val artH = theme.space("posterHeight", if (theme.rowStyle == "landscape") 270f else 420f)
-        val captionH = theme.px(theme.type("h3", 34f)) + theme.space("captionGap", 12f)
-        val glowPad = theme.space("railGlowPad", 44f)
-        val height = rows * (artH + captionH) + (rows - 1) * theme.space("gap", 24f) + glowPad * 2
-        box.addView(rail, LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, height.coerceAtLeast(artH + captionH + glowPad * 2)))
+        rail.layoutManager = GridLayoutManager(this, columns())
+        rail.adapter = ShelfAdapter(this, tubeHost,
+            BrowseRow("feed", labelFor(category), "poster", items))
+        rail.visibility = View.VISIBLE
         // The thumb starts on the first tile, so the remote has somewhere to go without a press first.
         rail.post { rail.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus() }
     }
@@ -2718,12 +2579,21 @@ class YouTubeActivity : Activity() {
         // here, before the view tree's focus search can send the thumb sideways into a neighbouring row.
         // The grid's first column still answers LEFT with the section menu, as the hand-drawn cards did:
         // the menu is where a viewer goes when the row they want is not on this page.
+        // The remote's MENU key opens the same panel it opens on home; nothing about this page invented it.
+        if (event.action == KeyEvent.ACTION_DOWN && event.keyCode == KeyEvent.KEYCODE_MENU &&
+            mode == MODE_BROWSE) {
+            if (leftRail?.isOpen == true) closeGuide() else openGuide()
+            return true
+        }
         if (event.action == KeyEvent.ACTION_DOWN && event.keyCode == KeyEvent.KEYCODE_DPAD_LEFT &&
-            currentFocus != null && currentFocus === lastRailTile && lastRailKey == "feed") {
-            val rail = feedRail
+            currentFocus != null && currentFocus === lastRailTile && lastRailKey.isNotBlank()) {
+            val grid = lastRailKey == "feed"
+            val rail: RecyclerView? = if (grid) feedRail else railRails[lastRailKey]
             val position = rail?.getChildAdapterPosition(currentFocus!!) ?: -1
             val span = (rail?.layoutManager as? GridLayoutManager)?.spanCount ?: 1
-            if (position >= 0 && position % span == 0) {
+            // A LEFT that cannot move sideways — the first column of the grid, the head of a shelf — is the
+            // way into the panel, which is the rule home teaches.
+            if (position >= 0 && (if (grid) position % span == 0 else position == 0)) {
                 openGuide()
                 return true
             }
@@ -3018,7 +2888,7 @@ class YouTubeActivity : Activity() {
     override fun onBackPressed() {
         when {
             // The menu only ever exists over the grid, so it is peeled off in browse mode alone.
-            guideOpen && mode == MODE_BROWSE -> closeGuide()
+            mode == MODE_BROWSE && leftRail?.isOpen == true -> closeGuide()
             // An open sign-in sheet peels off before anything else, so BACK never leaves a QR running
             // behind the player.
             mode == MODE_PLAYER && signInOpen -> closeSignIn()

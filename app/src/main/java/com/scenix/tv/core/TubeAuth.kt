@@ -91,8 +91,12 @@ object TubeAuth {
         "Mozilla/5.0 (Linux; Android 9; BRAVIA 4K GB Build/5.0.1) AppleWebKit/537.36 " +
             "(KHTML, like Gecko) Chrome/74.0.3729.70 Safari/537.36"
 
-    /** A page is read to this ceiling and no further: nothing here needs more than a script's worth of text. */
-    private const val MAX_FETCH_BYTES = 2_000_000
+    /**
+     * A page is read to this ceiling and no further. The television page measured tonight is ~216 KB of
+     * markup whose client constants sit around offset 94 KB, but the player bundles it points at run well
+     * past two megabytes, so the old ceiling could cut a document before its own declarations were reached.
+     */
+    private const val MAX_FETCH_BYTES = 8_000_000
 
     /** Confidential clients (Web/Desktop types) also demand their secret at the token stage. */
     private const val KEY_CLIENT_SECRET = "tube_client_secret"
@@ -455,14 +459,28 @@ object TubeAuth {
             Log.i(TAG, "tube-auth: the television page did not answer, keeping the build\u2019s own id")
             return null
         }
-        val scripts = scriptUrls(page)
+        // The page itself carries the constants today, so it is read first; the bundle hunt stays behind it
+        // as the older shape, in case Google moves them back out.
+        val onPage = TvClientScan.pairs(page)
+        if (onPage.isNotEmpty()) {
+            Log.i(TAG, "tube-auth: television page named ${onPage.size} client shape(s), first at offset " +
+                "${TvClientScan.offsetOfFirstId(page)} of ${page.length}")
+            for ((id, secret) in onPage.take(4)) {
+                if (validateTvPair(ctx, id, secret)) {
+                    Log.i(TAG, "tube-auth: television client accepted by Google from the page " +
+                        "(id ${id.length} chars, secret ${secret.length} chars)")
+                    return id to secret
+                }
+            }
+        }
+        val scripts = TvClientScan.scriptUrls(page)
         if (scripts.isEmpty()) {
             Log.i(TAG, "tube-auth: the television page named no player script")
             return null
         }
         for (url in scripts.take(3)) {
             val js = fetchText(url) ?: continue
-            val candidates = candidatePairs(js)
+            val candidates = TvClientScan.pairs(js)
             if (candidates.isEmpty()) continue
             for ((id, secret) in candidates) {
                 if (validateTvPair(ctx, id, secret)) {
@@ -476,37 +494,64 @@ object TubeAuth {
         return null
     }
 
-    /** The bundles a television page can be pointing at, in the order the page names them. */
-    private fun scriptUrls(page: String): List<String> {
-        val found = LinkedHashSet<String>()
-        for (pattern in listOf(
+    /**
+     * The reading half of the hunt, kept pure — text in, candidates out — so a canned page can pin it down
+     * in a unit test. Google has shipped two shapes and the television page today ships both at once: a
+     * player bundle named by a root-relative `jsUrl`/`player_url`, and the client constants sitting inline
+     * in the same document. Only absolute `<script src="https://…">` was ever recognised here, which is how
+     * a perfectly good page came to be reported as naming no player script at all.
+     */
+    internal object TvClientScan {
+        private const val PLAYER_HOST = "https://www.youtube.com"
+
+        private val scriptPatterns = listOf(
             Regex("""https://www\.youtube\.com/tv-player[A-Za-z0-9_./-]*\.js"""),
             Regex(""""JS":"(https:[^"]+?\.js)""""),
             Regex("""<script[^>]+src="(https://www\.youtube\.com/[^"]+?\.js)""""),
-        )) {
-            for (match in pattern.findAll(page)) {
-                val url = if (match.groupValues.size > 1) match.groupValues[1] else match.value
-                if (url.isNotBlank()) found.add(url)
-            }
-        }
-        return found.toList()
-    }
+            // Root-relative, exactly as the page writes it: "/s/player/<hash>/tv-player-<flavor>.js".
+            Regex(""""(?:jsUrl|player_url)":"(/s/player/[^"]+?\.js)""""),
+        )
 
-    /** Client pairs as the bundle declares them: side by side, or as two constants that have to be re-paired. */
-    private fun candidatePairs(js: String): List<Pair<String, String>> {
-        val pairs = LinkedHashSet<Pair<String, String>>()
-        Regex(""""client_id"\s*:\s*"([^"]{6,140})"\s*,\s*"client_secret"\s*:\s*"([^"]{0,140})"""")
-            .findAll(js).forEach { pairs.add(it.groupValues[1].trim() to it.groupValues[2].trim()) }
-        val ids = Regex("""\d{6,16}-[0-9a-z]{10,40}\.apps\.googleusercontent\.com""")
-            .findAll(js).map { it.value }.distinct().take(4).toList()
-        val secrets = Regex("""GOCSPX-[0-9A-Za-z_\-]{8,64}""")
-            .findAll(js).map { it.value }.distinct().take(4).toList()
-        for (id in ids) {
-            for (secret in secrets) pairs.add(id to secret)
-            // A television client is a public one: the honest reading of a pair with no secret beside it.
-            pairs.add(id to "")
+        /** The bundles this document points at, made absolute, in the order it names them. */
+        fun scriptUrls(page: String): List<String> {
+            val found = LinkedHashSet<String>()
+            for (pattern in scriptPatterns) {
+                for (match in pattern.findAll(page)) {
+                    val url = if (match.groupValues.size > 1) match.groupValues[1] else match.value
+                    if (url.isBlank()) continue
+                    found.add(if (url.startsWith("/")) PLAYER_HOST + url else url)
+                }
+            }
+            return found.toList()
         }
-        return pairs.toList()
+
+        private val pairPatterns = listOf(
+            Regex(""""client_id"\s*:\s*"([^"]{6,140})"\s*,\s*"client_secret"\s*:\s*"([^"]{0,140})""""),
+            // The inline shape a television bundle uses: `clientId:"…",u:"…"`.
+            Regex("""clientId\s*:\s*"([^"]{6,140})"\s*,\s*(?:u|clientSecret|secret)\s*:\s*"([^"]{0,140})""""),
+        )
+
+        private val idPattern = Regex("""\d{6,16}-[0-9a-z]{10,40}\.apps\.googleusercontent\.com""")
+        private val secretPattern = Regex("""GOCSPX-[0-9A-Za-z_\-]{8,64}""")
+
+        /** Every client pair this text declares, side-by-side pairs first, re-paired constants after. */
+        fun pairs(text: String): List<Pair<String, String>> {
+            val pairs = LinkedHashSet<Pair<String, String>>()
+            for (pattern in pairPatterns) {
+                pattern.findAll(text).forEach { pairs.add(it.groupValues[1].trim() to it.groupValues[2].trim()) }
+            }
+            val ids = idPattern.findAll(text).map { it.value }.distinct().take(4).toList()
+            val secrets = secretPattern.findAll(text).map { it.value }.distinct().take(4).toList()
+            for (id in ids) {
+                for (secret in secrets) pairs.add(id to secret)
+                // A television client is a public one: the honest reading of a pair with no secret beside it.
+                pairs.add(id to "")
+            }
+            return pairs.toList()
+        }
+
+        /** Where the first client id sits, so a log can say whether a read stopped short of it. */
+        fun offsetOfFirstId(text: String): Int = idPattern.find(text)?.range?.first ?: -1
     }
 
     private fun plausibleId(id: String): Boolean =
@@ -697,6 +742,11 @@ object TubeAuth {
             conn.readTimeout = 20_000
             conn.setRequestProperty("User-Agent", TV_USER_AGENT)
             conn.setRequestProperty("Accept-Language", "en")
+            conn.setRequestProperty(
+                "Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+            // A television that already answered the consent curtain asks Google not to put it back:
+            // read without it, some edges serve a ten-second redirect shell instead of the player page.
+            conn.setRequestProperty("Cookie", "CONSENT=YES+cb.20210720-07-p0.en+FX+929; SOCS=CAI")
             try {
                 if (conn.responseCode in 200..299) {
                     val reader = java.io.InputStreamReader(conn.inputStream, Charsets.UTF_8)
