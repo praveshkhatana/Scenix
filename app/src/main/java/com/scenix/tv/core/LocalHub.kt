@@ -538,7 +538,6 @@ class LocalHub private constructor(context: Context) {
     private fun liveEnvelope(): JSONObject {
         val live = settings().optJSONObject("live") ?: JSONObject()
         val hidden = ids(live.optJSONArray("hidden")).toSet()
-        val groupsHidden = ids(live.optJSONArray("groupsHidden")).toSet()
         val channels = channelsJson(waitForFirst = true)
         val list = JSONArray()
         for (i in 0 until channels.length()) {
@@ -546,7 +545,7 @@ class LocalHub private constructor(context: Context) {
             val identity = c.optString("identity", c.optString("id"))
             if (identity.isBlank()) continue
             val groups = jsonStrings(c.optJSONArray("groups"))
-            val enabled = identity !in hidden && groups.none { it in groupsHidden }
+            val enabled = identity !in hidden && !liveGroupHidden(live, groups)
             val number = liveHealth.numberFor(identity)
             list.put(
                 JSONObject()
@@ -562,9 +561,36 @@ class LocalHub private constructor(context: Context) {
                     .put("latencyMs", liveHealth.get(identity)?.optLong("latencyMs", 0L) ?: 0L)
             )
         }
+        val groups = liveGroups(channels)
+        // Every group this playlist publishes, named and counted, plus which ones the family rail is
+        // holding back by default and which the household has already revealed. This is the shape the
+        // Settings → Live TV panel reads: one row per adult group with a reveal/hide switch that writes
+        // its name into `live.groupsShown` (reveal) or removes it (hide again). Nothing is invented here
+        // — a group only appears if the playlist itself published it.
+        val counts = HashMap<String, Int>()
+        for (i in 0 until channels.length()) {
+            for (g in jsonStrings(channels.optJSONObject(i)?.optJSONArray("groups"))) {
+                counts[g] = (counts[g] ?: 0) + 1
+            }
+        }
+        val shown = ids(live.optJSONArray("groupsShown")).toSet()
+        val hiddenByOwner = ids(live.optJSONArray("groupsHidden")).toSet()
+        val adult = JSONArray()
+        for (i in 0 until groups.length()) {
+            val g = groups.optString(i)
+            if (!isAdultGroupName(g)) continue
+            adult.put(
+                JSONObject()
+                    .put("name", g)
+                    .put("channels", counts[g] ?: 0)
+                    .put("hidden", g !in shown && g !in hiddenByOwner)
+                    .put("revealed", g in shown),
+            )
+        }
         return JSONObject(live.toString())
             .put("channels", list)
-            .put("groups", liveGroups(channels))
+            .put("groups", groups)
+            .put("adultGroups", adult)
             .put("health", liveHealth.status())
     }
 
@@ -576,6 +602,38 @@ class LocalHub private constructor(context: Context) {
             if (v.isNotBlank() && v !in out) out.add(v)
         }
         return out
+    }
+
+    /**
+     * Live groups a family with children in the room should not have to filter by hand. Measured, not
+     * guessed: iptv-org's own category registry (api/categories.json, 31 categories) publishes exactly
+     * one adult category — `XXX`, id `xxx` — while `Adult`, `18+` and `JAV` are spellings individual
+     * playlist authors use outside that registry. This household's playlist (iptv-org `countries/in.m3u`,
+     * 819 rows, 38 group strings, 24 atomic groups after the `;` split) contains none of these four, so
+     * default-hiding changes nothing on this box today; it is the rule that stops a different playlist
+     * from putting porn in a child's rail.
+     *
+     * Matching is on the GROUP and never on the channel title — "Hot" and "Prime" appear in children's
+     * channel names — and it compares the whole group name after collapsing punctuation, so "18+" reads
+     * as `18` while "Adult Swim" collapses to `adultswim` and survives. A channel carrying an adult group
+     * alongside a family one ("Adult;Comedy") is held back too: the safe reading wins.
+     */
+    private val adultGroupWords = setOf("xxx", "adult", "18", "jav")
+
+    private fun isAdultGroupName(name: String): Boolean {
+        val key = name.trim().lowercase().replace(Regex("[^a-z0-9]+"), "")
+        return key.isNotEmpty() && key in adultGroupWords
+    }
+
+    /**
+     * Whether this channel's groups keep it out of the rail: a group the owner switched off, or an adult
+     * group nobody has revealed yet. The reveal is a deliberate household decision stored as
+     * `live.groupsShown`, so a wrongly-categorised channel can come back without touching the playlist.
+     */
+    private fun liveGroupHidden(live: JSONObject, groups: Collection<String>): Boolean {
+        if (groups.any { it in ids(live.optJSONArray("groupsHidden")).toSet() }) return true
+        val shown = ids(live.optJSONArray("groupsShown")).toSet()
+        return groups.any { isAdultGroupName(it) && it !in shown }
     }
 
     /** What a settings file that says nothing means: no addon, no language and no channel preselected. */
@@ -890,7 +948,6 @@ class LocalHub private constructor(context: Context) {
         parsed.sortWith(compareBy({ it.name.lowercase() }, { qbits(it.quality) }))
 
         val hidden = ids(live.optJSONArray("hidden")).toSet()
-        val groupsHidden = ids(live.optJSONArray("groupsHidden")).toSet()
         val out = JSONArray()
         val variants = HashMap<String, MutableList<LiveVariant>>()
         val names = HashMap<String, String>()
@@ -911,7 +968,7 @@ class LocalHub private constructor(context: Context) {
                         .put("quality", c.quality)
                         .put("url", c.url),
                 )
-                if (c.identity !in hidden && c.groups.none { it in groupsHidden }) {
+                if (c.identity !in hidden && !liveGroupHidden(live, c.groups)) {
                     numbered.add(c.identity)
                 }
             }
@@ -999,13 +1056,12 @@ class LocalHub private constructor(context: Context) {
         if (liveVariants.isEmpty()) return
         val live = settings().optJSONObject("live") ?: JSONObject()
         val hidden = ids(live.optJSONArray("hidden")).toSet()
-        val groupsHidden = ids(live.optJSONArray("groupsHidden")).toSet()
         val visible = HashSet<String>()
         for (i in 0 until liveCache.length()) {
             val c = liveCache.optJSONObject(i) ?: continue
             val identity = c.optString("identity")
             if (identity.isBlank() || identity in hidden) continue
-            if (jsonStrings(c.optJSONArray("groups")).any { it in groupsHidden }) continue
+            if (liveGroupHidden(live, jsonStrings(c.optJSONArray("groups")))) continue
             visible.add(identity)
         }
         val targets = liveVariants.asSequence()
@@ -1072,8 +1128,8 @@ class LocalHub private constructor(context: Context) {
     private fun channelItems(): List<Item> {
         val out = ArrayList<Item>()
         val channels = channelsJson()
-        val hidden = ids(settings().optJSONObject("live")?.optJSONArray("hidden")).toSet()
-        val groupsHidden = ids(settings().optJSONObject("live")?.optJSONArray("groupsHidden")).toSet()
+        val live = settings().optJSONObject("live") ?: JSONObject()
+        val hidden = ids(live.optJSONArray("hidden")).toSet()
         for (i in 0 until channels.length()) {
             val c = channels.optJSONObject(i) ?: continue
             val identity = c.optString("identity", c.optString("id"))
@@ -1081,7 +1137,7 @@ class LocalHub private constructor(context: Context) {
             val groups = jsonStrings(c.optJSONArray("groups")).ifEmpty {
                 listOf(c.optString("group", "Live")).filter { it.isNotBlank() }
             }
-            if (groups.any { it in groupsHidden }) continue
+            if (liveGroupHidden(live, groups)) continue
             val name = c.optString("name", "Channel")
             val variants = liveVariants[identity].orEmpty()
             val working = liveHealth.workingUrl(identity)
@@ -1207,10 +1263,10 @@ class LocalHub private constructor(context: Context) {
         val want = name.trim()
         val key = want.lowercase()
         val held = (libraryItems() + localItems())
-            .filter { it.genres.any { g -> g.trim().lowercase() == key } }
+            .filter { it.genres.any { g -> genreWordsMatch(g, key) } }
         var display = want
         for (item in held) {
-            val exact = item.genres.firstOrNull { g -> g.trim().lowercase() == key }
+            val exact = item.genres.firstOrNull { g -> genreWordsMatch(g, key) }
             if (exact != null) {
                 display = exact.trim()
                 break
@@ -1246,7 +1302,14 @@ class LocalHub private constructor(context: Context) {
                     ttlMs = ttlMs(),
                 ) ?: continue
                 for (item in itemsFromMetas(metas, am, type)) {
-                    if (item.genres.any { g -> g.trim().lowercase() == key }) found.add(item)
+                    // Guard against an addon that ignored the extra and sent its front shelf, but never
+                    // against a spelling. The catalogue answered THIS question ("genre=$ask"), so its own
+                    // declared words on the item are as good a match as the tile's: comparing the item to
+                    // the viewer's raw spelling is what made a "Sci Fi" press come back empty while the
+                    // shelf it had just fetched sat in memory.
+                    if (item.genres.any { g -> genreWordsMatch(g, key) || genreWordsMatch(g, ask) }) {
+                        found.add(item)
+                    }
                 }
                 if (found.size >= GENRE_ITEM_CEILING) break@outer
             }
@@ -1359,7 +1422,6 @@ class LocalHub private constructor(context: Context) {
     fun liveChannelsJson(profileId: String?): JSONObject {
         val live = settings().optJSONObject("live") ?: JSONObject()
         val hidden = ids(live.optJSONArray("hidden")).toSet()
-        val groupsHidden = ids(live.optJSONArray("groupsHidden")).toSet()
         val only = ids(live.optJSONArray("only"))
         val order = ids(live.optJSONArray("order"))
         val lineup = (only + order).toSet()
@@ -1371,7 +1433,9 @@ class LocalHub private constructor(context: Context) {
             val identity = s(c, "identity", s(c, "id", ""))
             if (identity.isBlank()) continue
             val groups = jsonStrings(c.optJSONArray("groups"))
-            if (identity in hidden || groups.any { it in groupsHidden }) continue
+            // A channel the owner hand-pinned into their own lineup is stored intent: they put it there,
+            // so the adult-group default does not silently drop it again.
+            if (identity in hidden || (liveGroupHidden(live, groups) && identity !in lineup)) continue
             listed++
             val probed = liveHealth.get(identity)
             val number = liveHealth.numberFor(identity)
