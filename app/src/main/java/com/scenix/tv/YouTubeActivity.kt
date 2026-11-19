@@ -149,7 +149,6 @@ class YouTubeActivity : Activity() {
     private var signInOpen = false
     private var pendingCode: TubeAuth.DeviceCode? = null
     private var pollTask: Runnable? = null
-    private var signInSheet: View? = null
     private var signInQrRow: View? = null
     /** A newer code or a closed sheet drops whatever an older poll was still doing. */
     private var authGen = 0
@@ -266,7 +265,7 @@ class YouTubeActivity : Activity() {
         copyChoices = emptyList(); pendingStartMs = -1L
         playingCard = null
         cancelPoll(); pendingCode = null; signInOpen = false
-        signInPlate = null; signInQr = null; signInCodeView = null; signInSheet = null
+        signInPlate = null; signInQr = null; signInCodeView = null; signInQrRow = null
         autoplayId = ""
         autoplayArmed = false
         resolvingNext = false
@@ -1376,22 +1375,20 @@ class YouTubeActivity : Activity() {
         band.addView(head, LinearLayout.LayoutParams(
             box.railTileW / 2 + theme.px(56f), ViewGroup.LayoutParams.WRAP_CONTENT))
 
-        val sheet = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            clipChildren = false
-            clipToPadding = false
-        }
         val plate = Views.text(app, "badge", 16f, theme.ink, "", bold = true, maxLines = 1)
         plate.contentDescription = "Sign in with your Google account"
         plate.setPadding(theme.px(22f), theme.px(14f), theme.px(22f), theme.px(14f))
         signInPlate = plate
         Focus.attach(plate, plate, app, theme.px(12f), scale = false, elevate = false, control = true,
             onClick = { signInPress() })
-        sheet.addView(plate, LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-
-        // The code sheet: a QR for the phone's camera and the same code spelled out for someone typing it.
-        // It shares the plate's row so the band never grows a second storey over the picture.
+        val plateWrap = FrameLayout(this).apply {
+            clipChildren = false
+            clipToPadding = false
+            addView(plate, FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        }
+        // The code row: a QR for the phone's camera and the same code spelled out for someone typing it.
+        // It is hidden until a code exists, so signed out this band is one plate tall like any other row.
         val qrRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -1419,13 +1416,15 @@ class YouTubeActivity : Activity() {
         qrRow.addView(codeCol, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
         ).apply { leftMargin = theme.px(20f) })
-        sheet.addView(plate, LinearLayout.LayoutParams(
+        // Plate, QR and the typed code are siblings in one row on purpose. Stacked, the block would be
+        // about 255 px tall against a rail band measured at 208 px, so the bottom of the QR would sit below
+        // the fold and a viewer would have to scroll to finish a sign-in. Side by side it is 174 px tall and
+        // roughly 1,050 px wide at this television's scale, well inside 1920.
+        band.addView(plateWrap, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        sheet.addView(qrRow, LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-        ).apply { topMargin = theme.px(10f) })
-        band.addView(sheet, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        signInSheet = sheet
+        band.addView(qrRow, LinearLayout.LayoutParams(
+            0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f
+        ).apply { leftMargin = theme.px(26f) })
         signInQrRow = qrRow
         paintSignIn()
         // The first line a viewer reads here states what signing in does and does not change.
@@ -1451,7 +1450,6 @@ class YouTubeActivity : Activity() {
             return
         }
         signInOpen = true
-        signInSheet?.visibility = View.VISIBLE
         signInQrRow?.visibility = View.GONE
         paintSignIn()
         issueSignIn()
@@ -1589,7 +1587,7 @@ class YouTubeActivity : Activity() {
         cancelPoll()
         pendingCode = null
         signInQrRow?.visibility = View.GONE
-        signInSheet?.visibility = View.GONE
+        signInQrRow?.visibility = View.GONE
         paintSignIn()
     }
 
