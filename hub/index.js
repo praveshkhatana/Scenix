@@ -92,6 +92,19 @@ const store = require('./core/store').create(ROOT, process.env.DATA_DIR ? {
   dataDir: offlinePreview.dataDir,
   profilesSeedFile: offlinePreview.profilesSeedFile,
 } : undefined);
+// Two traps a long-running household process needs. A rejected promise no one awaited used to print
+// and vanish; a throw inside one now logs and keeps serving — the TV must never go dark because a
+// background cache write promised something. An uncaughtException is different: the process state is
+// not trustworthy, so flush the store to disk (the same hook core/store.js already installs for
+// SIGINT/SIGTERM/exit) and leave with a non-zero code for the supervisor to restart from.
+process.on('unhandledRejection', (reason) => {
+  log('UNHANDLED REJECTION', reason && (reason.stack || reason.message) ? (reason.stack || reason.message) : String(reason));
+});
+process.on('uncaughtException', (e) => {
+  log('UNCAUGHT EXCEPTION', e && (e.stack || e.message) ? (e.stack || e.message) : String(e));
+  try { store.flush(); } catch (err) { /* exiting anyway */ }
+  process.exit(1);
+});
 const merge = require('./core/merge');
 const shelves = require('./core/catalogs');
 const taste = require('./core/taste');
@@ -501,6 +514,37 @@ function unlockFailed(id) {
   unlockTries.set(String(id), row);
 }
 function unlockSucceeded(id) { unlockTries.delete(String(id)); }
+
+/**
+ * The same shape as the PIN's unlockTries, applied to the hub token: per-source-IP failure backoff.
+ * The gate is a single household token, so an address that keeps failing is a guesser, not a member —
+ * and it used to be able to guess at wire speed. After the window, the count restarts, so the real TV
+ * coming back (or a person who mistyped twice) is never locked out for longer than five minutes.
+ */
+const AUTH_RETRY_MS = Number(process.env.AUTH_RETRY_MS || 5 * 60e3);
+const authTries = new Map(); // ip -> { count, until }
+function authAttemptAllowed(ip) {
+  const now = Date.now();
+  const row = authTries.get(String(ip));
+  if (!row || row.until <= now) return true;
+  return row.count < 10;
+}
+function noteAuthFailure(ip) {
+  const now = Date.now();
+  const key = String(ip);
+  const row = authTries.get(key) || { count: 0, until: now + AUTH_RETRY_MS };
+  row.count++;
+  if (row.until <= now) row.until = now + AUTH_RETRY_MS;
+  authTries.set(key, row);
+  // Addresses churn on a LAN; the map must not be able to grow for ever with them.
+  if (authTries.size > 4096) {
+    for (const [k, r] of authTries) {
+      if (!r || r.until <= now) authTries.delete(k);
+      if (authTries.size <= 4096) break;
+    }
+  }
+}
+function authSucceeded(ip) { authTries.delete(String(ip)); }
 
 // A successful PIN entry grants a short-lived, client-bound capability. The old implementation
 // returned `{ok:true}` but never attached that proof to later writes, so a direct request could
@@ -1616,29 +1660,100 @@ async function healthBody() {
  * about to close it".
  */
 /**
+ * Which http(s) URLs are this hub's OWN engine and therefore allowed to be loopback.
+ *
+ * The play path hands /app/v1/proxy the address the hub itself minted for the P2P engine
+ * (core/gateway.js: TORR_URL, or the built-in engine's ephemeral loopback port) and the media root via
+ * file:// — both must keep working, and both are a LAN-harmless loopback read. Everything else goes
+ * through the public-address wall below. The check mirrors gateway.js rather than asking it: engine
+ * paths exist in both dialects (`/play/<hash>/<fileId>` and the current release's
+ * `/api/stream/<hash>/<fileId>`, where gateway.parsePlayUrl only answers the first), and the engine's
+ * live origin is asked of gateway.enginePlayUrl so a built-in engine adopted onto a fresh ephemeral
+ * port after boot is still recognised.
+ */
+const TORR_ENGINE_ORIGIN = (() => {
+  try { return new URL(String(process.env.TORR_URL || 'http://127.0.0.1:8090').replace(/\/+$/, '')).origin; }
+  catch (e) { return null; }
+})();
+const ENGINE_PATH_RE = /^\/(?:play|api\/stream)\/([0-9a-fA-F]{40})(?:\/(\d+))?$/;
+function engineTarget(target) {
+  try {
+    const parsed = new URL(String(target));
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
+    if (!ENGINE_PATH_RE.test(parsed.pathname)) return false;
+    const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+    const loopback = host === 'localhost' || host === '::1' || /^127\.\d+\.\d+\.\d+$/.test(host)
+      || host === '0.0.0.0';
+    if (loopback) return true;
+    if (TORR_ENGINE_ORIGIN && parsed.origin === TORR_ENGINE_ORIGIN) return true;
+    // The engine this process adopted (the built-in one may listen on an ephemeral loopback port).
+    try {
+      const minted = gateway.enginePlayUrl('0'.repeat(40), 0);
+      return Boolean(minted) && parsed.origin === new URL(minted).origin;
+    } catch (e) {
+      return false;
+    }
+  } catch (e) {
+    return false;
+  }
+}
+
+const MAX_UPSTREAM_REDIRECTS = Math.min(8, Math.max(0, Number(process.env.PROXY_MAX_REDIRECTS) || 4));
+
+/**
  * Follow a CDN's redirect while keeping the headers the addon asked for. Google Video answers a
  * proxied trailer with a 302 to a signed host; handing that 302 back to a <video> element makes the
  * browser request it without the User-Agent/Referer the link requires, and the trailer just fails.
  * Torrent-engine URLs never redirect, so this only changes the ordinary-URL path.
+ *
+ * Every hop of every non-engine target now goes through the same public-address transport the addons
+ * use (core/addons.js): the host must resolve to a public address before a socket is opened, and the
+ * validated answer is pinned into the connect, so a redirect chain cannot walk the hub into its own
+ * loopback or LAN. Engine URLs — which this hub minted — skip the wall; the file:// branch above never
+ * comes here. An operator who runs media on the LAN can open it with ADDON_ALLOW_PRIVATE=1.
  */
-function upstreamGet(target, headers, timeoutMs, depth = 0) {
-  const mod = target.startsWith('https:') ? https : http;
-  return new Promise((resolve) => {
-    const r = mod.get(target, { headers, timeout: timeoutMs }, (got) => {
-      r.setTimeout(0);
-      const loc = got.headers && got.headers.location;
-      if (loc && got.statusCode >= 300 && got.statusCode < 400 && depth < 4) {
-        got.resume();
-        let next;
-        try { next = new URL(loc, target).toString(); } catch (e) { resolve(got); return; }
-        resolve(upstreamGet(next, headers, timeoutMs, depth + 1));
-        return;
+async function upstreamGet(target, headers, timeoutMs, depth = 0) {
+  let current = String(target);
+  const engineHop = engineTarget(current);
+  for (;;) {
+    if (depth > MAX_UPSTREAM_REDIRECTS) return { error: new Error('too many redirects') };
+    let pinned = null;
+    if (!engineHop) {
+      try {
+        pinned = await addons.util.resolvePublicAddresses(current, Math.max(1000, timeoutMs));
+      } catch (e) {
+        // Name the refusal instead of leaving it indistinguishable from a dead CDN: the player is
+        // told the address was refused, and the log says why.
+        return { error: e };
       }
-      resolve(got);
+    }
+    const mod = current.startsWith('https:') ? https : http;
+    const got = await new Promise((resolve) => {
+      const options = { headers, timeout: timeoutMs };
+      // The validated answer is pinned into the connect, closing the DNS-rebinding gap between the
+      // check above and the socket the proxy actually opens.
+      if (pinned) options.lookup = addons.util.pinnedLookup(pinned);
+      const r = mod.get(current, options, (res) => {
+        // Headers in: the body is never cut on a timer at all (see the note above — a cold swarm may
+        // stream silently for a minute). The old code cleared the request timeout exactly here.
+        r.setTimeout(0);
+        resolve(res);
+      });
+      r.on('error', (e) => resolve({ error: e }));
+      r.on('timeout', () => { r.destroy(); resolve({ error: new Error('upstream timeout after ' + timeoutMs + 'ms') }); });
     });
-    r.on('error', (e) => resolve({ error: e }));
-    r.on('timeout', () => { r.destroy(); resolve({ error: new Error('upstream timeout after ' + timeoutMs + 'ms') }); });
-  });
+    if (got.error) return got;
+    const loc = got.headers && got.headers.location;
+    if (loc && got.statusCode >= 300 && got.statusCode < 400) {
+      got.resume();
+      let next;
+      try { next = new URL(loc, current).toString(); } catch (e) { return got; }
+      current = next;
+      depth++;
+      continue;
+    }
+    return got;
+  }
 }
 
 /**
@@ -1780,6 +1895,11 @@ async function proxyStream(req, res, u) {
         hash,
         fileId,
       }, 'application/json', { 'Retry-After': '5' });
+    }
+    // A non-public address is a refusal, not a broken link: the proxy is a play surface, and a URL
+    // pointing at this hub's loopback or LAN must not turn it into a port scanner.
+    if (upstream.error && upstream.error.code === 'ADDON_URL_BLOCKED') {
+      return send(res, 403, { error: 'proxy target refused', detail: 'address is not a public endpoint' });
     }
     return send(res, 502, { error: 'proxy failed', detail: upstream.error.message });
   }
@@ -4724,6 +4844,9 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
       const p = await probe.probeUrl(r.url, o.headers || {}, {
         timeoutMs: Math.max(800, Math.min(GATEWAY_DELIVER_MS, deadline - Date.now())),
         force: true,
+        // A torrent copy's URL is the hub's own engine on loopback — hub-minted, and the thing the play
+        // walk exists to measure. Only an address on the engine allowlist may be loopback here.
+        allowLoopback: engineTarget(r.url),
       });
       clock.mark('measure', Date.now() - probeAt);
       // A sample that arrived faster than it can be timed is a floor, not a rate — and a floor taken out
@@ -6374,6 +6497,33 @@ async function handle(req, res) {
       return res.end();
     }
 
+    // Cross-origin writes are refused, reads stay open (the browser UI reads with CORS `*`).
+    // A state-changing request that carries an Origin header must be this hub's own origin —
+    // scheme, host and port of the Host header the browser actually reached (core/origin.js knows
+    // about the TLS terminator). Requests with NO Origin (the TV native app, curl, adb) keep
+    // working, and same-origin web UI fetches keep working, because the browser sends the hub's
+    // own origin back on those. Without this, any page on the internet could POST at the hub's
+    // routes with CORS `*` on reads and `POST` in the allowed methods.
+    if (req.method !== 'GET' && req.method !== 'HEAD' && req.method !== 'OPTIONS') {
+      const originHeader = String((req.headers && req.headers.origin) || '').trim();
+      if (originHeader) {
+        const own = origin(req);
+        const same = own && (() => {
+          try {
+            const want = new URL(own);
+            const got = new URL(originHeader);
+            // Browsers elide the default port of a scheme, so compare it that way on both sides.
+            const port = (x) => Number(x.port) || (x.protocol === 'https:' ? 443 : x.protocol === 'http:' ? 80 : NaN);
+            return got.protocol === want.protocol && got.hostname.toLowerCase() === want.hostname.toLowerCase()
+              && port(got) === port(want);
+          } catch (e) {
+            return false; // a malformed or `null` Origin is a stranger's Origin
+          }
+        })();
+        if (!same) return send(res, 403, { error: 'cross-origin write refused', origin: originHeader.slice(0, 96) });
+      }
+    }
+
     // A token is an access gate, not a second identity system. The public health answer is the one
     // thing pairing needs before it has a token, and it carries no library, paths or counts.
     // The scanned remote page and its session routes are the other exception: a phone has only the
@@ -6381,10 +6531,21 @@ async function handle(req, res) {
     // session still pass the normal gate inside core/remote.js.
     const phoneRemote = path === '/remote' || path === '/remote/' ||
       path === '/app/v1/remote/events' || path === '/app/v1/remote/state' || path === '/app/v1/remote/send';
-    if (!authorized(req) && !phoneRemote) {
+    const clientIp = (req.socket && req.socket.remoteAddress) || 'unknown';
+    const authed = authorized(req);
+    if (authed) authSucceeded(clientIp);
+    if (!authed && !phoneRemote) {
+      // An online guesser used to be able to try the token at wire speed. Failures now buy silence
+      // for that address (the same shape as the admin PIN's unlockTries below), long enough to turn
+      // brute force into years, short enough that one typo by a human is invisible.
+      if (!authAttemptAllowed(clientIp)) {
+        return send(res, 429, { error: 'too many failed attempts', retryAfterMs: AUTH_RETRY_MS },
+          'application/json', { 'Retry-After': String(Math.ceil(AUTH_RETRY_MS / 1000)) });
+      }
       if (path === '/healthz') {
         return send(res, 200, { status: 'ok', hub: HUB_ID, version: HUB_VERSION });
       }
+      noteAuthFailure(clientIp);
       return send(res, 401, { error: 'authentication required' }, 'application/json', {
         'WWW-Authenticate': 'Basic realm="Scenix", charset="UTF-8"',
       });

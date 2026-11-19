@@ -45,6 +45,18 @@ const streamCache = new Map(); // identity -> { raw, at }
 const catalogCache = new Map(); // catalog id + page/query -> { body, at }
 const titleCache = new Map(); // base identity -> { title, year, type }
 
+// Generous enough that a household never notices it (a week of browsing is a few hundred identities),
+// but bounded: these maps grow with every tile a search or catalog row touches, and an unbounded one
+// is just a slow leak. Oldest-inserted entries go first, the same rule core/probe.js uses for its cap.
+const CACHE_MAX = Number(process.env.FRAMEXTV_CACHE_MAX || 600);
+function bounded(map) {
+  while (map.size > CACHE_MAX) {
+    const oldest = map.keys().next().value;
+    if (oldest === undefined) break;
+    map.delete(oldest);
+  }
+}
+
 // The aggregator rate limits. Building a home row fires a background stream ask for every tile it
 // carries; fired all at once, every one comes back HTTP 429 and the tile cache fills with nothing.
 // Background asks go through this one-at-a-time pacer, and a 429 stops background traffic for a
@@ -307,6 +319,7 @@ async function streamForKey(key, force = false) {
   const raw = await api('/api/stream', params);
   if (raw && raw.success !== false) {
     streamCache.set(key, { raw, at: Date.now() });
+    bounded(streamCache);
   }
   return { raw, key, type, season, episode };
 }
@@ -316,6 +329,7 @@ async function streamForItem(item) {
   if (!spec) return null;
   if (item.title) {
     titleCache.set(spec.base, { title: item.title, year: item.year, type: item.type });
+    bounded(titleCache);
   }
   return streamForKey(spec.key, false);
 }
@@ -325,6 +339,7 @@ function sourcesForItem(item) {
   if (!spec) return [];
   if (item.title) {
     titleCache.set(spec.base, { title: item.title, year: item.year, type: item.type });
+    bounded(titleCache);
   }
   const hit = streamCache.get(spec.key);
   if (hit && Date.now() - hit.at < STREAM_TTL_MS) {
@@ -364,6 +379,7 @@ async function metaForFramextv(id, hint) {
   if (!raw || raw.success === false) return null;
   const item = mapMeta(raw, 'framextv:' + id, wantType);
   titleCache.set('framextv:' + id, { title: item.title, year: item.year, type: item.type });
+  bounded(titleCache);
   if (item.type === 'series') {
     const seasonList = Array.isArray(raw.seasons) ? raw.seasons : [];
     const episodes = [];
@@ -413,6 +429,7 @@ async function catalogPage(catalogId, extra = {}) {
   if (!res || res.success === false) return [];
   const items = (Array.isArray(res.results) ? res.results : []).map(mapCatalogItem).filter(Boolean);
   catalogCache.set(key, { body: items, at: Date.now() });
+  bounded(catalogCache);
   return Number.isFinite(limit) ? items.slice(0, limit) : items;
 }
 
@@ -521,6 +538,7 @@ module.exports = {
       if (!raw || raw.success === false) return null;
       const item = mapMeta(raw, 'imdb:' + id, 'movie');
       titleCache.set('imdb:' + id, { title: item.title, year: item.year, type: item.type });
+      bounded(titleCache);
       return item;
     }
     return null;

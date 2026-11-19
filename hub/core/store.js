@@ -33,8 +33,14 @@ function readJson(file, fallback) {
 function writeJsonAtomic(file, value) {
   const tmp = file + '.tmp';
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(tmp, JSON.stringify(value, null, 1));
+  // These files are the household itself: which titles were watched, where, which profiles exist and
+  // what each one prefers. They are read by the same owner process that wrote them, so they get the
+  // same owner-only mode settings.js gives settings.json — rename replaces the inode, and chmod makes
+  // an older 0644 file (written by an earlier build) private again too.
+  fs.writeFileSync(tmp, JSON.stringify(value, null, 1), { mode: 0o600 });
+  try { fs.chmodSync(tmp, 0o600); } catch (e) { /* a filesystem without chmod; write still succeeded */ }
   fs.renameSync(tmp, file);
+  try { fs.chmodSync(file, 0o600); } catch (e) { /* rename already carried the mode */ }
 }
 
 class Store {

@@ -48,6 +48,10 @@ const crypto = require('crypto');
 // The hub's read-ahead cushion. A remux reads the same torrent bytes through this hub's own proxy, so one
 // sequential read of a swarm feeds every screen at once instead of ffmpeg opening a competing read.
 const readahead = require('./readahead');
+// The addons public-address transport. An ffmpeg input URL is an arbitrary socket dial executed by
+// another process, so before any URL reaches spawnFfmpeg it is proved to be public (resolved and
+// pinned the same way the addon fetches are) or to be this hub's own engine.
+const transport = require('./addons').util;
 
 const ROOT = path.join(__dirname, '..');
 const DATA_DIR = process.env.DATA_DIR || path.join(ROOT, 'data');
@@ -134,6 +138,44 @@ function parseEngineUrl(u) {
   return m ? { hash: m[1].toLowerCase(), fileId: Number(m[2]) } : { hash: null, fileId: null };
 }
 
+// Which http(s) URLs this hub's OWN engine may answer — the same rule /app/v1/proxy applies (index.js):
+// the engine's stream path in either dialect, on a loopback host or the configured TORR_URL origin.
+// Everything else must be public. An engine URL minted by the built-in engine is recognised live, so an
+// engine adopted onto a fresh ephemeral port after boot still passes.
+const TORR_ENGINE_ORIGIN = (() => {
+  try { return new URL(String(process.env.TORR_URL || 'http://127.0.0.1:8090').replace(/\/+$/, '')).origin; }
+  catch (e) { return null; }
+})();
+const ENGINE_PATH_RE = /^\/(?:play|api\/stream)\/([0-9a-fA-F]{40})(?:\/(\d+))?$/;
+function isEngineTarget(target) {
+  try {
+    const parsed = new URL(String(target));
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
+    if (!ENGINE_PATH_RE.test(parsed.pathname)) return false;
+    const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+    if (host === 'localhost' || host === '::1' || /^127\.\d+\.\d+\.\d+$/.test(host) || host === '0.0.0.0') return true;
+    if (TORR_ENGINE_ORIGIN && parsed.origin === TORR_ENGINE_ORIGIN) return true;
+    return false;
+  } catch (e) {
+    return false;
+  }
+}
+
+/**
+ * Prove every ffmpeg input URL is either the hub's engine or a public host, before a socket is opened
+ * anywhere — the audio donor (`au`) included. Resolves when all inputs are allowed; rejects with the
+ * transport's ADDON_URL_BLOCKED error when one is not. The check runs once per request, before the
+ * first spawn; the retry walk replans codecs, not URLs.
+ */
+async function checkRemuxInputs(targets) {
+  const checks = [];
+  for (const t of targets) {
+    if (!t || !/^https?:\/\//i.test(t) || isEngineTarget(t)) continue;
+    checks.push(transport.resolvePublicAddresses(t, 8000).catch((e) => { throw e; }));
+  }
+  await Promise.all(checks);
+}
+
 /** `a:1`, `1`, or a media.js track id -> the container stream index, or null. */
 function streamIndex(ref, kind) {
   const s = String(ref == null ? '' : ref).trim().toLowerCase();
@@ -171,12 +213,18 @@ function baseArgs(p, plan, format) {
   // the first frame are the bytes ffmpeg reads next, and a swarm gets one sequential reader instead of two
   // competing ones pushing each other's cache out. Off, or for a non-torrent input, this is what it was.
   if (p.headers && Object.keys(p.headers).length) args.push('-headers', headerLine(p.headers));
+  // Input protocol whitelist, set as an input option so it governs only what ffmpeg READS. Every input
+  // on this path is http(s) — the engine URL (possibly through readahead's own proxy wrap) and, when
+  // mixing, the donor's http(s) URL. No file/crypto/data input exists in the remux path, so they stay
+  // out; the HLS writer still writes its segments to disk because the whitelist is input-side.
+  args.push('-protocol_whitelist', 'http,https');
   args.push('-i', readahead.wrapInput(p.url) || p.url);
   if (p.audioUrl) {
     // A second input is the donor copy for a language the picture itself does not carry. The same time
     // offset is applied to both inputs, so a seek lands the picture and the donor audio on the same cut.
     if (p.audioHeaders && Object.keys(p.audioHeaders).length) args.push('-headers', headerLine(p.audioHeaders));
     if (startMs > 0) args.push('-ss', (startMs / 1000).toFixed(3));
+    args.push('-protocol_whitelist', 'http,https');
     args.push('-i', p.audioUrl);
   }
   // One picture stream: `0:v` maps *every* video track (cover art, a second angle), and a file with
@@ -267,7 +315,7 @@ function parseRange(header) {
   return { from, to, limit: to == null ? 0 : to - from + 1 };
 }
 
-function serve(req, res, u, cors, tracksLookup) {
+async function serve(req, res, u, cors, tracksLookup) {
   const target = u.searchParams.get('u') || '';
   const kind = String(u.searchParams.get('v') || 'mp4').toLowerCase();
   if (!/^https?:\/\//i.test(target)) {
@@ -285,6 +333,16 @@ function serve(req, res, u, cors, tracksLookup) {
   if (audioUrl && !/^https?:\/\//i.test(audioUrl)) {
     rejected++;
     return sendJson(res, cors, 400, { error: 'remux audio donor needs an absolute http url in au' });
+  }
+  // The inputs are about to be dialled by a child process, not by this one — no transport wall of ours
+  // sits between ffmpeg and the address unless we prove it here. Engine URLs this hub minted pass;
+  // anything else must resolve public before the first spawn. (The caller gets the same answer shape
+  // /app/v1/proxy gives for a refused pass-through.)
+  try {
+    await checkRemuxInputs([target, audioUrl]);
+  } catch (e) {
+    rejected++;
+    return sendJson(res, cors, 403, { error: 'remux target refused', detail: 'address is not a public endpoint' });
   }
   // An absent `ao` is not index 0: it means the hub did not measure the donor, and 0 on a video copy
   // is its picture. Keep it absent so baseArgs maps the donor's first *audio* stream.
@@ -582,11 +640,17 @@ function mp4Url(p) {
  * inside Matroska is neither. So the hub extracts the track and converts it, and caches the text in
  * memory — the cost is one ffmpeg per copy per subtitle, not per play.
  */
-function subtitle(req, res, u, cors, tracksLookup) {
+async function subtitle(req, res, u, cors, tracksLookup) {
   const target = u.searchParams.get('u') || '';
   const idx = streamIndex(u.searchParams.get('i'), 's');
   if (!/^https?:\/\//i.test(target) || idx == null) {
     return sendJson(res, cors, 400, { error: 'subtitle needs u and a numeric i' });
+  }
+  // Same wall as the remux stream: ffmpeg is about to open this URL itself.
+  try {
+    await checkRemuxInputs([target]);
+  } catch (e) {
+    return sendJson(res, cors, 403, { error: 'remux target refused', detail: 'address is not a public endpoint' });
   }
   const who = parseEngineUrl(target);
   if (tracksLookup && who.hash) {
@@ -688,11 +752,18 @@ function hlsUrl(p) {
   return '/app/v1/hls/' + id + '/index.m3u8';
 }
 
-function hlsServe(req, res, u, cors, jobId, file) {
+async function hlsServe(req, res, u, cors, jobId, file) {
   const job = hlsJobs.get(jobId);
   if (!job) return sendJson(res, cors, 404, { error: 'no such hls job', id: jobId });
   job.lastSeen = Date.now();
   if (!job.child) {
+    // The spawn gate, same as the mp4 path: hlsUrl registered the job at play time, but the ffmpeg
+    // only exists once the playlist is first asked for, so the input URLs are proven here, at spawn.
+    try {
+      await checkRemuxInputs([job.params.url, job.params.audioUrl]);
+    } catch (e) {
+      return sendJson(res, cors, 403, { error: 'remux target refused', detail: 'address is not a public endpoint' });
+    }
     const args = baseArgs(job.params, job.plan, 'hls');
     const child = spawnFfmpeg(args, jobId);
     job.child = child;

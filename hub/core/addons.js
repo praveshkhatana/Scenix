@@ -57,6 +57,11 @@ const TTL_MS = Number(process.env.ADDON_TTL_MS || 6 * 60 * 60 * 1000); // freshn
  * kept short so the next press re-asks; a non-empty one still rides the long TTL.
  */
 const EMPTY_TTL_MS = Number(process.env.ADDON_EMPTY_TTL_MS || 3 * 60 * 1000);
+// A household watches a few titles an evening, so a few hundred answers cover weeks of it — but the
+// cache must not be able to grow forever. 600 entries is far past what one household ever re-reads
+// (they are pruned oldest-first, so a warm cache behaves exactly as before), while a runaway crawler
+// or a misconfigured addon can no longer turn data/addon-cache.json into an unbounded file.
+const CACHE_MAX = boundedInteger(process.env.ADDON_CACHE_MAX, 600, 100, 20000);
 // How long a stream answer may be replayed before the source is asked again. Deliberately far shorter than
 // the catalog rule above: an available-copy list describes a swarm that dies. Set high enough that one Play
 // press does not re-probe every source, low enough that "the copies I was offered have no peers" is not the
@@ -553,6 +558,19 @@ const cache = new Map(); // redirect-policy + url -> { at, body }
 const inflight = new Map(); // redirect-policy + url -> promise
 const pending = new Map(); // identity -> how many upstream calls for that identity are in flight right now
 
+/** Oldest entries first, out of the way: the cap applies to memory and to the persisted file alike. */
+function pruneCache(max = CACHE_MAX) {
+  if (cache.size <= max) return 0;
+  // `at` is the only fair age: an answer re-fetched hours ago must not be pruned ahead of a stale one
+  // that answered this morning. Insertion order is the tiebreaker the sort already gives us.
+  const keys = [...cache.entries()]
+    .sort((a, b) => (Number(a[1].at) || 0) - (Number(b[1].at) || 0))
+    .slice(0, cache.size - max)
+    .map(([key]) => key);
+  for (const key of keys) cache.delete(key);
+  return keys.length;
+}
+
 /**
  * Is the hub still waiting on an answer for this identity from any mounted addon?
  *
@@ -665,6 +683,89 @@ function get(url, timeoutMs = FETCH_TIMEOUT_MS, ok404 = false, options = {}) {
           });
           res.on('error', fail);
           res.on('end', () => finish(resolve, Buffer.concat(chunks, bytes).toString('utf8')));
+        });
+        req.on('timeout', () => fail(new Error('addon request timed out')));
+        req.on('error', fail);
+      } catch (error) {
+        fail(error);
+      }
+    });
+  };
+
+  return fetchOne(initialUrl, 0);
+}
+
+/**
+ * Streaming GET through the exact same public-address wall as get(): every hop is resolved before
+ * connecting, the validated answer is pinned into the request lookup (no DNS-rebinding gap), and the
+ * per-hop loop is bounded. Callers that stream bodies (the /app/v1/proxy pass-through, a playlist
+ * fetch, a feed liveness probe) use this rather than hand-rolling http.get — a private/loopback target
+ * never gets a connection, so a URL can never become a port scanner against the hub's own LAN.
+ *
+ * Resolves `{ statusCode, headers, response }` where `response` is the IncomingMessage the caller
+ * reads or pipes; the caller owns it from then on (destroy it to tear the connection down). Redirect
+ * bodies are drained and the next hop re-validated. Rejects with the same ADDON_URL_BLOCKED errors
+ * get() throws.
+ */
+function getStream(url, { timeoutMs = FETCH_TIMEOUT_MS, headers, redirectPolicy, maxRedirects } = {}) {
+  let initialUrl;
+  try {
+    initialUrl = httpUrlFor(url);
+  } catch (error) {
+    return Promise.reject(error);
+  }
+  const timeout = boundedInteger(timeoutMs, FETCH_TIMEOUT_MS, 250, 30000);
+  const deadline = Date.now() + timeout;
+  const policy = normalizeRedirectPolicy(redirectPolicy);
+  const maxHops = boundedInteger(maxRedirects, MAX_REDIRECTS, 0, 8);
+
+  const fetchOne = async (currentUrl, redirects) => {
+    const remainingBeforeLookup = deadline - Date.now();
+    if (remainingBeforeLookup <= 0) throw new Error('addon request timed out');
+    const addresses = await resolvePublicAddresses(currentUrl, remainingBeforeLookup);
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) throw new Error('addon request timed out');
+
+    return new Promise((resolve, reject) => {
+      let settled = false;
+      let req = null;
+      const timer = setTimeout(() => fail(new Error('addon request timed out')), remaining);
+      if (timer.unref) timer.unref();
+      const finish = (callback, value) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        callback(value);
+      };
+      const fail = (error) => {
+        if (settled) return;
+        if (req) req.destroy();
+        finish(reject, error);
+      };
+
+      const mod = currentUrl.protocol === 'https:' ? https : http;
+      try {
+        req = mod.get(currentUrl, {
+          headers: { 'User-Agent': UA, ...(headers && typeof headers === 'object' ? headers : {}) },
+          timeout: remaining,
+          lookup: pinnedLookup(addresses),
+        }, (res) => {
+          const status = Number(res.statusCode) || 0;
+          if (status >= 300 && status < 400 && res.headers.location) {
+            res.resume();
+            if (redirects >= maxHops) return fail(new Error('addon redirect limit exceeded'));
+            let redirectedUrl;
+            try {
+              redirectedUrl = httpUrlFor(new URL(res.headers.location, currentUrl));
+            } catch (error) {
+              return fail(error);
+            }
+            if (!redirectAllowed(initialUrl, redirectedUrl, policy)) {
+              return fail(new Error('addon redirect left its origin'));
+            }
+            return finish(resolve, fetchOne(redirectedUrl, redirects + 1));
+          }
+          finish(resolve, { statusCode: status, headers: res.headers, response: res });
         });
         req.on('timeout', () => fail(new Error('addon request timed out')));
         req.on('error', fail);
@@ -1166,6 +1267,7 @@ function getJson(url, {
       .then((body) => {
         const parsed = JSON.parse(body);
         cache.set(key, { at: Date.now(), body: parsed });
+        pruneCache();
         scheduleCacheSave();
         let host = ''; try { host = new URL(String(url)).host; } catch (e) {}
         if (host) failing.delete(host); // the probe answered; the whole host is back
@@ -1210,6 +1312,7 @@ function loadPersistedCache() {
         n++;
       }
     }
+    pruneCache();
     if (n) log('ADDON cache restored', n, 'entries from', CACHE_FILE);
   } catch (e) {
     if (e.code !== 'ENOENT') log('ADDON cache restore failed', e.message);
@@ -1257,9 +1360,13 @@ async function persistCache() {
     try {
       let buf = '{';
       let first = true;
-      for (const [url, entry] of cache) {
-        // Catalog bodies are re-fetched at boot anyway; per-title responses are what make a restart warm.
-        if (!/\/(meta|stream|subtitles)\//.test(url)) continue;
+      // The disk copy obeys the same cap as memory: freshest entries first, so an old-but-large cache
+      // cannot keep the file growing for ever. A pruned answer costs one re-fetch after a restart.
+      const persistable = [...cache.entries()]
+        .filter(([url]) => /\/(meta|stream|subtitles)\//.test(url))
+        .sort((a, b) => (Number(b[1].at) || 0) - (Number(a[1].at) || 0))
+        .slice(0, CACHE_MAX);
+      for (const [url, entry] of persistable) {
         buf += (first ? '' : ',') + JSON.stringify(url) + ':' + JSON.stringify(entry);
         first = false;
         if (buf.length > 512 * 1024) { await fsWrite(fd, buf); buf = ''; await yieldLoop(); }
@@ -2997,17 +3104,20 @@ module.exports = {
   // process happened to have when it started.
   get limits() {
     return { TTL_MS, EMPTY_TTL_MS, STREAM_TTL_MS, FETCH_TIMEOUT_MS, META_WAIT_MS,
-      MAX_SOURCES: maxSources(), MIN_SIZE_BYTES: minSizeBytes(), WARM_STREAMS };
+      MAX_SOURCES: maxSources(), MIN_SIZE_BYTES: minSizeBytes(), WARM_STREAMS, CACHE_MAX };
   },
   util: {
     langCodes, humanSize, parseStream, sourcesFromStreams, identityFor, remoteIdFor, mapType,
     // The failure ledger's three verbs, exposed so a gate can prove the ledger's behaviour — the count,
     // the recovery, and the window — without inventing a private copy of it.
     noteUpstreamFailure, clearUpstreamFailure, clearAllUpstreamFailures, ageUpstreamFailure,
-    manifestUrlFor, httpUrlFor, isPublicAddress, resolvePublicAddresses, redirectAllowed,
+    manifestUrlFor, httpUrlFor, isPublicAddress, resolvePublicAddresses, redirectAllowed, pinnedLookup,
     normalizeProvenance, redirectPolicyFor, publicAddonError, publicStats, publicExternalRow,
     persistProvenance, addonCacheKey, ttlFor,
     get,
+    // Streaming fetch through the same public-address wall: /app/v1/proxy's plain-URL pass-through,
+    // live-tv playlist fetches and feed liveness probes read bodies through this, never raw http.get.
+    getStream,
     normalizeSubtitleFormat, detectSubtitleFormat, subtitleFormatFromName, withSubtitleExtension,
     getHeadText, sniffSubtitleFormat, sniffSubtitleFormats, clearSubFormatCache,
   },
