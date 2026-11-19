@@ -45,6 +45,7 @@ import { langList } from '/ui/js/format.js';
 import { withAdultProof } from '/ui/js/profileedit.js';
 import { ensureSettingsAdmin, withSettingsAdmin } from '/ui/js/adminlock.js';
 import { pushHandler, popHandler } from '/ui/js/input.js';
+import { wireStrip } from '/ui/js/strips.js';
 
 export function screen(ctx) {
   const root = el('div', { class: 'screen settings' });
@@ -102,9 +103,26 @@ export function screen(ctx) {
   let diagOpen = false;    // the This Hub pane's advanced step; the readout costs a walk to reach otherwise
   let handler = null;      // the Back key, while this screen holds the stage
 
-  root.appendChild(el('div', { class: 'page-head' },
+  // The head is one glance of context, not a banner. On a phone the sentence under the title costs 46 px of
+  // a screen that has to show rows: it collapses to one line and one tap opens it whole. The copy is the same
+  // copy either way — nothing is rewritten or truncated away for good — and the disclosure is chrome, hidden
+  // at every width where the sentence already fits on one line.
+  const head = el('div', { class: 'page-head' },
     el('h1', { text: 'Settings' }),
-    el('div', { class: 'sub', text: 'What your hub is configured to do, and what this profile asks for inside it.' })));
+    el('div', { class: 'sub', text: 'What your hub is configured to do, and what this profile asks for inside it.' }));
+  const more = el('button', {
+    class: 'sub-more', type: 'button', 'aria-expanded': 'false',
+    onclick: () => {
+      const open = head.classList.toggle('open');
+      more.setAttribute('aria-expanded', open ? 'true' : 'false');
+      more.textContent = open ? 'Less' : 'More';
+    },
+  }, 'More');
+  head.appendChild(more);
+  // The focus engine ignores a `display: none` control, so registering this one is safe at television
+  // widths: the remote never lands on a disclosure the layout has hidden.
+  focus.focusable(more);
+  root.appendChild(head);
 
   // The compact control header: which area this is, what it currently holds, and
   // the trust state of the household. It is not a control — the remote never has
@@ -123,6 +141,10 @@ export function screen(ctx) {
   const rail = el('div', { class: 'settings-rail', 'data-nav': 'v' });
   const pane = el('div', { class: 'settings-pane' });
   root.appendChild(el('div', { class: 'settings-shell' }, rail, pane));
+  // On a phone the rail is a horizontal strip and seven sections do not fit in 390 px. js/strips.js keeps
+  // the strip's own state — what overflows, where its end is — so the edge fade appears only over something
+  // actually clipped, and the section being viewed is never parked half off the edge.
+  const railStrip = wireStrip(rail);
   pane.appendChild(el('div', { class: 'row-err' }, el('span', { text: 'Reading this hub’s configuration…' })));
 
   // The rail is a selector, not a queue: the pane must always answer to the name the ring is on, or
@@ -474,6 +496,10 @@ export function screen(ctx) {
       rail.children[k].classList.toggle('on', selected);
       rail.children[k].setAttribute('aria-selected', selected ? 'true' : 'false');
     }
+    // On a phone the strip is narrower than the section list; the pill the pane is answering for has to be
+    // the one the viewer can see, not one clipped at the edge.
+    railStrip.refresh();
+    railStrip.reveal(rail.children[i]);
     // The section itself is not a nav band: a band that spans the whole pane walks members in document
     // order, which reads as Down moving sideways along a chip line. Each row carries its own small band
     // (`data-nav="h"` on the row button), and bandStep between those bands is the row-by-row walk the
@@ -2985,6 +3011,7 @@ export function screen(ctx) {
   root.__dispose = () => {
     // The focus engine keeps global listeners. Both its rail subscription and the screen's Back-key
     // handler must leave together; replacing one disposer with the other leaks Settings into later routes.
+    railStrip.dispose();
     onRailFocus();
     if (handler) popHandler(handler);
   };

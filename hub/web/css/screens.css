@@ -1128,32 +1128,72 @@ body.booted .prows .mrow { animation: fadeIn 380ms ease backwards; animation-del
   .screen.settings .context-strip { display: none; }
   .settings-shell { display: block; }
   .settings-rail {
-    position: sticky; top: var(--nav-h); z-index: 20;
+    position: sticky; top: calc(var(--chrome-top) + calc(2px * var(--s))); z-index: 20;
     flex-direction: row; flex-wrap: nowrap; align-items: center;
     overflow-x: auto; overflow-y: hidden; -webkit-overflow-scrolling: touch;
+    overscroll-behavior-x: contain; scroll-snap-type: x proximity;
     gap: calc(8px * var(--s));
+    /* Run-off at the end of the strip: seven sections fit three on a phone, and the last one has to be
+       scrollable whole rather than coming to rest under the edge. */
     padding: calc(8px * var(--s)) var(--gutter);
+    padding-right: calc(var(--gutter) + 20px * var(--s));
     margin: 0 0 calc(6px * var(--s));
-    background: linear-gradient(180deg, rgba(10, 10, 12, .96), rgba(10, 10, 12, .88));
+    /* This strip used to be painted with literal `rgba(10, 10, 12, .96)` and a literal `--border`, so every
+       pack got the same black band whatever its theme was — scenix-kids' yellow page had a grey bar laid
+       over it, and the console rail's navy band was an accident of the shell rather than its own scrim.
+       The band now comes from the pack's own tokens, and packs.css restates it where a pack's bar grammar
+       differs from this default. */
+    background: linear-gradient(180deg,
+      color-mix(in srgb, var(--theme-color-scrim-ink, var(--surface)) 96%, transparent),
+      color-mix(in srgb, var(--theme-color-scrim-ink, var(--surface)) 88%, transparent));
     backdrop-filter: blur(14px);
     -webkit-backdrop-filter: blur(14px);
-    border-bottom: 1px solid var(--border);
+    border-bottom: 1px solid var(--theme-color-list-stroke, var(--border));
     scrollbar-width: none;
+    /* Same affordance the top bar uses, and the same rule: js/strips.js tells the strip where it is, so an
+       edge only fades when a pill is actually clipped behind it. */
+    --strip-feather: 34px;
+    -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - var(--strip-feather)), rgba(0, 0, 0, 0));
+            mask-image: linear-gradient(90deg, #000 calc(100% - var(--strip-feather)), rgba(0, 0, 0, 0));
+  }
+  .settings-rail[data-strip="mid"] {
+    -webkit-mask-image: linear-gradient(90deg, rgba(0, 0, 0, 0), #000 var(--strip-feather),
+      #000 calc(100% - var(--strip-feather)), rgba(0, 0, 0, 0));
+            mask-image: linear-gradient(90deg, rgba(0, 0, 0, 0), #000 var(--strip-feather),
+      #000 calc(100% - var(--strip-feather)), rgba(0, 0, 0, 0));
+  }
+  .settings-rail[data-strip="end"] {
+    -webkit-mask-image: linear-gradient(90deg, rgba(0, 0, 0, 0), #000 var(--strip-feather));
+            mask-image: linear-gradient(90deg, rgba(0, 0, 0, 0), #000 var(--strip-feather));
+  }
+  .settings-rail[data-strip="only"] {
+    -webkit-mask-image: none;
+            mask-image: none;
   }
   .settings-rail::-webkit-scrollbar { display: none; }
   .settings-rail .sitem {
-    width: auto; flex: none; white-space: nowrap;
+    width: auto; flex: none; white-space: nowrap; scroll-snap-align: center;
     gap: calc(8px * var(--s));
     padding: calc(9px * var(--s)) calc(14px * var(--s));
-    border: 1px solid var(--border); border-radius: 999px;
+    border: 1px solid var(--theme-color-list-stroke, var(--border));
+    border-radius: var(--theme-radius-chip, 999px);
     font-size: calc(15px * var(--s));
+    /* The idle pill takes the pack's own chip fill rather than a shell default, and packs.css restates the
+       selected state in each pack's bar grammar (the console rail's lit plate is not the scene capsule's). */
+    background: var(--theme-color-chip-bg, transparent);
   }
   .settings-rail .sitem .ico { width: calc(20px * var(--s)); height: calc(20px * var(--s)); }
   .settings-pane {
     overflow: visible;
     padding: calc(14px * var(--s)) var(--gutter) calc(80px * var(--s));
   }
-  .settings-pane .pane-head { margin-bottom: calc(12px * var(--s)); }
+  /* The section name repeats the lit pill, so on a phone it is a line, not a title block. */
+  .settings-pane .pane-head {
+    gap: calc(10px * var(--s));
+    margin: 0 0 calc(10px * var(--s));
+  }
+  .settings-pane .pane-head .ico { width: calc(22px * var(--s)); height: calc(22px * var(--s)); }
+  .settings-pane .pane-head h2 { font-size: calc(21px * var(--s)); }
   .settings-pane .sgroup { margin-bottom: calc(26px * var(--s)); }
   .settings-pane .sgroup > h3 { font-size: calc(16px * var(--s)); }
   .settings-pane .li { min-height: calc(54px * var(--s)); padding: calc(10px * var(--s)) calc(12px * var(--s)); }
@@ -1170,6 +1210,63 @@ body.booted .prows .mrow { animation: fadeIn 380ms ease backwards; animation-del
      viewport instead of hanging off its edges. */
   .mbox.wheel, .mbox.check, .mbox.pin { width: min(92vw, calc(720px * var(--s))); max-height: 90vh; }
   .p9 .key { font-size: calc(26px * var(--s)); }
+}
+
+/* A phone's page head is the smallest thing on the page that still costs a screen. Measured at 390x844 on
+   scenix-ps5 it ran from the top of the viewport to y=176 — 21% of the screen — and with the section strip
+   under it the first row anyone could act on began at y=356, 42% down. The title stays a title; the
+   sentence under it collapses to one line behind one tap, with the toggle parked beside the title where it
+   costs no extra height. The copy itself is never rewritten or truncated away: it is hidden until asked for. */
+/* The disclosure belongs to a phone's page head. At any width where the sentence already fits, the control
+   is not painted — and focus.js ignores a `display: none` element, so the remote never walks onto it. */
+.sub-more { display: none; }
+
+@media (max-width: 760px) {
+  /* Scoped to a head that carries its own disclosure — Settings today — so no other screen silently loses
+     its description to a clamp nothing can open. */
+  .page-head:has(.sub-more) {
+    display: grid; align-items: center; column-gap: calc(12px * var(--s));
+    grid-template-columns: minmax(0, 1fr) auto;
+    padding-top: calc(var(--chrome-top) + calc(6px * var(--s)));
+    padding-bottom: calc(10px * var(--s));
+  }
+  .page-head:has(.sub-more) h1 { font-size: max(21px, calc(30px * var(--s))); }
+  .page-head:has(.sub-more) .sub {
+    grid-column: 1 / -1; margin-top: calc(3px * var(--s));
+    display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden;
+  }
+  .page-head:has(.sub-more).open .sub { display: block; -webkit-line-clamp: unset; overflow: visible; }
+  .sub-more {
+    justify-self: end; align-self: start;
+    display: inline-flex; align-items: center; gap: calc(4px * var(--s));
+    min-height: var(--touch-min, 44px); padding: 0 calc(6px * var(--s));
+    background: none; border: 0; border-radius: var(--r-badge);
+    color: var(--theme-color-ink2, var(--ink2)); font: inherit; font-size: calc(14px * var(--s));
+    font-weight: 700; text-decoration: underline; text-underline-offset: 3px; cursor: pointer;
+  }
+  .sub-more.foc { box-shadow: 0 0 0 var(--ring-w) var(--focus-ring); }
+}
+
+/* Under 480 px a settings row is read as one line, not as a stack.
+   · `.li` is a wrapping flex row at every width (app.css), and at 390 px the value dropped off the end of it
+     onto a line of its own: one setting read as three lines — label, grey sentence, then the answer alone in
+     the bottom-right corner of the card. The row becomes a two-column grid so the fact and its value share
+     one line: label left, value right, both centred against the same baseline of the card.
+   · The grey under a label has to clear AA against the card it sits on, and `--ink3` does not. Measured
+     against each pack's own list fill: scenix-dark 3.74:1, scenix-kids 3.67:1, scenix-ember 4.15:1 — under
+     the 4.5:1 body-copy floor — with scenix-scene 4.55:1 and scenix-ps5 4.60:1 only just over it. The phone
+     reads these notes at 13 px, so they take `--ink2`, which clears AA on every curated pack's fill (worst
+     measured case 6.15:1 on scenix-kids). The television keeps `--ink3`: its notes are set at 20 px+ and read
+     from three metres, which is a different legibility problem than a phone held at arm's length. */
+@media (max-width: 480px) {
+  .settings-pane .li:not(.act) {
+    display: grid; grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center; column-gap: calc(14px * var(--s));
+  }
+  .settings-pane .li:not(.act) > div { min-width: 0; }
+  .settings-pane .li:not(.act) .lv { margin-left: 0; justify-self: end; text-align: right; }
+  .settings-pane .li .note { color: var(--theme-color-ink2, var(--ink2)); }
+  .settings-pane .sgroup > p.note { color: var(--theme-color-ink2, var(--ink2)); }
 }
 
 /* ==========================================================================

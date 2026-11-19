@@ -239,6 +239,27 @@ function applyTokens() {
     if (typeof value === 'string') setVar(`--theme-color-${cssName(key)}`, cssColor(value));
   }
 
+  /* The browser's own chrome has to take this pack's canvas. A phone shades its status bar over the top of
+     the page and tints its URL bar with whatever `theme-color` says; a value baked into index.html is one
+     colour for five packs, so scenix-kids painted a yellow page under a black bar and the console rail
+     painted #020814 under one. The static value in the document is only the starting point now, before the
+     tokens have been fetched. */
+  const setMeta = (name, value) => {
+    let meta = document.querySelector(`meta[name="${name}"]`);
+    if (!meta) {
+      meta = document.createElement('meta');
+      meta.setAttribute('name', name);
+      (document.head || document.documentElement).appendChild(meta);
+    }
+    meta.setAttribute('content', value);
+  };
+  if (typeof c.bg === 'string') {
+    setMeta('theme-color', cssColor(c.bg));
+    // And the scheme the document announces: scenix-kids is a light pack — #FBD364 under near-black ink —
+    // and a page that declares itself `dark` gets dark form controls and white status-bar text over it.
+    setMeta('color-scheme', colorLuminance(c.bg) > 0.5 ? 'light' : 'dark');
+  }
+
   const sp = T.spacing || {};
   for (const [k, v] of Object.entries(SPACE_VARS)) setLen(v, sp[k]);
   for (const [key, value] of Object.entries(sp)) setLen(`--theme-space-${cssName(key)}`, value);

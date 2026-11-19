@@ -22,6 +22,7 @@ import { icon } from '/ui/js/icons.js';
 import { entryField } from '/ui/js/keyboard.js';
 import { initials } from '/ui/js/format.js';
 import { paintAvatar } from '/ui/js/avatars.js';
+import { wireStrip } from '/ui/js/strips.js';
 
 /* Screens are plugins too: the route table is the only place that knows a screen exists. */
 const SCREENS = {
@@ -65,6 +66,7 @@ function surfaceError(where, err) {
 window.addEventListener('unhandledrejection', (e) => surfaceError('unexpected', e.reason));
 
 let nav = null;
+let navStrip = null;   // the phone bar's scroll state, so CSS knows what is clipped (js/strips.js)
 let mounted = null;          // the screen node currently in #stage
 let routeStack = [];         // the routes we have pushed, so BACK can unwind them
 let renderToken = 0;         // a slow screen module must not overwrite a newer route
@@ -404,6 +406,14 @@ function buildNav() {
       item('search', 'Search', 'search'),
       item('settings', 'Settings', 'settings')));
   for (const n of nav.querySelectorAll('.nav-item, .brand, .avatar-chip')) focus.focusable(n);
+  // On a phone this bar is wider than the screen — eight destinations, five of them visible. js/strips.js
+  // reports whether the strip overflows and where its end is: that is what lets the edge fade show up only
+  // when something is actually behind it, and what keeps the lit tab from sitting flush against the edge.
+  navStrip = wireStrip(nav.querySelector('.nav-items'));
+  nav.addEventListener('focusin', (e) => {
+    const item = e.target && e.target.closest ? e.target.closest('.nav-item') : null;
+    if (item && navStrip) navStrip.reveal(item);
+  });
   nav.addEventListener('scroll', () => { /* the screen scrolls, not the bar */ }, { passive: true });
   stage().addEventListener('scroll', (e) => {
     const top = e.target === stage() ? e.target.scrollTop : 0;
@@ -474,6 +484,8 @@ function syncSectionTabs() {
     const b = nav.querySelector(`.nav-item[data-tab="${tab}"]`);
     if (b) b.hidden = !show;
   }
+  // Pulling a destination changes what the strip has off its edge.
+  if (navStrip) navStrip.refresh();
 }
 
 /* The lit tab is the one the viewer came from, not merely a bar item that shares a route: three of
@@ -493,6 +505,9 @@ function setNavActive(route) {
   if (!nav) return;
   const tab = navTabFor(route);
   for (const n of nav.querySelectorAll('.nav-item')) n.classList.toggle('on', n.dataset.tab === tab);
+  // The lit tab is the one fact in the bar the viewer is using to know where they are. If it is off the
+  // edge on a phone — which it was, with Settings as the active route at 390 px — bring it into view.
+  if (navStrip) { navStrip.refresh(); navStrip.reveal(nav.querySelector('.nav-item.on')); }
   const p = state.session.profile;
   const chip = nav.querySelector('.avatar-chip');
   if (chip && p) {

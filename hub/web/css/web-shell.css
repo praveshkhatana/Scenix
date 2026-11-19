@@ -415,15 +415,42 @@
      "MoviesSeries GamesLive TVMy list" — nine words printed over each other. A touch strip keeps its own
      widths, breathes between them, and scrolls. The home bar's section chips had the same squeeze. */
   .nav-items { gap: calc(6px * var(--s)); }
-  .nav-items > .nav-item { flex: 0 0 auto; }
+  .nav-items > .nav-item { flex: 0 0 auto; scroll-snap-align: center; }
   .screen.home .home-owned-nav .home-owned-sections { gap: calc(6px * var(--s)); }
   .screen.home .home-owned-nav .home-owned-sections > * { flex: 0 0 auto; }
   .nav-items {
     scrollbar-width: none; -webkit-overflow-scrolling: touch;
+    overscroll-behavior-x: contain;
+    /* A flick has to settle on whole tabs and not somewhere mid-glyph: without a snap point the strip stops
+       wherever momentum happened to leave it, which is how one label reads whole and the next reads cut in
+       the same bar. The lit tab is centred by js/strips.js, because an unreadable active tab is the worst
+       possible thing to clip. */
+    scroll-snap-type: x proximity;
+    scroll-padding-inline: calc(12px * var(--s));
+    /* Run-off at the end of the strip, so the last destination can be brought fully into view instead of
+       coming to rest under the edge of the screen. */
+    padding-right: calc(20px * var(--s));
     /* The bar holds eight destinations and a phone fits five; a tab that fades at the edge reads as
-       "there is more here" where a hard cut reads as "the page is broken". */
-    -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 26px), rgba(0, 0, 0, 0));
-            mask-image: linear-gradient(90deg, #000 calc(100% - 26px), rgba(0, 0, 0, 0));
+       "there is more here" where a hard cut reads as "the page is broken". js/strips.js reports whether
+       this strip overflows at all and where its end is, so an edge only fades when there is something
+       clipped behind it — a fade painted over content that already fits is just a tab that got quietly eaten. */
+    --strip-feather: 34px;
+    -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - var(--strip-feather)), rgba(0, 0, 0, 0));
+            mask-image: linear-gradient(90deg, #000 calc(100% - var(--strip-feather)), rgba(0, 0, 0, 0));
+  }
+  .nav-items[data-strip="mid"] {
+    -webkit-mask-image: linear-gradient(90deg, rgba(0, 0, 0, 0), #000 var(--strip-feather),
+      #000 calc(100% - var(--strip-feather)), rgba(0, 0, 0, 0));
+            mask-image: linear-gradient(90deg, rgba(0, 0, 0, 0), #000 var(--strip-feather),
+      #000 calc(100% - var(--strip-feather)), rgba(0, 0, 0, 0));
+  }
+  .nav-items[data-strip="end"] {
+    -webkit-mask-image: linear-gradient(90deg, rgba(0, 0, 0, 0), #000 var(--strip-feather));
+            mask-image: linear-gradient(90deg, rgba(0, 0, 0, 0), #000 var(--strip-feather));
+  }
+  .nav-items[data-strip="only"] {
+    -webkit-mask-image: none;
+            mask-image: none;
   }
   .nav-item {
     font-size: max(13.5px, calc(15px * var(--s)));
