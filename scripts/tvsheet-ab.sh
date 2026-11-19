@@ -5,9 +5,12 @@
 # sheet ("Find a setting") is the deterministic venue: every row on it goes through Screens.pickerRow, and unlike
 # ProfilesActivity its window reports real frames, so gfxinfo can be read here.
 # Usage: scripts/tvsheet-ab.sh <device> <hub-url> [abl-token] [steps]   (run once per arm; props are read once per process)
+# Hardware walk: focus probes may fail or return empty mid-walk and the retry loops
+# handle that, so no -e; -u guards unset vars, pipefail still surfaces pipe failures.
+set -uo pipefail
 #!/bin/bash
 A=/opt/homebrew/bin/adb; D=192.168.0.45:5555; PKG=com.scenix.tv.debug; HUB=http://192.168.0.24:8788
-D="$1"; HUB="$2"; ABL="$3"; STEPS="${4:-12}"
+D="${1:-}"; HUB="${2:-}"; ABL="${3:-}"; STEPS="${4:-12}"
 sh(){ $A -s $D shell "$1" 2>/dev/null | tr -d '\r'; }
 lbl(){ sh "uiautomator dump /sdcard/s.xml >/dev/null 2>&1; cat /sdcard/s.xml" | python3 -c "
 import sys,re

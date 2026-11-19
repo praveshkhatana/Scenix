@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Time-to-picture on hardware: one cold Play press, then the same title with its page opened first.
 # Hub mode, built-in engine (GATEWAY=auto), real torrentio title. Logs + screenshots under /tmp.
-set -u
+# Probe script: log greps often match nothing and the warm step must still run when
+# the hub is down, so no -e; -u guards unset vars, pipefail surfaces pipe failures.
+set -uo pipefail
 ADB=/opt/homebrew/bin/adb
 D=${DEV:-emulator-5556}
 PKG=com.scenix.tv.debug

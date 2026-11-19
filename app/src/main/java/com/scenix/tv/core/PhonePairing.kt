@@ -21,6 +21,7 @@ import java.util.Collections
  * not strand the person holding the phone.
  */
 object PhonePairing {
+    private const val TAG = "ScenixPairing"
     const val STANDALONE_PORT = 8787
     const val HUB_PORT = 8788
 
@@ -101,7 +102,8 @@ object PhonePairing {
         return try {
             val qr = QrCode.encode(text) ?: return null
             toBitmap(qr, minSizePx)
-        } catch (_: Throwable) {
+        } catch (t: Throwable) {
+            android.util.Log.w(TAG, "QR bitmap render failed", t)
             null
         }
     }

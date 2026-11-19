@@ -1,6 +1,9 @@
 #!/bin/zsh
 # Which rule dropped this title. On the hub, with the same rules the play route runs.
 #   HUB_USER=<user> HUB_HOST=<host> scripts/whodropped.sh imdb:tt0468944 1001 movie "The Dark Knight"
+# The node loop tolerates per-rule errors and output goes through `head -12`
+# (SIGPIPE), so no -e; -u and pipefail still guard unset vars and pipes.
+set -u -o pipefail
 IDENT=${1:-imdb:tt0468944}
 PROFILE=${2:-1001}
 TYPE=${3:-movie}

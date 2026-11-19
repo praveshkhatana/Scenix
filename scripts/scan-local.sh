@@ -14,7 +14,9 @@
 #
 # Requires bash 3.2+ (the default /bin/bash on macOS).
 
-set -u
+# Scanners are recorded PASS/FAIL/SKIP and the script always continues to the
+# summary (absent tools must not abort), so no -e; -u/-o pipefail only.
+set -uo pipefail
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd) || exit 1
 cd "$ROOT" || exit 1

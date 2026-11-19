@@ -2083,7 +2083,8 @@ class SettingsActivity : Activity(), PhoneRemote.TextTarget {
                     ?: throw IllegalArgumentException("Theme: The URL is not an HTTPS file")
             } catch (t: IllegalArgumentException) {
                 throw t
-            } catch (_: Throwable) {
+            } catch (t: Throwable) {
+                Log.w(TAG, "theme host connection failed", t)
                 throw IllegalArgumentException("Theme: The theme host could not be reached")
             }
             try {
@@ -2108,7 +2109,8 @@ class SettingsActivity : Activity(), PhoneRemote.TextTarget {
                 val text = conn.inputStream.use { readLimited(it, MAX_PACK_BYTES) }
                 return try {
                     JSONObject(text)
-                } catch (_: Throwable) {
+                } catch (t: Throwable) {
+                    Log.w(TAG, "theme pack JSON parse failed", t)
                     throw IllegalArgumentException("Theme: The file is not valid JSON")
                 }
             } finally {
@@ -2125,7 +2127,8 @@ class SettingsActivity : Activity(), PhoneRemote.TextTarget {
         ) {
             throw IllegalArgumentException("Theme: Use a public HTTPS URL on port 443")
         }
-        val addresses = try { java.net.InetAddress.getAllByName(host).toList() } catch (_: Throwable) {
+        val addresses = try { java.net.InetAddress.getAllByName(host).toList() } catch (t: Throwable) {
+            Log.w(TAG, "theme host $host could not be resolved", t)
             throw IllegalArgumentException("Theme: The theme host could not be resolved")
         }
         if (addresses.isEmpty() || addresses.any { !isPublicPackAddress(it) }) {
@@ -3140,6 +3143,7 @@ class SettingsActivity : Activity(), PhoneRemote.TextTarget {
     }
 
     companion object {
+        private const val TAG = "ScenixSettings"
         const val EXTRA_PROFILE = "profile"
         /** The one row that is not a setting: it is the way to every other one. */
         private const val SEARCH_LABEL = "Find a setting"

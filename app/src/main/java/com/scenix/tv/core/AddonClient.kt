@@ -35,13 +35,17 @@ data class AddonSpec(
     val manifestUrl: String,
     val enabled: Boolean = true,
 ) {
+    private companion object {
+        const val TAG = "ScenixAddon"
+    }
+
     /** Everything but `/manifest.json`: the base every catalog/meta/stream path hangs off. */
     fun base(): String {
         // Use the same normalized public address the client validates before every request. A
         // legacy malformed entry therefore cannot turn a later `/catalog` interpolation into a
         // request to a different authority.
         val manifest = AddonClient.canonicalManifestUrl(manifestUrl) ?: return ""
-        val uri = try { URI(manifest) } catch (_: Throwable) { return "" }
+        val uri = try { URI(manifest) } catch (t: Throwable) { Log.w(TAG, "addon base: malformed manifest URL", t); return "" }
         val manifestPath = uri.rawPath.orEmpty().trimEnd('/')
         val basePath = if (manifestPath.endsWith("/manifest.json", true)) {
             manifestPath.dropLast("/manifest.json".length).trimEnd('/')
@@ -58,7 +62,7 @@ data class AddonSpec(
      */
     fun endpoint(route: String): String {
         val manifest = AddonClient.canonicalManifestUrl(manifestUrl) ?: return ""
-        val uri = try { URI(manifest) } catch (_: Throwable) { return "" }
+        val uri = try { URI(manifest) } catch (t: Throwable) { Log.w(TAG, "addon endpoint: malformed manifest URL", t); return "" }
         val manifestPath = uri.rawPath.orEmpty().trimEnd('/')
         val basePath = if (manifestPath.endsWith("/manifest.json", true)) {
             manifestPath.dropLast("/manifest.json".length).trimEnd('/')
@@ -177,7 +181,8 @@ class AddonClient(appContext: Context) {
             .map { authorityOf(it) }
             .filter { it.isNotBlank() }
             .toSet()
-    } catch (_: Throwable) {
+    } catch (t: Throwable) {
+        Log.w(TAG, "hub authority list unavailable", t)
         emptySet()
     }
 
@@ -312,7 +317,7 @@ class AddonClient(appContext: Context) {
                     return null
                 }
                 val next = try { response.headers["location"]?.let { endpoint.uri.resolve(it) } }
-                    catch (_: Throwable) { null }
+                    catch (t: Throwable) { Log.w(TAG, "add-on redirect location could not be resolved", t); null }
                 endpoint = next?.let { publicEndpointFor(it.toString(), hubAuthorities()) } ?: run {
                     Log.w(TAG, "add-on redirect was not a public HTTP(S) endpoint")
                     return null
@@ -331,8 +336,8 @@ class AddonClient(appContext: Context) {
             }
             return try {
                 JSONObject(String(response.body, Charsets.UTF_8))
-            } catch (_: Throwable) {
-                Log.w(TAG, "add-on did not return JSON")
+            } catch (t: Throwable) {
+                Log.w(TAG, "add-on did not return JSON", t)
                 null
             }
         }
@@ -380,7 +385,8 @@ class AddonClient(appContext: Context) {
                         val params = tlsSocket.sslParameters
                         params.serverNames = listOf(SNIHostName(host))
                         tlsSocket.sslParameters = params
-                    } catch (_: Throwable) {
+                    } catch (t: Throwable) {
+                        Log.w(TAG, "add-on TLS SNI parameter set failed", t)
                         // The factory still received `host`; an older provider may set SNI there.
                     }
                 }
@@ -406,7 +412,8 @@ class AddonClient(appContext: Context) {
                 flush()
             }
             return readHttpResponse(BufferedInputStream(transport.getInputStream()))
-        } catch (_: Throwable) {
+        } catch (t: Throwable) {
+            Log.w(TAG, "add-on pinned request failed", t)
             return null
         } finally {
             try { transport.close() } catch (_: Throwable) { }
@@ -684,7 +691,7 @@ class AddonClient(appContext: Context) {
             if (host == "localhost" || RESERVED_SUFFIXES.any { host.endsWith(it) }) return AddressVerdict.NOT_PUBLIC
             // A written-out address can be judged exactly, with no lookup at all.
             if (isIpLiteral(host)) {
-                val parsed = try { InetAddress.getByName(host) } catch (_: Throwable) { null }
+                val parsed = try { InetAddress.getByName(host) } catch (t: Throwable) { Log.w(TAG, "add-on address $host could not be parsed", t); null }
                     ?: return AddressVerdict.MALFORMED
                 return if (isPublicAddress(parsed)) AddressVerdict.PUBLIC else AddressVerdict.NOT_PUBLIC
             }
@@ -720,7 +727,7 @@ class AddonClient(appContext: Context) {
             val addresses = resolvePublicAddresses(uri)
             if (addresses != null) return PublicEndpoint(uri, addresses)
             val host = uri.host?.trim()?.lowercase().orEmpty()
-            val answers = try { InetAddress.getAllByName(host) } catch (_: Throwable) { null }
+            val answers = try { InetAddress.getAllByName(host) } catch (t: Throwable) { Log.w(TAG, "add-on host $host lookup failed", t); null }
             if (answers == null || answers.isEmpty()) {
                 // One lookup failure used to be reported as "non-public", which told the owner their
                 // address was wrong when the resolver simply had nothing to say. torrentio.strem.io is
@@ -756,13 +763,13 @@ class AddonClient(appContext: Context) {
             val h = host.trim().removePrefix("[").removeSuffix("]").lowercase()
             if (h.isBlank() || h == "localhost" || h.endsWith(".localhost")) return true
             if (!isIpLiteral(h)) return false
-            val parsed = try { InetAddress.getByName(h) } catch (_: Throwable) { return true }
+            val parsed = try { InetAddress.getByName(h) } catch (t: Throwable) { Log.w(TAG, "loopback check: $h could not be parsed", t); return true }
             return parsed.isLoopbackAddress || parsed.isAnyLocalAddress
         }
 
         /** Normalize without following input fragments or allowing opaque/credential-bearing URLs. */
         private fun canonicalHttpUri(raw: String): URI? {
-            val parsed = try { URI(raw.trim()) } catch (_: Throwable) { return null }
+            val parsed = try { URI(raw.trim()) } catch (t: Throwable) { Log.w(TAG, "add-on URL could not be parsed: $raw", t); return null }
             val scheme = parsed.scheme?.lowercase() ?: return null
             if (scheme != "http" && scheme != "https") return null
             if (parsed.isOpaque || parsed.userInfo != null || parsed.port !in -1..65535) return null
@@ -783,7 +790,8 @@ class AddonClient(appContext: Context) {
             val suffix = query?.let { "?$it" } ?: ""
             return try {
                 URI("$safeScheme://$authorityHost$authorityPort$path$suffix")
-            } catch (_: Throwable) {
+            } catch (t: Throwable) {
+                Log.w(TAG, "add-on URL could not be rebuilt", t)
                 null
             }
         }
@@ -796,7 +804,7 @@ class AddonClient(appContext: Context) {
                 host.endsWith(".localhost") || host.endsWith(".local") ||
                 host.endsWith(".internal") || host.endsWith(".home") || host.endsWith(".lan")
             ) return null
-            val answers = try { InetAddress.getAllByName(host) } catch (_: Throwable) { return null }
+            val answers = try { InetAddress.getAllByName(host) } catch (t: Throwable) { Log.w(TAG, "add-on host $host could not be resolved", t); return null }
             return answers.takeIf { it.isNotEmpty() && it.all(::isPublicAddress) }?.toList()
         }
 

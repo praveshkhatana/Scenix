@@ -295,7 +295,7 @@ abstract class LoopbackServer(
 
         private fun runCloseHandlers() {
             for (cb in onCloseHandlers) {
-                try { cb() } catch (_: Throwable) {}
+                try { cb() } catch (t: Throwable) { Log.w(TAG, "close handler failed", t) }
             }
         }
     }

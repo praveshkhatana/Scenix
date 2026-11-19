@@ -213,7 +213,8 @@ class LocalHub private constructor(context: Context) {
         if ((uri.scheme?.equals("http", true) == true || uri.scheme?.equals("https", true) == true) &&
             uri.host?.equals(dead, ignoreCase = true) == true
         ) url.trim().replaceFirst(dead, "torrentio.strem.fun") else url
-    } catch (_: Throwable) {
+    } catch (t: Throwable) {
+        Log.w(TAG, "seed URL kept as written (not a valid URI)", t)
         url
     }
 
@@ -414,8 +415,8 @@ class LocalHub private constructor(context: Context) {
         val parts = stored.split(':')
         if (parts.size != 4 || parts[0] != "pbkdf2-sha256") return false
         val iterations = parts[1].toIntOrNull()?.coerceIn(MIN_PIN_ITERATIONS, MAX_PIN_ITERATIONS) ?: return false
-        val salt = try { Base64.decode(parts[2], Base64.NO_WRAP) } catch (_: Throwable) { return false }
-        val expected = try { Base64.decode(parts[3], Base64.NO_WRAP) } catch (_: Throwable) { return false }
+        val salt = try { Base64.decode(parts[2], Base64.NO_WRAP) } catch (t: Throwable) { Log.w(TAG, "pin check: stored salt undecodable", t); return false }
+        val expected = try { Base64.decode(parts[3], Base64.NO_WRAP) } catch (t: Throwable) { Log.w(TAG, "pin check: stored hash undecodable", t); return false }
         if (salt.size != PIN_SALT_BYTES || expected.size != PIN_HASH_BYTES) return false
         val actual = derivePin(entered, salt, iterations) ?: return false
         return MessageDigest.isEqual(expected, actual)
@@ -425,7 +426,8 @@ class LocalHub private constructor(context: Context) {
         val spec = PBEKeySpec(pin.toCharArray(), salt, iterations, PIN_HASH_BYTES * 8)
         return try {
             SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).encoded
-        } catch (_: Throwable) {
+        } catch (t: Throwable) {
+            Log.w(TAG, "PBKDF2 unavailable", t)
             null
         } finally {
             spec.clearPassword()
@@ -3558,19 +3560,21 @@ class LocalHub private constructor(context: Context) {
         return false
     }
 
-    /** Pull a YouTube video ID out of a full youtube.com/youtu.be URL, or return the string as-is
-     * when it already looks like an 11-character video ID. */
+    /**
+     * Pull a YouTube video ID out of a full youtube.com/youtu.be URL, or return the string as-is
+     * when it already looks like an 11-character video ID.
+     *
+     * Strict extraction: only a bare 11-character ID or an ID captured from a known URL shape is
+     * returned; anything else yields `""` so a URL fragment can never be served to a player as a
+     * video ID. This duplicates [com.scenix.tv.YouTubeActivity.extractYouTubeId] — consolidate the
+     * two copies into one shared helper post-p10.
+     */
     private fun extractYouTubeId(urlOrId: String): String {
         val s = urlOrId.trim()
-        if (s.matches(Regex("^[a-zA-Z0-9_-]{11}$"))) return s
-        // youtu.be/ID
-        val m = s.contains("youtu.be/")
-        if (m) return s.substringAfter("youtu.be/").takeWhile { it != '/' && it != '?' && it != '&' }
-        // youtube.com/watch?v=ID or youtube.com/embed/ID
-        val v = s.substringAfter("v=")
-        if (v != s) return v.takeWhile { it != '&' && it != '#' }
-        val e = s.substringAfter("embed/")
-        if (e != s) return e.takeWhile { it != '/' && it != '?' && it != '&' }
+        if (s.length == 11 && s.matches(Regex("[A-Za-z0-9_-]+"))) return s
+        Regex("youtu\\.be/([A-Za-z0-9_-]{11})").find(s)?.let { return it.groupValues[1] }
+        Regex("[?&]v=([A-Za-z0-9_-]{11})").find(s)?.let { return it.groupValues[1] }
+        Regex("(?:embed|shorts|v)/([A-Za-z0-9_-]{11})").find(s)?.let { return it.groupValues[1] }
         return ""
     }
 

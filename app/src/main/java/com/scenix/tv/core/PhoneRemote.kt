@@ -158,7 +158,8 @@ class PhoneRemote(context: Context, private val app: AppContext) {
             PhonePairing.normaliseOrigin(HubEndpoint.base(host))
                 ?: PhonePairing.normaliseOrigin(app.prefs.hubUrl(host.getString(com.scenix.tv.R.string.hub_url)))
         }
-    } catch (_: Throwable) {
+    } catch (t: Throwable) {
+        android.util.Log.w("ScenixRemote", "phone pairing origin unavailable", t)
         null
     }
 
