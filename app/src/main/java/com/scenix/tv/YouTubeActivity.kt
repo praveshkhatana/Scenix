@@ -44,7 +44,9 @@ import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import androidx.media3.ui.PlayerView
 import com.scenix.tv.core.AppContext
+import com.scenix.tv.core.HomeLayoutSpec
 import com.scenix.tv.core.Item
+import com.scenix.tv.core.TopNav
 import com.scenix.tv.core.Progress
 import com.scenix.tv.core.Screens
 import com.scenix.tv.core.Focus
@@ -258,6 +260,14 @@ class YouTubeActivity : Activity() {
     private var lastRailKey: String = ""
     /** The stage this home opens with, built from the clip this television stopped last. */
     private var heroView: View? = null
+    // The home page's own composition: the pack's structural surface (billboard, focused hub, glass
+    // cards …) and the hub's top bar, both built by the classes every other Scenix page uses. Nothing
+    // here is tube-specific furniture; changing the active pack moves this page with it.
+    private var homeSurface: HomeSurface? = null
+    private var navBar: View? = null
+    private var heroSlides: List<Item> = emptyList()
+    private var heroIndex = 0
+    private var navAnchorId = View.NO_ID
     private val railNotes = LinkedHashMap<String, TextView>()
     private var railsScroll: ScrollView? = null
     /** The slot the band list lives in, so the set can be rebuilt when sign-in state changes. */
@@ -352,51 +362,18 @@ class YouTubeActivity : Activity() {
             isFocusable = false
         }
 
-        val head = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(theme.gutter, 0, theme.gutter, 0)
+        // Everything above the rails is the hub's: the same TopNav class, the same route ids, the
+        // same 96 canvas-px bar the pack reserves for it. A composition that carries its own controls
+        // (the console hub) asks for none, exactly as Browse honours that.
+        val spec = app.theme.homeLayout
+        val ownsNavigation = spec.navigation == HomeLayoutSpec.Navigation.UTILITY ||
+            spec.navigation == HomeLayoutSpec.Navigation.NONE
+        if (!ownsNavigation) {
+            navBar = tubeTopBar()
+            root.addView(navBar!!, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, theme.px(96f)))
         }
-        // The door to the menu sits top-left, where a viewer already looks for it in YouTube.
-        head.addView(actionChip("Menu") { openGuide() }, LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
-        ).apply { marginEnd = theme.space("buttonGap", 20f).toFloat().toInt() })
-        head.addView(Views.text(app, "h2", 38f, theme.ink, "ScenixTube", bold = true))
-        head.addView(actionChip("Search") { askSearch() }, LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
-        ).apply { marginStart = theme.px(26f) })
-        if (cards.isNotEmpty() && query.isNotBlank()) {
-            head.addView(actionChip("Clear search") { clearSearch() }, LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { marginStart = theme.px(16f) })
-        }
-        root.addView(head, LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
 
-        statusLine = Views.text(app, "sub", 20f, theme.ink2,
-            lastNote.ifBlank {
-                if (query.isNotBlank()) "Search: $query"
-                else "Ad-free, no account. Menu holds ScenixTube's sections; BACK returns to Scenix."
-            },
-            maxLines = 1)
-        root.addView(statusLine!!, LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-        ).apply { topMargin = theme.px(10f) })
-
-        val chips = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setPadding(theme.gutter, 0, theme.gutter, 0)
-        }
-        chipFor.clear()
-        for (cat in tube.feedCategories()) addCategoryChip(chips, cat)
-        val chipScroll = HorizontalScrollView(this).apply {
-            isHorizontalScrollBarEnabled = false
-            addView(chips, FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        }
-        root.addView(chipScroll, LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-        ).apply { topMargin = theme.px(20f) })
 
         // Two content views, never both at once. Home is a column of named shelves — Continue watching, Up
         // next, Watch later, History, Sign in, Subscriptions, then the sections YouTube answers — because a
@@ -414,10 +391,10 @@ class YouTubeActivity : Activity() {
         // clip, then the rails beneath it. The stage is fed from ScenixTube's own record — the clip this
         // television stopped last, else the most recent history card — so it is never a blank rectangle and
         // never needs a network round trip before the page can paint.
-        heroView = buildHeroCard()
+        heroView = buildHomeStage()
         heroView?.let {
             shelfCol.addView(it, LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+                ViewGroup.LayoutParams.MATCH_PARENT, heroStageHeight(it)))
         }
         // Tiles are the hub's tile at the pack's poster size, so the band under a rail is cut off by the
         // fold — which is what tells a viewer the page continues.
@@ -455,6 +432,12 @@ class YouTubeActivity : Activity() {
         this.gridScroll = gridScroll
         root.addView(gridScroll, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+
+        // The hub's status row: same slot height, same type token, and it says nothing until there is
+        // something true to say.
+        statusLine = Views.text(app, "sub", 24f, theme.ink2, "", gravity = Gravity.CENTER)
+        root.addView(statusLine!!, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, theme.px(80f)))
         showGrid(query.isNotBlank())
 
         // This screen's own views are about to be replaced, so any menu that was open went with them.
@@ -479,6 +462,170 @@ class YouTubeActivity : Activity() {
         loadAccountRails()
         if (query.isNotBlank()) renderFeed() else setNote(lastNote)
         showBackHintOnce()
+    }
+
+    // ---- the home shell this page borrows ----------------------------------------------------
+
+    /**
+     * The hub's top bar, standing on ScenixTube as its section. Route ids are the shared ones, so
+     * Movies / Series / Live / Games / Settings / Profile land on exactly the pages they do from home,
+     * and the bar's geometry and wordmark come from whichever pack is active.
+     */
+    private fun tubeTopBar(): View {
+        val nav = TopNav(
+            this, app, profileId, "youtube", false, R.id.shelf_list,
+            showsGames = BuildConfig.FEATURE_GAMES,
+            showsLive = true,
+            profileView = tubeProfileDisc(),
+            callbacks = object : TopNav.Callbacks {
+                override fun goTab(route: String) = tubeGoTab(route)
+                override fun onGames() = tubeGoTab("games")
+                override fun onLive() = tubeGoTab("live")
+                override fun onYouTube() = Unit
+                override fun onSearch() = askSearch()
+                override fun onSettings() = tubeGoTab("settings")
+                override fun onProfile() = tubeGoTab("profile")
+                override fun onChromeFocused() = Unit
+            },
+        )
+        navAnchorId = nav.anchor?.id ?: View.NO_ID
+        return nav
+    }
+
+    /** The bar's face for the household this page belongs to, filled when Scenix answers. */
+    private fun tubeProfileDisc(): View {
+        val theme = app.theme
+        val size = theme.px(36f)
+        val disc = FrameLayout(this).apply {
+            isFocusable = true
+            isClickable = true
+            setOnClickListener { tubeGoTab("profile") }
+            layoutParams = LinearLayout.LayoutParams(size, size).apply { marginEnd = theme.px(8f) }
+        }
+        val face = ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
+        disc.addView(face, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, size))
+        api.profiles { people, _ ->
+            if (isFinishing || isDestroyed) return@profiles
+            val me = people?.firstOrNull { it.id == profileId } ?: return@profiles
+            if (me.avatar.isNotBlank()) BrowseImages.load(face, api.absolute(me.avatar), size)
+        }
+        return disc
+    }
+
+    /**
+     * One shared route resolver: a tab, a section strip or a chip all name the same destinations, and
+     * ScenixTube answers every one of them the way the hub does. The YouTube tab is this page, so it
+     * has nowhere to go.
+     */
+    private fun tubeGoTab(route: String) {
+        when (route) {
+            "search" -> askSearch()
+            "youtube" -> Unit
+            "live" -> startActivity(Intent(this, LiveChannelsActivity::class.java)
+                .putExtra(LiveChannelsActivity.EXTRA_PROFILE, profileId))
+            "games" -> startActivity(Intent("com.scenix.tv.action.games").setPackage(packageName)
+                .putExtra("profile", profileId))
+            "settings" -> startActivity(Intent(this, SettingsActivity::class.java)
+                .putExtra(SettingsActivity.EXTRA_PROFILE, profileId))
+            "profile" -> startActivity(Intent(this, ProfilesActivity::class.java)
+                .putExtra(ProfilesActivity.EXTRA_FROM_BROWSE, true))
+            else -> startActivity(Intent(this, BrowseActivity::class.java)
+                .putExtra(BrowseActivity.EXTRA_TAB, route)
+                .putExtra(BrowseActivity.EXTRA_PROFILE, profileId))
+        }
+    }
+
+    /**
+     * The stage at the head of the page is the active pack's own Home composition — the console hub's
+     * focused cards, Netflix's billboard, Glass's feature pair — handed YouTube titles instead of the
+     * hub library's. It is not a tube drawing of a stage: switch packs and this changes with home,
+     * because it is the same class BrowseActivity instantiates.
+     */
+    private fun buildHomeStage(): View? {
+        val slides = heroFeedItems()
+        heroSlides = slides
+        if (slides.isEmpty()) return null
+        val surface = HomeSurfaceFactory.create(this, app, HomeSurfaceCallbacks(
+            // The billboard's Play picks the clip up where this television stopped it; opening the card
+            // is the same play, from the beginning.
+            onPlay = { item -> openStageItem(item, resume = true) },
+            onOpen = { item -> openStageItem(item, resume = false) },
+            onSelected = { at -> if (heroSlides.isNotEmpty())
+                heroIndex = at.coerceIn(0, heroSlides.size - 1) },
+            onStep = { delta -> stepHero(delta) },
+            onHeroFocused = { },
+            onSection = { target -> tubeGoTab(target) },
+            onProfile = { tubeGoTab("profile") },
+            onSearch = { askSearch() },
+            onSettings = { tubeGoTab("settings") },
+            onShelf = { shelfId -> focusBand(shelfId) },
+            section = "youtube",
+            showsLive = true,
+            showsGames = BuildConfig.FEATURE_GAMES,
+        ))
+        homeSurface = surface
+        heroIndex = heroIndex.coerceIn(0, (slides.size - 1).coerceAtLeast(0))
+        surface.render(slides, heroIndex)
+        // A composition that owns its controls answers up with its own strip; a stacked page hands the
+        // bar's first stop back, exactly as the hub does.
+        surface.setNextFocusUp(surface.navigationAnchor?.id ?: navAnchorId)
+        // A composition that prints its own shelf shortcuts gets this page's real bands, so a chip is a
+        // shortcut into the row below rather than a second, invented category line.
+        surface.setChips(railOrder().filter { it != "signin" }.map { it to railLabel(it) })
+        api.profiles { people, _ ->
+            if (isFinishing || isDestroyed) return@profiles
+            val me = people?.firstOrNull { it.id == profileId } ?: return@profiles
+            surface.setProfile(me.name, if (me.avatar.isNotBlank()) api.absolute(me.avatar) else null)
+        }
+        return surface.root
+    }
+
+    /** The height the pack asked its stage to have, capped the way the hub caps its own hero slot. */
+    private fun heroStageHeight(stage: View): Int {
+        val theme = app.theme
+        // The composition states its own height; the page only caps it so rails stay reachable below it.
+        val wanted = homeSurface?.preferredHeightPx ?: stage.measuredHeight
+            .takeIf { it > 0 } ?: resources.displayMetrics.heightPixels / 2
+        val room = resources.displayMetrics.heightPixels - theme.space("heroReserve", 200f)
+        return wanted.coerceAtMost(maxOf(room, theme.px(420f)))
+    }
+
+    /** Left and right on the stage walk the same list of titles the rails are made of. */
+    private fun stepHero(delta: Int) {
+        val slides = heroSlides
+        if (slides.isEmpty()) return
+        heroIndex = ((heroIndex + delta) % slides.size + slides.size) % slides.size
+        homeSurface?.render(slides, heroIndex)
+    }
+
+    private fun openStageItem(item: Item, resume: Boolean) {
+        val card = tubeCards[item.identity] ?: return
+        playFromRail(card, resume = resume)
+    }
+
+    /**
+     * What feeds the stage: ScenixTube's own record, never a network round trip. The clip this television
+     * stopped last comes first, then what it watched; a stage with nothing behind it stays off the page
+     * rather than standing as an empty rectangle.
+     */
+    private fun heroFeedItems(): List<Item> {
+        val kept = TubeLibrary.continueWatching(this, profileId)
+        val source = if (kept.isEmpty()) TubeLibrary.entries(this, TubeLibrary.historyKey(profileId))
+            else kept
+        val seen = HashSet<String>()
+        val out = ArrayList<Item>()
+        for (entry in source) {
+            val card = entry.asCard()
+            if (card.videoId.isBlank() || !seen.add(card.videoId)) continue
+            tubeCards[card.videoId] = card
+            bandOf[card.videoId] = "hero"
+            out.add(Item(
+                identity = card.videoId, type = "video", title = card.title,
+                poster = card.thumb.ifBlank { null }, backdrop = card.thumb.ifBlank { null },
+            ))
+            if (out.size >= 8) break
+        }
+        return out
     }
 
     // ---- YouTube mode's menu ---------------------------------------------------------------------
@@ -653,8 +800,6 @@ class YouTubeActivity : Activity() {
      * the chips without this menu being rebuilt.
      */
     private fun paintGuideRows() {
-        val theme = app.theme
-        val radius = Screens.listRadius(app)
         val wanted = if (query.isNotBlank()) "Search" else labelFor(category)
         for (row in guideRows) {
             if (row.isFocused) continue
@@ -871,9 +1016,13 @@ class YouTubeActivity : Activity() {
             runOnUiThread {
                 if (isFinishing || gen != feedGen || mode != MODE_BROWSE) return@runOnUiThread
                 cards = answer.cards
-                setNote(if (answer.cards.isEmpty()) answer.error.ifBlank {
-                    "No cards came back for ${labelFor(cat).lowercase()}."
-                } else feedSourceNote(labelFor(cat), answer.via))
+                // A transport failure has its own name in the log; what the viewer reads is one honest
+                // sentence, never a protocol word like a timeout or an HTTP number.
+                if (answer.cards.isEmpty() && answer.error.isNotBlank())
+                    Log.i(TAG, "tube: ${cat} feed answered nothing: ${answer.error}")
+                setNote(if (answer.cards.isEmpty())
+                    "YouTube did not answer ${labelFor(cat).lowercase()} just now. Try again in a moment."
+                else feedSourceNote(labelFor(cat), answer.via))
                 renderFeed()
             }
         }, "scenix-tube-feed").apply { isDaemon = true }.start()
@@ -1559,85 +1708,6 @@ class YouTubeActivity : Activity() {
     /** Which band a card is currently drawn in — what lets a focused tile answer "which row am I in?". */
     private val bandOf = HashMap<String, String>()
 
-    /**
-     * The stage at the head of the page: one clip, full-bleed, named in the pack's own hero type, pressing it
-     * plays. It is fed from local state on purpose (the clip this television stopped mid-way, else its most
-     * recent history card), which keeps the promise the layout makes: a stage that opens is never empty.
-     */
-    private fun buildHeroCard(): View? {
-        val theme = app.theme
-        val local = TubeLibrary.continueWatching(this, profileId)
-        val entry = local.firstOrNull() ?: TubeLibrary.entries(
-            this, TubeLibrary.historyKey(profileId)).firstOrNull()
-        if (entry == null) return null
-        val card = entry.asCard()
-        bandOf[card.videoId] = "hero"
-        tubeCards[card.videoId] = card
-        val height = minOf(theme.heroHeightPx,
-            (resources.displayMetrics.heightPixels * 0.62f).toInt())
-        val root = FrameLayout(this).apply {
-            id = View.generateViewId()
-            isFocusable = true
-            isClickable = true
-            clipChildren = false
-            contentDescription = "${entry.title}. Play from where this television stopped."
-        }
-        val art = ImageView(this).apply {
-            scaleType = ImageView.ScaleType.CENTER_CROP
-            setBackgroundColor(theme.surface2)
-        }
-        root.addView(art, FrameLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-        BrowseImages.load(art, entry.thumb, resources.displayMetrics.widthPixels)
-        // The pack's own veil over the art, so the copy reads against whatever the thumbnail happens to be.
-        val veil = View(this).apply {
-            background = GradientDrawable(
-                GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(
-                    theme.colorOr("stageVeilTop", scrim(theme.bg, 30)),
-                    theme.colorOr("scrimInk", scrim(theme.bg, 225)),
-                ),
-            )
-        }
-        root.addView(veil, FrameLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-        val copy = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.BOTTOM
-            setPadding(theme.gutter, 0, theme.gutter, theme.space("heroBottom", 96f))
-        }
-        copy.addView(Views.text(app, "h2", 38f, theme.ink, card.title, bold = true, maxLines = 2),
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        val line = if (entry.fraction() > 0f)
-            "Picks up where this television left off" else "The last clip this television stopped on"
-        copy.addView(Views.text(app, "sub", 20f, theme.ink2, line, maxLines = 1),
-            LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = theme.space("captionGap", 12f) })
-        root.addView(copy, FrameLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, height))
-        // The play affordance the pack's hero declares for itself, in the pack's button grammar.
-        val play = Views.text(
-            app, "button", 25f, theme.onBrand, "Play", bold = true, gravity = Gravity.CENTER,
-        ).apply {
-            background = Views.rounded(theme.brand, theme.radius("button", 999f))
-            setPadding(theme.px(30f), 0, theme.px(30f), 0)
-        }
-        root.addView(play, FrameLayout.LayoutParams(
-            theme.token("hero", "playWidth", 300.0).toInt(),
-            theme.token("hero", "playHeight", 70.0).toInt()
-        ).apply {
-            gravity = Gravity.BOTTOM or Gravity.END
-            marginEnd = theme.gutter
-            bottomMargin = theme.space("heroBottom", 96f)
-        })
-        root.layoutParams = LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, height)
-        Focus.attach(root, root, app, theme.radius("card", 16f), scale = false, elevate = false,
-            control = true, glowInset = theme.focusGlowInsetSm,
-            onClick = { playFromRail(card, resume = true) })
-        return root
-    }
 
     /** The QR's side in canvas px, so the code row and the proof log measure the same thing. */
     private fun signInQrPx(): Int = app.theme.space("signInQrSize", 116f)
@@ -1813,7 +1883,6 @@ class YouTubeActivity : Activity() {
     private fun showSignInCode(code: TubeAuth.DeviceCode?) {
         code ?: return
         signInQrRow?.visibility = View.VISIBLE
-        val theme = app.theme
         val url = code.verificationUrl.ifBlank { TubeAuth.ACTIVATE_URL }
         val size = signInQrPx()
         val bitmap = PhonePairing.renderQr(url, size)
@@ -1960,6 +2029,12 @@ class YouTubeActivity : Activity() {
     }
 
     /** Paint one band from a list of cards. An empty band leaves its note to explain itself. */
+    /**
+     * Every band of this page answers through this one call: local lists, section feeds, an account's
+     * rows. That is deliberately the single place a row set arrives, so the cache-first layer being
+     * built for the hub (paint from what is stored, diff in the background, redraw only the bands that
+     * changed) can be wired here without touching how any band is drawn or ordered.
+     */
     private fun renderRail(key: String, cards: List<YtCard>, progress: Map<String, Float> = emptyMap()) {
         val rail = railRails[key] ?: return
         val items = cards.take(UP_NEXT_LIMIT).map { card ->
