@@ -2,9 +2,13 @@ package com.scenix.tv
 
 import android.app.Activity
 import android.content.Intent
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import android.view.Gravity
 import android.view.KeyEvent
@@ -17,16 +21,23 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import androidx.annotation.OptIn
+import androidx.media3.common.C
+import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.FileDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.dash.DashMediaSource
 import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.source.MergingMediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
+import androidx.media3.exoplayer.source.SingleSampleMediaSource
+import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.scenix.tv.core.AppContext
 import com.scenix.tv.core.Focus
@@ -35,10 +46,14 @@ import com.scenix.tv.core.YtCard
 import com.scenix.tv.core.YtNext
 import com.scenix.tv.core.YtStream
 import com.scenix.tv.core.YouTubeTubePlugin
+import com.scenix.tv.core.TubeCaptionTrack
+import com.scenix.tv.core.TubeCaptions
+import com.scenix.tv.core.TubeEntry
+import com.scenix.tv.core.TubeLibrary
 import com.scenix.tv.core.TvKeypad
 
 /**
- * YouTube/Tube inside the Scenix TV app — SmartTube-style ad-free YouTube.
+ * ScenixTube inside the Scenix TV app — ad-free YouTube that keeps this app's own look.
  *
  * The screen opens onto CONTENT: a D-pad grid of real YouTube cards for a category, with search as
  * a secondary action. Cards are pulled keyless from Innertube by [YouTubeTubePlugin] (search/browse,
@@ -48,12 +63,16 @@ import com.scenix.tv.core.TvKeypad
  * A link still works: launched with [EXTRA_URL] (a watch/youtu.be/shorts URL or a bare 11-char ID)
  * it goes straight to the same resolver and plays, which is what the rails and detail pages use.
  *
- * Inside this screen the viewer is in YouTube, so the navigation feels like YouTube: a slide-out menu
- * of the sections this screen can answer, category tabs, and an up-next run under the player that rolls
- * over when a video ends. Scenix keeps exactly ONE door here — the first row of that menu, the Scenix
- * mark labelled "Scenix Home" — plus BACK, which peels off one layer at a time: player, then menu, then
- * this whole screen. Nothing from Scenix's own rails is mixed into the YouTube grid; one app, one voice
- * per screen, and one obvious way out.
+ * Inside this screen the viewer is watching YouTube, so the navigation feels like YouTube's TV app: a
+ * slide-out menu of the sections this screen can answer, category tabs, and rails under the player that
+ * roll into the next video when one ends. What it does NOT do is wear YouTube's clothes: every plate,
+ * ring, chip and rail on these two screens is drawn from the active Scenix theme pack, the same grammar
+ * the home page and the film player use, so Game, Dark, Kids, Scene and Ember each look like themselves.
+ *
+ * Scenix keeps exactly ONE door here — the first row of that menu, the Scenix mark labelled "Scenix
+ * Home" — plus BACK, which peels off one layer at a time: menu, then player, then this whole screen.
+ * Nothing from Scenix's own rails is mixed into the YouTube grid; one app, one voice per screen, and one
+ * obvious way out.
  */
 @OptIn(UnstableApi::class)
 class YouTubeActivity : Activity() {
@@ -113,6 +132,12 @@ class YouTubeActivity : Activity() {
     /** Views of the player screen's up-next band; rebuilt whenever the player screen is built. */
     private var nextRow: LinearLayout? = null
     private var nextNote: TextView? = null
+    /** Guards the category rails the way playGen guards playback: a newer screen drops older answers. */
+    private var railGen = 0
+    /** Every copy YouTube named for this clip, which is wider than the recovery ladder. */
+    private var copyChoices: List<YtStream> = emptyList()
+    /** Where a card was left last time, carried into the first load of a resumed clip. */
+    private var pendingStartMs = -1L
     /** Tile width of that band, so the band's height and its cards are always the same arithmetic. */
     private var nextTileW = 0
     /** The up-next run for whatever is in the player now; empty until YouTube answers. */
@@ -125,9 +150,74 @@ class YouTubeActivity : Activity() {
     private var nextGen = 0
     private var resolvingNext = false
 
+    // ---- the player screen -----------------------------------------------------------------------
+    /** Whose lists these are. Watch later and History are kept per profile on this television. */
+    private var profileId: String = ""
+
+    /** The measured boxes for this device, filled in when the player screen is built. */
+    private data class PlayerBox(
+        val windowW: Int, val windowH: Int,
+        /** The 16:9 surface the picture fills edge to edge; there is no dead black inside it. */
+        val surfaceW: Int, val surfaceH: Int,
+        /** One rail row: poster plus one title line. The band under the player is exactly this tall. */
+        val railTileW: Int, val bandH: Int,
+    )
+    private var box = PlayerBox(0, 0, 0, 0, 0, 0)
+
+    /** The surface and everything drawn over it: title, transport, menus. */
+    private var playerFrame: FrameLayout? = null
+    private var chrome: LinearLayout? = null
+    private var menuHolder: LinearLayout? = null
+    private var menuKind: String = ""
+    private var titleOverlay: TextView? = null
+    private var seekLine: TubeSeekLine? = null
+    private var elapsedText: TextView? = null
+    private var durationText: TextView? = null
+    private var prevChip: TextView? = null
+    private var playChip: TextView? = null
+    private var nextChip: TextView? = null
+    private var back10Chip: TextView? = null
+    private var fwd10Chip: TextView? = null
+    private var speedChip: TextView? = null
+    private var qualityChip: TextView? = null
+    private var subsChip: TextView? = null
+    private var audioChip: TextView? = null
+    private var saveChip: TextView? = null
+
+    /** Rails under the player, in the order a viewer is meant to read them. */
+    private val railKeys = ArrayList<String>()
+    private val railRows = LinkedHashMap<String, LinearLayout>()
+    private val railNotes = LinkedHashMap<String, TextView>()
+    private var railsScroll: ScrollView? = null
+
+    /** The card behind the chips: what a rail tap plays, and what Save for later stores. */
+    private var playingCard: YtCard? = null
+    /** Videos this press chain came through, so "Previous" can walk back without guessing. */
+    private val playedStack = ArrayList<YtCard>()
+
+    /** One video writes one History entry, however many times its copy is reloaded. */
+    private var historyWrittenFor: String = ""
+
+    // Subtitles and the option lists, all of them built from what YouTube actually answered.
+    private var captionTracks: List<TubeCaptionTrack> = emptyList()
+    private var captionChoice: TubeCaptionTrack? = null
+    private var captionMenuNote: String = ""
+    private var speeds = floatArrayOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f)
+    private var speedIdx = 2
+    /** How many copies one play is allowed to fail through, whatever the quality menu offers. */
+    private var triesLeft = 0
+
+    /** Chrome fades on its own; any key brings it back. Both live on one main-thread handler. */
+    private val ui = Handler(Looper.getMainLooper())
+    private var hideTask: Runnable? = null
+    private var tickTask: Runnable? = null
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         app = (application as ScenixApp).ctx
+        // The rails and the home page already carry the profile through an extra; Watch later and
+        // History are scoped by it, so two people on one television keep two lists.
+        profileId = intent?.getStringExtra(EXTRA_PROFILE).orEmpty()
         val raw = intent?.getStringExtra(EXTRA_URL).orEmpty()
         if (raw.isBlank()) showBrowse() else playLink(raw, intent?.getStringExtra(EXTRA_TITLE).orEmpty())
     }
@@ -148,6 +238,12 @@ class YouTubeActivity : Activity() {
         nextRow = null
         nextNote = null
         upNext = emptyList()
+        stopTick()
+        chrome = null; menuHolder = null; menuKind = ""; seekLine = null
+        titleOverlay = null; railsScroll = null; playerFrame = null
+        railRows.clear(); railNotes.clear(); railKeys.clear()
+        copyChoices = emptyList(); pendingStartMs = -1L
+        playingCard = null
         autoplayId = ""
         autoplayArmed = false
         resolvingNext = false
@@ -175,7 +271,7 @@ class YouTubeActivity : Activity() {
         head.addView(actionChip("Menu") { openGuide() }, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
         ).apply { marginEnd = theme.px(26f) })
-        head.addView(Views.text(app, "h2", 38f, theme.ink, "YouTube", bold = true))
+        head.addView(Views.text(app, "h2", 38f, theme.ink, "ScenixTube", bold = true))
         head.addView(actionChip("Search") { askSearch() }, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
         ).apply { marginStart = theme.px(26f) })
@@ -190,7 +286,7 @@ class YouTubeActivity : Activity() {
         statusLine = Views.text(app, "liMeta", 20f, theme.ink2,
             lastNote.ifBlank {
                 if (query.isNotBlank()) "Search: $query"
-                else "Ad-free, no account. Menu holds YouTube's sections; BACK returns to Scenix."
+                else "Ad-free, no account. Menu holds ScenixTube's sections; BACK returns to Scenix."
             },
             maxLines = 1)
         root.addView(statusLine!!, LinearLayout.LayoutParams(
@@ -282,7 +378,7 @@ class YouTubeActivity : Activity() {
         panel.addView(LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            addView(Views.text(app, "li", 20f, theme.ink2, "YOUTUBE", bold = true).apply {
+            addView(Views.text(app, "li", 20f, theme.ink2, "SCENIXTUBE", bold = true).apply {
                 letterSpacing = 0.18f
             }, LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
@@ -545,14 +641,14 @@ class YouTubeActivity : Activity() {
      * that into a sentence instead of letting the label imply curation that never happened.
      */
     private fun feedSourceNote(label: String, via: String): String = when {
-        via.startsWith("browse · ") -> "$label — YouTube's own list for this"
-        via.startsWith("search · ") -> "$label — YouTube search for “${via.removePrefix("search · ")}”"
+        via.startsWith("browse · ") -> "$label — ScenixTube's own list for this"
+        via.startsWith("search · ") -> "$label — ScenixTube search for “${via.removePrefix("search · ")}”"
         else -> label
     }
 
     /** D-pad keypad search — the app's own TV keypad, so no second keyboard is built here. */
     private fun askSearch() {
-        TvKeypad.prompt(this, app, "Search YouTube", query) { q ->
+        TvKeypad.prompt(this, app, "Search ScenixTube", query) { q ->
             val text = q.trim()
             if (text.isEmpty()) { loadFeed(category) } else { query = text; loadSearch(text) }
         }
@@ -590,7 +686,7 @@ class YouTubeActivity : Activity() {
                 if (isFinishing || gen != feedGen || mode != MODE_BROWSE) return@runOnUiThread
                 cards = found
                 setNote(if (found.isEmpty())
-                    "Nothing for “$q” — YouTube did not answer, or the search is blocked here."
+                    "Nothing for “$q” — ScenixTube did not answer, or the search is blocked here."
                 else "Search · $q · ${found.size} results")
                 renderFeed()
             }
@@ -622,7 +718,7 @@ class YouTubeActivity : Activity() {
         }
         wait.addView(Views.spinner(app, theme.ink2, theme.px(3f)), LinearLayout.LayoutParams(
             theme.px(28f), theme.px(28f)))
-        wait.addView(Views.text(app, "li", 20f, theme.ink2, "Loading YouTube…", maxLines = 1),
+        wait.addView(Views.text(app, "li", 20f, theme.ink2, "Loading ScenixTube…", maxLines = 1),
             LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
             ).apply { marginStart = theme.px(16f) })
@@ -754,7 +850,7 @@ class YouTubeActivity : Activity() {
         col.addView(Views.text(app, "sub", 26f, theme.ink, "Nothing to show yet", bold = true,
             gravity = Gravity.CENTER), LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        val why = statusLine?.text?.toString().orEmpty().ifBlank { "YouTube did not answer." }
+        val why = statusLine?.text?.toString().orEmpty().ifBlank { "ScenixTube did not answer." }
         col.addView(Views.text(app, "liMeta", 20f, theme.ink2, why, maxLines = 3,
             gravity = Gravity.CENTER), LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
@@ -791,7 +887,7 @@ class YouTubeActivity : Activity() {
                     setNote("No playable copy of this video — try another, or press Search.")
                     return@runOnUiThread
                 }
-                openPlayer(queue, card.title, card.videoId)
+                openPlayer(queue, card.title, card.videoId, card)
             }
         }, "scenix-tube-resolve").apply { isDaemon = true }.start()
     }
@@ -801,7 +897,7 @@ class YouTubeActivity : Activity() {
         val videoId = extractYouTubeId(raw)
         if (videoId.isBlank()) {
             showBrowse()
-            setNote("That is not a YouTube link — browse the categories instead.")
+            setNote("That is not a ScenixTube link — browse the categories instead.")
             return
         }
         resolving = true
@@ -823,49 +919,40 @@ class YouTubeActivity : Activity() {
     }
 
     /**
-     * The playback half: one PlayerView, and a queue of copies to load into it. The shape is the same
-     * as the link-only version; what is new is that a failure moves to the next copy instead of
-     * ending the video.
+     * The playback half: a 16:9 surface, Scenix-drawn controls over it, and the rails under it.
+     *
+     * This is the answer to "the playable area looks temporary". Measured on the BRAVIA at a 1920x1080
+     * window with the theme scale at 1.5, the old layout gave the PlayerView the whole width and pushed a
+     * 353 px band out of its bottom, so the view was 1920x727 while
+     * [AspectRatioFrameLayout.RESIZE_MODE_FIT] letterboxed the picture down to 1292x727 — 314 px of dead
+     * black on each side — and the band's own cards ran off the bottom of the screen.
+     *
+     * The new geometry takes the picture first: the surface is exactly 16:9 and as tall as the window
+     * allows once one rail band is left under it, so the view rect and the picture rect are the same box
+     * (1550x870 here, plus 44 percent of picture area). Everything else is drawn OVER that box — title,
+     * transport, menus — and the rails get the strip that remains, scrolling on their own. Both boxes are
+     * logged (`tube-geo`) so the change can be checked from logcat, not only from a screenshot.
      */
-    private fun openPlayer(queue: List<YtStream>, title: String, videoId: String = "") {
-        playQueue = queue
-        playingId = videoId
-        playIdx = 0
+    private fun openPlayer(queue: List<YtStream>, title: String, videoId: String = "",
+        card: YtCard? = null, startAt: Long = -1L,
+    ) {
         if (mode != MODE_PLAYER || playerView == null) {
             mode = MODE_PLAYER
-            val theme = app.theme
-            val root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
-            // The up-next row owns a band at the bottom of the screen, so the player hands that band
-            // over instead of letting its transport bar sit on top of the cards. A very slightly smaller
-            // picture is the honest trade, and it is how YouTube's own TV app lays suggestions out.
-            nextTileW = theme.px(theme.packInt("ytNextTileWidth", 220).toFloat())
-            val stripH = nextTileW * 9 / 16 + theme.px(112f)
-            val view = PlayerView(this).apply {
-                useController = true
-                controllerAutoShow = true
-                setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
-                setShutterBackgroundColor(Color.BLACK)
-                setPadding(0, 0, 0, stripH)
-            }
-            playerView = view
-            root.addView(view, FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-            val label = Views.text(app, "li", 20f, Color.WHITE, title.ifBlank { "YouTube" }, bold = true)
-            label.setPadding(theme.px(36f), theme.px(24f), theme.px(36f), 0)
-            label.setShadowLayer(theme.px(8f).toFloat(), 0f, 0f, Color.BLACK)
-            playLabel = label
-            root.addView(label, FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { gravity = Gravity.TOP or Gravity.START })
-            root.addView(buildNextStrip(), FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, stripH
-            ).apply { gravity = Gravity.BOTTOM or Gravity.START })
-            setContentView(root)
-
             releasePlayer()
+            playQueue = queue
+            playingId = videoId
+            playIdx = 0
+            triesLeft = MAX_TRIES
+            playingCard = card ?: YtCard(videoId, title, "", "")
+            captionTracks = emptyList(); captionChoice = null; captionMenuNote = ""
+            historyWrittenFor = ""
+            speedIdx = 2
+            copyChoices = emptyList()
+            pendingStartMs = startAt
+            buildPlayerScreen(title)
             val p = ExoPlayer.Builder(this).build()
             player = p
-            view.player = p
+            playerView?.player = p
             // One listener for the life of the screen: it is what turns a refused copy into the next try,
             // and an ending video into the next video.
             p.addListener(object : Player.Listener {
@@ -880,14 +967,923 @@ class YouTubeActivity : Activity() {
                 }
             })
         } else {
-            playLabel?.text = title.ifBlank { "YouTube" }
+            playQueue = queue
+            playingId = videoId
+            playIdx = 0
+            triesLeft = MAX_TRIES
+            playingCard?.let { old ->
+                if (old.videoId.isNotBlank() && old.videoId != videoId) {
+                    playedStack.add(old)
+                    while (playedStack.size > 20) playedStack.removeAt(0)
+                }
+            }
+            playingCard = card ?: YtCard(videoId, title, "", "")
+            captionTracks = emptyList(); captionChoice = null; captionMenuNote = ""
+            historyWrittenFor = ""
+            copyChoices = emptyList()
+            pendingStartMs = startAt
         }
+        showChrome(focus = false)
+        titleOverlay?.text = title.ifBlank { "ScenixTube" }
         playCurrent("")
+        pendingStartMs = -1L
         loadUpNext(videoId)
+        loadCaptionTracks(videoId)
+        startTick()
     }
 
-    /** Load the copy at [playIdx]. `progress`, when set, explains the move to the viewer. */
-    private fun playCurrent(progress: String) {
+    // ---- the player screen's geometry -------------------------------------------------------------
+
+    /**
+     * The arithmetic above, in one place, so the numbers a report quotes are the numbers the layout uses.
+     * A rail band costs one poster plus one title line, and the picture keeps every pixel of height that
+     * is left, capped at its own aspect ratio. `ytRailTileWidth` lets a theme ask for bigger cards; the
+     * surface simply hands the difference back.
+     */
+    private fun playerGeometry(): PlayerBox {
+        val theme = app.theme
+        val dm = resources.displayMetrics
+        val w = if (dm.widthPixels > 0) dm.widthPixels else theme.canvasWidth
+        val h = if (dm.heightPixels > 0) dm.heightPixels else theme.canvasHeight
+        val tileW = theme.px(theme.packInt("ytRailTileWidth", 180).toFloat())
+        val bandH = tileW * 9 / 16 + theme.px(26f) + theme.px(12f)
+        var surfaceH = minOf(h - bandH, w * 9 / 16).coerceAtLeast(theme.px(360f))
+        var surfaceW = surfaceH * 16 / 9
+        if (surfaceW > w) {
+            surfaceW = w
+            surfaceH = surfaceW * 9 / 16
+        }
+        return PlayerBox(w, h, surfaceW, surfaceH, tileW, bandH)
+    }
+
+    /** The player screen: one frame for the picture and its overlays, one scroll region of rails. */
+    private fun buildPlayerScreen(title: String) {
+        val theme = app.theme
+        box = playerGeometry()
+        Log.i(TAG, "tube-geo window=${box.windowW}x${box.windowH} surface=${box.surfaceW}x${box.surfaceH}" +
+            " pictureTop=0 pictureBottom=${box.surfaceH} railBandTop=${box.surfaceH} railBand=${box.bandH}" +
+            " railTile=${box.railTileW}")
+
+        val root = FrameLayout(this).apply {
+            setBackgroundColor(theme.bg)
+            clipChildren = false
+            clipToPadding = false
+        }
+
+        val frame = FrameLayout(this).apply { clipChildren = false; clipToPadding = false }
+        playerFrame = frame
+        val view = PlayerView(this).apply {
+            // media3's own controller stays off: it carries YouTube-shaped chrome, and this screen's
+            // transport is drawn in the same chip-and-ring grammar as the rest of Scenix. Verified against
+            // media3 1.4.1, where PlayerView has no setControllerView to swap a foreign one in anyway.
+            useController = false
+            controllerAutoShow = false
+            resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+            setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
+            setShutterBackgroundColor(theme.bg)
+            isFocusable = false
+        }
+        playerView = view
+        frame.addView(view, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+
+        // The title used to be a permanent strip above the video, height the picture paid for all film
+        // long. It is an overlay now, and it steps out with the rest of the chrome.
+        val label = Views.text(app, "li", 20f, Color.WHITE, title.ifBlank { "ScenixTube" },
+            bold = true, maxLines = 1)
+        label.setPadding(theme.px(28f), theme.px(20f), theme.px(28f), theme.px(22f))
+        label.background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+            intArrayOf(scrim(theme.bg, 210), scrim(theme.bg, 0)))
+        label.setShadowLayer(theme.px(8f).toFloat(), 0f, 0f, scrim(theme.bg, 230))
+        titleOverlay = label
+        playLabel = label
+        frame.addView(label, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP))
+
+        frame.addView(buildChrome(), FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
+        root.addView(frame, FrameLayout.LayoutParams(box.surfaceW, box.surfaceH).apply {
+            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+        })
+
+        // The rails sit below that box, never inside it: the picture's bottom edge and the first band's
+        // top edge are the same number by construction.
+        root.addView(buildRails(), FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP
+        ).apply { topMargin = box.surfaceH })
+        setContentView(root)
+    }
+
+    /** Alpha on a theme colour, so every pack keeps its own ink while an overlay still reads. */
+    private fun scrim(color: Int, alpha: Int): Int = (color and 0x00FFFFFF) or (alpha shl 24)
+
+    /**
+     * The overlay the viewer drives: one line of scrub, one line of transport, and menus that open in
+     * place. Nothing here is permanently on screen — it steps out of the picture when the remote is quiet,
+     * which is what makes the surface read as video rather than as a page with a video in it.
+     */
+    private fun buildChrome(): View {
+        val theme = app.theme
+        val band = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = GradientDrawable(GradientDrawable.Orientation.BOTTOM_TOP,
+                intArrayOf(scrim(theme.bg, 245), scrim(theme.bg, 150), Color.TRANSPARENT))
+            setPadding(theme.gutter, theme.px(34f), theme.gutter, theme.px(26f))
+            clipChildren = false
+            clipToPadding = false
+            visibility = View.GONE
+        }
+        chrome = band
+
+        // Menus open into this row instead of over a dialog, so the transport never moves under a thumb
+        // that was already reaching for it.
+        val menu = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            visibility = View.GONE
+            clipChildren = false
+            clipToPadding = false
+        }
+        menuHolder = menu
+        band.addView(menu, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+
+        val times = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        elapsedText = Views.text(app, "meta", 15f, Color.WHITE, "0:00")
+        durationText = Views.text(app, "meta", 15f, scrim(Color.WHITE, 200), "", gravity = Gravity.END)
+        val line = TubeSeekLine()
+        seekLine = line
+        times.addView(elapsedText, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        times.addView(line, LinearLayout.LayoutParams(0, theme.px(34f), 1f).apply {
+            leftMargin = theme.px(18f); rightMargin = theme.px(18f)
+        })
+        times.addView(durationText!!, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        band.addView(times, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            clipChildren = false
+            clipToPadding = false
+        }
+        prevChip = controlChip(row, "Previous video") { playPreviousVideo() }
+        back10Chip = controlChip(row, "Back 10 seconds") { seekBy(-10_000L) }
+        playChip = controlChip(row, "Play or pause") { togglePlay() }
+        fwd10Chip = controlChip(row, "Forward 10 seconds") { seekBy(10_000L) }
+        nextChip = controlChip(row, "Next video") { playNextVideo() }
+        speedChip = controlChip(row, "Playback speed") { openMenu("speed") }
+        qualityChip = controlChip(row, "Picture quality") { openMenu("quality") }
+        subsChip = controlChip(row, "Subtitles") { openMenu("cc") }
+        audioChip = controlChip(row, "Audio language") { openMenu("audio") }
+        saveChip = controlChip(row, "Save for later") { toggleWatchLaterPress() }
+        band.addView(row, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { topMargin = theme.px(18f) })
+
+        wireChromeArrows()
+        paintControls()
+        return band
+    }
+
+    /** A transport control in this app's chip grammar: text, a plate, a ring — no Material widget. */
+    private fun controlChip(parent: LinearLayout, desc: String, action: () -> Unit): TextView {
+        val theme = app.theme
+        val chip = Views.text(app, "badge", 15f, Color.WHITE, "", bold = true, gravity = Gravity.CENTER)
+        chip.contentDescription = desc
+        chip.setPadding(theme.px(20f), theme.px(11f), theme.px(20f), theme.px(11f))
+        parent.addView(chip, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { marginEnd = theme.px(12f) })
+        // Every chip is a focus stop first and a button second: the ring is how a remote user sees that a
+        // greyed-out option exists at all.
+        Focus.attach(chip, chip, app, theme.px(999f), scale = false, elevate = false, control = true,
+            onClick = { action(); armHide() })
+        return chip
+    }
+
+    /**
+     * Paint the transport for what this clip can actually do right now. An option that is not available is
+     * still drawn, greyed, with its reason in the label — a control that vanishes reads as a bug on a TV,
+     * where nobody can scroll to look for it.
+     */
+    private fun paintControls() {
+        val p = player
+        val q = playQueue.getOrNull(playIdx)
+        styleChip(prevChip, "Previous", playedStack.isNotEmpty())
+        styleChip(back10Chip, "-10", p != null)
+        styleChip(playChip, if (p?.playWhenReady == true) "Pause" else "Play", p != null)
+        styleChip(fwd10Chip, "+10", p != null)
+        styleChip(nextChip, "Next", upNext.any { it.videoId != playingId } || autoplayId.isNotBlank())
+        styleChip(speedChip, "Speed ${speedLabel(speeds[speedIdx])}", p != null, selected = speedIdx != 2)
+        styleChip(qualityChip, "Quality " + (q?.let { if (it.height > 0) "${it.height}p" else it.kind } ?: "-"),
+            playQueue.count { it.url.isNotBlank() } > 0)
+        val cc = captionChoice
+        styleChip(subsChip, when {
+            cc != null -> "CC " + cc.label.take(10)
+            captionTracks.isEmpty() -> "CC none"
+            else -> "CC off"
+        }, captionTracks.isNotEmpty(), selected = cc != null)
+        // Measured on the keyless player answer: no audioTracks block at all, so this chip is honest and
+        // disabled rather than opening an empty menu.
+        styleChip(audioChip, "Audio one track", enabled = false)
+        val saved = playingCard?.videoId?.let { TubeLibrary.isSaved(this, profileId, it) } == true
+        styleChip(saveChip, if (saved) "Saved" else "Save", playingCard != null, selected = saved)
+    }
+
+    /** One chip's label, plate and focusability: greyed but present when it cannot be used. */
+    private fun styleChip(chip: TextView?, label: String, enabled: Boolean, selected: Boolean = false) {
+        val theme = app.theme
+        chip ?: return
+        chip.text = label
+        chip.setTextColor(when {
+            !enabled -> scrim(theme.ink3, 150)
+            selected -> theme.brand
+            else -> Color.WHITE
+        })
+        chip.background = Views.rounded(
+            if (selected) scrim(theme.surface2, 235) else scrim(theme.surface2, if (enabled) 120 else 60),
+            theme.px(999f), theme.px(1f),
+            if (!enabled) scrim(theme.line, 110) else if (selected) theme.brand else scrim(theme.line, 160))
+        chip.isFocusable = enabled
+        chip.isClickable = enabled
+    }
+
+    /** LEFT/RIGHT on the scrub line seek instead of walking off it; DOWN hands the thumb to the rails. */
+    private fun wireChromeArrows() {
+        val seek = seekLine ?: return
+        // One View following the same focus grammar as every other control here: a ring, no scale.
+        Focus.attach(seek, seek, app, app.theme.px(999f), scale = false, elevate = false, control = true,
+            onClick = { togglePlay() },
+            arrow = { code ->
+                when (code) {
+                    KeyEvent.KEYCODE_DPAD_LEFT -> { seekBy(-10_000L); true }
+                    KeyEvent.KEYCODE_DPAD_RIGHT -> { seekBy(10_000L); true }
+                    KeyEvent.KEYCODE_DPAD_DOWN -> { closeMenu(); focusRail(0) }
+                    else -> false
+                }
+            })
+        seek.setOnFocusChangeListener { v, focused ->
+            seek.focused = focused
+            v.invalidate()
+        }
+    }
+
+    // ---- the rails under the player ---------------------------------------------------------------
+
+    /**
+     * The scroll region below the picture: Up next, then ScenixTube's own Watch later and History, then
+     * the category rows. Each band is a heading at the left of one horizontally scrolling row of cards, so
+     * one band costs the picture exactly one poster height and the set as a whole never overlaps the video.
+     */
+    private fun buildRails(): View {
+        val theme = app.theme
+        val col = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            clipChildren = false
+            clipToPadding = false
+            setPadding(theme.gutter, theme.px(10f), theme.gutter, theme.px(26f))
+        }
+        railKeys.clear(); railRows.clear(); railNotes.clear()
+        for (key in railOrder()) {
+            railKeys.add(key)
+            col.addView(railBlock(key), LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = theme.px(8f) })
+        }
+        val scroll = ScrollView(this).apply {
+            isVerticalScrollBarEnabled = false
+            clipToPadding = false
+            clipChildren = false
+            addView(col, FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        }
+        railsScroll = scroll
+        loadLocalRails()
+        loadCategoryRails()
+        return scroll
+    }
+
+    /** Up next, Watch later, History, then the categories the plugin can actually answer. */
+    private fun railOrder(): List<String> = listOf("continue", "upnext", "watchlater", "history") +
+        tube.feedCategories().filter { it != "trending" }
+
+    /** One band: its name and honest status on the left, cards scrolling to the right. */
+    private fun railBlock(key: String): View {
+        val theme = app.theme
+        val band = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            clipChildren = false
+            clipToPadding = false
+        }
+        val head = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            isFocusable = false
+        }
+        head.addView(Views.text(app, "li", 19f, theme.ink, railLabel(key), bold = true, maxLines = 2))
+        val note = Views.text(app, "meta", 14f, theme.ink3, "", maxLines = 3)
+        railNotes[key] = note
+        head.addView(note, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { topMargin = theme.px(6f) })
+        band.addView(head, LinearLayout.LayoutParams(
+            box.railTileW / 2 + theme.px(56f), ViewGroup.LayoutParams.WRAP_CONTENT))
+
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            clipChildren = false
+            clipToPadding = false
+        }
+        railRows[key] = row
+        val scroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            clipToPadding = false
+            addView(row, FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        }
+        band.addView(scroll, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        return band
+    }
+
+    private fun railLabel(key: String): String = when (key) {
+        "continue" -> "Continue watching"
+        "upnext" -> "Up next"
+        // Not "ScenixTube's Watch later". Keyless Innertube answers FEhistory HTTP 401 and the Watch later
+        // playlist id HTTP 400, so this list can only ever be ScenixTube's own.
+        "watchlater" -> "Watch later"
+        "history" -> "History"
+        else -> labelFor(key)
+    }
+
+    /** Paint one band from a list of cards. An empty band leaves its note to explain itself. */
+    private fun renderRail(key: String, cards: List<YtCard>, progress: Map<String, Float> = emptyMap()) {
+        val row = railRows[key] ?: return
+        val theme = app.theme
+        row.removeAllViews()
+        val w = box.railTileW
+        val artH2 = w * 9 / 16
+        for (card in cards.take(UP_NEXT_LIMIT)) {
+            row.addView(railCard(card, w, artH2, key, progress[card.videoId] ?: 0f), LinearLayout.LayoutParams(
+                w, artH2 + theme.px(40f)
+            ).apply { marginEnd = theme.px(16f) })
+        }
+    }
+
+    private fun railCard(card: YtCard, w: Int, artH2: Int, railKey: String, fraction: Float): View {
+        val theme = app.theme
+        val radius = theme.px(6f)
+        val root = LinearLayout(this).apply {
+            id = View.generateViewId()
+            orientation = LinearLayout.VERTICAL
+            isFocusable = true
+            isClickable = true
+            clipChildren = false
+            clipToPadding = false
+            contentDescription = "${card.title}. Play"
+        }
+        val art = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            setBackgroundColor(theme.surface2)
+            clipToOutline = true
+            outlineProvider = object : android.view.ViewOutlineProvider() {
+                override fun getOutline(v: View, o: android.graphics.Outline) {
+                    o.setRoundRect(0, 0, v.width, v.height, radius.toFloat())
+                }
+            }
+        }
+        root.addView(art, LinearLayout.LayoutParams(w, artH2))
+        BrowseImages.load(art, card.thumb, w)
+        if (fraction > 0f) {
+            // The progress grammar the film rails already use: a hairline under the poster, filled to the
+            // point this television stopped the clip at.
+            val track = FrameLayout(this)
+            track.addView(View(root.context).apply { setBackgroundColor(scrim(theme.ink, 70)) },
+                FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, theme.px(4f)))
+            track.addView(View(root.context).apply { setBackgroundColor(theme.brand) },
+                FrameLayout.LayoutParams((w * fraction).toInt().coerceAtLeast(1), theme.px(4f)))
+            root.addView(track, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = theme.px(6f) })
+        }
+        root.addView(Views.text(app, "meta", 15f, Color.WHITE, card.title, bold = true, maxLines = 1),
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = theme.px(8f) })
+        val index = railKeys.indexOf(railKey).coerceAtLeast(0)
+        Focus.attach(root, root, app, radius, scale = false, elevate = false, control = true,
+            glowInset = theme.focusGlowInsetSm,
+            onClick = { playFromRail(card, resume = railKey == "continue" || railKey == "history") },
+            // The rails are a column of bands, so up and down have to mean the same thing every time:
+            // one band over. UP out of the first band goes back to the transport over the picture.
+            arrow = { code ->
+                when (code) {
+                    KeyEvent.KEYCODE_DPAD_UP -> {
+                        if (index == 0) {
+                            showChrome(focus = true); focusControl(2)
+                        } else focusRail(index - 1)
+                        true
+                    }
+                    KeyEvent.KEYCODE_DPAD_DOWN -> { focusRail(index + 1); true }
+                    else -> false
+                }
+            })
+        return root
+    }
+
+    /** Move the thumb into one of the rails. False when that band does not exist yet. */
+    private fun focusRail(index: Int): Boolean {
+        val key = railKeys.getOrNull(index) ?: return false
+        val row = railRows[key] ?: return false
+        for (i in 0 until row.childCount) {
+            val child = row.getChildAt(i)
+            if (child.isFocusable && child.visibility == View.VISIBLE) return child.requestFocus()
+        }
+        return false
+    }
+
+    private fun focusControl(index: Int) {
+        val chips = chromeChips()
+        chips.getOrNull(index.coerceIn(0, chips.size - 1))?.requestFocus()
+    }
+
+    private fun chromeChips(): List<TextView> = listOfNotNull(
+        prevChip, back10Chip, playChip, fwd10Chip, nextChip, speedChip, qualityChip, subsChip, audioChip,
+        saveChip)
+
+    private fun setRailNote(key: String, text: String) {
+        railNotes[key]?.text = text
+    }
+
+    /** Watch later and History come out of Scenix's preference file — no network, no account. */
+    private fun loadLocalRails() {
+        val cont = continueCards()
+        renderRail("continue", cont.map { it.first }, cont.associate { it.first.videoId to it.second })
+        setRailNote("continue", if (cont.isEmpty()) railEmptyNote("continue")
+        else "Picks up where this television left off")
+        for ((key, prefKey) in localPrefKeys()) {
+            val list = TubeLibrary.entries(this, prefKey)
+            renderRail(key, list.map { it.asCard() }, list.associate { it.videoId to it.fraction() })
+            setRailNote(key, if (list.isEmpty()) railEmptyNote(key) else "${list.size} kept on this TV")
+        }
+    }
+
+    /** Half-watched clips, newest first — the band that makes History read as a memory. */
+    private fun continueCards(): List<Pair<YtCard, Float>> =
+        TubeLibrary.continueWatching(this, profileId).map { it.asCard() to it.fraction() }
+
+    private fun localPrefKeys(): List<Pair<String, String>> = listOf(
+        "watchlater" to TubeLibrary.watchLaterKey(profileId),
+        "history" to TubeLibrary.historyKey(profileId),
+    )
+
+    private fun railEmptyNote(key: String): String = when (key) {
+        "watchlater" -> "Nothing saved yet. Use Save while a video is playing."
+        "history" -> "Nothing watched here yet. This list is ScenixTube's own, kept on this television."
+        "continue" -> "Nothing half-watched here yet."
+        else -> ""
+    }
+
+    /** The category bands, asked off the UI thread and painted as each answer lands. */
+    private fun loadCategoryRails() {
+        val wanted = tube.feedCategories().filter { it != "trending" }
+        val gen = ++railGen
+        Thread({
+            for (cat in wanted) {
+                if (isFinishing || isDestroyed || gen != railGen) return@Thread
+                val answer = tube.feed(cat)
+                runOnUiThread {
+                    if (isFinishing || isDestroyed || gen != railGen || mode != MODE_PLAYER) return@runOnUiThread
+                    renderRail(cat, answer.cards)
+                    setRailNote(cat, if (answer.cards.isEmpty())
+                        answer.error.ifBlank { "ScenixTube did not answer this one." }
+                    else feedSourceNote(labelFor(cat), answer.via))
+                }
+            }
+        }, "scenix-tube-rails").apply { isDaemon = true }.start()
+    }
+
+    /** A rail card was pressed: it plays here, and what was playing stays reachable through Previous. */
+    private fun playFromRail(card: YtCard, resume: Boolean = false) {
+        if (resolvingNext) return
+        // History feels like history when a card carries on where it stopped, so the stored position goes
+        // into the very first load rather than being seeked to after the fact.
+        val startAt = if (resume) TubeLibrary.positionFor(this, profileId, card.videoId)?.positionMs
+            ?.takeIf { it > 5_000L } ?: -1L else -1L
+        resolvingNext = true
+        autoplayArmed = false
+        setRailNote("upnext", "Preparing ${card.title.take(40)}…")
+        val gen = ++playGen
+        Thread({
+            val queue = tube.candidatesFor(card.videoId, MAX_TRIES)
+            runOnUiThread {
+                resolvingNext = false
+                if (isFinishing || isDestroyed || gen != playGen || mode != MODE_PLAYER) return@runOnUiThread
+                if (queue.isEmpty()) {
+                    setRailNote("upnext", "No playable copy of that one — try another.")
+                    if (handOffToExternalPlayer(card.videoId)) return@runOnUiThread
+                    return@runOnUiThread
+                }
+                openPlayer(queue, card.title, card.videoId, card, startAt)
+            }
+        }, "scenix-tube-rail").apply { isDaemon = true }.start()
+    }
+
+    // ---- transport: what the controls actually do ---------------------------------------------------
+
+    /** One row of options in the overlay: a label, whether this clip can do it, and what choosing means. */
+    private data class TubeOption(
+        val label: String,
+        val enabled: Boolean = true,
+        val selected: Boolean = false,
+        val action: () -> Unit = {},
+    )
+
+    private fun announce(text: String) {
+        titleOverlay?.text = text
+    }
+
+    private fun togglePlay() {
+        player?.let { it.playWhenReady = !it.playWhenReady }
+        paintControls()
+        armHide()
+    }
+
+    private fun seekBy(delta: Long) {
+        val p = player ?: return
+        val pos = p.currentPosition
+        val dur = p.duration
+        p.seekTo(if (dur == C.TIME_UNSET || dur <= 0L) pos + delta else (pos + delta).coerceIn(0L, dur))
+        updateSeekLine()
+        armHide()
+    }
+
+    /** The next card of the run YouTube named — the same target autoplay would have rolled into. */
+    private fun playNextVideo() {
+        val here = upNext.indexOfFirst { it.videoId == playingId }
+        val card = upNext.getOrNull(here + 1) ?: upNext.firstOrNull { it.videoId != playingId }
+        if (card == null) {
+            announce("Nothing was named to come next — choose a card below.")
+            return
+        }
+        playFromRail(card)
+    }
+
+    /** The video this press chain came from. Empty stack means the chip is shown disabled, not missing. */
+    private fun playPreviousVideo() {
+        if (playedStack.isEmpty()) return
+        val card = playedStack.removeAt(playedStack.size - 1)
+        playFromRail(card)
+    }
+
+    private fun setSpeed(index: Int) {
+        speedIdx = index.coerceIn(speeds.indices)
+        player?.playbackParameters = PlaybackParameters(speeds[speedIdx])
+        closeMenu()
+        announce("Speed ${speedLabel(speeds[speedIdx])}")
+        paintControls()
+        armHide()
+    }
+
+    private fun speedLabel(v: Float): String = if (v == 1f) "Normal" else "${v}×"
+
+    /**
+     * Choose a copy by hand. Every rung listed here came out of YouTube's own format answer for this clip,
+     * so a choice is a real stream rather than a promise; the film keeps its place across the reload.
+     */
+    private fun switchCopy(stream: YtStream) {
+        val p = player ?: return
+        val at = p.currentPosition
+        val idx = playQueue.indexOfFirst { it.url == stream.url }
+        closeMenu()
+        if (idx < 0) { announce("That copy is not in this video's ladder."); return }
+        playIdx = idx
+        triesLeft = MAX_TRIES
+        playCurrent("Switching to ${qualityLabel(stream)}…", at)
+    }
+
+    private fun qualityLabel(s: YtStream): String {
+        val tag = when (s.kind) {
+            "hls" -> "adaptive"
+            "dash" -> "adaptive"
+            else -> s.codec.ifBlank { "file" }
+        }
+        return if (s.height > 0) "${s.height}p · $tag" else tag
+    }
+
+    /** Save for later, on this television, in ScenixTube's own list. */
+    private fun toggleWatchLaterPress() {
+        val card = playingCard ?: return
+        val nowSaved = TubeLibrary.toggleWatchLater(this, profileId, card)
+        loadLocalRails()
+        paintControls()
+        announce(if (nowSaved) "Saved for later on this TV" else "Taken out of Watch later")
+        armHide()
+    }
+
+    // ---- the option menus -------------------------------------------------------------------------
+
+    private fun menuTitle(kind: String): String = when (kind) {
+        "speed" -> "Speed"
+        "quality" -> "Quality"
+        "cc" -> "Subtitles"
+        "audio" -> "Audio language"
+        else -> ""
+    }
+
+    /** Open a menu in place above the transport. Opening the same one again closes it. */
+    private fun openMenu(kind: String) {
+        val holder = menuHolder ?: return
+        if (menuKind == kind) { closeMenu(); return }
+        menuKind = kind
+        holder.removeAllViews()
+        holder.visibility = View.VISIBLE
+        val theme = app.theme
+        holder.addView(Views.text(app, "meta", 15f, theme.ink2, menuTitle(kind), bold = true, maxLines = 1),
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = theme.px(18f) })
+        for (o in menuItems(kind)) addMenuChip(holder, o)
+        if (kind == "quality") loadCopyChoices()
+        (0 until holder.childCount).map { holder.getChildAt(it) }
+            .firstOrNull { it.isFocusable }?.requestFocus()
+    }
+
+    private fun closeMenu() {
+        menuKind = ""
+        menuHolder?.removeAllViews()
+        menuHolder?.visibility = View.GONE
+    }
+
+    private fun menuItems(kind: String): List<TubeOption> = when (kind) {
+        "speed" -> speeds.indices.map { i ->
+            TubeOption(speedLabel(speeds[i]), selected = i == speedIdx) { setSpeed(i) }
+        }
+        "quality" -> {
+            val list = copyChoices.ifEmpty { playQueue }
+            val named = list.filter { it.url.isNotBlank() }
+            if (named.size < 2) listOf(
+                TubeOption("Only one copy ScenixTube handed this TV", enabled = false),
+            ) else named.map { s ->
+                TubeOption(qualityLabel(s), enabled = !s.ciphered || s.kind != "direct",
+                    selected = s.url == playQueue.getOrNull(playIdx)?.url) { switchCopy(s) }
+            }
+        }
+        "cc" -> {
+            if (captionTracks.isEmpty()) listOf(
+                // Measured: the keyless player answer for many clips carries no captionTracks block at
+                // all, so the honest state is a disabled option rather than an empty list.
+                TubeOption(captionMenuNote.ifBlank { "No subtitles for this clip" }, enabled = false),
+            ) else listOf(TubeOption("Off", selected = captionChoice == null) { chooseCaption(null) }) +
+                captionTracks.map { t ->
+                    TubeOption(
+                        t.label + if (t.autoGenerated) " (auto)" else "",
+                        selected = captionChoice?.code == t.code && captionChoice?.videoId == t.videoId,
+                    ) { chooseCaption(t) }
+                }
+        }
+        "audio" -> listOf(
+            // Measured on 2026-11-19: the keyless ANDROID, TVHTML5 and WEB player answers carry no
+            // audioTracks key for the clips tried, so there is no second language to offer. The option is
+            // shown and greyed with its reason instead of pretending a switch exists.
+            TubeOption("ScenixTube gave this clip one audio track", enabled = false),
+        )
+        else -> emptyList()
+    }
+
+    private fun addMenuChip(parent: LinearLayout, option: TubeOption) {
+        val theme = app.theme
+        val chip = Views.text(app, "badge", 15f, theme.ink, option.label, bold = true,
+            gravity = Gravity.CENTER, maxLines = 1)
+        chip.contentDescription = option.label
+        chip.setPadding(theme.px(20f), theme.px(11f), theme.px(20f), theme.px(11f))
+        parent.addView(chip, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { marginEnd = theme.px(12f) })
+        if (!option.enabled) {
+            chip.setTextColor(scrim(theme.ink3, 150))
+            chip.isFocusable = false
+            chip.isClickable = false
+            chip.background = Views.rounded(scrim(theme.surface2, 70), theme.px(999f),
+                theme.px(1f), scrim(theme.line, 110))
+            return
+        }
+        chip.background = Views.rounded(
+            if (option.selected) scrim(theme.surface2, 235) else scrim(theme.surface2, 110),
+            theme.px(999f), theme.px(1f), if (option.selected) theme.brand else scrim(theme.line, 150))
+        Focus.attach(chip, chip, app, theme.px(999f), scale = false, elevate = false, control = true,
+            onClick = option.action)
+    }
+
+    /** Turn a subtitle track on: fetch and convert it off the UI thread, then reload this copy at its place. */
+    private fun chooseCaption(track: TubeCaptionTrack?) {
+        closeMenu()
+        val p = player ?: return
+        val at = p.currentPosition
+        if (track == null) {
+            captionChoice = null
+            playCurrent("Subtitles off", at)
+            announce("Subtitles off")
+            return
+        }
+        announce("Loading subtitles…")
+        Thread({
+            val file = TubeCaptions.vttFileFor(this, track)
+            runOnUiThread {
+                if (isFinishing || isDestroyed || mode != MODE_PLAYER) return@runOnUiThread
+                if (file == null) {
+                    captionMenuNote = "Those subtitles would not download here."
+                    paintControls()
+                    announce(captionMenuNote)
+                    return@runOnUiThread
+                }
+                captionChoice = track
+                playCurrent("", at)
+                announce("Subtitles: ${if (track.autoGenerated) "${track.label} (auto)" else track.label}")
+            }
+        }, "scenix-tube-cc").apply { isDaemon = true }.start()
+    }
+
+    /** The wider format answer for this clip, so the quality list is every rung and not just the ladder. */
+    private fun loadCopyChoices() {
+        val id = playingId
+        if (id.isBlank() || copyChoices.isNotEmpty()) return
+        Thread({
+            val wide = tube.candidatesFor(id, COPY_MENU_LIMIT)
+            runOnUiThread {
+                if (isFinishing || isDestroyed || playingId != id) return@runOnUiThread
+                if (wide.isEmpty()) return@runOnUiThread
+                copyChoices = wide
+                // The ladder for automatic recovery keeps its own budget; the menu simply lists more rungs.
+                val current = playQueue.getOrNull(playIdx)
+                val merged = ArrayList(wide)
+                if (current != null && merged.none { it.url == current.url }) merged.add(current)
+                playQueue = merged
+                playIdx = merged.indexOfFirst { it.url == current?.url }.coerceAtLeast(0)
+                if (menuKind == "quality") openMenu("quality").let { }
+                paintControls()
+            }
+        }, "scenix-tube-formats").apply { isDaemon = true }.start()
+    }
+
+    /** Ask YouTube what subtitles this clip has. Off the UI thread, like every other Innertube ask. */
+    private fun loadCaptionTracks(videoId: String) {
+        if (videoId.isBlank()) return
+        captionMenuNote = ""
+        Thread({
+            val list = TubeCaptions.tracksFor(videoId)
+            runOnUiThread {
+                if (isFinishing || isDestroyed || playingId != videoId || mode != MODE_PLAYER) return@runOnUiThread
+                captionTracks = list
+                paintControls()
+            }
+        }, "scenix-tube-cc-tracks").apply { isDaemon = true }.start()
+    }
+
+    // ---- chrome visibility and the position tick ------------------------------------------------------
+
+    private fun showChrome(focus: Boolean) {
+        val band = chrome ?: return
+        band.visibility = View.VISIBLE
+        band.animate().alpha(1f).setDuration(if (app.theme.motionEnabled) 160L else 0L).start()
+        if (focus) focusControl(2)
+        armHide()
+        updateSeekLine()
+    }
+
+    /** The overlay steps out after a quiet moment — but never while the thumb is still on it. */
+    private fun armHide() {
+        hideTask?.let { ui.removeCallbacks(it) }
+        val task = Runnable {
+            val band = chrome ?: return@Runnable
+            if (menuKind.isNotBlank() || band.hasFocus()) {
+                armHide()
+                return@Runnable
+            }
+            if (app.theme.motionEnabled) {
+                band.animate().alpha(0f).setDuration(320L)
+                    .withEndAction { if (menuKind.isBlank() && !band.hasFocus()) band.visibility = View.GONE }
+                    .start()
+            } else if (!band.hasFocus()) {
+                band.visibility = View.GONE
+            }
+        }
+        hideTask = task
+        ui.postDelayed(task, 4_500L)
+    }
+
+    private fun startTick() {
+        stopTick()
+        val task = object : Runnable {
+            override fun run() {
+                updateSeekLine()
+                maybeWriteHistory()
+                ui.postDelayed(this, 500L)
+            }
+        }
+        tickTask = task
+        ui.post(task)
+    }
+
+    private fun stopTick() {
+        tickTask?.let { ui.removeCallbacks(it) }
+        tickTask = null
+    }
+
+    private fun updateSeekLine() {
+        val p = player ?: return
+        val line = seekLine ?: return
+        val dur = if (p.duration == C.TIME_UNSET) 0L else maxOf(p.duration, 0L)
+        line.durationMs = dur
+        line.positionMs = p.currentPosition.coerceAtLeast(0L)
+        line.bufferedMs = p.bufferedPosition.coerceAtLeast(0L)
+        line.invalidate()
+        elapsedText?.text = clock(line.positionMs)
+        durationText?.text = if (dur <= 0L) "" else clock(dur)
+    }
+
+    /** History is written once a clip has really been watched, not the moment it was opened. */
+    private fun maybeWriteHistory() {
+        val card = playingCard ?: return
+        val p = player ?: return
+        if (historyWrittenFor == card.videoId) return
+        if (p.currentPosition < TubeLibrary.HISTORY_MIN_WATCH_MS) return
+        TubeLibrary.recordWatched(this, profileId, card)
+        historyWrittenFor = card.videoId
+        lastSavedMs = p.currentPosition
+        loadLocalRails()
+    }
+
+    private var lastSavedMs = -1L
+
+    /** Keep the resume point fresh without writing preferences fifty times a minute. */
+    private fun saveResumePoint() {
+        val card = playingCard ?: return
+        val p = player ?: return
+        val pos = p.currentPosition
+        if (pos <= 0L || historyWrittenFor != card.videoId) return
+        if (kotlin.math.abs(pos - lastSavedMs) < 5_000L) return
+        val dur = if (p.duration == C.TIME_UNSET) 0L else maxOf(p.duration, 0L)
+        TubeLibrary.updatePosition(this, profileId, card.videoId, pos, dur)
+        lastSavedMs = pos
+    }
+
+    private fun clock(ms: Long): String {
+        val total = ms / 1000L
+        val h = total / 3600L
+        val m = (total / 60L) % 60L
+        val s = total % 60L
+        return if (h > 0L) "%d:%02d:%02d".format(h, m, s) else "%d:%02d".format(m, s)
+    }
+
+    /**
+     * Keys the remote sends that no view asked for. Media keys drive transport, and any key at all brings
+     * the overlay back — which is what makes a faded-out control set feel alive rather than missing.
+     */
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (mode == MODE_PLAYER && player != null) {
+            val down = event.action == KeyEvent.ACTION_DOWN
+            when (event.keyCode) {
+                KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_HEADSETHOOK ->
+                    if (down) togglePlay() else return true
+                KeyEvent.KEYCODE_MEDIA_PLAY -> if (down) {
+                    player?.playWhenReady = true; paintControls(); armHide()
+                } else return true
+                KeyEvent.KEYCODE_MEDIA_PAUSE -> if (down) {
+                    player?.playWhenReady = false; paintControls(); armHide()
+                } else return true
+                KeyEvent.KEYCODE_MEDIA_REWIND -> if (down) seekBy(-10_000L) else return true
+                KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> if (down) seekBy(10_000L) else return true
+                KeyEvent.KEYCODE_MEDIA_NEXT -> if (down) playNextVideo() else return true
+                KeyEvent.KEYCODE_MEDIA_PREVIOUS -> if (down) playPreviousVideo() else return true
+            }
+            if (down) {
+                showChrome(focus = false)
+                // LEFT and RIGHT mean "seek" whenever the thumb is not inside a rail of cards, which is
+                // what every other player on this television does.
+                val held = currentFocus
+                val inRails = railsScroll?.let { it.findFocus() != null } == true
+                if (!inRails && (held == null || held === playerView)) {
+                    when (event.keyCode) {
+                        KeyEvent.KEYCODE_DPAD_LEFT -> if (down) seekBy(-10_000L) else return true
+                        KeyEvent.KEYCODE_DPAD_RIGHT -> if (down) seekBy(10_000L) else return true
+                    }
+                }
+            }
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
+    /**
+     * Load the copy at [playIdx]. `progress`, when set, explains the move to the viewer; [atMs] carries a
+     * quality change across the reload, so picking a different rung does not send the film back to the
+     * beginning.
+     */
+    private fun playCurrent(progress: String, atMs: Long = -1L) {
         val p = player ?: return
         val s = playQueue.getOrNull(playIdx) ?: return
         if (progress.isNotBlank()) playLabel?.text = progress
@@ -899,7 +1895,7 @@ class YouTubeActivity : Activity() {
             .setConnectTimeoutMs(15_000)
             .setReadTimeoutMs(20_000)
         try {
-            val source = when (s.kind) {
+            var source = when (s.kind) {
                 // A master manifest already carries audio and adapts quality by itself, so it goes to
                 // the Media3 module that understands it rather than being read as one file.
                 "hls" -> HlsMediaSource.Factory(http).createMediaSource(MediaItem.fromUri(s.url))
@@ -914,63 +1910,60 @@ class YouTubeActivity : Activity() {
                     } else video
                 }
             }
+            val subs = captionChoice?.let { subtitleSource(it) }
+            if (subs != null) {
+                // A sidecar track merges into whatever the primary copy is — manifest or file — which is
+                // how a keyless clip gets subtitles at all: YouTube hands them out as separate timedtext
+                // payloads, never as tracks inside its own manifests here.
+                source = MergingMediaSource(source, subs)
+            }
             p.setMediaSource(source)
             p.prepare()
+            val start = maxOf(atMs, pendingStartMs)
+            if (start >= 0L) p.seekTo(start)
+            applyTextTracks(p)
+            p.playbackParameters = PlaybackParameters(speeds[speedIdx])
             p.playWhenReady = true
             // This video is now allowed to roll into the next one when it ends. BACK takes that
             // permission away, and so does a candidate that refused to play.
             autoplayArmed = true
+            paintControls()
         } catch (t: Throwable) {
             Log.w(TAG, "tube: could not load copy ${playIdx + 1}", t)
             onCandidateFailed(t.javaClass.simpleName)
         }
     }
 
-    // ---- what comes next -------------------------------------------------------------------------
-
     /**
-     * The band under the player: a heading, an honest status line, and one row of up-next cards. It is
-     * built once per player screen and re-filled per video, because rebuilding it mid-playback would
-     * move the thumb out from under whoever is holding the remote.
+     * The chosen subtitle track as a media3 sidecar source: a local WebVTT file YouTube's srv3 payload
+     * was converted into. Null when the file could not be fetched, which the menu says out loud instead of
+     * leaving the viewer to discover it.
      */
-    private fun buildNextStrip(): View {
-        val theme = app.theme
-        val strip = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.argb(235, 8, 9, 12))
-            clipChildren = false
-            clipToPadding = false
+    private fun subtitleSource(track: TubeCaptionTrack): SingleSampleMediaSource? {
+        val file = TubeCaptions.vttFileFor(this, track) ?: run {
+            captionMenuNote = "Those subtitles would not download here."
+            return null
         }
-        val head = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(theme.px(36f), theme.px(14f), theme.px(36f), 0)
-        }
-        head.addView(Views.text(app, "li", 20f, Color.WHITE, "Next up", bold = true))
-        val note = Views.text(app, "meta", 15f, theme.ink3, "", maxLines = 1)
-        nextNote = note
-        strip.addView(head, LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        strip.addView(note, LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-        ).apply {
-            leftMargin = theme.px(36f); topMargin = theme.px(4f)
-        })
-
-        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        nextRow = row
-        val scroll = HorizontalScrollView(this).apply {
-            isHorizontalScrollBarEnabled = false
-            clipToPadding = false
-            setPadding(theme.px(36f), 0, theme.px(36f), 0)
-            addView(row, FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        }
-        strip.addView(scroll, LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
-        ).apply { topMargin = theme.px(10f) })
-        return strip
+        val config = MediaItem.SubtitleConfiguration.Builder(Uri.fromFile(file))
+            .setMimeType(MimeTypes.TEXT_VTT)
+            .setLanguage(track.code)
+            .setLabel(if (track.autoGenerated) "${track.label} (auto)" else track.label)
+            .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
+            .build()
+        return SingleSampleMediaSource.Factory(FileDataSource.Factory())
+            .createMediaSource(config, C.TIME_UNSET)
     }
+
+    /** Text tracks follow the toggle: off means disabled, so media3 cannot quietly select something. */
+    private fun applyTextTracks(p: ExoPlayer) {
+        val wanted = captionChoice != null
+        val params = p.trackSelectionParameters.buildUpon()
+            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !wanted)
+        if (!wanted) params.clearOverridesOfType(C.TRACK_TYPE_TEXT)
+        p.trackSelectionParameters = params.build()
+    }
+
+    // ---- what comes next -------------------------------------------------------------------------
 
     /** Fetch the run off the UI thread: `/next` is a second network call and must not stall playback. */
     private fun loadUpNext(videoId: String) {
@@ -978,11 +1971,11 @@ class YouTubeActivity : Activity() {
         autoplayId = ""
         // Clear the old run first: a strip still showing the previous video's suggestions reads as if
         // YouTube had nothing to offer the one now playing.
-        renderNextRow()
-        setNextNote("Finding what comes next…")
+        renderRail("upnext", upNext)
+        setRailNote("upnext", "Finding what comes next…")
         if (videoId.isBlank()) {
-            setNextNote("Pick another card when this one ends.")
-            renderNextRow()
+            setRailNote("upnext", "Pick another card when this one ends.")
+            renderRail("upnext", upNext)
             return
         }
         val gen = ++nextGen
@@ -996,95 +1989,18 @@ class YouTubeActivity : Activity() {
                     answer.autoplayId.isNotBlank() && answer.autoplayId != videoId -> answer.autoplayId
                     else -> upNext.firstOrNull()?.videoId.orEmpty()
                 }
-                setNextNote(when {
+                setRailNote("upnext", when {
                     upNext.isEmpty() && autoplayId.isBlank() ->
-                        answer.error.ifBlank { "YouTube offered nothing next — pick another card." }
+                        answer.error.ifBlank { "ScenixTube offered nothing next — pick another card." }
                     // YouTube's own app counts down before rolling over; this one rolls the moment the
                     // video ends, so the note says what will actually happen rather than quoting its
                     // countdown seconds back at the viewer.
                     autoplayId.isNotBlank() -> "Rolling into the next one as soon as this ends."
                     else -> "Choose a card below to play it here."
                 })
-                renderNextRow()
+                renderRail("upnext", upNext)
             }
         }, "scenix-tube-next").apply { isDaemon = true }.start()
-    }
-
-    /** The one line under the "Next up" heading: what this band is doing or why it is empty. */
-    private fun setNextNote(text: String) {
-        nextNote?.text = text
-    }
-
-    /** Paint the row: small 16:9 posters, one title line, tapping one plays it in this same player. */
-    private fun renderNextRow() {
-        val row = nextRow ?: return
-        val theme = app.theme
-        row.removeAllViews()
-        if (upNext.isEmpty()) return
-        val w = nextTileW
-        val h = w * 9 / 16
-        for (card in upNext.take(UP_NEXT_LIMIT)) {
-            row.addView(makeNextCard(card, w, h), LinearLayout.LayoutParams(
-                w, h + theme.px(44f)
-            ).apply { marginEnd = theme.px(18f) })
-        }
-    }
-
-    private fun makeNextCard(card: YtCard, w: Int, artH2: Int): View {
-        val theme = app.theme
-        val radius = theme.px(6f)
-        val root = LinearLayout(this).apply {
-            id = View.generateViewId()
-            orientation = LinearLayout.VERTICAL
-            isFocusable = true
-            isClickable = true
-            clipChildren = false
-            clipToPadding = false
-            contentDescription = "${card.title}. Play next"
-        }
-        val art = ImageView(this).apply {
-            scaleType = ImageView.ScaleType.CENTER_CROP
-            setBackgroundColor(theme.surface2)
-            clipToOutline = true
-            outlineProvider = object : android.view.ViewOutlineProvider() {
-                override fun getOutline(v: View, o: android.graphics.Outline) {
-                    o.setRoundRect(0, 0, v.width, v.height, radius.toFloat())
-                }
-            }
-        }
-        root.addView(art, LinearLayout.LayoutParams(w, artH2))
-        BrowseImages.load(art, card.thumb, w)
-        root.addView(Views.text(app, "meta", 15f, Color.WHITE, card.title, bold = true, maxLines = 1),
-            LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = theme.px(8f) })
-        // A compact control: the ring and a lift only, since these cards sit in a fixed band where a
-        // scale-up would be clipped by the strip.
-        Focus.attach(root, root, app, radius, scale = false, elevate = false, control = true,
-            glowInset = theme.focusGlowInsetSm, onClick = { playUpNext(card) })
-        return root
-    }
-
-    /** Tap an up-next card: it replaces what is playing, from the start, in the same PlayerView. */
-    private fun playUpNext(card: YtCard) {
-        if (resolvingNext) return
-        resolvingNext = true
-        autoplayArmed = false
-        setNextNote("Preparing ${card.title.take(40)}…")
-        val gen = ++playGen
-        Thread({
-            val queue = tube.candidatesFor(card.videoId, MAX_TRIES)
-            runOnUiThread {
-                resolvingNext = false
-                if (isFinishing || isDestroyed || gen != playGen || mode != MODE_PLAYER) return@runOnUiThread
-                if (queue.isEmpty()) {
-                    setNextNote("No playable copy of that one — try another.")
-                    if (handOffToExternalPlayer(card.videoId)) return@runOnUiThread
-                    return@runOnUiThread
-                }
-                openPlayer(queue, card.title, card.videoId)
-            }
-        }, "scenix-tube-next-resolve").apply { isDaemon = true }.start()
     }
 
     /**
@@ -1099,7 +2015,7 @@ class YouTubeActivity : Activity() {
         val target = autoplayId.ifBlank { upNext.firstOrNull()?.videoId.orEmpty() }
         if (target.isBlank()) {
             playLabel?.text = "Finished. Press BACK to go back to the grid."
-            setNextNote("YouTube offered nothing next — pick another card.")
+            setRailNote("upnext", "ScenixTube offered nothing next — pick another card.")
             return
         }
         val card = upNext.firstOrNull { it.videoId == target }
@@ -1109,7 +2025,7 @@ class YouTubeActivity : Activity() {
     private fun chainTo(videoId: String, title: String) {
         if (resolvingNext) return
         resolvingNext = true
-        setNextNote("Up next: ${title.ifBlank { videoId }.take(40)}…")
+        setRailNote("upnext", "Up next: ${title.ifBlank { videoId }.take(40)}…")
         val gen = ++playGen
         Thread({
             val queue = tube.candidatesFor(videoId, MAX_TRIES)
@@ -1117,7 +2033,7 @@ class YouTubeActivity : Activity() {
                 resolvingNext = false
                 if (isFinishing || isDestroyed || gen != playGen || mode != MODE_PLAYER) return@runOnUiThread
                 if (queue.isEmpty()) {
-                    setNextNote("Nothing playable for what was next — press BACK for the grid.")
+                    setRailNote("upnext", "Nothing playable for what was next — press BACK for the grid.")
                     playLabel?.text = "Finished. That next pick would not play here."
                     if (handOffToExternalPlayer(videoId)) return@runOnUiThread
                     return@runOnUiThread
@@ -1145,7 +2061,7 @@ class YouTubeActivity : Activity() {
         // carries a signed-in player we cannot reproduce keyless — so hand the link over instead of
         // leaving the viewer at a dead screen.
         if (playingId.isNotBlank() && handOffToExternalPlayer(playingId)) return
-        playLabel?.text = "YouTube refused this video — none of the ${playQueue.size} copies it offered " +
+        playLabel?.text = "ScenixTube refused this video — none of the ${playQueue.size} copies it offered " +
             "would play ($code). Press BACK to go back to the grid."
         releasePlayer()
         playerView?.player = null
@@ -1166,7 +2082,7 @@ class YouTubeActivity : Activity() {
             if (intent.resolveActivity(packageManager) == null) continue
             // Say what happened, not which package answered: a viewer does not read a reverse-DNS id,
             // and naming someone else's app on screen makes Scenix look like a launcher for it.
-            playLabel?.text = "Handing this one to another YouTube app on this TV…"
+            playLabel?.text = "Handing this one to another ScenixTube app on this TV…"
             releasePlayer()
             playerView?.player = null
             return try {
@@ -1188,7 +2104,12 @@ class YouTubeActivity : Activity() {
         when {
             // The menu only ever exists over the grid, so it is peeled off in browse mode alone.
             guideOpen && mode == MODE_BROWSE -> closeGuide()
+            // An open Speed or Quality menu is peeled off before the player closes, so BACK never throws
+            // the viewer out of a video they were only trying to get out of a menu.
+            mode == MODE_PLAYER && menuKind.isNotBlank() -> showChrome(focus = true)
             mode == MODE_PLAYER -> {
+                stopTick()
+                saveResumePoint()
                 // The viewer stopped this video; stopping is not the same as its ending, so nothing
                 // may roll on into the next one.
                 autoplayArmed = false
@@ -1205,7 +2126,11 @@ class YouTubeActivity : Activity() {
 
     override fun onStop() {
         super.onStop()
-        if (mode == MODE_PLAYER) releasePlayer()
+        if (mode == MODE_PLAYER) {
+            stopTick()
+            saveResumePoint()
+            releasePlayer()
+        }
     }
 
     /** HOME and back to this screen: playback released itself, so put the viewer back on the grid. */
@@ -1229,6 +2154,45 @@ class YouTubeActivity : Activity() {
         return ""
     }
 
+    /**
+     * The scrub line of this screen: a theme-coloured track, a buffered portion, a played portion, a knob.
+     * One custom View rather than media3's DefaultTimeBar, because this overlay follows Scenix's own focus
+     * grammar and no pack should have to restyle a widget it never asked for.
+     */
+    private inner class TubeSeekLine : View(this@YouTubeActivity) {
+        var focused = false
+        var positionMs = 0L
+        var bufferedMs = 0L
+        var durationMs = 0L
+        private val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+
+        init {
+            isFocusable = true
+            isClickable = true
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            val theme = app.theme
+            val w = width.toFloat(); val h = height.toFloat()
+            if (w <= 0f || h <= 0f) return
+            val knob = if (focused) theme.px(11f) else theme.px(7f)
+            val trackH = theme.px(6f).toFloat()
+            val left = knob.toFloat(); val right = w - knob.toFloat()
+            val span = maxOf(right - left, 1f)
+            val mid = h / 2f
+            val frac = if (durationMs > 0L) (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
+            val buf = if (durationMs > 0L) (bufferedMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
+            paint.color = scrim(theme.ink, 70)
+            canvas.drawRoundRect(left, mid - trackH / 2f, right, mid + trackH / 2f, trackH / 2f, trackH / 2f, paint)
+            paint.color = scrim(theme.ink3, 200)
+            canvas.drawRoundRect(left, mid - trackH / 2f, left + span * buf, mid + trackH / 2f, trackH / 2f, trackH / 2f, paint)
+            paint.color = theme.brand
+            canvas.drawRoundRect(left, mid - trackH / 2f, left + span * frac, mid + trackH / 2f, trackH / 2f, trackH / 2f, paint)
+            paint.color = if (focused) Color.WHITE else theme.brand
+            canvas.drawCircle(left + span * frac, mid, knob.toFloat(), paint)
+        }
+    }
+
     companion object {
         const val EXTRA_URL = "url"
         const val EXTRA_TITLE = "title"
@@ -1240,6 +2204,8 @@ class YouTubeActivity : Activity() {
         private const val MAX_TRIES = 3
         /** Cards in the up-next band. More than this is a wall of thumbnails under a film. */
         private const val UP_NEXT_LIMIT = 10
+        /** Rungs the Quality menu may list — wider than the ladder playback is allowed to climb. */
+        private const val COPY_MENU_LIMIT = 12
         /** Scenix's one preference file, named here rather than through `core/Prefs.kt` (no key yet). */
         private const val PREFS_FILE = "scenix"
         /** Written the first time this install sees the YouTube grid: the BACK hint is taught once. */
