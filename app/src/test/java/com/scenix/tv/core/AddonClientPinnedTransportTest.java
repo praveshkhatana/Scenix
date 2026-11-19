@@ -229,6 +229,12 @@ public final class AddonClientPinnedTransportTest {
         @Override public File getFilesDir() {
             return filesDir;
         }
+
+        // The client holds the application context for its life; a stub answers as itself so the
+        // constructor resolves without Android's mocking layer.
+        @Override public android.content.Context getApplicationContext() {
+            return this;
+        }
     }
 
     private static String readHeaders(InputStream input) throws Exception {

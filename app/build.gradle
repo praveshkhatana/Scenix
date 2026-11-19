@@ -181,6 +181,14 @@ android {
     namespace 'com.scenix.tv'
     compileSdk 34
 
+    // Android framework calls inside JVM unit tests answer with defaults instead of throwing, so a
+    // redaction warning that touches android.util.Log does not cost an unrelated assertion its run.
+    testOptions {
+        unitTests {
+            returnDefaultValues = true
+        }
+    }
+
     sourceSets {
         main {
             assets.srcDirs += hubUiDir
