@@ -63,3 +63,17 @@ Measured on build #4 (`lastUpdateTime 2026-11-19 07:26:49`) while verifying the 
 | Hub | `nagraj@192.168.0.24`, `PORT=8788 node index.js`, log `~/scenix/hub.log` | deployed file shas recorded per commit in [STANDALONE-PARITY.md](STANDALONE-PARITY.md) |
 | TV | Sony BRAVIA VU1, Android 11 / SDK 30, `adb 192.168.0.45:5555`, app `com.scenix.tv`, own local API on `:8787` | a fresh install sits at profile select until a profile is picked — the local API answers `http=000` before that, so scripts must print the status code before trusting any body |
 | Demo box | `nagraj@192.168.0.90` (ssh password in the Immich demo doc) | Ubuntu aarch64; also runs a pre-existing `hasura/graphql-engine:v2.48.0` container and `127.0.0.1:5432` — not ours, don't touch |
+
+### Innertube 401 comes in two shapes - the body size tells you whether the header left at all
+
+Measured on the demo probes (bodies kept at `/tmp/tube/r1.json` 642 B and `/tmp/tube/resp.json` 507 B):
+
+| ask | HTTP | body | message | extras |
+|---|---|---|---|---|
+| `browse FEhistory`, no header (today's keyless path) | 401 | 642 B | "Request **is missing** required authentication credential…" | `status: UNAUTHENTICATED`, no `reason` |
+| same ask + `Authorization: Bearer <invalid>` | 401 | 507 B | "Request **had invalid** authentication credentials…" | `status: UNAUTHENTICATED`, `errors[].reason: "authError"` |
+| `FElibrary` | 401 | 642 B / 507 B | same two shapes | same extras |
+
+Reading a signed-in probe on the TV: the 642-B shape means the plugin never sent the Authorization header
+(a `postJson` hook bug - code's fault); the 507-B `authError` shape means the header left but the token is
+bad or expired (a TubeAuth refresh problem); 200 with video ids means account rows are feasible.
