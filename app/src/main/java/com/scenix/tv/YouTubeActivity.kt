@@ -1953,6 +1953,9 @@ class YouTubeActivity : Activity() {
 
     /** Watch later and History come out of Scenix's preference file — no network, no account. */
     private fun loadLocalRails() {
+        // Up next is a session memory rather than a stored list: before anything has played there is nothing
+        // to show, and an empty band must close up instead of holding a heading open over nothing.
+        renderRail("upnext", upNext)
         val cont = continueCards()
         renderRail("continue", cont.map { it.first }, cont.associate { it.first.videoId to it.second })
         setRailNote("continue", if (cont.isEmpty()) railEmptyNote("continue")
@@ -2034,7 +2037,10 @@ class YouTubeActivity : Activity() {
                 if (isFinishing || isDestroyed || gen != railGen) return@Thread
                 val answer = tube.feed(cat)
                 runOnUiThread {
-                    if (isFinishing || isDestroyed || gen != railGen || mode != MODE_PLAYER) return@runOnUiThread
+                    // Home and the player carry the same bands now, so an answer paints wherever it lands;
+                    // the row itself is the guard, because a rebuilt screen has already dropped it.
+                    if (isFinishing || isDestroyed || gen != railGen) return@runOnUiThread
+                    if (railRows[cat] == null) return@runOnUiThread
                     renderRail(cat, answer.cards)
                     setRailNote(cat, if (answer.cards.isEmpty())
                         answer.error.ifBlank { "ScenixTube did not answer this one." }
@@ -2481,7 +2487,10 @@ class YouTubeActivity : Activity() {
                 KeyEvent.KEYCODE_MEDIA_PREVIOUS -> if (down) playPreviousVideo() else return true
             }
             if (down) {
-                showChrome(focus = false)
+                // Any key at all brings the controls back, before the view tree ever sees the press. If the
+                // thumb had nowhere to be — the overlay stepped out from under it while the clip played — it
+                // lands on the scrub bar, the one place where LEFT and RIGHT mean something for this clip.
+                showChrome(focus = currentFocus == null || currentFocus === playerView)
                 // LEFT and RIGHT mean "seek" whenever the thumb is not inside a rail of cards, which is
                 // what every other player on this television does. On the seek bar this screen handles the
                 // key itself rather than handing it to focus search: a held key repeats, and from the third
