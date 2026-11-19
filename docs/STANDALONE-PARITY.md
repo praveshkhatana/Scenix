@@ -173,6 +173,9 @@ The bare-id 404 body wording (`{"error":"unknown title"}` vs the hub's `{"error"
 
 ## Sources (external)
 
+Canonical third-party links (SmartTube repo/version, Stremio files, Immich demo box, household IPs) live in
+one table in [EXTERNAL-REFERENCES.md](EXTERNAL-REFERENCES.md) — check there before searching again.
+
 - [Stremio/stremio-core README](https://raw.githubusercontent.com/Stremio/stremio-core/master/README.md) ·
   [constants.rs](https://raw.githubusercontent.com/Stremio/stremio-core/master/src/constants.rs) ·
   [types/addon/request.rs](https://raw.githubusercontent.com/Stremio/stremio-core/master/src/types/addon/request.rs) ·
