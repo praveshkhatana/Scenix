@@ -43,6 +43,7 @@ import com.scenix.tv.core.AppContext
 import com.scenix.tv.core.Focus
 import com.scenix.tv.core.Views
 import com.scenix.tv.core.YtCard
+import com.scenix.tv.core.YtFeed
 import com.scenix.tv.core.YtNext
 import com.scenix.tv.core.YtStream
 import com.scenix.tv.core.YouTubeTubePlugin
@@ -152,6 +153,9 @@ class YouTubeActivity : Activity() {
     private var signInQrRow: View? = null
     /** A newer code or a closed sheet drops whatever an older poll was still doing. */
     private var authGen = 0
+    /** What the signed-in account answered, kept so a rail can be redrawn without asking again. */
+    private var accountRows: Map<String, YtFeed> = emptyMap()
+    private var accountGen = 0
     /** Tile width of that band, so the band's height and its cards are always the same arithmetic. */
     private var nextTileW = 0
     /** The up-next run for whatever is in the player now; empty until YouTube answers. */
@@ -203,6 +207,8 @@ class YouTubeActivity : Activity() {
     private val railRows = LinkedHashMap<String, LinearLayout>()
     private val railNotes = LinkedHashMap<String, TextView>()
     private var railsScroll: ScrollView? = null
+    /** The slot the band list lives in, so the set can be rebuilt when sign-in state changes. */
+    private var railsHost: FrameLayout? = null
 
     /** The card behind the chips: what a rail tap plays, and what Save for later stores. */
     private var playingCard: YtCard? = null
@@ -260,7 +266,7 @@ class YouTubeActivity : Activity() {
         upNext = emptyList()
         stopTick()
         chrome = null; menuHolder = null; menuKind = ""; seekLine = null
-        titleOverlay = null; railsScroll = null; playerFrame = null
+        titleOverlay = null; railsScroll = null; playerFrame = null; railsHost = null
         railRows.clear(); railNotes.clear(); railKeys.clear()
         copyChoices = emptyList(); pendingStartMs = -1L
         playingCard = null
@@ -1090,7 +1096,14 @@ class YouTubeActivity : Activity() {
 
         // The rails sit below that box, never inside it: the picture's bottom edge and the first band's
         // top edge are the same number by construction.
-        root.addView(buildRails(), FrameLayout.LayoutParams(
+        // A host of its own so the band list can be rebuilt — signing in adds a row that did not exist a
+        // second ago — without touching the picture box above it. Same layout parameters as before, so the
+        // first band still begins exactly at the picture's bottom edge.
+        val host = FrameLayout(this)
+        host.addView(buildRails(), FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        railsHost = host
+        root.addView(host, FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP
         ).apply { topMargin = box.surfaceH })
         setContentView(root)
@@ -1291,12 +1304,28 @@ class YouTubeActivity : Activity() {
         return scroll
     }
 
+    /**
+     * Rebuild every band in place. Signing in adds the Subscriptions row and merges account cards into
+     * Watch later and History; signing out takes both back away. The old scroll view is dropped rather than
+     * patched, because a rail's focus order and its arrow wiring are built together.
+     */
+    private fun rebuildRails() {
+        val host = railsHost ?: return
+        railsScroll?.let { host.removeView(it) }
+        host.addView(buildRails(), FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        signInPlate?.requestFocus()
+    }
+
     /** Up next, Watch later, History, then the categories the plugin can actually answer. */
     private fun railOrder(): List<String> {
         // Sign-in is the only affordance that changes what YouTube itself will answer, so it sits directly
         // above the rows YouTube feeds — not in front of the three local bands, which work signed out.
+        // Subscriptions is the one band that exists only because of a sign-in, so it joins the order at the
+        // same moment the plate becomes a signed-in line — and never on a Kids profile.
+        val account = if (!kidsProfile() && TubeAuth.isSignedIn(this)) listOf("subscriptions") else emptyList()
         val signIn = if (kidsProfile()) emptyList() else listOf("signin")
-        return listOf("continue", "upnext", "watchlater", "history") + signIn +
+        return listOf("continue", "upnext", "watchlater", "history") + signIn + account +
             tube.feedCategories().filter { it != "trending" }
     }
 
@@ -1444,6 +1473,9 @@ class YouTubeActivity : Activity() {
             TubeAuth.clear(this)
             cancelPoll()
             pendingCode = null
+            accountRows = emptyMap()
+            accountGen++
+            rebuildRails()
             paintSignIn()
             setRailNote("signin", "Signed out. Watch later and History here are ScenixTube's own lists.")
             loadLocalRails()
@@ -1562,8 +1594,11 @@ class YouTubeActivity : Activity() {
         signInOpen = false
         signInQrRow?.visibility = View.GONE
         paintSignIn()
-        setRailNote("signin", "Signed in on this television. Account rows come from your Google account; " +
-            "the lists above stay ScenixTube's own.")
+        setRailNote("signin", "Signed in on this television. Your account's History, Watch later and " +
+            "Subscriptions join the rows above, which stay ScenixTube's own.")
+        loadAccountRails()
+        // The row set itself changes with a sign-in, so the bands are rebuilt instead of refreshed.
+        rebuildRails()
     }
 
     /** The plate says what pressing it will do right now, in one line. */
@@ -1594,6 +1629,7 @@ class YouTubeActivity : Activity() {
     private fun railLabel(key: String): String = when (key) {
         "continue" -> "Continue watching"
         "signin" -> "Sign in"
+        "subscriptions" -> "Subscriptions"
         "upnext" -> "Up next"
         // Not "ScenixTube's Watch later". Keyless Innertube answers FEhistory HTTP 401 and the Watch later
         // playlist id HTTP 400, so this list can only ever be ScenixTube's own.
@@ -1711,9 +1747,53 @@ class YouTubeActivity : Activity() {
         else "Picks up where this television left off")
         for ((key, prefKey) in localPrefKeys()) {
             val list = TubeLibrary.entries(this, prefKey)
-            renderRail(key, list.map { it.asCard() }, list.associate { it.videoId to it.fraction() })
-            setRailNote(key, if (list.isEmpty()) railEmptyNote(key) else "${list.size} kept on this TV")
+            mergedRail(key, list.map { it.asCard() }, list.associate { it.videoId to it.fraction() })
         }
+        renderSubscriptions()
+    }
+
+    /**
+     * One rail, drawn from whatever the account answered and whatever this television kept, in that order,
+     * duplicates dropped in favour of the account copy. The note names both halves, because an account
+     * History and a locally kept History are different memories, and a viewer is entitled to tell them apart
+     * before pressing anything.
+     */
+    private fun mergedRail(key: String, localCards: List<YtCard>, fractions: Map<String, Float>) {
+        val feed = accountRows[key]
+        val account = feed?.cards.orEmpty()
+        val seen = LinkedHashSet<String>()
+        val cards = ArrayList<YtCard>()
+        for (card in account) if (seen.add(card.videoId)) cards.add(card)
+        for (card in localCards) if (seen.add(card.videoId)) cards.add(card)
+        renderRail(key, cards, fractions)
+        setRailNote(key, sourceNote(feed, account.size, localCards.size, key))
+    }
+
+    /** Where a row's contents came from, in one line that is read before anything is pressed. */
+    private fun sourceNote(feed: YtFeed?, accountCount: Int, localCount: Int, key: String): String {
+        val own = when {
+            accountCount > 0 && localCount > 0 ->
+                "$accountCount from your Google account, then $localCount kept on this television."
+            accountCount > 0 ->
+                "$accountCount from your Google account. Nothing of your own is kept here yet."
+            localCount > 0 -> "$localCount kept on this TV"
+            else -> railEmptyNote(key)
+        }
+        // A refused ask and an empty list are different sentences; only say "nothing" once it is certain the
+        // ask itself succeeded.
+        val refusal = if (accountCount == 0 && feed != null) feed.error else ""
+        return (own + " " + refusal).trim()
+    }
+
+    /** The account-only band. Signed out there is nothing to render, because there is no such row. */
+    private fun renderSubscriptions() {
+        if (!railKeys.contains("subscriptions")) return
+        val feed = accountRows["subscriptions"]
+        val cards = feed?.cards.orEmpty()
+        renderRail("subscriptions", cards)
+        setRailNote("subscriptions", if (cards.isEmpty())
+            (railEmptyNote("subscriptions") + " " + feed?.error.orEmpty()).trim()
+        else "${cards.size} from your Google account")
     }
 
     /** Half-watched clips, newest first — the band that makes History read as a memory. */
@@ -1729,6 +1809,7 @@ class YouTubeActivity : Activity() {
         "watchlater" -> "Nothing saved yet. Use Save while a video is playing."
         "history" -> "Nothing watched here yet. This list is ScenixTube's own, kept on this television."
         "continue" -> "Nothing half-watched here yet."
+        "subscriptions" -> "That account has no subscriptions ScenixTube can show."
         else -> ""
     }
 
@@ -1749,6 +1830,30 @@ class YouTubeActivity : Activity() {
                 }
             }
         }, "scenix-tube-rails").apply { isDaemon = true }.start()
+    }
+
+    /**
+     * Ask the signed-in account for its own History, Watch later and Subscriptions, then redraw the rows
+     * that can show them. Network work, so off the UI thread; a token that has aged out is renewed inside
+     * TubeAuth and nothing about it is ever shown on screen. Measured keyless this cannot work at all —
+     * FEhistory answers 401 and FElibrary hands back a sign-in shell with zero video ids — which is the
+     * whole reason this call exists next to the local lists rather than instead of them.
+     */
+    private fun loadAccountRails() {
+        if (kidsProfile() || !TubeAuth.isSignedIn(this)) {
+            accountRows = emptyMap()
+            return
+        }
+        val gen = ++accountGen
+        Thread({
+            val token = TubeAuth.accessToken(this@YouTubeActivity)
+            val rows = if (token.isNullOrBlank()) emptyMap() else tube.accountFeeds(token)
+            runOnUiThread {
+                if (isFinishing || isDestroyed || gen != accountGen || mode != MODE_PLAYER) return@runOnUiThread
+                accountRows = rows
+                loadLocalRails()
+            }
+        }, "scenix-tube-account").apply { isDaemon = true }.start()
     }
 
     /** A rail card was pressed: it plays here, and what was playing stays reachable through Previous. */

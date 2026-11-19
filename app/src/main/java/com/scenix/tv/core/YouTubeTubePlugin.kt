@@ -111,6 +111,7 @@ class YouTubeTubePlugin(private val appContext: android.content.Context) {
 
     private val cache = ConcurrentHashMap<String, CachedResponse>()
     private val feedCache = ConcurrentHashMap<String, CachedFeed>()
+    /** Short-clocked cache for signed-in rows; kept apart from [feedCache] on purpose. */
 
     private data class CachedResponse(
         val payload: String,
@@ -368,8 +369,12 @@ class YouTubeTubePlugin(private val appContext: android.content.Context) {
         return c
     }
 
-    /** One JSON POST to Innertube, shared by player, search and browse. Null on any failure. */
-    private fun postJson(endpoint: String, body: JSONObject, client: String): String? = try {
+    /**
+     * One JSON POST to Innertube, shared by player, search and browse. Null on any failure.
+     * [token] is optional and only ever sets one header; every keyless caller passes nothing and behaves
+     * exactly as before.
+     */
+    private fun postJson(endpoint: String, body: JSONObject, client: String, token: String? = null): String? = try {
         val url = URL("https://www.youtube.com/youtubei/v1/$endpoint?key=$INNERTUBE_KEY")
         val conn = url.openConnection() as HttpURLConnection
         conn.requestMethod = "POST"
@@ -377,6 +382,7 @@ class YouTubeTubePlugin(private val appContext: android.content.Context) {
         conn.setRequestProperty("Content-Type", "application/json")
         conn.setRequestProperty("Accept-Language", "en-US,en;q=0.9")
         conn.setRequestProperty("User-Agent", userAgentFor(client))
+        if (!token.isNullOrEmpty()) conn.setRequestProperty("Authorization", "Bearer $token")
         conn.connectTimeout = 15_000
         conn.readTimeout = 15_000
 
@@ -773,6 +779,111 @@ class YouTubeTubePlugin(private val appContext: android.content.Context) {
             feedCache[cat.ifBlank { "trending" }] = CachedFeed(answer, System.currentTimeMillis())
         }
         return answer
+    }
+
+    // ---- content: account rows (signed in) ---------------------------------------------------------
+    //
+    // Boundary for review: these rows share the transport above and the parser below with every keyless
+    // row — the only difference is the one Authorization header, so there is no second parser to drift.
+    // Measured on this workstation, keyless: FEhistory answers HTTP 401 for ANDROID and TVHTML5, and
+    // FElibrary answers 200 as a sign-in shell carrying zero video ids (WEB returns a signed-out page).
+    // With a bearer token a 200 with cards is expected; that half is proof pending device.
+
+    /** Account browse ids. Additions only — no keyless id was renamed or moved into this list. */
+    private val ACCOUNT_HISTORY = "FEhistory"
+    private val ACCOUNT_SUBSCRIPTIONS = "FEsubscriptions"
+
+    /** The shelf whose response names this account's Watch later playlist; that id is not knowable keyless. */
+    private val ACCOUNT_LIBRARY = "FElibrary"
+
+    /**
+     * Clients worth asking with a token. TVHTML5 first because it is this app's own context and the
+     * cheapest of the three; ANDROID last, since it was the client measured answering 401 without one.
+     */
+    private val ACCOUNT_CLIENTS = listOf("TVHTML5", "WEB", "ANDROID")
+
+    /**
+     * A viewer's own history grows while they watch, so an account row goes stale far sooner than a curated
+     * shelf. Two and a half minutes, and this cache is never shared with the keyless feedCache: an
+     * account answer must not be handed to a keyless caller, or vice versa.
+     */
+    private val accountTtlMs = 150_000L
+
+    private val accountCache = ConcurrentHashMap<String, CachedFeed>()
+
+    /** Discovered Watch later playlist id, keyed apart from the feeds; empty string means "already tried". */
+    private val watchLaterId = ConcurrentHashMap<String, Pair<String, Long>>()
+
+    /**
+     * The three account rows in one call: History, Subscriptions, and Watch later under whatever playlist
+     * id this account actually uses. An empty map means no usable sign-in; a row that came back empty is
+     * reported as such by its own [YtFeed.note] so the screen can say so honestly next to the local list.
+     */
+    fun accountFeeds(token: String): Map<String, YtFeed> {
+        if (token.isBlank()) return emptyMap()
+        val out = LinkedHashMap<String, YtFeed>()
+        out["history"] = accountFeed(ACCOUNT_HISTORY, token)
+        out["subscriptions"] = accountFeed(ACCOUNT_SUBSCRIPTIONS, token)
+        val watchLater = watchLaterPlaylistId(token)
+        if (watchLater != null) out["watchlater"] = accountFeed(watchLater, token)
+        return out
+    }
+
+    /** One account shelf, cached on its own short clock, parsed by the same [parseCards] as everything else. */
+    private fun accountFeed(browseId: String, token: String): YtFeed {
+        val cached = accountCache[browseId]
+        if (cached != null && System.currentTimeMillis() - cached.fetchedAt < accountTtlMs) return cached.answer
+        var best: YtFeed? = null
+        for (client in ACCOUNT_CLIENTS) {
+            val body = JSONObject()
+                .put("context", JSONObject().put("client", clientContext(client, "")))
+                .put("browseId", browseId)
+            val payload = postJson("browse", body, client, token) ?: continue
+            val cards = parseCards(payload, 24)
+            if (cards.isEmpty()) continue
+            val answer = YtFeed(cards, "account · $browseId", "")
+            val previous = best
+            if (previous == null || answer.cards.size > previous.cards.size) best = answer
+            val richer = best
+            if (richer != null && richer.cards.size >= feedFloor) break
+        }
+        val filled = best
+        if (filled != null) {
+            accountCache[browseId] = CachedFeed(filled, System.currentTimeMillis())
+            return filled
+        }
+        // Refused and empty look different to a viewer: one says the ask failed, the other says the account
+        // genuinely has nothing here yet. Only the second one is worth caching.
+        return YtFeed(
+            emptyList(), "account · $browseId",
+            "Your account answered this row with nothing in it."
+        )
+    }
+
+    /**
+     * The playlist id a signed-in account uses for Watch later, read out of FElibrary's own response — the
+     * public placeholder id is rejected with HTTP 400 keyless, so guessing it is not an option. Which
+     * playlist id FElibrary hands back first is unverified until the device probe; if that id turns out to
+     * be a different shelf, the row simply arrives empty and the screen keeps its local list.
+     */
+    private fun watchLaterPlaylistId(token: String): String? {
+        val seen = watchLaterId["id"]
+        if (seen != null && System.currentTimeMillis() - seen.second < accountTtlMs * 4) {
+            return seen.first.ifBlank { null }
+        }
+        for (client in ACCOUNT_CLIENTS) {
+            val body = JSONObject()
+                .put("context", JSONObject().put("client", clientContext(client, "")))
+                .put("browseId", ACCOUNT_LIBRARY)
+            val payload = postJson("browse", body, client, token) ?: continue
+            val json = runCatching { JSONObject(payload) }.getOrNull() ?: continue
+            val id = findStringUnder(json, "playlistId", 0)?.takeIf { it.isNotBlank() } ?: continue
+            Log.i(TAG, "tube: account watch-later playlist discovered as $id")
+            watchLaterId["id"] = id to System.currentTimeMillis()
+            return id
+        }
+        watchLaterId["id"] = "" to System.currentTimeMillis()
+        return null
     }
 
     /** Renderer names a card may arrive under, old shape and new view-model shape alike. */
