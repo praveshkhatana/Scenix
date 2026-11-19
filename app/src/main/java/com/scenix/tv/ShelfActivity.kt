@@ -7,6 +7,8 @@ import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
+import android.util.Log
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
@@ -202,6 +204,7 @@ class ShelfActivity : Activity() {
             gravity = Gravity.BOTTOM
             bottomMargin = theme.px(theme.packInt("gameRailBottom", 146).toFloat())
         })
+        this.railHost = railHost
 
         val platform = Views.text(app, "meta", 13f, Console.ink3, "SCENIX", bold = true).apply {
             letterSpacing = 0.28f
@@ -264,6 +267,9 @@ class ShelfActivity : Activity() {
     private var profileChip: View? = null
     private var profileInitial: TextView? = null
 
+    /** The honest little state word in the strip: which sources are answering, not a socket's complaint. */
+    private var statusPill: TextView? = null
+
     private fun makeStatusStrip(): View {
         val theme = app.theme
         val strip = FrameLayout(this).apply {
@@ -291,6 +297,19 @@ class ShelfActivity : Activity() {
             letterSpacing = 0.22f
         }
         left.addView(zoneLabel, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+        ).apply { marginStart = theme.px(16f) })
+        // A source going quiet is a fact about tonight, not an error the viewer must decode. The pill
+        // prints counted answers — "sources: 9/12 · retrying" — and only ever appears when something is
+        // actually late. It never replaces a shelf with a sentence.
+        val pill = Views.text(app, "meta", 12f, Console.ink3, "", bold = true, gravity = Gravity.CENTER).apply {
+            letterSpacing = 0.14f
+            setPadding(theme.px(12f), theme.px(5f), theme.px(12f), theme.px(5f))
+            background = Views.rounded(Color.TRANSPARENT, theme.px(999f), theme.px(1f), Console.line)
+            visibility = View.GONE
+        }
+        statusPill = pill
+        left.addView(pill, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
         ).apply { marginStart = theme.px(16f) })
         strip.addView(left, FrameLayout.LayoutParams(
@@ -354,6 +373,60 @@ class ShelfActivity : Activity() {
         return group
     }
 
+    // ---- placeholders while the first answer is on its way ---------------------------------------
+
+    private var railHost: FrameLayout? = null
+    private var skeleton: View? = null
+    private var skeletonBreath: android.animation.ObjectAnimator? = null
+
+    /**
+     * Placeholder tiles in this pack's own tile geometry, drawn from the console's own surfaces, while
+     * the very first answer for a zone is on its way. A cold install has nothing remembered to paint;
+     * a black room with one word floating in it reads as a broken app, where a wall of quiet shapes
+     * reads as a page that is building. Nothing here pretends to be content — no fake titles, no spinners.
+     */
+    private fun showSkeleton(on: Boolean) {
+        val host = railHost ?: return
+        if (!on) {
+            skeletonBreath?.cancel()
+            skeletonBreath = null
+            skeleton?.let { host.removeView(it) }
+            skeleton = null
+            return
+        }
+        if (skeleton != null) return
+        val theme = app.theme
+        val width = theme.px(theme.packInt("gameTileWidth", 192).toFloat())
+        val height = theme.px(theme.packInt("gameTileHeight", 256).toFloat())
+        val gap = theme.px(theme.packInt("gameTileGap", 18).toFloat())
+        val radius = theme.px(4f)
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            clipChildren = false
+            setPadding(theme.px(46f), 0, theme.px(46f), 0)
+        }
+        val across = ((resources.displayMetrics.widthPixels + gap) / (width + gap)).coerceAtLeast(3)
+        for (i in 0 until across) {
+            row.addView(
+                View(this).apply { background = Views.rounded(Console.surface, radius) },
+                LinearLayout.LayoutParams(width, height).apply { marginEnd = gap },
+            )
+        }
+        host.addView(row, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT,
+        ))
+        skeleton = row
+        if (app.theme.motionEnabled) {
+            skeletonBreath = android.animation.ObjectAnimator.ofFloat(row, "alpha", 0.5f, 1f).apply {
+                duration = 1100L
+                repeatCount = android.animation.ValueAnimator.INFINITE
+                repeatMode = android.animation.ValueAnimator.REVERSE
+                start()
+            }
+        }
+    }
+
     // ---- zones and data ------------------------------------------------------------------------
 
     /**
@@ -413,34 +486,88 @@ class ShelfActivity : Activity() {
     }
 
     private fun loadZone(focus: Boolean) {
-        // A zone is only as good as its answer: drop the previous zone's strip and tiles the moment
-        // the switch begins, so an empty or refused zone never parades the last one's shelves.
+        // A zone is only as good as its answer — but it is not a blank screen while that answer is
+        // on its way. What this console showed last time (its own memory of the backend's answer,
+        // kept under filesDir) goes straight onto the strip and rail; the network then updates only
+        // what actually moved. Nothing here invents content: the tiles are the last real ones.
+        focusRequested = focus
+        zoneStartedAt = android.os.SystemClock.elapsedRealtime()
+        zoneTries = 0
         shelves.clear()
         chips.removeAllViews()
         chipViews.clear()
         rail.removeAllViews()
         tiles.clear()
         activeShelf = -1
-        status.visibility = View.VISIBLE
-        status.text = "Loading…"
-        when (zone) {
+        statusPill?.text = ""
+        statusPill?.visibility = View.GONE
+        val remembered = rememberedShelves()
+        rememberedPaint = remembered.isNotEmpty()
+        if (remembered.isNotEmpty()) {
+            buildShelves(remembered)
+            Log.i(
+                TAG, "shelf-perf: zone=$zone first-paint ms=" +
+                    (android.os.SystemClock.elapsedRealtime() - zoneStartedAt) +
+                    " from=memory shelves=${remembered.size} cards=${remembered.sumOf { it.cards.size }}" +
+                    " ageMs=${rememberedAge()}"
+            )
+        } else {
+            // Cold cache: placeholder rails in the pack's own tile geometry, so the console reads as
+            // "building" instead of an empty room with one word in it.
+            showSkeleton(true)
+            status.visibility = View.VISIBLE
+            status.text = "Loading…"
+        }
+        askZone()
+    }
+
+    /**
+     * What this zone had on screen last time, read from the TV's memory of the backend's own bytes.
+     * A cold install has never painted a page, so it answers nothing and the placeholders stand.
+     */
+    private fun rememberedShelves(): List<Shelf> = when (zone) {
+        ZONE_GAMES -> parseGameRows(api.rememberedGameRows())
+        ZONE_LIVE -> parseLive(api.rememberedWall(profileId)?.channels ?: emptyList())
+        ZONE_MOVIES, ZONE_SERIES -> {
+            val out = ArrayList<Shelf>()
+            api.rememberedRow(profileId, zone)?.let { (title, items) ->
+                val cards = items.mapNotNull { cardFor(it) }
+                if (cards.isNotEmpty()) out += Shelf(shortLabel(title), cards)
+            }
+            out += parseHome(api.rememberedRows(profileId))
+            out
+        }
+        else -> parseHome(api.rememberedRows(profileId))
+    }
+
+    /** How stale the memory this zone painted from is, for the `shelf-perf:` line. -1 = never shown. */
+    private fun rememberedAge(): Long = when (zone) {
+        ZONE_GAMES -> api.rememberedAgeMs("", "games")
+        ZONE_LIVE -> api.rememberedAgeMs(profileId, "live")
+        ZONE_MOVIES, ZONE_SERIES -> api.rememberedAgeMs(profileId, "row:$zone")
+        else -> api.rememberedAgeMs(profileId)
+    }
+
+    private var zoneStartedAt = 0L
+    private var rememberedPaint = false
+    private var zoneTries = 0
+
+    /**
+     * The network half of a zone. Every source for the zone is asked at once — the shelf set and the
+     * deep section row are separate answers, and one slow add-on must not hold up the other.
+     */
+    private fun askZone() {
+        val myZone = zone
+        when (myZone) {
             ZONE_GAMES -> api.games { rowsJson, error ->
-                if (isFinishing || isDestroyed) return@games
-                val shelves = parseGameRows(rowsJson)
-                if (shelves.isEmpty()) {
-                    status.text = error ?: "The hub has no games to show right now"
-                    return@games
-                }
-                buildShelves(shelves)
+                if (isFinishing || isDestroyed || zone != myZone) return@games
+                val fresh = parseGameRows(rowsJson)
+                if (fresh.isEmpty()) zoneFailed(error) else applyFresh(fresh)
             }
             ZONE_LIVE -> api.liveChannels(profileId) { wall, error ->
-                if (isFinishing || isDestroyed) return@liveChannels
-                val shelves = parseLive(wall?.channels ?: emptyList())
-                if (shelves.isEmpty()) {
-                    status.text = error ?: "The hub has no channels for this profile"
-                    return@liveChannels
-                }
-                buildShelves(shelves)
+                if (isFinishing || isDestroyed || zone != myZone) return@liveChannels
+                val fresh = parseLive(wall?.channels ?: emptyList())
+                if (fresh.isEmpty()) zoneFailed(error) else applyFresh(fresh)
             }
             // The hub's Movies and Series tabs are doors into whole sections. The zone takes that
             // deep shelf as its floor and keeps the filtered Home shelves beside it, so the strip
@@ -450,34 +577,145 @@ class ShelfActivity : Activity() {
                 var section: Shelf? = null
                 var arrived = 0
                 fun finish() {
-                    if (arrived < 2 || isFinishing || isDestroyed) return
+                    if (arrived < 2 || isFinishing || isDestroyed || zone != myZone) return
                     val shelves = ArrayList<Shelf>()
                     section?.let { shelves += it }
                     shelves += home ?: emptyList()
-                    if (shelves.isEmpty()) status.text = "The hub has nothing to show right now"
-                    else buildShelves(shelves)
+                    if (shelves.isEmpty()) zoneFailed(null) else applyFresh(shelves)
                 }
                 api.load(profileId) { rows, _ ->
-                    if (isFinishing || isDestroyed) return@load
+                    if (isFinishing || isDestroyed || zone != myZone) return@load
                     home = parseHome(rows ?: emptyList()); arrived++; finish()
                 }
-                api.row(profileId, zone) { title, items, _ ->
-                    if (isFinishing || isDestroyed) return@row
+                api.row(profileId, myZone) { title, items, _ ->
+                    if (isFinishing || isDestroyed || zone != myZone) return@row
                     val cards = items?.mapNotNull { cardFor(it) } ?: emptyList()
                     if (cards.isNotEmpty()) section = Shelf(shortLabel(title), cards)
                     arrived++; finish()
                 }
             }
             else -> api.load(profileId) { rows, error ->
-                if (isFinishing || isDestroyed) return@load
-                val shelves = parseHome(rows ?: emptyList())
-                if (shelves.isEmpty()) {
-                    status.text = error ?: "The hub has nothing to show right now"
-                    return@load
-                }
-                buildShelves(shelves)
+                if (isFinishing || isDestroyed || zone != myZone) return@load
+                val fresh = parseHome(rows ?: emptyList())
+                if (fresh.isEmpty()) zoneFailed(error) else applyFresh(fresh)
             }
         }
+    }
+
+    /**
+     * An answer that carried nothing. If the page already has shelves on it from memory, they stay —
+     * a source that went quiet does not take the library away — and the strip says which sources are
+     * answering instead of printing a socket's one-word complaint in the middle of the screen. The
+     * retry is automatic and quiet: an add-on host that was asleep usually answers the next ask.
+     */
+    private fun zoneFailed(error: String?) {
+        showSkeleton(false)
+        if (rememberedPaint) {
+            status.visibility = View.GONE
+        } else {
+            status.visibility = View.VISIBLE
+            status.text = error?.takeIf { it.isNotBlank() } ?: "Nothing to show right now"
+        }
+        Log.i(TAG, "shelf-perf: zone=$zone answered-nothing err=${error ?: "empty"}")
+        api.sourceHealth { health ->
+            if (isFinishing || isDestroyed || health == null) return@sourceHealth
+            statusPill?.text = health.label()
+            statusPill?.visibility = View.VISIBLE
+        }
+        if (zoneTries < MAX_ZONE_TRIES) {
+            zoneTries++
+            val asked = zone
+            ticker.postDelayed({
+                if (!isFinishing && !isDestroyed && zone == asked && shelves.isEmpty()) {
+                    rememberedPaint = rememberedShelves().isNotEmpty()
+                    askZone()
+                }
+            }, RETRY_MS)
+        }
+    }
+
+    /**
+     * Put a fresh answer on the page without moving the viewer. A shelf set that reads the same as
+     * what is already painted changes nothing at all; one that moved updates only the rows that
+     * changed, and the rail keeps its scroll and the tile under the remote's ring.
+     */
+    private fun applyFresh(list: List<Shelf>) {
+        val started = android.os.SystemClock.elapsedRealtime()
+        showSkeleton(false)
+        status.visibility = View.GONE
+        val next = composeShelves(list)
+        val wasIndex = activeShelf.coerceAtLeast(0)
+        val wasColumn = focusedColumn()
+        val wasScroll = railScroll.scrollX
+        val before = stampOf(shelves)
+        if (before == stampOf(next)) {
+            Log.i(TAG, "shelf-perf: zone=$zone refresh ms=${SystemClock.elapsedRealtime() - started} unchanged")
+            return
+        }
+        val sameShape = shelves.size == next.size &&
+            shelves.indices.all { shelves[it].label == next[it].label }
+        if (sameShape) {
+            // Only the rails whose titles actually moved are rebuilt.
+            var changed = 0
+            for (i in shelves.indices) {
+                if (stampOf(listOf(shelves[i])) == stampOf(listOf(next[i]))) continue
+                shelves[i] = next[i]
+                changed++
+                if (i == wasIndex) renderRail(next[i].cards)
+            }
+            restoreRail(wasIndex, wasColumn, wasScroll, focus = false)
+            Log.i(
+                TAG, "shelf-perf: zone=$zone refresh ms=${SystemClock.elapsedRealtime() - zoneStartedAt}" +
+                    " rows-changed=$changed/${next.size} kept-place=true"
+            )
+            return
+        }
+        shelves.clear()
+        shelves += next
+        chips.removeAllViews()
+        chipViews.clear()
+        shelves.forEachIndexed { index, shelf ->
+            val stop = makeChip(index, shelf)
+            chipViews += stop
+            chips.addView(stop)
+        }
+        restoreRail(wasIndex, wasColumn, wasScroll, focus = false)
+        Log.i(
+            TAG, "shelf-perf: zone=$zone refresh ms=${SystemClock.elapsedRealtime() - zoneStartedAt}" +
+                " rows=${next.size} relaid=true"
+        )
+    }
+
+    /** Put the ring and the rail back exactly where the viewer was standing. */
+    private fun restoreRail(index: Int, column: Int, scroll: Int, focus: Boolean) {
+        val at = index.coerceIn(0, (shelves.size - 1).coerceAtLeast(0))
+        activeShelf = at
+        if (tiles.isEmpty()) shelves.getOrNull(at)?.cards?.let { renderRail(it) }
+        if (tiles.isEmpty()) {
+            railScroll.scrollTo(scroll, 0)
+        } else {
+            val land = column.coerceIn(0, tiles.lastIndex)
+            select(land, focus = false)
+            rail.post {
+                val tile = tiles.getOrNull(land) ?: return@post
+                // The rail keeps its own centring rule; a refresh must not slide the wall sideways.
+                railScroll.scrollTo((tile.left - app.theme.px(120f)).coerceAtLeast(0), 0)
+                if (focus) tile.requestFocus()
+            }
+        }
+        chipViews.forEachIndexed { i, chip ->
+            chip.background = boxed(app.theme, i == activeShelf)
+            ((chip as ViewGroup).getChildAt(0) as? TextView)?.setTextColor(
+                if (i == activeShelf) Console.ink else Console.ink2
+            )
+        }
+    }
+
+    /** Which column of the current rail the ring is standing on, or 0 when nothing holds focus. */
+    private fun focusedColumn(): Int {
+        val held = currentFocus ?: return 0
+        val at = tiles.indexOfFirst { it === held || (it.parent === rail && held.parent === it) }
+        return if (at >= 0) at else 0
     }
 
     /** Home rows, narrowed by the zone: Movies keeps movies, Series keeps series, Home keeps all. */
@@ -598,12 +836,14 @@ class ShelfActivity : Activity() {
     // ---- the strip and rail ---------------------------------------------------------------------
 
     private fun buildShelves(list: List<Shelf>) {
-        shelves.clear()
-        chips.removeAllViews()
-        chipViews.clear()
         // A zone switch rebuilds the strip around index 0 again; without this, setShelf(0) would
         // see "same shelf" and leave the PREVIOUS zone's tiles standing on the rail.
         activeShelf = -1
+        paintShelves(composeShelves(list))
+    }
+
+    /** What a zone answer becomes on screen: the merged ALL row plus the capped, distinctly named rows. */
+    private fun composeShelves(list: List<Shelf>): List<Shelf> {
         // A rail is a wall of hand-built views with live image loads; inflating every card of
         // every shelf at once (a Home ALL can reach three hundred) stalls the first focus event
         // long enough to look like an ANR. The rail only ever shows a screenful, so each shelf is
@@ -620,9 +860,28 @@ class ShelfActivity : Activity() {
                 all.putIfAbsent(card.identity, card)
             }
         }
-        shelves += Shelf("ALL", all.values.toList())
-        capped.forEach { shelves += it }
+        val out = ArrayList<Shelf>()
+        out += Shelf("ALL", all.values.toList())
+        capped.forEach { out += it }
+        return out
+    }
 
+    /**
+     * A structural stamp of a row set: which rows there are, and which titles stand in them. Two equal
+     * stamps mean a fresh answer carries the very shelves the viewer is looking at, so the page may be
+     * left exactly where it is — no relayout, no moved ring, no flicker under the thumb.
+     */
+    private fun stampOf(list: List<Shelf>): String =
+        list.joinToString(";") { shelf ->
+            shelf.label + ":" + shelf.cards.joinToString(",") { it.identity }
+        }
+
+    /** Lay the strip and the first rail out from an already-composed row set. */
+    private fun paintShelves(final: List<Shelf>) {
+        shelves.clear()
+        shelves += final
+        chips.removeAllViews()
+        chipViews.clear()
         val theme = app.theme
         chips.addView(shoulder("L1"))
         shelves.forEachIndexed { index, shelf ->
@@ -995,5 +1254,12 @@ class ShelfActivity : Activity() {
             ZONE_LIVE -> "LIVE TV"
             else -> "HOME"
         }
+
+        /** The prefix every load-timing line from this page carries, for an adb walk of the television. */
+        private const val TAG = "ScenixShelf"
+
+        /** How many extra asks a zone gets when it answered with nothing. A source that is asleep usually answers the second one. */
+        private const val MAX_ZONE_TRIES = 2
+        private const val RETRY_MS = 6_000L
     }
 }

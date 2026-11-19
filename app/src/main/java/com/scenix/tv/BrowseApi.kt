@@ -13,9 +13,12 @@ import com.scenix.tv.core.s
 import com.scenix.tv.core.stringList
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
+import java.net.SocketTimeoutException
+import java.util.Locale
 import java.util.concurrent.Executors
 
 /** One shelf the native browse surface draws. Same shape as `/app/v1/home`, parsed once. */
@@ -93,6 +96,21 @@ data class LiveWall(
  * through, and a subtitle request may not hold either up. Callbacks are always delivered on the main
  * thread.
  */
+/**
+ * How many of this box's sources answered tonight. A status line that counts is a fact the viewer can
+ * weigh — `sources: 9/12 · retrying` — where the word a socket threw (`timeout`) is a puzzle, and a
+ * blanket "the hub is not answering" blames a hub that is doing fine.
+ */
+data class SourceHealth(val answering: Int, val enabled: Int, val quietMs: Long) {
+    fun label(): String = when {
+        enabled == 0 -> "no sources configured"
+        answering == enabled -> "sources: $answering/$enabled"
+        // Something is missing and it is being asked again; counted answers, in words, not a socket's
+        // complaint. `quietMs` rides along in the log line for whoever walks the television with adb.
+        else -> "sources: $answering/$enabled · retrying"
+    }
+}
+
 class BrowseApi(private val context: Context, private val prefs: Prefs) {
 
     private val main = Handler(Looper.getMainLooper())
@@ -100,11 +118,90 @@ class BrowseApi(private val context: Context, private val prefs: Prefs) {
         Thread(r, "scenix-browse").apply { isDaemon = true }
     }
 
-    fun load(profileId: String, done: (rows: List<BrowseRow>?, error: String?) -> Unit) {
+    fun load(profileId: String, done: (rows: List<BrowseRow>?, error: String?) -> Unit) =
+        load(profileId, "", done)
+
+    /**
+     * One shelf set for one page of Home. `tab` is `""` for Home itself; a caller may ask the same Home
+     * answer under another label, which only chooses the key the answer is remembered under — a
+     * section's own titles come from [row], remembered under `row:<id>`. The hub's own bytes for this
+     * viewer are kept on the TV ([FeedMemory] below), so a page can paint what it last showed before
+     * this request answers at all, and the fetch is timed with a `shelf-perf:` line so an adb walk of
+     * the television says where the seconds actually went.
+     */
+    fun load(
+        profileId: String,
+        tab: String,
+        done: (rows: List<BrowseRow>?, error: String?) -> Unit,
+    ) {
+        val started = android.os.SystemClock.elapsedRealtime()
         request("/app/v1/home", "profile=" + enc(profileId), "GET", null, 20000) { root, _, error ->
-            done(root?.let { parse(it) }, error)
+            val ms = android.os.SystemClock.elapsedRealtime() - started
+            val rows = root?.let { parse(it) }
+            Log.i(
+                TAG, "shelf-perf: home-fetch ms=$ms page=${tab.ifBlank { "home" }} rows=" +
+                    (rows?.size ?: -1) + " items=" + (rows?.sumOf { it.items.size } ?: -1) +
+                    " err=${error ?: "none"}"
+            )
+            if (root != null && rows != null && rows.any { it.items.isNotEmpty() }) {
+                feed.remember(feedKey(profileId, tab), root)
+            }
+            done(rows, error)
         }
     }
+
+    // ---- what this television last painted -----------------------------------------------------
+
+    /** The TV's own memory of the shelf sets its screens have shown. */
+    private val feed = FeedMemory(context)
+
+    /** One page key: who is watching, and which page of Home. */
+    private fun feedKey(profileId: String, tab: String): String =
+        if (tab.isBlank()) profileId else "$profileId\u0000$tab"
+
+    /**
+     * The shelves this page had on screen last time, answered synchronously from memory — a cold run
+     * says nothing rather than guessing. This is what lets Home paint in the same step it opens instead
+     * of waiting on tonight's slowest add-on.
+     */
+    fun rememberedRows(profileId: String, tab: String = ""): List<BrowseRow> =
+        feed.peek(feedKey(profileId, tab))?.let { parse(it) } ?: emptyList()
+
+    /** How stale that memory is, in ms; -1 when this page was never painted here. */
+    fun rememberedAgeMs(profileId: String, tab: String = ""): Long =
+        feed.ageOf(feedKey(profileId, tab))
+
+    /**
+     * Counted source health for the status line, from the backend's own shelf report
+     * (`GET /app/v1/addons/shelf`), which every backend — hub or loopback — already answers. Null when
+     * the report itself did not answer; a screen then keeps whatever words it already had.
+     */
+    fun sourceHealth(done: (SourceHealth?) -> Unit) {
+        request("/app/v1/addons/shelf", "", "GET", null, 4000) { root, _, _ ->
+            val shelf = root?.optJSONArray("shelf")
+            if (shelf == null) {
+                done(null)
+                return@request
+            }
+            var enabled = 0
+            var answering = 0
+            var quietest = 0L
+            for (i in 0 until shelf.length()) {
+                val o = shelf.optJSONObject(i) ?: continue
+                if (!o.optBoolean("enabled", false)) continue
+                enabled++
+                if (s(o, "state", "") == "answering") {
+                    answering++
+                    continue
+                }
+                // How long this one has been quiet; the longest wait is what the line reports.
+                quietest = maxOf(quietest, o.optLong("quietMs", 0L).coerceAtLeast(0L))
+            }
+            Log.i(TAG, "shelf-perf: sources answered=$answering enabled=$enabled quietMs=$quietest")
+            done(SourceHealth(answering, enabled, quietest))
+        }
+    }
+
 
     /**
      * The optional add-ons this hub has installed. The navigation asks this before it draws a Games
@@ -138,50 +235,58 @@ class BrowseApi(private val context: Context, private val prefs: Prefs) {
                 done(null, error ?: "Live TV is not for this profile")
                 return@request
             }
-            val channels = ArrayList<LiveChannel>()
-            root.optJSONArray("channels")?.let { arr ->
-                for (i in 0 until arr.length()) {
-                    val c = arr.optJSONObject(i) ?: continue
-                    channels.add(
-                        LiveChannel(
-                            identity = s(c, "identity", ""),
-                            name = s(c, "name", ""),
-                            group = s(c, "group", ""),
-                            groups = stringList(c.optJSONArray("groups")),
-                            logo = s(c, "logo", ""),
-                            number = c.optInt("number", 0),
-                            quality = s(c, "quality", ""),
-                            health = s(c, "health", "unknown"),
-                            error = s(c, "error", ""),
-                            now = c.optJSONObject("now")?.let { s(it, "title", "") }.orEmpty(),
-                            next = c.optJSONObject("next")?.let { s(it, "title", "") }.orEmpty(),
-                            inLineup = c.optBoolean("inLineup", false),
-                        )
-                    )
-                }
-            }
-            val lineup = root.optJSONObject("lineup")
-            val status1 = root.optJSONObject("status")
-            done(
-                LiveWall(
-                    channels = channels,
-                    only = stringList(lineup?.optJSONArray("only")),
-                    order = stringList(lineup?.optJSONArray("order")),
-                    hidden = stringList(lineup?.optJSONArray("hidden")),
-                    groups = stringList(root.optJSONArray("groups")),
-                    unlisted = root.optInt("unlisted", 0),
-                    playlist = s(status1, "playlist", ""),
-                    wallError = s(status1, "lastError", ""),
-                ),
-                error,
-            )
+            feed.remember(feedKey(profileId, "live"), root)
+            done(wallOf(root), error)
         }
     }
+
+    /** The live wall as this profile may watch it — from tonight's answer or from memory. */
+    private fun wallOf(root: JSONObject): LiveWall {
+        val channels = ArrayList<LiveChannel>()
+        root.optJSONArray("channels")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val c = arr.optJSONObject(i) ?: continue
+                channels.add(
+                    LiveChannel(
+                        identity = s(c, "identity", ""),
+                        name = s(c, "name", ""),
+                        group = s(c, "group", ""),
+                        groups = stringList(c.optJSONArray("groups")),
+                        logo = s(c, "logo", ""),
+                        number = c.optInt("number", 0),
+                        quality = s(c, "quality", ""),
+                        health = s(c, "health", "unknown"),
+                        error = s(c, "error", ""),
+                        now = c.optJSONObject("now")?.let { s(it, "title", "") }.orEmpty(),
+                        next = c.optJSONObject("next")?.let { s(it, "title", "") }.orEmpty(),
+                        inLineup = c.optBoolean("inLineup", false),
+                    ),
+                )
+            }
+        }
+        val lineup = root.optJSONObject("lineup")
+        val status1 = root.optJSONObject("status")
+        return LiveWall(
+            channels = channels,
+            only = stringList(lineup?.optJSONArray("only")),
+            order = stringList(lineup?.optJSONArray("order")),
+            hidden = stringList(lineup?.optJSONArray("hidden")),
+            groups = stringList(root.optJSONArray("groups")),
+            unlisted = root.optInt("unlisted", 0),
+            playlist = s(status1, "playlist", ""),
+            wallError = s(status1, "lastError", ""),
+        )
+    }
+
+    /** The channel wall this TV last showed, kept so Live opens on names instead of placeholders. */
+    fun rememberedWall(profileId: String): LiveWall? =
+        feed.peek(feedKey(profileId, "live"))?.let { wallOf(it) }
 
     /** One section row (Movies, Series), as a native grid instead of a WebView browse page. */
     fun row(profileId: String, rowId: String, done: (title: String, items: List<Item>?, error: String?) -> Unit) {
         request("/app/v1/row/" + enc(rowId), "profile=" + enc(profileId), "GET", null, 20000) { root, _, error ->
             if (root == null) { done(rowId, null, error); return@request }
+            feed.remember(feedKey(profileId, "row:$rowId"), root)
             done(
                 s(root, "title", rowId),
                 Item.list(root.optJSONArray("items")),
@@ -190,6 +295,12 @@ class BrowseApi(private val context: Context, private val prefs: Prefs) {
         }
     }
 
+    /** The section this television last showed: its label and the titles it carried. */
+    fun rememberedRow(profileId: String, rowId: String): Pair<String, List<Item>>? =
+        feed.peek(feedKey(profileId, "row:$rowId"))?.let {
+            s(it, "title", rowId) to Item.list(it.optJSONArray("items"))
+        }
+
     /**
      * The Game mode shelves (`GET /app/v1/games`). A game is not a title — it carries a play address
      * and a controller flag instead of sources — so this hands the raw rows over rather than forcing
@@ -197,9 +308,15 @@ class BrowseApi(private val context: Context, private val prefs: Prefs) {
      */
     fun games(done: (rows: JSONArray?, error: String?) -> Unit) {
         request("/app/v1/games", "", "GET", null, 12000) { root, _, error ->
+            if (root != null && (root.optJSONArray("rows")?.length() ?: 0) > 0) {
+                feed.remember(feedKey("", "games"), root)
+            }
             done(root?.optJSONArray("rows"), error)
         }
     }
+
+    /** The Game shelves this console last showed. */
+    fun rememberedGameRows(): JSONArray? = feed.peek(feedKey("", "games"))?.optJSONArray("rows")
 
     /** The household settings PIN: verify it, or change the lock (the current PIN is required). */
     fun unlockSettings(pin: String, done: (ok: Boolean, error: String?) -> Unit) {
@@ -759,8 +876,12 @@ class BrowseApi(private val context: Context, private val prefs: Prefs) {
                         }
                     }
                     if (status !in 200..299) {
-                        error = root?.optString("error", "")?.takeIf { it.isNotBlank() }
-                            ?: "The hub answered $status"
+                        // The backend's own word is often one technical token — `timeout` is what an
+                        // add-on host that sat on a request turns into. It goes to logcat as said; the
+                        // screen gets a sentence. Anything with real words in it ("wrong PIN", "too many
+                        // attempts") passes through untouched, because callers compare against those.
+                        error = honestHubWord(root?.optString("error", "").orEmpty())
+                            .takeIf { it.isNotBlank() } ?: "The hub answered $status"
                         // A short-lived settings capability is only useful while the server accepts
                         // it. Drop an expired/revoked proof immediately so the next protected visit
                         // reopens the PIN gate instead of repeatedly sending a known-bad token.
@@ -772,8 +893,11 @@ class BrowseApi(private val context: Context, private val prefs: Prefs) {
                     conn.disconnect()
                 }
             } catch (t: Throwable) {
-                Log.w(TAG, "native request $path failed", t)
-                error = t.message ?: "The hub is not answering"
+                // The technical word stays here, where it belongs. `SocketTimeoutException("timeout")`
+                // used to travel straight onto the middle of Home, which is the "timeout" the owner kept
+                // asking about.
+                Log.w(TAG, "native request $path failed: ${t.javaClass.simpleName}: ${t.message}", t)
+                error = honestTransport(t)
             }
             main.post { done(root, status, error) }
         }
@@ -816,5 +940,161 @@ class BrowseApi(private val context: Context, private val prefs: Prefs) {
             "movie", "series", "channel", "other" -> value.trim().lowercase()
             else -> "movie"
         }
+    }
+}
+
+/**
+ * A socket failure in the viewer's language. The word an exception carries — `timeout`,
+ * `ECONNREFUSED`, `Connection reset` — is a diagnostic for logcat, and it used to reach the middle of
+ * Home exactly as the socket said it (owner: "yeh 'timeout' ka kya error a raha hai"). The technical
+ * string stays in the warning line beside it; the screen gets a sentence with an action implied.
+ */
+internal fun honestTransport(t: Throwable): String = when {
+    t is SocketTimeoutException || t is java.io.InterruptedIOException ->
+        "Taking longer than usual \u2014 retrying"
+    t is java.net.UnknownHostException -> "The hub's address could not be found \u2014 retrying"
+    t is java.net.ConnectException -> "Nothing is answering at the hub \u2014 retrying"
+    t is javax.net.ssl.SSLException -> "The secure connection to the hub failed \u2014 retrying"
+    else -> "The hub is not answering \u2014 retrying"
+}
+
+/**
+ * A backend's one-word status is a socket failure wearing a body. Standalone and hub both say
+ * `timeout` when an add-on host sat on a request; the viewer reads that as a broken app. Any message
+ * with real words in it is passed through untouched, because it was written for them.
+ */
+internal fun honestHubWord(raw: String): String {
+    val w = raw.trim().lowercase(Locale.US)
+    if (w.length > 24) return raw
+    return when (w) {
+        "", "timeout", "timed out", "etimedout", "engine timeout", "upstream timeout" ->
+            if (w.isEmpty()) "" else "A source took too long to answer \u2014 retrying"
+        "unreachable", "econnrefused", "econnreset", "enotfound", "eai_again", "ehostunreach",
+        "socket hang up", "network", "offline" ->
+            "A source could not be reached \u2014 retrying"
+        else -> raw
+    }
+}
+
+/**
+ * The television's own memory of what its screens last showed, one file per page key under
+ * `filesDir/scenix/feed`. It holds the backend's answer — hub or loopback — exactly as it arrived, so a
+ * page can be painted from bytes this box already trusts rather than from an invention, and it survives
+ * a restart, which is why returning Home after the player or a cold start no longer costs the seconds of
+ * tonight's slowest add-on.
+ *
+ * Reading is synchronous and answered from memory after the first look at a key; writing is not: a page
+ * that just painted hands its body to one daemon writer thread, because a repaint must never wait on
+ * flash. A cold install has nothing here, which is what the placeholder rails are for.
+ */
+private class FeedMemory(appContext: Context) {
+
+    private val dir = File(File(appContext.filesDir, "scenix"), "feed").apply { mkdirs() }
+
+    /** Parsed bodies held between asks, plus which keys have already been looked for on disk. */
+    private val hits = HashMap<String, Pair<Long, JSONObject>>()
+    private val consulted = HashSet<String>()
+
+    private val writer = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "scenix-feed").apply { isDaemon = true }
+    }
+
+    /** The remembered body for a page, or null when this television never showed one. */
+    @Synchronized
+    fun peek(key: String): JSONObject? {
+        hits[key]?.let { return it.second }
+        if (consulted.contains(key)) return null
+        consulted.add(key)
+        val f = fileFor(key)
+        if (!f.isFile) return null
+        return try {
+            val wrapper = JSONObject(f.readText(Charsets.UTF_8))
+            val body = wrapper.optJSONObject("body") ?: return null
+            hits[key] = (wrapper.optLong("at", 0L) to body)
+            body
+        } catch (t: Throwable) {
+            // A half-written file from a TV that lost power mid-save is not worth keeping.
+            f.delete()
+            null
+        }
+    }
+
+    /** How old that memory is in ms; -1 when there is none. */
+    @Synchronized
+    fun ageOf(key: String): Long = hits[key]?.first?.let { System.currentTimeMillis() - it } ?: -1L
+
+    /** Keep a page's body. The write happens off the calling thread, after this returns. */
+    fun remember(key: String, body: JSONObject) {
+        val at = System.currentTimeMillis()
+        synchronized(this) { hits[key] = (at to body) }
+        val text = try {
+            JSONObject().put("key", key).put("at", at).put("body", body).toString()
+        } catch (t: Throwable) {
+            return
+        }
+        try {
+            writer.execute {
+                try {
+                    dir.mkdirs()
+                    val target = fileFor(key)
+                    val tmp = File(dir, nameFor(key) + ".tmp")
+                    tmp.writeText(text, Charsets.UTF_8)
+                    if (!tmp.renameTo(target)) {
+                        target.delete()
+                        tmp.renameTo(target)
+                    }
+                    trim()
+                } catch (t: Throwable) {
+                    Log.w(TAG, "feed memory write failed", t)
+                }
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "feed memory writer rejected", t)
+        }
+    }
+
+    /** A few dozen pages of shelf sets is more than any household browses; the coldest go first. */
+    @Synchronized
+    private fun trim() {
+        val files = dir.listFiles()?.filter { it.isFile && it.name.endsWith(".json") } ?: return
+        var bytes = totalBytes(files)
+        if (files.size <= MAX_FILES && bytes <= MAX_BYTES) return
+        for (f in files.sortedBy { it.lastModified() }) {
+            if (files.size <= MAX_FILES && bytes <= MAX_BYTES) break
+            bytes -= f.length()
+            f.delete()
+        }
+        // Anything this thread dropped from disk must be allowed to report a miss again.
+        consultDiskAgainAfterTrim()
+    }
+
+    /** After a trim, a key whose file was dropped must be allowed to report a miss again. */
+    private fun consultDiskAgainAfterTrim() {
+        val present = dir.list()?.toSet() ?: emptySet()
+        val dead = ArrayList<String>()
+        for (key in hits.keys.toList()) if (!present.contains(nameFor(key) + ".json")) dead.add(key)
+        for (key in dead) hits.remove(key)
+        consulted.clear()
+    }
+
+    private fun totalBytes(files: List<File>): Long = files.sumOf { it.length() }
+
+    private fun nameFor(key: String): String = try {
+        java.security.MessageDigest.getInstance("SHA-1")
+            .digest(key.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
+    } catch (t: Throwable) {
+        Integer.toHexString(key.hashCode())
+    }
+
+    private fun fileFor(key: String): File = File(dir, nameFor(key) + ".json")
+
+    private companion object {
+        /** The tag the browse client logs under, so one logcat filter catches both halves of a load. */
+        const val TAG = "ScenixBrowse"
+
+        /** A few dozen page keys at a few hundred KB each; more than any household's Home needs. */
+        const val MAX_FILES = 48
+        const val MAX_BYTES = 24L * 1024L * 1024L
     }
 }

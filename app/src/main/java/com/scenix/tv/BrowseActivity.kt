@@ -12,6 +12,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -1307,12 +1308,88 @@ class BrowseActivity : Activity() {
     }
 
     private fun loadHome() {
+        val started = android.os.SystemClock.elapsedRealtime()
+        // Paint first, ask second. Whatever this television showed this page last time goes on screen
+        // in the same step the page opens — the backend's own bytes, kept on the device — and the
+        // network answer then changes only the rails whose titles actually moved. A cold install has
+        // nothing remembered, so placeholder rails stand instead of a void.
+        homeTries = 0
+        val remembered = rememberedShelves()
+        paintedFromMemory = remembered != null && remembered.isNotEmpty()
+        if (paintedFromMemory) {
+            loaded = true
+            showSkeleton(false)
+            present(remembered!!, keepPlace = false)
+            Log.i(
+                TAG, "shelf-perf: ${sectionTag()} first-paint ms=" +
+                    (android.os.SystemClock.elapsedRealtime() - started) + " from=memory rows=" +
+                    remembered.size + " cards=" + remembered.sumOf { it.items.size } +
+                    " ageMs=" + api.rememberedAgeMs(profileId, if (section.isBlank()) "" else "row:$section")
+            )
+        } else {
+            showSkeleton(true)
+        }
+        askHome(started)
+    }
+
+    /** The last shelf set this page had, in the shape Home draws, or null when it never had one. */
+    private fun rememberedShelves(): List<BrowseRow>? {
+        if (section.isNotBlank()) {
+            val items = api.rememberedRow(profileId, section)?.second.orEmpty()
+            if (items.isEmpty()) return null
+            return deriveShelves(section, items).ifEmpty { null }
+        }
+        val rows = api.rememberedRows(profileId)
+        if (rows.isEmpty()) return null
+        return homeShelves(rows).ifEmpty { null }
+    }
+
+    private var paintedFromMemory = false
+
+    /** How many times this page has re-asked a backend that answered nothing. */
+    private var homeTries = 0
+
+    /** The shelf set currently on screen, as a structural stamp. */
+    private var shownStamp = ""
+
+    /** The hero slides the page was last laid out with. */
+    private var lastSlideIds: List<String> = emptyList()
+
+    /**
+     * Which rails and which titles a page is holding. Two equal stamps are the same page, so a fresh
+     * answer that stamps equal changes nothing on screen — no relayout, no moved ring, no flicker.
+     */
+    private fun stampOf(rows: List<BrowseRow>): String =
+        rows.joinToString(";") { row ->
+            "${row.id}:${row.title}:" + row.items.joinToString(",") { it.identity }
+        }
+
+    /**
+     * Whether a fresh answer can be poured into the page already standing there: the same rails, in the
+     * same order, under an unchanged billboard. When it can, each rail that moved rebinds on its own and
+     * everything else — the scroll position, the focused tile, the billboard mid-preview — is left alone.
+     */
+    private fun canUpdateInPlace(next: List<BrowseRow>): Boolean {
+        val adapter = browseAdapter ?: return false
+        if (slides.map { it.identity } != lastSlideIds) return false
+        return adapter.shelfIds() == next.map { it.id }
+    }
+
+
+    private fun sectionTag(): String = section.ifBlank { "home" }
+
+    /**
+     * Ask the backend for this page. Both halves of a section (its deep row and the filtered Home
+     * shelves it sits inside) are asked at once rather than in sequence — a slow add-on delays its own
+     * rail, not the whole page.
+     */
+    private fun askHome(started: Long) {
         if (section.isNotBlank()) {
             api.row(profileId, section) { _, items, _ ->
                 if (isFinishing || isDestroyed) return@row
                 if (!items.isNullOrEmpty()) {
                     loaded = true
-                    present(deriveShelves(section, items))
+                    presentFresh(deriveShelves(section, items), started)
                     return@row
                 }
                 // A hub need not carry generic movie/series rows for every profile — a kid
@@ -1335,11 +1412,11 @@ class BrowseActivity : Activity() {
                         }
                     }
                     if (pool.isEmpty()) {
-                        showSectionEmpty()
+                        homeAnsweredWithNothing(null)
                         return@load
                     }
                     loaded = true
-                    present(deriveShelves(section, pool.values.toList()))
+                    presentFresh(deriveShelves(section, pool.values.toList()), started)
                 }
             }
             return
@@ -1348,15 +1425,7 @@ class BrowseActivity : Activity() {
             if (isFinishing || isDestroyed) return@load
             if (rows == null) {
                 loaded = false
-                showSkeleton(false)
-                if (isGlassPack()) {
-                    status.visibility = View.GONE
-                    showEmpty("The hub is not answering",
-                        error ?: "Check that the hub is awake, then try again.")
-                } else {
-                    status.visibility = View.VISIBLE
-                    status.text = error ?: "The hub is not answering"
-                }
+                homeAnsweredWithNothing(error)
                 return@load
             }
             loaded = true
@@ -1373,60 +1442,146 @@ class BrowseActivity : Activity() {
                 wirePillFocus()
                 repaintLeftRail()
             }
-            // Live has a whole tab and a wall of its own; the Home shelves are for films and shows,
-            // so the old live strip is no longer parked on the front page.
-            val others = rows.filter {
-                it.id != "hero" && it.items.isNotEmpty() && it.id != "live" && it.card != "channel"
+            presentFresh(homeShelves(rows), started)
+        }
+    }
+
+    /**
+     * A fresh answer for the page, applied without moving the viewer. If the shelf set reads the same
+     * as what is already painted, nothing is rebuilt at all; when only some rails moved, only those
+     * rebind and the page keeps its scroll and the tile under the ring.
+     */
+    private fun presentFresh(shelves: List<BrowseRow>, started: Long) {
+        showSkeleton(false)
+        status.visibility = View.GONE
+        val stamp = stampOf(shelves)
+        if (stamp == shownStamp) {
+            Log.i(TAG, "shelf-perf: ${sectionTag()} refresh unchanged ms=" +
+                (android.os.SystemClock.elapsedRealtime() - started))
+            return
+        }
+        val adapter = browseAdapter
+        if (paintedFromMemory && adapter != null && canUpdateInPlace(shelves)) {
+            var moved = 0
+            for (row in shelves) {
+                if (!adapter.replaceShelf(row.id, row)) continue
+                moved++
             }
-            // The hub sometimes sends the hero as its own row and sometimes folds the featured
-            // titles into the first shelf. Either way Home opens on a hero — the viewer's first
-            // sight on this set is the featured title, never a bare shelf head. Its preview tiles
-            // now live *inside* the HeroComponent, so the data source does not become a duplicate
-            // Featured shelf below it.
-            val maxSlides = app.theme.token("hero", "maxItems", 5.0).toInt().coerceAtLeast(1)
-            // A slide with no artwork at all still gets a tile, but its selector square is an empty
-            // dark hole — the blank tiles in the Featured strip. Only titles with real art become
-            // slides; a hub row of artless items keeps its shelf but never becomes the hero.
-            fun pickSlides(items: List<Item>) =
-                items.filter { !it.backdrop.isNullOrBlank() || !it.poster.isNullOrBlank() }.take(maxSlides)
-            val heroRow = rows.firstOrNull { it.id == "hero" }
-            val shelves: List<BrowseRow>
-            if (heroRow != null && heroRow.items.isNotEmpty()) {
-                slides = pickSlides(heroRow.items)
+            shownStamp = stamp
+            Log.i(TAG, "shelf-perf: ${sectionTag()} refresh ms=" +
+                (android.os.SystemClock.elapsedRealtime() - started) +
+                " rails-updated=$moved/${shelves.size} kept-place=true")
+            return
+        }
+        shownStamp = stamp
+        present(shelves, keepPlace = paintedFromMemory)
+        Log.i(TAG, "shelf-perf: ${sectionTag()} refresh ms=" +
+            (android.os.SystemClock.elapsedRealtime() - started) + " relaid=true rows=${shelves.size}")
+    }
+
+    /**
+     * An ask that came back with nothing on it. A page already holding remembered shelves keeps them
+     * and says what is late in counted words; only a page that has never had content prints a sentence.
+     */
+    private fun homeAnsweredWithNothing(error: String?) {
+        showSkeleton(false)
+        if (paintedFromMemory) {
+            api.sourceHealth { health ->
+                if (isFinishing || isDestroyed || !paintedFromMemory) return@sourceHealth
+                status.visibility = View.VISIBLE
+                // Counted answers in the viewer's language. `timeout` — the word a socket threw, and the
+                // word that used to sit alone in the middle of Home — says nothing about what is late or
+                // how much of the library is still on its way.
+                status.text = health?.label() ?: "Still asking the sources"
+            }
+            Log.i(TAG, "shelf-perf: ${sectionTag()} answered-nothing err=${error ?: "empty"} kept=memory")
+            return
+        }
+        if (section.isNotBlank() && error == null) {
+            showSectionEmpty()
+            return
+        }
+        if (isGlassPack()) {
+            status.visibility = View.GONE
+            showEmpty("The hub is not answering",
+                error ?: "Check that the hub is awake, then try again.")
+        } else {
+            status.visibility = View.VISIBLE
+            status.text = error?.takeIf { it.isNotBlank() } ?: "The hub is not answering"
+        }
+        // Nothing remembered and nothing answered: the placeholders go back up and the page asks again
+        // on its own clock, so a source that was asleep fills the page without the viewer leaving it.
+        if (homeTries < MAX_HOME_TRIES && shownStamp.isEmpty()) {
+            homeTries++
+            val asked = section
+            Log.i(TAG, "shelf-perf: ${sectionTag()} retry=$homeTries/$MAX_HOME_TRIES in=${HOME_RETRY_MS}ms")
+            clock.postDelayed({
+                if (isFinishing || isDestroyed || section != asked || shownStamp.isNotEmpty()) return@postDelayed
+                status.visibility = View.GONE
+                showSkeleton(true)
+                askHome(android.os.SystemClock.elapsedRealtime())
+            }, HOME_RETRY_MS)
+        }
+    }
+    /**
+     * Compose one Home answer into the hero's slides and the shelves under it. A remembered set and a
+     * fresh one come through this same function, so the page is built identically whichever of them
+     * painted first — the viewer cannot tell a repaint from a first paint.
+     */
+    private fun homeShelves(rows: List<BrowseRow>): List<BrowseRow> {
+        // Live has a whole tab and a wall of its own; the Home shelves are for films and shows,
+        // so the old live strip is no longer parked on the front page.
+        val others = rows.filter {
+            it.id != "hero" && it.items.isNotEmpty() && it.id != "live" && it.card != "channel"
+        }
+        // The hub sometimes sends the hero as its own row and sometimes folds the featured
+        // titles into the first shelf. Either way Home opens on a hero — the viewer's first
+        // sight on this set is the featured title, never a bare shelf head. Its preview tiles
+        // now live *inside* the HeroComponent, so the data source does not become a duplicate
+        // Featured shelf below it.
+        val maxSlides = app.theme.token("hero", "maxItems", 5.0).toInt().coerceAtLeast(1)
+        // A slide with no artwork at all still gets a tile, but its selector square is an empty
+        // dark hole — the blank tiles in the Featured strip. Only titles with real art become
+        // slides; a hub row of artless items keeps its shelf but never becomes the hero.
+        fun pickSlides(items: List<Item>) =
+            items.filter { !it.backdrop.isNullOrBlank() || !it.poster.isNullOrBlank() }.take(maxSlides)
+        val heroRow = rows.firstOrNull { it.id == "hero" }
+        val shelves: List<BrowseRow>
+        if (heroRow != null && heroRow.items.isNotEmpty()) {
+            slides = pickSlides(heroRow.items)
+            shelves = others
+        } else {
+            val first = others.firstOrNull()
+            if (first == null) {
+                slides = emptyList()
                 shelves = others
             } else {
-                val first = others.firstOrNull()
-                if (first == null) {
-                    slides = emptyList()
-                    shelves = others
-                } else {
-                    slides = pickSlides(first.items)
-                    // If the first shelf supplied the hero, do not draw that same row again under
-                    // it. The hero owns its compact previews; subsequent rows remain browse rows.
-                    shelves = others.drop(1)
-                }
+                slides = pickSlides(first.items)
+                // If the first shelf supplied the hero, do not draw that same row again under
+                // it. The hero owns its compact previews; subsequent rows remain browse rows.
+                shelves = others.drop(1)
             }
-            // The console-style rail IS the home screen: two lonely tiles read as a broken strip,
-            // while the reference's launch rail spans the screen. When the hub's featured row is
-            // thin, the rail borrows the next titles the household actually has — real items, no
-            // invention — and the shelf below still shows them in full. The dual-card pack needs
-            // the same guarantee: two distinct titles, never one duplicated across both cards.
-            if (app.theme.homeLayout.hero in setOf(HomeLayoutSpec.Hero.FOCUSED_HUB,
-                    HomeLayoutSpec.Hero.DUAL_CARDS,
-                    HomeLayoutSpec.Hero.GLASS_CARDS,
-                    HomeLayoutSpec.Hero.KIDS_STAGE) &&
-                slides.size in 1 until maxSlides) {
-                val seen = slides.mapTo(HashSet()) { it.identity.ifBlank { it.title } }
-                for (row in others) {
-                    if (slides.size >= maxSlides) break
-                    slides = slides + row.items.filter {
-                        (!it.backdrop.isNullOrBlank() || !it.poster.isNullOrBlank()) &&
-                            seen.add(it.identity.ifBlank { it.title })
-                    }.take(maxSlides - slides.size)
-                }
-            }
-            present(shelves)
         }
+        // The console-style rail IS the home screen: two lonely tiles read as a broken strip,
+        // while the reference's launch rail spans the screen. When the hub's featured row is
+        // thin, the rail borrows the next titles the household actually has — real items, no
+        // invention — and the shelf below still shows them in full. The dual-card pack needs
+        // the same guarantee: two distinct titles, never one duplicated across both cards.
+        if (app.theme.homeLayout.hero in setOf(HomeLayoutSpec.Hero.FOCUSED_HUB,
+                HomeLayoutSpec.Hero.DUAL_CARDS,
+                HomeLayoutSpec.Hero.GLASS_CARDS,
+                HomeLayoutSpec.Hero.KIDS_STAGE) &&
+            slides.size in 1 until maxSlides) {
+            val seen = slides.mapTo(HashSet()) { it.identity.ifBlank { it.title } }
+            for (row in others) {
+                if (slides.size >= maxSlides) break
+                slides = slides + row.items.filter {
+                    (!it.backdrop.isNullOrBlank() || !it.poster.isNullOrBlank()) &&
+                        seen.add(it.identity.ifBlank { it.title })
+                }.take(maxSlides - slides.size)
+            }
+        }
+        return shelves
     }
 
     /** Rebuild the ordered D-pad path after an optional pill action (such as Live TV) appears. */
@@ -1572,11 +1727,17 @@ class BrowseActivity : Activity() {
         return panel
     }
 
-    private fun present(incoming: List<BrowseRow>) {
+    private fun present(incoming: List<BrowseRow>, keepPlace: Boolean = false) {
         // `debug.scenix.abl=rows=4` puts fewer shelves on Home. Same page, same tiles, fewer rows —
         // it is how the per-frame cost of the composition gets measured against its row count.
         val cap = PerfProbe.ablateInt("rows", 0)
         val shelves = if (cap > 0) incoming.take(cap) else incoming
+        // Where the viewer was standing, so a background answer that changes the page does not move them.
+        val manager = list.layoutManager as? LinearLayoutManager
+        val anchorPos = manager?.findFirstVisibleItemPosition() ?: -1
+        val anchorTop = if (manager != null && anchorPos >= 0) {
+            manager.findViewByPosition(anchorPos)?.top ?: 0
+        } else 0
         // A reachable backend with nothing in it is not a black page. Standalone with no add-ons
         // is the common case for a first install, so it explains itself and offers the one useful
         // action instead of leaving the viewer on an unexplained empty Home.
@@ -1596,6 +1757,12 @@ class BrowseActivity : Activity() {
         val adapter = BrowseAdapter(heroItem, ArrayList(shelves))
         browseAdapter = adapter
         list.adapter = adapter
+        if (keepPlace && manager != null && anchorPos >= 0) {
+            // A background answer relaid the page; the viewer stays exactly where they had scrolled.
+            manager.scrollToPositionWithOffset(anchorPos, anchorTop)
+        }
+        shownStamp = stampOf(shelves)
+        lastSlideIds = slides.map { it.identity }
         list.post { updateBrandFade() }
         list.postDelayed({ updateBrandFade() }, 600)
         // The billboard follows its own embedded preview tiles. It does not run by itself: a timer
@@ -1603,6 +1770,11 @@ class BrowseActivity : Activity() {
         // read as lag and fought focus.
         clock.removeCallbacks(rotateHero)
         rotationPaused = true
+        if (keepPlace) {
+            // A background answer redrawd the page; it does not move the ring. The viewer keeps the row
+            // they had scrolled to and the tile their thumb was already on.
+            return
+        }
         // Home opens on the billboard's Play button, the way a streaming service does: it is always
         // fully on screen, and LEFT/RIGHT on it walks the carousel. Landing on a Featured tile
         // instead meant that on a zoomed stage pack the rail was not laid out yet and focus was lost
@@ -1647,24 +1819,38 @@ class BrowseActivity : Activity() {
         val theme = app.theme
         val box = android.widget.LinearLayout(this).apply {
             orientation = android.widget.LinearLayout.VERTICAL
-            setPadding(theme.gutter, theme.px(560f), theme.gutter, 0)
+            // The placeholder page mirrors the real one: a billboard band where the hero sits and rails
+            // below it. It used to start far enough down that the placeholders sat under the fold, which
+            // is why a slow load looked like a blank page rather than a page building.
+            orientation = android.widget.LinearLayout.VERTICAL
+            setPadding(theme.gutter, theme.px(120f), theme.gutter, 0)
         }
-        val cardW = theme.px(280f)
-        val artH = theme.px(420f)
+        val cardW = theme.px(220f)
+        val artH = theme.px(320f)
+        val hair = maxOf(1, theme.px(1f))
+        box.addView(View(this).apply {
+            background = Views.rounded(theme.surface, theme.radius("hero", 14f), hair, theme.line)
+        }, android.widget.LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, theme.px(280f)
+        ).apply { bottomMargin = theme.px(34f) })
         for (r in 0 until 2) {
             box.addView(View(this).apply { background = Views.rounded(theme.surface, theme.px(6f)) },
-                android.widget.LinearLayout.LayoutParams(theme.px(300f), theme.px(22f)).apply {
-                    bottomMargin = theme.px(18f)
+                android.widget.LinearLayout.LayoutParams(theme.px(300f), theme.px(20f)).apply {
+                    bottomMargin = theme.px(14f)
                 })
             val rail = android.widget.LinearLayout(this).apply {
                 orientation = android.widget.LinearLayout.HORIZONTAL
             }
-            for (c in 0 until 5) rail.addView(View(this).apply {
-                background = Views.rounded(theme.surface2, theme.radius("card", 6f))
-            }, android.widget.LinearLayout.LayoutParams(cardW, artH).apply { marginEnd = theme.px(26f) })
+            val across = ((resources.displayMetrics.widthPixels - theme.gutter * 2 + theme.px(24f)) /
+                (cardW + theme.px(24f))).coerceAtLeast(3)
+            for (c in 0 until across) rail.addView(View(this).apply {
+                background = Views.rounded(
+                    theme.surface2, theme.radius("card", 6f), theme.px(1f), theme.line,
+                )
+            }, android.widget.LinearLayout.LayoutParams(cardW, artH).apply { marginEnd = theme.px(24f) })
             box.addView(rail, android.widget.LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, artH
-            ).apply { bottomMargin = theme.px(40f) })
+            ).apply { bottomMargin = theme.px(30f) })
         }
         skeleton = box
         host.addView(box, ViewGroup.LayoutParams(
@@ -1876,6 +2062,24 @@ class BrowseActivity : Activity() {
             notifyItemRemoved(at + first)
             notifyItemRangeChanged(first, shelves.size)
             return (at + first).coerceAtMost(itemCount - 1)
+        }
+
+        /** The rails this page is holding, in order. A refresh compares against these before it touches anything. */
+        fun shelfIds(): List<String> = shelves.map { it.id }
+
+        /**
+         * Pour a fresh rail into the slot that already holds it. Only that one row rebinds: the page's
+         * scroll position, the billboard, and the tile under the ring are not touched, so an update that
+         * arrives while the viewer is walking the shelves is felt as new titles appearing, not as Home
+         * rebuilding itself under their feet.
+         */
+        fun replaceShelf(rowId: String, next: BrowseRow): Boolean {
+            val at = shelves.indexOfFirst { it.id == rowId }
+            if (at < 0) return false
+            if (stampOf(listOf(shelves[at])) == stampOf(listOf(next))) return false
+            shelves[at] = next
+            notifyItemChanged(at + (if (hero != null) 1 else 0))
+            return true
         }
 
         override fun getItemCount(): Int = (if (hero != null) 1 else 0) + shelves.size
@@ -2100,6 +2304,18 @@ class BrowseActivity : Activity() {
         internal var liveSeen = false
         private const val TYPE_HERO = 1
         private const val TYPE_SHELF = 2
+
+        /** The prefix every load-timing line from this page carries, for an adb walk of the television. */
+        private const val TAG = "ScenixBrowse"
+
+        /**
+         * A first ask that answered nothing is asked again on this page's own clock, twice, six seconds
+         * apart. An add-on host that was asleep usually answers the second ask; making the viewer leave
+         * Home and come back to find out is what made the page feel broken. Two tries, because a hub that
+         * is genuinely down should still get its honest sentence, not an endless wait.
+         */
+        private const val MAX_HOME_TRIES = 2
+        private const val HOME_RETRY_MS = 6_000L
     }
 
     /**

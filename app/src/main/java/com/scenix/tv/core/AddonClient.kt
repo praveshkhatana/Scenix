@@ -152,7 +152,13 @@ class AddonClient(appContext: Context) {
     private val context = appContext.applicationContext
 
     private val dir = File(context.filesDir, "scenix/addon-cache").apply { mkdirs() }
-    private val pool = java.util.concurrent.Executors.newFixedThreadPool(2, ThreadFactory { r ->
+
+    /**
+     * Background refreshes run here while the page the viewer is looking at keeps its answer. Two
+     * threads were enough when a household had three sources; with a dozen installed, one slow host
+     * holding a thread means the rails behind it wait for a queue instead of fetching in parallel.
+     */
+    private val pool = java.util.concurrent.Executors.newFixedThreadPool(4, ThreadFactory { r ->
         Thread(r, "scenix-addon").apply { isDaemon = true }
     })
 
@@ -221,15 +227,38 @@ class AddonClient(appContext: Context) {
 
     private fun fileFor(url: String): File = File(dir, sha1(url) + ".json")
 
+    /** A cache entry as held in memory: the file it came from, and what that file said. */
+    private data class Cached(val stamp: String, val at: Long, val body: JSONObject?)
+
+    /**
+     * The parsed form of the entries a page is reading right now, smallest first out. One home build
+     * asks for the same catalog files over and over — once per shelf, then again for every Continue or
+     * My-list tile it can fill from what this TV already met — and each ask used to be a file read plus
+     * a JSON parse of up to two megabytes, with every other thread waiting on this lock while it
+     * happened. An entry leaves the memo when its file changes or goes away, so a refresh is still seen
+     * by the next ask; the memo itself is deliberately short, because this is a television's memory.
+     */
+    private val memo = object : LinkedHashMap<String, Cached>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: Map.Entry<String, Cached>): Boolean = size > MEMO_ENTRIES
+    }
+
     @Synchronized
     private fun readCache(url: String): Pair<Long, JSONObject?>? {
         val f = fileFor(url)
-        if (!f.isFile) return null
+        if (!f.isFile) {
+            memo.remove(url)
+            return null
+        }
+        val stamp = f.length().toString() + "@" + f.lastModified()
+        memo[url]?.let { if (it.stamp == stamp) return it.at to it.body }
         return try {
             val o = JSONObject(f.readText(Charsets.UTF_8))
-            o.optLong("at", 0L) to o.optJSONObject("body")
+            val entry = Cached(stamp, o.optLong("at", 0L), o.optJSONObject("body"))
+            memo[url] = entry
+            entry.at to entry.body
         } catch (t: Throwable) {
             f.delete()
+            memo.remove(url)
             null
         }
     }
@@ -241,11 +270,67 @@ class AddonClient(appContext: Context) {
             tmp.writeText(JSONObject().put("at", System.currentTimeMillis()).put("url", url).put("body", body).toString())
             val target = fileFor(url)
             if (!tmp.renameTo(target)) { target.delete(); tmp.renameTo(target) }
+            memo.remove(url)   // the next read reparses what was just written
         } catch (t: Throwable) {
             // A configured manifest path may contain source-specific configuration; it is never a
             // useful diagnostic to print it to a shared device log.
             Log.w(TAG, "add-on cache write failed", t)
         }
+        pruneIfNeeded()
+    }
+
+    /**
+     * One file per URL is a simple rule, and without any limit at all it slowly fills the flash of a TV
+     * that also stores its own library — a full disk is felt as an app that cannot remember anything
+     * between launches. Oldest entries go first, off the request thread, with room left so a normal
+     * browse never spends its time pruning.
+     */
+    private fun pruneIfNeeded() {
+        val files = try {
+            dir.listFiles()?.filter { it.isFile && it.name.endsWith(".json") } ?: return
+        } catch (t: Throwable) {
+            return
+        }
+        if (files.size <= MAX_CACHE_FILES) return
+        val oldest = files.sortedBy { it.lastModified() }.take(files.size - KEEP_CACHE_FILES)
+        try {
+            pool.execute {
+                var freed = 0L
+                var dropped = 0
+                for (f in oldest) {
+                    try {
+                        val url = urlOf(f)
+                        if (f.delete()) {
+                            freed += f.length()
+                            dropped++
+                            memo.remove(url)
+                        }
+                    } catch (t: Throwable) {
+                        // A file another thread is mid-rewriting is not worth a warning; the next ask re-reads it.
+                    }
+                }
+                Log.i(
+                    TAG, "shelf-perf: addon-cache pruned files=" + oldest.size +
+                        " kept=" + KEEP_CACHE_FILES + " freedKb=" + (freed / 1024L)
+                )
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "add-on cache prune rejected", t)
+        }
+    }
+
+    /** The URL a cache file was written for, read from its own header without parsing the whole body. */
+    private fun urlOf(f: File): String = try {
+        val head = f.readText(Charsets.UTF_8).take(4096)
+        val key = "\"url\":\""
+        val from = head.indexOf(key)
+        if (from < 0) "" else {
+            val start = from + key.length
+            val end = head.indexOf('"', start)
+            if (end < 0) "" else head.substring(start, end)
+        }
+    } catch (t: Throwable) {
+        ""
     }
 
     /**
@@ -258,14 +343,27 @@ class AddonClient(appContext: Context) {
         val safeUrl = publicEndpointFor(url, hubAuthorities())?.uri?.toString() ?: return null
         val hit = readCache(safeUrl)
         if (hit != null) {
-            val fresh = System.currentTimeMillis() - hit.first < ttlMs
+            val age = System.currentTimeMillis() - hit.first
+            val fresh = age < ttlMs
             if (fresh || !wait) {
-                if (!fresh) refresh(safeUrl)   // answer now, be right next time
+                if (!fresh) {
+                    // The page shows what this source said earlier tonight while the new answer is
+                    // fetched; `shelf-perf:` records that choice so a slow upstream is visible as a
+                    // served-but-older rail rather than a missing one.
+                    Log.i(TAG, "shelf-perf: addon served remembered host=${hostLabel(safeUrl)} ageMs=$age")
+                    refresh(safeUrl)   // answer now, be right next time
+                }
                 return hit.second
             }
         }
         if (!wait) { refresh(safeUrl); return null }
+        val started = System.currentTimeMillis()
         val body = fetchBounded(safeUrl)
+        Log.i(
+            TAG, "shelf-perf: addon waited host=${hostLabel(safeUrl)} ms=" +
+                (System.currentTimeMillis() - started) + " answered=" + (body != null) +
+                " kept=" + (body == null && hit != null)
+        )
         if (body != null) writeCache(safeUrl, body)
         return body ?: hit?.second
     }
@@ -616,6 +714,13 @@ class AddonClient(appContext: Context) {
         return keys.associateWith { (refusedUntil[it] ?: 0L) to (silentUntil[it] ?: 0L) }
     }
 
+    /** The source a cache line is about, with no path and none of the configuration a path may carry. */
+    private fun hostLabel(url: String): String = try {
+        java.net.URI(url).host ?: "?"
+    } catch (t: Throwable) {
+        "?"
+    }
+
     private fun sha1(s: String): String = try {
         MessageDigest.getInstance("SHA-1").digest(s.toByteArray(Charsets.UTF_8))
             .joinToString("") { "%02x".format(it) }
@@ -635,6 +740,13 @@ class AddonClient(appContext: Context) {
         /** How long a source that refused us stays marked as refusing, and one that never answered. */
         private const val REFUSAL_BACKOFF_MS = 60_000L
         private const val SILENCE_BACKOFF_MS = 30_000L
+
+        /** Parsed cache entries kept in memory while a page reads them. Short on purpose — this is a TV. */
+        private const val MEMO_ENTRIES = 12
+
+        /** Cache files on flash before pruning starts, and how many are left standing afterwards. */
+        private const val MAX_CACHE_FILES = 400
+        private const val KEEP_CACHE_FILES = 300
         private val URL_FIELD = Regex("\"url\"\\s*:\\s*\"([^\"]+)\"")
         private val AT_FIELD = Regex("\"at\"\\s*:\\s*(\\d+)")
 

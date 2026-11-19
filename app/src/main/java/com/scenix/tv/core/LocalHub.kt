@@ -1194,18 +1194,97 @@ class LocalHub private constructor(context: Context) {
     }
 
     fun homeJson(profileId: String?): JSONObject {
-        val rows = JSONArray(buildRows(profileId).map { rowJson(it) })
-        val out = JSONObject().put("rows", rows)
+        val started = android.os.SystemClock.elapsedRealtime()
+        // A shelf whose add-on is quiet tonight is one missing rail, not an empty home. The build has
+        // always been per-row tolerant; this keeps the page alive if the whole build goes wrong — a
+        // bad manifest, an out-of-memory mid-parse, anything. The last home page that had content is
+        // kept on disk per profile and served when this build has nothing to show.
+        val built = try {
+            buildRows(profileId)
+        } catch (t: Throwable) {
+            Log.w(TAG, "shelf-perf: home build threw profile=${profileId ?: "-"}", t)
+            emptyList()
+        }
+        val rowsJson = JSONArray(built.map { rowJson(it) })
+        val answered = built.any { it.items.isNotEmpty() }
+        var from = "built"
+        if (!answered) {
+            val kept = readHomeRowsJson(profileId)
+            if (kept != null && kept.length() > 0) {
+                for (i in 0 until kept.length()) rowsJson.put(kept.opt(i))
+                from = "remembered"
+            }
+        } else {
+            writeHomeSnapshot(profileId, rowsJson)
+        }
+        val out = JSONObject().put("rows", rowsJson)
         out.put("xxxEnabled", profileId?.let { readProfilePrefs(it).optBoolean("xxxEnabled", false) } ?: false)
         out.put("profileKids", profileId?.let { pid ->
             val p = profileList().firstOrNull { s(it, "id", "") == pid }
             p != null && (s(p, "kind", "").equals("kids", true) || p.optBoolean("isKids", false))
         } ?: false)
+        Log.i(
+            TAG, "shelf-perf: home ms=" + (android.os.SystemClock.elapsedRealtime() - started) +
+                " profile=${profileId ?: "-"} from=$from rows=" + rowsJson.length() +
+                " items=" + built.sumOf { it.items.size } +
+                " empty-rows=" + built.count { it.items.isEmpty() }
+        )
         return out
     }
 
+    /** Where this box keeps the last home page that had content, one file per profile. */
+    private fun homeSnapshotFile(profileId: String?): File =
+        File(File(data, "home"), slugOf(profileId.orEmpty().ifBlank { "default" }) + ".json")
+
+    /**
+     * The snapshot is written off the request thread and without ceremony: a home page that answered is
+     * the answer worth keeping for the next time an add-on refuses to reply, and nobody should wait on
+     * that write to see this one.
+     */
+    private fun writeHomeSnapshot(profileId: String?, rows: JSONArray) {
+        val f = homeSnapshotFile(profileId)
+        val body = JSONObject().put("at", System.currentTimeMillis()).put("rows", rows).toString()
+        Thread({
+            try {
+                f.parentFile?.mkdirs()
+                val tmp = File(f.parentFile, f.name + ".tmp")
+                tmp.writeText(body, Charsets.UTF_8)
+                if (!tmp.renameTo(f)) {
+                    f.delete()
+                    tmp.renameTo(f)
+                }
+            } catch (w: Throwable) {
+                Log.w(TAG, "shelf-perf: home snapshot write failed", w)
+            }
+        }, "scenix-home-snapshot").apply {
+            isDaemon = true
+            start()
+        }
+    }
+
+    private fun readHomeRowsJson(profileId: String?): JSONArray? = try {
+        val f = homeSnapshotFile(profileId)
+        if (!f.isFile) null
+        else JSONObject(f.readText(Charsets.UTF_8)).optJSONArray("rows")
+    } catch (t: Throwable) {
+        Log.w(TAG, "shelf-perf: home snapshot unreadable", t)
+        null
+    }
+
+    /**
+     * One shelf by id. When this build has nothing for it — an add-on quiet tonight, a build that threw —
+     * the rail this page served last time answers from the snapshot instead, so a section opens on what
+     * the viewer knows is there rather than on an empty shell.
+     */
     fun rowJson(rowId: String, profileId: String?): JSONObject? =
         buildRows(profileId).firstOrNull { it.id == rowId }?.let { rowJson(it) }
+            ?: readHomeRowsJson(profileId)?.let { rows ->
+                for (i in 0 until rows.length()) {
+                    val o = rows.optJSONObject(i) ?: continue
+                    if (o.optString("id") == rowId) return o
+                }
+                null
+            }
 
     fun searchJson(q: String, profileId: String?): JSONObject {
         val term = q.trim()
@@ -2941,6 +3020,7 @@ class LocalHub private constructor(context: Context) {
      */
     private fun buildRows(profileId: String?): List<LocalRow> {
         val out = ArrayList<LocalRow>()
+        val started = android.os.SystemClock.elapsedRealtime()
 
         // Featured / hero row: the best titles this box knows — newest releases first, with match
         // and rating stamped — designed to sit behind a hero plate on the home screen.
@@ -3037,12 +3117,26 @@ class LocalHub private constructor(context: Context) {
             .sortedByDescending { it.releasedAt }
         if (series.isNotEmpty()) out.add(LocalRow("series", "Series", "poster", 61, "all", series.take(300)))
 
+        // What tonight's sources actually did, counted per build. A rail that is missing because an
+        // add-on has not answered yet is a different fact from a home that has nothing in it, and the
+        // status line on the TV says the first one in counted words — "sources: 9/12" — never as a
+        // socket's complaint.
+        var asked = 0
+        var answered = 0
+        var silent = 0
         for (am in addonManifests()) {
             if (!am.has("catalog")) continue
             for (c in am.catalogs.take(MAX_CATALOGS_PER_ADDON)) {
                 val type = communityType(s(c, "type", "movie")) ?: continue
+                asked++
                 val metas = addons.catalog(am, type, s(c, "id", ""), "default", wait = false, ttlMs = ttlMs())
-                    ?: continue
+                if (metas == null) {
+                    // Nothing remembered for this rail and the source is not answering right now. It is
+                    // one missing shelf out of the page, and the count is what the status line reports.
+                    silent++
+                    continue
+                }
+                answered++
                 val items = itemsFromMetas(metas, am, type)
                 if (items.isEmpty()) continue
                 // Cinemeta's movie and series catalogs carry the same names ("Popular", "New"), and a
@@ -3085,7 +3179,17 @@ class LocalHub private constructor(context: Context) {
             }
             if (items.isNotEmpty()) merged.add(r.copy(items = items))
         }
-        merged.forEach { rememberLibrary(it.items) }
+        // One write for the whole page instead of one per rail. This is the step that puts tonight's
+        // titles into this box's own memory; rewriting a full library once per shelf was seconds of
+        // flash and JSON work spent before a single tile could be drawn.
+        val rememberedAt = System.currentTimeMillis()
+        rememberLibrary(merged.flatMap { it.items })
+        Log.i(
+            TAG, "shelf-perf: rows built ms=" + (android.os.SystemClock.elapsedRealtime() - started) +
+                " shelves=" + merged.size + " items=" + merged.sumOf { it.items.size } +
+                " sources-asked=$asked answered=$answered silent=$silent" +
+                " remember-ms=" + (System.currentTimeMillis() - rememberedAt)
+        )
         return merged.sortedBy { it.order }
     }
 
@@ -3840,16 +3944,48 @@ class LocalHub private constructor(context: Context) {
 
     private fun readProfilePrefs(who: String): JSONObject = readJson(prefStore).optJSONObject(who) ?: JSONObject()
 
-    private fun libraryItems(): List<Item> {
-        val map = readJson(libraryFile).optJSONObject("items") ?: return emptyList()
-        return map.keys().asSequence().mapNotNull { map.optJSONObject(it) }.map { Item.from(it) }.toList()
+    private fun libraryItems(): List<Item> = libraryMemo().items
+
+    /** A parsed `library.json` and the titles it holds, valid while the file's stamp is unchanged. */
+    private class LibraryMemo(val stamp: String, val root: JSONObject, val items: List<Item>)
+
+    private var libMemo: LibraryMemo? = null
+
+    private fun libraryRoot(): JSONObject = libraryMemo().root
+
+    /**
+     * The parsed `library.json`, kept between writes instead of re-read every time somebody asks what
+     * this TV has met. A home build reads it once per shelf and once more for every Continue or My-list
+     * tile it can fill from memory; on a full library that was the same megabytes read from flash and
+     * handed to the JSON parser a dozen times before a single tile appeared. The cached parse is thrown
+     * away by [writeJson] the moment anything writes the file, which is the only way it changes here.
+     */
+    private fun libraryMemo(): LibraryMemo = synchronized(lock) {
+        val stamp = libraryStamp()
+        val held = libMemo
+        if (held != null && held.stamp == stamp) return held
+        val root = readJson(libraryFile)
+        val map = root.optJSONObject("items")
+        val items = if (map == null) emptyList() else map.keys().asSequence()
+            .mapNotNull { map.optJSONObject(it) }
+            .map { Item.from(it) }
+            .toList()
+        LibraryMemo(stamp, root, items).also { libMemo = it }
+    }
+
+    /** Cheap identity for the memo: this box is the only writer, so size plus mtime is enough. */
+    private fun libraryStamp(): String = try {
+        if (!libraryFile.isFile) "absent"
+        else libraryFile.length().toString() + "@" + libraryFile.lastModified()
+    } catch (t: Throwable) {
+        "unknown"
     }
 
     private fun seedFromLibrary(identity: String): Item? =
-        readJson(libraryFile).optJSONObject("items")?.optJSONObject(identity)?.let { Item.from(it) }
+        libraryRoot().optJSONObject("items")?.optJSONObject(identity)?.let { Item.from(it) }
 
     private fun knownType(identity: String): String? =
-        readJson(libraryFile).optJSONObject("items")?.optJSONObject(identity)?.optString("type")?.takeIf { it.isNotBlank() }
+        libraryRoot().optJSONObject("items")?.optJSONObject(identity)?.optString("type")?.takeIf { it.isNotBlank() }
 
     /**
      * Remember what a shelf showed, so Continue watching and Recently added answer with the network
@@ -4039,6 +4175,10 @@ class LocalHub private constructor(context: Context) {
                 if (!tmp.renameTo(f)) {
                     f.delete()
                     tmp.renameTo(f)
+                }
+                if (f === libraryFile) {
+                    // The file moved underneath the memo; the next reader reparses it.
+                    libMemo = null
                 }
                 Unit
             } catch (t: Throwable) {
