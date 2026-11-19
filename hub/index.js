@@ -878,7 +878,13 @@ function makeCtx(profile, metaBudget) {
       const parts = known ? [known] : [];
       // Ask the addons together, not one after another: ten providers at 300 ms each made a cold
       // detail page a three-second wait, and the route's own budget then served nothing.
-      const askers = registry.providers.filter((p) => typeof p.meta === 'function');
+      // One exception, and it is an ownership question rather than a performance one: an identity a native
+      // provider minted out of its own list — a Live TV channel from this hub's playlist — belongs to that
+      // provider. The add-ons never published it, so they cannot answer for it, and their combined silence
+      // used to be reported as "the sources that carry this title are not answering right now".
+      const owner = nativeOwnerOf(identity);
+      const askers = (owner ? [owner] : registry.providers)
+        .filter((p) => typeof p.meta === 'function');
       const raw = askers.map((p) => Promise.resolve().then(() => p.meta(identity, hint)));
       const answers = await Promise.all(
         raw.map((pr, i) => withBudget(pr, metaBudget || 300, null, 'meta ' + askers[i].id)),
@@ -920,6 +926,7 @@ function makeCtx(profile, metaBudget) {
         // A detail page may spend one round trip so the picker is complete before anyone taps Play.
         // An addon that already answered from cache is not asked twice.
         for (const p of registry.providers) {
+          if (owner && p !== owner) continue; // an owned identity takes its copies from its owner alone
           if (typeof p.fetchStreams !== 'function') continue;
           if ((item.sources || []).some((s) => s._addon === p.id)) continue;
           const fresh = await withBudget(
@@ -965,9 +972,14 @@ function makeCtx(profile, metaBudget) {
  * ranked picker, and it is the only place that asks. Cache-only: sources() reads the addon's warmed
  * stream cache; the background warm is kicked separately so the next request has it.
  */
-async function contributeSources(item) {
+async function contributeSources(item, owner) {
   if (!item || !Array.isArray(item.sources)) return;
+  // A caller that did not name an owner gets one derived from the item: copies for an identity a native
+  // provider minted (a Live TV channel, a local file row) come from that provider, not from every add-on
+  // that speaks `stream`. `null` means "nobody owns it", which is the old fan-out and stays the default.
+  const who = owner === undefined ? nativeOwnerOf(item.identity || '') : owner;
   for (const p of registry.providers) {
+    if (who && p !== who) continue;
     if (typeof p.sources !== 'function') continue;
     const extra = await withBudget(
       Promise.resolve().then(() => p.sources(item)), SOURCE_BUDGET_MS, [], 'sources ' + p.id,
@@ -1396,6 +1408,24 @@ function addonManifest() {
 function claimsPrefix(p, id) {
   const prefixes = (p.legacy && p.legacy.idPrefixes) || [];
   return prefixes.some((prefix) => String(id).startsWith(prefix));
+}
+
+/**
+ * The native provider that minted this identity itself, if one did.
+ *
+ * A live TV channel is not a title somebody else indexes: its id comes out of this hub's own playlist —
+ * `inlive___…` on the compat rails, `norm:<slug>` on the hub contract (`providers/live-tv.js`). So this hub
+ * is the source of record for it, exactly as the app's own `LocalHub` resolves the channels it publishes.
+ * Measured before this existed: a press on a channel that streams fine through `/stream/tv/<id>.json` went
+ * to the video add-ons instead, and `/app/v1/play` answered 404 `upstream-unavailable` naming demo-arcade
+ * and torrentio — sources that never carried the title in the first place.
+ */
+function nativeOwnerOf(identity) {
+  const id = String(identity || '');
+  if (!id) return null;
+  return registry.providers.find((p) =>
+    p.native === true && ((p.namespaces || []).some((n) => id.startsWith(n)) || claimsPrefix(p, id))
+  ) || null;
 }
 
 // ---- HTTP ------------------------------------------------------------------------------------------

@@ -783,6 +783,12 @@ module.exports = {
   native: true,
   kind: 'channel',
   priority: 10,
+  /**
+   * The identity namespaces this provider owns outright, because it minted them from its own playlist:
+   * `norm:<slug>` on the hub contract, `inlive___…` on the compat rails. `/app/v1` uses this to settle an
+   * identity locally instead of asking add-ons that never published it (index.js `nativeOwnerOf`).
+   */
+  namespaces: ['norm:', ID_PREFIX],
 
   // Hub-side warmup: /app/v1 never waits on the network, it reads whatever this holds.
   start() {
@@ -884,8 +890,19 @@ module.exports = {
   },
 
   async meta(identity) {
-    if (!identity || !String(identity).startsWith('norm:')) return null;
-    const list = channels.filter((c) => identityForName(c.name) === identity);
+    // One channel leaves this provider under two names, and both have to resolve here. `norm:<slug>` is
+    // the hub-contract identity (`identityForName`) that the rail, the hidden list and the health ledger
+    // key on. `inlive___…` is the compat id this same file mints for every playlist row (parse, line 320),
+    // and it is what `/catalog/tv/in_live.json` puts on the tile a viewer presses — so a press on a
+    // channel that plays perfectly through the compat route used to find nothing here, fall through to the
+    // video add-ons, and come back as "the sources that carry this title are not answering right now".
+    // An identity this hub published is this hub's to name: match it in whichever namespace it arrived in.
+    if (!identity) return null;
+    const id = String(identity);
+    let list;
+    if (id.startsWith(ID_PREFIX)) list = channels.filter((c) => c.id === id);
+    else if (id.startsWith('norm:')) list = channels.filter((c) => identityForName(c.name) === id);
+    else return null;
     return list.length ? hubItems(list)[0] : null;
   },
 
