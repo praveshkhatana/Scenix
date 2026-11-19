@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Intent
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
@@ -38,8 +39,14 @@ import androidx.media3.exoplayer.source.MergingMediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.exoplayer.source.SingleSampleMediaSource
 import androidx.media3.ui.AspectRatioFrameLayout
+import androidx.recyclerview.widget.GridLayoutManager
+import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.recyclerview.widget.RecyclerView
 import androidx.media3.ui.PlayerView
 import com.scenix.tv.core.AppContext
+import com.scenix.tv.core.Item
+import com.scenix.tv.core.Progress
+import com.scenix.tv.core.Screens
 import com.scenix.tv.core.Focus
 import com.scenix.tv.core.Views
 import com.scenix.tv.core.YtCard
@@ -83,6 +90,9 @@ class YouTubeActivity : Activity() {
     private var player: ExoPlayer? = null
     private lateinit var app: AppContext
     private val tube by lazy { YouTubeTubePlugin(applicationContext) }
+    /** The hub's read-only browse API. The shelf tile needs it for its artwork queue and its long-press
+     *  sheet; ScenixTube's own content never travels through it. */
+    private val api by lazy { BrowseApi(applicationContext, (application as ScenixApp).prefs) }
 
     /** Which half of this screen is on top; BACK from the player returns to the grid, not out. */
     private var mode = MODE_BROWSE
@@ -156,15 +166,29 @@ class YouTubeActivity : Activity() {
     /** A band's root view, so an empty band can step out of the layout instead of holding a row open. */
     private val railBands = LinkedHashMap<String, View>()
 
-    /** The tile width the bands draw at: the player's small geometry, or the home page's shelf size. */
-    private var railTileW = 0
+    /** The grid the search answers and a chosen section fill, when the hub's rail is not being used. */
+    private var feedRail: RecyclerView? = null
 
-    // One press of LEFT/RIGHT steps a few seconds; holding the key covers a minute per step, because
-    // crossing a twenty minute clip at ten seconds a press is a hundred presses.
-    private val seekFineMs = 10_000L
-    private val seekCoarseMs = 60_000L
+    // One press of LEFT/RIGHT steps the fine jump, a held key the coarse one. Both are the hub player's own
+    // numbers, read from the active pack (`player.seekBackMs` / `player.seekForwardMs`), so the console pack's
+    // 10 s and 30 s are what a viewer feels here too and a pack that measures them differently moves this
+    // screen with it. Crossing a twenty minute clip at one step a press is still a hundred presses, which is
+    // why a held key switches to the coarse step from the third repeat on.
+    private val seekFineMs get() = app.theme.seekBackMs.toLong()
+    private val seekCoarseMs get() = app.theme.seekForwardMs.toLong()
+
+    /** How long the overlay waits over a playing clip before stepping out — the pack's player number. */
+    private val controlsHideMs
+        get() = app.theme.token("player", "controlsHideMs", 6000.0).toInt().coerceAtLeast(2000)
+
+    /** The chrome's in/out fades, in the pack's own animation family rather than in literals. */
+    private fun chromeFadeMs(showing: Boolean): Long = app.theme.token(
+        "anim", if (showing) "controlsFadeInMs" else "controlsFadeOutMs",
+        if (showing) 220.0 else 360.0,
+    ).toLong().coerceAtLeast(0L)
     private var signInOpen = false
     private var pendingCode: TubeAuth.DeviceCode? = null
+    private var pollAttempts = 0
     private var pollTask: Runnable? = null
     private var signInQrRow: View? = null
     /** A newer code or a closed sheet drops whatever an older poll was still doing. */
@@ -220,7 +244,20 @@ class YouTubeActivity : Activity() {
 
     /** Rails under the player, in the order a viewer is meant to read them. */
     private val railKeys = ArrayList<String>()
-    private val railRows = LinkedHashMap<String, LinearLayout>()
+    /**
+     * The rails themselves. Each one is the hub's own shelf adapter — [ShelfAdapter] is "the one card every
+     * look at a title uses", and its geometry comes from `spacing.posterWidth/posterHeight`, `radii.card`,
+     * `spacing.captionBlock` and the pack's `card`/`rows` choices — so ScenixTube's tiles are the same tile
+     * Home, Search and My List draw under whichever theme is active, instead of a second drawing of it.
+     */
+    private val railRails = LinkedHashMap<String, RecyclerView>()
+    /** The card a rail tile is showing, by video id, so the hub tile can route back into the tube player. */
+    private val tubeCards = HashMap<String, YtCard>()
+    /** Which band the thumb last stood in, and on which view: what makes UP/DOWN mean "one band over". */
+    private var lastRailTile: View? = null
+    private var lastRailKey: String = ""
+    /** The stage this home opens with, built from the clip this television stopped last. */
+    private var heroView: View? = null
     private val railNotes = LinkedHashMap<String, TextView>()
     private var railsScroll: ScrollView? = null
     /** The slot the band list lives in, so the set can be rebuilt when sign-in state changes. */
@@ -283,7 +320,7 @@ class YouTubeActivity : Activity() {
         stopTick()
         chrome = null; menuHolder = null; menuKind = ""; seekLine = null
         titleOverlay = null; railsScroll = null; playerFrame = null; railsHost = null
-        railRows.clear(); railNotes.clear(); railKeys.clear(); railBands.clear()
+        railNotes.clear(); railKeys.clear(); railBands.clear()
         copyChoices = emptyList(); pendingStartMs = -1L
         playingCard = null
         cancelPoll(); pendingCode = null; signInOpen = false
@@ -296,25 +333,34 @@ class YouTubeActivity : Activity() {
 
         // Tile geometry comes from the active pack so this grid matches every other rail; a 16:9
         // poster because YouTube thumbnails are 16:9, not the tall posters the film rails use.
-        tileW = theme.px(theme.packInt("ytTileWidth", 400).toFloat())
-        tileGap = theme.px(theme.packInt("ytTileGap", 24).toFloat())
-        artH = tileW * 9 / 16
+        // The grid's measure is the pack's poster card, not a size chosen for this page: `cards.poster`
+        // declares the width and the aspect every other collection page lays its tiles out on.
+        tileW = if (app.theme.rowStyle == "landscape") app.theme.space("posterWidth", 480f)
+        else app.theme.posterTilePx().first
+        tileGap = app.theme.space("gap", 24f)
+        artH = if (app.theme.rowStyle == "landscape") app.theme.space("posterHeight", 270f)
+        else app.theme.posterTilePx().second
 
+        // The ground every other page in Scenix stands on — the pack's own wall, the same drawable
+        // Settings, Browse and Detail read. A flat bg fill here was half of why this page looked like a
+        // different app: the console pack paints a lit navy stage behind its rails, and it showed nowhere
+        // in ScenixTube.
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(theme.bg)
-            setPadding(theme.gutter, theme.px(34f), theme.gutter, 0)
+            background = Screens.wall(app) ?: ColorDrawable(theme.bg)
+            setPadding(0, theme.space("railTopGap", 18f), 0, 0)
             isFocusable = false
         }
 
         val head = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
+            setPadding(theme.gutter, 0, theme.gutter, 0)
         }
         // The door to the menu sits top-left, where a viewer already looks for it in YouTube.
         head.addView(actionChip("Menu") { openGuide() }, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
-        ).apply { marginEnd = theme.px(26f) })
+        ).apply { marginEnd = theme.space("buttonGap", 20f).toFloat().toInt() })
         head.addView(Views.text(app, "h2", 38f, theme.ink, "ScenixTube", bold = true))
         head.addView(actionChip("Search") { askSearch() }, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
@@ -327,7 +373,7 @@ class YouTubeActivity : Activity() {
         root.addView(head, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
 
-        statusLine = Views.text(app, "liMeta", 20f, theme.ink2,
+        statusLine = Views.text(app, "sub", 20f, theme.ink2,
             lastNote.ifBlank {
                 if (query.isNotBlank()) "Search: $query"
                 else "Ad-free, no account. Menu holds ScenixTube's sections; BACK returns to Scenix."
@@ -337,7 +383,10 @@ class YouTubeActivity : Activity() {
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
         ).apply { topMargin = theme.px(10f) })
 
-        val chips = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val chips = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(theme.gutter, 0, theme.gutter, 0)
+        }
         chipFor.clear()
         for (cat in tube.feedCategories()) addCategoryChip(chips, cat)
         val chipScroll = HorizontalScrollView(this).apply {
@@ -357,17 +406,26 @@ class YouTubeActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             clipChildren = false
             clipToPadding = false
-            setPadding(0, theme.space("shelfGapV", 22f), 0, theme.space("shelfPadBottom", 48f))
+            setPadding(0, 0, 0, theme.space("listGap", 10f))
         }
-        railKeys.clear(); railRows.clear(); railNotes.clear(); railBands.clear()
-        // Shelf tiles come from the pack, not from the player's small geometry: big enough that the row
-        // under it is cut off by the fold, which is what tells a viewer the page continues.
-        railTileW = theme.px(theme.packInt("ytShelfTileWidth", 340).toFloat())
+        railKeys.clear(); railRails.clear(); railNotes.clear(); railBands.clear()
+        tubeCards.clear()
+        // The home page opens the way the pack's own home does: a full-bleed stage carrying one featured
+        // clip, then the rails beneath it. The stage is fed from ScenixTube's own record — the clip this
+        // television stopped last, else the most recent history card — so it is never a blank rectangle and
+        // never needs a network round trip before the page can paint.
+        heroView = buildHeroCard()
+        heroView?.let {
+            shelfCol.addView(it, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        }
+        // Tiles are the hub's tile at the pack's poster size, so the band under a rail is cut off by the
+        // fold — which is what tells a viewer the page continues.
         for (key in railOrder()) {
             railKeys.add(key)
             shelfCol.addView(railBlock(key), LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = theme.space("shelfBandGap", 14f) })
+            ).apply { topMargin = theme.space("rowGap", 38f) })
         }
         val shelves = ScrollView(this).apply {
             isVerticalScrollBarEnabled = false
@@ -441,10 +499,14 @@ class YouTubeActivity : Activity() {
      */
     private fun buildGuide(): FrameLayout {
         val theme = app.theme
-        val width = theme.px(340f)
+        // The panel's measure is the pack's, not a number this file invented: the console pack declares a
+        // 580 canvas-px menu column and a 18 canvas-px corner, so that is the door that opens here.
+        val width = theme.px(theme.token("menu", "width", 580.0).toFloat())
 
         val scrim = View(this).apply {
-            setBackgroundColor(Color.argb(170, 0, 0, 0))
+            // The same veil the hub's pickers stand behind, so an open menu dims the page by the amount the
+            // pack asked for instead of by a black wash chosen per screen.
+            setBackgroundColor(Screens.dimColor(app))
             visibility = View.GONE
             isClickable = true
             setOnClickListener { closeGuide() }
@@ -453,22 +515,24 @@ class YouTubeActivity : Activity() {
 
         val panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.argb(245, 9, 10, 14))
-            setPadding(theme.px(24f), theme.px(26f), theme.px(18f), theme.px(24f))
+            background = Screens.modalFill(app)
+            setPadding(theme.space("panelPad", 30f), theme.space("panelPadV", 26f),
+                theme.space("panelPad", 30f), theme.space("panelPadV", 26f))
             visibility = View.GONE
             translationX = -width.toFloat()
-            elevation = theme.px(18f).toFloat()
+            elevation = theme.focusElevationPx.toFloat()
         }
         panel.addView(LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            addView(Views.text(app, "li", 20f, theme.ink2, "SCENIXTUBE", bold = true).apply {
-                letterSpacing = 0.18f
-            }, LinearLayout.LayoutParams(
+            // The page name in the voice every other page uses for a section head: `rowTitle` type, opened
+            // out by the same tracking. A different word-size per screen is how a page stops looking themed.
+            addView(Views.text(app, "rowTitle", 28f, theme.colorOr("rowInk", theme.ink), "ScenixTube",
+                bold = true).apply { letterSpacing = 0.16f }, LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         }, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-        ).apply { bottomMargin = theme.px(20f) })
+        ).apply { bottomMargin = theme.space("captionGap", 12f) })
 
         guideRows.clear()
         panel.addView(guideRow("Scenix Home", R.drawable.brand_mark, brand = true) { leaveToScenix() },
@@ -490,21 +554,29 @@ class YouTubeActivity : Activity() {
     }
 
     private fun rowParams(): LinearLayout.LayoutParams = LinearLayout.LayoutParams(
-        ViewGroup.LayoutParams.MATCH_PARENT, app.theme.px(66f)
-    ).apply { bottomMargin = app.theme.px(4f) }
+        ViewGroup.LayoutParams.MATCH_PARENT,
+        theme_rowHeight()
+    ).apply { bottomMargin = app.theme.space("panelRowGap", 10f) }
+
+    /** One menu row's height, from the pack's panel geometry rather than from a constant here. */
+    private fun theme_rowHeight(): Int =
+        app.theme.px(app.theme.token("panel", "rowHeight", 70.0).toFloat())
 
     /** One menu row: mark or icon on the left, label beside it, the shared halo when focused. */
     private fun guideRow(label: String, iconRes: Int, brand: Boolean = false, onPress: () -> Unit): View {
         val theme = app.theme
-        val radius = theme.px(12f)
+        // A menu row is a list row: the shared plate (`listItem` radius, the pack's `listFill` and its focused
+        // fill, `listItem` height) rather than a white pill painted per screen.
+        val radius = Screens.listRadius(app)
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(theme.px(16f), 0, theme.px(16f), 0)
+            minimumHeight = Screens.listHeight(app)
+            setPadding(theme.space("panelPad", 30f) / 2, 0, theme.space("panelPad", 30f) / 2, 0)
             isFocusable = true
             isClickable = true
             contentDescription = label
-            background = Views.rounded(Color.TRANSPARENT, radius)
+            background = Screens.rowFill(app)
         }
         val icon = ImageView(this).apply {
             setImageResource(iconRes)
@@ -526,17 +598,20 @@ class YouTubeActivity : Activity() {
             onClick = { chooseGuide(onPress) },
             onFocus = { focused ->
                 if (focused) {
-                    row.background = Views.rounded(Color.WHITE, radius)
+                    row.background = Screens.rowFillFocused(app) ?: Screens.rowFill(app)
                 } else {
                     paintGuideRows()
                 }
+                // The focused plate carries the pack's own hover surface and its ink, so a lit row is the
+                // hub's lit row; only the Scenix mark keeps its brand colour through the change.
+                val onPlate = theme.colorOr("listInkFocused", theme.ink)
                 for (i in 0 until row.childCount) {
                     val c = row.getChildAt(i)
                     if (c is ImageView) c.setColorFilter(
-                        if (focused) Color.BLACK else if (brand) theme.brand else theme.ink2,
+                        if (focused) theme.brand else if (brand) theme.brand else theme.ink2,
                         android.graphics.PorterDuff.Mode.SRC_IN)
                     if (c is TextView) c.setTextColor(
-                        if (focused) Color.BLACK else if (brand) theme.brand else theme.ink)
+                        if (focused) onPlate else if (brand) theme.brand else theme.ink)
                 }
             },
             // While the menu is up the arrows belong to the menu. LEFT must not run Android's default
@@ -579,14 +654,14 @@ class YouTubeActivity : Activity() {
      */
     private fun paintGuideRows() {
         val theme = app.theme
-        val radius = theme.px(12f)
+        val radius = Screens.listRadius(app)
         val wanted = if (query.isNotBlank()) "Search" else labelFor(category)
         for (row in guideRows) {
             if (row.isFocused) continue
-            row.background = Views.rounded(
-                if (row.contentDescription == wanted) theme.surface2 else Color.TRANSPARENT,
-                radius, theme.px(1f), if (row.contentDescription == wanted) theme.line else Color.TRANSPARENT
-            )
+            // The row that names the page this screen is showing wears the pack's list plate; every other
+            // row sits on nothing. Both are the shared fill so a marked row matches a marked row elsewhere.
+            row.background = if (row.contentDescription == wanted) Screens.rowFill(app)
+            else Views.rounded(Color.TRANSPARENT, Screens.listRadius(app))
         }
     }
 
@@ -598,7 +673,8 @@ class YouTubeActivity : Activity() {
         paintGuideRows()
         guideScrim?.visibility = View.VISIBLE
         panel.visibility = View.VISIBLE
-        panel.animate().translationX(0f).setDuration(180L).start()
+        panel.animate().translationX(0f)
+            .setDuration(app.theme.token("anim", "screenFadeMs", 180.0).toLong()).start()
         // The door opens on its first row — the way out — so a lost viewer finds it without hunting.
         guideRows.firstOrNull()?.post {
             if (guideOpen && !isFinishing && !isDestroyed) guideRows.firstOrNull()?.requestFocus()
@@ -611,7 +687,8 @@ class YouTubeActivity : Activity() {
         guideOpen = false
         guideScrim?.visibility = View.GONE
         val width = panel.width.takeIf { it > 0 } ?: app.theme.px(340f)
-        panel.animate().translationX(-width.toFloat()).setDuration(160L).withEndAction {
+        panel.animate().translationX(-width.toFloat())
+            .setDuration(app.theme.token("anim", "screenFadeMs", 180.0).toLong()).withEndAction {
             if (!guideOpen) panel.visibility = View.GONE
         }.start()
         guideReturn?.takeIf { it.isAttachedToWindow }?.requestFocus()
@@ -640,12 +717,16 @@ class YouTubeActivity : Activity() {
         if (sp.getBoolean(PREF_YT_HINT, false)) return
         sp.edit().putBoolean(PREF_YT_HINT, true).apply()
 
-        val hint = Views.text(app, "badge", 17f, Color.WHITE, "BACK returns to Scenix",
-            bold = true, gravity = Gravity.CENTER).apply {
-            setPadding(theme.px(24f), theme.px(13f), theme.px(24f), theme.px(13f))
-            background = Views.rounded(Color.argb(225, 8, 9, 12), theme.px(999f),
-                theme.px(1f), Color.argb(140, 255, 255, 255))
-            setShadowLayer(theme.px(6f).toFloat(), 0f, 0f, Color.BLACK)
+        // The pack's own panel grammar, because this plate sits over video and not over a page: what is
+        // readable about a surface is the pack's business, not this file's.
+        val hint = Views.text(app, "chip", 19f, theme.colorOr("chromeInk", Color.WHITE),
+            "BACK returns to Scenix", bold = true, gravity = Gravity.CENTER).apply {
+            setPadding(theme.space("chipPadX", 20f), theme.space("chipPadY", 11f),
+                theme.space("chipPadX", 20f), theme.space("chipPadY", 11f))
+            background = Views.rounded(
+                theme.colorOr("panelScrim", scrim(theme.bg, 225)), theme.radius("chip", 999f),
+                theme.px(1f), theme.colorOr("listStroke", scrim(Color.WHITE, 140)))
+            setShadowLayer(theme.focusElevationPx / 3f, 0f, 0f, scrim(theme.bg, 230))
             // A label the remote should never stop on: it says something, it does nothing.
             isFocusable = false
             isClickable = false
@@ -742,6 +823,7 @@ class YouTubeActivity : Activity() {
 
     /** Home shows shelves, search shows the grid. Only one of them is ever on screen. */
     private fun showGrid(searching: Boolean) {
+        heroView?.visibility = if (searching) View.GONE else View.VISIBLE
         shelvesScroll?.visibility = if (searching) View.GONE else View.VISIBLE
         gridScroll?.visibility = if (searching) View.VISIBLE else View.GONE
     }
@@ -851,7 +933,11 @@ class YouTubeActivity : Activity() {
         return ((usable + tileGap) / (tileW + tileGap)).coerceAtLeast(1)
     }
 
-    /** Paint the grid: rows of equal-width cards, D-pad up/down walking rows by geometry. */
+    /**
+     * Paint the grid: the hub's own tile, laid out in rows of equal width by the same adapter every other
+     * collection page uses, so a search result here and one in the hub are cut from the same cloth — same
+     * corner, same caption block, same glow when the thumb lifts a tile.
+     */
     private fun renderFeed() {
         val box = feedBox ?: return
         val theme = app.theme
@@ -859,107 +945,35 @@ class YouTubeActivity : Activity() {
         if (cards.isEmpty()) {
             box.addView(emptyState(), LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = theme.px(40f) })
+            ).apply { topMargin = theme.space("rowGap", 38f) })
             return
         }
-        val cols = columns()
-        var i = 0
-        while (i < cards.size) {
-            val row = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                clipChildren = false
-                clipToPadding = false
-            }
-            for (j in 0 until cols) {
-                val card = cards.getOrNull(i + j) ?: break
-                // The left-hand column answers LEFT with the menu, the way YouTube's TV grid does;
-                // every other arrow belongs to Android's focus search, which walks rows by geometry.
-                row.addView(makeCard(card, j == 0))
-            }
-            box.addView(row)
-            i += cols
+        val items = cards.map { card ->
+            tubeCards[card.videoId] = card
+            bandOf[card.videoId] = "feed"
+            Item(
+                identity = card.videoId, type = "video", title = card.title,
+                poster = card.thumb.ifBlank { null }, backdrop = card.thumb.ifBlank { null },
+            )
         }
-        // Land the thumb on the first card so the remote has somewhere to go immediately.
-        (box.getChildAt(0) as? ViewGroup)?.let { first ->
-            (first.getChildAt(0))?.requestFocus()
-        }
-    }
-
-    /** One card: 16:9 poster, two title lines, one meta line — focus lifts it like every other tile. */
-    private fun makeCard(card: YtCard, leftEdge: Boolean = false): View {
-        val theme = app.theme
-        val w = tileW
-        val radius = theme.px(6f)
-        val pad = theme.focusGlowInsetSm
-        val copyH = theme.px(74f)
-        val totalH = artH + copyH
-
-        val root = FrameLayout(this).apply {
-            id = View.generateViewId()
-            isFocusable = true
-            isClickable = true
+        val rail = RecyclerView(this).apply {
+            layoutManager = GridLayoutManager(this@YouTubeActivity, columns())
+            itemAnimator = null
             clipChildren = false
             clipToPadding = false
-            contentDescription = "${card.title}. Play"
-            layoutParams = LinearLayout.LayoutParams(w, totalH).apply {
-                marginEnd = tileGap; topMargin = tileGap
-            }
+            setPadding(theme.gutter, theme.space("railGlowPad", 44f), theme.gutter,
+                theme.space("railGlowPad", 44f))
+            adapter = ShelfAdapter(this@YouTubeActivity, tubeHost,
+                BrowseRow("feed", labelFor(category), "poster", items))
         }
-        val halo = View(this)
-        root.addView(halo, FrameLayout.LayoutParams(w + pad * 2, totalH + pad * 2).apply {
-            leftMargin = -pad; topMargin = -pad
-        })
-        val art = ImageView(this).apply {
-            scaleType = ImageView.ScaleType.CENTER_CROP
-            setBackgroundColor(theme.surface2)
-            clipToOutline = true
-            outlineProvider = object : android.view.ViewOutlineProvider() {
-                override fun getOutline(v: View, o: android.graphics.Outline) {
-                    o.setRoundRect(0, 0, v.width, v.height, radius.toFloat())
-                }
-            }
-        }
-        root.addView(art, FrameLayout.LayoutParams(w, artH))
-        // YouTube posters are already the right size; ask for exactly the tile width so the shared
-        // image cache does not keep a second oversized bitmap per card.
-        BrowseImages.load(art, card.thumb, w)
-
-        val keyline = View(this).apply {
-            visibility = View.INVISIBLE
-            background = Views.ring(Color.argb(150, 255, 255, 255), radius, theme.px(2f))
-        }
-        root.addView(keyline, FrameLayout.LayoutParams(w, artH))
-
-        val copy = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        copy.addView(Views.text(app, "li", 19f, theme.ink, card.title, bold = true, maxLines = 2))
-        if (card.meta.isNotBlank()) {
-            copy.addView(Views.text(app, "meta", 14f, theme.ink3, card.meta, maxLines = 1),
-                LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-                ).apply { topMargin = theme.px(6f) })
-        }
-        root.addView(copy, FrameLayout.LayoutParams(w, copyH).apply {
-            leftMargin = 0; topMargin = artH + theme.px(8f)
-        })
-
-        Focus.attach(
-            root, halo, app, radius,
-            scale = true,
-            elevate = false,
-            glowInset = pad,
-            scaleTo = 1.08f,
-            onClick = { openCard(card) },
-            onFocus = { focused -> keyline.visibility = if (focused) View.VISIBLE else View.INVISIBLE },
-            arrow = { code ->
-                if (leftEdge && !guideOpen && code == KeyEvent.KEYCODE_DPAD_LEFT) {
-                    openGuide(); true
-                } else false
-            },
-        )
-        return root
+        feedRail = rail
+        box.addView(rail, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        // The thumb starts on the first tile, so the remote has somewhere to go without a press first.
+        rail.post { rail.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus() }
     }
 
-    /** Empty state: what went wrong in plain words, plus a retry the remote can reach. */
+   /** Empty state: what went wrong in plain words, plus a retry the remote can reach. */
     private fun emptyState(): View {
         val theme = app.theme
         val col = LinearLayout(this).apply {
@@ -1170,7 +1184,8 @@ class YouTubeActivity : Activity() {
 
         // The title used to be a permanent strip above the video, height the picture paid for all film
         // long. It is an overlay now, and it steps out with the rest of the chrome.
-        val label = Views.text(app, "li", 20f, Color.WHITE, title.ifBlank { "ScenixTube" },
+        val label = Views.text(app, "li", 20f, app.theme.colorOr("chromeInk", Color.WHITE),
+            title.ifBlank { "ScenixTube" },
             bold = true, maxLines = 1)
         label.setPadding(theme.px(28f), theme.px(20f), theme.px(28f), theme.px(22f))
         label.background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
@@ -1217,7 +1232,7 @@ class YouTubeActivity : Activity() {
             background = GradientDrawable(GradientDrawable.Orientation.BOTTOM_TOP,
                 intArrayOf(scrim(theme.bg, 245), scrim(theme.bg, 150), Color.TRANSPARENT))
             setPadding(theme.gutter, theme.space("chromePadTop", 34f), theme.gutter,
-                theme.space("chromePadBottom", 26f))
+                theme.space("panelPadV", 26f))
             clipChildren = false
             clipToPadding = false
             visibility = View.GONE
@@ -1241,8 +1256,9 @@ class YouTubeActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        elapsedText = Views.text(app, "meta", 15f, Color.WHITE, "0:00")
-        durationText = Views.text(app, "meta", 15f, scrim(Color.WHITE, 200), "", gravity = Gravity.END)
+        elapsedText = Views.text(app, "meta", 15f, theme.colorOr("chromeInk", Color.WHITE), "0:00")
+        durationText = Views.text(app, "meta", 15f,
+            scrim(theme.colorOr("chromeInk", Color.WHITE), 200), "", gravity = Gravity.END)
         val line = TubeSeekLine()
         seekLine = line
         times.addView(elapsedText, LinearLayout.LayoutParams(
@@ -1250,7 +1266,7 @@ class YouTubeActivity : Activity() {
         // The bar is a thumb-sized target, not a hairline: at 34 canvas px a thumb-sized row on a remote
         // still lands on it, and the pack may ask for more.
         times.addView(line, LinearLayout.LayoutParams(0, theme.space("seekHeight", 34f), 1f).apply {
-            leftMargin = theme.space("seekGap", 18f); rightMargin = theme.space("seekGap", 18f)
+            leftMargin = theme.space("gap", 24f); rightMargin = theme.space("gap", 24f)
         })
         times.addView(durationText!!, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
@@ -1285,7 +1301,8 @@ class YouTubeActivity : Activity() {
     /** A transport control in this app's chip grammar: text, a plate, a ring — no Material widget. */
     private fun controlChip(parent: LinearLayout, desc: String, action: () -> Unit): TextView {
         val theme = app.theme
-        val chip = Views.text(app, "badge", 15f, Color.WHITE, "", bold = true, gravity = Gravity.CENTER)
+        val chip = Views.text(app, "chip", 19f, theme.colorOr("chromeInk", Color.WHITE), "",
+            bold = true, gravity = Gravity.CENTER)
         chip.contentDescription = desc
         chip.setPadding(theme.space("chipPadX", 20f), theme.space("chipPadY", 11f),
             theme.space("chipPadX", 20f), theme.space("chipPadY", 11f))
@@ -1294,8 +1311,8 @@ class YouTubeActivity : Activity() {
         ).apply { marginEnd = theme.space("chipGap", 12f) })
         // Every chip is a focus stop first and a button second: the ring is how a remote user sees that a
         // greyed-out option exists at all.
-        Focus.attach(chip, chip, app, theme.px(999f), scale = false, elevate = false, control = true,
-            onClick = { action(); armHide() })
+        Focus.attach(chip, chip, app, theme.radius("chip", 999f), scale = false, elevate = false,
+            control = true, onClick = { action(); armHide() })
         return chip
     }
 
@@ -1333,14 +1350,20 @@ class YouTubeActivity : Activity() {
         val theme = app.theme
         chip ?: return
         chip.text = label
+        // A disabled control keeps its place and shows its reason; the pack's chip colours decide the plate
+        // when it has one, and a translucent surface2 is what survives sitting over moving video.
+        val ink = theme.colorOr("chromeInk", Color.WHITE)
         chip.setTextColor(when {
             !enabled -> scrim(theme.ink3, 150)
             selected -> theme.brand
-            else -> Color.WHITE
+            else -> ink
         })
+        val packChip = theme.colorOr("chipBg", 0)
         chip.background = Views.rounded(
-            if (selected) scrim(theme.surface2, 235) else scrim(theme.surface2, if (enabled) 120 else 60),
-            theme.px(999f), theme.px(1f),
+            if (selected && packChip != 0) packChip
+            else if (selected) scrim(theme.surface2, 235)
+            else scrim(theme.surface2, if (enabled) 120 else 60),
+            theme.radius("chip", 999f), theme.px(1f),
             if (!enabled) scrim(theme.line, 110) else if (selected) theme.brand else scrim(theme.line, 160))
         chip.isFocusable = enabled
         chip.isClickable = enabled
@@ -1350,7 +1373,8 @@ class YouTubeActivity : Activity() {
     private fun wireChromeArrows() {
         val seek = seekLine ?: return
         // One View following the same focus grammar as every other control here: a ring, no scale.
-        Focus.attach(seek, seek, app, app.theme.px(999f), scale = false, elevate = false, control = true,
+        Focus.attach(seek, seek, app, app.theme.radius("chip", 999f), scale = false, elevate = false,
+            control = true,
             onClick = { togglePlay() },
             arrow = { code ->
                 // LEFT and RIGHT never reach here: dispatchKeyEvent owns them so a held key can escalate to
@@ -1384,16 +1408,15 @@ class YouTubeActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             clipChildren = false
             clipToPadding = false
-            setPadding(theme.gutter, theme.space("railPadTop", 10f), theme.gutter,
-                theme.space("railPadBottom", 26f))
+            setPadding(theme.gutter, theme.space("listGap", 10f), theme.gutter,
+                theme.space("panelPadV", 26f))
         }
-        railKeys.clear(); railRows.clear(); railNotes.clear(); railBands.clear()
-        railTileW = box.railTileW
+        railKeys.clear(); railNotes.clear(); railBands.clear()
         for (key in railOrder()) {
             railKeys.add(key)
             col.addView(railBlock(key), LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = theme.space("railBandGap", 8f) })
+            ).apply { topMargin = theme.space("listGap", 10f) })
         }
         val scroll = ScrollView(this).apply {
             isVerticalScrollBarEnabled = false
@@ -1442,54 +1465,173 @@ class YouTubeActivity : Activity() {
     private fun kidsProfile(): Boolean =
         app.theme.homeLayout.family == com.scenix.tv.core.HomeLayoutSpec.Family.KIDS
 
-    /** One band: its name and honest status on the left, cards scrolling to the right. */
+    /**
+     * One band of the page: the section's name across the full width in the pack's shelf voice, its honest
+     * status beneath that, then the hub's own rail of tiles. BrowseActivity composes a shelf exactly this way
+     * (a `rowTitle` head padded by `gutter`, then a horizontal RecyclerView padded by `railGlowPad`) — a tube
+     * band and a hub band on the same theme are now the same object, including how far a lifted tile's glow
+     * is allowed to step outside the rail.
+     */
     private fun railBlock(key: String): View {
         // Sign-in is a band of its own: instead of a row of cards it carries one plate, and once a code is
         // issued, the code itself beside it. Everything else in the rail set is a card row.
         if (key == "signin") return buildSignInBand()
         val theme = app.theme
+        val compact = mode == MODE_PLAYER
         val band = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            clipChildren = false
-            clipToPadding = false
-        }
-        val head = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            isFocusable = false
-        }
-        head.addView(Views.text(app, "li", 19f, theme.ink, railLabel(key), bold = true, maxLines = 2))
-        val note = Views.text(app, "meta", 14f, theme.ink3, "", maxLines = 3)
-        railNotes[key] = note
-        head.addView(note, LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-        ).apply { topMargin = theme.px(6f) })
-        band.addView(head, LinearLayout.LayoutParams(
-            headWidth(), ViewGroup.LayoutParams.WRAP_CONTENT))
-
-        val row = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
             clipChildren = false
             clipToPadding = false
         }
-        railRows[key] = row
-        val scroll = HorizontalScrollView(this).apply {
-            isHorizontalScrollBarEnabled = false
+        val head = Views.text(
+            app, if (compact) "li" else "rowTitle", if (compact) 19f else 28f,
+            if (compact) theme.ink else theme.colorOr("rowInk", theme.ink),
+            railLabel(key), bold = true, maxLines = 2,
+        )
+        head.setPadding(theme.gutter, 0, theme.gutter, theme.px(12f))
+        band.addView(head, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        val note = Views.text(app, "sub", 20f, theme.ink3, "", maxLines = 2)
+        note.setPadding(theme.gutter, 0, theme.gutter, 0)
+        note.visibility = View.GONE
+        railNotes[key] = note
+        band.addView(note, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        val rail = RecyclerView(this).apply {
+            layoutManager = LinearLayoutManager(this@YouTubeActivity, RecyclerView.HORIZONTAL, false)
+            itemAnimator = null
+            isNestedScrollingEnabled = false
+            setHasFixedSize(true)
+            clipChildren = false
             clipToPadding = false
-            addView(row, FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            // The clear space a lifted, glowing tile needs — the same inset the hub's rails carry, so a
+            // focused tube card is not clipped by its own row the way the old hand-drawn one was.
+            setPadding(theme.gutter, theme.space("railGlowPad", 44f), theme.gutter,
+                theme.space("railGlowPad", 44f))
         }
-        band.addView(scroll, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        railRails[key] = rail
+        band.addView(rail, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         railBands[key] = band
         return band
     }
 
+    /**
+     * The shelf tile's routes, pointed at tube content: pressing a tile plays that video here, and every
+     * hub-only gesture (hide this row from Home, see-all, favourite writes against the hub record) steps
+     * aside, because a tube card belongs to YouTube rather than to this household's library.
+     */
+    private inner class TubeShelfHost : ShelfHost {
+        override fun app() = this@YouTubeActivity.app
+        override fun api(): BrowseApi = this@YouTubeActivity.api
+        override fun profileId(): String = this@YouTubeActivity.profileId
+        override fun heroPos(): Int = -1
+        override fun navAnchorId(): Int = View.NO_ID
+        override fun onCardFocused(card: View, item: Item) {
+            lastRailTile = card
+            lastRailKey = tubeCards[item.identity]?.let { bandOf[it.videoId] } ?: lastRailKey
+        }
+        override fun onSlideFocused(position: Int) {}
+        override fun focusFeatured(position: Int) {}
+        override fun openDetail(item: Item) {
+            val card = tubeCards[item.identity] ?: return
+            playFromRail(card, resume = lastRailKey == "continue" || lastRailKey == "history")
+        }
+        override fun openLive(item: Item) = openDetail(item)
+        override fun openRowFull(row: BrowseRow) {
+            // A tube row is already the whole answer YouTube gives for it; there is no deeper hub list to
+            // open, so the see-all tile would be a door onto the same room.
+        }
+        override fun managesRows(): Boolean = false
+    }
+
+    private val tubeHost by lazy { TubeShelfHost() }
+
+    /** Which band a card is currently drawn in — what lets a focused tile answer "which row am I in?". */
+    private val bandOf = HashMap<String, String>()
+
+    /**
+     * The stage at the head of the page: one clip, full-bleed, named in the pack's own hero type, pressing it
+     * plays. It is fed from local state on purpose (the clip this television stopped mid-way, else its most
+     * recent history card), which keeps the promise the layout makes: a stage that opens is never empty.
+     */
+    private fun buildHeroCard(): View? {
+        val theme = app.theme
+        val local = TubeLibrary.continueWatching(this, profileId)
+        val entry = local.firstOrNull() ?: TubeLibrary.entries(
+            this, TubeLibrary.historyKey(profileId)).firstOrNull()
+        if (entry == null) return null
+        val card = entry.asCard()
+        bandOf[card.videoId] = "hero"
+        tubeCards[card.videoId] = card
+        val height = minOf(theme.heroHeightPx,
+            (resources.displayMetrics.heightPixels * 0.62f).toInt())
+        val root = FrameLayout(this).apply {
+            id = View.generateViewId()
+            isFocusable = true
+            isClickable = true
+            clipChildren = false
+            contentDescription = "${entry.title}. Play from where this television stopped."
+        }
+        val art = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            setBackgroundColor(theme.surface2)
+        }
+        root.addView(art, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        BrowseImages.load(art, entry.thumb, resources.displayMetrics.widthPixels)
+        // The pack's own veil over the art, so the copy reads against whatever the thumbnail happens to be.
+        val veil = View(this).apply {
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(
+                    theme.colorOr("stageVeilTop", scrim(theme.bg, 30)),
+                    theme.colorOr("scrimInk", scrim(theme.bg, 225)),
+                ),
+            )
+        }
+        root.addView(veil, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        val copy = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.BOTTOM
+            setPadding(theme.gutter, 0, theme.gutter, theme.space("heroBottom", 96f))
+        }
+        copy.addView(Views.text(app, "h2", 38f, theme.ink, card.title, bold = true, maxLines = 2),
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        val line = if (entry.fraction() > 0f)
+            "Picks up where this television left off" else "The last clip this television stopped on"
+        copy.addView(Views.text(app, "sub", 20f, theme.ink2, line, maxLines = 1),
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = theme.space("captionGap", 12f) })
+        root.addView(copy, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, height))
+        // The play affordance the pack's hero declares for itself, in the pack's button grammar.
+        val play = Views.text(
+            app, "button", 25f, theme.onBrand, "Play", bold = true, gravity = Gravity.CENTER,
+        ).apply {
+            background = Views.rounded(theme.brand, theme.radius("button", 999f))
+            setPadding(theme.px(30f), 0, theme.px(30f), 0)
+        }
+        root.addView(play, FrameLayout.LayoutParams(
+            theme.token("hero", "playWidth", 300.0).toInt(),
+            theme.token("hero", "playHeight", 70.0).toInt()
+        ).apply {
+            gravity = Gravity.BOTTOM or Gravity.END
+            marginEnd = theme.gutter
+            bottomMargin = theme.space("heroBottom", 96f)
+        })
+        root.layoutParams = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, height)
+        Focus.attach(root, root, app, theme.radius("card", 16f), scale = false, elevate = false,
+            control = true, glowInset = theme.focusGlowInsetSm,
+            onClick = { playFromRail(card, resume = true) })
+        return root
+    }
+
     /** The QR's side in canvas px, so the code row and the proof log measure the same thing. */
     private fun signInQrPx(): Int = app.theme.space("signInQrSize", 116f)
-
-    /** The left column of a band: wide enough for the label and the honest note under it. */
-    private fun headWidth(): Int =
-        railTileW / 2 + app.theme.space("railHeadExtra", 56f)
 
     /**
      * The sign-in block, drawn in the rails rather than over the picture: this screen's video surface hands
@@ -1500,32 +1642,35 @@ class YouTubeActivity : Activity() {
      */
     private fun buildSignInBand(): View {
         val theme = app.theme
+        // One band of the page, composed like every other band on it: the section's name across the width in
+        // the shelf voice, its honest status under that, then the affordance itself.
         val band = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
+            orientation = LinearLayout.VERTICAL
             clipChildren = false
             clipToPadding = false
         }
-        val head = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            isFocusable = false
-        }
-        head.addView(Views.text(app, "li", 19f, theme.ink, railLabel("signin"), bold = true, maxLines = 2))
-        val note = Views.text(app, "meta", 14f, theme.ink3, "", maxLines = 3)
-        railNotes["signin"] = note
-        head.addView(note, LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-        ).apply { topMargin = theme.px(6f) })
+        val compact = mode == MODE_PLAYER
+        val head = Views.text(
+            app, if (compact) "li" else "rowTitle", if (compact) 19f else 28f,
+            if (compact) theme.ink else theme.colorOr("rowInk", theme.ink),
+            railLabel("signin"), bold = true, maxLines = 2,
+        )
+        head.setPadding(theme.gutter, 0, theme.gutter, theme.px(12f))
         band.addView(head, LinearLayout.LayoutParams(
-            headWidth(), ViewGroup.LayoutParams.WRAP_CONTENT))
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        val note = Views.text(app, "sub", 20f, theme.ink3, "", maxLines = 3)
+        note.setPadding(theme.gutter, 0, theme.gutter, 0)
+        railNotes["signin"] = note
 
-        val plate = Views.text(app, "badge", 16f, theme.ink, "", bold = true, maxLines = 1)
+        val plate = Views.text(app, "li", 22f, theme.ink, "", bold = true, maxLines = 1)
         plate.contentDescription = "Sign in with your Google account"
-        plate.setPadding(theme.space("platePadX", 22f), theme.space("platePadY", 14f),
-            theme.space("platePadX", 22f), theme.space("platePadY", 14f))
+        // The plate is the pack's list row: `radii.listItem`, its `listFill` and `listStroke`, its panel
+        // padding — the same treatment My List and Settings give a single pressable line.
+        plate.setPadding(theme.space("panelPad", 30f), theme.space("panelPadV", 26f),
+            theme.space("panelPad", 30f), theme.space("panelPadV", 26f))
         signInPlate = plate
-        Focus.attach(plate, plate, app, theme.px(12f), scale = false, elevate = false, control = true,
-            onClick = { signInPress() })
+        Focus.attach(plate, plate, app, Screens.listRadius(app), scale = false, elevate = false,
+            control = true, onClick = { signInPress() })
         val plateWrap = FrameLayout(this).apply {
             clipChildren = false
             clipToPadding = false
@@ -1567,11 +1712,24 @@ class YouTubeActivity : Activity() {
         // the Game pack active: a rail band is 141 px tall (railTile=180), and the tallest thing here is the
         // QR at theme.px(116) = 116 px, so the row costs one band and nothing has to scroll to finish a
         // sign-in. Stacked, plate over QR, the same content would have needed ~250 px — half below the fold.
-        band.addView(plateWrap, LinearLayout.LayoutParams(
+        val affordance = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(theme.gutter, 0, theme.gutter, 0)
+            clipChildren = false
+            clipToPadding = false
+        }
+        affordance.addView(plateWrap, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        band.addView(qrRow, LinearLayout.LayoutParams(
+        affordance.addView(qrRow, LinearLayout.LayoutParams(
             0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f
-        ).apply { leftMargin = theme.px(26f) })
+        ).apply { leftMargin = theme.space("gutter", 64f) / 3 })
+        band.addView(note, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { topMargin = theme.space("captionGap", 12f) })
+        band.addView(affordance, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { topMargin = theme.space("listGap", 10f) })
         // A line that proves this band was built and in which state, readable from a log dump without
         // pressing anything. No token appears here, ever.
         Log.i(TAG, "tube-auth: sign-in band built height=${signInQrPx()}px plate=" +
@@ -1681,10 +1839,21 @@ class YouTubeActivity : Activity() {
                         when (result.status) {
                             TubeAuth.AuthStatus.OK -> onSignedIn()
                             TubeAuth.AuthStatus.PENDING -> {
-                                setRailNote("signin", "Still waiting for the phone…")
-                                pollTask = this
-                                ui.postDelayed(this,
-                                    (result.retryAfterSec.coerceAtLeast(1L)) * 1000L)
+                                // Google's own interval, held to a ceiling of its patience: an unanswered
+                                // code is given up on rather than polled at a television forever.
+                                pollAttempts++
+                                if (pollAttempts > MAX_POLL_ATTEMPTS) {
+                                    pendingCode = null
+                                    signInCodeView?.text = ""
+                                    signInQr?.setImageDrawable(null)
+                                    setRailNote("signin",
+                                        "Nobody approved that code. Press again for a new one.")
+                                } else {
+                                    setRailNote("signin", "Still waiting for the phone…")
+                                    pollTask = this
+                                    ui.postDelayed(this,
+                                        (result.retryAfterSec.coerceAtLeast(1L)) * 1000L)
+                                }
                             }
                             TubeAuth.AuthStatus.EXPIRED -> {
                                 pendingCode = null
@@ -1701,6 +1870,7 @@ class YouTubeActivity : Activity() {
                 }, "scenix-tube-auth-poll").apply { isDaemon = true }.start()
             }
         }
+        pollAttempts = 0
         pollTask = task
         ui.postDelayed(task, code.intervalSec.coerceAtLeast(1L) * 1000L)
     }
@@ -1735,11 +1905,12 @@ class YouTubeActivity : Activity() {
             pendingCode != null -> "New code"
             else -> "Sign in with your Google account"
         }
+        val signedIn = TubeAuth.isSignedIn(this)
         plate.background = Views.rounded(
-            if (TubeAuth.isSignedIn(this)) scrim(theme.surface2, 235) else scrim(theme.surface2, 160),
-            theme.radius("plateRadius", 12f), theme.focusRingPx.coerceAtMost(theme.px(2f)),
-
-            if (TubeAuth.isSignedIn(this)) theme.brand else scrim(theme.line, 170))
+            theme.colorOr(if (signedIn) "listFillFocused" else "listFill", theme.surface2),
+            Screens.listRadius(app),
+            theme.focusRingPx.coerceAtMost(theme.px(2f)),
+            if (signedIn) theme.brand else theme.colorOr("listStroke", theme.line))
     }
 
     private fun closeSignIn() {
@@ -1751,11 +1922,20 @@ class YouTubeActivity : Activity() {
     }
 
     /** What the sign-in row says before anyone presses it, for each of the three states it can be in. */
-    private fun signInIdleNote(): String = when {
-        TubeAuth.isSignedIn(this) -> "Signed in on this television. Your account's History, Watch later and " +
-            "Subscriptions join the rows above, which stay ScenixTube's own."
-        TubeAuth.clientId(this).isBlank() -> "ScenixTube has no sign-in id on this TV yet."
-        else -> "Optional. Continue watching, Watch later and History above are ScenixTube's own lists."
+    private fun signInIdleNote(): String {
+        val account = "Signed in on this television. Your account's History, Watch later and Subscriptions " +
+            "join the rows below, source-labelled as yours rather than this TV's."
+        val local = " Continue watching, Watch later and History are ScenixTube's own lists and work signed out."
+        return when {
+            TubeAuth.isSignedIn(this) -> account
+            // Which door this television would sign through, stated before anyone presses: the pair read off
+            // YouTube's own television player, an id this build carries, or nothing at all.
+            TubeAuth.clientSource(this) == TubeAuth.ClientSource.TELEVISION ->
+                "Optional. This television signs in as YouTube's own TV client." + local
+            TubeAuth.clientId(this).isNotBlank() ->
+                "Optional. This build carries its own Google sign-in id." + local
+            else -> "ScenixTube has no sign-in id on this TV yet, so sign-in cannot start."
+        }
     }
 
     private fun railLabel(key: String): String = when (key) {
@@ -1772,86 +1952,36 @@ class YouTubeActivity : Activity() {
 
     /** Paint one band from a list of cards. An empty band leaves its note to explain itself. */
     private fun renderRail(key: String, cards: List<YtCard>, progress: Map<String, Float> = emptyMap()) {
-        val row = railRows[key] ?: return
-        val theme = app.theme
-        row.removeAllViews()
-        val w = railTileW
-        val artH2 = w * 9 / 16
-        for (card in cards.take(UP_NEXT_LIMIT)) {
-            row.addView(railCard(card, w, artH2, key, progress[card.videoId] ?: 0f), LinearLayout.LayoutParams(
-                w, artH2 + theme.px(40f)
-            ).apply { marginEnd = theme.px(16f) })
+        val rail = railRails[key] ?: return
+        val items = cards.take(UP_NEXT_LIMIT).map { card ->
+            tubeCards[card.videoId] = card
+            bandOf[card.videoId] = key
+            val fraction = progress[card.videoId] ?: 0f
+            Item(
+                identity = card.videoId,
+                type = "video",
+                title = card.title,
+                poster = card.thumb.ifBlank { null },
+                backdrop = card.thumb.ifBlank { null },
+                // The tile draws its continue hairline from a ratio; the tube knows the ratio directly, so
+                // it is carried as one second of watched time scaled to it rather than pretending to a length.
+                progress = if (fraction > 0f)
+                    Progress(positionMs = (1000f * fraction).toLong(), watchedMs = 1000L)
+                else null,
+            )
         }
+        rail.adapter = ShelfAdapter(
+            this, tubeHost,
+            // A player rail stays a compact strip beside the picture; a home shelf takes the pack's poster
+            // geometry. Both come from the same adapter, which is why the two never drift apart visually.
+            BrowseRow(key, railLabel(key), if (mode == MODE_PLAYER) "channel" else "poster", items),
+        )
         // A band with nothing in it takes a whole row of a television screen to say "nothing". The note is
         // still set for whoever reads the row after content arrives, but the empty row itself steps out —
         // which is also what keeps the first filled shelf partly above the fold on the home page.
         if (key != "signin") {
-            railBands[key]?.visibility = if (cards.isEmpty()) View.GONE else View.VISIBLE
+            railBands[key]?.visibility = if (items.isEmpty()) View.GONE else View.VISIBLE
         }
-    }
-
-    private fun railCard(card: YtCard, w: Int, artH2: Int, railKey: String, fraction: Float): View {
-        val theme = app.theme
-        val radius = theme.px(6f)
-        val root = LinearLayout(this).apply {
-            id = View.generateViewId()
-            orientation = LinearLayout.VERTICAL
-            isFocusable = true
-            isClickable = true
-            clipChildren = false
-            clipToPadding = false
-            contentDescription = "${card.title}. Play"
-        }
-        val art = ImageView(this).apply {
-            scaleType = ImageView.ScaleType.CENTER_CROP
-            setBackgroundColor(theme.surface2)
-            clipToOutline = true
-            outlineProvider = object : android.view.ViewOutlineProvider() {
-                override fun getOutline(v: View, o: android.graphics.Outline) {
-                    o.setRoundRect(0, 0, v.width, v.height, radius.toFloat())
-                }
-            }
-        }
-        root.addView(art, LinearLayout.LayoutParams(w, artH2))
-        BrowseImages.load(art, card.thumb, w)
-        if (fraction > 0f) {
-            // The progress grammar the film rails already use: a hairline under the poster, filled to the
-            // point this television stopped the clip at.
-            val track = FrameLayout(this)
-            track.addView(View(root.context).apply { setBackgroundColor(scrim(theme.ink, 70)) },
-                FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, theme.px(4f)))
-            track.addView(View(root.context).apply { setBackgroundColor(theme.brand) },
-                FrameLayout.LayoutParams((w * fraction).toInt().coerceAtLeast(1), theme.px(4f)))
-            root.addView(track, LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = theme.px(6f) })
-        }
-        root.addView(Views.text(app, "meta", 15f, Color.WHITE, card.title, bold = true, maxLines = 1),
-            LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = theme.px(8f) })
-        val index = railKeys.indexOf(railKey).coerceAtLeast(0)
-        Focus.attach(root, root, app, radius, scale = false, elevate = false, control = true,
-            glowInset = theme.focusGlowInsetSm,
-            onClick = { playFromRail(card, resume = railKey == "continue" || railKey == "history") },
-            // The rails are a column of bands, so up and down have to mean the same thing every time:
-            // one band over. UP out of the first band goes back to the transport over the picture.
-            arrow = { code ->
-                when (code) {
-                    KeyEvent.KEYCODE_DPAD_UP -> {
-                        // Over the player the top band answers to the transport, and it answers every time:
-                        // the thumb lands on the seek bar, which is where LEFT/RIGHT then seek. On the home
-                        // page there is no transport, so UP is left to normal focus search (the chips above).
-                        if (index == 0 && mode == MODE_PLAYER) showChrome(focus = true)
-                        else if (mode == MODE_PLAYER) focusRail(index - 1, backwards = true)
-                        else return@attach false
-                        true
-                    }
-                    KeyEvent.KEYCODE_DPAD_DOWN -> focusRail(index + 1)
-                    else -> false
-                }
-            })
-        return root
     }
 
     /**
@@ -1876,15 +2006,38 @@ class YouTubeActivity : Activity() {
             return plate.requestFocus()
         }
         if (railBands[key]?.visibility != View.VISIBLE) return false
-        val row = railRows[key] ?: return false
-        for (i in 0 until row.childCount) {
-            val child = row.getChildAt(i)
-            if (child.isFocusable && child.visibility == View.VISIBLE) {
-                setRailsShown(true)
-                return child.requestFocus()
-            }
-        }
-        return false
+        val rail = railRails[key] ?: return false
+        setRailsShown(true)
+        // A RecyclerView builds its tiles as they come into view, so the first holder may not exist yet at
+        // the moment the thumb is asked to jump here. Scroll it into place, take the holder if it is already
+        // there, and otherwise follow up on the next frame — the walk never dead-ends on a tile that has not
+        // been measured.
+        rail.scrollToPosition(0)
+        rail.findViewHolderForAdapterPosition(0)?.itemView?.let { return it.requestFocus() }
+        rail.post { rail.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus() }
+        return true
+    }
+
+    /** Put the thumb on the first tile of a whole-page grid. */
+    private fun focusRailTile0(rail: RecyclerView): Boolean {
+        rail.findViewHolderForAdapterPosition(0)?.itemView?.let { return it.requestFocus() }
+        rail.post { rail.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus() }
+        return true
+    }
+
+    /** Put the thumb on the first tile of a whole-page grid, by key. */
+    private fun focusGrid(): Boolean = feedRail?.let { focusRailTile0(it) } ?: false
+
+    /** The thumb into band [key], at tile [index]: what UP/DOWN between bands means in one place. */
+    private fun focusRailTile(key: String, index: Int): Boolean {
+        if (key == "signin") return focusBand("signin")
+        if (railBands[key]?.visibility != View.VISIBLE) return false
+        val rail = railRails[key] ?: return false
+        setRailsShown(true)
+        rail.scrollToPosition(index)
+        rail.findViewHolderForAdapterPosition(index)?.itemView?.let { return it.requestFocus() }
+        rail.post { rail.findViewHolderForAdapterPosition(index)?.itemView?.requestFocus() }
+        return true
     }
 
     private fun focusControl(index: Int) {
@@ -1938,7 +2091,7 @@ class YouTubeActivity : Activity() {
     private fun firstFilledRail(): Int {
         for (i in railKeys.indices) {
             val key = railKeys[i]
-            if (key == "signin" || (railRows[key]?.childCount ?: 0) > 0) return i
+            if (key == "signin" || (railRails[key]?.adapter?.itemCount ?: 0) > 0) return i
         }
         return 0
     }
@@ -1948,7 +2101,11 @@ class YouTubeActivity : Activity() {
         saveChip)
 
     private fun setRailNote(key: String, text: String) {
-        railNotes[key]?.text = text
+        val note = railNotes[key] ?: return
+        // The line under a section name is only ever an explanation — why a row is empty, where its cards
+        // came from — so an empty one takes no space rather than leaving a gap under the heading.
+        note.text = text
+        note.visibility = if (text.isBlank()) View.GONE else View.VISIBLE
     }
 
     /** Watch later and History come out of Scenix's preference file — no network, no account. */
@@ -2040,7 +2197,7 @@ class YouTubeActivity : Activity() {
                     // Home and the player carry the same bands now, so an answer paints wherever it lands;
                     // the row itself is the guard, because a rebuilt screen has already dropped it.
                     if (isFinishing || isDestroyed || gen != railGen) return@runOnUiThread
-                    if (railRows[cat] == null) return@runOnUiThread
+                    if (railRails[cat] == null) return@runOnUiThread
                     renderRail(cat, answer.cards)
                     setRailNote(cat, if (answer.cards.isEmpty())
                         answer.error.ifBlank { "ScenixTube did not answer this one." }
@@ -2382,7 +2539,7 @@ class YouTubeActivity : Activity() {
             }
             if (band.hasFocus()) band.clearFocus()
             if (app.theme.motionEnabled) {
-                band.animate().alpha(0f).setDuration(320L)
+                band.animate().alpha(0f).setDuration(chromeFadeMs(false))
                     .withEndAction {
                         if (menuKind.isBlank()) {
                             band.visibility = View.GONE
@@ -2397,7 +2554,7 @@ class YouTubeActivity : Activity() {
             setRailsShown(true)
         }
         hideTask = task
-        ui.postDelayed(task, 4_500L)
+        ui.postDelayed(task, controlsHideMs.toLong())
     }
 
     private fun startTick() {
@@ -2469,6 +2626,41 @@ class YouTubeActivity : Activity() {
      * the overlay back — which is what makes a faded-out control set feel alive rather than missing.
      */
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        // The rails are a column of bands, so one press of UP or DOWN means exactly one band over — and
+        // over the player the first band answers to the transport instead. The hub's tile brings its own
+        // focus look but knows nothing about this screen's geography, so the walk between bands is answered
+        // here, before the view tree's focus search can send the thumb sideways into a neighbouring row.
+        // The grid's first column still answers LEFT with the section menu, as the hand-drawn cards did:
+        // the menu is where a viewer goes when the row they want is not on this page.
+        if (event.action == KeyEvent.ACTION_DOWN && event.keyCode == KeyEvent.KEYCODE_DPAD_LEFT &&
+            currentFocus != null && currentFocus === lastRailTile && lastRailKey == "feed") {
+            val rail = feedRail
+            val position = rail?.getChildAdapterPosition(currentFocus!!) ?: -1
+            val span = (rail?.layoutManager as? GridLayoutManager)?.spanCount ?: 1
+            if (position >= 0 && position % span == 0) {
+                openGuide()
+                return true
+            }
+        }
+        if (event.action == KeyEvent.ACTION_DOWN && currentFocus === lastRailTile &&
+            lastRailKey.isNotBlank() &&
+            (event.keyCode == KeyEvent.KEYCODE_DPAD_UP || event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN)) {
+            val at = railKeys.indexOf(lastRailKey)
+            if (at >= 0) {
+                if (event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
+                    focusRail(at + 1)
+                    return true
+                }
+                if (mode == MODE_PLAYER) {
+                    if (at == 0) showChrome(focus = true) else focusRail(at - 1, backwards = true)
+                    return true
+                }
+                if (at > 0) {
+                    focusRail(at - 1, backwards = true)
+                    return true
+                }
+            }
+        }
         if (mode == MODE_PLAYER && player != null) {
             val down = event.action == KeyEvent.ACTION_DOWN
             when (event.keyCode) {
@@ -2506,8 +2698,8 @@ class YouTubeActivity : Activity() {
                 val inRails = railsScroll?.let { it.findFocus() != null } == true
                 if (!inRails && (held == null || held === playerView)) {
                     when (event.keyCode) {
-                        KeyEvent.KEYCODE_DPAD_LEFT -> if (down) seekBy(-10_000L) else return true
-                        KeyEvent.KEYCODE_DPAD_RIGHT -> if (down) seekBy(10_000L) else return true
+                        KeyEvent.KEYCODE_DPAD_LEFT -> if (down) seekBy(-seekFineMs) else return true
+                        KeyEvent.KEYCODE_DPAD_RIGHT -> if (down) seekBy(seekFineMs) else return true
                     }
                 }
             }
@@ -2820,13 +3012,13 @@ class YouTubeActivity : Activity() {
             val mid = h / 2f
             val frac = if (durationMs > 0L) (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
             val buf = if (durationMs > 0L) (bufferedMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
-            paint.color = scrim(theme.ink, 70)
+            paint.color = theme.colorOr("track", scrim(theme.ink, 70))
             canvas.drawRoundRect(left, mid - trackH / 2f, right, mid + trackH / 2f, trackH / 2f, trackH / 2f, paint)
             paint.color = scrim(theme.ink3, 200)
             canvas.drawRoundRect(left, mid - trackH / 2f, left + span * buf, mid + trackH / 2f, trackH / 2f, trackH / 2f, paint)
             paint.color = theme.brand
             canvas.drawRoundRect(left, mid - trackH / 2f, left + span * frac, mid + trackH / 2f, trackH / 2f, trackH / 2f, paint)
-            paint.color = if (focused) Color.WHITE else theme.brand
+            paint.color = if (focused) theme.colorOr("chromeInk", Color.WHITE) else theme.brand
             canvas.drawCircle(left + span * frac, mid, knob.toFloat(), paint)
         }
     }
@@ -2844,6 +3036,8 @@ class YouTubeActivity : Activity() {
         private const val MAX_TRIES = 3
         /** Cards in the up-next band. More than this is a wall of thumbnails under a film. */
         private const val UP_NEXT_LIMIT = 10
+        /** How many unanswered polls one code is given, at Google's own interval (SmartTube's ceiling). */
+        private const val MAX_POLL_ATTEMPTS = 200
         /** Rungs the Quality menu may list — wider than the ladder playback is allowed to climb. */
         private const val COPY_MENU_LIMIT = 12
         /** Scenix's one preference file, named here rather than through `core/Prefs.kt` (no key yet). */
