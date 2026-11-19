@@ -52,18 +52,33 @@ fi
 printf '%s\n' "$BODY" | head -c 300; echo
 
 echo "== standalone capability + library routes =="
+# The row audits live here: caps must say live=true, the live payload must expose adultGroups (absent
+# means an older build - the adult rule shipped after this), and every genre shelf must be both full
+# of tagged items and actually answer the spelling that was asked.
 fetch caps /app/v1/caps >/dev/null && {
-  printf '  caps.live=%s games=%s\n' "$(printf '%s' "$BODY" | jq -r '.caps.live // .live // "absent"')" \
-    "$(printf '%s' "$BODY" | jq -r '.caps.games // .games // "absent"')"
+  LIVE=$(printf '%s' "$BODY" | jq -r '.caps.live // .live // "absent"')
+  printf '  caps.live=%s games=%s\n' "$LIVE" "$(printf '%s' "$BODY" | jq -r '.caps.games // .games // "absent"')"
+  [ "$LIVE" = "true" ] && ok "caps live=true" || bad "caps live=$LIVE"
 }
-fetch addons '/app/v1/addons?profile=viewer' >/dev/null && \
-  printf '  addons=%s\n' "$(printf '%s' "$BODY" | jq -r '(.addons // .)|length')"
-fetch live '/app/v1/live/channels?profile=viewer' >/dev/null && \
-  printf '  live channels=%s groups=%s adultGroups=%s lineup keys=%s\n' \
-    "$(printf '%s' "$BODY" | jq -r '.channels|length')" \
-    "$(printf '%s' "$BODY" | jq -r '.groups|length')" \
-    "$(printf '%s' "$BODY" | jq -r 'if .adultGroups==null then "ABSENT (older build)" else (.adultGroups|length) end')" \
-    "$(printf '%s' "$BODY" | jq -r '.lineup|keys|join(",")')"
+fetch addons '/app/v1/addons?profile=viewer' >/dev/null && {
+  N=$(printf '%s' "$BODY" | jq -r '(.addons // .)|length')
+  printf '  addons=%s\n' "$N"
+  [ "$N" -ge 4 ] && ok "addons=$N" || bad "addons=$N"
+}
+fetch live '/app/v1/live/channels?profile=viewer' >/dev/null && {
+  CH=$(printf '%s' "$BODY" | jq -r '.channels|length')
+  GR=$(printf '%s' "$BODY" | jq -r '.groups|length')
+  printf '  live channels=%s groups=%s lineup keys=%s\n' "$CH" "$GR" "$(printf '%s' "$BODY" | jq -r '.lineup|keys|join(",")')"
+  [ "$CH" -ge 800 ] && ok "live channels=$CH" || bad "live channels=$CH"
+}
+# adultGroups lives in the settings envelope (one row per adult group the playlist publishes, with its
+# hidden/revealed state), not in the live wall - the wall is what gets zapped, the envelope is what the
+# Settings -> Live TV panel reads. Empty array means published but this playlist has no adult groups.
+fetch settings '/app/v1/settings?profile=viewer' >/dev/null && {
+  AG=$(printf '%s' "$BODY" | jq -r 'if .live.adultGroups==null then "ABSENT (older build)" else (.live.adultGroups|length) end')
+  printf '  settings live.adultGroups=%s groups=%s\n' "$AG" "$(printf '%s' "$BODY" | jq -r '.live.groups|length')"
+  [ "$AG" != "ABSENT (older build)" ] && ok "adultGroups published ($AG matched)" || bad "adultGroups absent - adult rule not in this build"
+}
 
 echo "== genre shelf: tag audit (the spelling bug that hid a whole shelf) =="
 for g in "Sci Fi" "sci-fi" "scifi" "Crime"; do
@@ -71,10 +86,13 @@ for g in "Sci Fi" "sci-fi" "scifi" "Crime"; do
   if fetch "genre[$g]" "/app/v1/genre?name=${enc}&profile=viewer" >/dev/null; then
     # The audit that matters: does every card actually carry a genre, and does any of its words
     # match the spelling asked for? A shelf can be full of rows and still be wrong answers.
-    printf '  items=%s with-any-genre=%s matching-words=%s\n' \
-      "$(printf '%s' "$BODY" | jq -r '.items|length')" \
-      "$(printf '%s' "$BODY" | jq -r '[.items[]|select((.genres // [])|length>0)]|length')" \
-      "$(printf '%s' "$BODY" | jq --arg g "$g" -r 'def norm(s): s|ascii_downcase|gsub("[^a-z0-9]+";""); norm($g) as $want | [.items[]|select((.genres // [])|map(norm(.))|any(. == $want))]|length')"
+    ITEMS=$(printf '%s' "$BODY" | jq -r '.items|length')
+    TAG=$(printf '%s' "$BODY" | jq -r '[.items[]|select((.genres // [])|length>0)]|length')
+    MATCH=$(printf '%s' "$BODY" | jq --arg g "$g" -r 'def norm(s): s|ascii_downcase|gsub("[^a-z0-9]+";""); norm($g) as $want | [.items[]|select((.genres // [])|map(norm(.))|any(. == $want))]|length')
+    printf '  items=%s with-any-genre=%s matching-words=%s\n' "$ITEMS" "$TAG" "$MATCH"
+    { [ "$ITEMS" -gt 0 ] && [ "$TAG" = "$ITEMS" ] && [ "$MATCH" = "$ITEMS" ]; } \
+      && ok "genre[$g] $ITEMS items, all tagged and spelling-matched" \
+      || bad "genre[$g] items=$ITEMS tagged=$TAG spelling-matched=$MATCH"
   fi
 done
 
@@ -83,9 +101,10 @@ if fetch meta '/app/v1/meta/imdb:tt0944947?type=series&profile=viewer' >/dev/nul
   # Cinemeta publishes a series' episode list under `videos`; this backend normalises it into
   # item.episodes with episode/season/title/thumb/synopsis/releasedAt. 73 seats is the hub's own count,
   # and every seat must carry a title and a thumb - the detail-page bug was exactly this band missing.
-  printf '  episodes=%s non-null title+thumb=%s\n' \
-    "$(printf '%s' "$BODY" | jq -r '.item.episodes|length')" \
-    "$(printf '%s' "$BODY" | jq -r '[.item.episodes[]|select(.title!=null and .thumb!=null)]|length')"
+  EP=$(printf '%s' "$BODY" | jq -r '.item.episodes|length')
+  SEATS=$(printf '%s' "$BODY" | jq -r '[.item.episodes[]|select(.title!=null and .thumb!=null)]|length')
+  printf '  episodes=%s non-null title+thumb=%s\n' "$EP" "$SEATS"
+  [ "$EP" = 73 ] && [ "$SEATS" = 73 ] && ok "meta 73/73 seats with title+thumb" || bad "meta episodes=$EP seats=$SEATS"
 fi
 
 echo "== playback route (cold resolve can take ~12 s) =="
