@@ -615,6 +615,7 @@ class PlayerActivity : Activity() {
             .setBandwidthMeter(meter)
             .setLoadControl(Ceilings.loadControl(ctx))
         Ceilings.seekIncrements(builder, ctx)
+        Ceilings.live(builder, ctx)
         val p = builder.build()
         Ceilings.applyDefaults(p, ctx)
         // Audio focus: a television may hand the speakers to another input or app. Without this the
@@ -1886,15 +1887,31 @@ class PlayerActivity : Activity() {
     private fun buildItem(reply: JSONObject): MediaItem {
         val url = str(reply, "url")
         val builder = MediaItem.Builder().setUri(url)
+        var live = false
         when (str(reply, "kind").lowercase()) {
-            "hls" -> builder.setMimeType(MimeTypes.APPLICATION_M3U8)
-            "dash" -> builder.setMimeType(MimeTypes.APPLICATION_MPD)
+            "hls" -> { builder.setMimeType(MimeTypes.APPLICATION_M3U8); live = true }
+            "dash" -> { builder.setMimeType(MimeTypes.APPLICATION_MPD); live = true }
             else -> {
                 val bare = url.substringBefore('?').lowercase()
-                if (bare.endsWith(".m3u8")) builder.setMimeType(MimeTypes.APPLICATION_M3U8)
-                else if (bare.endsWith(".mpd")) builder.setMimeType(MimeTypes.APPLICATION_MPD)
+                if (bare.endsWith(".m3u8")) { builder.setMimeType(MimeTypes.APPLICATION_M3U8); live = true }
+                else if (bare.endsWith(".mpd")) { builder.setMimeType(MimeTypes.APPLICATION_MPD); live = true }
             }
         }
+        // A stream that turns out to be live carries its own configuration: media3's default target is
+        // 30 s behind the edge and the third-party CDNs these channels serve from drift more than
+        // that, so the playlist 404s, the video track re-prepares, and the picture freezes over
+        // running audio. Sitting 60 s back with room to 90 s, and letting the speed control gently
+        // catch up (never below 0.97×, never audibly fast), rides the drift instead. On a VOD file
+        // the configuration is ignored, so it is safe to attach whenever the URL shape says streams.
+        if (live) builder.setLiveConfiguration(
+            MediaItem.LiveConfiguration.Builder()
+                .setTargetOffsetMs(theme.playerLiveTargetMs.toLong())
+                .setMinOffsetMs((theme.playerLiveTargetMs * 0.6).toLong())
+                .setMaxOffsetMs(theme.playerLiveMaxOffsetMs.toLong())
+                .setMinPlaybackSpeed(0.97f)
+                .setMaxPlaybackSpeed(theme.playerLiveMaxSpeed.toFloat())
+                .build()
+        )
         val configs = ArrayList<MediaItem.SubtitleConfiguration>()
         // An offset ladder's media timeline starts at the resume point, while an external subtitle
         // file is timed from the beginning of the film. Loading it unchanged would show every line

@@ -3,6 +3,7 @@ package com.scenix.tv.plugins.player
 import androidx.annotation.OptIn
 import androidx.media3.common.C
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DefaultLivePlaybackSpeedControl
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
@@ -43,6 +44,25 @@ object Ceilings {
         builder
             .setSeekBackIncrementMs(app.theme.seekBackMs.toLong())
             .setSeekForwardIncrementMs(app.theme.seekForwardMs.toLong())
+
+    /**
+     * Live needs its own cushion: media3's default live target is 30 s, and the live channels this
+     * television plays come straight off third-party CDNs whose segment writers drift — the playlist
+     * then reads 404 at the edge, ExoPlayer drops and re-prepares the video track, and the viewer sees
+     * a frozen picture while audio keeps going (measured: video 720x576 → 0x0 → re-init → 0x0).
+     * The offset itself is a MediaItem liveConfiguration (see PlayerActivity.buildItem, where the
+     * stream's kind is known); this builder part pins the catch-up behaviour: sit on the target, ride
+     * out a stall by playing up to 1.12× (inaudible for speech), and step a little further behind on
+     * every rebuffer rather than falling off the edge again.
+     */
+    fun live(builder: ExoPlayer.Builder, app: AppContext): ExoPlayer.Builder = builder
+        .setLivePlaybackSpeedControl(
+            DefaultLivePlaybackSpeedControl.Builder()
+                .setFallbackMinPlaybackSpeed(0.97f)
+                .setFallbackMaxPlaybackSpeed(app.theme.playerLiveMaxSpeed.toFloat())
+                .setTargetLiveOffsetIncrementOnRebufferMs(5_000L)
+                .build()
+        )
 
     /** 30 s behind (rewind without re-requesting) and 120 s ahead, from config/theme. */
     fun loadControl(app: AppContext): DefaultLoadControl {

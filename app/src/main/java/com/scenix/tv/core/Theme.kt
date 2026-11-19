@@ -231,6 +231,11 @@ class Theme private constructor(
     val playerForwardBufferMs get() = player.optInt("forwardBufferMs", 120_000)
     val playerMinBufferMs get() = player.optInt("minBufferMs", 15_000)
     val playerPlaybackBufferMs get() = player.optInt("playbackBufferMs", 5_000)
+    // Live-edge cushions: third-party CDN segment writers drift, so the player sits 60 s behind the
+    // live edge and catches up at up to 1.12× instead of starving off a stale playlist.
+    val playerLiveTargetMs get() = player.optInt("liveTargetMs", 60_000)
+    val playerLiveMaxOffsetMs get() = player.optInt("liveMaxOffsetMs", 90_000)
+    val playerLiveMaxSpeed get() = player.optDouble("liveMaxSpeed", 1.12) ?: 1.12
     val playerMinWidth get() = player.optInt("minVideoWidth", 320)
     val playerMinHeight get() = player.optInt("minVideoHeight", 180)
     val seekBackMs get() = player.optInt("seekBackMs", 10_000)
