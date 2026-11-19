@@ -26,6 +26,15 @@ import java.util.concurrent.ConcurrentHashMap
  * `GET /api/albums/{id}/assets`: that route exists only as PUT/DELETE, i.e. as a mutation, and answers
  * 404 to GET. An album's assets are therefore asked for through `POST /api/search/metadata`.
  *
+ * The search body was re-measured against a running 3.4.1 (a throwaway LAN box, 192.168.0.90:2283),
+ * because the shape first guessed from the OpenAPI spec is refused by the live server. What 3.4.1
+ * actually accepts: `filter.albumIds.any`, `filter.type.in` with the uppercase enum values
+ * `IMAGE` / `VIDEO` / `AUDIO` / `OTHER`, and `orderBy.direction` in lowercase `asc` / `desc`. Every
+ * flat deprecated field is a landmine rather than a harmless spare: `albumIds`, `isFavorite` and
+ * `page` each answer 400 "cannot be combined with filter", `albumIds` beside `cursor` answers 400 too,
+ * and `type: ALL` is not one of the four enum values. So the queries below send the filter DSL alone,
+ * and a 400 is treated as a rejected question rather than a misread answer.
+ *
  * The credential never rides in a URL. The server does accept `?apiKey=` on media URLs (measured: a
  * bogus value answers HTTP 401 `{"message":"Invalid API key"}`), and this deployment sits behind
  * nginx 1.24, which writes whole query strings into its access log. A screensaver renderer that put
@@ -43,7 +52,11 @@ object ImmichClient {
 
     /**
      * Page size for asset listings: the spec's default (250) and comfortably one small JSON body on a
-     * 1 GB panel. [MAX_PAGES] bounds how far the cursor loop walks for a single screen.
+     * 1 GB panel — measured, Goa's whole 43 assets came back in one such request at 36,430 bytes.
+     * [MAX_PAGES] bounds how far the cursor loop walks for a single screen. The walk is the only stop
+     * condition: measured on 3.4.1, `assets.total` repeats the page just returned (10 inside a 43-asset
+     * album) instead of the album total, and `assets.nextPage` is always null, so arithmetic on either
+     * number would end a 300-photo album at 250 and call that the whole shelf.
      */
     private const val PAGE_SIZE = 250
     private const val MAX_PAGES = 8
@@ -147,6 +160,12 @@ object ImmichClient {
                 requestMethod = method
                 connectTimeout = cfg.timeoutMs
                 readTimeout = cfg.timeoutMs
+                // Immich's own media ladder answers 302, and the hop needs the credential again — measured:
+                // GET original with no key is 401. Following it here kept x-api-key attached on hop two
+                // (curl -L and a plain java.net.HttpURLConnection client both ended at 200), and the
+                // Location Immich sends is relative for an image and absolute-path for a video, with the
+                // query echoed back so a shared-link token survives too. Both forms resolve against the
+                // request URL, so this stays true and no caller needs to hand-roll the hops.
                 instanceFollowRedirects = true
                 useCaches = false
                 setRequestProperty("Accept", JSON_MIME)
@@ -208,9 +227,12 @@ object ImmichClient {
 
     /**
      * Is an Immich server answering at this address, and does this key open it?
-     * `GET /api/server/version` needs no credential at all (measured: HTTP 200 with no key), while
-     * `GET /api/albums/statistics` does — so a dead NAS and a wrong key stay two separate sentences on
-     * the Settings screen instead of collapsing into one spinner.
+     * `GET /api/server/version` needs no credential at all (measured: HTTP 200 with no key, 66 bytes),
+     * while `GET /api/albums/statistics` does — measured 200 with the key and 401 "Authentication
+     * required" without it — so a dead NAS and a wrong key stay two separate sentences on the Settings
+     * screen instead of collapsing into one spinner. Both routes are live on 3.4.1; nothing here asks
+     * `/api/server/config`, which answers publicly but carries only 13 keys and says nothing about what
+     * the media routes will accept.
      */
     fun probe(cfg: ImmichConfig): ProbeResult {
         if (cfg.baseUrl.isBlank()) return ProbeResult(false, "", false, Failure.NOT_CONFIGURED)
@@ -258,11 +280,17 @@ object ImmichClient {
     /**
      * The assets of one album, oldest-taken-first so a slideshow walks a story in order.
      *
-     * The body carries the v3 structured filter (`filter.albumIds.allOf`, `filter.type.anyOf`) and the
-     * flat `albumIds`/`type` as well, which 3.4 still honours though the spec marks them deprecated —
-     * one request therefore works on a current server and on an older one. Pagination follows the
-     * `nextCursor` the response hands back; a server that answers the deprecated numeric `nextPage`
-     * instead is followed numerically, and [MAX_PAGES] stops either loop running away on a big album.
+     * The body is the structured filter exactly as 3.4.1 accepts it (measured): `filter.albumIds.any`
+     * for the scope, `filter.type.in` for the uppercase enum values, and `orderBy` on `fileCreatedAt`
+     * with a lowercase direction. The flat `albumIds` and `type` mirrors this file used to send beside
+     * the filter are what made every album call fail — one of them 400s "cannot be combined with
+     * filter", the other is not a legal enum value — so they are gone rather than doubled up.
+     *
+     * Paging walks `nextCursor`, which is base64 of a server-side offset, until the server hands back
+     * null; measured over Goa's 43 assets at size 10 that is five pages and 43 unique ids, and at size
+     * 250 it is one page whose cursor is already null. `total` and `nextPage` are read by nobody here.
+     * [MAX_PAGES] is the runaway guard, ids are de-duplicated because an offset cursor repeats a row
+     * when the album changes mid-walk, and each page asks only for what the caller still wants.
      */
     fun albumAssets(
         cfg: ImmichConfig,
@@ -277,42 +305,30 @@ object ImmichClient {
         cachedAssets(key)?.let { return Reply(it) }
 
         val wanted = types(images, videos)
+        if (wanted.isEmpty()) return Reply(emptyList())
         val out = ArrayList<Asset>()
+        val seen = HashSet<String>()
         var cursor: String? = null
-        var page = 1
         var rounds = 0
         while (out.size < limit && rounds++ < MAX_PAGES) {
             val body = JSONObject()
-                .put("size", PAGE_SIZE)
+                .put("size", minOf(PAGE_SIZE, limit - out.size))
                 .put("withExif", false)
                 .put("withPeople", false)
                 .put("filter", JSONObject()
-                    .put("albumIds", JSONObject().put("allOf", JSONArray(listOf(albumId))))
-                    .put("type", JSONObject().put("anyOf", JSONArray(wanted))))
-                .put("orderBy", JSONObject().put("field", "fileCreatedAt").put("direction", "ASC"))
-                // Deprecated mirror of the filter, for a server older than v3.2.
-                .put("albumIds", JSONArray(listOf(albumId)))
-                .put("type", if (wanted.size == 1) wanted.first() else "ALL")
-            if (cursor != null) body.put("cursor", cursor) else body.put("page", page)
+                    .put("albumIds", JSONObject().put("any", JSONArray(listOf(albumId))))
+                    .put("type", JSONObject().put("in", JSONArray(wanted))))
+                .put("orderBy", JSONObject().put("field", "fileCreatedAt").put("direction", "asc"))
+            if (cursor != null) body.put("cursor", cursor)
 
             val r = exchange(cfg, "$API/search/metadata", "POST", body.toString())
             if (!r.ok) return Reply(null, classify(r.status, r.error))
-            val envelope = try { JSONObject(r.text) } catch (t: Throwable) { null }
-            val bucket = envelope?.optJSONObject("assets") ?: envelope
-            val items = bucket?.optJSONArray("items") ?: bucket?.optJSONArray("assets")
-            if (items != null) {
-                for (i in 0 until items.length()) parseAsset(items.optJSONObject(i))?.let { out.add(it) }
-            }
+            val bucket = assetsBucket(r.text)
+            val items = itemsOf(bucket) ?: break
+            if (collectPage(items, out, seen) == 0) break
             val nextCursor = bucket?.optString("nextCursor").orEmpty()
-            val nextPage = bucket?.optInt("nextPage", 0) ?: 0
-            val total = bucket?.optInt("total", -1) ?: -1
-            if (out.size >= limit) break
-            when {
-                nextCursor.isNotBlank() -> cursor = nextCursor
-                nextPage > 0 && nextPage != page -> page = nextPage
-                else -> break
-            }
-            if (total in 0..out.size) break
+            if (nextCursor.isBlank()) break
+            cursor = nextCursor
         }
         out.sortBy { it.takenAt }
         assetEntries[key] = AssetEntry(out, now())
@@ -321,8 +337,10 @@ object ImmichClient {
 
     /**
      * The Screensaver's cheap answer when the owner did not name albums: let the server pick.
-     * `POST /api/search/random` answers an array of assets and changes nothing, so it sits inside the
-     * read-only rule like every other call here.
+     * `POST /api/search/random` answers a bare array of assets and changes nothing, so it sits inside
+     * the read-only rule like every other call here — measured: 43 ids back for this album at size 100,
+     * plain array, no envelope. Its filter uses the same DSL as [albumAssets]; the flat `albumIds`
+     * mirror used to make this call answer 400 "cannot be combined with filter".
      */
     fun randomAssets(
         cfg: ImmichConfig,
@@ -332,25 +350,33 @@ object ImmichClient {
         count: Int = 50,
     ): Reply<List<Asset>> {
         if (cfg.baseUrl.isBlank()) return Reply(null, Failure.NOT_CONFIGURED)
+        val wanted = types(images, videos)
+        if (wanted.isEmpty()) return Reply(emptyList())
         val filter = JSONObject()
-        if (albumIds.isNotEmpty()) filter.put("albumIds", JSONObject().put("allOf", JSONArray(albumIds)))
-        if (!images || !videos) filter.put("type", JSONObject().put("anyOf", JSONArray(types(images, videos))))
+        if (albumIds.isNotEmpty()) filter.put("albumIds", JSONObject().put("any", JSONArray(albumIds)))
+        // Both kinds asked for is the server's own default, so only narrow when the caller narrowed.
+        if (!images || !videos) filter.put("type", JSONObject().put("in", JSONArray(wanted)))
         val body = JSONObject()
             .put("size", count.coerceIn(1, 500))
             .put("filter", filter)
             .put("withExif", false)
             .put("withPeople", false)
-        if (albumIds.isNotEmpty()) body.put("albumIds", JSONArray(albumIds))
         val r = exchange(cfg, "$API/search/random", "POST", body.toString())
         if (!r.ok) return Reply(null, classify(r.status, r.error))
         val out = ArrayList<Asset>()
-        parseArray(r.text)?.let { a ->
-            for (i in 0 until a.length()) parseAsset(a.optJSONObject(i))?.let { out.add(it) }
-        }
+        val seen = HashSet<String>()
+        parseArray(r.text)?.let { collectPage(it, out, seen) }
         return Reply(out)
     }
 
-    /** The favourites the owner starred on their phone. Read here, never written from the TV. */
+    /**
+     * The favourites the owner starred on their phone. Read here, never written from the TV.
+     *
+     * Same measured DSL as [albumAssets]: `filter.isFavorite.eq`, because the flat `isFavorite` this
+     * call used to send beside the filter answers 400 "cannot be combined with filter". Like every
+     * other asset list here it walks `nextCursor` rather than trusting one page — a single page is not
+     * the whole answer and `total`, being just that page's count, cannot say whether more follow.
+     */
     fun favoriteAssets(
         cfg: ImmichConfig,
         images: Boolean = true,
@@ -358,53 +384,105 @@ object ImmichClient {
         limit: Int = PAGE_SIZE,
     ): Reply<List<Asset>> {
         if (cfg.baseUrl.isBlank()) return Reply(null, Failure.NOT_CONFIGURED)
-        val body = JSONObject()
-            .put("size", limit.coerceIn(1, 1000))
-            .put("filter", JSONObject()
-                .put("isFavorite", JSONObject().put("eq", true))
-                .put("type", JSONObject().put("anyOf", JSONArray(types(images, videos)))))
-            .put("isFavorite", true)
-            .put("withExif", false)
-            .put("withPeople", false)
-        val r = exchange(cfg, "$API/search/metadata", "POST", body.toString())
-        if (!r.ok) return Reply(null, classify(r.status, r.error))
-        val envelope = try { JSONObject(r.text) } catch (t: Throwable) { null }
-        val items = envelope?.optJSONObject("assets")?.optJSONArray("items")
-            ?: envelope?.optJSONArray("items")
+        val wanted = types(images, videos)
+        if (wanted.isEmpty()) return Reply(emptyList())
         val out = ArrayList<Asset>()
-        items?.let { a -> for (i in 0 until a.length()) parseAsset(a.optJSONObject(i))?.let { out.add(it) } }
+        val seen = HashSet<String>()
+        var cursor: String? = null
+        var rounds = 0
+        while (out.size < limit && rounds++ < MAX_PAGES) {
+            val body = JSONObject()
+                .put("size", minOf(limit - out.size, PAGE_SIZE))
+                .put("filter", JSONObject()
+                    .put("isFavorite", JSONObject().put("eq", true))
+                    .put("type", JSONObject().put("in", JSONArray(wanted))))
+                .put("withExif", false)
+                .put("withPeople", false)
+            if (cursor != null) body.put("cursor", cursor)
+            val r = exchange(cfg, "$API/search/metadata", "POST", body.toString())
+            if (!r.ok) return Reply(null, classify(r.status, r.error))
+            val bucket = assetsBucket(r.text)
+            val items = itemsOf(bucket) ?: break
+            if (collectPage(items, out, seen) == 0) break
+            val nextCursor = bucket?.optString("nextCursor").orEmpty()
+            if (nextCursor.isBlank()) break
+            cursor = nextCursor
+        }
         return Reply(out)
     }
 
     // --------------------------------------------------------------------- media url shapes --
 
     /**
-     * The picture a tile draws. `size` is Immich's own ladder — measured accepted values are
-     * `thumbnail`, `preview`, `fullsize`, `original`. A card grid asks for `thumbnail`, the full-screen
-     * view asks for `preview`, and a slideshow frame that must fill a 1080p wall without resampling
-     * asks for `fullsize`. The older `/api/thumbnails/{id}` route answers 404 on this server, so
-     * nothing here tries it first.
+     * The picture a tile draws. `size` is Immich's own ladder, measured rung by rung on 3.4.1:
+     * `thumbnail` answers 200 webp 2,538 bytes and `preview` 200 jpeg 16,744 bytes directly, while
+     * `fullsize` and `original` answer 302 and only look empty to a loader that stops at the first
+     * response. A card grid asks for `thumbnail`, the full-screen view asks for `preview`, and a
+     * slideshow frame that must fill a 1080p wall without resampling asks for `fullsize`. But know what
+     * the hop hands back: for an image `fullsize` lands on the master file — 13,692 bytes here, on a
+     * real library several megabytes, possibly a HEIC this panel cannot decode — while for a video it
+     * lands on `preview`. `preview` is the one rung that behaves the same on every asset. The older
+     * `/api/thumbnails/{id}` route answers 404 on this server, so nothing here tries it first.
      */
     fun thumbUrl(cfg: ImmichConfig, assetId: String, size: String = cfg.thumbSize): String =
         base(cfg) + "$API/assets/$assetId/thumbnail?size=" + size + shareSuffix(cfg)
+
+    /**
+     * True when a ladder rung hands back a 302 instead of pixels, measured on 3.4.1. A loader with
+     * redirects turned off gets a blank frame from exactly these two rungs; the redirect target also
+     * demands the credential again, so [mediaNeedsHeader] still decides whether headers go along.
+     */
+    fun ladderRedirects(size: String): Boolean = size.lowercase() in setOf("fullsize", "original")
 
     /** The file itself: what "open the real photo" opens, and what a clip plays from. */
     fun originalUrl(cfg: ImmichConfig, assetId: String): String =
         base(cfg) + "$API/assets/$assetId/original" + shareSuffix(cfg)
 
     /**
-     * The server-rendered HLS playlist for a clip — measured at
-     * `/api/assets/{id}/video/stream/main.m3u8`. Worth using when a phone-shot HEVC original is too
-     * heavy for this panel and the server's own H.264 variant is not; the playlist and its segments
-     * are served by Immich, so one set of [authHeaders] covers the whole stream.
+     * The clip played with no transcoder in the way: `/api/assets/{id}/video/playback` streamed the
+     * demo's mp4 at 200 with 828,687 bytes — byte for byte the same body as [originalUrl], and it kept
+     * working after real-time transcoding was switched off. That makes it the rung to try first for the
+     * Screensaver, since it needs nothing an owner might not have enabled; [hlsUrl] is for a clip whose
+     * container this panel cannot decode straight from the file.
+     */
+    fun playbackUrl(cfg: ImmichConfig, assetId: String): String =
+        base(cfg) + "$API/assets/$assetId/video/playback" + shareSuffix(cfg)
+
+    /**
+     * The server-rendered HLS playlist for a clip, at `/api/assets/{id}/video/stream/main.m3u8`. Worth
+     * using when a phone-shot HEVC original is too heavy for this panel and the server's own H.264
+     * variant is not; the playlist and its segments are served by Immich, so one set of [authHeaders]
+     * covers the whole stream. Two measured conditions belong with it. On 3.4.1 this route answers 400
+     * "Real-time transcoding is not enabled" until the owner enables that setting — confirmed on the
+     * demo box, 400 while off, 200 with a 403-byte master playlist once on — so a household server may
+     * simply not have it, and [hlsAvailable] is how a screen finds out without guessing. And every read
+     * of the master lists its children under a fresh session uuid, four different uuids across four
+     * reads, so the child playlist urls are good for one answer only: re-read this url, never cache
+     * what it listed.
      */
     fun hlsUrl(cfg: ImmichConfig, assetId: String): String =
         base(cfg) + "$API/assets/$assetId/video/stream/main.m3u8" + shareSuffix(cfg)
 
     /**
+     * Does this server actually serve HLS for this clip? One small GET of the master playlist — 403
+     * bytes on a 200, 50 bytes of "Real-time transcoding is not enabled" when the owner never turned it
+     * on — so a Screensaver can fall back to [playbackUrl] instead of painting a black card on a
+     * household server nobody configured. False covers 400, 401 and 404 alike; which sentence to print
+     * is the caller's call, and one GET per picked clip is the whole cost.
+     */
+    fun hlsAvailable(cfg: ImmichConfig, assetId: String): Boolean {
+        if (cfg.baseUrl.isBlank() || assetId.isBlank()) return false
+        return exchange(cfg, "$API/assets/$assetId/video/stream/main.m3u8", "GET", null).ok
+    }
+
+    /**
      * True when a media URL has to be opened with [authHeaders] attached. A shared-link token may ride
      * in the URL and is scoped to one album by construction; an account key must not, because it opens
-     * the whole library and the front proxy logs query strings.
+     * the whole library and the front proxy logs query strings. Measured on the demo both ways open the
+     * ladder: with `key=` in the URL every rung came back 200 and no header at all, and Immich echoes
+     * the query into its own Location header, so the token survives the `fullsize` hop. With the account
+     * key as a header that same hop returned the master file instead of the preview — the one visible
+     * behavioural difference between the two credentials.
      */
     fun mediaNeedsHeader(cfg: ImmichConfig): Boolean = cfg.shareKey.isBlank()
 
@@ -415,6 +493,12 @@ object ImmichClient {
 
     // ---------------------------------------------------------------------------- parsing --
 
+    /**
+     * The type values the filter accepts. Measured on 3.4.1 they are the server's own uppercase enum,
+     * `IMAGE` / `VIDEO` / `AUDIO` / `OTHER`; a lowercase `video` is rejected with "Invalid option", and
+     * an empty list is rejected too ("Too small: expected array to have >=1 items"), which is why
+     * every caller returns an empty shelf instead of sending one when neither kind is wanted.
+     */
     private fun types(images: Boolean, videos: Boolean): List<String> {
         val t = ArrayList<String>()
         if (images) t.add("IMAGE")
@@ -460,6 +544,28 @@ object ImmichClient {
         )
     }
 
+    /**
+     * The bucket a metadata-search answer keeps its asset page in. Measured envelope on 3.4.1 is two
+     * sibling buckets, `albums` and `assets`, each with count, total, nextPage, nextCursor and items;
+     * `total` repeats the page's own count and `nextPage` is always null, so only `nextCursor` is read.
+     * An unwrapped answer is treated as its own bucket so an older server still parses.
+     */
+    private fun assetsBucket(text: String): JSONObject? {
+        val envelope = try { JSONObject(text) } catch (t: Throwable) { return null }
+        return envelope.optJSONObject("assets") ?: envelope
+    }
+
+    private fun itemsOf(bucket: JSONObject?): JSONArray? =
+        bucket?.optJSONArray("items") ?: bucket?.optJSONArray("assets")
+
+    /** Parse one page into [out], ignoring ids already collected; returns how many the page held. */
+    private fun collectPage(items: JSONArray, out: MutableList<Asset>, seen: MutableSet<String>): Int {
+        for (i in 0 until items.length()) {
+            parseAsset(items.optJSONObject(i))?.let { a -> if (seen.add(a.id)) out.add(a) }
+        }
+        return items.length()
+    }
+
     /** Accept the bare-array answers and the wrapped ones, because Immich uses both shapes. */
     private fun parseArray(text: String): JSONArray? {
         val t = text.trim()
@@ -475,10 +581,17 @@ object ImmichClient {
     private fun classify(status: Int, error: String?): Failure = when {
         status == 401 || status == 403 -> Failure.UNAUTHORIZED
         status == 404 -> Failure.NOT_FOUND
+        // Measured on 3.4.1: an album this key can no longer read answers 400 with Immich's own words
+        // "Not found or no album.read access", and a malformed id answers 400 as an invalid uuid — never
+        // 404. Without this line a deleted Gallery shelf blames the reading of the answer instead.
+        status == 400 && error?.contains("not found", ignoreCase = true) == true -> Failure.NOT_FOUND
         status >= 500 -> Failure.SERVER
         status == 0 && error == "timeout" -> Failure.TIMEOUT
         status == 0 -> Failure.NO_ROUTE
         error?.contains("read-only", ignoreCase = true) == true -> Failure.READ_ONLY_REFUSED
+        // A plain 400 is the server refusing the question — the search DSL measured in this file — not a
+        // body it failed to read, so it reports as the server's answer rather than a parse problem.
+        status == 400 -> Failure.SERVER
         else -> Failure.PARSE
     }
 
@@ -592,7 +705,15 @@ object ImmichClient {
         val screensaverCap: Int,
         /** Which rung of Immich's ladder a card grid asks for. */
         val thumbSize: String,
-        /** Which rung a full-screen frame asks for: `preview` or `fullsize`. */
+        /**
+         * Which rung a full-screen frame asks for: `preview` or `fullsize`.
+         *
+         * Measured on 3.4.1: `preview` answers 200 directly (16,744 B jpeg here), while `fullsize`
+         * answers 302 with a relative Location and lands on the master file - 13,692 B of jpg for a
+         * seeded photo, but in a real library that means multi-megabyte originals and possibly HEIC a
+         * television cannot decode. So the default is `preview`; an owner who wants the master file
+         * opts in, on purpose, with a TV that can decode what their library actually holds.
+         */
         val fullSize: String,
         val timeoutMs: Int,
     ) {
