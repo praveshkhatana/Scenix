@@ -862,9 +862,11 @@ class YouTubeTubePlugin(private val appContext: android.content.Context) {
 
     /**
      * The playlist id a signed-in account uses for Watch later, read out of FElibrary's own response — the
-     * public placeholder id is rejected with HTTP 400 keyless, so guessing it is not an option. Which
-     * playlist id FElibrary hands back first is unverified until the device probe; if that id turns out to
-     * be a different shelf, the row simply arrives empty and the screen keeps its local list.
+     * public placeholder id is rejected with HTTP 400 keyless, so guessing it is not an option. This
+     * discovery cannot be measured without a token at all: keyless FElibrary answers 200 with a sign-in
+     * shell carrying zero video ids, so there is no playlistId to read. Which id a signed-in answer returns
+     * first is unverified until a device holds a token; if it turns out to be some other shelf, the row
+     * arrives empty and the screen keeps ScenixTube's own list.
      */
     private fun watchLaterPlaylistId(token: String): String? {
         val seen = watchLaterId["id"]

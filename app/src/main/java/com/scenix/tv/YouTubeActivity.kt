@@ -1454,6 +1454,11 @@ class YouTubeActivity : Activity() {
         band.addView(qrRow, LinearLayout.LayoutParams(
             0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f
         ).apply { leftMargin = theme.px(26f) })
+        // A line that proves this band was built and in which state, readable from a log dump without
+        // pressing anything. No token appears here, ever.
+        Log.i(TAG, "tube-auth: sign-in band built height=${theme.px(116f)}px plate=" +
+            "${if (TubeAuth.clientId(this).isBlank()) "no-id" else "id-set"} " +
+            "signedIn=${TubeAuth.isSignedIn(this)}")
         signInQrRow = qrRow
         paintSignIn()
         // The first line a viewer reads here states what signing in does and does not change.
@@ -1852,6 +1857,12 @@ class YouTubeActivity : Activity() {
                 if (isFinishing || isDestroyed || gen != accountGen || mode != MODE_PLAYER) return@runOnUiThread
                 accountRows = rows
                 loadLocalRails()
+                // The counts are the proof that an account row actually arrived, as opposed to the local
+                // list being shown on its own.
+                for ((key, feed) in rows) {
+                    Log.i(TAG, "tube-rails: account $key cards=${feed.cards.size} via=${feed.via} " +
+                        "error=${feed.error.take(60)}")
+                }
             }
         }, "scenix-tube-account").apply { isDaemon = true }.start()
     }
