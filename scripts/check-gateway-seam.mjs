@@ -388,12 +388,12 @@ async function main() {
       // an address that exists only inside its own network (10.0.2.2), the client-facing rewrite moved the
       // *engine* onto that address too, and the proxy then tried to open it from this host — refused after
       // 30 s, while keep-warm was streaming the same copy through the real address without complaint.
-      // This press is deliberately asked BEFORE the 1 MiB read below: streaming settles the copy's
-      // measured verdict, and once "0.3 Mbps of a needed 13.4" is on record the play ladder refuses the
-      // press outright — 404, no url, and an address-shape check would have nothing left to look at.
-      // The shape rule and the measured-refusal rule are both true; this order lets the gate see each.
+      // The press uses its own fresh identity, not the warmed one: a press both records and reads the
+      // copy's measured verdict, and the warm copy already carries one — 0.3 Mbps of a needed 13.4 —
+      // so pressing it again is refused outright (404, no url) before any address can be checked.
+      // tt0000006 has never been pressed on this hub, so its first press still has a url to show.
       const far = await post(`http://127.0.0.1:${W_HUB}/app/v1/play`,
-        { identity: 'imdb:tt0000004', profile: PROFILE_ID, type: 'movie', container: 'any' },
+        { identity: 'imdb:tt0000006', profile: PROFILE_ID, type: 'movie', container: 'any' },
         { headers: { Host: `10.0.2.2:${W_HUB}` } });
       const fUrl = String((far.json && far.json.url) || '');
       const fInner = (() => { try { return new URL(fUrl).searchParams.get('u') || ''; } catch (e) { return fUrl; } })();
