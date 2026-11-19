@@ -2,6 +2,8 @@ package com.scenix.tv.core
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.pm.Signature
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
@@ -57,12 +59,16 @@ import java.util.concurrent.Executors
  * THE DIGEST CONTRACT — a downloaded APK is checked against a digest the SOURCE published, never
  * against one invented here:
  *   · the hub path is handed `apk.sha256` in its status answer (and the same value rides the download
- *     as `X-Scenix-Sha256`);
- *   · the releases feed reads the asset's own `digest` field, `"sha256:<hex>"`.
+ *     as `X-Scenix-Sha256`). The hub is this household's trusted source and it always publishes that
+ *     digest, so a hub answer with no digest is not a warning but a refusal: a hub that cannot say
+ *     what bytes it is serving is either misconfigured or not the hub it claims to be;
+ *   · the releases feed reads the asset's own `digest` field, `"sha256:<hex>"`. A feed that publishes
+ *     none is downloaded unverified — and says so in the log, because silently treating "no digest" as
+ *     "digest matched" is how a tampering path looks identical to a healthy one.
  * Both are compared over the bytes actually written, so a connection that died quietly mid-transfer
- * cannot be offered to the installer as a success. A feed that publishes neither is downloaded
- * unverified — and says so in the log, because silently treating "no digest" as "digest matched" is
- * how a tampering path looks identical to a healthy one.
+ * cannot be offered to the installer as a success. And no download reaches the installer at all
+ * unless its signing certificate matches the app that is already running ([installSignatureMatches]),
+ * so the file is checked twice: once against the published digest, once against the installed signer.
  *
  * GitHub's API demands a User-Agent and answers anonymous requests for a public repo, so nothing here
  * needs a token beyond the household's own hub token (sent on the hub download so a shared-token hub
@@ -132,6 +138,14 @@ object Updates {
 
             val published = hub?.apk
             if (published != null && published.versionCode > installed) {
+                // THE DIGEST CONTRACT, hub path: the hub always publishes apk.sha256 with the build it
+                // serves. A newer build with no digest is refused, not installed unverified — this is
+                // the household's own trusted source, so there is no honest story in which it forgot.
+                if (published.sha256.isBlank()) {
+                    Log.w(TAG, "your Hub publishes build ${published.versionCode} with no sha256; the update is refused")
+                    done(null, "your Hub published no checksum for build ${published.versionCode}; the update was refused")
+                    return@execute
+                }
                 if (!published.channel.equals(mine, ignoreCase = true)) {
                     done(null, "the build on your Hub is channel ${published.channel.ifBlank { "?" }}, this TV is $mine")
                     return@execute
@@ -427,6 +441,60 @@ object Updates {
     }
 
     /**
+     * The last gate before the installer opens: the downloaded APK must carry the same signing
+     * certificate as the app that is already running. Digest verification protects the bytes in
+     * transit; this protects the act of installation itself — a compromised hub, a poisoned mirror
+     * or a swapped file that somehow still carries a matching digest must not be able to move this
+     * television onto a different signer's build. The comparison is certificate-for-certificate
+     * against this package's own signatures; a mismatch, or an APK whose signatures cannot be read
+     * at all, refuses the install.
+     */
+    fun installSignatureMatches(context: Context, apk: java.io.File): Boolean {
+        val theirs = archiveSignatures(context, apk) ?: run {
+            Log.w(TAG, "update APK ${apk.name} has no readable signing certificate; refusing the install")
+            return false
+        }
+        val mine = installedSignatures(context) ?: run {
+            Log.w(TAG, "cannot read this install's own signing certificate; refusing the install")
+            return false
+        }
+        val match = theirs.any { a -> mine.any { it.toByteArray().contentEquals(a.toByteArray()) } }
+        if (!match) {
+            Log.w(TAG, "update APK ${apk.name} is signed by a different certificate; refusing the install")
+        }
+        return match
+    }
+
+    /** The signatures this package is currently signed with, or null when they cannot be read. */
+    @Suppress("DEPRECATION")
+    private fun installedSignatures(context: Context): Array<Signature>? = try {
+        val pm = context.packageManager
+        val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P)
+            PackageManager.GET_SIGNING_CERTIFICATES else PackageManager.GET_SIGNATURES
+        val info = pm.getPackageInfo(context.packageName, flags)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) info.signingInfo?.apkContentsSigners
+        else info.signatures
+    } catch (e: Exception) {
+        Log.w(TAG, "reading this install's signature failed: ${e.message}")
+        null
+    }
+
+    /** The signatures carried inside a downloaded APK file, or null when it parses as none. */
+    @Suppress("DEPRECATION")
+    private fun archiveSignatures(context: Context, apk: java.io.File): Array<Signature>? = try {
+        val pm = context.packageManager
+        val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P)
+            PackageManager.GET_SIGNING_CERTIFICATES else PackageManager.GET_SIGNATURES
+        val info = pm.getPackageArchiveInfo(apk.absolutePath, flags)
+        if (info == null) null
+        else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) info.signingInfo?.apkContentsSigners
+        else info.signatures
+    } catch (e: Exception) {
+        Log.w(TAG, "reading the APK's signature failed: ${e.message}")
+        null
+    }
+
+    /**
      * The one piece of UI in this file: a plain system dialog, the same confirmation language
      * Android itself uses for installs. Download then hand-off; the TV's installer finishes the job.
      * A second offer while one is in flight is ignored — the boot check and Settings can overlap.
@@ -480,6 +548,15 @@ object Updates {
                 if (file == null) {
                     android.widget.Toast.makeText(
                         activity, "The update download failed (${error ?: "unknown"})",
+                        android.widget.Toast.LENGTH_LONG,
+                    ).show()
+                    return@runOnUiThread
+                }
+                if (!installSignatureMatches(activity, file)) {
+                    file.delete()
+                    android.widget.Toast.makeText(
+                        activity,
+                        "The downloaded update is signed by a different key and was not installed",
                         android.widget.Toast.LENGTH_LONG,
                     ).show()
                     return@runOnUiThread

@@ -47,6 +47,37 @@ assert.match(
   'the QA artifact must expose the real player needed by screen-level parity captures',
 );
 
+// The production manifest must expose nothing beyond the launcher. Every component that is
+// exported must carry an intent-filter that justifies the exposure; the one legitimate exception
+// is MainActivity (TV/leanback launcher + browsable tv:// deep links, all behind intent-filters).
+// Blocks are cut on component start tags rather than closed tags, because child elements (data,
+// action, category) self-close with `/>` and a lazy close-tag match would truncate the block.
+const mainManifest = await readFile(
+  new URL('../app/src/main/AndroidManifest.xml', import.meta.url),
+  'utf8',
+);
+const mainComponents = mainManifest
+  .split(/(?=<(?:activity|service|receiver|provider)\b)/)
+  .filter((block) => /^<(activity|service|receiver|provider)\b/.test(block));
+const exportedWithoutFilter = mainComponents.filter(
+  (block) =>
+    /android:exported="true"/.test(block) &&
+    !/<intent-filter\b/.test(block) &&
+    !/android:name="\.MainActivity"/.test(block),
+);
+assert.deepEqual(
+  exportedWithoutFilter.map((block) => block.match(/android:name="([^"]+)"/)?.[1] ?? '?'),
+  [],
+  'the main manifest must export nothing beyond the launcher: every exported component needs an intent-filter (or be MainActivity)',
+);
+const browseBlock = mainComponents.find((block) =>
+  /android:name="\.BrowseActivity"/.test(block),
+);
+assert.ok(
+  browseBlock && !/android:exported="true"/.test(browseBlock),
+  'BrowseActivity serves no external entry point and must stay exported="false"',
+);
+
 const captureRunner = await readFile(
   new URL('../design-system/tools/capture.mjs', import.meta.url),
   'utf8',

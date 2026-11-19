@@ -8,9 +8,20 @@ from PIL import Image
 DATA = os.path.join(os.path.dirname(__file__), "..", "hub", "data", "games")
 RECEIPTS = "/tmp/sweep-results.jsonl"
 SHOTS = "/tmp/sweep-shots"
-HUB = "nagraj@192.168.0.24"
-KEY = os.path.expanduser("~/.ssh/pegify_ci_ed25519")
 REMOTE_DIR = "scenix/hub/data/games"
+
+# The hub this script pushes receipts to is machine-specific and is never baked into the repo.
+# All three must be set in the environment before a push will run; the catalogue merge itself
+# still works without them, so a dry run needs no credentials.
+HUB_USER = os.environ.get("HUB_USER", "")
+HUB_HOST = os.environ.get("HUB_HOST", "")
+HUB_KEY = os.path.expanduser(os.environ.get("HUB_KEY", ""))
+
+def hub_target():
+    if not (HUB_USER and HUB_HOST and HUB_KEY):
+        sys.exit("usage: HUB_USER=<user> HUB_HOST=<host> HUB_KEY=<ssh key path> "
+                 f"{os.path.basename(__file__)} — no hub identity is hardcoded; set all three")
+    return f"{HUB_USER}@{HUB_HOST}"
 
 def shot_stats(pid):
     """Brightness and colour of the final frame, on a small sample."""
@@ -99,8 +110,9 @@ def main():
     print(f"{len(latest)} receipts -> updated {changed_files}; "
           f"verified now +{report['verified_now']}, demoted {report['demoted']}, passing {report['tested']}")
     for src in changed_files:
-        subprocess.run(["scp", "-i", KEY, "-o", "StrictHostKeyChecking=accept-new",
-                        os.path.join(DATA, src), f"{HUB}:{REMOTE_DIR}/{src}"], check=True)
+        target = hub_target()
+        subprocess.run(["scp", "-i", HUB_KEY, "-o", "StrictHostKeyChecking=accept-new",
+                        os.path.join(DATA, src), f"{target}:{REMOTE_DIR}/{src}"], check=True)
         print("pushed", src, "to prod hub")
 
 if __name__ == "__main__":

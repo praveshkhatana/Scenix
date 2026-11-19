@@ -42,3 +42,14 @@ bash scripts/verify-android-artifact.sh app/build/outputs/apk/release/app-releas
 
 Replace `4` with the actual installed production version code. The verifier refuses a matching or
 lower version code, so it cannot endorse downgrade-style installation.
+
+## Exported surface
+
+`MainActivity` is the only exported component in `app/src/main/AndroidManifest.xml` — TV/leanback
+launcher, normal launcher and the browsable `tv://` deep links, all behind intent-filters. Every
+other activity and the FileProvider are `exported="false"`; a production component is exported only
+with an intent-filter that justifies the exposure (the QA manifest is the one deliberate exception,
+for the adb-driven capture harness). `scripts/check-studio-capture-safety.mjs` asserts this: the
+main manifest must export nothing beyond the launcher. The launch extras MainActivity reads
+(`hub_url`, `token`, `addon_url`, `fixture`, `standalone`, `qa_url`) are gated behind
+`BuildConfig.DEBUG`, so no installed app can reconfigure a production television by starting it.

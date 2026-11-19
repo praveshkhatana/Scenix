@@ -154,35 +154,53 @@ object ImmichClient {
         if (method == "POST" && !path.startsWith("$API/search/")) {
             return Raw(false, 0, "", "read-only client refused $method $path")
         }
-        var conn: HttpURLConnection? = null
+        var opened: HttpURLConnection? = null
         try {
-            conn = (URL(base(cfg) + path).openConnection() as HttpURLConnection).apply {
-                requestMethod = method
-                connectTimeout = cfg.timeoutMs
-                readTimeout = cfg.timeoutMs
-                // Immich's own media ladder answers 302, and the hop needs the credential again — measured:
-                // GET original with no key is 401. Following it here kept x-api-key attached on hop two
-                // (curl -L and a plain java.net.HttpURLConnection client both ended at 200), and the
-                // Location Immich sends is relative for an image and absolute-path for a video, with the
-                // query echoed back so a shared-link token survives too. Both forms resolve against the
-                // request URL, so this stays true and no caller needs to hand-roll the hops.
-                instanceFollowRedirects = true
-                useCaches = false
-                setRequestProperty("Accept", JSON_MIME)
-                setRequestProperty("User-Agent", "Scenix/0.2 (Android TV; Immich client)")
-                // Header, never query string: see the class comment about the nginx access log.
-                for ((k, v) in authHeaders(cfg)) setRequestProperty(k, v)
-                if (body != null) {
-                    doOutput = true
-                    setRequestProperty("Content-Type", JSON_MIME)
+            var url = URL(base(cfg) + path)
+            var hops = 0
+            while (true) {
+                val conn = (url.openConnection() as HttpURLConnection).apply {
+                    requestMethod = method
+                    connectTimeout = cfg.timeoutMs
+                    readTimeout = cfg.timeoutMs
+                    // Auto-follow stays off. HttpURLConnection re-sends every request header — the
+                    // x-api-key included — on each hop it takes itself, so a redirect pointed at
+                    // another host would hand the household credential to that host. Redirects are
+                    // re-issued by hand instead: the measured Immich ladder answers 302 with a
+                    // relative Location on the same server (relative for an image, absolute-path for
+                    // a video, query echoed back so a shared-link token survives), and a hop is taken
+                    // only when the target resolves to the same scheme+host+port as the request.
+                    // Anything else fails here with the key never sent cross-host.
+                    instanceFollowRedirects = false
+                    useCaches = false
+                    setRequestProperty("Accept", JSON_MIME)
+                    setRequestProperty("User-Agent", "Scenix/0.2 (Android TV; Immich client)")
+                    // Header, never query string: see the class comment about the nginx access log.
+                    for ((k, v) in authHeaders(cfg)) setRequestProperty(k, v)
+                    if (body != null) {
+                        doOutput = true
+                        setRequestProperty("Content-Type", JSON_MIME)
+                    }
                 }
+                opened = conn
+                if (body != null) conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+                val status = conn.responseCode
+                val location = conn.getHeaderField("Location")
+                if (status in REDIRECT_STATUSES && !location.isNullOrBlank() && hops < MAX_REDIRECT_HOPS) {
+                    val target = URL(url, location)
+                    if (sameOrigin(url, target)) {
+                        conn.disconnect()
+                        url = target
+                        hops++
+                        continue
+                    }
+                    Log.w(TAG, "immich redirect to ${redact(target.toString())} refused: cross-origin, credential not re-sent")
+                }
+                val stream = if (status in 200..299) conn.inputStream else conn.errorStream
+                val text = readCapped(stream)
+                val error = if (status in 200..299) null else describe(status, text)
+                return Raw(status in 200..299, status, text, error)
             }
-            if (body != null) conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
-            val status = conn.responseCode
-            val stream = if (status in 200..299) conn.inputStream else conn.errorStream
-            val text = readCapped(stream)
-            val error = if (status in 200..299) null else describe(status, text)
-            return Raw(status in 200..299, status, text, error)
         } catch (t: SocketTimeoutException) {
             return Raw(false, 0, "", "timeout")
         } catch (t: Throwable) {
@@ -191,8 +209,22 @@ object ImmichClient {
             Log.d(TAG, "immich $method ${redact(path)} failed: ${t.javaClass.simpleName}")
             return Raw(false, 0, "", "unreachable")
         } finally {
-            conn?.disconnect()
+            opened?.disconnect()
         }
+    }
+
+    /** Redirect statuses this client re-issues by hand (auto-follow is off — see [exchange]). */
+    private val REDIRECT_STATUSES = intArrayOf(301, 302, 307, 308)
+
+    /** Bounded hops, so a same-origin redirect loop cannot spin a request forever. */
+    private const val MAX_REDIRECT_HOPS = 5
+
+    /** Same scheme+host+port: the only condition under which the credential is re-sent on a hop. */
+    private fun sameOrigin(a: URL, b: URL): Boolean {
+        val portOf = { u: URL -> if (u.port != -1) u.port else u.defaultPort }
+        return a.protocol.equals(b.protocol, ignoreCase = true) &&
+            a.host.equals(b.host, ignoreCase = true) &&
+            portOf(a) == portOf(b)
     }
 
     private fun readCapped(stream: java.io.InputStream?): String {

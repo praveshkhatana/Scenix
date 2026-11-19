@@ -195,6 +195,13 @@ class MainActivity : AppCompatActivity(), ScreenHost {
      */
     private fun applyLaunchSwitches() {
         val i = intent ?: return
+        // MainActivity is exported (TV launcher + browsable tv:// deep links), so any installed app
+        // can start it with arbitrary extras. Every switch below reconfigures the household: hub_url
+        // repoints the hub and the backend choice, token writes the hub credential, addon_url
+        // installs an add-on manifest, fixture swaps in offline data, and standalone detaches the TV
+        // from the hub entirely. On a production build none of that may be triggerable from outside
+        // the app, so all of it is debug/QA-only — the same gate the qa_url harness below keeps.
+        if (!BuildConfig.DEBUG) return
         i.getStringExtra("hub_url")?.takeIf { it.isNotBlank() }?.let {
             ctx.prefs.setHubUrl(it.trim())
             ctx.prefs.setBackendChoice(Prefs.BACKEND_HUB)
