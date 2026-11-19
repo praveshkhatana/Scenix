@@ -152,6 +152,12 @@ object HubUpdate {
     fun updateNow(base: String, token: String): JSONObject? = call(base, token, "POST", 120_000)
 
     private fun call(base: String, token: String, method: String, timeoutMs: Int): JSONObject? {
+        // This call is authenticated with the hub token; plain HTTP outside the house would hand
+        // that credential to whoever impersonates the hub, so it is refused here first.
+        if (!CleartextPolicy.allowsCleartext("$base/app/v1/hub/update")) {
+            Log.w(TAG, "hub update refused: ${CleartextPolicy.refusal(base)}")
+            return null
+        }
         return try {
             val conn = URL("$base/app/v1/hub/update").openConnection() as HttpURLConnection
             conn.connectTimeout = 10_000

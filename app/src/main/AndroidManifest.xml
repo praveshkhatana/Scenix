@@ -53,11 +53,13 @@
 
     <!-- A paired hub is usually http://&lt;hub-host&gt;:8788 on the same network, and standalone mode
          serves the same contract from this app. Android blocks cleartext by default, which would
-         silently leave the app on its offline fixtures. HTTPS works too and needs nothing here. -->
+         silently leave the app on its offline fixtures. HTTPS works too and needs nothing here.
+         Cleartext stays permitted by address-class, not by name — res/xml/network_security_config.xml
+         records why the XML cannot express it; the fetch-level rule lives in core/CleartextPolicy. -->
     <application
         android:name=".ScenixApp"
         android:allowBackup="false"
-        android:usesCleartextTraffic="true"
+        android:networkSecurityConfig="@xml/network_security_config"
         android:banner="@drawable/tv_banner"
         android:hardwareAccelerated="true"
         android:icon="@mipmap/ic_launcher"

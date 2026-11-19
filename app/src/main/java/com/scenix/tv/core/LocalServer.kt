@@ -35,6 +35,18 @@ class LocalServer private constructor(
         val path = target.substringBefore('?')
         val query = queryOf(target)
 
+        // The media machinery runs before any other consideration: a request from another machine
+        // must not start this TV's playback, serve its files or feed its transcoder, and must not
+        // be forwarded to the paired hub with an attacker-chosen target either. The pairing surface
+        // the phone uses (web pages, the remote channel, the send-to-TV stream question, the
+        // Settings reads and PIN-gated writes) is unaffected — see core/LocalServerAccess.
+        if (LocalServerAccess.gate(res.fromLoopback, method, path) == LocalServerAccess.Verdict.DEVICE_ONLY) {
+            res.json(403, JSONObject()
+                .put("error", "this route runs this TV's own playback machinery and answers this TV only")
+                .put("deviceOnly", true))
+            return
+        }
+
         // A TV paired to a hub keeps the page and hands the data questions to that hub, so
         // `http://<this TV>:8787` and `http://<the hub>:8788` open the same household. The person on the
         // sofa has one address in their phone, not two, and whichever one they typed has to work.
@@ -522,11 +534,17 @@ class LocalServer private constructor(
                 }
                 val encoded = path.removePrefix("/app/v1/transcode/")
                 val sourceUrl = java.net.URLDecoder.decode(encoded, "UTF-8")
-                if (!sourceUrl.startsWith("http://", true) && !sourceUrl.startsWith("https://", true)) {
-                    res.json(400, JSONObject().put("error", "transcode needs an http(s) source"))
+                // The route runs on this TV only (the gate above); this wall is the second one, for the
+                // copy the play resolver chose: a public source or a file this TV minted, never the
+                // household's own network probed through ffmpeg. Self-minted relative paths come back
+                // as their loopback address, which is also what lets a torrent-prepared HEVC copy be
+                // transcoded at all — the old http(s) prefix check refused it and answered 400.
+                val resolved = TranscodeAllowlist.check(sourceUrl, port)
+                if (resolved == null) {
+                    res.json(403, JSONObject().put("error", TranscodeAllowlist.refusal()))
                     return
                 }
-                transcodeStream(res, sourceUrl)
+                transcodeStream(res, resolved)
             }
 
             else -> notFound(res, path)
@@ -722,7 +740,10 @@ class LocalServer private constructor(
         try { latch.await() } catch (_: InterruptedException) {}
         cancel.set(true)
 
-        Log.i("ScenixLocalServer", "transcode session=$sessionId source=$sourceUrl done")
+        // Redacted, not raw: a copy's address may carry a debrid token in its path, and this line
+        // lands in a logcat any other app on the TV can read. The session id stays, so a stuck
+        // transcode can still be matched to the press that asked for it.
+        Log.i("ScenixLocalServer", "transcode session=$sessionId source=${AddonConfig.redactUrl(sourceUrl)} done")
     }
 
     private fun Long?.orZero(): Long = this ?: 0L

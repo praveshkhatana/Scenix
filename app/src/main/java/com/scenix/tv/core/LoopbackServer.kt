@@ -98,7 +98,12 @@ abstract class LoopbackServer(
                 // read ahead into its own buffer, and the bytes the body is waiting for would already be
                 // gone: every POST (play, progress, prefs, addon install) hung with no reply.
                 val body = if (length > 0) String(readBody(input, length), Charsets.UTF_8) else ""
-                route(method, target, body, Res(s.getOutputStream(), headers))
+                // The client's address class, read here once per request: the routes that run this
+                // TV's own media machinery (core/LocalServerAccess) are refused to every address
+                // outside this machine, and the answer must be decided from the socket, never from
+                // a header a caller can forge.
+                val fromLoopback = s.inetAddress?.isLoopbackAddress ?: false
+                route(method, target, body, Res(s.getOutputStream(), headers, fromLoopback))
             }
         } catch (t: Throwable) {
             Log.w(TAG, "request failed: ${t.message}")
@@ -221,7 +226,12 @@ abstract class LoopbackServer(
     }
 
     /** One request's worth of answers, written to one socket: every route answers exactly once. */
-    protected inner class Res(private val stream: OutputStream, val headers: Map<String, String>) {
+    protected inner class Res(
+        private val stream: OutputStream,
+        val headers: Map<String, String>,
+        /** True when this request arrived on a loopback socket — this TV calling itself. */
+        val fromLoopback: Boolean = true,
+    ) {
 
         /** Close handlers run when the client hangs up; routes use them to kill ffmpeg etc. */
         private val onCloseHandlers = mutableListOf<() -> Unit>()

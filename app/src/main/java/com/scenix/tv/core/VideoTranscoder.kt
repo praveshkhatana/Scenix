@@ -50,7 +50,9 @@ class VideoTranscoder private constructor(private val context: Context) {
                     doTranscode(id, sourceUrl, out, cancel, onWriteFailed, onComplete)
                 } else {
                     Log.e(TAG, "ffmpeg binary failed to load — transcoding unavailable")
-                    Log.w(TAG, "transcode stub fallback: sourceUrl=$sourceUrl")
+                    // Redacted: a copy's address may carry a debrid token in its path; logcat is
+                    // readable by any app on this TV.
+                    Log.w(TAG, "transcode stub fallback: sourceUrl=${AddonConfig.redactUrl(sourceUrl)}")
                     active.remove(id)
                     onComplete()
                 }
@@ -135,7 +137,8 @@ class VideoTranscoder private constructor(private val context: Context) {
             override fun onFailure(message: String?) {
                 Log.e(TAG, "transcode $id failed: $message")
                 tempFile.delete()
-                Log.w(TAG, "transcode stub fallback: sourceUrl=$sourceUrl")
+                // Redacted, as above: the address may carry a credential in its path.
+                Log.w(TAG, "transcode stub fallback: sourceUrl=${AddonConfig.redactUrl(sourceUrl)}")
                 active.remove(id)
                 onComplete()
             }

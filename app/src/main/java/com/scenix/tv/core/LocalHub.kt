@@ -2617,7 +2617,9 @@ class LocalHub private constructor(context: Context) {
         if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
             Thread({
                 val r = addAddonNow(url, name)
-                Log.i("ScenixAddon", "background install of ${url.trim()}: " +
+                // Redacted, not raw: the address may carry its credential in a path option, and
+                // logcat is readable by any app on this TV.
+                Log.i("ScenixAddon", "background install of ${AddonConfig.redactUrl(url.trim())}: " +
                     r.optString("error", "added"))
             }, "scenix-addon-install").apply { isDaemon = true; start() }
             return JSONObject().put("installing", true).put("url", url.trim())

@@ -197,6 +197,13 @@ object Updates {
             }
 
             try {
+                // An update feed fetched over plain HTTP to a host outside the house is a
+                // supply-chain decision made by whoever sits on the path; the house rule
+                // (core/CleartextPolicy) refuses it before a connection exists.
+                if (!CleartextPolicy.allowsCleartext(feed)) {
+                    done(null, "the update feed was refused: ${CleartextPolicy.refusal(feed)}")
+                    return@execute
+                }
                 val conn = URL(feed).openConnection() as HttpURLConnection
                 conn.connectTimeout = 10000
                 conn.readTimeout = 12000
@@ -328,6 +335,12 @@ object Updates {
                 // Clear the debris of older attempts before pulling a new one.
                 dir.listFiles()?.forEach { f -> if (f.name != TMP_NAME && f.name.contains(".apk")) f.delete() }
                 val out = java.io.File(dir, TMP_NAME)
+                // The APK is installed from these bytes, so the same house rule applies before a
+                // connection: plain HTTP only inside this house, where an impostor needs the LAN.
+                if (!CleartextPolicy.allowsCleartext(release.apkUrl)) {
+                    done(null, "the update download was refused: ${CleartextPolicy.refusal(release.apkUrl)}")
+                    return@execute
+                }
                 val conn = URL(release.apkUrl).openConnection() as HttpURLConnection
                 conn.connectTimeout = 15000
                 conn.readTimeout = 30000

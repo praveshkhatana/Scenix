@@ -769,7 +769,9 @@ class AddonClient(appContext: Context) {
 
         /** Normalize without following input fragments or allowing opaque/credential-bearing URLs. */
         private fun canonicalHttpUri(raw: String): URI? {
-            val parsed = try { URI(raw.trim()) } catch (t: Throwable) { Log.w(TAG, "add-on URL could not be parsed: $raw", t); return null }
+            // Redacted, not raw: a community address often carries its configuration — sometimes a
+            // credential — in the path, and this line lands in logcat any other app can read.
+            val parsed = try { URI(raw.trim()) } catch (t: Throwable) { Log.w(TAG, "add-on URL could not be parsed: ${AddonConfig.redactUrl(raw)}", t); return null }
             val scheme = parsed.scheme?.lowercase() ?: return null
             if (scheme != "http" && scheme != "https") return null
             if (parsed.isOpaque || parsed.userInfo != null || parsed.port !in -1..65535) return null

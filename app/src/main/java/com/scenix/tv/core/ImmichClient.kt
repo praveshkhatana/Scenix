@@ -154,6 +154,11 @@ object ImmichClient {
         if (method == "POST" && !path.startsWith("$API/search/")) {
             return Raw(false, 0, "", "read-only client refused $method $path")
         }
+        // The Immich server carries the household's credential; plain HTTP to a host outside the
+        // house is refused before a connection is opened, so the key never rides an impostor.
+        if (!CleartextPolicy.allowsCleartext(base(cfg) + path)) {
+            return Raw(false, 0, "", CleartextPolicy.refusal(base(cfg)))
+        }
         var opened: HttpURLConnection? = null
         try {
             var url = URL(base(cfg) + path)

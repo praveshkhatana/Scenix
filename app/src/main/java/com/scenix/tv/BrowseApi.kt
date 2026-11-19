@@ -5,6 +5,7 @@ import android.os.Handler
 import android.os.Looper
 import android.util.Base64
 import android.util.Log
+import com.scenix.tv.core.CleartextPolicy
 import com.scenix.tv.core.HubEndpoint
 import com.scenix.tv.core.Item
 import com.scenix.tv.core.Prefs
@@ -717,6 +718,15 @@ class BrowseApi(private val context: Context, private val prefs: Prefs) {
             try {
                 val base = HubEndpoint.base(context)
                 val url = "$base$path" + (if (query.isBlank()) "" else "?$query")
+                // The hub client only ever speaks plain HTTP to a machine in this house — its own
+                // loopback or a LAN hub. A cleartext address outside them is either a mistyped hub
+                // or someone impersonating one, and the shelves it would hand back are the
+                // household's data, so it is refused before a connection exists (core/CleartextPolicy).
+                if (!CleartextPolicy.allowsCleartext(url)) {
+                    Log.w(TAG, "native $path refused: cleartext to a host outside the house")
+                    main.post { done(null, 0, "the hub address ${CleartextPolicy.refusal(URL(url).host)} is not allowed") }
+                    return@execute
+                }
                 val conn = URL(url).openConnection() as HttpURLConnection
                 try {
                     conn.connectTimeout = 10000
