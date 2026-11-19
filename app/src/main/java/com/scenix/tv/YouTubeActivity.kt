@@ -63,6 +63,7 @@ import com.scenix.tv.core.PhonePairing
 import com.scenix.tv.core.TubeAuth
 import com.scenix.tv.core.TubeEntry
 import com.scenix.tv.core.TubeLibrary
+import com.scenix.tv.core.TubeRows
 import com.scenix.tv.core.TvKeypad
 
 /**
@@ -1469,10 +1470,10 @@ class YouTubeActivity : Activity() {
         // above the rows YouTube feeds — not in front of the three local bands, which work signed out.
         // Subscriptions is the one band that exists only because of a sign-in, so it joins the order at the
         // same moment the plate becomes a signed-in line — and never on a Kids profile.
-        val account = if (!kidsProfile() && TubeAuth.isSignedIn(this)) listOf("subscriptions") else emptyList()
-        val signIn = if (kidsProfile()) emptyList() else listOf("signin")
-        return listOf("continue", "upnext", "watchlater", "history") + signIn + account +
-            tube.feedCategories().filter { it != "trending" }
+        // One order, shared with the row provider a console-pack zone would later host, so the two can
+        // never drift apart into two different ScenixTubes.
+        return TubeRows.order(kids = kidsProfile(), signedIn = TubeAuth.isSignedIn(this),
+            categories = tube.feedCategories())
     }
 
     /**
