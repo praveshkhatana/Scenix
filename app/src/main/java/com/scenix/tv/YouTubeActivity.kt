@@ -1461,10 +1461,8 @@ class YouTubeActivity : Activity() {
             "signedIn=${TubeAuth.isSignedIn(this)}")
         signInQrRow = qrRow
         paintSignIn()
-        // The first line a viewer reads here states what signing in does and does not change.
-        setRailNote("signin", if (TubeAuth.clientId(this).isBlank())
-            "ScenixTube has no sign-in id on this TV yet."
-        else "Optional. Continue watching, Watch later and History above are ScenixTube's own lists.")
+        // The opening line has to survive a rebuild, since rebuilding is exactly what a sign-in triggers.
+        setRailNote("signin", signInIdleNote())
         return band
     }
 
@@ -1480,10 +1478,9 @@ class YouTubeActivity : Activity() {
             pendingCode = null
             accountRows = emptyMap()
             accountGen++
+            // Rebuilding takes the Subscriptions band away and repaints every note from the now-signed-out
+            // state, so no separate refresh call is needed here.
             rebuildRails()
-            paintSignIn()
-            setRailNote("signin", "Signed out. Watch later and History here are ScenixTube's own lists.")
-            loadLocalRails()
             return
         }
         signInOpen = true
@@ -1599,11 +1596,11 @@ class YouTubeActivity : Activity() {
         signInOpen = false
         signInQrRow?.visibility = View.GONE
         paintSignIn()
-        setRailNote("signin", "Signed in on this television. Your account's History, Watch later and " +
-            "Subscriptions join the rows above, which stay ScenixTube's own.")
-        loadAccountRails()
-        // The row set itself changes with a sign-in, so the bands are rebuilt instead of refreshed.
+        // Rebuild before asking: Subscriptions joins the set, and every band's opening line — including the
+        // signed-in sentence on this one — is painted from the current state during the rebuild. Writing a
+        // note first would only hand the old views to something about to be replaced.
         rebuildRails()
+        loadAccountRails()
     }
 
     /** The plate says what pressing it will do right now, in one line. */
@@ -1629,6 +1626,14 @@ class YouTubeActivity : Activity() {
         signInQrRow?.visibility = View.GONE
         signInQrRow?.visibility = View.GONE
         paintSignIn()
+    }
+
+    /** What the sign-in row says before anyone presses it, for each of the three states it can be in. */
+    private fun signInIdleNote(): String = when {
+        TubeAuth.isSignedIn(this) -> "Signed in on this television. Your account's History, Watch later and " +
+            "Subscriptions join the rows above, which stay ScenixTube's own."
+        TubeAuth.clientId(this).isBlank() -> "ScenixTube has no sign-in id on this TV yet."
+        else -> "Optional. Continue watching, Watch later and History above are ScenixTube's own lists."
     }
 
     private fun railLabel(key: String): String = when (key) {
