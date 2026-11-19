@@ -830,7 +830,7 @@ class YouTubeTubePlugin(private val appContext: android.content.Context) {
         val title = cardTitle(o)
         val thumb = cardThumb(o)
         val meta = cardMeta(o)
-        out[id] = YtCard(id, title.ifBlank { "YouTube video" }, thumb, meta)
+        out[id] = YtCard(id, title.ifBlank { "ScenixTube video" }, thumb, meta)
     }
 
     private fun isVideoId(s: String): Boolean =

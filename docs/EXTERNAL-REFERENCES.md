@@ -42,6 +42,20 @@ Cited inline in [STANDALONE-PARITY.md](STANDALONE-PARITY.md) §Sources and in
 | Real household server (do not touch) | `http://192.168.0.24:2283`, **Immich 3.4.1**, nginx | user instruction + `GET /api/server/version` |
 | Throwaway demo | `http://192.168.0.90:2283`, same version, seeded albums `Goa 2024` (43 assets) and `Family` (20); teardown in [IMMICH-DEMO.md](IMMICH-DEMO.md) | stood up 18 Nov on `nagraj@192.168.0.90`; every contract fact in `core/ImmichClient.kt` carries a curl receipt against it |
 
+## Typing into the TV from a phone — the shape that actually works
+
+Measured on build #4 (`lastUpdateTime 2026-11-19 07:26:49`) while verifying the Settings field flow:
+
+- `POST /app/v1/remote/send` needs **`{"token":"<32-hex>"}` in the body**. The short `t=` parameter is only
+  the GET query key for `/events`; sending without `token` answers **404**
+  `{"ok":false,"error":"no such remote session","expired":true}` — a confusing body for a missing argument.
+- Get the token from the QR screen the TV is showing: `uiautomator dump` then read the `remote?t=…` value.
+- Delivery is polled, not pushed: the TV picks the queue up in **~3–4 s idle**, ~0.7 s while a phone holds
+  the event stream open. A dump taken immediately after the POST shows an empty field — that race, not a
+  bug, produced the first "phone typing doesn't work" verdict. Wait 6–8 s, then dump.
+- Proof it works: a 35-char add-on URL and a deliberate `abc123` suffix landed in the **same** focused
+  EditText with no keypad open, and `Settings panel → add-on URL field` measured **2 presses**.
+
 ## This household's boxes
 
 | Box | Address | Notes |
