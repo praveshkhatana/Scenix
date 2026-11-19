@@ -65,6 +65,9 @@ object TubeAuth {
 
     private const val PREFS_FILE = "scenix"
     private const val KEY_CLIENT_ID = "tube_client_id"
+
+    /** Confidential clients (Web/Desktop types) also demand their secret at the token stage. */
+    private const val KEY_CLIENT_SECRET = "tube_client_secret"
     private const val KEY_TOKENS = "tube_auth"
     private const val KEY_ALIAS = "scenix.tube.auth"
     private const val GCM_TAG_BITS = 128
@@ -114,6 +117,39 @@ object TubeAuth {
             .putString(KEY_CLIENT_ID, value.trim()).apply()
     }
 
+    /**
+     * The client's secret, when this build's OAuth client is a confidential one (Web or Desktop type —
+     * measured: Google answers the device-flow token stage with `Missing required parameter:
+     * client_secret` for such a client). TV-and-Limited-Input clients carry none, and none is sent, the
+     * way Google documents the flow. Like the id, a baked value (`scenix.tubeClientSecret`) seeds prefs,
+     * a command-line value outranks, and it is never printed anywhere.
+     */
+    fun clientSecret(ctx: Context): String {
+        val prefs = ctx.getSharedPreferences(PREFS_FILE, Context.MODE_PRIVATE)
+        val saved = prefs.getString(KEY_CLIENT_SECRET, "").orEmpty()
+        if (saved.isNotBlank()) return saved
+        val baked = BuildConfig.TUBE_CLIENT_SECRET.trim()
+        if (baked.isNotEmpty()) prefs.edit().putString(KEY_CLIENT_SECRET, baked).apply()
+        return baked
+    }
+
+    fun setClientSecret(ctx: Context, value: String) {
+        ctx.getSharedPreferences(PREFS_FILE, Context.MODE_PRIVATE).edit()
+            .putString(KEY_CLIENT_SECRET, value.trim()).apply()
+    }
+
+    /**
+     * The token-stage form: client id, then the secret only when one exists — Google rejects an empty
+     * `client_secret=` field as a malformed request, and never needs the parameter for public clients.
+     */
+    private fun tokenForm(ctx: Context, extra: String): String =
+        buildString {
+            append("client_id=").append(enc(clientId(ctx)))
+            val secret = clientSecret(ctx)
+            if (secret.isNotEmpty()) append("&client_secret=").append(enc(secret))
+            append('&').append(extra)
+        }
+
     // One Google account per television: the tokens are not keyed by Scenix profile, because the same
     // signed-in YouTube account is what the History and Watch later rows would show whichever profile a
     // viewer is browsing from.
@@ -162,8 +198,8 @@ object TubeAuth {
     fun pollDeviceToken(ctx: Context, deviceCode: String): AuthResult {
         val client = clientId(ctx)
         if (client.isEmpty()) return AuthResult(AuthStatus.NO_CLIENT, "No sign-in id on this TV yet.")
-        val form = "client_id=" + enc(client) + "&grant_type=" + enc(DEVICE_GRANT) +
-            "&device_code=" + enc(deviceCode)
+        val form = tokenForm(ctx, "grant_type=" + enc(DEVICE_GRANT) +
+            "&device_code=" + enc(deviceCode))
         return tokenAnswer(ctx, form)
     }
 
@@ -176,8 +212,8 @@ object TubeAuth {
         if (client.isEmpty() || refresh.isBlank()) {
             return AuthResult(AuthStatus.NO_CLIENT, "This sign-in cannot be renewed.")
         }
-        val form = "client_id=" + enc(client) + "&client_secret=&grant_type=" + enc(REFRESH_GRANT) +
-            "&refresh_token=" + enc(refresh)
+        val form = tokenForm(ctx, "grant_type=" + enc(REFRESH_GRANT) +
+            "&refresh_token=" + enc(refresh))
         val result = tokenAnswer(ctx, form)
         // A refresh answer carries no refresh_token of its own; keep the one already on file.
         if (result.status == AuthStatus.OK) {

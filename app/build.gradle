@@ -162,6 +162,21 @@ def tubeClientId = {
     return raw.contains('"') || raw.contains('\\') ? '' : raw
 }
 
+// The client's secret, for the confidential-client case measured against Google's token stage.
+def tubeClientSecret = {
+    def raw = findProperty('scenix.tubeClientSecret')?.toString()?.trim() ?: ''
+    if (!raw) {
+        def f = new File(rootDir, 'local.properties')
+        if (f.exists()) {
+            f.eachLine { line ->
+                def m = (line =~ /^\s*scenix\.tubeClientSecret\s*=\s*(.+)$/)
+                if (m.find()) raw = m.group(1).trim()
+            }
+        }
+    }
+    return raw.contains('"') || raw.contains('\\') ? '' : raw
+}
+
 android {
     namespace 'com.scenix.tv'
     compileSdk 34
@@ -211,6 +226,10 @@ android {
         buildConfigField 'String', 'UPDATE_URL', '"' + updateSource('scenix.update.url') + '"'
         // The one credential this screen needs, and the only place a sign-in id enters the APK.
         buildConfigField 'String', 'TUBE_CLIENT_ID', '"' + tubeClientId() + '"'
+        // Present only when the OAuth client is a confidential one (Web/Desktop types, which Google
+        // refuses without it at the token stage); a TV-and-Limited-Input client carries none and this
+        // stays empty, which keeps a public build secret-free.
+        buildConfigField 'String', 'TUBE_CLIENT_SECRET', '"' + tubeClientSecret() + '"'
         ndk { abiFilters 'armeabi-v7a', 'arm64-v8a' }  // GeckoView's x86_64 is dead weight on TVs
     }
 
