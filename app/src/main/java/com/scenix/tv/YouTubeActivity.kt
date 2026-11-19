@@ -111,6 +111,9 @@ class YouTubeActivity : Activity() {
 
     // Browse-screen views, rebuilt whenever the screen is (re)shown.
     private var feedBox: LinearLayout? = null
+    /** The home page's stack of shelves, and the grid a search answer uses instead of them. */
+    private var shelvesScroll: ScrollView? = null
+    private var gridScroll: ScrollView? = null
     private var statusLine: TextView? = null
     private val chipFor = LinkedHashMap<String, View>()
     private var tileW = 0
@@ -147,6 +150,19 @@ class YouTubeActivity : Activity() {
     private var signInPlate: TextView? = null
     private var signInQr: ImageView? = null
     private var signInCodeView: TextView? = null
+    /** The line naming where to type the code, rewritten from whatever address Google hands back. */
+    private var signInUrlView: TextView? = null
+
+    /** A band's root view, so an empty band can step out of the layout instead of holding a row open. */
+    private val railBands = LinkedHashMap<String, View>()
+
+    /** The tile width the bands draw at: the player's small geometry, or the home page's shelf size. */
+    private var railTileW = 0
+
+    // One press of LEFT/RIGHT steps a few seconds; holding the key covers a minute per step, because
+    // crossing a twenty minute clip at ten seconds a press is a hundred presses.
+    private val seekFineMs = 10_000L
+    private val seekCoarseMs = 60_000L
     private var signInOpen = false
     private var pendingCode: TubeAuth.DeviceCode? = null
     private var pollTask: Runnable? = null
@@ -267,7 +283,7 @@ class YouTubeActivity : Activity() {
         stopTick()
         chrome = null; menuHolder = null; menuKind = ""; seekLine = null
         titleOverlay = null; railsScroll = null; playerFrame = null; railsHost = null
-        railRows.clear(); railNotes.clear(); railKeys.clear()
+        railRows.clear(); railNotes.clear(); railKeys.clear(); railBands.clear()
         copyChoices = emptyList(); pendingStartMs = -1L
         playingCard = null
         cancelPoll(); pendingCode = null; signInOpen = false
@@ -304,7 +320,7 @@ class YouTubeActivity : Activity() {
             ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
         ).apply { marginStart = theme.px(26f) })
         if (cards.isNotEmpty() && query.isNotBlank()) {
-            head.addView(actionChip("Clear search") { loadFeed(category) }, LinearLayout.LayoutParams(
+            head.addView(actionChip("Clear search") { clearSearch() }, LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
             ).apply { marginStart = theme.px(16f) })
         }
@@ -333,20 +349,55 @@ class YouTubeActivity : Activity() {
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
         ).apply { topMargin = theme.px(20f) })
 
-        val box = LinearLayout(this).apply {
+        // Two content views, never both at once. Home is a column of named shelves — Continue watching, Up
+        // next, Watch later, History, Sign in, Subscriptions, then the sections YouTube answers — because a
+        // wall of same-size tiles says nothing about which list a card came from. A search answer is the one
+        // case where a grid is right: the viewer is looking at one flat result set, not at collections.
+        val shelfCol = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             clipChildren = false
             clipToPadding = false
+            setPadding(0, theme.space("shelfGapV", 22f), 0, theme.space("shelfPadBottom", 48f))
         }
-        feedBox = box
-        val scroll = ScrollView(this).apply {
+        railKeys.clear(); railRows.clear(); railNotes.clear(); railBands.clear()
+        // Shelf tiles come from the pack, not from the player's small geometry: big enough that the row
+        // under it is cut off by the fold, which is what tells a viewer the page continues.
+        railTileW = theme.px(theme.packInt("ytShelfTileWidth", 340).toFloat())
+        for (key in railOrder()) {
+            railKeys.add(key)
+            shelfCol.addView(railBlock(key), LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = theme.space("shelfBandGap", 14f) })
+        }
+        val shelves = ScrollView(this).apply {
             isVerticalScrollBarEnabled = false
             clipToPadding = false
-            addView(box, FrameLayout.LayoutParams(
+            clipChildren = false
+            addView(shelfCol, FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         }
-        root.addView(scroll, LinearLayout.LayoutParams(
+        shelvesScroll = shelves
+        root.addView(shelves, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+
+        val grid = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            clipChildren = false
+            clipToPadding = false
+            visibility = View.GONE
+        }
+        feedBox = grid
+        val gridScroll = ScrollView(this).apply {
+            isVerticalScrollBarEnabled = false
+            clipToPadding = false
+            addView(grid, FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        }
+        gridScroll.visibility = View.GONE
+        this.gridScroll = gridScroll
+        root.addView(gridScroll, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        showGrid(query.isNotBlank())
 
         // This screen's own views are about to be replaced, so any menu that was open went with them.
         guideOpen = false
@@ -363,7 +414,12 @@ class YouTubeActivity : Activity() {
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         setContentView(frame)
 
-        if (cards.isEmpty()) loadFeed(category) else renderFeed()
+        // The shelves fill themselves: Scenix's own lists need no network, the section rows come from the
+        // plugin, and an account's rows join when a Google account is attached to this television.
+        loadLocalRails()
+        loadCategoryRails()
+        loadAccountRails()
+        if (query.isNotBlank()) renderFeed() else setNote(lastNote)
         showBackHintOnce()
     }
 
@@ -419,7 +475,7 @@ class YouTubeActivity : Activity() {
             rowParams())
         panel.addView(guideRow("Search", R.drawable.ic_nav_search) { askSearch() }, rowParams())
         for (cat in tube.feedCategories()) {
-            panel.addView(guideRow(labelFor(cat), iconFor(cat)) { loadFeed(cat) }, rowParams())
+            panel.addView(guideRow(labelFor(cat), iconFor(cat)) { jumpToBand(cat) }, rowParams())
         }
         guidePanel = panel
 
@@ -624,7 +680,7 @@ class YouTubeActivity : Activity() {
         ).apply { marginEnd = theme.px(14f) })
         chipFor[cat] = chip
         Focus.attach(chip, chip, app, theme.px(999f), scale = false, elevate = false, control = true,
-            onClick = { loadFeed(cat) })
+            onClick = { jumpToBand(cat) })
         paintChip(chip, cat == category)
     }
 
@@ -678,15 +734,52 @@ class YouTubeActivity : Activity() {
     private fun askSearch() {
         TvKeypad.prompt(this, app, "Search ScenixTube", query) { q ->
             val text = q.trim()
-            if (text.isEmpty()) { loadFeed(category) } else { query = text; loadSearch(text) }
+            if (text.isEmpty()) { clearSearch() } else { query = text; showGrid(true); loadSearch(text) }
         }
     }
 
     // ---- feed / search loading -----------------------------------------------------------------
 
+    /** Home shows shelves, search shows the grid. Only one of them is ever on screen. */
+    private fun showGrid(searching: Boolean) {
+        shelvesScroll?.visibility = if (searching) View.GONE else View.VISIBLE
+        gridScroll?.visibility = if (searching) View.VISIBLE else View.GONE
+    }
+
+    /**
+     * A chip or a menu row jumps to the shelf it names instead of replacing the page. The shelf order is
+     * fixed for a reason: a viewer learns where each collection lives, and walking back to it costs a key
+     * press rather than a reload.
+     */
+    private fun jumpToBand(key: String) {
+        closeGuide()
+        if (query.isNotBlank()) {
+            query = ""
+            cards = emptyList()
+            showGrid(false)
+        }
+        category = key
+        chipFor.forEach { (name, chip) -> paintChip(chip, name == key) }
+        val scroll = shelvesScroll ?: return
+        railBands[key]?.let { scroll.smoothScrollTo(0, it.top) }
+        // A collapsed band has nothing to focus; its heading note already said why when the answer landed.
+        if (!focusBand(key)) setNote(railEmptyNote(key))
+    }
+
+    /** Back out of a search into the shelves the viewer was reading. */
+    private fun clearSearch() {
+        query = ""
+        cards = emptyList()
+        showGrid(false)
+        chipFor.forEach { (name, chip) -> paintChip(chip, name == category) }
+        setNote(lastNote)
+        focusRail(firstFilledRail())
+    }
+
     private fun loadFeed(cat: String) {
         category = cat
         query = ""
+        showGrid(true)
         chipFor.forEach { (name, chip) -> paintChip(chip, name == cat) }
         setNote("Loading ${labelFor(cat).lowercase()}…")
         showBusy()
@@ -1123,7 +1216,8 @@ class YouTubeActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             background = GradientDrawable(GradientDrawable.Orientation.BOTTOM_TOP,
                 intArrayOf(scrim(theme.bg, 245), scrim(theme.bg, 150), Color.TRANSPARENT))
-            setPadding(theme.gutter, theme.px(34f), theme.gutter, theme.px(26f))
+            setPadding(theme.gutter, theme.space("chromePadTop", 34f), theme.gutter,
+                theme.space("chromePadBottom", 26f))
             clipChildren = false
             clipToPadding = false
             visibility = View.GONE
@@ -1153,8 +1247,10 @@ class YouTubeActivity : Activity() {
         seekLine = line
         times.addView(elapsedText, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        times.addView(line, LinearLayout.LayoutParams(0, theme.px(34f), 1f).apply {
-            leftMargin = theme.px(18f); rightMargin = theme.px(18f)
+        // The bar is a thumb-sized target, not a hairline: at 34 canvas px a thumb-sized row on a remote
+        // still lands on it, and the pack may ask for more.
+        times.addView(line, LinearLayout.LayoutParams(0, theme.space("seekHeight", 34f), 1f).apply {
+            leftMargin = theme.space("seekGap", 18f); rightMargin = theme.space("seekGap", 18f)
         })
         times.addView(durationText!!, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
@@ -1168,9 +1264,9 @@ class YouTubeActivity : Activity() {
             clipToPadding = false
         }
         prevChip = controlChip(row, "Previous video") { playPreviousVideo() }
-        back10Chip = controlChip(row, "Back 10 seconds") { seekBy(-10_000L) }
+        back10Chip = controlChip(row, "Back ${seekFineMs / 1000} seconds") { seekBy(-seekFineMs) }
         playChip = controlChip(row, "Play or pause") { togglePlay() }
-        fwd10Chip = controlChip(row, "Forward 10 seconds") { seekBy(10_000L) }
+        fwd10Chip = controlChip(row, "Forward ${seekFineMs / 1000} seconds") { seekBy(seekFineMs) }
         nextChip = controlChip(row, "Next video") { playNextVideo() }
         speedChip = controlChip(row, "Playback speed") { openMenu("speed") }
         qualityChip = controlChip(row, "Picture quality") { openMenu("quality") }
@@ -1179,7 +1275,7 @@ class YouTubeActivity : Activity() {
         saveChip = controlChip(row, "Save for later") { toggleWatchLaterPress() }
         band.addView(row, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-        ).apply { topMargin = theme.px(18f) })
+        ).apply { topMargin = theme.space("chromeRowGap", 18f) })
 
         wireChromeArrows()
         paintControls()
@@ -1191,10 +1287,11 @@ class YouTubeActivity : Activity() {
         val theme = app.theme
         val chip = Views.text(app, "badge", 15f, Color.WHITE, "", bold = true, gravity = Gravity.CENTER)
         chip.contentDescription = desc
-        chip.setPadding(theme.px(20f), theme.px(11f), theme.px(20f), theme.px(11f))
+        chip.setPadding(theme.space("chipPadX", 20f), theme.space("chipPadY", 11f),
+            theme.space("chipPadX", 20f), theme.space("chipPadY", 11f))
         parent.addView(chip, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
-        ).apply { marginEnd = theme.px(12f) })
+        ).apply { marginEnd = theme.space("chipGap", 12f) })
         // Every chip is a focus stop first and a button second: the ring is how a remote user sees that a
         // greyed-out option exists at all.
         Focus.attach(chip, chip, app, theme.px(999f), scale = false, elevate = false, control = true,
@@ -1256,10 +1353,15 @@ class YouTubeActivity : Activity() {
         Focus.attach(seek, seek, app, app.theme.px(999f), scale = false, elevate = false, control = true,
             onClick = { togglePlay() },
             arrow = { code ->
+                // LEFT and RIGHT never reach here: dispatchKeyEvent owns them so a held key can escalate to
+                // minute-long steps. DOWN walks out of the transport into the shelves below the picture.
                 when (code) {
-                    KeyEvent.KEYCODE_DPAD_LEFT -> { seekBy(-10_000L); true }
-                    KeyEvent.KEYCODE_DPAD_RIGHT -> { seekBy(10_000L); true }
-                    KeyEvent.KEYCODE_DPAD_DOWN -> { closeMenu(); focusRail(0) }
+                    KeyEvent.KEYCODE_DPAD_DOWN -> {
+                        closeMenu()
+                        setRailsShown(true)
+                        focusRail(firstFilledRail())
+                        true
+                    }
                     else -> false
                 }
             })
@@ -1282,14 +1384,16 @@ class YouTubeActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             clipChildren = false
             clipToPadding = false
-            setPadding(theme.gutter, theme.px(10f), theme.gutter, theme.px(26f))
+            setPadding(theme.gutter, theme.space("railPadTop", 10f), theme.gutter,
+                theme.space("railPadBottom", 26f))
         }
-        railKeys.clear(); railRows.clear(); railNotes.clear()
+        railKeys.clear(); railRows.clear(); railNotes.clear(); railBands.clear()
+        railTileW = box.railTileW
         for (key in railOrder()) {
             railKeys.add(key)
             col.addView(railBlock(key), LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = theme.px(8f) })
+            ).apply { topMargin = theme.space("railBandGap", 8f) })
         }
         val scroll = ScrollView(this).apply {
             isVerticalScrollBarEnabled = false
@@ -1340,6 +1444,9 @@ class YouTubeActivity : Activity() {
 
     /** One band: its name and honest status on the left, cards scrolling to the right. */
     private fun railBlock(key: String): View {
+        // Sign-in is a band of its own: instead of a row of cards it carries one plate, and once a code is
+        // issued, the code itself beside it. Everything else in the rail set is a card row.
+        if (key == "signin") return buildSignInBand()
         val theme = app.theme
         val band = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -1358,7 +1465,7 @@ class YouTubeActivity : Activity() {
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
         ).apply { topMargin = theme.px(6f) })
         band.addView(head, LinearLayout.LayoutParams(
-            box.railTileW / 2 + theme.px(56f), ViewGroup.LayoutParams.WRAP_CONTENT))
+            headWidth(), ViewGroup.LayoutParams.WRAP_CONTENT))
 
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -1373,8 +1480,16 @@ class YouTubeActivity : Activity() {
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         }
         band.addView(scroll, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        railBands[key] = band
         return band
     }
+
+    /** The QR's side in canvas px, so the code row and the proof log measure the same thing. */
+    private fun signInQrPx(): Int = app.theme.space("signInQrSize", 116f)
+
+    /** The left column of a band: wide enough for the label and the honest note under it. */
+    private fun headWidth(): Int =
+        railTileW / 2 + app.theme.space("railHeadExtra", 56f)
 
     /**
      * The sign-in block, drawn in the rails rather than over the picture: this screen's video surface hands
@@ -1402,11 +1517,12 @@ class YouTubeActivity : Activity() {
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
         ).apply { topMargin = theme.px(6f) })
         band.addView(head, LinearLayout.LayoutParams(
-            box.railTileW / 2 + theme.px(56f), ViewGroup.LayoutParams.WRAP_CONTENT))
+            headWidth(), ViewGroup.LayoutParams.WRAP_CONTENT))
 
         val plate = Views.text(app, "badge", 16f, theme.ink, "", bold = true, maxLines = 1)
         plate.contentDescription = "Sign in with your Google account"
-        plate.setPadding(theme.px(22f), theme.px(14f), theme.px(22f), theme.px(14f))
+        plate.setPadding(theme.space("platePadX", 22f), theme.space("platePadY", 14f),
+            theme.space("platePadX", 22f), theme.space("platePadY", 14f))
         signInPlate = plate
         Focus.attach(plate, plate, app, theme.px(12f), scale = false, elevate = false, control = true,
             onClick = { signInPress() })
@@ -1431,7 +1547,8 @@ class YouTubeActivity : Activity() {
             setPadding(theme.px(6f), theme.px(6f), theme.px(6f), theme.px(6f))
         }
         signInQr = qr
-        qrRow.addView(qr, LinearLayout.LayoutParams(theme.px(116f), theme.px(116f)))
+        val qrSide = signInQrPx()
+        qrRow.addView(qr, LinearLayout.LayoutParams(qrSide, qrSide))
         val codeCol = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             isFocusable = false
@@ -1440,15 +1557,16 @@ class YouTubeActivity : Activity() {
         code.letterSpacing = 0.12f
         signInCodeView = code
         codeCol.addView(code)
-        codeCol.addView(Views.text(app, "meta", 14f, theme.ink2,
-            "Or type this code at " + TubeAuth.ACTIVATE_URL.removePrefix("https://"), maxLines = 2))
+        signInUrlView = Views.text(app, "meta", 14f, theme.ink2,
+            "Or type this code at " + TubeAuth.ACTIVATE_URL.removePrefix("https://"), maxLines = 2)
+        codeCol.addView(signInUrlView)
         qrRow.addView(codeCol, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
         ).apply { leftMargin = theme.px(20f) })
-        // Plate, QR and the typed code are siblings in one row on purpose. Stacked, the block would be
-        // about 255 px tall against a rail band measured at 208 px, so the bottom of the QR would sit below
-        // the fold and a viewer would have to scroll to finish a sign-in. Side by side it is 174 px tall and
-        // roughly 1,050 px wide at this television's scale, well inside 1920.
+        // Plate, QR and the typed code are siblings in one row on purpose. Measured on this television with
+        // the Game pack active: a rail band is 141 px tall (railTile=180), and the tallest thing here is the
+        // QR at theme.px(116) = 116 px, so the row costs one band and nothing has to scroll to finish a
+        // sign-in. Stacked, plate over QR, the same content would have needed ~250 px — half below the fold.
         band.addView(plateWrap, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         band.addView(qrRow, LinearLayout.LayoutParams(
@@ -1456,10 +1574,11 @@ class YouTubeActivity : Activity() {
         ).apply { leftMargin = theme.px(26f) })
         // A line that proves this band was built and in which state, readable from a log dump without
         // pressing anything. No token appears here, ever.
-        Log.i(TAG, "tube-auth: sign-in band built height=${theme.px(116f)}px plate=" +
+        Log.i(TAG, "tube-auth: sign-in band built height=${signInQrPx()}px plate=" +
             "${if (TubeAuth.clientId(this).isBlank()) "no-id" else "id-set"} " +
             "signedIn=${TubeAuth.isSignedIn(this)}")
         signInQrRow = qrRow
+        railBands["signin"] = band
         paintSignIn()
         // The opening line has to survive a rebuild, since rebuilding is exactly what a sign-in triggers.
         setRailNote("signin", signInIdleNote())
@@ -1529,7 +1648,7 @@ class YouTubeActivity : Activity() {
         signInQrRow?.visibility = View.VISIBLE
         val theme = app.theme
         val url = code.verificationUrl.ifBlank { TubeAuth.ACTIVATE_URL }
-        val size = theme.px(116f)
+        val size = signInQrPx()
         val bitmap = PhonePairing.renderQr(url, size)
         if (bitmap == null) {
             // The encoder refusing is rare; the honest answer is the address, not a blank square.
@@ -1540,6 +1659,9 @@ class YouTubeActivity : Activity() {
             signInCodeView?.text = code.userCode
         }
         signInCodeView?.letterSpacing = 0.12f
+        // Google answers this client with its own address (measured: https://www.google.com/device), and a
+        // viewer should be pointed where the code was issued rather than at an address ScenixTube guessed.
+        signInUrlView?.text = "Or type this code at " + url.removePrefix("https://")
         setRailNote("signin", "Point a phone at the code, or type it in. ScenixTube will keep asking.")
     }
 
@@ -1615,7 +1737,8 @@ class YouTubeActivity : Activity() {
         }
         plate.background = Views.rounded(
             if (TubeAuth.isSignedIn(this)) scrim(theme.surface2, 235) else scrim(theme.surface2, 160),
-            theme.px(12f), theme.px(1f),
+            theme.radius("plateRadius", 12f), theme.focusRingPx.coerceAtMost(theme.px(2f)),
+
             if (TubeAuth.isSignedIn(this)) theme.brand else scrim(theme.line, 170))
     }
 
@@ -1623,7 +1746,6 @@ class YouTubeActivity : Activity() {
         signInOpen = false
         cancelPoll()
         pendingCode = null
-        signInQrRow?.visibility = View.GONE
         signInQrRow?.visibility = View.GONE
         paintSignIn()
     }
@@ -1653,12 +1775,18 @@ class YouTubeActivity : Activity() {
         val row = railRows[key] ?: return
         val theme = app.theme
         row.removeAllViews()
-        val w = box.railTileW
+        val w = railTileW
         val artH2 = w * 9 / 16
         for (card in cards.take(UP_NEXT_LIMIT)) {
             row.addView(railCard(card, w, artH2, key, progress[card.videoId] ?: 0f), LinearLayout.LayoutParams(
                 w, artH2 + theme.px(40f)
             ).apply { marginEnd = theme.px(16f) })
+        }
+        // A band with nothing in it takes a whole row of a television screen to say "nothing". The note is
+        // still set for whoever reads the row after content arrives, but the empty row itself steps out —
+        // which is also what keeps the first filled shelf partly above the fold on the home page.
+        if (key != "signin") {
+            railBands[key]?.visibility = if (cards.isEmpty()) View.GONE else View.VISIBLE
         }
     }
 
@@ -1711,34 +1839,108 @@ class YouTubeActivity : Activity() {
             arrow = { code ->
                 when (code) {
                     KeyEvent.KEYCODE_DPAD_UP -> {
-                        if (index == 0) {
-                            showChrome(focus = true); focusControl(2)
-                        } else focusRail(index - 1)
+                        // Over the player the top band answers to the transport, and it answers every time:
+                        // the thumb lands on the seek bar, which is where LEFT/RIGHT then seek. On the home
+                        // page there is no transport, so UP is left to normal focus search (the chips above).
+                        if (index == 0 && mode == MODE_PLAYER) showChrome(focus = true)
+                        else if (mode == MODE_PLAYER) focusRail(index - 1, backwards = true)
+                        else return@attach false
                         true
                     }
-                    KeyEvent.KEYCODE_DPAD_DOWN -> { focusRail(index + 1); true }
+                    KeyEvent.KEYCODE_DPAD_DOWN -> focusRail(index + 1)
                     else -> false
                 }
             })
         return root
     }
 
-    /** Move the thumb into one of the rails. False when that band does not exist yet. */
-    private fun focusRail(index: Int): Boolean {
-        val key = railKeys.getOrNull(index) ?: return false
+    /**
+     * Move the thumb into the rails, starting at [index] and walking away from it while a band is collapsed:
+     * an empty band is not a stop, so DOWN never parks the viewer on a row that shows nothing.
+     */
+    private fun focusRail(index: Int, backwards: Boolean = false): Boolean {
+        var i = index
+        while (i in railKeys.indices) {
+            if (focusBand(railKeys[i])) return true
+            i += if (backwards) -1 else 1
+        }
+        return false
+    }
+
+    private fun focusBand(key: String): Boolean {
         // The sign-in band has no cards to walk into, so its plate is the stop.
-        if (key == "signin") return signInPlate?.requestFocus() ?: false
+        if (key == "signin") {
+            val plate = signInPlate ?: return false
+            if (plate.visibility != View.VISIBLE) return false
+            setRailsShown(true)
+            return plate.requestFocus()
+        }
+        if (railBands[key]?.visibility != View.VISIBLE) return false
         val row = railRows[key] ?: return false
         for (i in 0 until row.childCount) {
             val child = row.getChildAt(i)
-            if (child.isFocusable && child.visibility == View.VISIBLE) return child.requestFocus()
+            if (child.isFocusable && child.visibility == View.VISIBLE) {
+                setRailsShown(true)
+                return child.requestFocus()
+            }
         }
         return false
     }
 
     private fun focusControl(index: Int) {
         val chips = chromeChips()
-        chips.getOrNull(index.coerceIn(0, chips.size - 1))?.requestFocus()
+        if (chips.getOrNull(index.coerceIn(0, chips.size - 1))?.requestFocus() == true) setRailsShown(false)
+    }
+
+    /**
+     * Put the thumb on the seek bar — the control a viewer reaches for first. This used to land on the Play
+     * chip, so LEFT and RIGHT did nothing until the viewer walked sideways to the bar; now the keys that
+     * brought the overlay back also start seeking.
+     */
+    private fun focusSeekBar() {
+        val seek = seekLine
+        if (seek != null && seek.requestFocus()) {
+            setRailsShown(false)
+            return
+        }
+        focusControl(2)
+    }
+
+    /**
+     * The rails step out while the thumb is on the transport over the picture, and come back when the
+     * overlay fades or the viewer walks down into them. A row that stayed up beside a focused player was
+     * the second half of the complaint: it looked like the shelf had swallowed the picture.
+     */
+    private fun setRailsShown(shown: Boolean) {
+        val host = railsHost ?: return
+        val want = if (shown) View.VISIBLE else View.GONE
+        if (host.visibility == want) return
+        if (shown) {
+            host.alpha = 1f
+            host.visibility = View.VISIBLE
+            return
+        }
+        if (!app.theme.motionEnabled) {
+            host.visibility = View.GONE
+            return
+        }
+        host.animate().alpha(0f).setDuration(app.theme.focusDurationMs.toLong())
+            .withEndAction {
+                if (host.alpha == 0f) {
+                    host.visibility = View.GONE
+                    host.alpha = 1f
+                }
+            }
+            .start()
+    }
+
+    /** The first band with something in it, so DOWN from the transport never lands on an empty row. */
+    private fun firstFilledRail(): Int {
+        for (i in railKeys.indices) {
+            val key = railKeys[i]
+            if (key == "signin" || (railRows[key]?.childCount ?: 0) > 0) return i
+        }
+        return 0
     }
 
     private fun chromeChips(): List<TextView> = listOfNotNull(
@@ -2154,7 +2356,7 @@ class YouTubeActivity : Activity() {
         val band = chrome ?: return
         band.visibility = View.VISIBLE
         band.animate().alpha(1f).setDuration(if (app.theme.motionEnabled) 160L else 0L).start()
-        if (focus) focusControl(2)
+        if (focus) focusSeekBar()
         armHide()
         updateSeekLine()
     }
@@ -2164,17 +2366,29 @@ class YouTubeActivity : Activity() {
         hideTask?.let { ui.removeCallbacks(it) }
         val task = Runnable {
             val band = chrome ?: return@Runnable
-            if (menuKind.isNotBlank() || band.hasFocus()) {
+            // Only an open menu holds the overlay in place now. It used to also refuse while the thumb sat
+            // inside it — and opening a video parks the thumb on the seek bar, so the overlay never stepped
+            // out for the whole watch, which is exactly what the household reported. Hiding is about quiet;
+            // any key brings it straight back, and dispatchKeyEvent does that before the view tree sees it.
+            if (menuKind.isNotBlank()) {
                 armHide()
                 return@Runnable
             }
+            if (band.hasFocus()) band.clearFocus()
             if (app.theme.motionEnabled) {
                 band.animate().alpha(0f).setDuration(320L)
-                    .withEndAction { if (menuKind.isBlank() && !band.hasFocus()) band.visibility = View.GONE }
+                    .withEndAction {
+                        if (menuKind.isBlank()) {
+                            band.visibility = View.GONE
+                            band.alpha = 1f
+                        }
+                    }
                     .start()
-            } else if (!band.hasFocus()) {
+            } else {
                 band.visibility = View.GONE
             }
+            // The rails take over the moment the transport steps out: that is where browsing happens.
+            setRailsShown(true)
         }
         hideTask = task
         ui.postDelayed(task, 4_500L)
@@ -2260,15 +2474,25 @@ class YouTubeActivity : Activity() {
                 KeyEvent.KEYCODE_MEDIA_PAUSE -> if (down) {
                     player?.playWhenReady = false; paintControls(); armHide()
                 } else return true
-                KeyEvent.KEYCODE_MEDIA_REWIND -> if (down) seekBy(-10_000L) else return true
-                KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> if (down) seekBy(10_000L) else return true
+                // The remote's own skip keys jump a minute: they are the coarse control, LEFT/RIGHT the fine one.
+                KeyEvent.KEYCODE_MEDIA_REWIND -> if (down) seekBy(-seekCoarseMs) else return true
+                KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> if (down) seekBy(seekCoarseMs) else return true
                 KeyEvent.KEYCODE_MEDIA_NEXT -> if (down) playNextVideo() else return true
                 KeyEvent.KEYCODE_MEDIA_PREVIOUS -> if (down) playPreviousVideo() else return true
             }
             if (down) {
                 showChrome(focus = false)
                 // LEFT and RIGHT mean "seek" whenever the thumb is not inside a rail of cards, which is
-                // what every other player on this television does.
+                // what every other player on this television does. On the seek bar this screen handles the
+                // key itself rather than handing it to focus search: a held key repeats, and from the third
+                // repeat every step is a minute, so holding RIGHT across an intro takes two seconds instead
+                // of sixty presses.
+                if ((event.keyCode == KeyEvent.KEYCODE_DPAD_LEFT ||
+                        event.keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) && currentFocus === seekLine) {
+                    val step = if (event.repeatCount >= 2) seekCoarseMs else seekFineMs
+                    seekBy(if (event.keyCode == KeyEvent.KEYCODE_DPAD_LEFT) -step else step)
+                    return true
+                }
                 val held = currentFocus
                 val inRails = railsScroll?.let { it.findFocus() != null } == true
                 if (!inRails && (held == null || held === playerView)) {
@@ -2553,14 +2777,11 @@ class YouTubeActivity : Activity() {
     }
 
     /** Strip a bare video ID out of any YouTube URL shape (watch?v=, youtu.be/, embed/, shorts/). */
-    private fun extractYouTubeId(input: String): String {
-        val trimmed = input.trim()
-        if (trimmed.length == 11 && trimmed.matches(Regex("[A-Za-z0-9_-]+"))) return trimmed
-        Regex("youtu\\.be/([A-Za-z0-9_-]{11})").find(trimmed)?.let { return it.groupValues[1] }
-        Regex("[?&]v=([A-Za-z0-9_-]{11})").find(trimmed)?.let { return it.groupValues[1] }
-        Regex("(?:embed|shorts|v)/([A-Za-z0-9_-]{11})").find(trimmed)?.let { return it.groupValues[1] }
-        return ""
-    }
+    /**
+     * A bare video id, or nothing at all. The rule lives in [TubeLibrary.youtubeId] because the hub needs
+     * exactly the same strictness for the same kind of input; this is the screen's door to it.
+     */
+    private fun extractYouTubeId(input: String): String = TubeLibrary.youtubeId(input)
 
     /**
      * The scrub line of this screen: a theme-coloured track, a buffered portion, a played portion, a knob.

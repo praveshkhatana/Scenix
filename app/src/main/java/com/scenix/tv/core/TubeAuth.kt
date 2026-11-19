@@ -1,6 +1,7 @@
 package com.scenix.tv.core
 
 import android.content.Context
+import com.scenix.tv.BuildConfig
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
@@ -93,8 +94,20 @@ object TubeAuth {
      * day a real id exists (Cloud Console project, or one read out of the television's own YouTube app) no
      * APK has to be rebuilt. Empty means sign-in cannot start, and the plate says exactly that.
      */
-    fun clientId(ctx: Context): String =
-        ctx.getSharedPreferences(PREFS_FILE, Context.MODE_PRIVATE).getString(KEY_CLIENT_ID, "").orEmpty()
+    /**
+     * The sign-in id for this television. A build may carry one (the gradle property
+     * `scenix.tubeClientId`, baked into BuildConfig at assemble time); a value handed over on the command
+     line outranks it and is kept in prefs. The id is a credential, so like every token in this file it is
+     * never printed — only its presence or absence is logged.
+     */
+    fun clientId(ctx: Context): String {
+        val prefs = ctx.getSharedPreferences(PREFS_FILE, Context.MODE_PRIVATE)
+        val saved = prefs.getString(KEY_CLIENT_ID, "").orEmpty()
+        if (saved.isNotBlank()) return saved
+        val baked = BuildConfig.TUBE_CLIENT_ID.trim()
+        if (baked.isNotEmpty()) prefs.edit().putString(KEY_CLIENT_ID, baked).apply()
+        return baked
+    }
 
     fun setClientId(ctx: Context, value: String) {
         ctx.getSharedPreferences(PREFS_FILE, Context.MODE_PRIVATE).edit()

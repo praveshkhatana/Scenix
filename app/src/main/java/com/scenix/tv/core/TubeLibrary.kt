@@ -64,6 +64,21 @@ data class TubeEntry(
  */
 object TubeLibrary {
 
+    /**
+     * The one YouTube id extractor in this app. Strict on purpose: only a bare 11-character video id, or an
+     * id lifted out of a shape this app actually recognizes (youtu.be, ?v=, embed, shorts, /v/), comes back;
+     * anything else yields "" so a fragment of a URL can never be handed to a player as an id. Two screens
+     * and the hub used to carry their own copies of this rule with the same shape — this is now the one.
+     */
+    fun youtubeId(input: String): String {
+        val trimmed = input.trim()
+        if (trimmed.length == 11 && trimmed.matches(Regex("[A-Za-z0-9_-]+"))) return trimmed
+        Regex("youtu\\.be/([A-Za-z0-9_-]{11})").find(trimmed)?.let { return it.groupValues[1] }
+        Regex("[?&]v=([A-Za-z0-9_-]{11})").find(trimmed)?.let { return it.groupValues[1] }
+        Regex("(?:embed|shorts|v)/([A-Za-z0-9_-]{11})").find(trimmed)?.let { return it.groupValues[1] }
+        return ""
+    }
+
     private const val TAG = "ScenixTube"
 
     /** One door into YouTube-shaped content, one preference file for its saved lists. */
