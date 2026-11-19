@@ -5530,7 +5530,9 @@ class PlayerActivity : Activity() {
                 val url = str(reply, "url")
                 if (url.isNotBlank() && isPlayable(url)) {
                     prefetchedNextReply = reply
-                    Log.i("ScenixBinge", "prefetched S${season}E${episode}: $url")
+                    // The stream URL carries the hub's token in its query; printing it whole puts a
+                    // working playback grant into every bug report. The episode numbers are the fact.
+                    Log.i("ScenixBinge", "prefetched S${season}E${episode}: ${url.substringBefore('?')}")
                 }
             }
         }
