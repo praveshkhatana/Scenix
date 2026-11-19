@@ -3560,23 +3560,8 @@ class LocalHub private constructor(context: Context) {
         return false
     }
 
-    /**
-     * Pull a YouTube video ID out of a full youtube.com/youtu.be URL, or return the string as-is
-     * when it already looks like an 11-character video ID.
-     *
-     * Strict extraction: only a bare 11-character ID or an ID captured from a known URL shape is
-     * returned; anything else yields `""` so a URL fragment can never be served to a player as a
-     * video ID. This duplicates [com.scenix.tv.YouTubeActivity.extractYouTubeId] — consolidate the
-     * two copies into one shared helper post-p10.
-     */
-    private fun extractYouTubeId(urlOrId: String): String {
-        val s = urlOrId.trim()
-        if (s.length == 11 && s.matches(Regex("[A-Za-z0-9_-]+"))) return s
-        Regex("youtu\\.be/([A-Za-z0-9_-]{11})").find(s)?.let { return it.groupValues[1] }
-        Regex("[?&]v=([A-Za-z0-9_-]{11})").find(s)?.let { return it.groupValues[1] }
-        Regex("(?:embed|shorts|v)/([A-Za-z0-9_-]{11})").find(s)?.let { return it.groupValues[1] }
-        return ""
-    }
+    /** The one YouTube id extractor in this app; see [TubeLibrary.youtubeId] for the rule. */
+    private fun extractYouTubeId(urlOrId: String): String = TubeLibrary.youtubeId(urlOrId)
 
     // ---- identity namespaces --------------------------------------------------------------------
 
