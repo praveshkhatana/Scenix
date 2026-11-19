@@ -48,6 +48,8 @@ import com.scenix.tv.core.YtStream
 import com.scenix.tv.core.YouTubeTubePlugin
 import com.scenix.tv.core.TubeCaptionTrack
 import com.scenix.tv.core.TubeCaptions
+import com.scenix.tv.core.PhonePairing
+import com.scenix.tv.core.TubeAuth
 import com.scenix.tv.core.TubeEntry
 import com.scenix.tv.core.TubeLibrary
 import com.scenix.tv.core.TvKeypad
@@ -138,6 +140,19 @@ class YouTubeActivity : Activity() {
     private var copyChoices: List<YtStream> = emptyList()
     /** Where a card was left last time, carried into the first load of a resumed clip. */
     private var pendingStartMs = -1L
+
+    // ---- sign-in, in the rails ---------------------------------------------------------------------
+    /** The plate a viewer presses for a code, and the sheet a code turns into. */
+    private var signInPlate: TextView? = null
+    private var signInQr: ImageView? = null
+    private var signInCodeView: TextView? = null
+    private var signInOpen = false
+    private var pendingCode: TubeAuth.DeviceCode? = null
+    private var pollTask: Runnable? = null
+    private var signInSheet: View? = null
+    private var signInQrRow: View? = null
+    /** A newer code or a closed sheet drops whatever an older poll was still doing. */
+    private var authGen = 0
     /** Tile width of that band, so the band's height and its cards are always the same arithmetic. */
     private var nextTileW = 0
     /** The up-next run for whatever is in the player now; empty until YouTube answers. */
@@ -218,6 +233,12 @@ class YouTubeActivity : Activity() {
         // The rails and the home page already carry the profile through an extra; Watch later and
         // History are scoped by it, so two people on one television keep two lists.
         profileId = intent?.getStringExtra(EXTRA_PROFILE).orEmpty()
+        // The sign-in id can be handed to this screen once, from the command line, which is how the probe
+        // that decides whether Google even accepts a television-shaped client gets run without a settings
+        // page for a value nobody ships.
+        intent?.getStringExtra(EXTRA_CLIENT_ID)?.takeIf { it.isNotBlank() }?.let {
+            TubeAuth.setClientId(this, it)
+        }
         val raw = intent?.getStringExtra(EXTRA_URL).orEmpty()
         if (raw.isBlank()) showBrowse() else playLink(raw, intent?.getStringExtra(EXTRA_TITLE).orEmpty())
     }
@@ -244,6 +265,8 @@ class YouTubeActivity : Activity() {
         railRows.clear(); railNotes.clear(); railKeys.clear()
         copyChoices = emptyList(); pendingStartMs = -1L
         playingCard = null
+        cancelPoll(); pendingCode = null; signInOpen = false
+        signInPlate = null; signInQr = null; signInCodeView = null; signInSheet = null
         autoplayId = ""
         autoplayArmed = false
         resolvingNext = false
@@ -1270,8 +1293,22 @@ class YouTubeActivity : Activity() {
     }
 
     /** Up next, Watch later, History, then the categories the plugin can actually answer. */
-    private fun railOrder(): List<String> = listOf("continue", "upnext", "watchlater", "history") +
-        tube.feedCategories().filter { it != "trending" }
+    private fun railOrder(): List<String> {
+        // Sign-in is the only affordance that changes what YouTube itself will answer, so it sits directly
+        // above the rows YouTube feeds — not in front of the three local bands, which work signed out.
+        val signIn = if (kidsProfile()) emptyList() else listOf("signin")
+        return listOf("continue", "upnext", "watchlater", "history") + signIn +
+            tube.feedCategories().filter { it != "trending" }
+    }
+
+    /**
+     * A Kids profile gets no sign-in plate at all: the household's adult-content rule already governs what
+     * those shelves may show, and offering to log a child's Google account in would undo it with one press.
+     * The hub keeps its own per-profile flag private to LocalHub, so the active pack's Kids stage is the
+     * signal this screen can read — the same one DetailActivity gates on.
+     */
+    private fun kidsProfile(): Boolean =
+        app.theme.homeLayout.family == com.scenix.tv.core.HomeLayoutSpec.Family.KIDS
 
     /** One band: its name and honest status on the left, cards scrolling to the right. */
     private fun railBlock(key: String): View {
@@ -1311,8 +1348,254 @@ class YouTubeActivity : Activity() {
         return band
     }
 
+    /**
+     * The sign-in block, drawn in the rails rather than over the picture: this screen's video surface hands
+     * a UI inspector no nodes at all, so a promise painted on top of it could not be verified afterwards,
+     * and a plate that lives where the rows live makes the dependency obvious — signing in alters the
+     * account-fed rows, nothing else. It borrows the phone-pairing sheet's grammar, because a television
+     * should have exactly one "point your phone at this" gesture.
+     */
+    private fun buildSignInBand(): View {
+        val theme = app.theme
+        val band = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            clipChildren = false
+            clipToPadding = false
+        }
+        val head = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            isFocusable = false
+        }
+        head.addView(Views.text(app, "li", 19f, theme.ink, railLabel("signin"), bold = true, maxLines = 2))
+        val note = Views.text(app, "meta", 14f, theme.ink3, "", maxLines = 3)
+        railNotes["signin"] = note
+        head.addView(note, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { topMargin = theme.px(6f) })
+        band.addView(head, LinearLayout.LayoutParams(
+            box.railTileW / 2 + theme.px(56f), ViewGroup.LayoutParams.WRAP_CONTENT))
+
+        val sheet = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            clipChildren = false
+            clipToPadding = false
+        }
+        val plate = Views.text(app, "badge", 16f, theme.ink, "", bold = true, maxLines = 1)
+        plate.contentDescription = "Sign in with your Google account"
+        plate.setPadding(theme.px(22f), theme.px(14f), theme.px(22f), theme.px(14f))
+        signInPlate = plate
+        Focus.attach(plate, plate, app, theme.px(12f), scale = false, elevate = false, control = true,
+            onClick = { signInPress() })
+        sheet.addView(plate, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+
+        // The code sheet: a QR for the phone's camera and the same code spelled out for someone typing it.
+        // It shares the plate's row so the band never grows a second storey over the picture.
+        val qrRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            visibility = View.GONE
+            clipChildren = false
+            clipToPadding = false
+        }
+        val qr = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            setBackgroundColor(Color.WHITE)
+            setPadding(theme.px(6f), theme.px(6f), theme.px(6f), theme.px(6f))
+        }
+        signInQr = qr
+        qrRow.addView(qr, LinearLayout.LayoutParams(theme.px(116f), theme.px(116f)))
+        val codeCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            isFocusable = false
+        }
+        val code = Views.text(app, "li", 34f, theme.ink, "", bold = true, gravity = Gravity.START)
+        code.letterSpacing = 0.12f
+        signInCodeView = code
+        codeCol.addView(code)
+        codeCol.addView(Views.text(app, "meta", 14f, theme.ink2,
+            "Or type this code at " + TubeAuth.ACTIVATE_URL.removePrefix("https://"), maxLines = 2))
+        qrRow.addView(codeCol, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { leftMargin = theme.px(20f) })
+        sheet.addView(plate, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        sheet.addView(qrRow, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { topMargin = theme.px(10f) })
+        band.addView(sheet, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        signInSheet = sheet
+        signInQrRow = qrRow
+        paintSignIn()
+        // The first line a viewer reads here states what signing in does and does not change.
+        setRailNote("signin", if (TubeAuth.clientId(this).isBlank())
+            "ScenixTube has no sign-in id on this TV yet."
+        else "Optional. Continue watching, Watch later and History above are ScenixTube's own lists.")
+        return band
+    }
+
+    /**
+     * One press on the plate. Signed out it asks Google for a code, and pressing again replaces an old
+     * code with a fresh one rather than leaving a dead QR on screen. Signed in it signs this television
+     * out, which is the only account action a viewer is likely to want from a rail.
+     */
+    private fun signInPress() {
+        if (TubeAuth.isSignedIn(this)) {
+            TubeAuth.clear(this)
+            cancelPoll()
+            pendingCode = null
+            paintSignIn()
+            setRailNote("signin", "Signed out. Watch later and History here are ScenixTube's own lists.")
+            loadLocalRails()
+            return
+        }
+        signInOpen = true
+        signInSheet?.visibility = View.VISIBLE
+        signInQrRow?.visibility = View.GONE
+        paintSignIn()
+        issueSignIn()
+    }
+
+    /** Ask for a code. Network work, so off the UI thread like every other ask in this app. */
+    private fun issueSignIn() {
+        val gen = ++authGen
+        setRailNote("signin", "Asking Google for a code…")
+        Thread({
+            val answer = TubeAuth.requestDeviceCode(this)
+            runOnUiThread {
+                if (isFinishing || isDestroyed || gen != authGen || !signInOpen) return@runOnUiThread
+                val result = answer.first
+                val code = answer.second
+                when (result.status) {
+                    TubeAuth.AuthStatus.OK -> {
+                        // Non-null by contract (requestDeviceCode returns a code with OK), checked here so
+                        // a half-filled Google answer cannot reach the poll loop.
+                        val fresh = code ?: run {
+                            setRailNote("signin", "Google gave no code to show.")
+                            return@runOnUiThread
+                        }
+                        pendingCode = fresh
+                        showSignInCode(fresh)
+                        startPoll(fresh)
+                    }
+                    else -> {
+                        pendingCode = null
+                        signInCodeView?.text = ""
+                        signInQr?.setImageDrawable(null)
+                        setRailNote("signin", result.message)
+                    }
+                }
+                paintSignIn()
+            }
+        }, "scenix-tube-auth").apply { isDaemon = true }.start()
+    }
+
+    /** Draw the QR and the typed code. The token itself is never drawn anywhere. */
+    private fun showSignInCode(code: TubeAuth.DeviceCode?) {
+        code ?: return
+        signInQrRow?.visibility = View.VISIBLE
+        val theme = app.theme
+        val url = code.verificationUrl.ifBlank { TubeAuth.ACTIVATE_URL }
+        val size = theme.px(116f)
+        val bitmap = PhonePairing.renderQr(url, size)
+        if (bitmap == null) {
+            // The encoder refusing is rare; the honest answer is the address, not a blank square.
+            signInQr?.setImageDrawable(null)
+            signInCodeView?.text = url
+        } else {
+            signInQr?.setImageBitmap(bitmap)
+            signInCodeView?.text = code.userCode
+        }
+        signInCodeView?.letterSpacing = 0.12f
+        setRailNote("signin", "Point a phone at the code, or type it in. ScenixTube will keep asking.")
+    }
+
+    /** Poll on the interval Google asked for — not faster, which is how a TV gets throttled. */
+    private fun startPoll(code: TubeAuth.DeviceCode) {
+        cancelPoll()
+        val gen = ++authGen
+        val task = object : Runnable {
+            override fun run() {
+                val current = pendingCode ?: return
+                Thread({
+                    val result = TubeAuth.pollDeviceToken(this@YouTubeActivity, current.deviceCode)
+                    runOnUiThread {
+                        // A code that has been replaced or closed mid-flight must not report back.
+                        if (isFinishing || isDestroyed || gen != authGen ||
+                            pendingCode?.deviceCode != current.deviceCode) return@runOnUiThread
+                        when (result.status) {
+                            TubeAuth.AuthStatus.OK -> onSignedIn()
+                            TubeAuth.AuthStatus.PENDING -> {
+                                setRailNote("signin", "Still waiting for the phone…")
+                                pollTask = this
+                                ui.postDelayed(this,
+                                    (result.retryAfterSec.coerceAtLeast(1L)) * 1000L)
+                            }
+                            TubeAuth.AuthStatus.EXPIRED -> {
+                                pendingCode = null
+                                signInCodeView?.text = "Expired"
+                                signInQr?.setImageDrawable(null)
+                                setRailNote("signin", "That code timed out unapproved. Press again for a new one.")
+                            }
+                            else -> {
+                                pendingCode = null
+                                setRailNote("signin", result.message)
+                            }
+                        }
+                    }
+                }, "scenix-tube-auth-poll").apply { isDaemon = true }.start()
+            }
+        }
+        pollTask = task
+        ui.postDelayed(task, code.intervalSec.coerceAtLeast(1L) * 1000L)
+    }
+
+    private fun cancelPoll() {
+        val task = pollTask ?: return
+        ui.removeCallbacks(task)
+        pollTask = null
+    }
+
+    /** Google answered: the account rows can now be asked, and nothing about this is printed but lengths. */
+    private fun onSignedIn() {
+        cancelPoll()
+        pendingCode = null
+        signInOpen = false
+        signInQrRow?.visibility = View.GONE
+        paintSignIn()
+        setRailNote("signin", "Signed in on this television. Account rows come from your Google account; " +
+            "the lists above stay ScenixTube's own.")
+    }
+
+    /** The plate says what pressing it will do right now, in one line. */
+    private fun paintSignIn() {
+        val plate = signInPlate ?: return
+        val theme = app.theme
+        plate.text = when {
+            TubeAuth.isSignedIn(this) -> "Signed in — press to sign out"
+            TubeAuth.clientId(this).isBlank() -> "No sign-in id on this TV yet"
+            pendingCode != null -> "New code"
+            else -> "Sign in with your Google account"
+        }
+        plate.background = Views.rounded(
+            if (TubeAuth.isSignedIn(this)) scrim(theme.surface2, 235) else scrim(theme.surface2, 160),
+            theme.px(12f), theme.px(1f),
+            if (TubeAuth.isSignedIn(this)) theme.brand else scrim(theme.line, 170))
+    }
+
+    private fun closeSignIn() {
+        signInOpen = false
+        cancelPoll()
+        pendingCode = null
+        signInQrRow?.visibility = View.GONE
+        signInSheet?.visibility = View.GONE
+        paintSignIn()
+    }
+
     private fun railLabel(key: String): String = when (key) {
         "continue" -> "Continue watching"
+        "signin" -> "Sign in"
         "upnext" -> "Up next"
         // Not "ScenixTube's Watch later". Keyless Innertube answers FEhistory HTTP 401 and the Watch later
         // playlist id HTTP 400, so this list can only ever be ScenixTube's own.
@@ -1399,6 +1682,8 @@ class YouTubeActivity : Activity() {
     /** Move the thumb into one of the rails. False when that band does not exist yet. */
     private fun focusRail(index: Int): Boolean {
         val key = railKeys.getOrNull(index) ?: return false
+        // The sign-in band has no cards to walk into, so its plate is the stop.
+        if (key == "signin") return signInPlate?.requestFocus() ?: false
         val row = railRows[key] ?: return false
         for (i in 0 until row.childCount) {
             val child = row.getChildAt(i)
@@ -2104,6 +2389,9 @@ class YouTubeActivity : Activity() {
         when {
             // The menu only ever exists over the grid, so it is peeled off in browse mode alone.
             guideOpen && mode == MODE_BROWSE -> closeGuide()
+            // An open sign-in sheet peels off before anything else, so BACK never leaves a QR running
+            // behind the player.
+            mode == MODE_PLAYER && signInOpen -> closeSignIn()
             // An open Speed or Quality menu is peeled off before the player closes, so BACK never throws
             // the viewer out of a video they were only trying to get out of a menu.
             mode == MODE_PLAYER && menuKind.isNotBlank() -> showChrome(focus = true)
@@ -2129,6 +2417,7 @@ class YouTubeActivity : Activity() {
         if (mode == MODE_PLAYER) {
             stopTick()
             saveResumePoint()
+            cancelPoll()
             releasePlayer()
         }
     }
@@ -2197,6 +2486,8 @@ class YouTubeActivity : Activity() {
         const val EXTRA_URL = "url"
         const val EXTRA_TITLE = "title"
         const val EXTRA_PROFILE = "profile"
+        /** Command-line override for the OAuth client id, used only by the sign-in probe. */
+        const val EXTRA_CLIENT_ID = "tube_client_id"
         private const val TAG = "ScenixTube"
         private const val MODE_BROWSE = 0
         private const val MODE_PLAYER = 1
