@@ -5,12 +5,16 @@ import android.content.Intent
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
+import android.view.ViewTreeObserver
+import android.widget.Button
+import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -21,6 +25,7 @@ import com.scenix.tv.core.Motion
 import com.scenix.tv.core.Focus
 import com.scenix.tv.core.HubEndpoint
 import com.scenix.tv.core.HubUpdate
+import com.scenix.tv.core.ImmichClient
 import com.scenix.tv.core.Prefs
 import com.scenix.tv.core.PhonePairing
 import com.scenix.tv.core.PhoneRemote
@@ -88,6 +93,24 @@ class SettingsActivity : Activity(), PhoneRemote.TextTarget {
     private var pinSub: TextView? = null
     private var pinDots: TextView? = null
     private var pinOnDone: ((String) -> Unit)? = null
+    // The text fields this screen owns — an add-on address, an Immich server, an Immich API key —
+    // are filled by one surface. It takes input from the D-pad keypad, from the paired phone's
+    // keyboard and from a hardware keyboard, into the same value, so nobody has to find another
+    // Activity to type forty characters.
+    private var sheetLayer: FrameLayout? = null
+    private var sheetPanel: LinearLayout? = null
+    private var sheetField: EditText? = null
+    private var sheetNote: TextView? = null
+    private var sheetReturn: View? = null
+    private var sheetValue = StringBuilder()
+    /** True while the shared keypad sheet stands over this screen — its own field sheet, or a picker. */
+    private var keypadOpen = false
+    private var sheetBusy = false
+    private var keypadWatcher: ViewTreeObserver.OnGlobalFocusChangeListener? = null
+    private var fieldSanitize: (String) -> String = { it }
+    private var fieldVerdict: (String) -> String? = { null }
+    private var fieldCommit: (String) -> Unit = {}
+    private var fieldIdleHelp = ""
     private var adminUnlocked = false
     // New hubs bind an unlock to a short-lived server capability. Older compatible hubs only
     // answer `{ok:true}`, so retain their visit-local behavior while requiring a fresh PIN after a
@@ -149,6 +172,8 @@ class SettingsActivity : Activity(), PhoneRemote.TextTarget {
         SettingPlace("Live TV playlist", 1, "Home & library"),
         SettingPlace("Source packs", 2, "Sources & add-ons"),
         SettingPlace("Add-ons", 2, "Sources & add-ons"),
+        SettingPlace("Install an add-on", 0, "Sources & add-ons"),
+        SettingPlace("Immich photos", 2, "Sources & add-ons"),
         SettingPlace("Debrid", 2, "Sources & add-ons"),
         SettingPlace("Hub connection", 3, "Network & hub"),
         SettingPlace("Update Hub", 3, "Network & hub"),
@@ -516,6 +541,9 @@ class SettingsActivity : Activity(), PhoneRemote.TextTarget {
         currentGroup = ""
         paintingPlaces.clear()
         paintSearchEntry()
+        // The action, not a setting: one plate past the search row on every panel, so "install an
+        // add-on" is never a hunt through the tabs that hide it.
+        paintAddonEntry()
         PerfProbe.span("settings.rows cat=$category", 8.0) {
             when (category) {
             0 -> paintSafeGroups(p)
@@ -641,18 +669,37 @@ class SettingsActivity : Activity(), PhoneRemote.TextTarget {
 
     private fun openSettingSearch() {
         val places = filterPlaces(settingPlaces())
-        val options = places.map { place ->
+        val matches = places.map { place ->
             place.label to "${place.label} · ${place.group}, ${categoryLabels.getOrElse(place.category) { "" }}" +
                 if (place.category != 0 && !isSourcesUnlocked()) " · needs the household PIN" else ""
         }
+        // A sheet that can only be narrowed by a phone is half a search on a television, so the keypad is
+        // offered as a row of its own; typing on the paired phone works while this sheet stands anywhere.
+        val rows = ArrayList<Pair<String, String>>(matches.size + 2)
+        rows.add(KEYPAD_SEARCH to "Type with the on-screen keypad")
+        if (matches.isEmpty()) rows.add("" to "Nothing matches “$searchQuery” · type more, or press BACK")
+        else rows.addAll(matches)
         showPicker(
             if (searchQuery.isBlank()) "Find a setting" else "\"$searchQuery\"",
-            if (options.isEmpty()) listOf("" to "Nothing matches “$searchQuery” · type more, or press BACK")
-            else options,
+            rows,
             "",
-        ) { label -> if (label.isNotEmpty()) jumpToSetting(label) else clearSearch() }
+        ) { label ->
+            when (label) {
+                KEYPAD_SEARCH -> askSearchFromKeypad()
+                "" -> clearSearch()
+                else -> jumpToSetting(label)
+            }
+        }
         // Set after showPicker: it closes any sheet that was already open, and closing clears this.
         searchIsOpen = true
+    }
+
+    /** Narrow the search list with the shared keypad, for a household with no phone in hand. */
+    private fun askSearchFromKeypad() {
+        openKeypad("Find a setting", searchQuery) { typed ->
+            searchQuery = typed.filter { it.isLetterOrDigit() || it == ' ' }.take(40)
+            openSettingSearch()
+        }
     }
 
     /** Move the page to another panel and hand the ring to the setting that was named. */
@@ -1133,6 +1180,12 @@ class SettingsActivity : Activity(), PhoneRemote.TextTarget {
         }
         addRow("Debrid", "Cached copies", "Provider, token and switch", chevron = true) {
             startActivity(Intent(this, DebridActivity::class.java))
+        }
+        // The household's own photo library is a source too, and until now the television had no way
+        // to point at one: every Immich setting existed except the two a person has to type by hand.
+        addRow("Immich photos", immichState(), "Your own photo library; address and key typed here",
+            chevron = true) {
+            showImmichMenu()
         }
     }
 
@@ -1804,6 +1857,34 @@ class SettingsActivity : Activity(), PhoneRemote.TextTarget {
             }
             return super.dispatchKeyEvent(event)
         }
+        // The shared keypad owns every key while it stands over this screen: its grid moves sideways,
+        // its buttons answer ENTER as well as OK, and BACK belongs to the sheet rather than to the
+        // picker or panel that opened it. Without this, a keypad opened from a picker spends UP/DOWN on
+        // the picker's list behind it and cannot be left at all.
+        if (keypadOpen && event.action == KeyEvent.ACTION_DOWN) {
+            if (event.keyCode == KeyEvent.KEYCODE_BACK) {
+                dismissKeypadSheet()
+                return true
+            }
+            return super.dispatchKeyEvent(event)
+        }
+        // This screen's own field sheet. BACK closes it, ENTER commits what a hardware keyboard typed
+        // into it, and a sideways key moves between its buttons instead of swapping the panel out from
+        // under the person still typing.
+        if (sheetLayer != null && event.action == KeyEvent.ACTION_DOWN) {
+            when (event.keyCode) {
+                KeyEvent.KEYCODE_BACK -> {
+                    closeFieldSheet()
+                    return true
+                }
+                KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> {
+                    if (event.repeatCount == 0) commitFromSheet()
+                    return true
+                }
+                KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT ->
+                    return super.dispatchKeyEvent(event)
+            }
+        }
         if (picker != null && event.action == KeyEvent.ACTION_DOWN) {
             when (event.keyCode) {
                 KeyEvent.KEYCODE_BACK -> {
@@ -1832,7 +1913,7 @@ class SettingsActivity : Activity(), PhoneRemote.TextTarget {
         // and rows answering sideways too is what the home pills already teach. Modals own their
         // horizontal keys above; here every row spans the column, so a sideways key would
         // otherwise just die against the edge. At the strip's ends the key is simply swallowed.
-        if (picker == null && event.action == KeyEvent.ACTION_DOWN) {
+        if (picker == null && !keypadOpen && event.action == KeyEvent.ACTION_DOWN) {
             when (event.keyCode) {
                 KeyEvent.KEYCODE_DPAD_LEFT -> { selectCategory(category - 1); return true }
                 KeyEvent.KEYCODE_DPAD_RIGHT -> { selectCategory(category + 1); return true }
@@ -1957,7 +2038,7 @@ class SettingsActivity : Activity(), PhoneRemote.TextTarget {
             when {
                 // The link is typed on the shared remote keypad: this set raises no soft keyboard for a
                 // focused field, so the old entry screen could be opened and still not be filled in.
-                value == "add" -> TvKeypad.prompt(this, app, "Install a theme from a link", "") { typed ->
+                value == "add" -> openKeypad("Install a theme from a link", "") { typed ->
                     val url = typed.trim()
                     if (url.isNotBlank()) installPack(url)
                 }
@@ -2394,7 +2475,527 @@ class SettingsActivity : Activity(), PhoneRemote.TextTarget {
         pinLayer?.let { root.removeView(it) }
         pinLayer = null
         pinOnDone = null
+        // A PIN pad opened from this screen's own sheet stands on top of it; closing must not hand
+        // the D-pad back to the rows behind the sheet that is still up.
+        page.descendantFocusability = if (sheetLayer != null)
+            ViewGroup.FOCUS_BLOCK_DESCENDANTS else ViewGroup.FOCUS_AFTER_DESCENDANTS
+    }
+
+    // ---- one text field, filled by hand or by phone -----------------------------------------------
+
+    /**
+     * The text-entry surface this screen owns. A value arrives from three directions — the shared
+     * on-screen keypad under the D-pad, the paired phone's keyboard, a hardware keyboard on the set —
+     * and all three land in the same value, so nobody has to leave this screen to type forty
+     * characters, and half-typed input is never stranded in whichever device was picked up first.
+     *
+     * It is a sheet rather than another Activity because the answer belongs under the question: the
+     * verdict on an address and the result of installing it are read out below the field the person
+     * is still looking at, and pressing the action again starts from what they already typed.
+     */
+    private fun showFieldSheet(
+        title: String,
+        help: String,
+        hint: String,
+        initial: String,
+        masked: Boolean,
+        primaryLabel: String,
+        idleHelp: String,
+        sanitize: (String) -> String,
+        verdict: (String) -> String?,
+        commit: (String) -> Unit,
+    ) {
+        // The plate to come back to: the row this sheet was opened from, or the search row when it came
+        // out of the search sheet, whose own focus goes away as the sheet closes.
+        val opener = currentFocus ?: pickerReturn
+        closeFieldSheet()
+        closePicker()
+        sheetReturn = opener
+        fieldSanitize = sanitize
+        fieldVerdict = verdict
+        fieldCommit = commit
+        fieldIdleHelp = idleHelp
+        sheetValue = StringBuilder(initial)
+        val layer = FrameLayout(this).apply {
+            setBackgroundColor(Screens.dimColor(app))
+            isClickable = true
+        }
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(app.theme.px(30f), app.theme.px(24f), app.theme.px(30f), app.theme.px(22f))
+            background = Screens.modalFill(app)
+            elevation = app.theme.px(18f).toFloat()
+        }
+        panel.addView(
+            Views.text(app, "li", 26f, app.theme.ink, title, bold = true),
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = app.theme.px(6f)
+            },
+        )
+        panel.addView(
+            Views.text(app, "meta", 17f, app.theme.ink2, help, maxLines = 3),
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = app.theme.px(2f)
+            },
+        )
+        val radius = app.theme.radius("field", 8f)
+        val field = EditText(this).apply {
+            this.hint = hint
+            setText(initial)
+            setTextColor(app.theme.ink)
+            setHintTextColor(app.theme.ink3)
+            setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, app.theme.type("li", 24f))
+            background = Views.rounded(app.theme.surface2, radius, app.theme.px(1f), app.theme.line)
+            setPadding(app.theme.px(18f), app.theme.px(14f), app.theme.px(18f), app.theme.px(14f))
+            minHeight = app.theme.px(64f)
+            setSingleLine(true)
+            inputType = (android.text.InputType.TYPE_CLASS_TEXT or
+                // An API key is the one value on this screen that must not stand in plain text on a
+                // shared television; everything else is an address meant to be read back.
+                if (masked) android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+                else android.text.InputType.TYPE_TEXT_VARIATION_URI or
+                android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS)
+            // This class of set raises no soft keyboard for a focused field. The field stays editable,
+            // which is what keeps a real keyboard working here, and the keypad owns the typing.
+            showSoftInputOnFocus = false
+            isClickable = true
+            isFocusable = true
+            isFocusableInTouchMode = true
+            setOnClickListener { openFieldKeypad() }
+            setOnKeyListener { _, code, event ->
+                if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0 &&
+                    code == KeyEvent.KEYCODE_DPAD_CENTER) {
+                    openFieldKeypad(); true
+                } else false
+            }
+        }
+        Focus.attach(field, field, app, radius, scale = false, animateScale = false, elevate = false,
+            control = true)
+        sheetField = field
+        panel.addView(
+            field,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = app.theme.px(16f)
+            },
+        )
+        val note = Views.text(app, "meta", 17f, app.theme.ink3, idleHelp, maxLines = 2)
+        sheetNote = note
+        panel.addView(
+            note,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = app.theme.px(10f)
+            },
+        )
+        val buttons = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        sheetButton(buttons, primaryLabel, accent = true, weight = 1.4f) { commitFromSheet() }
+        sheetButton(buttons, "Keypad", weight = 1.1f) { openFieldKeypad() }
+        sheetButton(buttons, "Paste", weight = 1.0f) { pasteIntoSheet() }
+        sheetButton(buttons, "Cancel", weight = 1.0f) { closeFieldSheet() }
+        panel.addView(
+            buttons,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = app.theme.px(18f)
+            },
+        )
+        layer.addView(
+            panel,
+            FrameLayout.LayoutParams(app.theme.px(940f), ViewGroup.LayoutParams.WRAP_CONTENT)
+                .apply { gravity = Gravity.CENTER },
+        )
+        root.addView(layer, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        sheetLayer = layer
+        sheetPanel = panel
+        // A modal: the D-pad belongs to the sheet, and a sideways key must not repaint the panel behind it.
+        page.descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
+        field.post {
+            if (!field.isAttachedToWindow) return@post
+            field.requestFocus()
+            field.setSelection(field.text?.length ?: 0)
+        }
+    }
+
+    /** One action button, drawn with the same grammar as the shared keypad's control row. */
+    private fun sheetButton(
+        row: LinearLayout,
+        label: String,
+        weight: Float,
+        accent: Boolean = false,
+        action: () -> Unit,
+    ) {
+        val button = Button(this).apply {
+            text = label
+            isAllCaps = false
+            minWidth = 0
+            minimumWidth = 0
+            setTextColor(if (accent) app.theme.onBrand else app.theme.ink)
+            background = Views.rounded(
+                if (accent) app.theme.brand else app.theme.surface2,
+                app.theme.radius("button", 8f), app.theme.px(1f), app.theme.line,
+            )
+            setPadding(0, app.theme.px(9f), 0, app.theme.px(9f))
+        }
+        Focus.attach(button, button, app, app.theme.radius("button", 8f), scale = false, elevate = false,
+            control = true, onClick = action)
+        row.addView(
+            button,
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, weight).apply {
+                leftMargin = app.theme.px(3f)
+                rightMargin = app.theme.px(3f)
+            },
+        )
+    }
+
+    /**
+     * The shared keypad is a sheet on the window and keeps its own buffer until Done, so this screen
+     * has to know when it went away — Done, Cancel or BACK, whichever way. Focus coming back inside
+     * the page is that signal; until then every key belongs to the grid, including the sideways ones
+     * this page normally spends on switching panels.
+     */
+    private fun watchKeypadFocus() {
+        val observer = window.decorView.viewTreeObserver
+        var watcher: ViewTreeObserver.OnGlobalFocusChangeListener? = null
+        watcher = ViewTreeObserver.OnGlobalFocusChangeListener { _, now ->
+            if (keypadOpen && focusOnThisPage(now)) {
+                keypadOpen = false
+                watcher?.let { observer.removeOnGlobalFocusChangeListener(it) }
+                keypadWatcher = null
+            }
+        }
+        keypadWatcher = watcher
+        observer.addOnGlobalFocusChangeListener(watcher)
+    }
+
+    /** Whether a focused view belongs to this screen's own tree; the keypad lives above it, on the window. */
+    private fun focusOnThisPage(view: View?): Boolean {
+        var v: View? = view
+        while (v != null) {
+            if (v === root) return true
+            v = v.parent as? View
+        }
+        return false
+    }
+
+    /** Open the shared D-pad keypad for one value, with this screen knowing that it is up. */
+    private fun openKeypad(title: String, initial: String, onTyped: (String) -> Unit) {
+        if (keypadOpen) return
+        keypadOpen = true
+        watchKeypadFocus()
+        TvKeypad.prompt(this, app, title, initial) { typed ->
+            keypadOpen = false
+            onTyped(typed)
+        }
+    }
+
+    /** BACK for the keypad sheet, sent exactly as the phone remote sends a key to this Activity. */
+    private fun dismissKeypadSheet() {
+        keypadOpen = false
+        val now = SystemClock.uptimeMillis()
+        super.dispatchKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_BACK, 0))
+        super.dispatchKeyEvent(
+            KeyEvent(now, now + 1, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_BACK, 0))
+    }
+
+    private fun closeFieldSheet() {
+        val layer = sheetLayer ?: return
+        keypadWatcher?.let { window.decorView.viewTreeObserver.removeOnGlobalFocusChangeListener(it) }
+        keypadWatcher = null
+        sheetLayer = null
+        sheetPanel = null
+        sheetField = null
+        sheetNote = null
+        keypadOpen = false
+        sheetBusy = false
+        root.removeView(layer)
         page.descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
+        sheetReturn?.takeIf { it.isAttachedToWindow }?.requestFocus()
+        sheetReturn = null
+    }
+
+    private fun currentSheetText(): String =
+        sheetField?.text?.toString() ?: sheetValue.toString()
+
+    private fun openFieldKeypad() {
+        openKeypad("Type", currentSheetText()) { typed ->
+            sheetValue.setLength(0)
+            sheetValue.append(fieldSanitize(typed))
+            sheetField?.setText(sheetValue.toString())
+            renderFieldNote(null)
+        }
+    }
+
+    private fun pasteIntoSheet() {
+        val cm = getSystemService(android.content.Context.CLIPBOARD_SERVICE)
+            as? android.content.ClipboardManager
+        val clip = cm?.primaryClip
+        if (clip == null || clip.itemCount == 0) {
+            renderFieldNote("Clipboard is empty", warn = true)
+            return
+        }
+        appendToSheet(clip.getItemAt(0).coerceToText(this).toString())
+    }
+
+    /** Phone typing and a clipboard paste arrive as a run of characters, not one key at a time. */
+    private fun appendToSheet(raw: String) {
+        val run = raw.filter { !it.isISOControl() && !it.isWhitespace() }
+        if (run.isEmpty()) return
+        // The field, not the buffer, holds whatever a hardware keyboard already put there.
+        sheetValue.setLength(0)
+        sheetValue.append(currentSheetText())
+        val room = (MAX_FIELD_CHARS - sheetValue.length).coerceAtLeast(0)
+        if (room == 0) return
+        sheetValue.append(run.take(room))
+        sheetField?.setText(sheetValue.toString())
+        sheetField?.setSelection(sheetValue.length)
+        renderFieldNote(null)
+    }
+
+    private fun commitFromSheet() {
+        if (sheetBusy) return
+        val value = fieldSanitize(currentSheetText().trim())
+        val problem = fieldVerdict(value)
+        if (problem != null) {
+            renderFieldNote(problem, warn = true)
+            return
+        }
+        fieldCommit(value)
+    }
+
+    /** The line under the field: what is wrong with the value, or what the action button will do. */
+    private fun renderFieldNote(message: String?, warn: Boolean = false) {
+        val note = sheetNote ?: return
+        if (message != null) {
+            note.text = message
+            note.setTextColor(if (warn) app.theme.color("warn", "#F2C33A") else app.theme.ink2)
+            return
+        }
+        val problem = fieldVerdict(fieldSanitize(currentSheetText().trim()))
+        if (problem == null) {
+            note.text = fieldIdleHelp
+            note.setTextColor(app.theme.ink3)
+        } else {
+            note.text = problem
+            note.setTextColor(app.theme.color("warn", "#F2C33A"))
+        }
+    }
+
+    // ---- install an add-on ------------------------------------------------------------------------
+
+    /**
+     * The plate on every panel that is not a setting: put an add-on address in and install it. It sits
+     * one press below "Find a setting" because those are the two things a person comes here to do, and
+     * the first of them already had a shortcut while this one cost a PIN pad, a lane strip and a
+     * keypad grid — nineteen presses measured on this set with the household PIN up.
+     */
+    private fun paintAddonEntry() {
+        if (!canInstallAddon()) return
+        val wasGroup = currentGroup
+        currentGroup = ADDON_GROUP
+        addRow(ADDON_LABEL, "", "Type the link on your phone, or use the on-screen keypad", chevron = true) {
+            showAddonInstaller()
+        }
+        paintingPlaces[ADDON_LABEL] = SettingPlace(ADDON_LABEL, category, ADDON_GROUP)
+        currentGroup = wasGroup
+    }
+
+    /** A child profile and a reconnecting household get no dead plate, as in the guarded panels. */
+    private fun canInstallAddon(): Boolean =
+        isTrustedAdult() && householdSettingsReady && !householdRefreshPending
+
+    private fun showAddonInstaller() {
+        showFieldSheet(
+            title = "Install an add-on",
+            help = "A source this TV reads. Type or paste the manifest address on your phone, " +
+                "or press OK on the field for the keypad.",
+            hint = ADDON_HINT,
+            initial = "",
+            masked = false,
+            primaryLabel = "Install",
+            idleHelp = "Install adds the source here and in the add-on list, where it stays switchable.",
+            sanitize = { it.trim() },
+            verdict = { addonVerdict(it) },
+            commit = { installAddon(it) },
+        )
+    }
+
+    private fun addonVerdict(raw: String): String? = when {
+        raw.isBlank() -> "Nothing typed yet — your phone's keyboard fills this field."
+        !raw.startsWith("http://") && !raw.startsWith("https://") ->
+            "A source address starts with http:// or https://"
+        android.net.Uri.parse(raw).host?.contains('.') != true -> "That address has no site name in it"
+        else -> null
+    }
+
+    /**
+     * Typing an address is free; writing it to the household is not. The lock asks at the act, the way
+     * every other protected change on this screen does, so a person can see what they are about to add
+     * before they are sent through a PIN pad.
+     */
+    private fun installAddon(url: String) {
+        requireSources {
+            sheetBusy = true
+            renderFieldNote("Adding…")
+            api.addAddon(url) { answer, error ->
+                if (isFinishing || isDestroyed) return@addAddon
+                sheetBusy = false
+                if (error != null) {
+                    status.text = error
+                    renderFieldNote(error, warn = true)
+                    return@addAddon
+                }
+                val count = answer?.optJSONArray("addons")?.length()
+                status.text = if (count != null) "Add-on installed · $count sources this TV reads"
+                else "Add-on installed"
+                closeFieldSheet()
+            }
+        }
+    }
+
+    // ---- Immich -----------------------------------------------------------------------------------
+
+    /** What the row can say without a network call: the last probe this screen proved. */
+    private fun immichState(): String {
+        val cfg = ImmichClient.ImmichSettings.load(this)
+        if (!cfg.enabled) return "Off"
+        return when (ImmichClient.ImmichSettings.lastProbeState(this)) {
+            "connected" -> "On · " + ImmichClient.ImmichSettings.lastServerVersion(this)
+                .ifBlank { "connected" }
+            "key-rejected" -> "On · key refused"
+            "unreachable" -> "On · not reachable"
+            else -> "On · not tested"
+        }
+    }
+
+    private fun showImmichMenu() {
+        val cfg = ImmichClient.ImmichSettings.load(this)
+        val options = listOf(
+            "toggle" to (if (cfg.enabled) "Turn Immich off" else "Turn Immich on"),
+            "url" to "Server address · ${cfg.baseUrl.ifBlank { "not set" }}",
+            "key" to "API key · ${if (cfg.apiKey.isBlank()) "not set" else "saved"}",
+            "test" to "Test connection · ${ImmichClient.ImmichSettings.lastProbeState(this).ifBlank { "never" }}",
+            "screensaver" to "Screensaver source · ${immichModeLabel(cfg.screensaverMode)}",
+        )
+        showPicker("Immich photos", options, "") { action ->
+            when (action) {
+                "toggle" -> {
+                    ImmichClient.ImmichSettings.setEnabled(this, !cfg.enabled)
+                    status.text = if (cfg.enabled) "Immich turned off" else "Immich turned on"
+                    paint()
+                }
+                "url" -> showImmichAddressField()
+                "key" -> showImmichKeyField()
+                "test" -> probeImmich()
+                "screensaver" -> showImmichScreensaverMenu()
+            }
+        }
+    }
+
+    private fun immichModeLabel(mode: String): String = when (mode) {
+        ImmichClient.ImmichSettings.MODE_GALLERY -> "the Gallery's albums"
+        ImmichClient.ImmichSettings.MODE_ALBUMS -> "its own albums"
+        ImmichClient.ImmichSettings.MODE_RANDOM -> "any photo in scope"
+        ImmichClient.ImmichSettings.MODE_FAVORITES -> "favourites"
+        else -> "off"
+    }
+
+    private fun showImmichAddressField() {
+        val cfg = ImmichClient.ImmichSettings.load(this)
+        showFieldSheet(
+            title = "Immich server address",
+            help = "The machine your Immich runs on, with its port. A trailing /api is removed for you.",
+            hint = "http://<your-server>:2283",
+            initial = cfg.baseUrl,
+            masked = false,
+            primaryLabel = "Save",
+            idleHelp = "Saved immediately; nothing is sent until you test the connection.",
+            sanitize = { ImmichClient.ImmichSettings.normaliseBaseUrl(it) },
+            verdict = { if (it.isBlank()) "Nothing typed yet — write the machine your Immich runs on, with its port." else null },
+            commit = {
+                ImmichClient.ImmichSettings.setBaseUrl(this, it)
+                status.text = "Immich address saved"
+                closeFieldSheet()
+                paint()
+            },
+        )
+    }
+
+    private fun showImmichKeyField() {
+        val cfg = ImmichClient.ImmichSettings.load(this)
+        showFieldSheet(
+            title = "Immich API key",
+            help = "From Immich: Account settings → API keys. It is stored on this TV and sent only as a " +
+                "header — never printed, never part of a picture address.",
+            hint = "paste the key",
+            // A stored key is not re-printed into the field: an empty field means "leave it alone".
+            initial = "",
+            masked = true,
+            primaryLabel = "Save and test",
+            idleHelp = if (cfg.apiKey.isBlank()) "No key saved yet." else "A key is already saved; type a new one to replace it.",
+            sanitize = { it.trim() },
+            verdict = { if (it.isBlank()) "Nothing typed yet — your phone's keyboard fills this field." else null },
+            commit = {
+                ImmichClient.ImmichSettings.setApiKey(this, it)
+                status.text = "Immich API key saved"
+                closeFieldSheet()
+                probeImmich()
+            },
+        )
+    }
+
+    private fun showImmichScreensaverMenu() {
+        val cfg = ImmichClient.ImmichSettings.load(this)
+        val modes = listOf(
+            ImmichClient.ImmichSettings.MODE_OFF to "Off",
+            ImmichClient.ImmichSettings.MODE_GALLERY to "The Gallery's albums",
+            ImmichClient.ImmichSettings.MODE_ALBUMS to "Its own albums",
+            ImmichClient.ImmichSettings.MODE_RANDOM to "Any photo in scope",
+            ImmichClient.ImmichSettings.MODE_FAVORITES to "Favourites",
+        )
+        showPicker("Screensaver source", modes.map { (mode, label) -> mode to label }, cfg.screensaverMode) { mode ->
+            if (mode == cfg.screensaverMode) return@showPicker
+            ImmichClient.ImmichSettings.setScreensaverSource(this, mode)
+            status.text = "Screensaver source set"
+            paint()
+        }
+    }
+
+    /**
+     * One probe, off the main thread, whose answer is the only thing said out loud about it: state and
+     * server version. The key never appears in a line of it.
+     */
+    private fun probeImmich() {
+        val cfg = ImmichClient.ImmichSettings.load(this)
+        if (cfg.baseUrl.isBlank()) {
+            // Immich's own sentence for this state, the one the Gallery shows too.
+            status.text = ImmichClient.Reply<Unit>(null, ImmichClient.Failure.NOT_CONFIGURED).message()
+            return
+        }
+        status.text = "Testing Immich…"
+        Thread {
+            val result = try {
+                ImmichClient.probe(cfg).also { ImmichClient.ImmichSettings.rememberProbe(this, it) }
+            } catch (t: Throwable) {
+                // Only the exception's name: a key must not ride into logcat with a failure message.
+                Log.w("ScenixImmich", "probe failed: ${t.javaClass.simpleName}")
+                null
+            }
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                status.text = when {
+                    // The state words come from Reply.message(), so Settings, the Gallery and the
+                    // slideshow never say three different things about one failure.
+                    result?.failure != null ->
+                        ImmichClient.Reply<Unit>(null, result.failure).message()
+                    result != null && !result.keyAccepted ->
+                        ImmichClient.Reply<Unit>(null, ImmichClient.Failure.UNAUTHORIZED).message()
+                    result != null -> "Connected to Immich ${result.version.ifBlank { "(version unknown)" }}"
+                    else -> ImmichClient.Reply<Unit>(null, ImmichClient.Failure.PARSE).message()
+                }
+                // Repaint the row's state pill only when no sheet stands over the panel: a rebuild asks
+                // its first row for focus, which would be taken from the person still typing.
+                if (picker == null && sheetLayer == null && pinLayer == null) paint()
+            }
+        }.start()
     }
 
     // ---- phone pairing rail ---------------------------------------------------------------------
@@ -2512,25 +3113,45 @@ class SettingsActivity : Activity(), PhoneRemote.TextTarget {
      * applies (an on-screen field, or Search), which is what a viewer holding the phone means.
      */
     override fun onRemoteText(text: String): Boolean {
-        // While the sheet is open the phone is typing a setting name, not a PIN. The television has no
-        // keyboard of its own, so this is the only place text enters this screen.
+        // The topmost thing asking for letters wins, which is what the person holding the phone means.
+        if (pinLayer != null) {
+            for (ch in text) {
+                if (ch.isDigit() && pinBuf.length < 8) addPinDigit(ch - '0')
+            }
+            return true
+        }
+        // While this screen's own sheet is up the phone is typing the value in front of it — an add-on
+        // address, a server, a key. This is the whole point of pairing: nobody pecks forty characters
+        // of URL onto a television.
+        if (sheetLayer != null) {
+            if (keypadOpen) dismissKeypadSheet()
+            appendToSheet(text)
+            return true
+        }
+        // While the search sheet is open the phone is typing a setting name. The television has no
+        // keyboard of its own, so this and the keypad are the only ways text enters this screen.
         if (searchIsOpen) {
             val typed = text.filter { it.isLetterOrDigit() || it == ' ' }
             if (typed.isNotEmpty()) searchQuery = (searchQuery + typed).take(40)
             openSettingSearch()
             return true
         }
-        if (pinLayer == null) return false
-        for (ch in text) {
-            if (ch.isDigit() && pinBuf.length < 8) addPinDigit(ch - '0')
-        }
-        return true
+        return false
     }
 
     companion object {
         const val EXTRA_PROFILE = "profile"
         /** The one row that is not a setting: it is the way to every other one. */
         private const val SEARCH_LABEL = "Find a setting"
+        /** The other plate that is not a setting: the way to put a new source on this TV. */
+        private const val ADDON_LABEL = "Install an add-on"
+        private const val ADDON_GROUP = "Sources & add-ons"
+        private const val ADDON_HINT = "https://…/manifest.json (public HTTP(S))"
+        /** The search sheet's own keypad row, a value no setting label can collide with. */
+        private const val KEYPAD_SEARCH = "\u0000keypad"
+        // One phone event carries 256 characters and a batch may carry twenty; past that a value has
+        // stopped being an address and started being a mistake, so the field stops taking it.
+        private const val MAX_FIELD_CHARS = 512
 
         // Search row plus the first screenful of plates. Priced on the panel: each plate costs about
         // 17 ms to build, so this keeps roughly 70 ms of construction in front of the first frame and

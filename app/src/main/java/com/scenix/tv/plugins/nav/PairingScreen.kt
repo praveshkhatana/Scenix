@@ -20,6 +20,7 @@ import com.scenix.tv.core.Focus
 import com.scenix.tv.core.HubAddress
 import com.scenix.tv.core.HubDiscovery
 import com.scenix.tv.core.Prefs
+import com.scenix.tv.core.PhoneRemote
 import com.scenix.tv.core.ScreenHost
 import com.scenix.tv.core.TvKeypad
 import com.scenix.tv.core.Views
@@ -92,10 +93,21 @@ object PairingScreen {
      */
     private var typedAddress: String = ""
 
+    // A paired phone types whole runs, and this page's two fields are the only text entry on it. When
+    // the shared keypad is standing over a field, nothing on the page holds focus, so the remote needs
+    // this page to say which field the letters belong to — otherwise they fall through to a search.
+    /** True while the shared keypad sheet stands over one of this page's fields. */
+    private var valueSheetOpen = false
+    private var sheetTarget: EditText? = null
+    private var sheetWatcher: android.view.ViewTreeObserver.OnGlobalFocusChangeListener? = null
+    private var pageRoot: View? = null
+
     /** Clear the field error when the screen is entered again, not when it repaints around it. */
     fun reset() {
         addressError = null
         autoSearchRan = false
+        valueSheetOpen = false
+        sheetTarget = null
     }
 
     fun render(host: ScreenHost) {
@@ -106,6 +118,9 @@ object PairingScreen {
         // to the Activity a value entry needs; a screen is never handed the Activity itself.
         activityRef = activityOf(container)
         ctxRef = ctx
+        // This page, not the Activity holding focus, knows which of its fields the phone is typing into.
+        pageRoot = container
+        activityRef?.let { PhoneRemote.setScreenTextSink(it, ::takeRemoteText) }
 
         val root = LinearLayout(ctx.app)
         root.orientation = LinearLayout.VERTICAL
@@ -535,7 +550,7 @@ object PairingScreen {
         field.showSoftInputOnFocus = false
         field.isClickable = true
         field.setOnClickListener {
-            typeValue("Hub address", field.text?.toString().orEmpty()) { typed ->
+            typeValue("Hub address", field.text?.toString().orEmpty(), field) { typed ->
                 val value = typed.trim()
                 field.setText(value)
                 current = value
@@ -590,7 +605,7 @@ object PairingScreen {
         token.showSoftInputOnFocus = false
         token.isClickable = true
         token.setOnClickListener {
-            typeValue("Access token", token.text?.toString().orEmpty()) { typed ->
+            typeValue("Access token", token.text?.toString().orEmpty(), token) { typed ->
                 token.setText(typed.trim())
             }
         }
@@ -669,10 +684,60 @@ object PairingScreen {
      * Ask for a value on the shared remote keypad. A screen is never handed the Activity, but its views
      * are built inside one, so the keypad is opened from the Activity this page was drawn into.
      */
-    private fun typeValue(title: String, initial: String, onValue: (String) -> Unit) {
+    private fun typeValue(title: String, initial: String, field: EditText?, onValue: (String) -> Unit) {
         val activity = activityRef ?: return
         val ctx = ctxRef ?: return
-        TvKeypad.prompt(activity, ctx, title, initial, onValue)
+        // The grid is a sheet on the window, so while it is up nothing on this page holds focus. Pointing
+        // the phone's keyboard at the field the grid was opened for is what lets the same value be filled
+        // by either hand, and the keypad still owns its own buffer until Done.
+        valueSheetOpen = true
+        sheetTarget = field
+        pageRoot?.let { watchValueSheet(it) }
+        TvKeypad.prompt(activity, ctx, title, initial) { typed ->
+            valueSheetOpen = false
+            sheetTarget = null
+            onValue(typed)
+        }
+    }
+
+    /** A run typed on the paired phone lands in the field this page's keypad sheet was opened for. */
+    private fun takeRemoteText(text: String): Boolean {
+        if (!valueSheetOpen) return false
+        val target = sheetTarget ?: return false
+        if (!target.isAttachedToWindow) return false
+        val clean = text.filter { !it.isISOControl() && !it.isWhitespace() }
+        if (clean.isEmpty()) return true
+        target.append(clean)
+        return true
+    }
+
+    /**
+     * Focus coming back inside the page is how this screen learns the keypad sheet went away — Done,
+     * Cancel or BACK, whichever way. Until then the remote keeps its letters for the field above.
+     */
+    private fun watchValueSheet(root: View) {
+        val observer = root.viewTreeObserver
+        sheetWatcher?.let { observer.removeOnGlobalFocusChangeListener(it) }
+        var watcher: android.view.ViewTreeObserver.OnGlobalFocusChangeListener? = null
+        watcher = android.view.ViewTreeObserver.OnGlobalFocusChangeListener { _, now ->
+            if (valueSheetOpen && viewWithin(now, root)) {
+                valueSheetOpen = false
+                sheetTarget = null
+                watcher?.let { observer.removeOnGlobalFocusChangeListener(it) }
+                sheetWatcher = null
+            }
+        }
+        sheetWatcher = watcher
+        observer.addOnGlobalFocusChangeListener(watcher)
+    }
+
+    private fun viewWithin(view: View?, ancestor: View): Boolean {
+        var v: View? = view
+        while (v != null) {
+            if (v === ancestor) return true
+            v = v.parent as? View
+        }
+        return false
     }
 
     // ---- setup surface ------------------------------------------------------------------------
