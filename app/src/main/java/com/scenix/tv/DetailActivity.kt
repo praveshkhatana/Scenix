@@ -1148,6 +1148,7 @@ class DetailActivity : Activity() {
             // pills on every other pack's title page.
             seen = !seen
             runCatching { record.put("seen", seen) }
+            repaint()
             api.setSeen(profileId, identity, seen) { confirmed ->
                 if (confirmed != seen) runOnUiThread {
                     seen = confirmed
@@ -1219,7 +1220,12 @@ class DetailActivity : Activity() {
 
     private fun closeTitleOptions() {
         val scrim = titleOptions ?: return
-        consoleShell?.removeView(scrim)
+        // The scrim comes out of whatever host put it up. consoleShell only exists on the console
+        // stage; on every other pack the panel lives in the window's content frame, and removing it
+        // from a null shell left the whole panel attached - so BACK closed nothing and the next MENU
+        // stacked a second copy behind the first (measured on Scene/p8: twelve rows at identical
+        // bounds instead of six).
+        (scrim.parent as? ViewGroup)?.removeView(scrim)
         titleOptions = null
         titleOptionsOpener?.requestFocus()
         titleOptionsOpener = null

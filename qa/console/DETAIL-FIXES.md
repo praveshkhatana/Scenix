@@ -288,3 +288,75 @@ Hub side, for restoring settings without touching the TV UI:
 `POST /app/v1/settings/unlock {"pin":"1234"}` returns `adminSession` **in the body**; resend it as the
 header `x-scenix-admin-session: <token>` with the same User-Agent on `PUT /app/v1/settings`. A cookie
 jar does not work. Read back with `GET /app/v1/settings` before claiming anything changed.
+
+---
+
+## Build #5 (p8) cross-theme battery — measured 2026-11-19 14:05-14:45
+
+Build identity: `versionName=0.2-p8`, `lastUpdateTime=2026-11-19 13:12:13` (the lead's install).
+One MENU press on `tv://detail/imdb%3Att0944947`, profile Viewer, per pack; screenshots and dumps in
+this folder under `detailfix-p8-*`.
+
+| pack | head | rows (bounds of first row) | one-press? | file |
+|---|---|---|---|---|
+| Scene | `Options` + title echo | `Mark as seen` [1418,352][1848,416] | yes | `detailfix-p8-scene-options.png` |
+| Kids | `Options` + title echo | `Mark as seen` [1430,352][1860,416] | **yes** (Kids page shows no inline Trailer/seen pills at all, so this is the only door) | `detailfix-p8-kids-options.png` |
+| Ember | `Options` + title echo | `Mark as seen` [1414,353][1844,417] | yes | `detailfix-p8-ember-options.png` |
+| Console (Game) | `OPTIONS` caps | `MARK AS SEEN` [1410,352][1840,416] | yes | `detailfix-p8-console-options.png` |
+
+Readability verdict: each panel paints itself from the pack's own tokens — Kids is a yellow card with
+dark ink and a pill keyline, Ember dark-brown editorial, Scene dark cinematic, Console a hard-cornered
+two-pixel plate in caps. No pack renders it as plain notepad text, and no label collides with the
+title echo in the head. On the console page the panel's `OPTIONS` head matches the page legend
+`≡ OPTIONS` at [1552,1023][1630,1041] — the promise and the key now agree on every pack.
+
+### Seen write-back, proven end to end (not just "code path")
+
+```
+panel row  : Mark as seen  → CENTER → BACK → MENU reopen → '✓ Seen'  [1418,352][1848,416]
+hub readback: GET /app/v1/meta/imdb%3Att0944947?type=series&profile=viewer → item.seen = True
+un-mark     : CENTER on '✓ Seen' → hub readback item.seen = False   (state left clean)
+```
+
+Reaction switch, same panel: `✓ Like` focused (`detailfix-p8-liked-nodes.txt`) → DOWN + CENTER →
+`✓ Love` focused and the Like row back to plain `Like` (`detailfix-p8-loved-nodes.txt`,
+`detailfix-p8-like-to-love.png`); pressing Love again cleared it (`reaction = None` on the hub).
+
+Label timing nuance found while measuring: the reaction rows repaint in the hub callback
+(`runOnUiThread { … repaint() }`), so they change the moment the answer lands. The seen row only
+repainted when focus moved off it or the panel was rebuilt — a press did not visibly flip it for
+~1-5 s. Fixed in the tree by calling `repaint()` straight after the optimistic flip, next to the
+record write, so the ✓ appears on the press like every other pill in the app.
+
+### New defect found on p8: the panel leaks on every non-console pack
+
+Symptom measured on Ember: MENU up, BACK down → focus returns to the `PLAY` plate, but the panel's
+rows are **still attached and still drawn** — one full set of six rows sitting over the page
+(`detailfix-p8-panel-leak-after-back.png`, `…-nodes.txt`). A second MENU adds another copy: on Scene
+the dump showed **twelve rows at identical bounds**, e.g. both `✓ Seen` and `Mark as seen` at
+[1418,352][1848,416], with two scrims dimming the page.
+
+Root cause, `DetailActivity.kt` `closeTitleOptions()`: removal went through
+`consoleShell?.removeView(scrim)`. `consoleShell` is only assigned by `paintConsole()`, so on the wall
+packs (Scene / Kids / Ember / Dark) the host is the window's `android.R.id.content` frame and the call
+was a no-op on a null shell; `titleOptions = null` then let the next MENU stack another panel. The
+differential proves it: on the console pack, where `consoleShell` exists, **0 rows remain attached
+after BACK** in the same build (`detailfix-p8-console-after-back-nodes.txt`) versus 1 ghost set on
+Ember.
+
+Fix in the tree (not installed): remove from whatever host actually holds it —
+`(scrim.parent as? ViewGroup)?.removeView(scrim)` — which is pack-independent by construction. To be
+re-measured after the next install: BACK on Ember must leave 0 rows attached, and MENU/BACK/MENU must
+never produce more than six rows at those bounds.
+
+### Also noted on p8
+
+- Selecting a theme force-restarts to `ProfilesActivity` (as before); profile re-select is required
+  before the local API answers, and every pack-switch in this battery was done that way.
+- The first MENU press after landing on Ember's detail page did nothing; the second opened the panel,
+  and a clean repeat of the recipe (fresh deep link, single MENU at +8 s) opened it in one press
+  (`/tmp/ember-retry.txt`: 1 panel). Not reproduced, so not claimed as a defect — recording it so a
+  future "MENU doesn't open" report isn't assumed to be my panel logic.
+- The new ScenixTube sign-in plate lives in `YouTubeActivity`'s rails, not on these four home pages:
+  a Game-pack home dump (`ShelfActivity`) contains no `Sign in` / ScenixTube rail text. Untouched by
+  this battery.
