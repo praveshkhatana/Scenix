@@ -107,7 +107,12 @@ class YouTubeTubePlugin(private val appContext: android.content.Context) {
      * Set once every keyless browse attempt this session has failed, so the second category press
      * does not pay for three more 400s on a slow TV network. Reset never; the process is short.
      */
-    @Volatile private var browseDead = false
+    /**
+     * Browse ids this app has watched answer nothing keyless. It used to be one global flag, so the first
+     * rejected id closed the door for every row on the page; an id is dead on its own, and only for this
+     * session — a YouTube change is free to undo it, and the next launch asks again.
+     */
+    private val browseDeadIds = ConcurrentHashMap.newKeySet<String>()
 
     private val cache = ConcurrentHashMap<String, CachedResponse>()
     private val feedCache = ConcurrentHashMap<String, CachedFeed>()
@@ -684,14 +689,22 @@ class YouTubeTubePlugin(private val appContext: android.content.Context) {
     /** A category row: browseIds worth trying first, and the query that always answers. */
     private data class FeedSpec(val browseIds: List<String>, val query: String)
 
+    /*
+     * Measured from this network, keyless, with the client versions above: every "FE…" explorer feed id —
+     * FEtrending, FEmusic, FEgaming, FEnotifications, FElive, FEsports, FEmovies — is answered
+     * HTTP 400 "Request contains an invalid argument" by TVHTML5, WEB and MWEB alike, so they are not
+     * asked for at all any more. Channel browse ids do answer: the Music channel gives 7 cards on TVHTML5
+     * and 48 on WEB, Gaming 70 on either. A category with no browse id worth a call goes straight to
+     * search, which measured 27-120 distinct video ids per query across these six categories.
+     */
     private val FEEDS = mapOf(
-        "trending" to FeedSpec(listOf("FEtrending"), "trending this week"),
-        "music" to FeedSpec(listOf("FEmusic", "UC-9-kyTW8ZkZNDHQJ6FgpwQ"), "music videos"),
-        "gaming" to FeedSpec(listOf("FEgaming", "UCOpNcN46UbXVtpKMrmU4Abg"), "gaming"),
-        "news" to FeedSpec(listOf("FEnotifications", "UCN0DIEOYYyCrj_DWoGrMAbY"), "news today"),
-        "live" to FeedSpec(listOf("FElive"), "live"),
-        "movies" to FeedSpec(listOf("FEmovies"), "movie trailer"),
-        "sports" to FeedSpec(listOf("FEsports"), "sports highlights")
+        "trending" to FeedSpec(emptyList(), "trending this week"),
+        "music" to FeedSpec(listOf("UC-9-kyTW8ZkZNDHQJ6FgpwQ"), "music videos"),
+        "gaming" to FeedSpec(listOf("UCOpNcN46UbXVtpKMrmU4Abg"), "gaming"),
+        "news" to FeedSpec(emptyList(), "news today"),
+        "live" to FeedSpec(emptyList(), "live"),
+        "movies" to FeedSpec(emptyList(), "movie trailer"),
+        "sports" to FeedSpec(emptyList(), "sports highlights")
     )
 
     /** The category names the browse screen may ask for, in the order its chips show them. */
@@ -728,44 +741,52 @@ class YouTubeTubePlugin(private val appContext: android.content.Context) {
         feedCache[key]?.let { if (System.currentTimeMillis() - it.fetchedAt < feedTtlMs) return it.answer }
 
         var note = ""
-        if (!browseDead) {
+        // Browse first where a browse id is known to answer, because a curated channel shelf is what a
+        // section of a home page should be; search is the floor under it, not the default.
+        var richest: YtFeed? = null
+        for (id in spec.browseIds) {
+            if (browseDeadIds.contains(id)) continue
             /* Cheap-first, but with a quality floor — both halves measured on this TV. TVHTML5
              * answers a channel browse in 0.4 s / 140 KB yet thin (Music: 7 cards), while WEB costs
-             * 3.9 MB for 24 and Gaming fills the 24 cap from TVHTML5 alone. A seven-card shelf
-             * looks broken on a big screen, so a thin first answer is worth exactly one more
+             * 3.9 MB for 24 and Gaming fills the cap from TVHTML5 alone. A seven-card shelf
+             * reads as broken on a big screen, so a thin first answer is worth exactly one more
              * fetch; after that the richer of the two wins and no further clients are paid for. */
             var best: YtFeed? = null
             var thinRetries = 1
-            for (id in spec.browseIds) {
-                for (client in CONTENT_CLIENTS) {
-                    val body = JSONObject()
-                        .put("context", JSONObject().put("client", clientContext(client, "")))
-                        .put("browseId", id)
-                    val payload = postJson("browse", body, client) ?: continue
-                    val cards = parseCards(payload, 24)
-                    if (cards.isEmpty()) continue
-                    val answer = YtFeed(cards, "browse · $id", "")
-                    val previous = best
-                    if (previous == null || answer.cards.size > previous.cards.size) best = answer
-                    val richer = best
-                    if (richer != null && richer.cards.size >= feedFloor) break
-                    // Below the floor: buy exactly one more client, then stop and show the richest.
-                    if (thinRetries-- <= 0) break
-                }
-                val filled = best
-                if (filled != null && filled.cards.size >= feedFloor) {
-                    feedCache[cat.ifBlank { "trending" }] = CachedFeed(filled, System.currentTimeMillis())
-                    return filled
-                }
+            for (client in CONTENT_CLIENTS) {
+                val body = JSONObject()
+                    .put("context", JSONObject().put("client", clientContext(client, "")))
+                    .put("browseId", id)
+                val payload = postJson("browse", body, client) ?: continue
+                val cards = parseCards(payload, 24)
+                if (cards.isEmpty()) continue
+                val answer = YtFeed(cards, "browse · $id", "")
+                val previous = best
+                if (previous == null || answer.cards.size > previous.cards.size) best = answer
+                val fuller = best
+                if (fuller != null && fuller.cards.size >= feedFloor) break
+                // Below the floor: buy exactly one more client, then stop and keep the richest.
+                if (thinRetries-- <= 0) break
             }
-            best?.let {
-                feedCache[cat.ifBlank { "trending" }] = CachedFeed(it, System.currentTimeMillis())
-                return it
+            val filled = best
+            if (filled == null) {
+                // Nothing from any client for this id: stop paying for it here, and say so once.
+                browseDeadIds.add(id)
+                Log.i(TAG, "tube: browse $id answered no cards keyless — not asked again this session")
+                continue
             }
-            // Every keyless browse attempt came back empty or rejected — stop paying for them.
-            browseDead = true
-            note = "browse rejected"
+            val before = richest
+            if (before == null || filled.cards.size > before.cards.size) richest = filled
+            if (filled.cards.size >= feedFloor) {
+                feedCache[cat.ifBlank { "trending" }] = CachedFeed(filled, System.currentTimeMillis())
+                return filled
+            }
         }
+        richest?.let {
+            feedCache[cat.ifBlank { "trending" }] = CachedFeed(it, System.currentTimeMillis())
+            return it
+        }
+        if (spec.browseIds.isNotEmpty() && browseDeadIds.containsAll(spec.browseIds)) note = "browse rejected"
 
         val cards = search(spec.query, 24)
         val answer = when {
