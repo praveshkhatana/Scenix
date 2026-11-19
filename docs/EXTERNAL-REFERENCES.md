@@ -9,7 +9,7 @@ link, treat it as a lead and measure before relying on it.
 | What | Value | How it was established |
 |---|---|---|
 | Repo | <https://github.com/yuliskov/SmartTube>, default branch `master`, ~36k stars | `GET api.github.com/search/repositories?q=SmartTube` → `yuliskov/SmartTube` at 36,451 stars; `SmartTubeLegacy` / `SmartTubeIOS` are not the one we run |
-| Installed on our TV | package `org.smarttube.stable`, **versionName 32.56** | `adb -s 192.168.0.45:5555 shell dumpsys package org.smarttube.stable` |
+| Installed on our TV | package `org.smarttube.stable`, **versionName 32.56** | `adb -s <tv-lan-ip>:5555 shell dumpsys package org.smarttube.stable` |
 | Not debuggable | `run-as org.smarttube.stable` → "package not debuggable"; its private prefs/db are not readable from this desk | same dumpsys + run-as probe |
 | Submodules | `SharedModules` → <https://github.com/yuliskov/SharedModules> (76 MB, holds `appupdatechecker2`), `MediaServiceCore` → <https://github.com/yuliskov/MediaServiceCore> (943 paths) | raw `.gitmodules`; `settings.gradle` includes `:smarttubetv`, `:common`, vendored `leanback-1.0.0`, `fragment-1.1.0` |
 | History UI entry point | `smarttubetv/src/main/java/com/liskovsoft/smartyoutubetv2/tv/launchers/HistoryLauncherActivity.java` — a thin launcher into `BrowsePresenter`; the rows arrive as `com.liskovsoft.mediaserviceinterfaces.data.MediaGroup` | raw file fetched (587 B), imports read |
@@ -39,8 +39,8 @@ Cited inline in [STANDALONE-PARITY.md](STANDALONE-PARITY.md) §Sources and in
 
 | What | Value |
 |---|---|
-| Real household server (do not touch) | `http://192.168.0.24:2283`, **Immich 3.4.1**, nginx | user instruction + `GET /api/server/version` |
-| Throwaway demo | `http://192.168.0.90:2283`, same version, seeded albums `Goa 2024` (43 assets) and `Family` (20); teardown in [IMMICH-DEMO.md](IMMICH-DEMO.md) | stood up 18 Nov on `nagraj@192.168.0.90`; every contract fact in `core/ImmichClient.kt` carries a curl receipt against it |
+| Real household server (do not touch) | `http://<immich-lan-ip>:2283`, **Immich 3.4.1**, nginx | user instruction + `GET /api/server/version` |
+| Throwaway demo | `http://<demo-box-lan-ip>:2283`, same version, seeded albums `Goa 2024` (43 assets) and `Family` (20); teardown in [IMMICH-DEMO.md](IMMICH-DEMO.md) | stood up 18 Nov on the demo box; every contract fact in `core/ImmichClient.kt` carries a curl receipt against it |
 
 ## Typing into the TV from a phone — the shape that actually works
 
@@ -60,9 +60,9 @@ Measured on build #4 (`lastUpdateTime 2026-11-19 07:26:49`) while verifying the 
 
 | Box | Address | Notes |
 |---|---|---|
-| Hub | `nagraj@192.168.0.24`, `PORT=8788 node index.js`, log `~/scenix/hub.log` | deployed file shas recorded per commit in [STANDALONE-PARITY.md](STANDALONE-PARITY.md) |
-| TV | Sony BRAVIA VU1, Android 11 / SDK 30, `adb 192.168.0.45:5555`, app `com.scenix.tv`, own local API on `:8787` | a fresh install sits at profile select until a profile is picked — the local API answers `http=000` before that, so scripts must print the status code before trusting any body |
-| Demo box | `nagraj@192.168.0.90` (ssh password in the Immich demo doc) | Ubuntu aarch64; also runs a pre-existing `hasura/graphql-engine:v2.48.0` container and `127.0.0.1:5432` — not ours, don't touch |
+| Hub | `<hub-user>@<hub-lan-ip>`, `PORT=8788 node index.js`, log `~/scenix/hub.log` | deployed file shas recorded per commit in [STANDALONE-PARITY.md](STANDALONE-PARITY.md) |
+| TV | Sony BRAVIA VU1, Android 11 / SDK 30, `adb <tv-lan-ip>:5555`, app `com.scenix.tv`, own local API on `:8787` | a fresh install sits at profile select until a profile is picked — the local API answers `http=000` before that, so scripts must print the status code before trusting any body |
+| Demo box | `<demo-box-lan-ip>` (owner-held credentials) | Ubuntu aarch64; also runs a pre-existing `hasura/graphql-engine:v2.48.0` container and `127.0.0.1:5432` — not ours, don't touch |
 
 ### Innertube 401 comes in two shapes - the body size tells you whether the header left at all
 

@@ -5,7 +5,7 @@ Owner's ask: **"ios & android se cast bhi support hona chaiye."**
 Status of this document: **measurement pass only.** It was cut short at the lead's park
 ("cast is sab ke baad karenge") — nothing was implemented, nothing was deployed, no device state was
 changed by a launch. Every number below was read from the real Sony BRAVIA VU1 at adb serial
-`192.168.0.45:5555`, from this repository, or from the live LAN on 2026-11-19 ~02:50–03:10 IST.
+`<tv-lan-ip>:5555`, from this repository, or from the live LAN on 2026-11-19 ~02:50–03:10 IST.
 Items marked **(not measured)** are the ones still open for the next session.
 
 Probe target identity (so the numbers can be re-checked):
@@ -67,9 +67,9 @@ mDNS browse (`dns-sd -B <type> local.`) on the household LAN:
 | service type | result |
 | --- | --- |
 | `_googlecast._tcp` | **TV advertised**: `BRAVIA-VU1-6c91f87592b7b30940f248b74f8d9a90` |
-| `_airplay._tcp` | only `Pravesh's MacBook Pro` (×2 interfaces) — **not the TV** |
+| `_airplay._tcp` | only `the owner's MacBook` (×2 interfaces) — **not the TV** |
 | `_mediaremotetv._tcp` | **zero records** (empty output) |
-| `_raop._tcp` | only the MacBook (`AA037D2A585B@Pravesh's MacBook Pro`) — not the TV |
+| `_raop._tcp` | only the MacBook (`AA037D2A585B@the owner's MacBook`) — not the TV |
 | `_hap._tcp` (HomeKit) | `Magic-Switch-S1E-8C28`, `Doorbell Repeater-109C`, `Home Assistant Bridge 07F353` — **not the TV** |
 
 Resolved cast record (`dns-sd -L`):
@@ -80,7 +80,7 @@ id=6c91f87592b7b30940f248b74f8d9a90 cd=519780D6ADE5E0E791230BD8B0548A92 rm=140CE
 ve=05 md=BRAVIA VU1 ic=/setup/icon.png fn=BRAVIA VU1 ca=264709 st=0 bs=FA8F53A598AC nf=1 ct=FE0E73 rs=
 ```
 
-TCP reachability of `192.168.0.45` from the Mac:
+TCP reachability of `<tv-lan-ip>` from the Mac:
 
 ```
 8008 OPEN     (DIAL / Chromecast HTTP)
@@ -89,10 +89,10 @@ TCP reachability of `192.168.0.45` from the Mac:
 3689 closed   7000 closed   5000 closed   3000 closed   (DAAP / RAOP / AirPlay-ish ports)
 ```
 
-`curl http://192.168.0.45:8008/ssdp/device-desc.xml` → **HTTP 200**, and it is a real DIAL device:
+`curl http://<tv-lan-ip>:8008/ssdp/device-desc.xml` → **HTTP 200**, and it is a real DIAL device:
 
 ```
-Application-URL: http://192.168.0.45:8008/apps/
+Application-URL: http://<tv-lan-ip>:8008/apps/
 <deviceType>urn:dial-multiscreen-org:device:dial:1</deviceType>
 <friendlyName>BRAVIA VU1</friendlyName> <manufacturer>Sony</manufacturer>
 <modelName>BRAVIA VU1</modelName>
@@ -147,7 +147,7 @@ apps — **not** by Scenix.
 **paired to a hub**, every path except `/healthz` is answered with `302 → <hubOrigin> + target`.
 
 Consequence, and it is important: for a paired TV there is no such thing as "the TV-side endpoint" —
-the hub (`http://192.168.0.24:8788`) is the single origin the phone talks to, and the TV must *poll*
+the hub (`http://<hub-lan-ip>:8788`) is the single origin the phone talks to, and the TV must *poll*
 that origin for instructions. Design the handoff around one hub origin; do not design a phone→TV
 direct POST.
 
@@ -257,7 +257,7 @@ one TV per household is assumed unless the contract carries a device id.
 Feasibility on this model is **high** — the DIAL device is live (§1.2), mediashell is present, GMS is
 present. The missing half is ours: our manifest declares no `dial_app_name`, so a sender's app list on
 this TV does not contain Scenix. Adding that meta-data to an exported LAUNCHER activity makes
-`http://192.168.0.45:8008/apps/<OurName>` exist for senders that do plain DIAL.
+`http://<tv-lan-ip>:8008/apps/<OurName>` exist for senders that do plain DIAL.
 **(not measured:** the per-app probe `GET/POST :8008/apps/<name>` was not run before parking; nor
 was a real DIAL launch from a sender. On Android TV a *custom* DIAL name is honoured for senders that
 speak plain DIAL; the Google Cast SDK senders route through the Cast channel/WARG instead of arbitrary

@@ -47,7 +47,7 @@ function shippedFiles() {
 }
 
 const TEXT_EXT = /\.(js|mjs|cjs|json|kt|kts|gradle|md|html|css|py|sh|xml|txt)$/i;
-// A test asserts on `192.168.0.24` because that is what a private address looks like: skipping the LAN rule
+// A test asserts on <hub-lan-ip> because that is what a private address looks like: skipping the LAN rule
 // for test sources keeps "reject a lab address" testable without letting a real default hide there. The
 // identity and personal-pages rules still apply to tests.
 const isTestSource = (file) => /(^|\/)(test|androidTest|__tests__)\//.test(file) || /Test\.(kt|java)$/.test(file);

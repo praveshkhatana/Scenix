@@ -45,7 +45,7 @@ class AddonAddressVerdictTest {
         assertEquals(V.NOT_PUBLIC, AddonClient.manifestAddressVerdict("http://127.0.0.1:9093/manifest.json"))
         // The emulator's alias for the host machine, and the two LAN ranges a household actually uses.
         assertEquals(V.NOT_PUBLIC, AddonClient.manifestAddressVerdict("http://10.0.2.2:8791/manifest.json"))
-        assertEquals(V.NOT_PUBLIC, AddonClient.manifestAddressVerdict("http://192.168.0.45/manifest.json"))
+        assertEquals(V.NOT_PUBLIC, AddonClient.manifestAddressVerdict("http://192.0.2.10/manifest.json"))
         assertEquals(V.NOT_PUBLIC, AddonClient.manifestAddressVerdict("http://172.16.4.9/manifest.json"))
         // Carrier-grade NAT: routable-looking, never a public add-on host.
         assertEquals(V.NOT_PUBLIC, AddonClient.manifestAddressVerdict("http://100.64.1.5/manifest.json"))

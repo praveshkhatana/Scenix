@@ -43,7 +43,7 @@ data class HubAddress(val url: String, val name: String) {
  *   M-SEARCH → 239.255.255.250:1900  2 replies, both from the router's UPnP stack, 0 from the hub
  *   M-SEARCH → 192.168.0.255:1900    4 replies, all from that router,           0 from the hub
  *   M-SEARCH → 255.255.255.255:1900  4 replies, all from that router,           0 from the hub
- *   M-SEARCH → 192.168.0.24:1900     0 replies (direct unicast to the hub box)
+ *   M-SEARCH → the hub box:1900     0 replies (direct unicast to the hub box)
  * and the hub's own counter, which is incremented inside its reply path, stayed at
  * `discovery.answered = 0` across every one of those probes — the request never reached the socket.
  * A plain datagram on udp/19000 arrived no better, while tcp/8788 to the same box was fine, so the

@@ -45,7 +45,7 @@ To create just the local bundle:
 This creates `build/Scenix.app` with `Contents/Info.plist` and the release `ScenixMac` executable. It has
 no bundled icon, is intentionally unsigned, and is for local developer preview only.
 
-Enter the Hub root address, for example `http://192.168.0.24:8788`. If the Hub has `HUB_TOKEN` enabled,
+Enter the Hub root address, for example `http://<hub-lan-ip>:8788`. If the Hub has `HUB_TOKEN` enabled,
 enter the token in the optional field. The app validates `/healthz` and confirms that the protected web
 surface can open before loading the Hub page. The endpoint is saved in `UserDefaults`; the token is saved
 only in Keychain after a successful connection.

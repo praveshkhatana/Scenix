@@ -1,7 +1,7 @@
 # Immich DEMO server (temporary, LAN) — for Scenix TV Immich Gallery + Screensaver
 
 > **Status: RUNNING** (brought up 2026-11-19 ~05:41–06:35 IST). This is a *throwaway* demo box.
-> The production/reference server `http://192.168.0.24:2283` (Immich **3.4.1**) was **not touched**.
+> The production/reference server `http://<hub-lan-ip>:2283` (Immich **3.4.1**) was **not touched**.
 > Everything lives under `~/immich-demo/` on the demo box so teardown = one directory + one compose project.
 > See [IMMICH-GALLERY-SCREENSAVER.md](IMMICH-GALLERY-SCREENSAVER.md) for the app-side feature; this file is only about the demo backend.
 
@@ -9,16 +9,16 @@
 
 | Item | Value |
 |---|---|
-| Base URL (LAN) | `http://192.168.0.90:2283` |
-| API base | `http://192.168.0.90:2283/api` |
-| Web UI | `http://192.168.0.90:2283/` → HTTP 200, 9816 bytes |
+| Base URL (LAN) | `http://<demo-box-lan-ip>:2283` |
+| API base | `http://<demo-box-lan-ip>:2283/api` |
+| Web UI | `http://<demo-box-lan-ip>:2283/` → HTTP 200, 9816 bytes |
 | Immich version | **v3.4.1** (`{"major":3,"minor":4,"patch":1,"prerelease":null,"featureLevel":2}`) — **identical to `.24`** |
 | Login e-mail | `scenix-demo@scenix.local` |
 | Login password | `scenixdemo123` |
 | User id | `ca71a589-290b-4760-abe9-78acb40486f6` (`isAdmin: true`) |
-| **API key** (`x-api-key`) | `ibNUEP9DLwdddL3zY3qoJgGZp8uT4VM5uTvONKJiU` |
+| **API key** (`x-api-key`) | (seeded at demo setup — value held out of the repo; the box is a throwaway) |
 | API key id / name | `72cc82b8-…` created at seed time; key record `permissions: ["all"]` |
-| SSH (box admin) | `ssh nagraj@192.168.0.90`, pw `1212`; sudo = `echo 1212 \| sudo -S …` |
+| SSH (box admin) | `ssh <box-user>@<demo-box-lan-ip>` — owner-held credentials, not committed; the box is a throwaway |
 
 Auth behaves as the client expects: routes under `/api/albums*`, `/api/search/*`, `/api/assets/*` return
 `401 {"message":"Authentication required"}` without a key and work with the `x-api-key` **header**
@@ -136,9 +136,9 @@ Fix applied (persisted in the demo DB, survives restarts):
 
 ```bash
 KEY=ibNUEP9DLwdddL3zY3qoJgGZp8uT4VM5uTvONKJiU
-curl -sS -H "x-api-key: $KEY" http://192.168.0.90:2283/api/system-config \
+curl -sS -H "x-api-key: $KEY" http://<demo-box-lan-ip>:2283/api/system-config \
   | jq '.ffmpeg.realtime.enabled=true' > /tmp/newcfg.json
-curl -sS -X PUT http://192.168.0.90:2283/api/system-config -H "x-api-key: $KEY" \
+curl -sS -X PUT http://<demo-box-lan-ip>:2283/api/system-config -H "x-api-key: $KEY" \
   -H 'Content-Type: application/json' -d @/tmp/newcfg.json     # HTTP 200
 ```
 
@@ -167,7 +167,7 @@ The `{sessionId}` is **ephemeral per request** — never cache the child URLs; a
 ## 5. Teardown (do this only when told — demo must stay running today)
 
 ```bash
-ssh nagraj@192.168.0.90            # password 1212
+ssh <box-user>@<demo-box-lan-ip>       # owner-held credentials
 
 # 1. stop + remove the whole compose project (containers, network, named volumes)
 cd ~/immich-demo && docker compose down -v --remove-orphans
@@ -182,7 +182,7 @@ docker image rm ghcr.io/immich-app/immich-server:v3.4.1 \
 
 # 4. revert the two host-level changes this demo made
 sudo apt-get remove -y docker-compose-v2          # the compose plugin installed for this demo
-sudo gpasswd -d nagraj docker                     # docker-group membership added for this demo
+sudo gpasswd -d <box-user> docker                     # docker-group membership added for this demo
 docker network prune -f                           # removes scenix-immich-demo_default if anything is left
 ```
 

@@ -40,7 +40,7 @@ and `hub/tools/build-game-addon.js` regenerates it self-hosted.
    101.9 MB of it. Remove from the index *before* any repack: `qa/glass/` (61 files, 49.3 MB), `qa/kids/`
    (48, 48.3 MB), `refs/{glass,kids}/reference.png` (3.2 MB — third-party UI with someone else's branding and
    a named user chip), `design/ux-audit-2026-11-01.md`, `design-contracts/{PLAYBOOK,THEME-PLATFORM,glass,kids}.md`
-   (household profile names, `192.168.0.45:5555`, "the owner's m3u8/Sony"). Result ≈ 6.6 MB / 525 files. Keep
+   (household profile names, `<tv-lan-ip>:5555`, "the owner's m3u8/Sony"). Result ≈ 6.6 MB / 525 files. Keep
    `design-system/goldens/**` (1.33 MB of real regression fixtures), `app/src/main/assets/fixtures/**`
    (hand-written `.vtt` lines), and `app/gradle/wrapper/gradle-wrapper.jar`.
    **Squashing is not enough**: those PNGs recur across dozens of commits, so publish from an orphan commit or
@@ -74,7 +74,7 @@ and `hub/tools/build-game-addon.js` regenerates it self-hosted.
    ("Verified on 2 GB hardware"). `macos/ScenixMac/{README.md:48, Sources/…/Views.swift:93, HubSession.swift:190}`
    use the owner's real hub IP as placeholder text → `http://<hub-host>:8788`. Lab addresses in
    `scripts/{title-sweep.sh:3,check-origin.mjs:27-28,check-studio-capture-safety.mjs:27}` → RFC 5737
-   `192.0.2.x`; `scripts/sync-verified.py:11-13` carries `HUB = "nagraj@192.168.0.24"` and a private-key
+   `192.0.2.x`; `scripts/sync-verified.py:11-13` carries `HUB = "nagraj@<hub-lan-ip>"` and a private-key
    filename → read from env like `scripts/deploy-hub.sh:8-10` already does.
 5. **New first-party files that are still untracked** and would be lost by publishing from a clean checkout:
    `hub/engines/builtin/` (196 KB, 17 JS files), `hub/test/`, `VERSION`, `.github/workflows/test.yml`,
@@ -86,7 +86,7 @@ and `hub/tools/build-game-addon.js` regenerates it self-hosted.
 `node scripts/check-no-personal-identity.mjs` — tracked *and* new untracked text files under `hub/` and
 `app/src/`, flagging a personal handle in use, a default add-on on a personal `*.github.io` site, and a private
 LAN address outside test sources. It is deliberately narrow: it checks handles *in use*, not prose about them,
-and exempts test sources only for the LAN rule, because a test that asserts "192.168.0.24 is rejected" is doing
+and exempts test sources only for the LAN rule, because a test that asserts "<hub-lan-ip> is rejected" is doing
 its job.
 
 State as measured, twice, on 2026-11-15: in the shared working tree it passes ("328 shipped files carry no

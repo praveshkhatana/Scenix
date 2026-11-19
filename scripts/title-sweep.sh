@@ -3,7 +3,7 @@
 # Survey over independent titles: one failed curl/parse must not abort the sweep,
 # so no -e; -u and pipefail still catch unset vars and hidden pipe failures.
 set -u -o pipefail
-H=${HUB:-http://192.168.0.24:8788}
+H=${HUB:?set HUB=<hub-url>}
 P=${PROFILE:-1001}
 run() {
   local id=$1 type=$2 title=$3 se=$4 ep=$5

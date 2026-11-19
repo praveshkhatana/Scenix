@@ -18,16 +18,16 @@ There **is** an Immich server on `192.168.0.0/24`:
 
 ```
 $ arp -a | grep 192.168.0            → 42 live neighbours
-$ nc -z 192.168.0.24 2283            → OPEN            (Immich's default port)
-$ curl http://192.168.0.24:2283/api/server/version     → HTTP 200
+$ nc -z <hub-lan-ip> 2283            → OPEN            (Immich's default port)
+$ curl http://<hub-lan-ip>:2283/api/server/version     → HTTP 200
 {"major":3,"minor":4,"patch":1,"prerelease":null,"featureLevel":2}
-$ curl -s http://192.168.0.24:2283/ | grep -io immich  → immich / Immich
+$ curl -s http://<hub-lan-ip>:2283/ | grep -io immich  → immich / Immich
 $ curl -sI ... | grep Server                           → nginx/1.24.0 (Ubuntu)
-$ https://192.168.0.24:2283/…                          → connection fails (HTTP 000): plain http only
+$ https://<hub-lan-ip>:2283/…                          → connection fails (HTTP 000): plain http only
 $ curl -sk https://demo.immich.app/api/server/version  → same 3.4.1 build, for reference
 ```
 
-So: **`http://192.168.0.24:2283`**, Immich **3.4.1**, API behind nginx, TLS not enabled on the LAN
+So: **`http://<hub-lan-ip>:2283`**, Immich **3.4.1**, API behind nginx, TLS not enabled on the LAN
 port. The app already ships `android:usesCleartextTraffic="true"` (`app/src/main/AndroidManifest.xml`),
 so a plain-http Immich is lawful today — worth saying out loud in Settings, because the API key then
 crosses the LAN unencrypted.
@@ -213,7 +213,7 @@ No new visual language. The Gallery is the app's existing rail-and-grid sentence
 ### 4.1 What the device actually does today
 
 ```
-$ adb -s 192.168.0.45:5555 shell getprop ro.product.model          → BRAVIA VU1
+$ adb -s <tv-lan-ip>:5555 shell getprop ro.product.model          → BRAVIA VU1
 $ adb … getprop ro.build.version.release                           → 11   (SDK 30)
 $ adb … shell dumpsys media_lockdown                               → "Can't find service: media_lockdown"
                                                                    (no Kiosk/lockdown in play here)
@@ -301,7 +301,7 @@ Suggested placement, matching the existing catalogue grammar
 |---|---|---|---|
 | **Immich photos** | `Sources & add-ons` | sub-panel + chevron, like `Debrid` | — |
 | ↳ Use Immich | | toggle | `immich_enabled` |
-| ↳ Server address | | `TextEntryActivity` (`EXTRA_TITLE="Immich server"`, `EXTRA_HINT="http://192.168.0.24:2283"`) | `immich_base_url` |
+| ↳ Server address | | `TextEntryActivity` (`EXTRA_TITLE="Immich server"`, `EXTRA_HINT="http://<hub-lan-ip>:2283"`) | `immich_base_url` |
 | ↳ API key | | keypad entry, `EXTRA_PLAIN_TEXT=false`; print back only `••••` + length | `immich_api_key` |
 | ↳ Share link (optional) | | text entry | `immich_share_key` |
 | ↳ Test connection | | action; runs `ImmichClient.probe()`, prints `Immich 3.4.1 · key accepted` or one sentence from `Reply.message()` | reads `immich_server_version`, `immich_probe_state`, `immich_probe_at` |
@@ -350,7 +350,7 @@ Settings row (`immich_probe_state`) so the owner can see it when they look.
 
 ## 7. Open items
 
-1. **No API key exists for `192.168.0.24:2283` yet.** Everything in §1.3–§1.5 about *route shape* is
+1. **No API key exists for `<hub-lan-ip>:2283` yet.** Everything in §1.3–§1.5 about *route shape* is
    measured; the payload bodies are spec-derived because every content call answers 401. Tonight's code
    was therefore written against routes confirmed live and shapes confirmed by Immich's own OpenAPI
    document (v3.4.0-rc.0, matching the server's 3.4.1). First task tomorrow: type a real key on the TV

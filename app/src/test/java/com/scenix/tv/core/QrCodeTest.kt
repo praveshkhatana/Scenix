@@ -68,7 +68,7 @@ class QrCodeTest {
 
     @Test
     fun everyEncodedSymbolCarriesLevelMFormatBits() {
-        val qr = QrCode.encode("http://192.168.0.24:8788/remote?t=0123456789abcdef&c=7K2M9Q")!!
+        val qr = QrCode.encode("http://<hub-lan-ip>:8788/remote?t=0123456789abcdef&c=7K2M9Q")!!
         // Both format copies, read LSB-first the way drawFormatBits writes them.
         val first = (0..5).map { qr.getModule(8, it) } +
             listOf(qr.getModule(8, 7), qr.getModule(8, 8), qr.getModule(7, 8)) +

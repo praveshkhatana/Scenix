@@ -10,7 +10,7 @@
  * boundary rather than by a line offset (a buffer that rolls mid-window silently discards the warm entry, which is
  * exactly how the first version of this reported "warm = 0 ms").
  *
- *   ADB=/opt/homebrew/bin/adb DEV=192.168.0.45:5555 HUB_URL=http://192.168.0.177:8791 node scripts/tvwarm.mjs
+ *   ADB=/opt/homebrew/bin/adb DEV=<tv-serial> HUB_URL=http://<hub-host>:8791 node scripts/tvwarm.mjs
  */
 'use strict';
 import { spawnSync } from 'node:child_process';

@@ -24,7 +24,7 @@ assert.deepEqual(
   },
 );
 assert.throws(
-  () => captureTarget({ serial: '192.168.0.45:5555' }),
+  () => captureTarget({ serial: '<tv-serial>:5555' }),
   /Android emulator/,
 );
 assert.throws(

@@ -5,7 +5,7 @@
  * Why this exists, measured rather than imagined. audio-pref's full proof read 37/40 with three reds in one scenario
  * ("copy row not found") while the *same APK* read 5/5 twice when run alone; the dump in the red run showed player chrome
  * where a sheet should have been, so the press was fine and another harness held the screen. This box has two attached
- * targets (`emulator-5554`, `192.168.0.45:5555`), and the resource that collides is not only the screen: `adb reverse`
+ * targets (an emulator and a TV serial), and the resource that collides is not only the screen: `adb reverse`
  * maps `tcp:8123` on a given serial to exactly one host port, and clip URLs are baked into tracked fixture assets, so a
  * second harness cannot simply pick another local port. The unit that has to be exclusive is therefore **the serial**, and
  * the lock names the reverses its holder registered so a waiter can see what is actually claimed.

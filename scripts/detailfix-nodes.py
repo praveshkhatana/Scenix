@@ -9,7 +9,7 @@ import re
 import subprocess
 import sys
 
-dev = sys.argv[1] if len(sys.argv) > 1 else "192.168.0.45:5555"
+dev = sys.argv[1] if len(sys.argv) > 1 else os.environ.get("DEV") or ""
 path = sys.argv[2] if len(sys.argv) > 2 else "/sdcard/detailfix-nodes.xml"
 
 subprocess.run(["adb", "-s", dev, "shell", "uiautomator", "dump", path],

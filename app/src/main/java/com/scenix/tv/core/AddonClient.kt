@@ -170,7 +170,7 @@ class AddonClient(appContext: Context) {
      * treats as its Hub (the selected address, or when nothing is selected the last one that answered
      * plus the ones the LAN announced — the same list `HubWatch`/`HubEndpoint` probe; the build ships
      * no default addresses). It is keyed on the authority, never on the address class: `192.168.0.99`
-     * stays blocked while this TV's Hub is `192.168.0.24`, and a loopback Hub origin is dropped here
+     * stays blocked while this TV's Hub is the household box, and a loopback Hub origin is dropped here
      * because that would mean the television fetching from itself.
      */
     private fun hubAuthorities(): Set<String> = try {

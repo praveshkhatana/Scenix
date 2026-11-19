@@ -1652,7 +1652,7 @@ class LocalHub private constructor(context: Context) {
      * already parses.
      *
      * Worth recording because it surprised us: the hub answers 404 `{"error":"not found"}` at this very path
-     * (measured on `192.168.0.24:8788`), since it resolves streams only through `POST /app/v1/play`. So this
+     * (measured against the hub box), since it resolves streams only through `POST /app/v1/play`. So this
      * path is an addition to the standalone contract, not a hub match, and its empty case is the play
      * answer's own shape rather than an invented one.
      */

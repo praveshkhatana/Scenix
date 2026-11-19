@@ -475,7 +475,7 @@ async function main() {
   // Bench-bound gates drive a screen that exactly one harness can hold. Detected by reading the source for an `adb`
   // call rather than hand-listed, because the list would rot the day a gate starts or stops touching a device — and
   // a stale entry silently re-opens the contention it was meant to prevent. Measured reason: two devices are attached
-  // to this box (`emulator-5554`, `192.168.0.45:5555`), and audio-pref's full proof read 37/40 with three reds whose
+  // to this box (`emulator-5554`, `<tv-serial>:5555`), and audio-pref's full proof read 37/40 with three reds whose
   // dump showed player chrome where a sheet should have been — the press was fine, another harness had the screen.
   // Only discovered gates matter here; the ones needing a device are already kept out of discovery (DEVICE_GATES).
   const adbList = new Set(adbTouchingScripts(['scripts', 'hub/test'], ROOT));

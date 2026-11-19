@@ -2,7 +2,7 @@
 /*
  * When the sources are not answering, the hub must say THAT — not "this title has no copies".
  *
- * Measured live on the main hub at 192.168.0.24:8788: the log carried 18,238 `ADDON UPSTREAM FAIL`
+ * Measured live on the main hub at hub host:8788: the log carried 18,238 `ADDON UPSTREAM FAIL`
  * lines in twelve hours (streaming-catalogs 11,228, desiflix 2,151, tmdb-addon 1,597, all-iptv 897,
  * torrentio 755, torrent-catalogs 719, cinemeta 396) and Torrentio was answering HTTP 429 to the shared
  * address. Not one of those failures was visible to a viewer. The TV said "a service page, not a

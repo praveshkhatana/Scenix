@@ -22,11 +22,11 @@ import java.util.concurrent.ConcurrentHashMap
  * routes under `/api/search/` (Immich v3 search takes a body, and those endpoints change nothing). No
  * path through this object that can issue PUT, PATCH or DELETE, so a future screen cannot delete,
  * trash, favourite or re-tag a family photo by wiring the wrong button. Measured against the
- * household server — 192.168.0.24:2283, Immich 3.4.1 — album contents are not readable at
+ * household server — the household box:2283, Immich 3.4.1 — album contents are not readable at
  * `GET /api/albums/{id}/assets`: that route exists only as PUT/DELETE, i.e. as a mutation, and answers
  * 404 to GET. An album's assets are therefore asked for through `POST /api/search/metadata`.
  *
- * The search body was re-measured against a running 3.4.1 (a throwaway LAN box, 192.168.0.90:2283),
+ * The search body was re-measured against a running 3.4.1 (a throwaway LAN box (Immich demo)),
  * because the shape first guessed from the OpenAPI spec is refused by the live server. What 3.4.1
  * actually accepts: `filter.albumIds.any`, `filter.type.in` with the uppercase enum values
  * `IMAGE` / `VIDEO` / `AUDIO` / `OTHER`, and `orderBy.direction` in lowercase `asc` / `desc`. Every

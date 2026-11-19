@@ -6,9 +6,9 @@
 # was read as if it were a live answer. So every probe here prints its HTTP status first and only
 # parses a body when that status is 200.
 #
-# Usage: TV_IP=192.168.0.45 scripts/verify-tv-build.sh [expected-versionName]
+# Usage: TV_IP=<tv-lan-ip> scripts/verify-tv-build.sh [expected-versionName]
 set -u
-TV_IP="${TV_IP:-192.168.0.45}"
+TV_IP="${TV_IP:?set TV_IP=<tv-lan-ip>}"
 PORT="${TV_PORT:-8787}"
 BASE="http://${TV_IP}:${PORT}"
 EXPECT_VER="${1:-}"

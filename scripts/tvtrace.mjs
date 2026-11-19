@@ -9,7 +9,7 @@
  * a capture around one scripted screen entry and reads it back as text — no protobuf, no host-side Perfetto UI,
  * because a 370 MB install on the launch panel costs ~9.5 minutes and a trace costs one run.
  *
- *   ADB=/opt/homebrew/bin/adb DEV=192.168.0.45:5555 HUB_URL=http://192.168.0.177:8791 \
+ *   ADB=/opt/homebrew/bin/adb DEV=<tv-serial> HUB_URL=http://<hub-host>:8791 \
  *     node scripts/tvtrace.mjs --screen settings            # Browse -> Settings, traced
  *   node scripts/tvtrace.mjs --screen settings --key KEYCODE_DPAD_DOWN   # drive with another key instead
  *   node scripts/tvtrace.mjs --raw /tmp/atrace.log                      # analyse a capture you already have

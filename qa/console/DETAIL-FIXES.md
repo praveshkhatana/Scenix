@@ -1,7 +1,7 @@
 # Console title page — three measured defects
 
-Device: Sony BRAVIA VU1, `192.168.0.45:5555`, Android 11, 1920×1080, interface zoom 150 %.
-Backend: the TV's own standalone API on `http://192.168.0.45:8787` (no hub paired).
+Device: Sony BRAVIA VU1, `<tv-lan-ip>:5555`, Android 11, 1920×1080, interface zoom 150 %.
+Backend: the TV's own standalone API on `http://<tv-lan-ip>:8787` (no hub paired).
 Title under test: *Game of Thrones* (`imdb:tt0944947`) — 8 seasons, 73 episodes, 92 % match.
 Build under test (before): the installed build at HEAD `928165a`. **No APK was installed for these
 changes**, so every "before" below is device-measured and every "after" is a recipe, not a claim.
@@ -271,9 +271,9 @@ Deterministic entry to the title page - `DetailActivity` is not exported, so `am
 activity instead of routing:
 
 ```
-adb -s 192.168.0.45:5555 shell am force-stop com.scenix.tv
-adb -s 192.168.0.45:5555 shell am start -a android.intent.action.VIEW -d "tv://detail/imdb%3Att0944947"
-sleep 6; adb -s 192.168.0.45:5555 shell input keyevent 23   # pick the focused profile
+adb -s <tv-lan-ip>:5555 shell am force-stop com.scenix.tv
+adb -s <tv-lan-ip>:5555 shell am start -a android.intent.action.VIEW -d "tv://detail/imdb%3Att0944947"
+sleep 6; adb -s <tv-lan-ip>:5555 shell input keyevent 23   # pick the focused profile
 ```
 
 Two dump traps worth knowing before reading a number off this page:
