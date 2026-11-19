@@ -1,7 +1,6 @@
 package com.scenix.tv.core
 
 import android.content.Context
-
 import com.scenix.tv.BrowseRow
 
 /**

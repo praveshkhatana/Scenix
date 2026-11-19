@@ -62,6 +62,7 @@ import com.scenix.tv.core.TubeCaptions
 import com.scenix.tv.core.PhonePairing
 import com.scenix.tv.core.TubeAuth
 import com.scenix.tv.core.TubeEntry
+import com.scenix.tv.core.TubeCopyWords
 import com.scenix.tv.core.TubeLibrary
 import com.scenix.tv.core.TubeRows
 import com.scenix.tv.core.TvKeypad
@@ -269,6 +270,8 @@ class YouTubeActivity : Activity() {
     private var homeSurface: HomeSurface? = null
     private var navBar: View? = null
     private var heroSlides: List<Item> = emptyList()
+    /** Whether this page has already asked the backend what the household installed. */
+    private var tubeCapsAsked = false
     private var tubeLive = false
     private var tubeGames = true
     private var heroIndex = 0
@@ -472,6 +475,25 @@ class YouTubeActivity : Activity() {
         // caps the bar already reads. KEYCODE_MENU opens it here exactly as it does on home.
         buildTubeRail(frame)
         setContentView(frame)
+
+        // Home does not guess its doors from a preference file: it asks the backend what this household
+        // installed and keeps that answer. Read the same one, so a door can never appear here — in the panel
+        // or on the bar — that home itself refuses to open.
+        if (!tubeCapsAsked) {
+            tubeCapsAsked = true
+            api.caps(profileId) { got ->
+                runOnUiThread {
+                    if (isFinishing || isDestroyed || got == null || mode != MODE_BROWSE) return@runOnUiThread
+                    val live = got.live
+                    val games = got.games && BuildConfig.FEATURE_GAMES
+                    if (live == tubeLive && games == tubeGames) return@runOnUiThread
+                    Log.i(TAG, "tube-nav: doors follow the backend's caps live=$live games=$games")
+                    tubeLive = live
+                    tubeGames = games
+                    showBrowse()
+                }
+            }
+        }
 
         // The shelves fill themselves: Scenix's own lists need no network, the section rows come from the
         // plugin, and an account's rows join when a Google account is attached to this television.
@@ -1112,6 +1134,17 @@ class YouTubeActivity : Activity() {
             // and an ending video into the next video.
             p.addListener(object : Player.Listener {
                 override fun onPlayerError(error: PlaybackException) {
+                    // The transport's own verdict, in logcat: media3 wraps the refused request in an
+                    // InvalidResponseCodeException whose message names the HTTP status Google answered
+                    // with, which is the difference between a signature that expired and a token demand.
+                    var cause: Throwable? = error.cause
+                    var depth = 0
+                    while (cause != null && depth < 4) {
+                        Log.w(TAG, "tube: copy ${playIdx + 1} cause $depth: " +
+                            "${cause.javaClass.simpleName}: ${cause.message}")
+                        cause = cause.cause
+                        depth += 1
+                    }
                     Log.w(TAG, "tube: playback failed on copy ${playIdx + 1}: ${error.errorCodeName}")
                     autoplayArmed = false
                     onCandidateFailed(error.errorCodeName)
@@ -1162,13 +1195,11 @@ class YouTubeActivity : Activity() {
         val h = if (dm.heightPixels > 0) dm.heightPixels else theme.canvasHeight
         val tileW = theme.px(theme.packInt("ytRailTileWidth", 180).toFloat())
         val bandH = tileW * 9 / 16 + theme.px(26f) + theme.px(12f)
-        var surfaceH = minOf(h - bandH, w * 9 / 16).coerceAtLeast(theme.px(360f))
-        var surfaceW = surfaceH * 16 / 9
-        if (surfaceW > w) {
-            surfaceW = w
-            surfaceH = surfaceW * 9 / 16
-        }
-        return PlayerBox(w, h, surfaceW, surfaceH, tileW, bandH)
+        // The picture owns the whole window. A 16:9 clip fills it edge to edge, and anything with a
+        // different aspect gets black only where its own shape demands it — the PlayerView fits the frame,
+        // it is never handed a smaller one to sit inside. Nothing reserves a strip under the picture any
+        // more; the rails that used to live there are part of the overlay now, so nothing shows through.
+        return PlayerBox(w, h, w, h, tileW, bandH)
     }
 
     /** The player screen: one frame for the picture and its overlays, one scroll region of rails. */
@@ -1176,8 +1207,8 @@ class YouTubeActivity : Activity() {
         val theme = app.theme
         box = playerGeometry()
         Log.i(TAG, "tube-geo window=${box.windowW}x${box.windowH} surface=${box.surfaceW}x${box.surfaceH}" +
-            " pictureTop=0 pictureBottom=${box.surfaceH} railBandTop=${box.surfaceH} railBand=${box.bandH}" +
-            " railTile=${box.railTileW}")
+            " pictureTop=0 pictureBottom=${box.surfaceH} overlayRailBand=${box.bandH}" +
+            " railTile=${box.railTileW} fullBleed=true")
 
         val root = FrameLayout(this).apply {
             setBackgroundColor(theme.bg)
@@ -1218,22 +1249,8 @@ class YouTubeActivity : Activity() {
 
         frame.addView(buildChrome(), FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
-        root.addView(frame, FrameLayout.LayoutParams(box.surfaceW, box.surfaceH).apply {
-            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-        })
-
-        // The rails sit below that box, never inside it: the picture's bottom edge and the first band's
-        // top edge are the same number by construction.
-        // A host of its own so the band list can be rebuilt — signing in adds a row that did not exist a
-        // second ago — without touching the picture box above it. Same layout parameters as before, so the
-        // first band still begins exactly at the picture's bottom edge.
-        val host = FrameLayout(this)
-        host.addView(buildRails(), FrameLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        railsHost = host
-        root.addView(host, FrameLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP
-        ).apply { topMargin = box.surfaceH })
+        root.addView(frame, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         setContentView(root)
     }
 
@@ -1258,6 +1275,21 @@ class YouTubeActivity : Activity() {
             visibility = View.GONE
         }
         chrome = band
+
+        // The kept lists and up-next strip used to be a permanent band under the picture, which is what the
+        // household saw as content showing through beneath the video. They live inside this overlay now: one
+        // band tall, scrolling on its own, stepping out with the transport so the film plays uninterrupted.
+        // A host of its own so the list can still be rebuilt — signing in adds a row that did not exist a
+        // second ago — without touching anything else in the overlay.
+        val railBand = box.bandH + theme.space("panelPadV", 26f)
+        val drawer = FrameLayout(this).apply { clipChildren = false; clipToPadding = false }
+        railsHost = drawer
+        drawer.addView(buildRails(), FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        band.addView(drawer, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            box.bandH + theme.space("listGap", 10f) * 2).apply {
+            bottomMargin = theme.space("gap", 20f) })
 
         // Menus open into this row instead of over a dialog, so the transport never moves under a thumb
         // that was already reaching for it.
@@ -2485,6 +2517,9 @@ class YouTubeActivity : Activity() {
                 armHide()
                 return@Runnable
             }
+            // A thumb that is walking the up-next strip inside this overlay is watching for a next video,
+            // not standing idle: stepping out mid-walk would take the row out from under it.
+            railsHost?.let { if (it.hasFocus()) { armHide(); return@Runnable } }
             if (band.hasFocus()) band.clearFocus()
             if (app.theme.motionEnabled) {
                 band.animate().alpha(0f).setDuration(chromeFadeMs(false))
@@ -2839,16 +2874,19 @@ class YouTubeActivity : Activity() {
         if (next < playQueue.size) {
             playIdx = next
             val s = playQueue[next]
-            playCurrent("That copy failed ($code) — trying ${s.label.ifBlank { "another" }} " +
+            Log.w(TAG, "tube: retrying $playingId on copy ${next + 1}/${playQueue.size}, " +
+                "label=${s.label} kind=${s.kind} ciphered=${s.ciphered} cause=$code")
+            playCurrent("${TubeCopyWords.line(code)} — trying ${s.label.ifBlank { "another" }} " +
                 "(${next + 1} of ${playQueue.size})…")
             return
         }
         // Our own copy of YouTube gave up. This TV already runs SmartTube for YouTube, and that app
         // carries a signed-in player we cannot reproduce keyless — so hand the link over instead of
         // leaving the viewer at a dead screen.
+        tube.noteUnplayableAnswer(playingId)
         if (playingId.isNotBlank() && handOffToExternalPlayer(playingId)) return
         playLabel?.text = "ScenixTube refused this video — none of the ${playQueue.size} copies it offered " +
-            "would play ($code). Press BACK to go back to the grid."
+            "would play. Press BACK to go back to the grid."
         releasePlayer()
         playerView?.player = null
     }

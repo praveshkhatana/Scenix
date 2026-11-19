@@ -212,7 +212,8 @@ class YouTubeTubePlugin(private val appContext: android.content.Context) {
      * as the last entry, because one URL that carries both tracks rescues a failed adaptive pair.
      */
     fun candidatesFor(videoId: String, max: Int = 3): List<YtStream> {
-        val parsed = resolvePlayer(videoId).answer ?: return emptyList()
+        val res = resolvePlayer(videoId)
+        val parsed = res.answer ?: return emptyList()
         // Drop copies that would play silent when a soundtrack exists to merge with.
         val pool = parsed.video.filter { s -> s.hasAudio || parsed.audioUrl.isNotBlank() }
             .ifEmpty { parsed.video }
@@ -247,6 +248,9 @@ class YouTubeTubePlugin(private val appContext: android.content.Context) {
             if (picked.size >= max) picked.removeAt(picked.size - 1)
             picked.add(toCandidate(muxed))
         }
+        // Which client is on the hook for what plays, so a report can say where the copies came from.
+        Log.i(TAG, "tube: $videoId — ${picked.size} copies offered via ${res.client}" +
+            if (picked.any { it.ciphered }) " (${picked.count { it.ciphered }} needing a signature unlock)" else "")
         return picked
     }
 
@@ -260,13 +264,37 @@ class YouTubeTubePlugin(private val appContext: android.content.Context) {
 
     private fun resolveTag(videoId: String): String = lastClient[videoId] ?: "unknown"
 
+    /**
+     * Clients whose payload this television could not actually fetch, per video. A 200 that names twelve
+     * copies is not a playable answer when every one of them comes back refused at the HTTP layer: the
+     * measured case is TVHTML5, which answers keyless with copies Google then guards behind a proof-of-origin
+     * token the app cannot mint, and hands 403 for the bytes. Rotating once through the app clients instead
+     * is what puts pictures on screen, so a client that disgraced itself for a video is pushed to the back
+     * of the next rotation rather than staying at the head of it.
+     */
+    private val unplayable = ConcurrentHashMap<String, MutableList<String>>()
+
+    /** Called when every copy one answer offered failed to fetch: the next ask moves past that client. */
+    fun noteUnplayableAnswer(videoId: String) {
+        val id = videoId.trim()
+        val client = lastClient[id] ?: return
+        val list = unplayable.computeIfAbsent(id) { mutableListOf() }
+        synchronized(list) { if (!list.contains(client)) list.add(client) }
+        // The head of the rotation is shared by every video in the room, so a client that cannot hand over
+        // bytes may not keep that head for later ones either: the app clients lead again until something
+        // else proves good.
+        if (CLIENTS[clientIndex] == client) clientIndex = 0
+        Log.i(TAG, "tube: $id — every copy from $client was refused, the next ask rotates past it")
+    }
+
     private fun resolvePlayer(videoId: String): PlayerResult {
         val id = videoId.trim()
         if (id.isEmpty()) return PlayerResult(null, "", "No YouTube video to play.")
 
+        val shunned: List<String> = unplayable[id]?.let { l -> synchronized(l) { l.toList() } } ?: emptyList()
         val now = System.currentTimeMillis()
         val cached = cache[id]
-        if (cached != null && now - cached.fetchedAt < ttlMs) {
+        if (cached != null && now - cached.fetchedAt < ttlMs && !shunned.contains(cached.client)) {
             val parsed = parseFormats(cached.payload, YouTubeSig.watchPlayerJs(id))
             lastClient[id] = cached.client
             if (parsed.video.isNotEmpty()) return PlayerResult(parsed, cached.client, "")
@@ -275,9 +303,15 @@ class YouTubeTubePlugin(private val appContext: android.content.Context) {
 
         // Rotate through clients until one yields streams or we exhaust the list. Never hangs:
         // every step is a bounded HTTP call and a bot-check answer rotates instead of retrying.
+        // A client whose copies this television could not fetch for this video is tried last, in a second
+        // pass, so an answer Google guards behind a token it will not hand us cannot hold the head of the
+        // rotation hostage: measured tonight, keyless TVHTML5 answers with copies and then refuses the bytes
+        // with HTTP 403, while ANDROID answers with copies that fetch as 206 partial content.
         var honest = ""
+        for (round in 0 until 2) {
         for (attempt in 0 until CLIENTS.size) {
             val client = CLIENTS[(clientIndex + attempt) % CLIENTS.size]
+            if ((round == 0) == shunned.contains(client)) continue
             val payload = fetchPlayerResponse(id, client) ?: continue
             val parsed = parseFormats(payload)
             if (parsed.video.isNotEmpty()) {
@@ -287,6 +321,7 @@ class YouTubeTubePlugin(private val appContext: android.content.Context) {
                 return PlayerResult(parsed, client, "")
             }
             if (honest.isBlank()) honest = noteOf(parsed)
+        }
         }
 
         // Every Innertube client refused. The watch page is the one surface still publishing a player
