@@ -138,7 +138,7 @@ internal class KidsHomeLayout(
         val pill = KidsKit.tabCapsule(app, theme.space("kidsPillH", 62f))
         // The same nine doors as every other page, in the same order — this capsule is the Kids pack's
         // own grammar, not a shorter menu. YouTube is built in, so it is never gated away.
-        val sections = listOf("Movies" to "movies", "Series" to "series", "YouTube" to "youtube", "Games" to "games", "Live" to "live")
+        val sections = listOf("Movies" to "movies", "Series" to "series", "ScenixTube" to "youtube", "Games" to "games", "Live" to "live")
             .filter { (_, route) -> offered(route) }
         sections.forEach { (label, route) ->
             // Only the segment for the section actually on screen reads active; Home (no section)

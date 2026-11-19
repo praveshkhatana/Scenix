@@ -120,7 +120,7 @@ class LeftRail(
     private fun wantedRowLabel(section: String): String = when (section) {
         "movies" -> "Movies"
         "series" -> "Series"
-        "youtube" -> "YouTube"
+        "youtube" -> "ScenixTube"
         "games" -> "Games"
         "live" -> "Live TV"
         else -> "Home"
@@ -238,7 +238,7 @@ class LeftRail(
             Door("Series", R.drawable.ic_rail_series, "series"),
             // YouTube is built in, so no gate: it is the app's own ad-free browse/search section,
             // not a door into somebody's add-on.
-            Door("YouTube", R.drawable.ic_rail_youtube, "youtube"),
+            Door("ScenixTube", R.drawable.ic_rail_youtube, "youtube"),
             Door("Games", R.drawable.ic_rail_games, "games", GATE_GAMES),
             Door("Live TV", R.drawable.ic_rail_live, "live", GATE_LIVE),
             Door("Settings", R.drawable.ic_nav_settings, "settings"),

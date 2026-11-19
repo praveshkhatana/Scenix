@@ -171,7 +171,7 @@ internal class Ps5HomeLayout(
             "Series" to "series",
             // The category strip is this composition's navigation, so it carries the same doors as
             // the rail on the console page — YouTube included, because it is built in, not installed.
-            "YouTube" to "youtube",
+            "ScenixTube" to "youtube",
             "Games" to "games",
             "Live" to "live",
         ).filter { (_, route) -> offered(route) }

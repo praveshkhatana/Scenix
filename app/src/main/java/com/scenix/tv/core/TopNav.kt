@@ -119,7 +119,7 @@ internal class TopNav(
         // YouTube is a section the app itself draws — the ad-free browse/search grid — not a door
         // to an installed add-on, so nothing gates it. It opens its own screen instead of a tab, so
         // like Games it never paints an active face.
-        val youtube = navTab("YouTube", active = false) {
+        val youtube = navTab("ScenixTube", active = false) {
             callbacks.onYouTube()
         }.apply { id = View.generateViewId() }
         pill.addView(youtube)
@@ -212,7 +212,7 @@ internal class TopNav(
     // style section had a door only in the console rail, and a Dark or Ember household could not
     // reach it without hunting through the left overlay. A compact bar that runs out of room
     // truncates a label — it never drops a door, because every door stays on this D-pad path.
-    val youtube = navButton("YouTube") { callbacks.onYouTube() }.apply { id = View.generateViewId() }
+    val youtube = navButton("ScenixTube") { callbacks.onYouTube() }.apply { id = View.generateViewId() }
     // Games is a mode, not a catalogue tab, in this bar too: without it the only way to the
     // games screens from the Netflix and Classic packs was the settings page. It is a door to
     // an add-on, so it exists only when the household installed the games add-on.

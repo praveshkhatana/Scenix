@@ -5,7 +5,7 @@
   "platforms": [
     "android-tv"
   ],
-  "purpose": "The host overlay menu on the left edge: Profile, Search, Home, Movies, Series, then Games and Live TV only when installed, then Settings. It slides over the page and returns focus to the tile it was opened from.",
+  "purpose": "The host overlay menu on the left edge: Profile, Search, Home, Movies, Series, ScenixTube, then Games and Live TV only when installed, then Settings. It slides over the page and returns focus to the tile it was opened from.",
   "source": {
     "android": "BrowseActivity.buildLeftRail / railRow"
   },
@@ -55,6 +55,7 @@
       "Home",
       "Movies",
       "Series",
+      "ScenixTube",
       "Games",
       "Live TV",
       "Settings"

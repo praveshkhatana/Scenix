@@ -124,7 +124,7 @@ internal object StudioCatalog {
             setPadding(theme.px(6f), theme.px(6f), theme.px(6f), theme.px(6f))
             id = View.generateViewId()
         }
-        val stops = listOf("Home", "Movies", "Series", "YouTube", "Games", "Live")
+        val stops = listOf("Home", "Movies", "Series", "ScenixTube", "Games", "Live")
         val views = ArrayList<View>()
         stops.forEachIndexed { index, label ->
             val stop = GlassKit.segment(context, app, label, active = state == "active" && index == 0) {}
