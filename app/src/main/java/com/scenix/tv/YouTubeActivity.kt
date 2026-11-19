@@ -967,8 +967,17 @@ class YouTubeActivity : Activity() {
                 BrowseRow("feed", labelFor(category), "poster", items))
         }
         feedRail = rail
+        // A vertical list inside this page's scroll column would measure nothing at all — the page hands out
+        // no height bound. So the grid states its own: rows of the pack's poster, plus the captions under
+        // them, plus the glow padding top and bottom.
+        val columns = columns().coerceAtLeast(1)
+        val rows = (items.size + columns - 1) / columns
+        val artH = theme.space("posterHeight", if (theme.rowStyle == "landscape") 270f else 420f)
+        val captionH = theme.px(theme.type("h3", 34f)) + theme.space("captionGap", 12f)
+        val glowPad = theme.space("railGlowPad", 44f)
+        val height = rows * (artH + captionH) + (rows - 1) * theme.space("gap", 24f) + glowPad * 2
         box.addView(rail, LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            ViewGroup.LayoutParams.MATCH_PARENT, height.coerceAtLeast(artH + captionH + glowPad * 2)))
         // The thumb starts on the first tile, so the remote has somewhere to go without a press first.
         rail.post { rail.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus() }
     }
@@ -1578,7 +1587,7 @@ class YouTubeActivity : Activity() {
             setBackgroundColor(theme.surface2)
         }
         root.addView(art, FrameLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         BrowseImages.load(art, entry.thumb, resources.displayMetrics.widthPixels)
         // The pack's own veil over the art, so the copy reads against whatever the thumbnail happens to be.
         val veil = View(this).apply {
@@ -2252,7 +2261,9 @@ class YouTubeActivity : Activity() {
             val queue = tube.candidatesFor(card.videoId, MAX_TRIES)
             runOnUiThread {
                 resolvingNext = false
-                if (isFinishing || isDestroyed || gen != playGen || mode != MODE_PLAYER) return@runOnUiThread
+                // No mode check here: pressing a tile on the home page is exactly how the player screen is
+                // entered, and openPlayer builds that surface when it is handed the first queue.
+                if (isFinishing || isDestroyed || gen != playGen) return@runOnUiThread
                 if (queue.isEmpty()) {
                     setRailNote("upnext", "No playable copy of that one — try another.")
                     if (handOffToExternalPlayer(card.videoId)) return@runOnUiThread
