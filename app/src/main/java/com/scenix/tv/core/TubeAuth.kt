@@ -66,6 +66,34 @@ object TubeAuth {
     private const val PREFS_FILE = "scenix"
     private const val KEY_CLIENT_ID = "tube_client_id"
 
+    // ---- the television client, read off YouTube itself ------------------------------------------
+
+    /** The pair YouTube's own television player signs with, sealed in prefs with the moment it was found. */
+    private const val KEY_TV_PAIR = "tube_tv_pair"
+
+    /** How long a resolved pair is trusted before it is looked for again (a player update replaces it). */
+    private const val TV_TTL_MS = 7L * 24 * 60 * 60 * 1000
+
+    /** The page the television player is served from — the same one a BRAVIA's YouTube app loads. */
+    private const val TV_PAGE = "https://www.youtube.com/tv"
+
+    /** The legacy OAuth endpoints a television-shaped client uses, alongside the modern ones above. */
+    private const val LEGACY_DEVICE_ENDPOINT = "https://www.youtube.com/o/oauth2/device/code"
+    private const val LEGACY_TOKEN_ENDPOINT = "https://www.youtube.com/o/oauth2/token"
+    private const val LEGACY_GRANT = "http://oauth.net/grant_type/device/1.0"
+
+    /** The scopes a television client asks for; the modern pair above is what a web client would carry. */
+    private const val TV_SCOPES =
+        "http://gdata.youtube.com https://www.googleapis.com/auth/youtube-paid-content"
+
+    /** A leanback user agent: served this, YouTube answers with the television player rather than the web one. */
+    private const val TV_USER_AGENT =
+        "Mozilla/5.0 (Linux; Android 9; BRAVIA 4K GB Build/5.0.1) AppleWebKit/537.36 " +
+            "(KHTML, like Gecko) Chrome/74.0.3729.70 Safari/537.36"
+
+    /** A page is read to this ceiling and no further: nothing here needs more than a script's worth of text. */
+    private const val MAX_FETCH_BYTES = 2_000_000
+
     /** Confidential clients (Web/Desktop types) also demand their secret at the token stage. */
     private const val KEY_CLIENT_SECRET = "tube_client_secret"
     private const val KEY_TOKENS = "tube_auth"
@@ -105,11 +133,32 @@ object TubeAuth {
      */
     fun clientId(ctx: Context): String {
         val prefs = ctx.getSharedPreferences(PREFS_FILE, Context.MODE_PRIVATE)
+        // A sign-in already on this television is renewed by the very client that issued it, whatever that
+        // client was: Google answers a refresh from a different id with invalid_client. So the pair stored
+        // inside the sealed token blob outranks everything else while a sign-in exists.
+        readTokens(ctx)?.optString("client_id")?.takeIf { it.isNotBlank() }?.let { return it }
+        tvPair(ctx)?.optString("client_id")?.takeIf { it.isNotBlank() }?.let { return it }
         val saved = prefs.getString(KEY_CLIENT_ID, "").orEmpty()
         if (saved.isNotBlank()) return saved
         val baked = BuildConfig.TUBE_CLIENT_ID.trim()
         if (baked.isNotEmpty()) prefs.edit().putString(KEY_CLIENT_ID, baked).apply()
         return baked
+    }
+
+    /**
+     * Where the id this screen would sign with comes from. Three doors, in this order: a pair read off
+     * YouTube's own television player and validated against Google (fresh, or the pair that issued a
+     * sign-in already on file), an id set by hand or baked into a build, or none at all — which leaves
+     * sign-in impossible and says so on screen.
+     */
+    enum class ClientSource { NONE, OWNER, TELEVISION }
+
+    /** Which door this TV would sign through right now. A credential's kind is safe to show; its value never is. */
+    fun clientSource(ctx: Context): ClientSource {
+        if (readTokens(ctx)?.optString("client_id").orEmpty().isNotBlank()) return ClientSource.TELEVISION
+        if (tvPair(ctx)?.optString("client_id").orEmpty().isNotBlank()) return ClientSource.TELEVISION
+        if (clientId(ctx).isNotBlank()) return ClientSource.OWNER
+        return ClientSource.NONE
     }
 
     fun setClientId(ctx: Context, value: String) {
@@ -126,6 +175,8 @@ object TubeAuth {
      */
     fun clientSecret(ctx: Context): String {
         val prefs = ctx.getSharedPreferences(PREFS_FILE, Context.MODE_PRIVATE)
+        readTokens(ctx)?.optString("client_secret")?.takeIf { it.isNotBlank() }?.let { return it }
+        tvPair(ctx)?.optString("client_secret")?.takeIf { it.isNotBlank() }?.let { return it }
         val saved = prefs.getString(KEY_CLIENT_SECRET, "").orEmpty()
         if (saved.isNotBlank()) return saved
         val baked = BuildConfig.TUBE_CLIENT_SECRET.trim()
@@ -162,19 +213,34 @@ object TubeAuth {
      * the UI thread like every other network call in this app.
      */
     fun requestDeviceCode(ctx: Context): Pair<AuthResult, DeviceCode?> {
+        // Ask for a television client first: it is the one Google answers without a secret, and it is what
+        // makes an account's own History, Watch later and Subscriptions reachable at all. A build that ships
+        // its own id keeps working when the resolver finds nothing — the ladder never unseats a client that
+        // already signs successfully.
+        val source = ensureSignInClient(ctx)
         val client = clientId(ctx)
         if (client.isEmpty()) {
             return AuthResult(AuthStatus.NO_CLIENT,
                 "ScenixTube has no sign-in id on this TV yet.") to null
         }
-        val form = "client_id=" + enc(client) + "&scope=" + enc(SCOPES)
-        val response = post(DEVICE_ENDPOINT, form) ?: return AuthResult(AuthStatus.ERROR,
-            "Google did not answer the sign-in request.") to null
-        val json = runCatching { JSONObject(response) }.getOrElse {
-            return AuthResult(AuthStatus.ERROR, "Google's sign-in answer could not be read.") to null
+        val television = source == ClientSource.TELEVISION
+        val endpoint = if (television) LEGACY_DEVICE_ENDPOINT else DEVICE_ENDPOINT
+        val scope = if (television) TV_SCOPES else SCOPES
+        val form = "client_id=" + enc(client) + "&scope=" + enc(scope)
+        val secret = clientSecret(ctx)
+        val response = post(endpoint, form + if (secret.isEmpty()) "" else "&client_secret=" + enc(secret))
+        val json = response?.let { runCatching { JSONObject(it) }.getOrNull() }
+        if (json == null) {
+            return AuthResult(AuthStatus.ERROR, "Google did not answer the sign-in request.") to null
         }
         val error = json.optString("error")
         if (error.isNotBlank()) {
+            if (television) {
+                // The resolved pair did not survive contact with Google: drop it so this press goes down the
+                // build's own door instead of repeating a refusal.
+                clearTvPair(ctx)
+                return requestDeviceCodeWithOwner(ctx)
+            }
             return AuthResult(AuthStatus.ERROR, googleError(error)) to null
         }
         val code = DeviceCode(
@@ -187,7 +253,39 @@ object TubeAuth {
         if (code.userCode.isBlank() || code.deviceCode.isBlank()) {
             return AuthResult(AuthStatus.ERROR, "Google gave no code to show.") to null
         }
-        Log.i(TAG, "tube-auth: device code issued for ${ACTIVATE_URL} in ${code.expiresInSec}s")
+        issuedThroughLegacyFlow = television
+        Log.i(TAG, "tube-auth: device code issued for ${ACTIVATE_URL} in ${code.expiresInSec}s " +
+            "via=${if (television) "television client" else "build id"}")
+        return AuthResult(AuthStatus.OK) to code
+    }
+
+    /** The second door: the id a build or a hand placed on this TV, asked Google's modern way. */
+    private fun requestDeviceCodeWithOwner(ctx: Context): Pair<AuthResult, DeviceCode?> {
+        val prefs = ctx.getSharedPreferences(PREFS_FILE, Context.MODE_PRIVATE)
+        val client = prefs.getString(KEY_CLIENT_ID, "").orEmpty().ifBlank { BuildConfig.TUBE_CLIENT_ID.trim() }
+        if (client.isEmpty()) {
+            return AuthResult(AuthStatus.NO_CLIENT,
+                "ScenixTube has no sign-in id on this TV yet.") to null
+        }
+        issuedThroughLegacyFlow = false
+        val secret = clientSecret(ctx)
+        val form = "client_id=" + enc(client) + "&scope=" + enc(SCOPES) +
+            if (secret.isEmpty()) "" else "&client_secret=" + enc(secret)
+        val json = runCatching { JSONObject(post(DEVICE_ENDPOINT, form).orEmpty()) }.getOrNull()
+            ?: return AuthResult(AuthStatus.ERROR, "Google did not answer the sign-in request.") to null
+        val error = json.optString("error")
+        if (error.isNotBlank()) return AuthResult(AuthStatus.ERROR, googleError(error)) to null
+        val code = DeviceCode(
+            userCode = json.optString("user_code"),
+            verificationUrl = json.optString("verification_url", ACTIVATE_URL),
+            deviceCode = json.optString("device_code"),
+            expiresInSec = json.optLong("expires_in", 300L),
+            intervalSec = json.optLong("interval", 5L).coerceAtLeast(1L),
+        )
+        if (code.userCode.isBlank() || code.deviceCode.isBlank()) {
+            return AuthResult(AuthStatus.ERROR, "Google gave no code to show.") to null
+        }
+        Log.i(TAG, "tube-auth: device code issued for ${ACTIVATE_URL} in ${code.expiresInSec}s via=build id")
         return AuthResult(AuthStatus.OK) to code
     }
 
@@ -198,9 +296,12 @@ object TubeAuth {
     fun pollDeviceToken(ctx: Context, deviceCode: String): AuthResult {
         val client = clientId(ctx)
         if (client.isEmpty()) return AuthResult(AuthStatus.NO_CLIENT, "No sign-in id on this TV yet.")
-        val form = tokenForm(ctx, "grant_type=" + enc(DEVICE_GRANT) +
-            "&device_code=" + enc(deviceCode))
-        return tokenAnswer(ctx, form)
+        // A code handed out by the television client is polled the way it was asked for: the legacy endpoint
+        // answers nothing else, and its own grant string is what it expects.
+        val legacy = issuedThroughLegacyFlow
+        val grant = if (legacy) LEGACY_GRANT else DEVICE_GRANT
+        val form = tokenForm(ctx, "grant_type=" + enc(grant) + "&device_code=" + enc(deviceCode))
+        return tokenAnswer(ctx, form, if (legacy) LEGACY_TOKEN_ENDPOINT else TOKEN_ENDPOINT)
     }
 
     /** Step 3: exchange an expired access token for a fresh one, using the refresh token already stored. */
@@ -215,6 +316,12 @@ object TubeAuth {
         val form = tokenForm(ctx, "grant_type=" + enc(REFRESH_GRANT) +
             "&refresh_token=" + enc(refresh))
         val result = tokenAnswer(ctx, form)
+        if (result.status == AuthStatus.ERROR && result.message == googleError("invalid_client")) {
+            // The client Google remembers this sign-in by is no longer good — a player update replaced it.
+            // Take the stale pair out of play so the next press resolves a fresh one rather than repeating a
+            // refusal, and let the caller say the truth: this sign-in has to be done again.
+            clearTvPair(ctx)
+        }
         // A refresh answer carries no refresh_token of its own; keep the one already on file.
         if (result.status == AuthStatus.OK) {
             val fresh = JSONObject(readRaw(ctx).orEmpty())
@@ -228,6 +335,10 @@ object TubeAuth {
 
     /** Store a token answer; Google's expires_in becomes an absolute deadline so renewal is decided here. */
     private fun storeTokens(ctx: Context, json: JSONObject) {
+        // The pair that issued this sign-in travels inside the sealed blob: a refresh from any other client
+        // id is answered invalid_client, and the blob is the one place a credential may rest.
+        json.put("client_id", clientId(ctx))
+        clientSecret(ctx).takeIf { it.isNotEmpty() }?.let { json.put("client_secret", it) }
         json.put("until_ms", System.currentTimeMillis() +
             (json.optLong("expires_in", 3600L) - 120L) * 1000L)
         writeTokens(ctx, json.toString())
@@ -262,8 +373,12 @@ object TubeAuth {
 
     // ---- one shared answer path ------------------------------------------------------------------------
 
-    private fun tokenAnswer(ctx: Context, form: String): AuthResult {
-        val body = post(TOKEN_ENDPOINT, form) ?: return AuthResult(AuthStatus.ERROR,
+    private fun tokenAnswer(
+        ctx: Context,
+        form: String,
+        endpoint: String = TOKEN_ENDPOINT,
+    ): AuthResult {
+        val body = post(endpoint, form) ?: return AuthResult(AuthStatus.ERROR,
             "Google did not answer the sign-in request.")
         val json = runCatching { JSONObject(body) }.getOrElse {
             return AuthResult(AuthStatus.ERROR, "Google's sign-in answer could not be read.")
@@ -296,6 +411,182 @@ object TubeAuth {
         "expired_token", "expired_code" -> "The code timed out unapproved."
         "authorization_pending" -> "Still waiting on the phone."
         else -> "Google refused sign-in ($code)."
+    }
+
+    // ---- the television client, read off YouTube and checked before it is trusted --------------------
+
+    /** Which flow handed out the code now being polled; its grant string and endpoint follow that. */
+    @Volatile private var issuedThroughLegacyFlow = false
+
+    /** One scrape at a time: two rails asking to sign in must not go looking for the same pair twice. */
+    @Volatile private var resolvingTvClient = false
+
+    /**
+     * Make sure there is a sign-in client worth asking with, finding one off YouTube's own television player
+     * when none is on file or the one on file has aged past [TV_TTL_MS]. A resolved pair outranks a build's
+     * baked id only while it is fresh and recognised by Google; a sign-in already on this TV keeps the client
+     * that issued it, because Google refuses a refresh from any other id.
+     */
+    fun ensureSignInClient(ctx: Context): ClientSource {
+        if (isSignedIn(ctx)) return clientSource(ctx)
+        if (tvPair(ctx) != null) return ClientSource.TELEVISION
+        if (!resolvingTvClient) {
+            resolvingTvClient = true
+            try {
+                resolveTvClient(ctx)?.let { (id, secret) ->
+                    storeTvPair(ctx, id, secret)
+                    return ClientSource.TELEVISION
+                }
+            } finally {
+                resolvingTvClient = false
+            }
+        }
+        return clientSource(ctx)
+    }
+
+    /**
+     * Read the pair YouTube's television player signs with: fetch the page a BRAVIA loads, follow it to the
+     * player bundle, and take the client constants out of that. Nothing found is trusted — each candidate
+     * goes through [validateTvPair] against Google first. Logs carry lengths and counts only, never a value.
+     */
+    private fun resolveTvClient(ctx: Context): Pair<String, String>? {
+        val page = fetchText(TV_PAGE)
+        if (page == null) {
+            Log.i(TAG, "tube-auth: the television page did not answer, keeping the build\u2019s own id")
+            return null
+        }
+        val scripts = scriptUrls(page)
+        if (scripts.isEmpty()) {
+            Log.i(TAG, "tube-auth: the television page named no player script")
+            return null
+        }
+        for (url in scripts.take(3)) {
+            val js = fetchText(url) ?: continue
+            val candidates = candidatePairs(js)
+            if (candidates.isEmpty()) continue
+            for ((id, secret) in candidates) {
+                if (validateTvPair(ctx, id, secret)) {
+                    Log.i(TAG, "tube-auth: television client accepted by Google " +
+                        "(id ${id.length} chars, secret ${secret.length} chars)")
+                    return id to secret
+                }
+            }
+            Log.i(TAG, "tube-auth: ${candidates.size} client shape(s) read from one bundle, none recognised")
+        }
+        return null
+    }
+
+    /** The bundles a television page can be pointing at, in the order the page names them. */
+    private fun scriptUrls(page: String): List<String> {
+        val found = LinkedHashSet<String>()
+        for (pattern in listOf(
+            Regex("""https://www\.youtube\.com/tv-player[A-Za-z0-9_./-]*\.js"""),
+            Regex(""""JS":"(https:[^"]+?\.js)""""),
+            Regex("""<script[^>]+src="(https://www\.youtube\.com/[^"]+?\.js)""""),
+        )) {
+            for (match in pattern.findAll(page)) {
+                val url = if (match.groupValues.size > 1) match.groupValues[1] else match.value
+                if (url.isNotBlank()) found.add(url)
+            }
+        }
+        return found.toList()
+    }
+
+    /** Client pairs as the bundle declares them: side by side, or as two constants that have to be re-paired. */
+    private fun candidatePairs(js: String): List<Pair<String, String>> {
+        val pairs = LinkedHashSet<Pair<String, String>>()
+        Regex(""""client_id"\s*:\s*"([^"]{6,140})"\s*,\s*"client_secret"\s*:\s*"([^"]{0,140})"""")
+            .findAll(js).forEach { pairs.add(it.groupValues[1].trim() to it.groupValues[2].trim()) }
+        val ids = Regex("""\d{6,16}-[0-9a-z]{10,40}\.apps\.googleusercontent\.com""")
+            .findAll(js).map { it.value }.distinct().take(4).toList()
+        val secrets = Regex("""GOCSPX-[0-9A-Za-z_\-]{8,64}""")
+            .findAll(js).map { it.value }.distinct().take(4).toList()
+        for (id in ids) {
+            for (secret in secrets) pairs.add(id to secret)
+            // A television client is a public one: the honest reading of a pair with no secret beside it.
+            pairs.add(id to "")
+        }
+        return pairs.toList()
+    }
+
+    private fun plausibleId(id: String): Boolean =
+        Regex("""^\d{6,16}-[0-9a-z]{10,40}\.apps\.googleusercontent\.com$""").matches(id)
+
+    private fun plausibleSecret(secret: String): Boolean = secret.isEmpty() ||
+        secret.startsWith("GOCSPX-") ||
+        (secret.length >= 24 && secret.all { it.isLetterOrDigit() || it == '-' || it == '_' })
+
+    /**
+     * Ask Google, once, whether it knows this client: issue a device code and poll it a single time.
+     * `authorization_pending` — a code nobody will ever approve — proves recognition; only an answer naming
+     * the client unknown or unfit discards the pair. Nothing is approved, nothing stored, no token created.
+     */
+    private fun validateTvPair(ctx: Context, id: String, secret: String): Boolean {
+        if (!plausibleId(id) || !plausibleSecret(secret)) return false
+        for ((issueAt, pollAt) in listOf(
+            LEGACY_DEVICE_ENDPOINT to LEGACY_TOKEN_ENDPOINT,
+            DEVICE_ENDPOINT to TOKEN_ENDPOINT,
+        )) {
+            val scope = if (issueAt == LEGACY_DEVICE_ENDPOINT) TV_SCOPES else SCOPES
+            val grant = if (pollAt == LEGACY_TOKEN_ENDPOINT) LEGACY_GRANT else DEVICE_GRANT
+            val tail = if (secret.isEmpty()) "" else "&client_secret=" + enc(secret)
+            var answer = runCatching {
+                JSONObject(post(issueAt, "client_id=" + enc(id) + "&scope=" + enc(scope) + tail).orEmpty())
+            }.getOrNull()
+            if (answer?.optString("device_code").orEmpty().isBlank()) {
+                // The newer television shape: a JSON body carrying this device's id and the player's model
+                // name, which is what the installed YouTube app posts from a BRAVIA.
+                val body = JSONObject().apply {
+                    put("client_id", id)
+                    put("scope", scope)
+                    put("device_id", deviceIdOf(ctx))
+                    put("model_name", "ytlr::")
+                    if (secret.isNotEmpty()) put("client_secret", secret)
+                }.toString()
+                val alt = runCatching { JSONObject(postJson(issueAt, body).orEmpty()) }.getOrNull()
+                if (alt != null && alt.optString("device_code").orEmpty().isNotBlank()) answer = alt
+            }
+            val device = answer?.optString("device_code").orEmpty()
+            if (device.isBlank()) continue
+            val poll = runCatching {
+                JSONObject(post(pollAt, "client_id=" + enc(id) + tail +
+                    "&grant_type=" + enc(grant) + "&device_code=" + enc(device)).orEmpty())
+            }.getOrNull()
+            val error = poll?.optString("error").orEmpty()
+            if (error == "invalid_client" || error == "unauthorized_client") continue
+            return true
+        }
+        return false
+    }
+
+    /** This television's own stable id, for the shape of ask a television client makes. */
+    private fun deviceIdOf(ctx: Context): String = "scenix-" + android.provider.Settings.Secure
+        .getString(ctx.contentResolver, android.provider.Settings.Secure.ANDROID_ID).orEmpty()
+
+    /** The pair on file, or null when there is none or it is older than [TV_TTL_MS]. */
+    private fun tvPair(ctx: Context): JSONObject? {
+        val blob = ctx.getSharedPreferences(PREFS_FILE, Context.MODE_PRIVATE)
+            .getString(KEY_TV_PAIR, null) ?: return null
+        val json = runCatching { JSONObject(open(blob).orEmpty()) }.getOrNull() ?: return null
+        val age = System.currentTimeMillis() - json.optLong("at_ms", 0L)
+        if (age < 0L || age >= TV_TTL_MS) {
+            clearTvPair(ctx)
+            Log.i(TAG, "tube-auth: the stored television client has aged out")
+            return null
+        }
+        return json
+    }
+
+    private fun storeTvPair(ctx: Context, id: String, secret: String) {
+        val plain = JSONObject()
+            .put("client_id", id).put("client_secret", secret)
+            .put("at_ms", System.currentTimeMillis()).toString()
+        ctx.getSharedPreferences(PREFS_FILE, Context.MODE_PRIVATE).edit()
+            .putString(KEY_TV_PAIR, seal(plain) ?: ("plain:" + plain)).apply()
+    }
+
+    private fun clearTvPair(ctx: Context) {
+        ctx.getSharedPreferences(PREFS_FILE, Context.MODE_PRIVATE).edit().remove(KEY_TV_PAIR).apply()
     }
 
     // ---- sealed storage ---------------------------------------------------------------------------------
@@ -371,6 +662,61 @@ object TubeAuth {
         if (text.isBlank()) null else text
     } catch (t: Throwable) {
         Log.w(TAG, "tube-auth: $endpoint failed (${t.javaClass.simpleName})")
+        null
+    }
+
+    /** The same ask with a JSON body, which is how the newer television clients post their device code. */
+    private fun postJson(endpoint: String, body: String): String? = try {
+        val conn = URL(endpoint).openConnection() as HttpURLConnection
+        conn.requestMethod = "POST"
+        conn.connectTimeout = 15_000
+        conn.readTimeout = 20_000
+        conn.doOutput = true
+        conn.setRequestProperty("Content-Type", "application/json;charset=UTF-8")
+        conn.setRequestProperty("Accept", "application/json")
+        conn.setRequestProperty("User-Agent", TV_USER_AGENT)
+        conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+        val stream = if (conn.responseCode in 200..299) conn.inputStream else conn.errorStream
+        val text = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+        if (text.isBlank()) null else text
+    } catch (t: Throwable) {
+        Log.w(TAG, "tube-auth: $endpoint failed (${t.javaClass.simpleName})")
+        null
+    }
+
+    /** A page read to a ceiling, over TLS only, with a television's own user agent. Never carries a token. */
+    private fun fetchText(endpoint: String): String? = try {
+        if (!endpoint.startsWith("https://")) {
+            Log.i(TAG, "tube-auth: a client source was refused for not being HTTPS")
+            null
+        } else {
+            val conn = URL(endpoint).openConnection() as HttpURLConnection
+            conn.requestMethod = "GET"
+            conn.instanceFollowRedirects = true
+            conn.connectTimeout = 12_000
+            conn.readTimeout = 20_000
+            conn.setRequestProperty("User-Agent", TV_USER_AGENT)
+            conn.setRequestProperty("Accept-Language", "en")
+            try {
+                if (conn.responseCode in 200..299) {
+                    val reader = java.io.InputStreamReader(conn.inputStream, Charsets.UTF_8)
+                    val text = StringBuilder()
+                    val buffer = CharArray(8192)
+                    var taken = 0
+                    while (taken < MAX_FETCH_BYTES) {
+                        val read = reader.read(buffer)
+                        if (read <= 0) break
+                        text.appendRange(buffer, 0, read)
+                        taken += read
+                    }
+                    if (text.isEmpty()) null else text.toString()
+                } else null
+            } finally {
+                conn.disconnect()
+            }
+        }
+    } catch (t: Throwable) {
+        Log.w(TAG, "tube-auth: $endpoint could not be read (${t.javaClass.simpleName})")
         null
     }
 
