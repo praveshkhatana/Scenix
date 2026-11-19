@@ -360,3 +360,50 @@ never produce more than six rows at those bounds.
 - The new ScenixTube sign-in plate lives in `YouTubeActivity`'s rails, not on these four home pages:
   a Game-pack home dump (`ShelfActivity`) contains no `Sign in` / ScenixTube rail text. Untouched by
   this battery.
+
+### Counting tool for the re-test
+
+`scripts/detailfix-panel-count.py <nodes.txt> [--expect=closed|--expect=open]` prints
+`rows=<n> heads=<n> verdict=clean|closed|STACKED` per dump. Rows are matched by label and by x1 >
+1390 (the panel is right-anchored on every pack, so the page's own pills never count), heads by the
+`Options/OPTIONS` caption above y=500 - the console page's `≡ OPTIONS` legend sits at y≈1023 and is
+deliberately not counted. Validated against the p8 dumps above: first-open Scene/Kids/Ember/Console =
+`rows=6 heads=1`; the stacked Scene pair = `rows=12 heads=2 STACKED`; console after BACK =
+`rows=0 heads=0 closed`; Ember after BACK = `rows=6 heads=1`, which is the leak and is flagged with
+`--expect=closed`.
+
+---
+
+## Build #10 (p10) leak re-test — measured 2026-11-19 17:08-17:25
+
+Build identity: `versionName=0.2-p10`, installed `2026-11-19 17:0x` by the lead, dex markers verified
+against HEAD (`7ae491d` carries the host-agnostic `removeView` and the immediate `repaint()`).
+Everything below was counted by `scripts/detailfix-panel-count.py`, never by eye.
+
+| pack | MENU opens | after BACK | MENU/BACK/MENU/BACK/MENU loop | seen label flip |
+|---|---|---|---|---|
+| Ember · Editorial | `rows=6 heads=1 clean` | `rows=0 heads=0 closed` | max `6 rows / 1 head`, never stacked | `✓ Seen` present at **+0.5 s**, focus never left the row |
+| Scene · Scene | `rows=6 heads=1 clean` | `rows=0 heads=0 closed` | max `6 / 1` | - |
+| Console · Game (ps5) | `rows=6 heads=1 clean`, caps labels (`MARK AS SEEN … SETTINGS`) | `rows=0 heads=0 closed` | max `6 / 1` | `✓ SEEN` at **+0.5 s**; second press → `MARK AS SEEN` also at +0.5 s |
+
+p8 baseline for the same measurements: Ember after BACK `rows=6 heads=1` (a whole ghost panel still
+attached), Scene after a reopen `rows=12 heads=2` (two stacked panels). On p10 both are `0 / 0`. So the
+leak is fixed on every pack, including the one that had always behaved (`consoleShell` host) - the fix
+is now host-independent by construction rather than accidentally right.
+
+Head count is the honest proxy for scrim count: the scrim is an unlabelled full-screen FrameLayout so it
+never appears in a dump as its own line, but exactly one head caption is created per panel, and no dump
+in this battery showed more than one.
+
+Seen write-back stays correct under the faster paint: the console row read `✓ SEEN` immediately after
+CENTER and `MARK AS SEEN` immediately after the second CENTER, and hub readback afterwards was
+`seen=False reaction=none` - nothing left marked from testing.
+
+Final device state: theme **Game · Console Scene**, `DetailActivity`, panel closed (`rows=0 heads=0`),
+focus on the `PLAY` plate [1113,654][1800,783], page legend still `≡ OPTIONS / ⏎ SELECT / ← BACK`, no
+playback started. Screens: `detailfix-p10-{ember,scene,console}-*.png`, `detailfix-p10-final-state.png`.
+
+One measurement caveat worth recording: bounds in p8 and p10 dumps differ (panel rows 64 px tall on p8,
+96 px on p10; width 430 vs 645 = exactly `theme.px(430f)` at each scale) although `openTitleOptions()`
+is unchanged between them - the TV's text/zoom scale moved between the two batteries. Row and head
+counts are unaffected, which is why the counting tool matches labels rather than x-positions.
