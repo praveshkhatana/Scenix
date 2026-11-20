@@ -42,6 +42,13 @@ object TubeRows {
         backdrop = card.thumb.ifBlank { null },
     )
 
+    /** The categories YouTube will actually answer for, so a zone asks for the same list the tube page does. */
+    fun categories(ctx: Context): List<String> = try {
+        YouTubeTubePlugin(ctx).feedCategories()
+    } catch (t: Throwable) {
+        emptyList()
+    }
+
     /**
      * What this television remembers, in band order, without asking Google anything. An empty band is left
      * out rather than carried as a heading over nothing, which is how the tube page closes them too.

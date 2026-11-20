@@ -20,5 +20,5 @@
 # scripts/check-update-path.mjs refuses a tree where these numbers and the Gradle build disagree.
 channel=stable
 hubVersion=0.1.0
-appVersionName=0.2-p14
-appVersionCode=14
+appVersionName=0.2-p15
+appVersionCode=15

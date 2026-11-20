@@ -30,7 +30,11 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.HttpDataSource
+import androidx.media3.datasource.TransferListener
 import androidx.media3.datasource.FileDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.dash.DashMediaSource
@@ -2715,6 +2719,8 @@ class YouTubeActivity : Activity() {
             .setAllowCrossProtocolRedirects(true)
             .setConnectTimeoutMs(15_000)
             .setReadTimeoutMs(20_000)
+        // …and they answer 403 to a caller that does not say how much it wants. A progressive copy is now
+        // pulled through WindowedHttp, which names the window every time (see that class).
         try {
             var source = when (s.kind) {
                 // A master manifest already carries audio and adapts quality by itself, so it goes to
@@ -2722,7 +2728,7 @@ class YouTubeActivity : Activity() {
                 "hls" -> HlsMediaSource.Factory(http).createMediaSource(MediaItem.fromUri(s.url))
                 "dash" -> DashMediaSource.Factory(http).createMediaSource(MediaItem.fromUri(s.url))
                 else -> {
-                    val f = ProgressiveMediaSource.Factory(http)
+                    val f = ProgressiveMediaSource.Factory(WindowedHttp(PLAYER_UA))
                     val video = f.createMediaSource(MediaItem.fromUri(s.url))
                     if (s.audioUrl.isNotBlank()) {
                         // Innertube's adaptive copies carry picture and sound apart; merging them is the
@@ -2875,7 +2881,8 @@ class YouTubeActivity : Activity() {
             playIdx = next
             val s = playQueue[next]
             Log.w(TAG, "tube: retrying $playingId on copy ${next + 1}/${playQueue.size}, " +
-                "label=${s.label} kind=${s.kind} ciphered=${s.ciphered} cause=$code")
+                "label=${s.label} kind=${s.kind} codec=${s.codec} height=${s.height} " +
+                "ciphered=${s.ciphered} itag=${s.itag} drm=${s.drm} cause=$code")
             playCurrent("${TubeCopyWords.line(code)} — trying ${s.label.ifBlank { "another" }} " +
                 "(${next + 1} of ${playQueue.size})…")
             return
@@ -3018,6 +3025,60 @@ class YouTubeActivity : Activity() {
         }
     }
 
+    /**
+     * A data source that always asks for a closed window of bytes.
+     *
+     * Measured on this clip family with the payload our own resolver chose: the very same signed address
+     * answers 206 for `Range: bytes=0-5242879` and again for the span after it, but 403 to a bare GET and
+     * 403 to an open-ended `bytes=0-`. Nothing about the copy is DRM-protected and no proof-of-origin token
+     * is demanded — Google will not stream these app-client addresses to a caller that leaves the end of
+     * its window unstated, and Media3 does exactly that when a file's length is not known up front, which is
+     * why every copy of every video died at the HTTP layer with "Response code: 403". So each request names
+     * its length; when playback walks further into the file it asks for the next window and is served 206
+     * again, and a seek asks only for the window around wherever the thumb landed.
+     */
+    private class WindowedHttp(private val userAgent: String) : DataSource.Factory {
+
+        override fun createDataSource(): DataSource = Source()
+
+        private inner class Source : HttpDataSource {
+
+            private val inner = DefaultHttpDataSource.Factory()
+                .setUserAgent(userAgent)
+                .setAllowCrossProtocolRedirects(true)
+                .setConnectTimeoutMs(15_000)
+                .setReadTimeoutMs(20_000)
+                .createDataSource()
+
+            /** The bytes this request may carry. Longer than a minute at 1080p, short enough that a seek
+             *  still answers at once. */
+            private fun bounded(dataSpec: DataSpec): DataSpec =
+                if (dataSpec.length == C.LENGTH_UNSET.toLong()) {
+                    dataSpec.buildUpon().setLength(WINDOW_BYTES).build()
+                } else dataSpec
+
+            override fun open(dataSpec: DataSpec): Long = inner.open(bounded(dataSpec))
+
+            override fun read(buffer: ByteArray, offset: Int, length: Int): Int =
+                inner.read(buffer, offset, length)
+
+            override fun close() {
+                inner.close()
+            }
+
+            override fun getUri(): Uri? = inner.uri
+            override fun getResponseCode(): Int = inner.responseCode
+            override fun getResponseHeaders(): Map<String, List<String>> = inner.responseHeaders
+            override fun setRequestProperty(name: String, value: String) =
+                inner.setRequestProperty(name, value)
+
+            override fun clearRequestProperty(name: String) = inner.clearRequestProperty(name)
+            override fun clearAllRequestProperties() = inner.clearAllRequestProperties()
+            override fun addTransferListener(listener: TransferListener) =
+                inner.addTransferListener(listener)
+        }
+    }
+
     companion object {
         const val EXTRA_URL = "url"
         const val EXTRA_TITLE = "title"
@@ -3040,6 +3101,10 @@ class YouTubeActivity : Activity() {
         /** Written the first time this install sees the YouTube grid: the BACK hint is taught once. */
         private const val PREF_YT_HINT = "yt_back_hint_shown"
         /** YouTube answers 403 to a generic agent; a TV-shaped one gets through. */
+        /** One request's worth of a progressive copy: longer than a minute at 1080p, short enough that a
+         *  seek still answers at once. */
+        private const val WINDOW_BYTES = 8L * 1024 * 1024
+
         private const val PLAYER_UA =
             "Mozilla/5.0 (SMART-TV; Linux; Tizen 6.5) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0"
         /** One door for future in-app callers (detail-page trailers, share intents). */

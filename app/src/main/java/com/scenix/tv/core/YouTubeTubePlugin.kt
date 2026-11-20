@@ -232,7 +232,9 @@ class YouTubeTubePlugin(private val appContext: android.content.Context) {
                 else -> "hls"
             },
             ciphered = s.ciphered,
-            error = ""
+            error = "",
+            itag = s.itag,
+            drm = s.drm
         )
 
         val picked = ArrayList<YtStream>()
@@ -249,7 +251,9 @@ class YouTubeTubePlugin(private val appContext: android.content.Context) {
             picked.add(toCandidate(muxed))
         }
         // Which client is on the hook for what plays, so a report can say where the copies came from.
-        Log.i(TAG, "tube: $videoId — ${picked.size} copies offered via ${res.client}" +
+        Log.i(TAG, "tube: $videoId — ${picked.size} copies offered via ${res.client}: " +
+            picked.joinToString(", ") { "itag=${it.itag} ${it.label.ifBlank { it.kind }}" +
+                if (it.drm) " licence-guarded" else "" } +
             if (picked.any { it.ciphered }) " (${picked.count { it.ciphered }} needing a signature unlock)" else "")
         return picked
     }
@@ -549,7 +553,9 @@ class YouTubeTubePlugin(private val appContext: android.content.Context) {
                         muxedItag = itag == 18 || itag == 22,
                         ciphered = url.second,
                         manifest = false,
-                        label = f.optString("qualityLabel", "")
+                        label = f.optString("qualityLabel", ""),
+                        itag = itag,
+                        drm = licenceGuarded(f)
                     )
                 )
             }
@@ -574,6 +580,7 @@ class YouTubeTubePlugin(private val appContext: android.content.Context) {
                 val f = progressive.optJSONObject(i) ?: continue
                 val mimeType = f.optString("mimeType", "")
                 if (!mimeType.contains("video/")) continue
+                val itag = f.optInt("itag", -1)
                 val height = f.optInt("height", 0)
                 val codec = codecFor(mimeType)
                 if (codec == "av1" && !av1Capable) continue
@@ -592,7 +599,9 @@ class YouTubeTubePlugin(private val appContext: android.content.Context) {
                         muxedItag = true,
                         ciphered = url.second,
                         manifest = false,
-                        label = f.optString("qualityLabel", "")
+                        label = f.optString("qualityLabel", ""),
+                        itag = itag,
+                        drm = licenceGuarded(f)
                     )
                 )
             }
@@ -633,6 +642,10 @@ class YouTubeTubePlugin(private val appContext: android.content.Context) {
         /** True for an HLS/DASH master: one URL that already carries audio and adapts quality. */
         val manifest: Boolean,
         val label: String,
+        /** YouTube's own format number, so a report can name the copy that failed. */
+        val itag: Int = -1,
+        /** True when the payload wraps this format in a licence (contentProtection / keyDrms). */
+        val drm: Boolean = false,
     )
 
     private data class Parsed(
@@ -658,12 +671,20 @@ class YouTubeTubePlugin(private val appContext: android.content.Context) {
             s.muxedItag && !s.ciphered -> 2000.0
             else -> 1000.0
         }
+        // A licence-guarded copy needs a key server this build does not run, so it sits below every clear
+        // one it might otherwise outvote on picture size.
+        if (s.drm) v -= 4000.0
         v += (s.height.coerceAtMost(2160) / 10.0)
         if (s.fps >= 60) v += 2.0
         if (s.bitrate > 0) v += Math.log1p(s.bitrate / 1_000_000.0)
         if (s.height in 1080..capHeight()) v += 6.0
         return v
     }
+
+    /** Whether this format arrives wrapped in a licence (Widevine/cenc), which this keyless build cannot
+     *  satisfy — such a copy answers 403 at the byte level no matter how well its address was signed. */
+    private fun licenceGuarded(f: JSONObject): Boolean =
+        f.has("contentProtection") || f.has("keyDrms") || f.has("keyId") || f.has("drmSystems")
 
     /** What to print when a client answered but had nothing playable. Honest, never a stack trace. */
     private fun noteOf(p: Parsed): String = when {
@@ -1200,4 +1221,8 @@ data class YtStream(
     val ciphered: Boolean = false,
     /** Blank when something playable was found; otherwise what to tell the viewer. */
     val error: String = "",
+    /** YouTube's format number for this copy: diagnosis for logcat, never shown to a viewer. */
+    val itag: Int = -1,
+    /** True when Google wrapped this copy in a licence this keyless build cannot satisfy. */
+    val drm: Boolean = false,
 )
