@@ -144,10 +144,10 @@ object YtNext {
         conn.setRequestProperty("Accept-Language", "en-US,en;q=0.9")
         conn.setRequestProperty(
             "User-Agent",
+            // The same television agent every other ask carries, read from one place: a second copy of this
+            // string in each caller is how the up-next ask and the media legs disagreed about who was asking.
             if (client == "TVHTML5")
-                "Mozilla/5.0 (Linux armeabi-v7a; Android 7.1.2; Fire OS 6.0) Cobalt/22.lts.3.306369-gold " +
-                    "(unlike Gecko) v8/8.8.278.8-jit gles Starboard/13, Amazon_ATV_mediatek8695_2019/NS6294 " +
-                    "(Amazon, AFTMM, Wireless) com.amazon.firetv.youtube/22.3.r2.v66.0"
+                FIRE_TV_USER_AGENT
             else "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
         )
         if (client == "TVHTML5") conn.setRequestProperty("Referer", "https://www.youtube.com/tv")

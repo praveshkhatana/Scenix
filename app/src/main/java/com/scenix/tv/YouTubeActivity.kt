@@ -48,6 +48,7 @@ import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import androidx.media3.ui.PlayerView
 import com.scenix.tv.core.AppContext
+import com.scenix.tv.core.FIRE_TV_USER_AGENT
 import com.scenix.tv.core.HomeLayoutSpec
 import com.scenix.tv.core.Item
 import com.scenix.tv.core.LeftRail
@@ -3392,18 +3393,16 @@ class YouTubeActivity : Activity() {
         private const val SOUND_WINDOW_BYTES = 1L * 1024 * 1024
 
         /**
-         * The agent the media legs are fetched with — deliberately the same television agent the plugin signs
-         * them with (`core/YouTubeTubePlugin.FIRE_TV_USER_AGENT`), not a generic one. googlevideo answers the
-         * very same signed address differently depending on who asks: on the set, an itag 251 sound leg pulled
-         * under the old Tizen agent was refused with 403 at every window size tried, while from this machine that
-         * same leg answered `206 bytes 0-1048575/22980238` under the Fire-TV and Android-app agents. A copy whose
-         * audio leg is refused cannot play adaptive, and the player's only alternative is the self-contained
-         * 360p file — which is the whole "picture is still blurry" complaint. Ask as the client that signed it.
+         * The agent the media legs are fetched with — the very same television agent the plugin signed those
+         * addresses with, read from `core/YouTubeTubePlugin.FIRE_TV_USER_AGENT` instead of restated here, since
+         * a restatement is how the two drifted apart once already. googlevideo answers the identical signed
+         * address differently depending on who asks: on the set, an itag 251 sound leg pulled under the old
+         * Tizen player agent was refused 403 at every window size tried, while from this machine that same leg
+         * answered `206 bytes 0-1048575/22980238` under the Fire-TV and Android-app agents. A copy whose audio
+         * leg is refused cannot play adaptive, and the player's only alternative is the self-contained 360p
+         * file — which is the whole "picture is still blurry" complaint. Ask as the client that signed it.
          */
-        private const val PLAYER_UA =
-            "Mozilla/5.0 (Linux armeabi-v7a; Android 7.1.2; Fire OS 6.0) Cobalt/22.lts.3.306369-gold " +
-                "(unlike Gecko) v8/8.8.278.8-jit gles Starboard/13, Amazon_ATV_mediatek8695_2019/NS6294 " +
-                "(Amazon, AFTMM, Wireless) com.amazon.firetv.youtube/22.3.r2.v66.0"
+        private val PLAYER_UA = FIRE_TV_USER_AGENT
         /** One door for future in-app callers (detail-page trailers, share intents). */
         fun intent(activity: Activity, url: String): Intent =
             Intent(activity, YouTubeActivity::class.java).putExtra(EXTRA_URL, url)

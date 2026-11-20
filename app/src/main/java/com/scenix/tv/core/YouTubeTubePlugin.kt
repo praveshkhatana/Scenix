@@ -9,6 +9,19 @@ import java.net.URL
 import java.util.concurrent.ConcurrentHashMap
 
 /**
+ * The agent a Fire-TV YouTube app presents, copied verbatim from what SmartTube sends. One authority on
+ * purpose: the plugin signs every Innertube answer with this agent and [com.scenix.tv.YouTubeActivity] fetches
+ * the media legs of that answer with the same one, because googlevideo answers the very same signed address
+ * differently depending on who asks. Measured on the set: an itag 251 sound leg pulled under the old Tizen
+ * player agent was refused 403 at every window size tried, while that identical leg answered
+ * `206 bytes 0-1048575/22980238` under this agent and under the Android-app agent.
+ */
+internal const val FIRE_TV_USER_AGENT =
+    "Mozilla/5.0 (Linux armeabi-v7a; Android 7.1.2; Fire OS 6.0) Cobalt/22.lts.3.306369-gold " +
+        "(unlike Gecko) v8/8.8.278.8-jit gles Starboard/13, Amazon_ATV_mediatek8695_2019/NS6294 " +
+        "(Amazon, AFTMM, Wireless) com.amazon.firetv.youtube/22.3.r2.v66.0"
+
+/**
  * YouTube/Tube streaming plugin — the "everything is plugin" incarnation of SmartTube-style playback.
  *
  * Uses YouTube's private Innertube API (`youtubei/v1/player`) to extract stream formats, then hands
@@ -570,12 +583,6 @@ class YouTubeTubePlugin(
     /** True for the television families, which all share one envelope. */
     private fun isTv(client: String): Boolean =
         client == "TVHTML5" || client == "TV_EMBEDDED" || client == "TVHTML5_KIDS"
-
-    /** The user agent a Fire-TV YouTube app presents, copied verbatim from what SmartTube sends. */
-    private val FIRE_TV_USER_AGENT =
-        "Mozilla/5.0 (Linux armeabi-v7a; Android 7.1.2; Fire OS 6.0) Cobalt/22.lts.3.306369-gold " +
-            "(unlike Gecko) v8/8.8.278.8-jit gles Starboard/13, Amazon_ATV_mediatek8695_2019/NS6294 " +
-            "(Amazon, AFTMM, Wireless) com.amazon.firetv.youtube/22.3.r2.v66.0"
 
     /** The page a television client says it is coming from. */
     private val TV_REFERER = "https://www.youtube.com/tv"
