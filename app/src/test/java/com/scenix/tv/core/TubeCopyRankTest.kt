@@ -20,12 +20,29 @@ class TubeCopyRankTest {
         audioCompanion = companion,
     )
 
-    private fun adaptive(height: Int = 1080, companion: Boolean = true, licence: Boolean = false) =
-        TubeCopyRank.score(
-            hasAudio = false, ciphered = false, muxedItag = false, manifest = false, licenceGuarded = licence,
-            codecScore = 40.0, height = height, fps = 60, bitrate = 5_000_000L, ceiling = 2160,
-            audioCompanion = companion,
-        )
+    private fun adaptive(
+        height: Int = 1080, companion: Boolean = true, licence: Boolean = false,
+        sustained: Boolean = true,
+    ) = TubeCopyRank.score(
+        hasAudio = false, ciphered = false, muxedItag = false, manifest = false, licenceGuarded = licence,
+        codecScore = 40.0, height = height, fps = 60, bitrate = 5_000_000L, ceiling = 2160,
+        audioCompanion = companion, audioSustained = sustained,
+    )
+
+    @Test
+    fun `a pair whose soundtrack cannot be fetched in full loses to the copy carrying its own`() {
+        /* Measured against Google's CDN with no account attached: a picture leg is served at any offset in any
+         * window, while a separate sound leg is served only inside its first megabyte. An answer offering a
+         * 23 MB Opus track beside a 2 GB picture is therefore offering a pair this build can play for about
+         * fifty seconds — and a clip that runs out of sound mid-way is worse than the small copy that never
+         * does. The pair may not lead the queue on the strength of its picture alone. */
+        assertTrue(muxed() > adaptive(sustained = false))
+    }
+
+    @Test
+    fun `a pair that can actually be fed keeps its place ahead of the small copy`() {
+        assertTrue(adaptive(companion = true, sustained = true) > muxed())
+    }
 
     @Test
     fun `a silent picture with no track to merge it never leads the queue`() {

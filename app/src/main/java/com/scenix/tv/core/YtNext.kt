@@ -1,5 +1,6 @@
 package com.scenix.tv.core
 
+import android.content.Context
 import android.util.Log
 import org.json.JSONArray
 import org.json.JSONObject
@@ -69,19 +70,30 @@ object YtNext {
      * The up-next run for one video, best client first. Never throws and never blocks the caller's
      * thread for longer than two requests: an empty answer with an honest `error` is a valid result,
      * because this network has refused YouTube before and the screen must say so rather than hang.
+     *
+     * [profileId] decides the kids gate: child bands get playlist-only up-next (autoplay held off) and
+     * the same television envelope every other ask uses — so what comes next is gated at the source,
+     * not filtered after the fact.
      */
-    fun related(videoId: String, limit: Int = 12): Answer {
+    fun related(ctx: Context, videoId: String, profileId: String = "", limit: Int = 12): Answer {
         val id = videoId.trim()
         if (!isVideoId(id)) return Answer(error = "That is not a YouTube video id.")
 
         cache[id]?.let { if (System.currentTimeMillis() - it.at < TTL_MS) return it.answer }
 
+        // Who is watching decides what may roll over automatically. The rule is written once, here, and the
+        // player at YouTubeActivity honours the same line: a preschool or child up-next stays a hand press —
+        // no autoplay block, no countdown — while a teenager's next video rolls on like an adult's. Withholding
+        // it from TEEN as well made the data layer refuse to name a continuation the player then played anyway.
+        val viewer = TubeProfile.context(ctx, profileId)
+        val autoplayOff = viewer.band == TubeProfile.Band.PRESCHOOL || viewer.band == TubeProfile.Band.CHILD
+
         var answer = Answer(error = "YouTube did not answer what comes next.")
         var lastClient = ""
         for (client in listOf("TVHTML5", "WEB")) {
             lastClient = client
-            val payload = postNext(id, client) ?: continue
-            val parsed = parse(payload, limit.coerceIn(1, 30), id, client)
+            val payload = postNext(ctx, id, client) ?: continue
+            val parsed = parse(payload, limit.coerceIn(1, 30), id, client, autoplayOff)
             if (parsed.cards.isNotEmpty()) {
                 answer = parsed
                 break
@@ -96,18 +108,33 @@ object YtNext {
     }
 
     /** One POST to `/youtubei/v1/next`. Null on any HTTP or network failure, with the reason logged. */
-    private fun postNext(videoId: String, client: String): String? = try {
-        val ctx = JSONObject()
+    private fun postNext(ctx: Context, videoId: String, client: String): String? = try {
+        val c = JSONObject()
             .put("clientName", client)
             .put("clientVersion", if (client == "TVHTML5") TVHTML5_VERSION else WEB_VERSION)
             .put("hl", "en")
             .put("gl", "US")
-        // The TV families carry consent flags; the mobile clients reject unknown ones, which is how a
-        // real request earns an HTTP 400 here.
-        if (client == "TVHTML5") ctx.put("timeZone", "UTC").put("contentCheckOk", true).put("racyCheckOk", true)
+        // The TV families carry consent flags; the mobile clients reject unknown ones.
+        if (client == "TVHTML5") c.put("timeZone", "UTC").put("contentCheckOk", true).put("racyCheckOk", true)
+        // The television envelope, same as YouTubeTubePlugin.clientContext: tvAppInfo puts the Fire-TV
+        // client in Google's own television family, which is why category asks answer 200 and player
+        // payloads carry no ad structure. VisitorData personalises a signed-out row without an account.
+        if (client == "TVHTML5") {
+            c.put("tvAppInfo", JSONObject()
+                .put("appQuality", "TV_APP_QUALITY_FULL_ANIMATION")
+                .put("zylonLeftNav", true))
+                .put("webpSupport", false)
+                .put("animatedWebpSupport", true)
+        }
+        val visitor = TubeAuth.visitorData(ctx)
+        if (visitor.isNotBlank()) c.put("visitorData", visitor)
         val body = JSONObject()
             .put("videoId", videoId)
-            .put("context", JSONObject().put("client", ctx))
+            .put("context", JSONObject()
+                .put("client", c)
+                .put("user", JSONObject()
+                    .put("enableSafetyMode", false)
+                    .put("lockedSafetyMode", false)))
 
         val conn = URL("https://www.youtube.com/youtubei/v1/next?key=$KEY")
             .openConnection() as HttpURLConnection
@@ -118,9 +145,14 @@ object YtNext {
         conn.setRequestProperty(
             "User-Agent",
             if (client == "TVHTML5")
-                "Mozilla/5.0 (SMART-TV; Linux; Tizen 6.5) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0"
+                "Mozilla/5.0 (Linux armeabi-v7a; Android 7.1.2; Fire OS 6.0) Cobalt/22.lts.3.306369-gold " +
+                    "(unlike Gecko) v8/8.8.278.8-jit gles Starboard/13, Amazon_ATV_mediatek8695_2019/NS6294 " +
+                    "(Amazon, AFTMM, Wireless) com.amazon.firetv.youtube/22.3.r2.v66.0"
             else "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
         )
+        if (client == "TVHTML5") conn.setRequestProperty("Referer", "https://www.youtube.com/tv")
+        val visitorHeader = TubeAuth.visitorData(ctx)
+        if (visitorHeader.isNotBlank()) conn.setRequestProperty("X-Goog-Visitor-Id", visitorHeader)
         // A watch-next answer is never worth holding a TV screen for longer than this; the player path
         // already owns the long timeout.
         conn.connectTimeout = 12_000
@@ -139,12 +171,12 @@ object YtNext {
     }
 
     /** Cards are collected from any of the shapes YouTube ships today or shipped last year. */
-    private fun parse(payload: String, limit: Int, selfId: String, client: String): Answer {
+    private fun parse(payload: String, limit: Int, selfId: String, client: String, autoplayOff: Boolean): Answer {
         val out = LinkedHashMap<String, YtCard>()
         try {
             val root = JSONObject(payload)
             collectCards(root, out, 0, limit)
-            val autoplay = readAutoplay(root, selfId)
+            val autoplay = if (autoplayOff) "" to 0 else readAutoplay(root, selfId)
             return Answer(
                 cards = out.values.toList(),
                 autoplayId = autoplay.first,

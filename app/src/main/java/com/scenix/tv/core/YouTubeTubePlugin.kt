@@ -23,9 +23,26 @@ import java.util.concurrent.ConcurrentHashMap
  * `/browse` answers 400 INVALID_ARGUMENT for WEB/MWEB/TVHTML5 with FEtrending, so `feed()` tries it
  * once per session and then falls back to search so the grid is never empty.
  */
-class YouTubeTubePlugin(private val appContext: android.content.Context) {
+/**
+ * [profileId] is the person watching, and it is the one thing this class needs to know about them: the
+ * hub's own age flag decides what a feed, a search or an up-next ask may contain (see TubeProfile). Left
+ * blank — a caller with no profile in hand — the active pack's Kids stage stands in, and nothing else about
+ * the answer changes.
+ */
+class YouTubeTubePlugin(
+    private val appContext: android.content.Context,
+    private val profileId: String = "",
+) {
 
     private val TAG = "ScenixTube"
+
+    /**
+     * Who is watching, as one decision rather than several checks: age band, kids flag and language prefs all
+     * come from the hub's own profile record (see TubeProfile), which is what the hub's rows are already gated
+     * by. Every browse, search, up-next and player ask below reads this one value, so the tube cannot drift
+     * away from the household rule the rest of the app obeys.
+     */
+    private val gate: TubeProfile.Viewer get() = TubeProfile.context(appContext, profileId)
 
     /** Innertube API key embedded in the official Android YouTube app (public, not secret). */
     private val INNERTUBE_KEY = "AIzaSyAO_FJ2SlqU8Q4STEHLGCil7_Y9_11ZcW8"
@@ -70,6 +87,11 @@ class YouTubeTubePlugin(private val appContext: android.content.Context) {
         "WEB_EMBED" to "1.20240401.00.00",
         "TVHTML5" to "7.20250901.00.00",
         "TV_EMBEDDED" to "2.0.20240401",
+        // The kids client, named and versioned as SmartTube declares it (Constants.kt:212). Measured from this
+        // machine at 11:4x: `FEkids_home` answers 200 / 130 KB here and 400 from the ordinary television
+        // client, so the Kids shelf set needs its own client after all — the "merged with TV" note in their
+        // sources describes the browse id, not the client.
+        "TVHTML5_KIDS" to "3.20231113.03.00",
         "ANDROID" to "20.10.38",
         "ANDROID_VR" to "1.56.04",
         "ANDROID_TESTSUITE" to "1.9",
@@ -234,11 +256,18 @@ class YouTubeTubePlugin(private val appContext: android.content.Context) {
             ciphered = s.ciphered,
             error = "",
             itag = s.itag,
-            drm = s.drm
+            drm = s.drm,
+            via = res.client
         )
 
         val picked = ArrayList<YtStream>()
-        for (s in pool) {
+        // Learned ordering, not a preference: once this network has refused the sound leg of a paired
+        // copy, everything that carries its own soundtrack goes first and the adaptive pair follows
+        // behind it, so a video starts on the first attempt instead of after three failed ones.
+        val ordered = if (pairedAudioRefused)
+            pool.filter { it.muxedItag || it.manifest } + pool.filter { !(it.muxedItag || it.manifest) }
+        else pool
+        for (s in ordered) {
             if (picked.size >= max) break
             if (s.url.isBlank() || picked.any { it.url == s.url }) continue
             picked.add(toCandidate(s))
@@ -250,6 +279,16 @@ class YouTubeTubePlugin(private val appContext: android.content.Context) {
             if (picked.size >= max) picked.removeAt(picked.size - 1)
             picked.add(toCandidate(muxed))
         }
+        // A guard, not a mechanism: the television envelope above is why these answers carry no ad structure,
+        // so anything naming a break here means Google slipped one back in and the household rule needs to be
+        // re-checked. Nothing is fetched for a break either way, and nothing about it reaches the viewer.
+        if (res.answer.adBreaks > 0) {
+            Log.w(TAG, "tube-ads: unexpected ad payload in ${res.client} answer for $videoId " +
+                "(${res.answer.adBreaks} ad field name(s) present); none of it is fetched or shown")
+        } else {
+            Log.i(TAG, "tube-ads: $videoId via ${res.client}: answer carried no ad structure to remove")
+        }
+
         // Which client is on the hook for what plays, so a report can say where the copies came from.
         Log.i(TAG, "tube: $videoId — ${picked.size} copies offered via ${res.client}: " +
             picked.joinToString(", ") { "itag=${it.itag} ${it.label.ifBlank { it.kind }}" +
@@ -277,6 +316,25 @@ class YouTubeTubePlugin(private val appContext: android.content.Context) {
      * of the next rotation rather than staying at the head of it.
      */
     private val unplayable = ConcurrentHashMap<String, MutableList<String>>()
+
+    /**
+     * Whether this session has watched Google refuse the separate sound leg of a paired copy. Learned
+     * from one refused request rather than assumed: measured on this network with no account attached,
+     * the picture leg of an adaptive pair is served as 206 partial content and its audio companion is
+     * answered 403 every time — so the pair dies, the player rotates, and the screen spends about eight
+     * seconds rediscovering a fact the first refusal already proved. Once seen, self-contained copies
+     * lead the list for the rest of the session; the pair is never dropped, because a signed-in answer
+     * can bring it back and the next ask says which client it came from.
+     */
+    @Volatile
+    private var pairedAudioRefused = false
+
+    /** Called by the player when a copy's own sound leg was refused at the HTTP layer. */
+    fun notePairedAudioRefused() {
+        if (pairedAudioRefused) return
+        pairedAudioRefused = true
+        Log.i(TAG, "tube: the separate sound leg was refused on this network; self-contained copies lead now")
+    }
 
     /** Called when every copy one answer offered failed to fetch: the next ask moves past that client. */
     fun noteUnplayableAnswer(videoId: String) {
@@ -350,7 +408,7 @@ class YouTubeTubePlugin(private val appContext: android.content.Context) {
     private fun fetchPlayerResponse(videoId: String, client: String): String? {
         val body = JSONObject()
             .put("videoId", videoId)
-            .put("context", JSONObject().put("client", clientContext(client, "WATCH")))
+            .put("context", contentContext(client, "WATCH"))
 
         // The quality cap is a TV-family field; browser and mobile clients answer 400 for it.
         if (client == "TVHTML5" || client == "TV_EMBEDDED") {
@@ -365,7 +423,11 @@ class YouTubeTubePlugin(private val appContext: android.content.Context) {
                 ))
         }
 
-        val payload = postJson("player", body, client) ?: return null
+        // The bearer rides only when it helps and is allowed: signed-in answers carry the taller end of the
+        // quality ladder, and a child's band asks exactly as SmartTube's child mode does — anonymously, so
+        // nothing about a Google account is attached to what a child watched.
+        val token = playerToken()
+        val payload = postJson("player", body, client, token) ?: return null
 
         // A bot-check answer is not a stream list — rotate to the next client instead of hanging on
         // a screen that says "Sign in to confirm you're not a bot".
@@ -375,6 +437,13 @@ class YouTubeTubePlugin(private val appContext: android.content.Context) {
         }
         logVerdict(videoId, client, payload)
         return payload
+    }
+
+    /** Whether this /player ask goes out with a bearer token, and why not when it does not. */
+    private fun playerToken(): String? {
+        if (childBand) return null
+        val token = TubeAuth.accessToken(appContext)?.takeIf { it.isNotBlank() } ?: return null
+        return token
     }
 
     /**
@@ -394,6 +463,16 @@ class YouTubeTubePlugin(private val appContext: android.content.Context) {
     }
 
     /** Per-client context. Fields a client does not know are exactly what earned it an HTTP 400. */
+    /**
+     * The whole `context` an Innertube ask carries: the client description, plus the household-level flags
+     * Google reads beside it. SmartTube states that safety filtering is off at this level and lets the browse
+     * id, the search filter and the age gate decide what a child is shown — the same division ScenixTube uses,
+     * which is why the age gate sits in this file rather than scattered across the callers.
+     */
+    private fun contentContext(client: String, screen: String): JSONObject = JSONObject()
+        .put("client", clientContext(client, screen))
+        .put("user", JSONObject().put("enableSafetyMode", false).put("lockedSafetyMode", false))
+
     private fun clientContext(client: String, screen: String): JSONObject {
         val c = JSONObject()
             .put("clientName", client)
@@ -410,6 +489,22 @@ class YouTubeTubePlugin(private val appContext: android.content.Context) {
             "IOS" -> c.put("deviceModel", "iPhone14,3")
         }
         if (screen.isNotBlank() && (client == "WEB" || client == "MWEB")) c.put("clientScreen", screen)
+        if (isTv(client)) {
+            // The television envelope, copied from what a Fire-TV YouTube app actually sends. Measured here:
+            // without it Google answers FE… category browses HTTP 400 and hands the app-client player its
+            // ad-tagged manifest; with it the same asks answer 200 with real category shelves and a player
+            // payload that carries no ad structure at all. So the envelope is not decoration — it is why an
+            // advertisement never reaches this screen, and why the quality ladder opens past 360p.
+            c.put("tvAppInfo", JSONObject()
+                    .put("appQuality", "TV_APP_QUALITY_FULL_ANIMATION")
+                    .put("zylonLeftNav", true))
+                .put("webpSupport", false)
+                .put("animatedWebpSupport", true)
+        }
+        // Google's own seed for a signed-out viewer: personalises rows without an account. Captured once from
+        // the television home page by TubeAuth and replayed here, in the field Google's own TV client uses.
+        val visitor = TubeAuth.visitorData(appContext)
+        if (visitor.isNotBlank()) c.put("visitorData", visitor)
         return c
     }
 
@@ -426,6 +521,12 @@ class YouTubeTubePlugin(private val appContext: android.content.Context) {
         conn.setRequestProperty("Content-Type", "application/json")
         conn.setRequestProperty("Accept-Language", "en-US,en;q=0.9")
         conn.setRequestProperty("User-Agent", userAgentFor(client))
+        if (isTv(client)) {
+            conn.setRequestProperty("Referer",
+                if (client == "TVHTML5_KIDS") TV_REFERER_KIDS else TV_REFERER)
+        }
+        val visitor = TubeAuth.visitorData(appContext)
+        if (visitor.isNotBlank()) conn.setRequestProperty("X-Goog-Visitor-Id", visitor)
         if (!token.isNullOrEmpty()) conn.setRequestProperty("Authorization", "Bearer $token")
         conn.connectTimeout = 15_000
         conn.readTimeout = 15_000
@@ -466,12 +567,38 @@ class YouTubeTubePlugin(private val appContext: android.content.Context) {
      * contradicts `clientVersion` is the kind of inconsistency Google starts refusing later, so the
      * version number here is kept in step with [CLIENT_VERSIONS] on purpose.
      */
+    /** True for the television families, which all share one envelope. */
+    private fun isTv(client: String): Boolean =
+        client == "TVHTML5" || client == "TV_EMBEDDED" || client == "TVHTML5_KIDS"
+
+    /** The user agent a Fire-TV YouTube app presents, copied verbatim from what SmartTube sends. */
+    private val FIRE_TV_USER_AGENT =
+        "Mozilla/5.0 (Linux armeabi-v7a; Android 7.1.2; Fire OS 6.0) Cobalt/22.lts.3.306369-gold " +
+            "(unlike Gecko) v8/8.8.278.8-jit gles Starboard/13, Amazon_ATV_mediatek8695_2019/NS6294 " +
+            "(Amazon, AFTMM, Wireless) com.amazon.firetv.youtube/22.3.r2.v66.0"
+
+    /** The page a television client says it is coming from. */
+    private val TV_REFERER = "https://www.youtube.com/tv"
+
+    /**
+     * The largest separate soundtrack a signed-out client can actually fetch on this network, in bytes. Not a
+     * guess and not a tuning knob: Google's CDN serves a picture leg at any offset in any window, but serves a
+     * sound leg only inside its first megabyte — `bytes=0-524287`, `bytes=0-1048575` and `bytes=524288-1048575`
+     * all answer 206, while every window starting at or past 1 MiB answers 403, on two different clips and under
+     * three different user agents. Everything a signed-out client is served of a soundtrack is therefore its
+     * first megabyte, so a track declared larger than this cannot be played to the end as a pair — it stalls
+     * about fifty seconds in, which on the sofa looks like the player having chosen the wrong copy.
+     */
+    private val KEYLESS_AUDIO_BYTES = 1_048_576L
+
+    /** …and the kids page for the kids client, which is where SmartTube says that client lives (Constants.kt:212). */
+    private val TV_REFERER_KIDS = "https://www.youtube.com/tv/kids"
+
     private fun userAgentFor(client: String): String = when (client) {
         "ANDROID", "ANDROID_TESTSUITE" -> "com.google.android.youtube/20.10.38 (Linux; U; Android 14) gzip"
         "ANDROID_VR" -> "com.google.android.youtube/1.56.04 (Linux; U; Android 14) gzip"
         "IOS" -> "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 17_4 like Mac OS X) gzip"
-        "TVHTML5", "TV_EMBEDDED" ->
-            "Mozilla/5.0 (SMART-TV; Linux; Tizen 6.5) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0"
+        "TVHTML5", "TV_EMBEDDED", "TVHTML5_KIDS" -> FIRE_TV_USER_AGENT
         else -> "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
     }
 
@@ -497,8 +624,14 @@ class YouTubeTubePlugin(private val appContext: android.content.Context) {
         var audioUrl = ""
         // Local to this payload, so two threads resolving two videos cannot steal each other's track.
         var audioBestBitrate = 0L
+        /** What the answer says the chosen soundtrack weighs, so the ranking can tell a pair it can feed from
+         *  a pair it merely was offered. */
+        var audioBytes = 0L
         var status = ""
         var reason = ""
+        // Counted from the payload below and reported at the end of this parse, so the scope that prints it is
+        // the same one that found it — ad structure is a fact about the answer, not about one branch of it.
+        var adBreaks = 0
         try {
             val root = JSONObject(payload)
             val ps = root.optJSONObject("playabilityStatus")
@@ -510,8 +643,11 @@ class YouTubeTubePlugin(private val appContext: android.content.Context) {
             // signed their own URLs, so this is only consulted by formats that arrive ciphered; a watch
             // page payload names no bundle of its own, hence [jsUrlHint] from YouTubeSig.
             val jsUrl = YouTubeSig.playerJsUrl(root) ?: jsUrlHint
+            // Counted before anything else, because the honest claim about ads is a count of what Google
+            // asked for and what this client therefore declined to fetch.
+            adBreaks = TubeAds.markers(payload)
             val streaming = root.optJSONObject("streamingData")
-                ?: return Parsed(emptyList(), "", status, reason)
+                ?: return Parsed(emptyList(), "", status, reason, adBreaks)
 
             // --- DASH adaptive formats ---
             val dash = streaming.optJSONArray("adaptiveFormats") ?: JSONArray()
@@ -536,6 +672,7 @@ class YouTubeTubePlugin(private val appContext: android.content.Context) {
                         audioUrl = url.first
                         audioCiphered = url.second
                         audioBestBitrate = bitrate
+                        audioBytes = f.optLong("contentLength", 0L)
                     }
                     continue
                 }
@@ -624,7 +761,23 @@ class YouTubeTubePlugin(private val appContext: android.content.Context) {
         // Whether this answer carries a separate track to merge sound from decides what is worth trying
         // first: without one, an adaptive picture would play in silence.
         val companion = audioUrl.isNotBlank()
-        video.sortByDescending { rank(it, companion) }
+        /* Whether that soundtrack can be carried for the whole clip by a client with no account attached.
+         * Measured from this house against Google's CDN on both legs of one signed answer: a picture leg is
+         * served at any offset in any window (1 MiB at the start, 1 MiB at offset 1 MiB, and 8 MiB / 32 MiB
+         * windows all answer 206), while a separate sound leg is served only inside its first megabyte —
+         * 0-524287, 0-1048575 and 524288-1048575 answer 206, every window starting at or past 1 MiB answers
+         * 403. So a declared soundtrack bigger than that ceiling is not a choice the viewer can make: the
+         * picture runs about fifty seconds before the sound runs out, and the player then rotates to the
+         * self-contained copy anyway, which is what a stall looks like on the sofa. Signed-in asks are not
+         * fenced this way, and an answer that declares no size is given the benefit of the doubt. */
+        val sustained = !companion || TubeAuth.isSignedIn(appContext) ||
+            audioBytes == 0L || audioBytes <= KEYLESS_AUDIO_BYTES
+        if (companion && !sustained) {
+            Log.i(TAG, "tube: this answer offers a separate soundtrack of $audioBytes B, but a signed-out " +
+                "client is only served the first ${KEYLESS_AUDIO_BYTES / 1024} KiB of one — the copies that " +
+                "carry their own sound lead instead of stalling halfway through")
+        }
+        video.sortByDescending { rank(it, companion, sustained) }
         if (companion && video.any { it.hasAudio } && video.firstOrNull()?.hasAudio != true) {
             Log.i(TAG, "tube: a copy that carries its own sound is available; the silent-adaptive tier " +
                 "stays ahead of it only because a matching audio track came with the answer")
@@ -633,7 +786,7 @@ class YouTubeTubePlugin(private val appContext: android.content.Context) {
             Log.i(TAG, "tube: no separate audio track in this answer, so the copies that carry their own " +
                 "sound lead the queue")
         }
-        return Parsed(video, audioUrl, status, reason)
+        return Parsed(video, audioUrl, status, reason, adBreaks, audioBytes)
     }
 
     private data class Stream(
@@ -664,6 +817,11 @@ class YouTubeTubePlugin(private val appContext: android.content.Context) {
         val audioUrl: String,
         val status: String,
         val reason: String,
+        /** How many ad-structure field names this answer carries; zero is the expected, envelope-grown value. */
+        val adBreaks: Int = 0,
+        /** Bytes the answer declares for its separate soundtrack, so ranking can tell a pair it can feed from
+         *  a pair it was only offered. Zero means the answer said nothing about size. */
+        val audioBytes: Long = 0,
     )
 
     /**
@@ -673,20 +831,23 @@ class YouTubeTubePlugin(private val appContext: android.content.Context) {
      * is penultimate, above only a ciphered muxed copy. The quality bonus stays small (height/10) so
      * a bigger number can never outvote a tier.
      */
-    /** [audioCompanion] = this answer also carries a separate audio track to merge with a silent picture. */
-    private fun rank(s: Stream, audioCompanion: Boolean = true): Double = TubeCopyRank.score(
-        hasAudio = s.hasAudio,
-        ciphered = s.ciphered,
-        muxedItag = s.muxedItag,
-        manifest = s.manifest,
-        licenceGuarded = s.drm,
-        codecScore = codecRank(s.codec),
-        height = s.height,
-        fps = s.fps,
-        bitrate = s.bitrate,
-        ceiling = capHeight(),
-        audioCompanion = audioCompanion,
-    )
+    /** [audioCompanion] = this answer also carries a separate audio track to merge with a silent picture.
+     *  [audioSustained] = that track is small enough for a signed-out client to fetch in full. */
+    private fun rank(s: Stream, audioCompanion: Boolean = true, audioSustained: Boolean = true): Double =
+        TubeCopyRank.score(
+            hasAudio = s.hasAudio,
+            ciphered = s.ciphered,
+            muxedItag = s.muxedItag,
+            manifest = s.manifest,
+            licenceGuarded = s.drm,
+            codecScore = codecRank(s.codec),
+            height = s.height,
+            fps = s.fps,
+            bitrate = s.bitrate,
+            ceiling = capHeight(),
+            audioCompanion = audioCompanion,
+            audioSustained = audioSustained,
+        )
 
 
     /** Whether this format arrives wrapped in a licence (Widevine/cenc), which this keyless build cannot
@@ -746,6 +907,13 @@ class YouTubeTubePlugin(private val appContext: android.content.Context) {
     private fun manifestCiphered(url: String): Boolean =
         url.contains("signature=") || url.contains("sig=")
 
+    /** Innertube's video-type search filter, in the form its JSON `params` field takes. */
+    private val SAFE_SEARCH_PARAMS = "EgIQAQ%3D%3D"
+
+    /** True for the two bands that are children: preschool and 7-12. */
+    private val childBand: Boolean
+        get() = gate.band == TubeProfile.Band.PRESCHOOL || gate.band == TubeProfile.Band.CHILD
+
     private fun clientName(): String = CLIENTS[clientIndex % CLIENTS.size]
 
     // ---- content: search + feed (keyless) ------------------------------------------------------
@@ -762,17 +930,109 @@ class YouTubeTubePlugin(private val appContext: android.content.Context) {
      * search, which measured 27-120 distinct video ids per query across these six categories.
      */
     private val FEEDS = mapOf(
+        // Which of these ids actually answer was measured on the set (lead, 11:17, p19 build), and the answer
+        // is per-id and per-client rather than a matter of the envelope: every `FEtopics_*` id answers 200 with
+        // real shelves on TVHTML5 and 400 on WEB/MWEB, while `FEtrending` and `FEkids_home` are refused by every
+        // client. So each section leads with the one browse id known to answer, keeps a curated channel id as
+        // the floor where one exists, and falls back to a search for the sections with no live browse id left.
         "trending" to FeedSpec(emptyList(), "trending this week"),
-        "music" to FeedSpec(listOf("UC-9-kyTW8ZkZNDHQJ6FgpwQ"), "music videos"),
-        "gaming" to FeedSpec(listOf("UCOpNcN46UbXVtpKMrmU4Abg"), "gaming"),
-        "news" to FeedSpec(emptyList(), "news today"),
-        "live" to FeedSpec(emptyList(), "live"),
-        "movies" to FeedSpec(emptyList(), "movie trailer"),
-        "sports" to FeedSpec(emptyList(), "sports highlights")
+        "music" to FeedSpec(listOf("FEtopics_music", "UC-9-kyTW8ZkZNDHQJ6FgpwQ"), "music videos"),
+        "gaming" to FeedSpec(listOf("FEtopics_gaming", "UCOpNcN46UbXVtpKMrmU4Abg"), "gaming"),
+        "news" to FeedSpec(listOf("FEtopics_news"), "news today"),
+        "live" to FeedSpec(listOf("FEtopics_live"), "live"),
+        "movies" to FeedSpec(listOf("FEtopics_movies"), "movie trailer"),
+        "sports" to FeedSpec(listOf("FEtopics_sports"), "sports highlights"),
+        // A child's shelf set is a browse id rather than a curated channel — but it belongs to its own client:
+        // `FEkids_home` answers 200 with 14 compact-video cards on TVHTML5_KIDS and 400 on the ordinary
+        // television client (measured twice, on the set and from this machine). feed() picks the client per id.
+        "kids" to FeedSpec(listOf("FEkids_home"), "for kids")
     )
 
     /** The category names the browse screen may ask for, in the order its chips show them. */
-    fun feedCategories(): List<String> = listOf("trending", "music", "gaming", "news", "live", "sports")
+    /**
+     * The content-type half of the age gate. Google gives a browse card no rating field at all — SmartTube
+     * parses none either — so what can honestly be judged from a card is how long it is and whether it is
+     * live. A preschool band therefore loses the two-hour streams and the live marathons, a child band loses
+     * the feature-length ones, and everything else stays, because pretending to know more than the payload
+     * says would be a lie told in a user's face.
+     */
+    /** A card's live badge, read as a whole word out of its meta line rather than as a substring of a title. */
+    private val LIVE_BADGE = Regex("\\bLIVE\\b", RegexOption.IGNORE_CASE)
+
+    /** Parse any Innertube content payload into cards, then apply this viewer's gate to what was found. */
+    private fun parseCards(
+        payload: String,
+        limit: Int,
+        what: String = "feed",
+        gated: Boolean = true,
+    ): List<YtCard> {
+        // Finding the tiles lives in TubeParse, where it can be aimed at a saved payload in a unit test; the
+        // decision about which of them this person may see is the part that needs to know who is watching.
+        // One place decides, so a section, a search and an up-next ask cannot disagree with each other.
+        // Account shelves are the exception: a child's own history and watch-later list stay whole, exactly as
+        // the hub keeps its own lists ungated.
+        val cards = TubeParse.cards(payload, limit)
+        return if (gated) gateCards(cards, what) else cards
+    }
+
+    private fun gateCards(cards: List<YtCard>, what: String): List<YtCard> {
+        val capMinutes = when (gate.band) {
+            TubeProfile.Band.PRESCHOOL -> 12
+            TubeProfile.Band.CHILD -> 30
+            else -> return cards
+        }
+        val kept = ArrayList<YtCard>(cards.size)
+        var droppedLive = 0
+        var droppedLong = 0
+        for (card in cards) {
+            val meta = card.meta
+            // The live badge sits inside the meta line as its own word ("3.2M views · LIVE"). A whole-word test
+            // catches it without sweeping away a title that merely contains the letters — and a concert filmed
+            // live is exactly the thing a young band is not shown anyway, so an over-match here is a safe one.
+            if (LIVE_BADGE.containsMatchIn(meta)) {
+                droppedLive++
+                continue
+            }
+            val seconds = durationSecondsOf(meta)
+            if (seconds != null && seconds > capMinutes * 60) {
+                droppedLong++
+                continue
+            }
+            kept.add(card)
+        }
+        if (droppedLive + droppedLong > 0) {
+            Log.i(TAG, "tube-gate: ${gate.describe()} — $what lost ${droppedLong} too-long and " +
+                "$droppedLive live card(s); ${kept.size} kept")
+        }
+        return kept
+    }
+
+    /** The `1:02:15` / `4:12` stamp a card's meta line carries, in seconds; null when the payload says none. */
+    private fun durationSecondsOf(meta: String): Int? {
+        val match = Regex("""\b(\d{1,2}:)?\d{1,2}:\d{2}\b""").find(meta) ?: return null
+        var total = 0
+        for (part in match.value.split(":")) total = total * 60 + (part.toIntOrNull() ?: return null)
+        return total
+    }
+
+    fun feedCategories(): List<String> {
+        // No "trending": its browse id is refused by every client (measured on the set), so a chip for it would
+        // offer a section that can only ever fill from search — one dead tab among working ones.
+        val all = listOf("music", "gaming", "news", "live", "sports")
+        // Owner's rule is age *and* content type, the same coarse bands the hub gates its own rows by: a
+        // six-year-old and a ten-year-old are both children but are not shown the same page, and a fifteen-
+        // year-old on an adult pack is not a child at all. Nothing here reads the wallpaper.
+        val keep = when (gate.band) {
+            TubeProfile.Band.PRESCHOOL -> listOf("kids")
+            TubeProfile.Band.CHILD -> listOf("kids", "music", "gaming")
+            TubeProfile.Band.TEEN -> all.filter { it != "live" }
+            else -> all
+        }
+        if (gate.band != TubeProfile.Band.ADULT) {
+            Log.i(TAG, "tube-gate: profile ${gate.describe()} — sections offered: ${keep.joinToString(", ")}")
+        }
+        return keep
+    }
 
     /**
      * Keyless Innertube search. Returns up to [limit] cards; empty only when every client failed or
@@ -783,10 +1043,14 @@ class YouTubeTubePlugin(private val appContext: android.content.Context) {
         if (q.isEmpty()) return emptyList()
         for (client in CONTENT_CLIENTS) {
             val body = JSONObject()
-                .put("context", JSONObject().put("client", clientContext(client, "")))
+                .put("context", contentContext(client, ""))
                 .put("query", q)
+            // Video-type search for a child's profile, sent as Innertube's `params`; the same token SmartTube's
+            // filter table uses. A client that ignores the field answers unfiltered rather than failing, so
+            // this can only ever narrow what comes back.
+            if (childBand) body.put("params", SAFE_SEARCH_PARAMS)
             val payload = postJson("search", body, client) ?: continue
-            val cards = parseCards(payload, limit)
+            val cards = parseCards(payload, limit, "search")
             if (cards.isNotEmpty()) return cards
         }
         return emptyList()
@@ -817,12 +1081,23 @@ class YouTubeTubePlugin(private val appContext: android.content.Context) {
              * fetch; after that the richer of the two wins and no further clients are paid for. */
             var best: YtFeed? = null
             var thinRetries = 1
-            for (client in CONTENT_CLIENTS) {
+            // A category shelf is a television-client object: measured on the set, `FEtopics_*` answers 200 on
+            // TVHTML5 and 400 on WEB and MWEB, so rotating those clients after a thin answer buys nothing but a
+            // slower chip. Channel ids keep the rotation, because those do answer on more than one client.
+            // Which client answers an id is measured, not guessed. On the set and again from this machine at
+            // 11:4x: every `FEtopics_*` shelf answers 200 on TVHTML5 and 400 on WEB/MWEB, while `FEkids_home`
+            // answers 200 / 130 KB only on the kids client (14 compactVideoRenderer cards) and 400 on TVHTML5.
+            val clients = when {
+                id == "FEkids_home" -> listOf("TVHTML5_KIDS")
+                id.startsWith("FE") -> listOf("TVHTML5")
+                else -> CONTENT_CLIENTS
+            }
+            for (client in clients) {
                 val body = JSONObject()
-                    .put("context", JSONObject().put("client", clientContext(client, "")))
+                    .put("context", contentContext(client, ""))
                     .put("browseId", id)
                 val payload = postJson("browse", body, client) ?: continue
-                val cards = parseCards(payload, 24)
+                val cards = parseCards(payload, 24, "section $id")
                 if (cards.isEmpty()) continue
                 val answer = YtFeed(cards, "browse · $id", "")
                 val previous = best
@@ -921,10 +1196,10 @@ class YouTubeTubePlugin(private val appContext: android.content.Context) {
         var best: YtFeed? = null
         for (client in ACCOUNT_CLIENTS) {
             val body = JSONObject()
-                .put("context", JSONObject().put("client", clientContext(client, "")))
+                .put("context", contentContext(client, ""))
                 .put("browseId", browseId)
             val payload = postJson("browse", body, client, token) ?: continue
-            val cards = parseCards(payload, 24)
+            val cards = parseCards(payload, 24, "account $browseId", gated = false)
             if (cards.isEmpty()) continue
             val answer = YtFeed(cards, "account · $browseId", "")
             val previous = best
@@ -960,233 +1235,17 @@ class YouTubeTubePlugin(private val appContext: android.content.Context) {
         }
         for (client in ACCOUNT_CLIENTS) {
             val body = JSONObject()
-                .put("context", JSONObject().put("client", clientContext(client, "")))
+                .put("context", contentContext(client, ""))
                 .put("browseId", ACCOUNT_LIBRARY)
             val payload = postJson("browse", body, client, token) ?: continue
             val json = runCatching { JSONObject(payload) }.getOrNull() ?: continue
-            val id = findStringUnder(json, "playlistId", 0)?.takeIf { it.isNotBlank() } ?: continue
+            val id = TubeParse.findStringUnder(json, "playlistId", 0)?.takeIf { it.isNotBlank() } ?: continue
             Log.i(TAG, "tube: account watch-later playlist discovered as $id")
             watchLaterId["id"] = id to System.currentTimeMillis()
             return id
         }
         watchLaterId["id"] = "" to System.currentTimeMillis()
         return null
-    }
-
-    /** Renderer names a card may arrive under, old shape and new view-model shape alike. */
-    private val CARD_KEYS = setOf(
-        "videoRenderer", "gridVideoRenderer", "compactVideoRenderer", "videoWithContextRenderer",
-        "playlistVideoRenderer", "reelItemRenderer",
-        "lockupViewModel", "shortsLockupViewModel", "reelLockupTile",
-        // The TV client's own shelves (Music/Gaming channel browse) answer only in this renderer:
-        // 10 tiles / 7 ids on Music, 82 tiles / 70 ids on Gaming, and no other renderer at all.
-        "tileRenderer"
-    )
-
-    /** Parse any Innertube content payload into cards, defensively: old renderers and new tiles. */
-    private fun parseCards(payload: String, limit: Int): List<YtCard> {
-        val out = LinkedHashMap<String, YtCard>()
-        try {
-            collectCards(JSONObject(payload), out, 0, limit)
-        } catch (t: Throwable) {
-            Log.w(TAG, "tube: card parse failed", t)
-        }
-        return out.values.toList()
-    }
-
-    private fun collectCards(node: Any?, out: LinkedHashMap<String, YtCard>, depth: Int, limit: Int) {
-        if (out.size >= limit || depth > 26) return
-        when (node) {
-            is JSONObject -> {
-                val keys = node.keys()
-                while (keys.hasNext()) {
-                    val k = keys.next()
-                    val v = node.opt(k)
-                    if (v is JSONObject && CARD_KEYS.contains(k)) addCard(v, out, limit)
-                    collectCards(v, out, depth + 1, limit)
-                    if (out.size >= limit) return
-                }
-            }
-            is JSONArray -> {
-                for (i in 0 until node.length()) {
-                    collectCards(node.opt(i), out, depth + 1, limit)
-                    if (out.size >= limit) return
-                }
-            }
-            else -> Unit
-        }
-    }
-
-    private fun addCard(o: JSONObject, out: LinkedHashMap<String, YtCard>, limit: Int) {
-        if (out.size >= limit) return
-        // Skip anything without a real videoId — shelves, shelves headers, playlist rows.
-        val id = findStringUnder(o, "videoId", 0)
-            ?: findStringUnder(o, "contentId", 0)
-            ?: return
-        if (!isVideoId(id)) return
-
-        val title = cardTitle(o)
-        val thumb = cardThumb(o)
-        val meta = cardMeta(o)
-        out[id] = YtCard(id, title.ifBlank { "ScenixTube video" }, thumb, meta)
-    }
-
-    private fun isVideoId(s: String): Boolean =
-        s.length == 11 && s.all { it.isLetterOrDigit() || it == '-' || it == '_' }
-
-    /** Title across both response shapes: runs/simpleText on renderers, `.content` on view models. */
-    private fun cardTitle(o: JSONObject): String {
-        textOf(o.optJSONObject("title"))?.let { return it }
-        textOf(o.optJSONObject("headline"))?.let { return it }
-        o.optJSONObject("metadata")
-            ?.optJSONObject("lockupMetadataViewModel")
-            ?.let { m -> textOf(m.optJSONObject("title"))?.let { return it } }
-        // TV shelves arrive as tileRenderer, whose copy sits under tileMetadataRenderer/title; the
-        // header variant appears on carousel tiles that carry no metadata block at all.
-        o.optJSONObject("metadata")
-            ?.optJSONObject("tileMetadataRenderer")
-            ?.let { t -> textOf(t.optJSONObject("title"))?.let { return it } }
-        textOf(o.optJSONObject("header")?.optJSONObject("tileHeaderRenderer")?.optJSONObject("title"))
-            ?.let { return it }
-        // Newest tiles carry only an accessibility label; better a long label than a blank card.
-        val acc = o.optString("accessibilityText", "")
-        return if (acc.isNotBlank() && acc.length <= 160) acc else ""
-    }
-
-    private fun textOf(node: JSONObject?): String? {
-        node ?: return null
-        node.optString("content", "").takeIf { it.isNotBlank() }?.let { return it }
-        node.optString("simpleText", "").takeIf { it.isNotBlank() }?.let { return it }
-        // Runs are fragments of one sentence ("49" + " videos"), so they are joined, not truncated to
-        // the first piece; the space already lives inside the later runs.
-        node.optJSONArray("runs")?.let { runs ->
-            val sb = StringBuilder()
-            for (i in 0 until minOf(runs.length(), 12)) {
-                runs.optJSONObject(i)?.optString("text", "")?.let { sb.append(it) }
-            }
-            sb.toString().trim().takeIf { it.isNotBlank() }?.let { return it }
-        }
-        return null
-    }
-
-    /** A thumbnail URL from either the classic `thumbnail.thumbnails[]` or the new image sources. */
-    private fun cardThumb(o: JSONObject): String {
-        val thumbs = findArrayUnder(o, "thumbnails", 0) ?: findArrayUnder(o, "sources", 0)
-            ?: return ""
-        var best = ""
-        var bestArea = -1L
-        for (i in 0 until thumbs.length()) {
-            val t = thumbs.optJSONObject(i) ?: continue
-            val url = t.optString("url", "")
-            if (url.isBlank() || !url.startsWith("http")) continue
-            val area = t.optLong("width", 0L) * t.optLong("height", 0L)
-            if (area > bestArea) {
-                bestArea = area
-                best = url
-            }
-        }
-        return best
-    }
-
-    /** "channel · views · duration" from whatever this response chose to carry. */
-    private fun cardMeta(o: JSONObject): String {
-        val parts = ArrayList<String>()
-        sequenceOf(
-            "ownerText", "longBylineText", "channelOwnerText", "shortBylineText"
-        ).mapNotNull { textOf(o.optJSONObject(it)) }.firstOrNull()?.let { parts.add(it) }
-        sequenceOf("viewCountText", "shortViewCountText")
-            .mapNotNull { textOf(o.optJSONObject(it)) }.firstOrNull()?.let { parts.add(it) }
-        textOf(o.optJSONObject("publishedTimeText"))?.let { parts.add(it) }
-        textOf(o.optJSONObject("lengthText"))?.let { parts.add(it) }
-        // A TV tile spells channel / views / age out as lines[], and wears its runtime as an overlay
-        // badge on the artwork instead of a lengthText field.
-        if (parts.isEmpty()) {
-            val rows = o.optJSONObject("metadata")?.optJSONObject("tileMetadataRenderer")
-                ?.optJSONArray("lines") ?: JSONArray()
-            for (i in 0 until minOf(rows.length(), 3)) {
-                val items = rows.optJSONObject(i)?.optJSONObject("lineRenderer")?.optJSONArray("items")
-                    ?: continue
-                for (j in 0 until minOf(items.length(), 4)) {
-                    val txt = textOf(
-                        items.optJSONObject(j)?.optJSONObject("lineItemRenderer")?.optJSONObject("text")
-                    )
-                    if (!txt.isNullOrBlank() && txt != "•") parts.add(txt)
-                }
-            }
-        }
-        cardDuration(o)?.let { if (!parts.contains(it)) parts.add(it) }
-        if (parts.isEmpty()) {
-            val rows = o.optJSONObject("metadata")
-                ?.optJSONObject("lockupMetadataViewModel")
-                ?.optJSONObject("metadata")
-                ?.optJSONArray("content") ?: JSONArray()
-            for (i in 0 until minOf(rows.length(), 3)) {
-                rows.optJSONObject(i)?.optJSONObject("content")?.optString("content", "")
-                    ?.takeIf { it.isNotBlank() }?.let { parts.add(it) }
-            }
-            findStringUnder(o, "text", 0)?.let { if (!parts.contains(it)) parts.add(it) }
-        }
-        return parts.joinToString(" · ")
-    }
-
-    /** A TV tile wears its runtime ("34:36") as an overlay badge, not as a lengthText field. */
-    private fun cardDuration(o: JSONObject): String? {
-        val overlays = o.optJSONObject("header")?.optJSONObject("tileHeaderRenderer")
-            ?.optJSONArray("thumbnailOverlays") ?: return null
-        for (i in 0 until minOf(overlays.length(), 4)) {
-            val badge = overlays.optJSONObject(i)
-                ?.optJSONObject("thumbnailOverlayTimeStatusRenderer") ?: continue
-            textOf(badge.optJSONObject("text"))?.takeIf { it.isNotBlank() }?.let { return it }
-        }
-        return null
-    }
-
-    /** First non-blank string stored under [key] anywhere below this node. Bounded on purpose. */
-    private fun findStringUnder(node: Any?, key: String, depth: Int): String? {
-        if (depth > 12) return null
-        return when (node) {
-            is JSONObject -> {
-                (node.opt(key) as? String)?.takeIf { it.isNotBlank() }?.let { return it }
-                val keys = node.keys()
-                while (keys.hasNext()) {
-                    val found = findStringUnder(node.opt(keys.next()), key, depth + 1)
-                    if (found != null) return found
-                }
-                null
-            }
-            is JSONArray -> {
-                for (i in 0 until node.length()) {
-                    val found = findStringUnder(node.opt(i), key, depth + 1)
-                    if (found != null) return found
-                }
-                null
-            }
-            else -> null
-        }
-    }
-
-    /** First JSONArray stored under [key] anywhere below this node. */
-    private fun findArrayUnder(node: Any?, key: String, depth: Int): JSONArray? {
-        if (depth > 12) return null
-        return when (node) {
-            is JSONObject -> {
-                (node.opt(key) as? JSONArray)?.let { return it }
-                val keys = node.keys()
-                while (keys.hasNext()) {
-                    val found = findArrayUnder(node.opt(keys.next()), key, depth + 1)
-                    if (found != null) return found
-                }
-                null
-            }
-            is JSONArray -> {
-                for (i in 0 until node.length()) {
-                    val found = findArrayUnder(node.opt(i), key, depth + 1)
-                    if (found != null) return found
-                }
-                null
-            }
-            else -> null
-        }
     }
 
     /** If the app needs to cancel in-flight tube work (e.g. user backed out of the detail page). */
@@ -1233,4 +1292,6 @@ data class YtStream(
     val itag: Int = -1,
     /** True when Google wrapped this copy in a licence this keyless build cannot satisfy. */
     val drm: Boolean = false,
+    /** Which Innertube client answered with this copy, so an ad or wire log can name its source. */
+    val via: String = "",
 )

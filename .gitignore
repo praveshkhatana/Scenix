@@ -41,3 +41,6 @@ hub/bin/
 
 # design-system capture scratch (goldens are committed; the transient shots are not)
 design-system/.captures/
+
+# Machine-local SDK path (names this installer's home directory).
+/local.properties

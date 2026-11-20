@@ -15,6 +15,17 @@ package com.scenix.tv.core
  *  - a video-only copy needs a second connection for its sound. If the answer carried no audio track to
  *    merge, that copy would play as a silent film, and the muxed floor — one file carrying picture AND
  *    sound — leads instead.
+ *
+ * A third rule came from the same kind of measurement, taken against Google's own CDN with no account
+ * attached, on both legs of one signed answer (picture itag 315 / sound itag 251 of an eleven-hour clip):
+ *  - a picture leg is served at any offset in any window — `bytes=0-1048575` and `bytes=1048576-2097151`
+ *    both answer `206`, as do 8 MiB and 32 MiB windows from the start;
+ *  - a separate sound leg is served only inside its first megabyte — `0-524287`, `0-1048575` and
+ *    `524288-1048575` answer `206`, while every window starting at or past 1 MiB answers `403`.
+ * So a video-only copy is not merely "the one needing a second connection": it is feedable for exactly as
+ * long as its declared soundtrack fits that megabyte. Above it the picture would stall into silence about
+ * fifty seconds in, which is why [audioSustained] exists and why a pair that cannot be fed loses to the
+ * muxed floor instead of discovering that on the wire.
  */
 internal object TubeCopyRank {
 
@@ -55,8 +66,12 @@ internal object TubeCopyRank {
         bitrate: Long,
         ceiling: Int,
         audioCompanion: Boolean,
+        /** False when the soundtrack offered for a video-only copy is too large to be fetched in full by a
+         *  signed-out client, i.e. the pair exists in the answer but cannot be fed past its first megabyte.
+         *  Defaults to true so an answer that declares no size is not punished for it. */
+        audioSustained: Boolean = true,
     ): Double {
-        val silent = !hasAudio && !audioCompanion
+        val silent = !hasAudio && (!audioCompanion || !audioSustained)
         var v = when {
             // Checked before anything else: this is a rule about what can be watched at all, not about how
             // nicely it would look.

@@ -50,17 +50,21 @@ object TubeRows {
         backdrop = card.thumb.ifBlank { null },
     )
 
-    /** Whether this television is presenting the Kids home, which has no Google account door at all. */
-    fun kidsSurface(ctx: Context): Boolean = try {
-        (ctx.applicationContext as? ScenixApp)?.ctx?.theme?.homeLayout?.family ==
-            HomeLayoutSpec.Family.KIDS
-    } catch (t: Throwable) {
-        false
-    }
+    /**
+     * Whether this television is presenting the Kids home. Composition only — which surface a door opens
+     * into, how tall a tile is — because the content a Kid may see is answered by the profile's own flag
+     * (TubeProfile), not by the wallpaper: an adult pack with a Kid profile logged in is still a kid's
+     * tube, and a Kids pack driven by an adult profile is not.
+     */
+    fun kidsSurface(ctx: Context): Boolean = TubeProfile.surfaceKids(ctx)
+
+    /** Who is watching, as the one gate every tube content decision reads. */
+    fun kidsForContent(ctx: Context, profileId: String): Boolean =
+        TubeProfile.kidsForContent(ctx, profileId)
 
     /** The categories YouTube will actually answer for, so a zone asks for the same list the tube page does. */
-    fun categories(ctx: Context): List<String> = try {
-        YouTubeTubePlugin(ctx).feedCategories()
+    fun categories(ctx: Context, profileId: String = ""): List<String> = try {
+        YouTubeTubePlugin(ctx, profileId).feedCategories()
     } catch (t: Throwable) {
         emptyList()
     }
@@ -82,7 +86,9 @@ object TubeRows {
         // one thing that changes what Google will answer at all — and a shelf that only appears once the
         // network agrees would be a door that locks itself. A Kids profile gets no door, exactly as the
         // tube page withholds its plate: the household's adult-content rule already governs those shelves.
-        if (!TubeAuth.isSignedIn(ctx) && !kidsSurface(ctx)) {
+        // The door follows the viewer: withheld for a Kid profile by the hub's own flag, and only when the
+        // hub has never answered for this person does the Kids stage of the active pack stand in.
+        if (!TubeAuth.isSignedIn(ctx) && !TubeProfile.kidsForContent(ctx, profileId)) {
             out += Band(
                 BrowseRow(
                     "signin", "ScenixTube account", "poster",
@@ -115,13 +121,18 @@ object TubeRows {
      * back; a band Google refused is simply absent, and [refusals] says how many were refused so the page
      * can say so instead of showing fewer shelves without explanation.
      */
-    fun fetch(ctx: Context, categories: List<String>, done: (bands: List<Band>, refusals: Int) -> Unit) {
+    fun fetch(
+        ctx: Context,
+        categories: List<String>,
+        profileId: String = "",
+        done: (bands: List<Band>, refusals: Int) -> Unit,
+    ) {
         Thread({
             val bands = ArrayList<Band>()
             var refused = 0
             for (cat in categories) {
                 val answer = try {
-                    YouTubeTubePlugin(ctx).feed(cat)
+                    YouTubeTubePlugin(ctx, profileId).feed(cat)
                 } catch (t: Throwable) {
                     null
                 }

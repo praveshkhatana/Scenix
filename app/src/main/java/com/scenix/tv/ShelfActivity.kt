@@ -256,6 +256,20 @@ class ShelfActivity : Activity() {
             if (me != null) {
                 who.text = me.name
                 profileInitial?.text = me.name.trim().firstOrNull()?.uppercase() ?: "P"
+                // The hub's own age flag, remembered for ScenixTube: what a Kid may be shown is decided by
+                // who is watching, not by which pack this television is wearing. If that answer differs from
+                // the one the tube zone painted with, the zone is reloaded rather than left half-gated.
+                // Flag, age and languages together, so the tube zone obeys the same household record the hub's
+                // own rows are gated by — a Kids pack with an adult profile is not a child's page, and an adult
+                // pack with a seven-year-old in it is.
+                val before = com.scenix.tv.core.TubeProfile.context(this@ShelfActivity, me.id)
+                com.scenix.tv.core.TubeProfile.remember(
+                    this@ShelfActivity, me.id, me.kids, me.age, me.languages)
+                val now = com.scenix.tv.core.TubeProfile.context(this@ShelfActivity, me.id)
+                if (zone == ZONE_TUBE && (now.kids != before.kids || now.ageYears != before.ageYears)) {
+                    Log.i(TAG, "shelf-tube: ${now.describe()}; zone rebuilt around this profile")
+                    loadZone(focus = false)
+                }
             }
         }
     }
@@ -636,7 +650,7 @@ class ShelfActivity : Activity() {
             // ScenixTube asks twice in its own way: the television's kept lists are already on screen from
             // rememberedShelves(), and YouTube's category answers land on top of them a moment later. A band
             // Google refused is simply absent, and the count says so in the log the walk uses.
-            ZONE_TUBE -> TubeRows.fetch(this, TubeRows.categories(this)) { bands, refusals ->
+            ZONE_TUBE -> TubeRows.fetch(this, TubeRows.categories(this, profileId), profileId) { bands, refusals ->
                 runOnUiThread {
                     if (isFinishing || isDestroyed || zone != myZone) return@runOnUiThread
                     val fresh = tubeShelves(bands)

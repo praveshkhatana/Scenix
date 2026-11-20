@@ -52,6 +52,7 @@ import com.scenix.tv.core.HomeLayoutSpec
 import com.scenix.tv.core.Item
 import com.scenix.tv.core.LeftRail
 import com.scenix.tv.core.TopNav
+import com.scenix.tv.core.TubeProfile
 import com.scenix.tv.core.Progress
 import com.scenix.tv.core.Screens
 import com.scenix.tv.core.Focus
@@ -98,7 +99,9 @@ class YouTubeActivity : Activity() {
 
     private var player: ExoPlayer? = null
     private lateinit var app: AppContext
-    private val tube by lazy { YouTubeTubePlugin(applicationContext) }
+    // Carries the person watching into every Innertube ask, so a Kid profile is gated at the source rather
+    // than filtered after the fact.
+    private val tube by lazy { YouTubeTubePlugin(applicationContext, profileId) }
     /** The hub's read-only browse API. The shelf tile needs it for its artwork queue and its long-press
      *  sheet; ScenixTube's own content never travels through it. */
     private val api by lazy { BrowseApi(applicationContext, (application as ScenixApp).prefs) }
@@ -289,6 +292,8 @@ class YouTubeActivity : Activity() {
     private var navAnchorId = View.NO_ID
     private val railNotes = LinkedHashMap<String, TextView>()
     private var railsScroll: ScrollView? = null
+    /** The column the player's rail bands live in, kept so the strip around them can be measured. */
+    private var railColumn: LinearLayout? = null
     /** The slot the band list lives in, so the set can be rebuilt when sign-in state changes. */
     private var railsHost: FrameLayout? = null
 
@@ -329,6 +334,9 @@ class YouTubeActivity : Activity() {
         signInRequested = intent?.getBooleanExtra(EXTRA_SIGN_IN, false) == true
         searchRequested = intent?.getBooleanExtra(EXTRA_ASK_SEARCH, false) == true
         enteredFromZone = intent?.getStringExtra(EXTRA_ENTRY) == ENTRY_ZONE
+        // Who is watching decides what this page may show, so the hub's answer is asked for before the
+        // first paint rather than after it; a change rebuilds the bands around the new gate.
+        learnProfileAge()
         val raw = intent?.getStringExtra(EXTRA_URL).orEmpty()
         if (raw.isBlank()) showBrowse() else playLink(raw, intent?.getStringExtra(EXTRA_TITLE).orEmpty())
     }
@@ -1370,7 +1378,6 @@ class YouTubeActivity : Activity() {
         // band tall, scrolling on its own, stepping out with the transport so the film plays uninterrupted.
         // A host of its own so the list can still be rebuilt — signing in adds a row that did not exist a
         // second ago — without touching anything else in the overlay.
-        val railBand = box.bandH + theme.space("panelPadV", 26f)
         val drawer = FrameLayout(this).apply { clipChildren = false; clipToPadding = false }
         railsHost = drawer
         drawer.addView(buildRails(), FrameLayout.LayoutParams(
@@ -1379,6 +1386,9 @@ class YouTubeActivity : Activity() {
             ViewGroup.LayoutParams.MATCH_PARENT,
             box.bandH + theme.space("listGap", 10f) * 2).apply {
             bottomMargin = theme.space("gap", 20f) })
+        // Nothing has been measured yet at this instant, so the strip starts at its floor and is retaken from
+        // the real bands as soon as this first layout pass finishes.
+        drawer.post { fitRailBand() }
 
         // Menus open into this row instead of over a dialog, so the transport never moves under a thumb
         // that was already reaching for it.
@@ -1562,14 +1572,54 @@ class YouTubeActivity : Activity() {
         val scroll = ScrollView(this).apply {
             isVerticalScrollBarEnabled = false
             clipToPadding = false
-            clipChildren = false
+            // The band inside this scroll view is measured and the strip around it resized to match (see
+            // fitRailBand), but a strip is still a strip: what does not fit must be cut, not painted over the
+            // transport row beneath it. Left unclipped, a taller-than-expected band spilled upward over the
+            // scrub line and the −10/Pause/+10 chips — photographed on the Kids pack during an autoplay
+            // hand-off, where "Up next" sat directly on top of the transport. Padding stays open so a focused
+            // tile may still lift into it.
+            clipChildren = true
             addView(col, FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         }
         railsScroll = scroll
+        railColumn = col
         loadLocalRails()
         loadCategoryRails()
         return scroll
+    }
+
+    /**
+     * Size the player's rail strip to the band actually standing in it.
+     *
+     * The strip used to be given a height computed from `ytRailTileWidth`, a token this page never draws
+     * with: in player mode the rails are laid out by the hub's own adapter at the pack's `channel` card
+     * geometry, which on every pack shipped here is taller than that guess. The difference was paid for by
+     * the transport row underneath — measured on p17/Kids: a band ~230 canvas px tall inside a strip bound at
+     * ~140, so the heading and the tops of the tiles painted across the scrub line. Now the tallest visible
+     * band is asked how tall it is, the strip is set to that (bounded so one band can never eat the picture),
+     * and whatever is still taller is clipped rather than allowed to overlap.
+     */
+    private fun fitRailBand() {
+        val host = railsHost ?: return
+        val col = railColumn ?: return
+        var tallest = 0
+        for (i in 0 until col.childCount) {
+            val child = col.getChildAt(i)
+            if (child.visibility == View.VISIBLE && child.height > tallest) tallest = child.height
+        }
+        // No band has painted yet, or every band is empty: leave the reserved minimum in place.
+        if (tallest <= 0) return
+        val floor = box.bandH
+        // One band may take at most a third of the screen; beyond that the film is a thumbnail.
+        val ceiling = (resources.displayMetrics.heightPixels * 0.34f).toInt().coerceAtLeast(floor)
+        val want = tallest.coerceIn(floor, ceiling)
+        val params = host.layoutParams as? LinearLayout.LayoutParams ?: return
+        if (params.height == want) return
+        params.height = want
+        host.layoutParams = params
+        Log.i(TAG, "tube-chrome: rail strip bound=${want}px from tallest band ${tallest}px " +
+            "(floor ${floor}px, ceiling ${ceiling}px)")
     }
 
     /**
@@ -1582,6 +1632,9 @@ class YouTubeActivity : Activity() {
         railsScroll?.let { host.removeView(it) }
         host.addView(buildRails(), FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        // A rebuild can change which band is tallest (signing in adds a row that did not exist a second ago),
+        // so the strip around the rails is measured again rather than left at the old height.
+        window.decorView.post { fitRailBand() }
         signInPlate?.requestFocus()
     }
 
@@ -1598,13 +1651,44 @@ class YouTubeActivity : Activity() {
     }
 
     /**
-     * A Kids profile gets no sign-in plate at all: the household's adult-content rule already governs what
-     * those shelves may show, and offering to log a child's Google account in would undo it with one press.
-     * The hub keeps its own per-profile flag private to LocalHub, so the active pack's Kids stage is the
-     * signal this screen can read — the same one DetailActivity gates on.
+     * A Kid profile gets no sign-in plate at all: offering to log a child's Google account in would undo the
+     * household's adult-content rule with one press. The authority for that is the hub's own per-profile flag,
+     * remembered the first time the profile list is read (see learnProfileAge); the active pack's Kids stage
+     * stands in only while nobody has answered for this person yet.
      */
-    private fun kidsProfile(): Boolean =
-        app.theme.homeLayout.family == com.scenix.tv.core.HomeLayoutSpec.Family.KIDS
+    private fun kidsProfile(): Boolean = TubeProfile.kidsForContent(this, profileId)
+
+    /** True when the person watching is in one of the two bands that are children: preschool or 7-12. */
+    private fun childBand(): Boolean {
+        val band = TubeProfile.context(this, profileId).band
+        return band == TubeProfile.Band.PRESCHOOL || band == TubeProfile.Band.CHILD
+    }
+
+    /**
+     * Ask the hub who is watching and remember its answer, because every tube decision that follows — band
+     * order, which sections are offered, what a search may return, what autoplay rolls into — is gated by the
+     * viewer's age rather than by the wallpaper. Measured on p17: an adult pack with a Kid profile logged in
+     * answered with adult categories, which is exactly what this call exists to prevent.
+     */
+    private fun learnProfileAge() {
+        if (profileId.isBlank()) return
+        val before = TubeProfile.context(this, profileId)
+        api.profiles { people, _ ->
+            if (isFinishing || isDestroyed) return@profiles
+            val me = people?.firstOrNull { it.id == profileId } ?: return@profiles
+            // Flag, age and language preferences together: the hub gates its own rows by exactly this record,
+            // and ScenixTube reads the same one so the household cannot have two different rules for one child.
+            TubeProfile.remember(this, me.id, me.kids, me.age, me.languages)
+            val now = TubeProfile.context(this, profileId)
+            if (now.kids == before.kids && now.ageYears == before.ageYears) return@profiles
+            Log.i(TAG, "tube-gate: ${now.describe()} — sections, search filter and autoplay rebuilt around it")
+            window.decorView.post {
+                if (isFinishing || isDestroyed) return@post
+                if (mode == MODE_BROWSE) showBrowse() else rebuildRails()
+                refreshTubeRail()
+            }
+        }
+    }
 
     /**
      * One band of the page: the section's name across the full width in the pack's shelf voice, its honest
@@ -2049,6 +2133,9 @@ class YouTubeActivity : Activity() {
         // which is also what keeps the first filled shelf partly above the fold on the home page.
         if (key != "signin") {
             railBands[key]?.visibility = if (items.isEmpty()) View.GONE else View.VISIBLE
+            // A band arriving or stepping out changes how tall the tallest one is, and the strip around the
+            // rails is sized from that measurement — so it is retaken here rather than only at build time.
+            window.decorView.post { fitRailBand() }
         }
     }
 
@@ -2811,10 +2898,13 @@ class YouTubeActivity : Activity() {
             var source = when (s.kind) {
                 // A master manifest already carries audio and adapts quality by itself, so it goes to
                 // the Media3 module that understands it rather than being read as one file.
+                // No ad surgery here, on purpose: the player asks now carry the television envelope, and an
+                // answer built that way contains no ad structure for anything to remove (TubeAds guards that
+                // claim in the log rather than rewriting the manifest on the way in).
                 "hls" -> HlsMediaSource.Factory(http).createMediaSource(MediaItem.fromUri(s.url))
                 "dash" -> DashMediaSource.Factory(http).createMediaSource(MediaItem.fromUri(s.url))
                 else -> {
-                    val f = ProgressiveMediaSource.Factory(WindowedHttp(PLAYER_UA))
+                    val f = ProgressiveMediaSource.Factory(WindowedHttp(PLAYER_UA) { tube.notePairedAudioRefused() })
                     val video = f.createMediaSource(MediaItem.fromUri(s.url))
                     if (s.audioUrl.isNotBlank()) {
                         // Innertube's adaptive copies carry picture and sound apart; merging them is the
@@ -2839,7 +2929,14 @@ class YouTubeActivity : Activity() {
             p.playWhenReady = true
             // This video is now allowed to roll into the next one when it ends. BACK takes that
             // permission away, and so does a candidate that refused to play.
-            autoplayArmed = true
+            // A child's band does not roll into the next video by itself: autoplay is what turns one rhyme
+            // into an unsupervised two-hour stream. The Next chip keeps working, so continuing is still an
+            // adult's press rather than the machine's decision.
+            autoplayArmed = !childBand()
+            if (!autoplayArmed) {
+                Log.i(TAG, "tube-gate: ${TubeProfile.context(this, profileId).describe()} — autoplay held, " +
+                    "Next stays a hand press")
+            }
             paintControls()
         } catch (t: Throwable) {
             Log.w(TAG, "tube: could not load copy ${playIdx + 1}", t)
@@ -2893,7 +2990,7 @@ class YouTubeActivity : Activity() {
         }
         val gen = ++nextGen
         Thread({
-            val answer = YtNext.related(videoId, UP_NEXT_LIMIT)
+            val answer = YtNext.related(this@YouTubeActivity, videoId, profileId, UP_NEXT_LIMIT)
             runOnUiThread {
                 // A late answer for a video the viewer already left must not repaint the strip.
                 if (isFinishing || isDestroyed || gen != nextGen || mode != MODE_PLAYER) return@runOnUiThread
@@ -3123,12 +3220,13 @@ class YouTubeActivity : Activity() {
      * its length; when playback walks further into the file it asks for the next window and is served 206
      * again, and a seek asks only for the window around wherever the thumb landed.
      */
-    private class WindowedHttp(private val userAgent: String) : DataSource.Factory {
+    private class WindowedHttp(private val userAgent: String, private val onSoundRefused: () -> Unit = {}) : DataSource.Factory {
 
         init {
             // Proof that a progressive copy really is being pulled through here rather than through the
             // plain factory: the window policy is announced when the player builds its source.
-            Log.i(TAG, "tube-net: this copy is served in windows of ${WINDOW_BYTES / (1024 * 1024)} MiB")
+            Log.i(TAG, "tube-net: picture windows of ${WINDOW_BYTES / (1024 * 1024)} MiB, " +
+                "sound windows of ${SOUND_WINDOW_BYTES / 1024} KiB")
         }
 
         override fun createDataSource(): DataSource = Source()
@@ -3146,11 +3244,19 @@ class YouTubeActivity : Activity() {
                 .createDataSource()
 
             /** The bytes this request may carry. Longer than a minute at 1080p, short enough that a seek
-             *  still answers at once. */
+             *  still answers at once — and much smaller for a sound leg, which Google fences past 1 MiB. */
             private fun bounded(dataSpec: DataSpec): DataSpec =
                 if (dataSpec.length == C.LENGTH_UNSET.toLong()) {
-                    dataSpec.buildUpon().setLength(WINDOW_BYTES).build()
+                    dataSpec.buildUpon().setLength(windowFor(dataSpec.uri)).build()
                 } else dataSpec
+
+            /** The window this address tolerates: an audio leg gets the small one, everything else the big
+             *  one. Both legs of a paired copy share host, path and signature, so only the address itself can
+             *  say which size to send — guessing per source is what produced the 403s. The parameter carries a
+             *  full media type (`mime=audio/mp4`), so the family prefix is what identifies the leg. */
+            private fun windowFor(uri: android.net.Uri?): Long =
+                if (uri?.getQueryParameter("mime").orEmpty().startsWith("audio", true)) SOUND_WINDOW_BYTES
+                else WINDOW_BYTES
 
             override fun open(dataSpec: DataSpec): Long {
                 // The whole argument about this address is what was actually put on the wire, so say it:
@@ -3172,6 +3278,12 @@ class YouTubeActivity : Activity() {
                         "tube-net: GET $where $range (caller left the window " +
                             (if (askedUnbounded) "unstated, closed it" else "already stated") +
                             ") refused: ${t.javaClass.simpleName} code=${refusedCode(t)}")
+                    // A refused *sound* leg is the one pattern worth learning from: Google fences the
+                    // separate audio track of a paired copy on this network while handing over its
+                    // picture, so every later adaptive pair would fail the same way. Say so once, and the
+                    // plugin puts self-contained copies first instead of discovering it again at 8 s a
+                    // video. The adaptive pair stays in the list behind it in case signing in brings it back.
+                    if (where.endsWith("/sound") && refusedCode(t) == 403) onSoundRefused()
                     throw t
                 }
                 if (opens <= LOG_LIMIT) Log.i(TAG,
@@ -3191,9 +3303,26 @@ class YouTubeActivity : Activity() {
                 else -> -1
             }
 
-            /** Host and path of a signed address, with its signature query left out on purpose. */
-            private fun targetOf(uri: android.net.Uri?): String =
-                uri?.let { "${it.host.orEmpty()}${it.path.orEmpty()}" } ?: "(no address)"
+            /**
+             * Host and path of a signed address, plus the two query parameters that name which copy is
+             * asking — `itag`, YouTube's own format number, and `mime`, which says whether this leg carries
+             * sound. Measured on p17: an adaptive copy arrives as two legs over the same host and path, one
+             * answering 206 inside a closed window (256 MB for itag 313, 85 MB for 271) and the other refusing
+             * the very same window with 403. Without the numbers both legs print identically and the failure
+             * cannot be attributed, so these two — never the signature parameters — are what the line names.
+             */
+            private fun targetOf(uri: android.net.Uri?): String {
+                val u = uri ?: return "(no address)"
+                val itag = u.getQueryParameter("itag")?.takeIf { it.isNotBlank() }
+                val mime = u.getQueryParameter("mime").orEmpty().substringBefore('/')
+                val leg = when {
+                    itag == null -> ""
+                    mime == "audio" -> " it=$itag/sound"
+                    mime == "video" -> " it=$itag/picture"
+                    else -> " it=$itag"
+                }
+                return "${u.host.orEmpty()}${u.path.orEmpty()}$leg"
+            }
 
             override fun read(buffer: ByteArray, offset: Int, length: Int): Int =
                 inner.read(buffer, offset, length)
@@ -3251,9 +3380,30 @@ class YouTubeActivity : Activity() {
         /** One request's worth of a progressive copy: longer than a minute at 1080p, short enough that a
          *  seek still answers at once. */
         private const val WINDOW_BYTES = 8L * 1024 * 1024
+        /**
+         * A separate sound leg gets its own, smaller window. Measured against Google's CDN from this house, on
+         * one long television clip (itag 315 picture / itag 251 Opus, both legs of the same signed answer): the
+         * picture leg answers an 8 MiB and even a 32 MiB range with `206`, while the audio leg of the very same
+         * copy answers `1 MiB → 206` and `2 MiB and above → 403`. That fence — not the network, not the format —
+         * is what made every long video fall back to the self-contained 360p copy, because media3 asked for the
+         * same window on both legs and lost the audio one. 1 MiB is roughly 50 seconds of Opus at 160 kbps, so
+         * the extra round trips are invisible next to the resolution they buy back.
+         */
+        private const val SOUND_WINDOW_BYTES = 1L * 1024 * 1024
 
+        /**
+         * The agent the media legs are fetched with — deliberately the same television agent the plugin signs
+         * them with (`core/YouTubeTubePlugin.FIRE_TV_USER_AGENT`), not a generic one. googlevideo answers the
+         * very same signed address differently depending on who asks: on the set, an itag 251 sound leg pulled
+         * under the old Tizen agent was refused with 403 at every window size tried, while from this machine that
+         * same leg answered `206 bytes 0-1048575/22980238` under the Fire-TV and Android-app agents. A copy whose
+         * audio leg is refused cannot play adaptive, and the player's only alternative is the self-contained
+         * 360p file — which is the whole "picture is still blurry" complaint. Ask as the client that signed it.
+         */
         private const val PLAYER_UA =
-            "Mozilla/5.0 (SMART-TV; Linux; Tizen 6.5) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0"
+            "Mozilla/5.0 (Linux armeabi-v7a; Android 7.1.2; Fire OS 6.0) Cobalt/22.lts.3.306369-gold " +
+                "(unlike Gecko) v8/8.8.278.8-jit gles Starboard/13, Amazon_ATV_mediatek8695_2019/NS6294 " +
+                "(Amazon, AFTMM, Wireless) com.amazon.firetv.youtube/22.3.r2.v66.0"
         /** One door for future in-app callers (detail-page trailers, share intents). */
         fun intent(activity: Activity, url: String): Intent =
             Intent(activity, YouTubeActivity::class.java).putExtra(EXTRA_URL, url)

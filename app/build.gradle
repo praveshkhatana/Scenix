@@ -401,4 +401,7 @@ dependencies {
 
     // Phone-pairing QR is drawn by core/QrCode.kt: byte mode, error-correction M, no barcode library.
     testImplementation 'junit:junit:4.13.2'
+    // Real org.json implementation for unit tests: android.jar's org.json is a stub whose
+    // has()/getJSONArray() return defaults, so ad-signal counting cannot be verified without it.
+    testImplementation 'org.json:json:20240303'
 }

@@ -71,6 +71,9 @@ object TubeAuth {
     /** The pair YouTube's own television player signs with, sealed in prefs with the moment it was found. */
     private const val KEY_TV_PAIR = "tube_tv_pair"
 
+    /** Google's own seed for a viewer it has not identified, kept so a cold start is not anonymous twice. */
+    private const val KEY_VISITOR = "tube_visitor_seed"
+
     /** How long a resolved pair is trusted before it is looked for again (a player update replaces it). */
     private const val TV_TTL_MS = 7L * 24 * 60 * 60 * 1000
 
@@ -459,6 +462,10 @@ object TubeAuth {
             Log.i(TAG, "tube-auth: the television page did not answer, keeping the build\u2019s own id")
             return null
         }
+        // The same round trip that names the television client also names who Google thinks is watching, and
+        // that seed is what makes a signed-out television's rows personal rather than generic. Captured here
+        // because this page is already being fetched; nothing extra is paid for.
+        rememberVisitorFromPage(ctx, page)
         // The page itself carries the constants today, so it is read first; the bundle hunt stays behind it
         // as the older shape, in case Google moves them back out.
         val onPage = TvClientScan.pairs(page)
@@ -730,6 +737,35 @@ object TubeAuth {
     }
 
     /** A page read to a ceiling, over TLS only, with a television's own user agent. Never carries a token. */
+    /** Google's seed for this viewer, as the Innertube context takes it; blank when never captured. */
+    fun visitorData(ctx: Context): String =
+        ctx.getSharedPreferences(PREFS_FILE, Context.MODE_PRIVATE).getString(KEY_VISITOR, "").orEmpty()
+
+    /**
+     * Pick the visitor seed out of the television home page. It appears in that page's own config
+     * (`"visitorData":"Cgt…"`), and the live cookie form (`visitor_info_live=…`) shows up in the same body on
+     * some edges; either is the same kind of value Google expects back in the context or in
+     * `X-Goog-Visitor-Id`. Only ever stored when it looks like one, and only its length is logged — the seed
+     * identifies a viewing session, so it is not printed into a report.
+     */
+    private fun rememberVisitorFromPage(ctx: Context, page: String) {
+        // Measured against this network's own television page: the seed is a protobuf handed over
+        // base64-ish and percent-encoded, so it *ends* in `%3D%3D`. A character class that stops at the
+        // percent sign silently returns 450 of a 452-character token — and Google, which had already
+        // answered `LOGIN_REQUIRED`, moves to `UNPLAYABLE` only when the whole thing comes back. Take the
+        // quoted value to its closing quote instead of guessing where its alphabet ends.
+        val found = Regex("\"visitorData\":\"([^\"]{20,})\"").find(page)?.groupValues?.get(1)
+            ?: Regex("visitor_info_live=([A-Za-z0-9_%-]{20,})").find(page)?.groupValues?.get(1)
+        if (found == null) {
+            Log.i(TAG, "tube-auth: the television page carried no visitor seed this time")
+            return
+        }
+        val prefs = ctx.getSharedPreferences(PREFS_FILE, Context.MODE_PRIVATE)
+        if (prefs.getString(KEY_VISITOR, null) == found) return
+        prefs.edit().putString(KEY_VISITOR, found).apply()
+        Log.i(TAG, "tube-auth: visitor seed captured from the television page (${found.length} chars)")
+    }
+
     private fun fetchText(endpoint: String): String? = try {
         if (!endpoint.startsWith("https://")) {
             Log.i(TAG, "tube-auth: a client source was refused for not being HTTPS")
