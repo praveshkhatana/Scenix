@@ -107,10 +107,10 @@ async function main() {
     assert.ok(item?.identity, `the local fixture must be searchable (got ${JSON.stringify(search.json).slice(0, 200)})`);
 
     // 0. Who this answer is for, and the inconsistency that makes the question necessary. An unknown profile ID
-    //    is a hard error on /app/v1/prefs (hub/index.js:7135-7145 region) and a silent inheritance on
+    //    is a hard error on the /app/v1/prefs WRITE (POST) and a silent inheritance on the prefs READ (GET) and on
     //    /app/v1/play — so a gate can rank for a household it never named and print three phases with identical
     //    `langs=` without anything going red. Pinned as today's contract, not as an endorsement; whether play
-    //    should 4xx the same way prefs does is a product decision to make deliberately.
+    //    should 4xx the same way the prefs write does is a product decision to make deliberately.
     at('profile identity');
     const seeded = await hub.get('/app/v1/profiles');
     const ids = (Array.isArray(seeded.json) ? seeded.json : seeded.json?.profiles || []).map((p) => p.id);
@@ -124,18 +124,22 @@ async function main() {
     assert.deepEqual(ids, [GATE_PROFILE.id],
       `a hub over a throwaway DATA_DIR seeded with one household must answer exactly that household; anything else `
       + 'means store state leaked in from outside DATA_DIR (the bug 1e9a8e0 removed)');
-    // Both spellings of the question, because they are read differently: prefs resolves `profile`/`profileId`
-    // from the **query** (hub/index.js:7176-7180), play resolves it from the **body** (:7206). Measured here, an
-    // unknown ID is answered 200 by both and names somebody else's profile back — there is no refusal on either
-    // route to catch a gate that invented an ID.
-    for (const [label, call] of [['prefs?profileId=', () => hub.get('/app/v1/prefs?profileId=nope-not-a-profile')],
-                                 ['prefs (body)', () => hub.post('/app/v1/prefs', { profile: 'nope-not-a-profile' })]]) {
-      const answer = await call();
-      console.log(`NOTE: ${label} with an unknown ID answered ${answer.status} profile=${answer.json?.profile}`);
-      assert.equal(answer.status, 200, `${label}: today an unknown profile ID is not refused (got ${answer.status})`);
-      assert.notEqual(String(answer.json?.profile || ''), 'nope-not-a-profile',
-        `${label} answers a different profile than was asked for — that is the silent inheritance this note exists for`);
-    }
+    // The two prefs spellings now answer differently, and the difference is the fix. A READ (GET, profile from
+    // the query) still inherits the household's first profile for an unknown ID — store.profile()'s deliberate
+    // default, shared with the lock routes. A WRITE (POST, profile from the body) must only ever touch the person
+    // it names: it resolves strictly and refuses an unknown ID with 404 (the /app/v1/prefs POST in hub/index.js).
+    // Before that refusal a stranger's prefs POST silently rewrote Adult 1 — the same first-profile fallback that
+    // put nameless "?" avatars on the television. Play still inherits (below); whether it should 4xx like the
+    // prefs write is a product decision left open deliberately.
+    const readUnknown = await hub.get('/app/v1/prefs?profileId=nope-not-a-profile');
+    console.log(`NOTE: prefs read with an unknown ID answered ${readUnknown.status} profile=${readUnknown.json?.profile}`);
+    assert.equal(readUnknown.status, 200, 'a prefs READ still inherits a default for an unknown ID (deliberate)');
+    assert.notEqual(String(readUnknown.json?.profile || ''), 'nope-not-a-profile',
+      'the read answers a different profile than was asked for — the silent inheritance this note exists for');
+    const writeUnknown = await hub.post('/app/v1/prefs', { profile: 'nope-not-a-profile' });
+    console.log(`NOTE: prefs write with an unknown ID answered ${writeUnknown.status}`);
+    assert.equal(writeUnknown.status, 404,
+      `a prefs WRITE for an unknown ID must be refused, not inherited (got ${writeUnknown.status})`);
     const namedPick = await hub.post('/app/v1/play', { identity: item.identity, profile: GATE_PROFILE.id });
     const bogusPlay = await hub.post('/app/v1/play', { identity: item.identity, profile: 'nope-not-a-profile' });
     assert.equal(bogusPlay.status, 200,

@@ -55,11 +55,19 @@ try {
     const hub = await bootHub({ label: 'profiles-guard-stranger', profiles: HOUSEHOLD });
     try {
       const beforeIds = idsOf((await hub.get('/app/v1/profiles')).json);
+      const firstBefore = (await hub.get('/app/v1/prefs?profileId=adult-a')).json.prefs;
 
       const res = await hub.post('/app/v1/prefs', { profile: STRANGER, prefs: { audioLanguages: ['hin'] } });
       const refused = res.status >= 400 || !!res.json?.error;
       assert.ok(refused, `a prefs write for an unknown profile must be refused (got ${res.status}, `
         + `${JSON.stringify(res.json)})`);
+
+      // The live symptom this gate exists for: the route resolved the stranger through store.profile()'s
+      // first-profile fallback and rewrote Adult 1's audioLanguages while answering 200. Refusal alone is
+      // not enough — the named household's first person must come out of the attempt exactly as they went in.
+      const firstAfter = (await hub.get('/app/v1/prefs?profileId=adult-a')).json.prefs;
+      assert.deepEqual(firstAfter, firstBefore,
+        "a stranger's write must not rewrite the first profile's prefs");
 
       const afterIds = idsOf((await hub.get('/app/v1/profiles')).json);
       assert.ok(!afterIds.includes(STRANGER), `no new household member came into being (got ${afterIds})`);

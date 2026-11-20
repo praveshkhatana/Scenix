@@ -7964,7 +7964,11 @@ async function handle(req, res) {
       const body = await readBody(req);
       const wanted = (body && (body.profile || body.profileId)) || u.searchParams.get('profile') || u.searchParams.get('profileId') || '';
       if (!wanted) return send(res, 400, { error: 'profile required' });
-      const current = store.profile(wanted);
+      /* A write may only ever touch the person it names. `store.profile()` answers an unknown id with the
+         household's first profile — a deliberate default for reads and locks (see the profile-lock route) —
+         so trusting it here let a stranger's prefs POST silently rewrite Adult 1's settings. Resolve strictly,
+         the same way the lock route does: the record must carry the id that was asked for, or refuse. */
+      const current = store.profiles().find((p) => String(p.id) === String(wanted));
       if (!current || !current.id) return send(res, 404, { error: 'no such profile', profile: wanted });
       const patchPrefs = fromWire(body);
       /* The dark-red zone is a switch the household turns on, and while it is off rules/maturity.js hides
