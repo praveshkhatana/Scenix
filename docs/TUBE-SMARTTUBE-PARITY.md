@@ -74,3 +74,42 @@ Greps for adPlacements/adBreakDates/adTagUrl/CUE-OUT across all three repos: zer
 - Keep ONE client-version table (like `Constants.kt`) instead of split constants in `YouTubeTubePlugin.kt:71-87` / `YtNext.kt:47-48`.
 - Mutations need `key=$INNERTUBE_KEY` + bearer (WEB key `AIzaSy…qcW8` shared).
 - No PII collected beyond OAuth tokens.
+
+## 6. Owner decisions on this feature, recorded 2026-11-20 (binding, not suggestions)
+
+1. **Keyless only. No Google sign-in, ever, in ScenixTube.** The OAuth / pairing-code / bearer path is
+   rejected outright: *"we already decided to not to use this flow/logic. we will only use SmartTube way."*
+   So nothing may be gated on an account, no screen may ask the household to sign in, and quality has to be
+   won inside the anonymous world: the television client envelope, alternate keyless Innertube clients,
+   better self-contained copies, or a proof-of-origin token minted without an account. Anything in §3 that
+   assumed a bearer (subscribe/unsubscribe, watch-later/liked writes, cloud watch-position sync, personalised
+   mood board) is re-scoped to work keyless or dropped — it is not "blocked waiting for the owner".
+2. **Ads are never visible and there is never a Skip affordance**: *"ADs will never be visible or play. they
+   always blocked by default."* Blocking happens upstream, by asking as a television client; `TubeAds` counts
+   what Google sent and logs if a break ever slips back in. The player path stays YouTube's own.
+3. **Kids content is gated by the profile's age *and* content type** — *"based on kids age & content type"* —
+   through `TubeProfile` bands (preschool <7, child <13, teen <18, adult) applied to browse, search, up-next
+   and autoplay together, never through the theme pack.
+4. Every build must ship with named device evidence (log lines + screenshots). Twice the owner reported
+   "I don't see your new changes" while the code said otherwise; a claim without a quoted log line does not
+   count as done here.
+
+### 6.1 What is measured about the anonymous ceiling (do not re-derive this)
+
+On this household's network, keyless, at 2026-11-20:
+
+| Client | `/player` answer | Self-contained copy | Adaptive picture leg | Separate audio leg |
+|---|---|---|---|---|
+| ANDROID 20.10.38 | OK | itag 18 (360p) only | served at any offset, any window (1 MiB at offset 1 MiB → 206; `0-8388607`, `0-33554431` → 206) | **only inside its first megabyte**: `0-524287`, `0-1048575`, `524288-1048575` → 206; every window starting ≥ 1 MiB → 403 |
+| IOS 20.10.4 | OK | itag 18 | unrestricted | same fence (verified on itag 140) |
+| WEB / MWEB | UNPLAYABLE | — | — | — |
+| TVHTML5 7.20250901.00.00 | LOGIN_REQUIRED for the tested id | — | — | — |
+
+Verified on two clips (sound251 22,980,238 B against pic315 2160p60 2,054,423,370 B; sound251 3,612,593 B
+against pic313 2160p 434,411,646 B) and under three user agents; the same signed address answers differently
+per agent, so legs must be fetched with the agent that signed them (`core.FIRE_TV_USER_AGENT`). Consequence
+implemented in `TubeCopyRank.audioSustained`: a pair whose declared soundtrack cannot be fetched in full is
+treated as silent, so the copy carrying its own sound leads instead of stalling ~50 s in. Short clips
+(soundtrack ≤ ~1 MiB of Opus) therefore play 1440p/2160p anonymously; long ones currently fall to 360p.
+The open question that actually matters: can a television client mint the `attestation`/proof-of-origin token
+the ANDROID answer already names, without any account, and does replaying it lift the audio fence?
