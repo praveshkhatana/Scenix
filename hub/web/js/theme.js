@@ -12,6 +12,7 @@
 const TOKEN_PATH = '/ui/assets/theme.json';
 
 import { applyFlags } from '/ui/js/features.js';
+import { apiUrl } from '/ui/js/api.js';
 
 let T = {};
 
@@ -378,9 +379,12 @@ export function tokens() { return T; }
 
 async function fetchTheme() {
   // The hub knows the selected theme; a standalone/fixture host may not have the endpoint, so the
-  // bundled token file remains the fallback and app.css remains the last resort.
+  // bundled token file remains the fallback and app.css remains the last resort. The address goes
+  // through apiUrl like every other call: a hardcoded `/app/v1` assumes the page and the hub share an
+  // origin, and an installer who opens the UI from another host or a mounted path silently lost the
+  // hub's palette and fell back to the bundled tokens.
   try {
-    const res = await fetch('/app/v1/theme', { cache: 'no-cache' });
+    const res = await fetch(apiUrl('/app/v1/theme'), { cache: 'no-cache' });
     if (res.ok) {
       const json = await res.json();
       if (json && json.tokens && typeof json.tokens === 'object') return json.tokens;
