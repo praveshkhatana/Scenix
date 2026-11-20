@@ -163,3 +163,28 @@ URLs. Account-based playback would lift it and is off the table by the owner's r
 worth measuring: whether a *freshly signed* URL accepts a **deep** window (e.g. `bytes≈12 MiB+` on the second
 URL) — if it does, HD long-form becomes possible by re-signing every ~10 MiB; if it 403s, the ceiling is
 confirmed final for keyless.
+
+**Follow-up measurements, same day — the ceiling is now closed, not merely observed.** Two questions, answered
+keyless with 22 further `/player`+search POSTs (`/tmp/pot/logs/followup_requests.log`):
+
+- **A re-signed URL does not slide the window forward.** Same clip `fJ9rUzIMcZQ`, same 1080p leg
+  (`clen=88,705,604`), two independent player asks whose signatures differ: url#1 answered 206 for
+  `0-4194303`, `4194304-8388607`, `8388608-12582911` and 403 at `12582912-16777215`; **url#2 asked cold at that
+  deep offset also answered 403**, while its shallow control answered 206. The allowance is per leg, anchored
+  at 0, and its size reproduces across asks. So "it resets on each fresh ask" means the counter resets — a new
+  URL buys another copy of the *same first N bytes*, never the next N. Chunked HD by re-signing is therefore
+  impossible, and the earlier wording is corrected here rather than left to be re-discovered.
+- **There is no better muxed copy to rank towards.** Ten varied clips (music, a 2 h 44 m podcast, news, a kids
+  rhyme, a trailer, a 1 h 01 m Tamil song, a Telugu song, a 30 m gaming VOD, a talk, a 49 m cartoon) through
+  ANDROID 20.10.38: the union of muxed itags across all ten is **{18}** — 22/5/6/13/17/36/37 never appear
+  keyless, so there is no 720p progressive tier to prefer and `TubeCopyRank` keeps 18 as the only self-contained
+  candidate. And itag 18 has **no allowance at all**: its last megabyte served 206 on every clip, including the
+  443 MB podcast (`bytes 442713728-443762303/443762304`). The audio fence held on 10/10 clips, Opus and AAC both.
+- One caveat worth keeping honest: adaptive video-leg allowances are clip- and edge-dependent (8 MiB window 206
+  on seven of the ten, 403 on three), so an adaptive attempt can serve a short HD pre-roll but is not a UX the
+  product should size anything around.
+
+Net position, stated once so nobody re-litigates it: inside the keyless-only rule, **long video plays at muxed
+360p and that is currently the ceiling**; clips whose whole soundtrack fits one allowance play up to 2160p. The
+only levers left are Google's own account/attestation path (ruled out by the owner) or executing BotGuard locally
+to mint a real PoToken, which the junk-`pot` evidence rates as unlikely to move this fence.
