@@ -25,6 +25,7 @@ import com.scenix.tv.core.Console
 import com.scenix.tv.core.Focus
 import com.scenix.tv.core.Item
 import com.scenix.tv.core.LeftRail
+import com.scenix.tv.core.TubeRows
 import com.scenix.tv.core.Motion
 import com.scenix.tv.core.Views
 import org.json.JSONArray
@@ -113,6 +114,7 @@ class ShelfActivity : Activity() {
             "series" -> ZONE_SERIES
             "games" -> ZONE_GAMES
             "live" -> ZONE_LIVE
+            "youtube" -> ZONE_TUBE
             else -> ZONE_HOME
         }
 
@@ -437,8 +439,37 @@ class ShelfActivity : Activity() {
      * page is wearing.
      */
     private fun railEntries(): List<LeftRail.Entry> =
+        if (zone == ZONE_TUBE) tubeZoneEntries() else householdEntries()
+
+    /** The household's doors, exactly as every other surface draws them. */
+    private fun householdEntries(): List<LeftRail.Entry> =
         LeftRail.doors(railCaps().games && BuildConfig.FEATURE_GAMES, railCaps().live)
             .map { door -> LeftRail.Entry(door.label, door.iconRes, door.route) { railGo(door.route) } }
+
+    /**
+     * Inside the ScenixTube zone the panel is that section's child menu: the way out to plain Scenix home
+     * first, then the rows this zone actually has on screen, each one jumping to its row the way L1/R1 and
+     * the chip strip already do. The same [LeftRail] component draws it — only the set of rows changes with
+     * the room, so there is still exactly one panel in this app.
+     */
+    private fun tubeZoneEntries(): List<LeftRail.Entry> {
+        val out = ArrayList<LeftRail.Entry>()
+        out += LeftRail.Entry("Back to Scenix home", R.drawable.ic_rail_home, "home") { setZone(ZONE_HOME) }
+        out += LeftRail.Entry("Search ScenixTube", R.drawable.ic_nav_search, ZONE_TUBE) {
+            startActivity(
+                Intent(this, YouTubeActivity::class.java)
+                    .putExtra(YouTubeActivity.EXTRA_PROFILE, profileId)
+                    .putExtra(YouTubeActivity.EXTRA_ENTRY, YouTubeActivity.ENTRY_ZONE)
+                    .putExtra(YouTubeActivity.EXTRA_ASK_SEARCH, true)
+            )
+        }
+        shelves.forEachIndexed { index, shelf ->
+            out += LeftRail.Entry(shelf.label, R.drawable.ic_rail_youtube, "$ZONE_TUBE:shelf:$index") {
+                setShelf(index, focusRail = true, keepIndex = -1)
+            }
+        }
+        return out
+    }
 
     /**
      * What the doors may offer. Until this hub answers, both optional doors are drawn rather than
@@ -462,14 +493,15 @@ class ShelfActivity : Activity() {
                 Intent(this, SearchActivity::class.java)
                     .putExtra(SearchActivity.EXTRA_PROFILE, profileId)
             )
-            "youtube" -> startActivity(
-                Intent(this, YouTubeActivity::class.java)
-                    .putExtra(YouTubeActivity.EXTRA_PROFILE, profileId)
-            )
+            // ScenixTube is a room of this console, not a detour out of it: the door swaps the zone in
+            // place like Movies or Series does, and the page underneath is still the one the tube plugin
+            // answers. YouTubeActivity stays reachable for playback — a clip tile opens it with that clip
+            // already loaded — and for the old entry points, which still launch it directly.
             "settings" -> startActivity(
                 Intent(this, SettingsActivity::class.java)
                     .putExtra(SettingsActivity.EXTRA_PROFILE, profileId)
             )
+            ZONE_TUBE -> setZone(ZONE_TUBE)
             ZONE_MOVIES -> setZone(ZONE_MOVIES)
             ZONE_SERIES -> setZone(ZONE_SERIES)
             ZONE_GAMES -> setZone(ZONE_GAMES)
@@ -482,6 +514,9 @@ class ShelfActivity : Activity() {
         if (next == zone) return
         zone = next
         zoneLabel.text = zoneTag(zone)
+        // The panel's rows follow the room: the tube zone is browsed by its bands, every other zone by the
+        // household's doors. Redrawn in place, so opening and closing the panel never disturbs the page.
+        leftRail.setEntries(railEntries())
         loadZone(focus = true)
     }
 
@@ -528,6 +563,7 @@ class ShelfActivity : Activity() {
     private fun rememberedShelves(): List<Shelf> = when (zone) {
         ZONE_GAMES -> parseGameRows(api.rememberedGameRows())
         ZONE_LIVE -> parseLive(api.rememberedWall(profileId)?.channels ?: emptyList())
+        ZONE_TUBE -> tubeShelves(TubeRows.remembered(this, profileId))
         ZONE_MOVIES, ZONE_SERIES -> {
             val out = ArrayList<Shelf>()
             api.rememberedRow(profileId, zone)?.let { (title, items) ->
@@ -545,6 +581,9 @@ class ShelfActivity : Activity() {
         ZONE_GAMES -> api.rememberedAgeMs("", "games")
         ZONE_LIVE -> api.rememberedAgeMs(profileId, "live")
         ZONE_MOVIES, ZONE_SERIES -> api.rememberedAgeMs(profileId, "row:$zone")
+        // ScenixTube's first paint comes from this television's own watch lists and kept rows, which carry
+        // no backend timestamp of their own; the honest answer is that there is no cached network page here.
+        ZONE_TUBE -> -1L
         else -> api.rememberedAgeMs(profileId)
     }
 
@@ -592,6 +631,17 @@ class ShelfActivity : Activity() {
                     val cards = items?.mapNotNull { cardFor(it) } ?: emptyList()
                     if (cards.isNotEmpty()) section = Shelf(shortLabel(title), cards)
                     arrived++; finish()
+                }
+            }
+            // ScenixTube asks twice in its own way: the television's kept lists are already on screen from
+            // rememberedShelves(), and YouTube's category answers land on top of them a moment later. A band
+            // Google refused is simply absent, and the count says so in the log the walk uses.
+            ZONE_TUBE -> TubeRows.fetch(this, TubeRows.categories(this)) { bands, refusals ->
+                runOnUiThread {
+                    if (isFinishing || isDestroyed || zone != myZone) return@runOnUiThread
+                    val fresh = tubeShelves(bands)
+                    Log.i(TAG, "shelf-tube: zone answered bands=${fresh.size} refused=$refusals")
+                    if (fresh.isEmpty()) zoneFailed(null) else applyFresh(fresh)
                 }
             }
             else -> api.load(profileId) { rows, error ->
@@ -680,6 +730,8 @@ class ShelfActivity : Activity() {
             chips.addView(stop)
         }
         restoreRail(wasIndex, wasColumn, wasScroll, focus = false)
+        // New rows mean new destinations in the tube child menu; an open panel redraws without moving.
+        if (zone == ZONE_TUBE) leftRail.setEntries(railEntries())
         Log.i(
             TAG, "shelf-perf: zone=$zone refresh ms=${SystemClock.elapsedRealtime() - zoneStartedAt}" +
                 " rows=${next.size} relaid=true"
@@ -729,6 +781,37 @@ class ShelfActivity : Activity() {
             if (out.size >= 14) break
         }
         return out
+    }
+
+    /** ScenixTube's bands in the console's shelf shape — same labels, same tiles, one mapping. */
+    private fun tubeShelves(bands: List<TubeRows.Band>): List<Shelf> {
+        val out = ArrayList<Shelf>()
+        for (band in bands) {
+            val cards = band.row.items.mapNotNull { tubeCardFor(it) }
+            if (cards.isEmpty()) continue
+            out += Shelf(shortLabel(band.row.title), cards)
+        }
+        return out
+    }
+
+    /**
+     * A clip tile. The hub's own mapping turns clips away because a clip is not part of a library section;
+     * here a clip is the whole point, so it keeps its identity and poster and opens in the player.
+     */
+    private fun tubeCardFor(item: Item): Card? {
+        if (item.identity.isBlank() || item.title.isBlank()) return null
+        // The account door is a tile like any other here; only what it opens differs.
+        if (item.type == TubeRows.SIGNIN_TYPE) {
+            return Card(
+                identity = item.identity, title = item.title, kind = "signin",
+                poster = "", backdrop = "", game = null, channel = null,
+            )
+        }
+        val poster = item.poster ?: item.backdrop ?: ""
+        return Card(
+            identity = item.identity, title = item.title, kind = "video",
+            poster = poster, backdrop = item.backdrop ?: poster, game = null, channel = null,
+        )
     }
 
     private fun cardFor(item: Item): Card? {
@@ -1165,6 +1248,23 @@ class ShelfActivity : Activity() {
                         .putExtra("profile", profileId)
                 )
             } }
+            // The account door of the ScenixTube zone: the tube page, taken straight to its plate, where
+            // the code and the QR for a phone are shown.
+            "signin" -> startActivity(
+                Intent(this, YouTubeActivity::class.java)
+                    .putExtra(YouTubeActivity.EXTRA_PROFILE, profileId)
+                    .putExtra(YouTubeActivity.EXTRA_ENTRY, YouTubeActivity.ENTRY_ZONE)
+                    .putExtra(YouTubeActivity.EXTRA_SIGN_IN, true)
+            )
+            // A clip from the ScenixTube zone: the player page, opened on this clip rather than on a grid,
+            // which is the same link path a shared watch URL already takes.
+            "video" -> startActivity(
+                Intent(this, YouTubeActivity::class.java)
+                    .putExtra(YouTubeActivity.EXTRA_PROFILE, profileId)
+                    .putExtra(YouTubeActivity.EXTRA_ENTRY, YouTubeActivity.ENTRY_ZONE)
+                    .putExtra(YouTubeActivity.EXTRA_URL, item.identity)
+                    .putExtra(YouTubeActivity.EXTRA_TITLE, item.title)
+            )
             "channel" -> startActivity(
                 Intent(this, PlayerActivity::class.java)
                     .putExtra(PlayerActivity.EXTRA_PROFILE, profileId)
@@ -1247,11 +1347,15 @@ class ShelfActivity : Activity() {
         const val ZONE_GAMES = "games"
         const val ZONE_LIVE = "live"
 
+        /** ScenixTube as a room of this console. The id is the shared route every door already uses. */
+        const val ZONE_TUBE = TubeRows.TAB
+
         private fun zoneTag(zone: String): String = when (zone) {
             ZONE_MOVIES -> "MOVIES"
             ZONE_SERIES -> "SERIES"
             ZONE_GAMES -> "GAMES"
             ZONE_LIVE -> "LIVE TV"
+            ZONE_TUBE -> "SCENIXTUBE"
             else -> "HOME"
         }
 

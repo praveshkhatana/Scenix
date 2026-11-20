@@ -2,6 +2,7 @@ package com.scenix.tv.core
 
 import android.content.Context
 import com.scenix.tv.BrowseRow
+import com.scenix.tv.ScenixApp
 
 /**
  * ScenixTube's shelves in the household's own row shape, so a console-pack zone can be filled from here
@@ -16,6 +17,13 @@ object TubeRows {
 
     /** The page key these rows answer under: the shared route id every navigation surface already uses. */
     const val TAB = "youtube"
+
+    /**
+     * The sign-in door, carried as one item so a surface that only knows how to draw tiles can still offer
+     * it. Its type is what a page routes on: it opens ScenixTube's code-entry flow, never a clip.
+     */
+    const val SIGNIN_ID = "scenix-tube-signin"
+    const val SIGNIN_TYPE = "signin"
 
     /** One band as the shelf layer wants it, with the note that explains what the band really is. */
     data class Band(val row: BrowseRow, val note: String)
@@ -42,6 +50,14 @@ object TubeRows {
         backdrop = card.thumb.ifBlank { null },
     )
 
+    /** Whether this television is presenting the Kids home, which has no Google account door at all. */
+    fun kidsSurface(ctx: Context): Boolean = try {
+        (ctx.applicationContext as? ScenixApp)?.ctx?.theme?.homeLayout?.family ==
+            HomeLayoutSpec.Family.KIDS
+    } catch (t: Throwable) {
+        false
+    }
+
     /** The categories YouTube will actually answer for, so a zone asks for the same list the tube page does. */
     fun categories(ctx: Context): List<String> = try {
         YouTubeTubePlugin(ctx).feedCategories()
@@ -60,6 +76,23 @@ object TubeRows {
             out += Band(
                 BrowseRow("continue", "Keep watching", "poster", cont.map { itemOf(it) }),
                 "Picks up where this television left off",
+            )
+        }
+        // The account door sits with the local bands rather than after Google's, because signing in is the
+        // one thing that changes what Google will answer at all — and a shelf that only appears once the
+        // network agrees would be a door that locks itself. A Kids profile gets no door, exactly as the
+        // tube page withholds its plate: the household's adult-content rule already governs those shelves.
+        if (!TubeAuth.isSignedIn(ctx) && !kidsSurface(ctx)) {
+            out += Band(
+                BrowseRow(
+                    "signin", "ScenixTube account", "poster",
+                    listOf(Item(
+                        identity = SIGNIN_ID, type = SIGNIN_TYPE,
+                        title = "Sign in with your Google account",
+                    )),
+                    1,
+                ),
+                "Google's code-entry sign-in, run on this television",
             )
         }
         for ((key, label, prefKey) in listOf(

@@ -168,6 +168,13 @@ class YouTubeActivity : Activity() {
     // ---- sign-in, in the rails ---------------------------------------------------------------------
     /** The plate a viewer presses for a code, and the sheet a code turns into. */
     private var signInPlate: TextView? = null
+    /** Whether this launch came in through the account door, and whether that has been honoured yet. */
+    private var signInRequested = false
+    private var signInHonoured = false
+    private var searchRequested = false
+    private var searchHonoured = false
+    /** True when the console shelf page opened this page as its ScenixTube zone. */
+    private var enteredFromZone = false
     private var signInQr: ImageView? = null
     private var signInCodeView: TextView? = null
     /** The line naming where to type the code, rewritten from whatever address Google hands back. */
@@ -319,6 +326,9 @@ class YouTubeActivity : Activity() {
         intent?.getStringExtra(EXTRA_CLIENT_ID)?.takeIf { it.isNotBlank() }?.let {
             TubeAuth.setClientId(this, it)
         }
+        signInRequested = intent?.getBooleanExtra(EXTRA_SIGN_IN, false) == true
+        searchRequested = intent?.getBooleanExtra(EXTRA_ASK_SEARCH, false) == true
+        enteredFromZone = intent?.getStringExtra(EXTRA_ENTRY) == ENTRY_ZONE
         val raw = intent?.getStringExtra(EXTRA_URL).orEmpty()
         if (raw.isBlank()) showBrowse() else playLink(raw, intent?.getStringExtra(EXTRA_TITLE).orEmpty())
     }
@@ -504,8 +514,22 @@ class YouTubeActivity : Activity() {
         loadLocalRails()
         loadCategoryRails()
         loadAccountRails()
+        window.decorView.post { refreshTubeRail() }
+        // The account door: land on the plate and ask Google for the code straight away, so someone who
+        // pressed "Sign in" is not left hunting for a row they have already chosen.
+        if (searchRequested && !searchHonoured) {
+            searchHonoured = true
+            Log.i(TAG, "tube-nav: the page was opened at its search line")
+            window.decorView.post { if (!isFinishing && !isDestroyed) askSearch() }
+        }
+        if (signInRequested && !signInHonoured) {
+            signInHonoured = true
+            Log.i(TAG, "tube-auth: the page was opened at its sign-in plate")
+            window.decorView.post { if (!isFinishing && !isDestroyed) signInPress() }
+        }
         if (query.isNotBlank()) renderFeed() else setNote(lastNote)
-        showBackHintOnce()
+        if (enteredFromZone) Log.i(TAG, "tube-nav: opened as a room of the console; BACK returns there")
+        else showBackHintOnce()
     }
 
     // ---- the home shell this page borrows ----------------------------------------------------
@@ -521,13 +545,56 @@ class YouTubeActivity : Activity() {
      * gate the top bar — so ScenixTube can never show a thinner or a fatter menu than home.
      */
     private fun buildTubeRail(shell: FrameLayout) {
-        val rail = LeftRail(this, app,
-            LeftRail.doors(tubeGames, tubeLive).map { door ->
-                LeftRail.Entry(door.label, door.iconRes, door.route) { tubeGoTab(door.route) }
-            })
+        val rail = LeftRail(this, app, tubeRailEntries())
         leftRail = rail
         shell.addView(rail, FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+    }
+
+    /**
+     * The panel follows the room it is standing in. Everywhere else in Scenix the panel lists the
+     * household's doors; inside ScenixTube it lists this section's own rows — the shelves the page really
+     * shows, the search line, and one named way back to Scenix home. Same [LeftRail] component, same row
+     * treatment, a different door set: one wheel, two contexts.
+     */
+    private fun tubeRailEntries(): List<LeftRail.Entry> {
+        val out = ArrayList<LeftRail.Entry>()
+        out += LeftRail.Entry(
+            if (enteredFromZone) "Back to Scenix home" else "Scenix home",
+            R.drawable.ic_rail_home, "home") { goScenixHome() }
+        out += LeftRail.Entry("Search ScenixTube", R.drawable.ic_nav_search, "search") { askSearch() }
+        for (key in railOrder()) {
+            // A band that answered nothing gets no row here either: a destination that goes nowhere is the
+            // one thing a panel must never offer.
+            if (railBands[key]?.visibility != View.VISIBLE) continue
+            out += LeftRail.Entry(railLabel(key), R.drawable.ic_rail_youtube, key) { jumpToBand(key) }
+        }
+        return out
+    }
+
+    /** The way out of this section, drawn from the same test the hub uses to hand itself over. */
+    private fun goScenixHome() {
+        val console = app.theme.homeLayout.hero == HomeLayoutSpec.Hero.FOCUSED_HUB
+        Log.i(TAG, "tube-nav: leaving ScenixTube for ${(if (console) "ShelfActivity" else "BrowseActivity")}")
+        if (console) {
+            startActivity(
+                Intent(this, ShelfActivity::class.java)
+                    .putExtra(ShelfActivity.EXTRA_PROFILE, profileId)
+                    .putExtra(ShelfActivity.EXTRA_ZONE, ShelfActivity.ZONE_HOME)
+            )
+        } else {
+            startActivity(
+                Intent(this, BrowseActivity::class.java)
+                    .putExtra(BrowseActivity.EXTRA_TAB, "home")
+                    .putExtra(BrowseActivity.EXTRA_PROFILE, profileId)
+            )
+        }
+        finish()
+    }
+
+    /** Re-draw the panel's rows as bands answer, keeping the open/closed state and the page underneath. */
+    private fun refreshTubeRail() {
+        leftRail?.setEntries(tubeRailEntries())
     }
 
     private fun tubeTopBar(): View {
@@ -1102,17 +1169,15 @@ class YouTubeActivity : Activity() {
     /**
      * The playback half: a 16:9 surface, Scenix-drawn controls over it, and the rails under it.
      *
-     * This is the answer to "the playable area looks temporary". Measured on the BRAVIA at a 1920x1080
-     * window with the theme scale at 1.5, the old layout gave the PlayerView the whole width and pushed a
-     * 353 px band out of its bottom, so the view was 1920x727 while
-     * [AspectRatioFrameLayout.RESIZE_MODE_FIT] letterboxed the picture down to 1292x727 — 314 px of dead
-     * black on each side — and the band's own cards ran off the bottom of the screen.
+     * Measured history, kept honest: an older arrangement gave the PlayerView the whole width but pushed a
+     * 353 px band out of its bottom, so the view measured 1920x727 and
+     * [AspectRatioFrameLayout.RESIZE_MODE_FIT] letterboxed the picture to 1292x727 — 314 px of dead black
+     * on each side — while the band's cards ran off the bottom of the screen.
      *
-     * The new geometry takes the picture first: the surface is exactly 16:9 and as tall as the window
-     * allows once one rail band is left under it, so the view rect and the picture rect are the same box
-     * (1550x870 here, plus 44 percent of picture area). Everything else is drawn OVER that box — title,
-     * transport, menus — and the rails get the strip that remains, scrolling on their own. Both boxes are
-     * logged (`tube-geo`) so the change can be checked from logcat, not only from a screenshot.
+     * The current arrangement gives the surface the entire window and draws everything else over it, the
+     * rail strip included (it lives inside the chrome that fades away). Two log lines make any remaining
+     * black band attributable rather than arguable: `tube-geo` prints the window and the surface as laid
+     * out, `tube-fit` prints the clip's own frame size beside the view that received it.
      */
     private fun openPlayer(queue: List<YtStream>, title: String, videoId: String = "",
         card: YtCard? = null, startAt: Long = -1L,
@@ -1157,6 +1222,15 @@ class YouTubeActivity : Activity() {
                 override fun onPlaybackStateChanged(state: Int) {
                     if (state == Player.STATE_ENDED) onVideoEnded()
                 }
+
+                override fun onVideoSizeChanged(size: androidx.media3.common.VideoSize) {
+                    // A black band on screen is either this clip's own frame or this layout's doing, and one
+                    // line says which: the clip's real pixels against the surface that received them.
+                    val sar = "%.3f".format(size.pixelWidthHeightRatio)
+                    Log.i(TAG, "tube-fit: video=${size.width}x${size.height} sar=$sar " +
+                        "view=${playerView?.width ?: 0}x${playerView?.height ?: 0}")
+                }
+
             })
         } else {
             playQueue = queue
@@ -1569,6 +1643,7 @@ class YouTubeActivity : Activity() {
         band.addView(rail, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         railBands[key] = band
+        refreshTubeRail()
         return band
     }
 
@@ -3039,9 +3114,18 @@ class YouTubeActivity : Activity() {
      */
     private class WindowedHttp(private val userAgent: String) : DataSource.Factory {
 
+        init {
+            // Proof that a progressive copy really is being pulled through here rather than through the
+            // plain factory: the window policy is announced when the player builds its source.
+            Log.i(TAG, "tube-net: this copy is served in windows of ${WINDOW_BYTES / (1024 * 1024)} MiB")
+        }
+
         override fun createDataSource(): DataSource = Source()
 
         private inner class Source : HttpDataSource {
+
+            /** How many requests this source has described; enough to see the pattern, not flood logcat. */
+            private var opens = 0
 
             private val inner = DefaultHttpDataSource.Factory()
                 .setUserAgent(userAgent)
@@ -3057,7 +3141,48 @@ class YouTubeActivity : Activity() {
                     dataSpec.buildUpon().setLength(WINDOW_BYTES).build()
                 } else dataSpec
 
-            override fun open(dataSpec: DataSpec): Long = inner.open(bounded(dataSpec))
+            override fun open(dataSpec: DataSpec): Long {
+                // The whole argument about this address is what was actually put on the wire, so say it:
+                // whether the caller left the window unstated, what we sent instead, and how Google answered.
+                // Only host and path are named — the query carries the signature, which is nobody's business
+                // in a log and changes nothing about the diagnosis.
+                val askedUnbounded = dataSpec.length == C.LENGTH_UNSET.toLong()
+                val spec = bounded(dataSpec)
+                val from = spec.position
+                val to = if (spec.length == C.LENGTH_UNSET.toLong()) -1 else from + spec.length - 1
+                val range = "bytes=$from-" + if (to < 0) "" else to.toString()
+                val where = targetOf(dataSpec.uri)
+                opens += 1
+                val res: Long
+                try {
+                    res = inner.open(spec)
+                } catch (t: Throwable) {
+                    if (opens <= LOG_LIMIT) Log.w(TAG,
+                        "tube-net: GET $where $range (caller left the window " +
+                            (if (askedUnbounded) "unstated, closed it" else "already stated") +
+                            ") refused: ${t.javaClass.simpleName} code=${refusedCode(t)}")
+                    throw t
+                }
+                if (opens <= LOG_LIMIT) Log.i(TAG,
+                    "tube-net: GET $where $range (window " +
+                        (if (askedUnbounded) "closed by ScenixTube" else "stated by the player") +
+                        ") -> ${inner.responseCode} bytes=${if (res < 0) "?" else res} " +
+                        "served=${header("Content-Range")}")
+                return res
+            }
+
+            private fun header(name: String): String =
+                inner.responseHeaders[name]?.firstOrNull() ?: "-"
+
+            /** The answer Google gave, when the failure carries one, so a 403 is named as a 403. */
+            private fun refusedCode(t: Throwable): Int = when (t) {
+                is HttpDataSource.InvalidResponseCodeException -> t.responseCode
+                else -> -1
+            }
+
+            /** Host and path of a signed address, with its signature query left out on purpose. */
+            private fun targetOf(uri: android.net.Uri?): String =
+                uri?.let { "${it.host.orEmpty()}${it.path.orEmpty()}" } ?: "(no address)"
 
             override fun read(buffer: ByteArray, offset: Int, length: Int): Int =
                 inner.read(buffer, offset, length)
@@ -3085,7 +3210,18 @@ class YouTubeActivity : Activity() {
         const val EXTRA_PROFILE = "profile"
         /** Command-line override for the OAuth client id, used only by the sign-in probe. */
         const val EXTRA_CLIENT_ID = "tube_client_id"
+        /** Open this page already at its sign-in plate, which is what the console zone's door asks for. */
+        const val EXTRA_SIGN_IN = "tube_signin"
+        /** Open this page already at its search line, which is what the tube panel's Search row asks for. */
+        const val EXTRA_ASK_SEARCH = "tube_search"
+        /** How the viewer reached this page: as a room of the console shelf page, or on its own. The word
+         *  decides what BACK and the panel's way out promise, so the two entries never leak into each other. */
+        const val EXTRA_ENTRY = "tube_entry"
+        const val ENTRY_ZONE = "zone"
+        const val ENTRY_PAGE = "page"
         private const val TAG = "ScenixTube"
+        /** How many of one source's requests get described before the log is left to the failure lines. */
+        private const val LOG_LIMIT = 16
         private const val MODE_BROWSE = 0
         private const val MODE_PLAYER = 1
         /** How many copies of a video one press is allowed to try before giving up honestly. */

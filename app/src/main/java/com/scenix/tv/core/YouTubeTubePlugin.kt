@@ -621,7 +621,18 @@ class YouTubeTubePlugin(private val appContext: android.content.Context) {
             Log.w(TAG, "tube: parse failed", t)
         }
 
-        video.sortByDescending { rank(it) }
+        // Whether this answer carries a separate track to merge sound from decides what is worth trying
+        // first: without one, an adaptive picture would play in silence.
+        val companion = audioUrl.isNotBlank()
+        video.sortByDescending { rank(it, companion) }
+        if (companion && video.any { it.hasAudio } && video.firstOrNull()?.hasAudio != true) {
+            Log.i(TAG, "tube: a copy that carries its own sound is available; the silent-adaptive tier " +
+                "stays ahead of it only because a matching audio track came with the answer")
+        }
+        if (!companion && video.any { it.muxedItag }) {
+            Log.i(TAG, "tube: no separate audio track in this answer, so the copies that carry their own " +
+                "sound lead the queue")
+        }
         return Parsed(video, audioUrl, status, reason)
     }
 
@@ -662,7 +673,8 @@ class YouTubeTubePlugin(private val appContext: android.content.Context) {
      * is penultimate, above only a ciphered muxed copy. The quality bonus stays small (height/10) so
      * a bigger number can never outvote a tier.
      */
-    private fun rank(s: Stream): Double {
+    /** [audioCompanion] = this answer also carries a separate audio track to merge with a silent picture. */
+    private fun rank(s: Stream, audioCompanion: Boolean = true): Double {
         var v = when {
             s.manifest && !s.ciphered -> 9000.0
             !s.ciphered && !s.muxedItag -> 7000.0 + codecRank(s.codec)
@@ -674,6 +686,10 @@ class YouTubeTubePlugin(private val appContext: android.content.Context) {
         // A licence-guarded copy needs a key server this build does not run, so it sits below every clear
         // one it might otherwise outvote on picture size.
         if (s.drm) v -= 4000.0
+        // A picture with nothing to merge its sound from is a silent film nobody chose. The muxed floor —
+        // one file, picture and sound together — outranks it; best picture leads again only when the answer
+        // really did include an audio track to pair with it.
+        if (!s.hasAudio && !audioCompanion) v -= 5000.0
         v += (s.height.coerceAtMost(2160) / 10.0)
         if (s.fps >= 60) v += 2.0
         if (s.bitrate > 0) v += Math.log1p(s.bitrate / 1_000_000.0)
