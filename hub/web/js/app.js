@@ -991,6 +991,15 @@ async function boot() {
   // ?profile=<id> opens a page as a specific person. The launcher and the native shell hand a deep link
   // over with it, and a PIN-gated profile still has to be unlocked.
   const wanted = q.get('profile');
+  /* A phone browser reloads this page on its own — pull-to-refresh, a tab the OS evicted and brought
+     back, the swipe-back gesture landing on the picker entry the gate pushed into history. `setProfile`
+     already remembers who chose (localStorage `scenix.profile`); this is where that memory is honoured,
+     so a reload resumes the person instead of pushing them back through the row of faces. A profile that
+     asks for a PIN is deliberately not restored: the gate stays in front of a locked person. */
+  if (!wanted && !state.session.profile) {
+    const remembered = state.profileById(state.lastProfileId());
+    if (remembered && !state.isLocked(remembered)) setProfile(remembered);
+  }
   const gated = route.name === 'home' || GATE_SCREENS.indexOf(route.name) >= 0;
   const needsProfilePicker = gated && !state.session.profile && !wanted;
 

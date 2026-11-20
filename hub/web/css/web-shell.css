@@ -265,6 +265,24 @@
   .settings-pane .li { min-height: calc(var(--touch-min) + 12px); }
   .settings-pane .chip { min-height: 40px; }
   .keys .key, .p9 .key { min-height: var(--touch-min); }
+  /* Measured at 390x844 on the live hub: the viewer's whole control row — Resume, Skip intro, episode
+     next, audio and subtitle picks — is `.ply-chip`, whose TV padding lands at 36 px tall, the shortest
+     targets anywhere in the app. The "more" toggle under a collapsed page subtitle is 34 px wide. Both are
+     floors only: the pack still draws the chip, its colour and its radius. */
+  .ply-chip { min-height: var(--touch-min); display: inline-flex; align-items: center; justify-content: center; }
+  .sub-more { min-width: var(--touch-min); min-height: var(--touch-min); }
+  /* Measured at 390x844: the transport row is six fixed-diameter circles inside a flex line, and the line was
+     narrower than their authored total, so every button shrank on the main axis only — Play came out
+     30 x 56 and Rewind / Forward 24 x 48, tall ellipses with clipped icons. `flex: none` returns each one to
+     the diameter its pack authored; wrapping keeps the row on screen when a pack authors a wide set. */
+  .ply-bar .pbtns { flex-wrap: wrap; }
+  .pbtn { flex: none; }
+  /* The menu chips ride in the same flex line as the transport circles, and that line is wider than a phone:
+     measured at 390x844 the Subtitles / Audio / Speed group ran off the right edge, so the last control a
+     viewer wants mid-film was not on screen. The chip group takes the next row, wraps inside it, and the
+     hairline divider stops dividing two things that are no longer side by side. */
+  .ply-bar .ply-right { flex: 1 1 100%; min-width: 0; flex-wrap: wrap; }
+  .ply-bar .ply-div { display: none; }
 
   /* A scroll region with no visible bar reads as a page that does not scroll. */
   .screen, .settings-rail, .settings-pane, .wlist { scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
@@ -313,40 +331,44 @@
     /* index.html asks for `viewport-fit=cover`, so y=0 is under the status bar. Every screen reserves room
        for the bar through `--nav-h`; putting the inset in the token moves the whole page with it instead of
        shifting the bar alone out of step with the content under it. */
-    --gutter: clamp(14px, 4vw, 34px) !important;
-    --row-gap: clamp(18px, 5vw, 44px) !important;
-    --nav-h: calc(clamp(52px, 14vw, 62px) + env(safe-area-inset-top, 0px)) !important;
+    --gutter: clamp(14px, 4vw, var(--theme-space-gutter, calc(34px * var(--s)))) !important;
+    --row-gap: clamp(18px, 5vw, var(--theme-space-row-gap, calc(44px * var(--s)))) !important;
+    --nav-h: calc(clamp(52px, 14vw, var(--theme-space-nav-height, calc(62px * var(--s)))) + env(safe-area-inset-top, 0px)) !important;
     --touch-min: 44px;
-    --modal-w: min(92vw, calc(780px * var(--s))) !important;
+    --modal-w: min(92vw, var(--theme-type-modal-width, calc(780px * var(--s)))) !important;
 
     /* Display type shrinks with the viewport but never below what a phone can read; body text gets a floor
-       only, so a theme that ships larger type keeps it. The right-hand term is app.css's authored default,
-       which is also what each token falls back to, so no size here can exceed what the theme asked for. */
-    --t-brand: max(20px, calc(34px * var(--s))) !important;
-    --t-nav: max(14px, calc(22px * var(--s))) !important;
-    --t-mark: min(max(26px, 7vw), calc(40px * var(--s))) !important;
-    --t-h1: min(max(30px, 8.5vw), calc(104px * var(--s))) !important;
-    --t-h2: min(max(22px, 6vw), calc(56px * var(--s))) !important;
-    --t-h3: min(max(18px, 4.6vw), calc(34px * var(--s))) !important;
-    --t-sub: max(14.5px, calc(24px * var(--s))) !important;
-    --t-mat: max(13px, calc(26px * var(--s))) !important;
-    --t-button: max(15.5px, calc(26px * var(--s))) !important;
-    --t-chip: max(13.5px, calc(20px * var(--s))) !important;
-    --t-row-title: min(max(17px, 4.4vw), calc(32px * var(--s))) !important;
-    --t-explore: max(13.5px, calc(18px * var(--s))) !important;
-    --t-caption: max(13.5px, calc(19px * var(--s))) !important;
-    --t-meta: max(12.5px, calc(17px * var(--s))) !important;
-    --t-badge: max(12px, calc(15px * var(--s))) !important;
-    --t-li: max(15.5px, calc(22px * var(--s))) !important;
-    --t-li-meta: max(13px, calc(20px * var(--s))) !important;
-    --t-readout: max(14px, calc(20px * var(--s))) !important;
+       only, so a theme that ships larger type keeps it. The measure is the pack's own token — `--theme-*`,
+       written by js/theme.js from the same theme file the television renders — and the literal in each
+       fallback is app.css's authored default, used only when a pack says nothing about that measure. A
+       literal here instead of the token is how a narrow window stopped being this household's theme: every
+       pack got one shared size scale (the Kids pack's 24 px captions drawn at 19, the Game pack's 84 px
+       display allowed to run past its own ceiling) while the television kept its numbers. */
+    --t-brand: max(20px, var(--theme-type-brand, calc(34px * var(--s)))) !important;
+    --t-nav: max(14px, var(--theme-type-nav, calc(22px * var(--s)))) !important;
+    --t-mark: min(max(26px, 7vw), var(--theme-type-nmark, calc(40px * var(--s)))) !important;
+    --t-h1: min(max(30px, 8.5vw), var(--theme-type-h1, calc(104px * var(--s)))) !important;
+    --t-h2: min(max(22px, 6vw), var(--theme-type-h2, calc(56px * var(--s)))) !important;
+    --t-h3: min(max(18px, 4.6vw), var(--theme-type-h3, calc(34px * var(--s)))) !important;
+    --t-sub: max(14.5px, var(--theme-type-sub, calc(24px * var(--s)))) !important;
+    --t-mat: max(13px, var(--theme-type-mat-line, calc(26px * var(--s)))) !important;
+    --t-button: max(15.5px, var(--theme-type-button, calc(26px * var(--s)))) !important;
+    --t-chip: max(13.5px, var(--theme-type-chip, calc(20px * var(--s)))) !important;
+    --t-row-title: min(max(17px, 4.4vw), var(--theme-type-row-title, calc(32px * var(--s)))) !important;
+    --t-explore: max(13.5px, var(--theme-type-explore, calc(18px * var(--s)))) !important;
+    --t-caption: max(13.5px, var(--theme-type-caption, calc(19px * var(--s)))) !important;
+    --t-meta: max(12.5px, var(--theme-type-meta, calc(17px * var(--s)))) !important;
+    --t-badge: max(12px, var(--theme-type-badge, calc(15px * var(--s)))) !important;
+    --t-li: max(15.5px, var(--theme-type-li, calc(22px * var(--s)))) !important;
+    --t-li-meta: max(13px, var(--theme-type-li-meta, calc(20px * var(--s)))) !important;
+    --t-readout: max(14px, var(--theme-type-readout, calc(20px * var(--s)))) !important;
     /* A field under 16 px makes iOS focus the control and zoom the page, which then stays zoomed. */
-    --t-field: max(16px, calc(22px * var(--s))) !important;
-    --t-profile: max(18px, calc(32px * var(--s))) !important;
-    --t-key: max(22px, calc(48px * var(--s))) !important;
-    --t-panel-title: max(17px, calc(26px * var(--s))) !important;
-    --t-panel-row: max(15px, calc(23px * var(--s))) !important;
-    --t-panel-note: max(13px, calc(18px * var(--s))) !important;
+    --t-field: max(16px, var(--theme-type-search-field, calc(22px * var(--s)))) !important;
+    --t-profile: max(18px, var(--theme-type-profile-name, calc(32px * var(--s)))) !important;
+    --t-key: max(22px, var(--theme-type-key, calc(48px * var(--s)))) !important;
+    --t-panel-title: max(17px, var(--theme-type-panel-title, calc(26px * var(--s)))) !important;
+    --t-panel-row: max(15px, var(--theme-type-panel-row, calc(23px * var(--s)))) !important;
+    --t-panel-note: max(13px, var(--theme-type-panel-note, calc(18px * var(--s)))) !important;
 
     /* One column count drives every rail, grid and wall at this width, so a card can never be wider than
        the screen that is showing it. `--m-w` is the resulting tile width. */
@@ -507,6 +529,15 @@
   .screen.home .home-owned-nav .home-owned-brand { display: none; }
   .screen.home .home-owned-nav .home-owned-sections { flex: 1 1 auto; min-width: 0; }
   .screen.home .home-owned-nav .home-owned-utilities { flex: none; }
+  /* Measured at 390x844 under the shipped scenix-ps5 pack: the utility group (profile, list, settings — each
+     already at the 44 px thumb floor) takes 191 px of the bar, which leaves the section strip 162 px for a
+     251 px list. "Series" ends half behind the profile avatar and nothing says the row continues, so four of
+     the six destinations read as missing. A fade on the strip's trailing edge is the whole fix: no pixels are
+     taken from either group, the geometry is unchanged, and the cut now reads as "swipe". */
+  .screen.home .home-owned-nav .home-owned-sections {
+    -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 26px), rgba(0, 0, 0, 0));
+    mask-image: linear-gradient(90deg, #000 calc(100% - 26px), rgba(0, 0, 0, 0));
+  }
 
   /* The first shelf slides up under the billboard so its heading reads as part of the artwork. That needs the
      artwork to have room to give: ps5 pulls 36 canvas px, the base sheet 60. Against a capped hero the shelf
@@ -686,7 +717,7 @@
 @media (max-width: 900px) {
   .ply-ghost { font-size: max(14px, calc(30px * var(--s))); }
   .ply-title .pt { font-size: max(14px, calc(30px * var(--s))); }
-  body.kids .row > h3 { font-size: max(14px, calc(30px * var(--s))); }
+  body.kids .row > h3 { font-size: max(14px, var(--t-row-title), calc(30px * var(--s))); }
   .episodes.h .ep .epn { font-size: max(14px, calc(26px * var(--s))); }
   .p9 .key { font-size: max(14px, calc(26px * var(--s))); }
   .padd-fact > h3 { font-size: max(14px, calc(26px * var(--s))); }

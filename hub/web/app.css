@@ -1157,13 +1157,19 @@ body.booted .pwrap .avatar .a {
 /* ==========================================================================
    Kids mode
    ========================================================================== */
-body.kids { --bg: #0f1a2e; }
-body.kids .screen { background: linear-gradient(180deg, #1b2a4a, #0f1a2e 70%); }
-body.kids .nav { background: rgba(0, 0, 0, .35); height: calc(110px * var(--s)); }
-body.kids .nav.solid { background: rgba(10, 18, 32, .96); }
+/* A kid chose this page, so the type turns up and the art softens — but the canvas stays the active
+   pack's. The navy pair these rules used to carry (`#0f1a2e`, `#1b2a4a`) existed only here: on the
+   television a Kids profile renders in whatever pack the household picked, and on the web it silently
+   switched to a sixth theme of its own. Everything below is now derived from the pack's tokens, with
+   `--kids` (the pack's own playful accent, present in all five) as the one thing that reads as "kid". */
+body.kids .screen {
+  background: linear-gradient(180deg, color-mix(in srgb, var(--surface) 74%, var(--bg)), var(--bg) 70%);
+}
+body.kids .nav { background: color-mix(in srgb, var(--bg) 65%, transparent); height: calc(110px * var(--s)); }
+body.kids .nav.solid { background: color-mix(in srgb, var(--bg) 96%, var(--surface)); }
 body.kids .brand { color: var(--kids); }
-body.kids .row > h3 { font-size: calc(30px * var(--s)); font-weight: 800; }
-body.kids .card .art { border-radius: calc(14px * var(--s)); }
+body.kids .row > h3 { font-size: max(var(--t-row-title), calc(30px * var(--s))); font-weight: 800; }
+body.kids .card .art { border-radius: var(--r-card); }
 body.kids .card.foc { box-shadow: 0 0 0 var(--ring-w) var(--focus-ring), 0 0 0 calc(9px * var(--s)) var(--kids), 0 calc(18px * var(--s)) calc(34px * var(--s)) rgba(0, 0, 0, .55); }
 .kids-tag { display: inline-flex; align-items: center; gap: calc(10px * var(--s)); background: var(--kids); color: #132339; font-weight: 800; padding: calc(10px * var(--s)) calc(20px * var(--s)); border-radius: 999px; font-size: var(--t-chip); }
 .kids-tag .ico { width: calc(22px * var(--s)); height: calc(22px * var(--s)); }
