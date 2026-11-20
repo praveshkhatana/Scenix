@@ -914,9 +914,6 @@ class YouTubeTubePlugin(
     private fun manifestCiphered(url: String): Boolean =
         url.contains("signature=") || url.contains("sig=")
 
-    /** Innertube's video-type search filter, in the form its JSON `params` field takes. */
-    private val SAFE_SEARCH_PARAMS = "EgIQAQ%3D%3D"
-
     /** True for the two bands that are children: preschool and 7-12. */
     private val childBand: Boolean
         get() = gate.band == TubeProfile.Band.PRESCHOOL || gate.band == TubeProfile.Band.CHILD
@@ -1052,10 +1049,10 @@ class YouTubeTubePlugin(
             val body = JSONObject()
                 .put("context", contentContext(client, ""))
                 .put("query", q)
-            // Video-type search for a child's profile, sent as Innertube's `params`; the same token SmartTube's
-            // filter table uses. A client that ignores the field answers unfiltered rather than failing, so
-            // this can only ever narrow what comes back.
-            if (childBand) body.put("params", SAFE_SEARCH_PARAMS)
+            // Video-type search for a child's band, sent as Innertube's `params`. The token and the bands it
+            // applies to are [TubeProfile.searchParams]'s decision, not a network detail: a client that ignores
+            // the field answers unfiltered rather than failing, so this can only ever narrow what comes back.
+            TubeProfile.searchParams(gate.band)?.let { body.put("params", it) }
             val payload = postJson("search", body, client) ?: continue
             val cards = parseCards(payload, limit, "search")
             if (cards.isNotEmpty()) return cards

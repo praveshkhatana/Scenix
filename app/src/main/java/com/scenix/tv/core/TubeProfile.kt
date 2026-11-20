@@ -41,6 +41,20 @@ object TubeProfile {
     enum class Band { PRESCHOOL, CHILD, TEEN, ADULT }
 
     /**
+     * Innertube's video-type `params` token — the same one SmartTube's filter table uses — that narrows a
+     * search answer to videos. Lives here, beside the band it belongs to, because "which content type may
+     * this person search for" is the profile's decision and not a network detail: putting it in the plugin
+     * buried it in a class that cannot be tested without the internet.
+     *
+     * `null` means send nothing, which is what a Teen and an Adult get. A client that ignores the field
+     * simply answers unfiltered rather than failing, so this can only ever narrow what comes back.
+     */
+    fun searchParams(band: Band): String? =
+        if (band == Band.PRESCHOOL || band == Band.CHILD) VIDEO_TYPE_PARAMS else null
+
+    private const val VIDEO_TYPE_PARAMS = "EgIQAQ%3D%3D"
+
+    /**
      * One answer to "who is watching", read by every tube decision. [ageYears] is the hub's own number for
      * this person when it has one; [kids] is the hub's kids flag, which decides the surface rules when no age
      * was ever set; [languages] are the profile's preferences, carried so a later ask can honour them the way

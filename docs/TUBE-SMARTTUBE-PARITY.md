@@ -188,3 +188,33 @@ Net position, stated once so nobody re-litigates it: inside the keyless-only rul
 360p and that is currently the ceiling**; clips whose whole soundtrack fits one allowance play up to 2160p. The
 only levers left are Google's own account/attestation path (ruled out by the owner) or executing BotGuard locally
 to mint a real PoToken, which the junk-`pot` evidence rates as unlikely to move this fence.
+
+### 6.3 The PoToken experiment is closed — a real BotGuard token does NOT move the fence (measured 2026-11-21)
+
+The owner chose this experiment ("Try the BotGuard PoToken experiment") and it was executed to a definitive
+negative, with a genuinely minted token rather than a guess. Full write-up lives in `/tmp/pot/NOTES.md` under
+"REAL PoToken"; raw request/response pairs in `/tmp/pot/logs/potreal_requests.log`.
+
+**What was done.** The complete BotGuard challenge path was executed locally, keyless:
+`/youtubei/v1/att/get` → `bgChallenge` → `GET https://www.google.com/js/th/<hash>.js` (the BotGuard VM) →
+`POST https://jnn-pa.googleapis.com/$rpc/google.internal.waa.v1.Waa/GenerateIT` → an integrity token with
+`ttl 43200s`. That token was then used to derive a PoToken the way the VM intends.
+
+**The verdict — paired measurements, not one-offs:**
+
+- Audio itag 251, window `bytes=1048576-2097151` (just past the ~1 MiB allowance): control → **403**; with
+  the real PoToken in `pot=` → **403**; with the real token in `ptkn=` → **403**. Shallow control
+  `bytes=0-4095` → 206 with and without the token.
+- Video itag 137, deep windows: same shape — 403 with the real token, 206 only inside the allowance.
+- Falsification probes: `&pot=AAAA`, the real token corrupted mid-string, and junk `ptkn` all returned
+  **byte-identical 206** bodies on a covered window. The server does not validate `pot`/`ptkn` on these
+  ANDROID-signed URLs at all — so even a perfect token cannot change what the fence serves.
+
+**Why this closes it.** A token that is ignored cannot lift the byte allowance. Deep HD on WEB/TVHTML5/MWEB
+clients would need SABR streaming or an authenticated session context, not a PoToken. Keyless long-form
+stays at muxed 360p (itag 18); the ceiling in §6.2 stands.
+
+**Bonus finding worth keeping.** The *challenge half* of BotGuard is freely reachable keyless — no Play
+Integrity, no SafetyNet, no registered ANDROID client id required (ANDROID/IOS are not in WEBPO_CLIENTS).
+If a future server-side component ever needs to mint attestation material, that ladder works without an
+account. It simply has no effect on these URLs' byte fence.

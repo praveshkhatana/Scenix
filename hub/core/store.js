@@ -346,7 +346,20 @@ class Store {
     const merged = new Map();
     for (const p of list) if (p && p.id) merged.set(String(p.id), p);
     for (const p of olist) if (p && p.id) merged.set(String(p.id), { ...merged.get(String(p.id)), ...p });
-    this._profiles = [...merged.values()];
+    // A record with no name and no band is not a person — it is an id nobody ever named, and painting it
+    // gave the household two "?" avatars it had no way to remove. Keeping it here means a bad write from any
+    // path (a test that shared a store, a hand-edited data file, an older build) degrades to a missing row
+    // rather than a visible defect, and it is named once in the log so the cause is findable.
+    const everyone = [...merged.values()];
+    const real = everyone.filter((p) => p && p.name != null && String(p.name).trim() !== '' && p.kind != null);
+    if (real.length !== everyone.length) {
+      const ghosts = everyone.filter((p) => !real.includes(p)).map((p) => String(p && p.id));
+      if (!this._warnedGhosts) {
+        this._warnedGhosts = true;
+        console.warn('profiles: ignored ' + ghosts.length + ' record(s) with no name and no band: ' + ghosts.join(', '));
+      }
+    }
+    this._profiles = real;
     return this._profiles;
   }
 
@@ -424,15 +437,27 @@ class Store {
    * Write a per-profile patch (prefs, rules, name…) into data/profiles.json, which is merged over
    * hub/profiles.json by id. This is how the app's Settings screen changes the hub's behaviour with
    * no code and no restart.
+   *
+   * An unknown id is refused, not invented. The old fallback here was `|| { id }`, which turned any
+   * id anyone cared to name — a test fixture's id, a stale edit from a reinstall, a typo — into a new
+   * household member written as bare `{id, prefs}` with no name and no band. Two of those stood on the
+   * television's Who's-watching screen as nameless "?" avatars, invented by a test that never meant to
+   * create anybody: `hub/test/_hub.mjs` seeds a temporary store, but the profile *store* still resolved
+   * to the living `hub/data/profiles.json`, so the fixtures touched the real household. A patch is an
+   * edit of a person who already exists; there is a profile editor for adding people, and a store that
+   * invents them from scratch is how the two looked like a bug in the app rather than in the data.
    */
   patchProfile(id, patch) {
     if (!id) return null;
     const slist = this.seedProfiles().list;
     const current = readJson(this.profilesFile, []);
     const clist = Array.isArray(current) ? current : Array.isArray(current.profiles) ? current.profiles : [];
-    const base = slist.find((p) => String(p.id) === String(id)) || clist.find((p) => String(p.id) === String(id)) || { id };
+    const known = slist.find((p) => String(p.id) === String(id)) || clist.find((p) => String(p.id) === String(id));
+    if (!known) {
+      return { error: `no such profile: ${id}` };
+    }
     const entry = clist.find((p) => String(p.id) === String(id)) || {};
-    const next = { ...entry, id: base.id, ...patch };
+    const next = { ...entry, id: known.id, ...patch };
     const out = clist.filter((p) => String(p.id) !== String(id));
     out.push(next);
     try {

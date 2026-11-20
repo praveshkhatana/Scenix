@@ -216,6 +216,13 @@ export function fixtureBytes(sizeBytes) {
  * scripts/check-client-torrent-handoff.mjs's free-space record look non-deterministic. And a gate that still
  * wants a specific household must name one: pass `profiles`, or seed `profiles.json` in DATA_DIR, because the
  * fallback is now the repo's own profiles file rather than somebody's living data.
+ *
+ * NOTE for whoever edits this: a `profileId` a gate invents is NOT a household member. The store refused to
+ * create one (hub/core/store.js `patchProfile`), and the TV showed the cost for one whole build: two nameless
+ * "?" avatars on the Who's-watching screen, written by `test/play-decision-ladder.mjs` and
+ * `test/audio-preference-user-data.mjs` when the profile store still resolved to hub/data/profiles.json even
+ * though DATA_DIR moved. `hub/test/profiles-write-guard.mjs` asserts both that a patch now fails and that no
+ * nameless record can come back out.
  */
 export async function bootHub({ env = {}, timeoutMs = 20000, deadlineMs = 60000, label = 'hub/test', profiles, seedFiles = {} } = {}) {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), `scenix-${label}-data-`));
