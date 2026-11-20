@@ -1269,7 +1269,21 @@ data class YtCard(
     val thumb: String,
     /** "channel · views · duration" — whatever this response happened to carry. */
     val meta: String,
-)
+) {
+    /**
+     * The address this card should actually paint.
+     *
+     * Six Continue tiles came up as empty dark plates on p27, and the app named the cause itself: six lines
+     * reading `poster: ? — this card carried no picture address at all`. Those entries are rebuilt from ids
+     * this television kept, and a saved id carries no poster URL — but every valid video id does have artwork
+     * on YouTube's public thumbnail host, which is the very host the rails already load from. Deriving it costs
+     * no extra request beyond the download the tile was going to make anyway, so an empty plate becomes a real
+     * poster instead of a hole in the shelf.
+     */
+    fun artwork(): String = thumb.ifBlank {
+        if (videoId.matches(Regex("^[A-Za-z0-9_-]{11}$"))) "https://i.ytimg.com/vi/$videoId/hqdefault.jpg" else ""
+    }
+}
 
 /** A feed answer: the cards, where they came from, and an honest reason when there are none. */
 data class YtFeed(

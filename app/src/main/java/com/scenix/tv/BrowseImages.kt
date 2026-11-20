@@ -32,8 +32,9 @@ object BrowseImages {
     private const val TAG = "ScenixImg"
     /** How many poster outcomes one run names in the log: enough to see the shape of a cold shelf, few
      *  enough that scrolling a hundred tiles cannot flood logcat. */
-    private const val LOG_LIMIT = 24
+    private const val LOG_LIMIT = 240
     @Volatile private var logged = 0
+    @Volatile private var suppressed = 0
 
     private val cache = object : LruCache<String, Bitmap>(48 * 1024 * 1024) {
         override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount
@@ -369,7 +370,16 @@ object BrowseImages {
      * volume.
      */
     private fun note(url: String, outcome: String) {
-        if (logged >= LOG_LIMIT) return
+        if (logged >= LOG_LIMIT) {
+            // Silence after a cap looks like a page with nothing wrong on it, so every sixtieth suppressed
+            // outcome says so out loud. The first cap of 24 swallowed the tube's own poster evidence behind
+            // the hub artwork that painted earlier on the same screen.
+            suppressed += 1
+            if (suppressed % 60 == 0) {
+                Log.i(TAG, "poster: $suppressed further outcomes after the first $LOG_LIMIT were not logged")
+            }
+            return
+        }
         logged += 1
         val host = try { URL(url).host } catch (t: Throwable) { "?" }
         Log.i(TAG, "poster: $host — $outcome")

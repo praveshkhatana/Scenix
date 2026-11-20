@@ -767,7 +767,7 @@ class YouTubeActivity : Activity() {
             bandOf[card.videoId] = "hero"
             out.add(Item(
                 identity = card.videoId, type = "video", title = card.title,
-                poster = card.thumb.ifBlank { null }, backdrop = card.thumb.ifBlank { null },
+                poster = card.artwork().ifBlank { null }, backdrop = card.artwork().ifBlank { null },
             ))
             if (out.size >= 8) break
         }
@@ -1095,7 +1095,7 @@ class YouTubeActivity : Activity() {
             bandOf[card.videoId] = "feed"
             Item(
                 identity = card.videoId, type = "video", title = card.title,
-                poster = card.thumb.ifBlank { null }, backdrop = card.thumb.ifBlank { null },
+                poster = card.artwork().ifBlank { null }, backdrop = card.artwork().ifBlank { null },
             )
         }
         rail.layoutManager = GridLayoutManager(this, columns())
@@ -1379,10 +1379,17 @@ class YouTubeActivity : Activity() {
         // band tall, scrolling on its own, stepping out with the transport so the film plays uninterrupted.
         // A host of its own so the list can still be rebuilt — signing in adds a row that did not exist a
         // second ago — without touching anything else in the overlay.
-        val drawer = FrameLayout(this).apply { clipChildren = false; clipToPadding = false }
+        //
+        // This host is the boundary, and it now clips. Measured on the set with p25 while the household was
+        // watching: the rails column grew taller than the strip it was given (`tube-chrome: rail strip bound`
+        // never once appeared in the log, because nothing had been measured yet when the strip was sized), and
+        // with clipping off the overflow painted straight over the film — six bands of tiles on top of a
+        // playing video, reported as "all tile cards are overlapping on the player screen". A band that cannot
+        // fit scrolls inside itself; it does not spill onto the picture.
+        val drawer = FrameLayout(this).apply { clipChildren = true; clipToPadding = false }
         railsHost = drawer
         drawer.addView(buildRails(), FrameLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         band.addView(drawer, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
             box.bandH + theme.space("listGap", 10f) * 2).apply {
@@ -1390,6 +1397,9 @@ class YouTubeActivity : Activity() {
         // Nothing has been measured yet at this instant, so the strip starts at its floor and is retaken from
         // the real bands as soon as this first layout pass finishes.
         drawer.post { fitRailBand() }
+        Log.i(TAG, "tube-chrome: ${railOrder().size} band(s) under the film, strip given " +
+            "${box.bandH + theme.space("listGap", 10f) * 2}px and clipping at its own edge — a rail that " +
+            "does not fit scrolls inside the strip instead of painting over the picture")
 
         // Menus open into this row instead of over a dialog, so the transport never moves under a thumb
         // that was already reaching for it.
@@ -1648,7 +1658,7 @@ class YouTubeActivity : Activity() {
         // One order, shared with the row provider a console-pack zone would later host, so the two can
         // never drift apart into two different ScenixTubes.
         return TubeRows.order(kids = kidsProfile(), signedIn = TubeAuth.isSignedIn(this),
-            categories = tube.feedCategories())
+            categories = tube.feedCategories(), player = mode == MODE_PLAYER)
     }
 
     /**
@@ -2114,8 +2124,8 @@ class YouTubeActivity : Activity() {
                 identity = card.videoId,
                 type = "video",
                 title = card.title,
-                poster = card.thumb.ifBlank { null },
-                backdrop = card.thumb.ifBlank { null },
+                poster = card.artwork().ifBlank { null },
+                backdrop = card.artwork().ifBlank { null },
                 // The tile draws its continue hairline from a ratio; the tube knows the ratio directly, so
                 // it is carried as one second of watched time scaled to it rather than pretending to a length.
                 progress = if (fraction > 0f)
@@ -2343,7 +2353,11 @@ class YouTubeActivity : Activity() {
 
     /** The category bands, asked off the UI thread and painted as each answer lands. */
     private fun loadCategoryRails() {
-        val wanted = tube.feedCategories().filter { it != "trending" }
+        // Only the bands actually standing on this screen are asked for. While a film plays the strip carries
+        // Up next alone, so the five category answers that used to be fetched regardless were five browse
+        // round trips competing for bandwidth with the clip being watched — and one of them surfaced on the
+        // screen as the bare word "timeout", which is a protocol word, not a sentence a viewer can act on.
+        val wanted = tube.feedCategories().filter { it != "trending" && railRails.containsKey(it) }
         val gen = ++railGen
         Thread({
             for (cat in wanted) {
@@ -2355,9 +2369,11 @@ class YouTubeActivity : Activity() {
                     if (isFinishing || isDestroyed || gen != railGen) return@runOnUiThread
                     if (railRails[cat] == null) return@runOnUiThread
                     renderRail(cat, answer.cards)
-                    setRailNote(cat, if (answer.cards.isEmpty())
-                        answer.error.ifBlank { "ScenixTube did not answer this one." }
-                    else feedSourceNote(labelFor(cat), answer.via))
+                    setRailNote(cat, if (answer.cards.isEmpty()) {
+                        val why = answer.error.ifBlank { "answered nothing" }
+                        Log.i(TAG, "tube: ${cat} band answered nothing: $why")
+                        "${labelFor(cat)} did not answer just now. Try again in a moment."
+                    } else feedSourceNote(labelFor(cat), answer.via))
                 }
             }
         }, "scenix-tube-rails").apply { isDaemon = true }.start()

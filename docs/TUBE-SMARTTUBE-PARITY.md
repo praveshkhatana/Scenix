@@ -113,3 +113,53 @@ treated as silent, so the copy carrying its own sound leads instead of stalling 
 (soundtrack ≤ ~1 MiB of Opus) therefore play 1440p/2160p anonymously; long ones currently fall to 360p.
 The open question that actually matters: can a television client mint the `attestation`/proof-of-origin token
 the ANDROID answer already names, without any account, and does replaying it lift the audio fence?
+
+### 6.2 The open question above is now answered — keyless, no token route (measured 2026-11-20)
+
+Probed keyless on this household's network with 37 `/youtubei/v1` POSTs and ~250 `googlevideo` GETs; every URL
+verbatim in `requests.log`. Scripts and full notes: `/tmp/pot/` (`NOTES.md`, `step1..step13`).
+
+**Verdict: a `pot` / `ptkn` token does not lift the sound-leg limit, and no keyless endpoint mints one.**
+Two independent kills:
+
+1. **Nothing to mint from.** `POST /youtubei/v1/{attestation/generate, attestation, get_pot, getPot, pot,
+   player/attestation, botguard, get_attestation}` → 404 empty. `GET /api/tvclient/{get_,}attestation` →
+   200 `text/html` (~935 KB SPA shell, not JSON). The ANDROID payload contains no `ptkn`/`tvclient` string at
+   all; the only thing it names is `attestation.playerAttestationRenderer.challenge`, which is a **JavaScript
+   challenge** — minting a real PoToken means executing Google's BotGuard locally (yt-dlp's `jsc`/bgutil-style
+   provider attaches it as `pot` and has no HTTP mint endpoint either).
+2. **The CDN ignores the token on these signed URLs anyway.** Same signed URL, same run, audio itag 251
+   (`clen=5956710`), window `bytes=1048576-2097151`: control → 403; with `&pot=<challenge answer b>` → 403;
+   `&ptkn=<same>` → 403; `&pot=<the spc minted inside that very player response>` → 403; challenge `hh` variant
+   → 403; control again at the end of the run → 403 (so it is not expiry or luck). And the fence is not
+   suspicious of junk: muxed itag 18 answers 206 with `&pot=AAAAgarbage` exactly as it does without it, and
+   its last 4 KiB (`bytes=17489371-17493466`) serves 206 — unlimited, which is why 360p muxed is the floor
+   this product plays today.
+
+**The fence's real shape** (better model than "first megabyte", and it drives what a client may do):
+each signed URL carries a **contiguous allowance starting at offset 0**, whose size depends on leg type,
+client, clip and edge — adaptive audio ≈ 0.75–1 MiB (measured 206 at `0-262143`, `262144-524287`,
+`524288-786431`, then 403 at `786432-1048575` in 256 KiB steps), a 1080p video-only leg ≈ 12–16 MiB (206
+through `8388608-12582911`, 403 at `12582912-16777215`). It resets per fresh player ask. Refusal semantics to
+code against: a window reaching past the allowance → **403 with empty body and no `Content-Range`**; a window
+starting past the real length → **416 with `Content-Range: bytes */<clen>`**, which proves a full-length
+resource and must not be read as truncation. Do **not** strip `spc`, `sig` or `lsig` when resuming: removing
+any one of them turns a 206 into a 403. Choosing a different edge is not a lever (a URL signed for `rr4`
+answers 400 on `rr5`).
+
+**Client breadth, keyless, same day:** ANDROID 20.10.38 → muxed {18} only; IOS 20.10.4 → **no muxed leg at
+all** and the audio leg is fenced the same way; ANDROID_VR 1.65.10 → muxed 18 but that leg **is** fenced
+(>1 MiB → 403); TVHTML5 7.20260707.07.00 and TVHTML5_SIMPLY 1.0 → UNPLAYABLE, "The page needs to be
+reloaded." (no `streamingData`); TVHTML5 `cver` 2.0 / 1.20250101.00.00 and ANDROID 17.3 → HTTP 404. Keep
+pinning **ANDROID 20.10.38**: version 21.26.364 returns `adaptiveFormats` with **no `url` field** at all
+(server-driven ABR via `serverAbrStreamingUrl`, which answers 200 with 31 bytes of
+`application/vnd.yt-ump`) — a shape this player cannot fetch.
+
+**Consequence for the product, stated plainly:** inside the owner's keyless-only rule (§6 decision 1), the
+ceiling for long videos stays **muxed itag 18 (360p)**; short clips reach 1440p/2160p because their whole
+soundtrack fits inside one allowance. The only unexplored lever is executing BotGuard locally to mint a real
+PoToken, rated **low value** because junk `pot` values are accepted with zero effect on these ANDROID-signed
+URLs. Account-based playback would lift it and is off the table by the owner's ruling. What remains open and
+worth measuring: whether a *freshly signed* URL accepts a **deep** window (e.g. `bytes≈12 MiB+` on the second
+URL) — if it does, HD long-form becomes possible by re-signing every ~10 MiB; if it 403s, the ceiling is
+confirmed final for keyless.

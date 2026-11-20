@@ -34,10 +34,19 @@ object TubeRows {
      * categories Google feeds. Trending is left out on purpose — its answer is the same six posters the
      * category rows already carry, one request away.
      */
-    fun order(kids: Boolean, signedIn: Boolean, categories: List<String>): List<String> {
+    fun order(kids: Boolean, signedIn: Boolean, categories: List<String>, player: Boolean = false): List<String> {
+        // While a film is playing the screen has one job, and the only next step worth putting under it is
+        // the next clip. Measured on the set with p25: six category bands were mounted under the film at once,
+        // which is what the household reported as "all tile cards are overlapping on the player screen".
+        // Categories, history and watch-later stay on the browse page, where there is room to choose among them.
+        if (player) return listOf("upnext")
         val account = if (!kids && signedIn) listOf("subscriptions") else emptyList()
-        val signIn = if (kids) emptyList() else listOf("signin")
-        return listOf("continue", "upnext", "watchlater", "history") + signIn + account +
+        // No sign-in band. The household's ruling on 2026-11-20 was that ScenixTube runs the way a television
+        // does — no account, no pairing dance — and this band offered exactly that: one stray OK press on p26
+        // issued a device code (`tube-auth: device code issued for https://www.youtube.com/activate in 1800s`)
+        // for a flow the product has decided not to use. The pairing machinery stays in the tree, dormant;
+        // nothing on screen hands it to a viewer, so an accidental press cannot start it.
+        return listOf("continue", "upnext", "watchlater", "history") + account +
             categories.filter { it != "trending" }
     }
 
@@ -46,8 +55,12 @@ object TubeRows {
         identity = card.videoId,
         type = "video",
         title = card.title,
-        poster = card.thumb.ifBlank { null },
-        backdrop = card.thumb.ifBlank { null },
+        // [YtCard.artwork] rather than the raw thumb: the bands this television keeps itself are rebuilt from
+        // saved video ids, which carry no poster address, and p27 painted them as six empty plates
+        // ("poster: ? — this card carried no picture address at all"). An id always has artwork on the same
+        // public host the category tiles already load from, so the plate stops being empty.
+        poster = card.artwork().ifBlank { null },
+        backdrop = card.artwork().ifBlank { null },
     )
 
     /**
@@ -82,25 +95,11 @@ object TubeRows {
                 "Picks up where this television left off",
             )
         }
-        // The account door sits with the local bands rather than after Google's, because signing in is the
-        // one thing that changes what Google will answer at all — and a shelf that only appears once the
-        // network agrees would be a door that locks itself. A Kids profile gets no door, exactly as the
-        // tube page withholds its plate: the household's adult-content rule already governs those shelves.
-        // The door follows the viewer: withheld for a Kid profile by the hub's own flag, and only when the
-        // hub has never answered for this person does the Kids stage of the active pack stand in.
-        if (!TubeAuth.isSignedIn(ctx) && !TubeProfile.kidsForContent(ctx, profileId)) {
-            out += Band(
-                BrowseRow(
-                    "signin", "ScenixTube account", "poster",
-                    listOf(Item(
-                        identity = SIGNIN_ID, type = SIGNIN_TYPE,
-                        title = "Sign in with your Google account",
-                    )),
-                    1,
-                ),
-                "Google's code-entry sign-in, run on this television",
-            )
-        }
+        // No account door. The household's ruling on 2026-11-20 was that ScenixTube runs the way a television
+        // does — no account, no pairing dance — and this tile offered exactly that, twice over: it painted as a
+        // blank plate ("poster: ? — this card carried no picture address at all"), and one stray OK press on p26
+        // issued a device code for youtube.com/activate. The pairing machinery stays in the tree, dormant; no
+        // surface hands it to a viewer, so an accidental press cannot start it.
         for ((key, label, prefKey) in listOf(
             Triple("watchlater", "Watch later", TubeLibrary.watchLaterKey(profileId)),
             Triple("history", "History", TubeLibrary.historyKey(profileId)),
