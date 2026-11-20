@@ -572,8 +572,19 @@ class YouTubeActivity : Activity() {
         return out
     }
 
-    /** The way out of this section, drawn from the same test the hub uses to hand itself over. */
+    /**
+     * The way out of this section. When a hub page is already underneath — the usual case, the door was
+     * opened from home — going home means stepping back down, not stacking a second copy of the same page,
+     * so finish() is the answer and it lands the viewer on whichever surface this pack calls home. Only when
+     * nothing is underneath (a deep link, or the launcher opened this page directly) does the way out build
+     * a home surface, choosing it with the same test the hub uses to hand itself over.
+     */
     private fun goScenixHome() {
+        if (!isTaskRoot) {
+            Log.i(TAG, "tube-nav: leaving ScenixTube back down to the page that opened it")
+            finish()
+            return
+        }
         val console = app.theme.homeLayout.hero == HomeLayoutSpec.Hero.FOCUSED_HUB
         Log.i(TAG, "tube-nav: leaving ScenixTube for ${(if (console) "ShelfActivity" else "BrowseActivity")}")
         if (console) {

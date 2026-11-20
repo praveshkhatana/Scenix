@@ -674,28 +674,20 @@ class YouTubeTubePlugin(private val appContext: android.content.Context) {
      * a bigger number can never outvote a tier.
      */
     /** [audioCompanion] = this answer also carries a separate audio track to merge with a silent picture. */
-    private fun rank(s: Stream, audioCompanion: Boolean = true): Double {
-        var v = when {
-            s.manifest && !s.ciphered -> 9000.0
-            !s.ciphered && !s.muxedItag -> 7000.0 + codecRank(s.codec)
-            s.manifest -> 3500.0
-            s.ciphered && !s.muxedItag -> 3000.0 + codecRank(s.codec)
-            s.muxedItag && !s.ciphered -> 2000.0
-            else -> 1000.0
-        }
-        // A licence-guarded copy needs a key server this build does not run, so it sits below every clear
-        // one it might otherwise outvote on picture size.
-        if (s.drm) v -= 4000.0
-        // A picture with nothing to merge its sound from is a silent film nobody chose. The muxed floor —
-        // one file, picture and sound together — outranks it; best picture leads again only when the answer
-        // really did include an audio track to pair with it.
-        if (!s.hasAudio && !audioCompanion) v -= 5000.0
-        v += (s.height.coerceAtMost(2160) / 10.0)
-        if (s.fps >= 60) v += 2.0
-        if (s.bitrate > 0) v += Math.log1p(s.bitrate / 1_000_000.0)
-        if (s.height in 1080..capHeight()) v += 6.0
-        return v
-    }
+    private fun rank(s: Stream, audioCompanion: Boolean = true): Double = TubeCopyRank.score(
+        hasAudio = s.hasAudio,
+        ciphered = s.ciphered,
+        muxedItag = s.muxedItag,
+        manifest = s.manifest,
+        licenceGuarded = s.drm,
+        codecScore = codecRank(s.codec),
+        height = s.height,
+        fps = s.fps,
+        bitrate = s.bitrate,
+        ceiling = capHeight(),
+        audioCompanion = audioCompanion,
+    )
+
 
     /** Whether this format arrives wrapped in a licence (Widevine/cenc), which this keyless build cannot
      *  satisfy — such a copy answers 403 at the byte level no matter how well its address was signed. */
