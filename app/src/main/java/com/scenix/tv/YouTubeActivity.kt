@@ -2084,7 +2084,23 @@ class YouTubeActivity : Activity() {
      * remembered the first time the profile list is read (see learnProfileAge); the active pack's Kids stage
      * stands in only while nobody has answered for this person yet.
      */
-    private fun kidsProfile(): Boolean = TubeProfile.kidsForContent(this, profileId)
+    private fun kidsProfile(): Boolean {
+        // A page that does not know who is watching must never serve the general catalogue. Measured
+        // 2026-11-22: opened from a path that carried no profile id, this screen ran ungated and rendered
+        // grown rows ("Top news", "Popular podcasts", "Live now") on a television whose active person is a
+        // child. Unknown viewer therefore means kids-safe, which is the only failure mode that cannot hurt
+        // anyone: the cost is an adult seeing fewer rows until the profile is passed, not a child seeing news.
+        if (profileId.isBlank()) {
+            if (!loggedUnknownViewer) {
+                loggedUnknownViewer = true
+                Log.w(TAG, "tube-gate: no profile on this intent — treating the viewer as a child (fail-safe)")
+            }
+            return true
+        }
+        return TubeProfile.kidsForContent(this, profileId)
+    }
+
+    private var loggedUnknownViewer = false
 
     /** True when the person watching is in one of the two bands that are children: preschool or 7-12. */
     private fun childBand(): Boolean {

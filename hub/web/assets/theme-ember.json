@@ -166,11 +166,10 @@
     "numeralOverlapPx": 96,
     "numeralRed": 0,
     "tube": {
-      "width": 336,
+      "across": 5,
       "aspect": 0.5625,
       "caption": true,
-      "fullBleed": false,
-      "across": 5
+      "fullBleed": false
     }
   },
   "rows": {

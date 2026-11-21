@@ -13,7 +13,7 @@
         "android-tv",
         "web"
       ],
-      "sha256": "5d292deb3d0ab32588e80ef0b4676bc55ea7da6bf0de51a989e4ddcc5843c658"
+      "sha256": "fa4ed28bc47824eb490e44d7fde261051eb27e8c3d5ed6be0ae7dd42722741fd"
     },
     {
       "id": "scenix-dark",
@@ -26,7 +26,7 @@
         "android-tv",
         "web"
       ],
-      "sha256": "eb2cf4ca1b8910b5781c8587520bd7b6d7dc514b2c4092998a63b7ea6551c333"
+      "sha256": "34e094051a52d76b10c5e8da1eee8c478614fb8d3075ca7ffa3c531a25db2f2e"
     },
     {
       "id": "scenix-kids",
@@ -39,7 +39,7 @@
         "android-tv",
         "web"
       ],
-      "sha256": "62d045543cbb9ea4c80ec63b8c4bd9c9477787b262a52d65a5ced5ccc83ca872"
+      "sha256": "972732f1130c3b09133074d73dc6e71de6cb028b2ba4cdc6689625ecae5883da"
     },
     {
       "id": "scenix-scene",
@@ -52,7 +52,7 @@
         "android-tv",
         "web"
       ],
-      "sha256": "704b81012fde18b12860916fbf8b80f46bcba41ab5d0e070b8a3e73763ef8169"
+      "sha256": "ffacf6074ced6873ee843cdc828b13d1dca203f744717f80846568865af8c90d"
     },
     {
       "id": "scenix-ember",
@@ -65,7 +65,7 @@
         "android-tv",
         "web"
       ],
-      "sha256": "23eff20ee2a982bb76cef08ea37dc1b6675bce9dee29de52d9fb8e4be668482b"
+      "sha256": "a035e12647b879067e7b8d17564715f34809ac255ee97d184fde97de3e873949"
     }
   ]
 }
