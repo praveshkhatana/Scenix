@@ -12,6 +12,7 @@ import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.NetworkInterface
 import java.net.SocketTimeoutException
+import java.net.URI
 import java.util.Collections
 import java.util.concurrent.Callable
 import java.util.concurrent.Executors
@@ -79,14 +80,15 @@ object HubDiscovery {
     private const val KNOWN_PROBE_MS = 2_500
 
     /**
-     * A /24 sweep on [PhonePairing.HUB_PORT] costs one connect per address, and most addresses answer
-     * nothing at all. 350 ms is enough for the two outcomes that matter there — a closed port fails in
-     * well under a millisecond on a LAN, and a live hub that has already been touched answers in tens
-     * of milliseconds — and it keeps 250 probes from turning into 250 timeouts. A hub slow enough to
-     * miss this window is caught by the known-address pass above or by pressing SEARCH again, once the
-     * ARP entry exists.
+     * A /24 sweep costs one connect per address, and most addresses answer nothing at all: a closed port
+     * fails in well under a millisecond on a LAN, so the window only ever pays for the addresses where
+     * something is actually listening. It must therefore be long enough to read a real hub's report.
+     * Measured on 2026-11-21 against the household hub (the box at `:8788`, whose `/healthz` carries
+     * 794 live-channel health entries): a 350 ms window judged it dead — the TCP connect succeeded, the
+     * body simply had not finished arriving — while the same URL answered in full when asked by hand a
+     * second later. A quiet network pays nothing extra for this; a loaded hub stops looking broken.
      */
-    private const val SWEEP_PROBE_MS = 350
+    private const val SWEEP_PROBE_MS = 900
 
     /** The whole sweep's end date. 253 addresses at 48 at a time finishes in ~2 s on a warm table. */
     private const val SWEEP_BUDGET_MS = 2_000L
@@ -187,8 +189,12 @@ object HubDiscovery {
         val known = knownCandidates(app, seeds)
         probeAll(known, KNOWN_PROBE_MS, KNOWN_PROBE_MS.toLong() + 500L).forEach(::accept)
 
-        val swept = sweepCandidates(known.map { it.url }.toSet())
-        probeAll(swept, SWEEP_PROBE_MS, SWEEP_BUDGET_MS).forEach(::accept)
+        val swept = sweepCandidates(known)
+        // One port's sweep fits its budget; a second remembered port is a second sweep, and a hub on
+        // a non-default port must not be missed because the first port's neighbours used the time.
+        val ports = swept.mapNotNull { runCatching { URI(it.url).port }.getOrNull()?.takeIf { p -> p > 0 } }
+            .distinct().size.coerceAtLeast(1)
+        probeAll(swept, SWEEP_PROBE_MS, SWEEP_BUDGET_MS * ports).forEach(::accept)
 
         // Close the announcement out within its own window; a listener stuck in receive cannot be
         // allowed to hold the whole search past the page's watchdog.
@@ -235,8 +241,16 @@ object HubDiscovery {
      * The prefix comes off the interface the TV is actually using, so nothing about this household is
      * baked in; ascending order matters because [probeAll] starts tasks in list order, and a hub given
      * a low or reserved lease is answered in the first wave rather than at the end of the budget.
+     *
+     * The port list is not just the product default. A Hub may legitimately be run anywhere — `PORT=`
+     * is an operator's choice — and the address this TV already paired with carries that choice with it.
+     * Measured in this household on 2026-11-21, when the hub box took a new DHCP lease: asking all 253
+     * neighbours on `:8788` while the hub was answering `/healthz` on `:8793` produced "found 0 hub(s)"
+     * and a dead-looking app, even though the hub was one room away. So every port this TV has already
+     * been told about is swept beside the default one.
      */
-    private fun sweepCandidates(alreadyProbed: Set<String>): List<HubAddress> {
+    private fun sweepCandidates(known: List<HubAddress>): List<HubAddress> {
+        val alreadyProbed = known.map { it.url }.toSet()
         val ours = LinkedHashSet<String>()
         val prefixes = LinkedHashSet<String>()
         try {
@@ -255,15 +269,20 @@ object HubDiscovery {
             Log.w(TAG, "no local /24 to sweep: ${t.message}")
             return emptyList()
         }
-        val port = PhonePairing.HUB_PORT
+        val ports = LinkedHashSet<Int>()
+        ports += PhonePairing.HUB_PORT
+        for (hub in known) URI(hub.url).let { if (it.port > 0) ports += it.port }
         val out = ArrayList<HubAddress>()
         for (prefix in prefixes) {
             for (host in 1..254) {
-                val url = "http://$prefix.$host:$port"
                 // The TV's own address is its standalone server, not a hub; and an address already
                 // asked with the long window must not be asked twice.
-                if ("$prefix.$host" in ours || url in alreadyProbed) continue
-                out.add(HubAddress(url, ""))
+                if ("$prefix.$host" in ours) continue
+                for (port in ports) {
+                    val url = "http://$prefix.$host:$port"
+                    if (url in alreadyProbed) continue
+                    out.add(HubAddress(url, ""))
+                }
             }
         }
         return out

@@ -105,6 +105,14 @@ class Prefs(context: Context) {
     fun setHubUrl(url: String) = sp.edit().putString(KEY_HUB, url.trim()).apply()
 
     /**
+     * The address a person actually chose, with no default behind it. [hubUrl] answers a household
+     * default when nothing was chosen, which is right for a request and wrong for a question like "did
+     * this viewer select anything at all" — the difference between following a moved hub and choosing a
+     * stranger's machine.
+     */
+    fun hubSelected(): String? = sp.getString(KEY_HUB, null)?.trim()?.trimEnd('/')?.takeIf { it.isNotEmpty() }
+
+    /**
      * Every Hub this TV may probe at startup, in trusted order.
      *
      * A selected address is intentionally the complete list. A failed explicit choice must not
