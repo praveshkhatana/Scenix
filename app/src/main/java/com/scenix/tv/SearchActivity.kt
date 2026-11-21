@@ -26,6 +26,7 @@ import com.scenix.tv.core.Motion
 import com.scenix.tv.core.Focus
 import com.scenix.tv.core.PhoneRemote
 import com.scenix.tv.core.Item
+import com.scenix.tv.core.LetterPad
 import com.scenix.tv.core.Screens
 import com.scenix.tv.core.TvKeypad
 import com.scenix.tv.core.Views
@@ -48,10 +49,12 @@ class SearchActivity : Activity(), PhoneRemote.TextTarget {
     private lateinit var gridManager: GridLayoutManager
     private lateinit var resultHeading: TextView
     private lateinit var emptyResults: TextView
-    private lateinit var keys: LinearLayout
+    /** The pack's shared letter plate grid — see [LetterPad]. */
+    private lateinit var pad: LetterPad
     private val api by lazy { BrowseApi(applicationContext, (application as ScenixApp).prefs) }
     private val handler = Handler(Looper.getMainLooper())
-    private val query = StringBuilder()
+    /** The pad owns the letters; this screen reads them, it does not keep a second copy. */
+    private val query: StringBuilder get() = pad.query
     private var searchGen = 0
     /** This screen's own view tree, so a Back press can tell the shared keypad from the page. */
     private lateinit var contentRoot: View
@@ -75,6 +78,13 @@ class SearchActivity : Activity(), PhoneRemote.TextTarget {
         // real keyboard instead of hunting letters with the D-pad.
         val seededQuery = intent?.getStringExtra(EXTRA_QUERY).orEmpty().trim()
 
+        // Built first: the query field, the plates and this screen's debounce all hang off it, and an
+        // edit anywhere — a plate, the remote sheet, a phone keyboard — reports through the same path.
+        pad = LetterPad(this, app, onChange = {
+            renderQuery()
+            scheduleSearch()
+        })
+
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             // The Glass pack's search stands on the same wall as every other screen; the
@@ -86,14 +96,10 @@ class SearchActivity : Activity(), PhoneRemote.TextTarget {
 
         // A real search field anchors the screen.  The old bare line plus a keyboard in one corner
         // read as unfinished because the results area had no relationship to the query.
-        val queryShell = LinearLayout(this).apply {
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(app.theme.px(24f), 0, app.theme.px(24f), 0)
-            background = Views.rounded(app.theme.surface2, app.theme.radius("field", 14f))
-        }
-        queryView = Views.text(app, "li", 22f, wallInk, "", bold = true, maxLines = 1)
-        queryView.setTextSize(TypedValue.COMPLEX_UNIT_PX, app.theme.px(38f).toFloat())
-        queryShell.addView(queryView, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        // Same field, same plate, same focus grammar as every other search surface in the app: the
+        // component builds it, this page only decides where it sits and what OK opens.
+        queryView = pad.newQueryField(this)
+        val queryShell = pad.queryShell(this, queryView, { openKeypad() })
         root.addView(queryShell, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, app.theme.px(78f)
         ).apply {
@@ -101,27 +107,14 @@ class SearchActivity : Activity(), PhoneRemote.TextTarget {
             rightMargin = app.theme.gutter
             topMargin = app.theme.px(18f)
         })
-        // The plate is a control, not a caption. OK opens the shared remote keypad: this class of set
-        // raises no soft keyboard for a focused field, so a query that could only be typed by picking
-        // letters one at a time was effectively untypeable for anyone with a long title in mind.
-        queryShell.isFocusable = true
-        queryShell.isClickable = true
-        queryShell.contentDescription = "Search query. Press OK to type with the on-screen keypad."
-        queryShell.setOnClickListener { openKeypad() }
-        Focus.attach(
-            queryShell, queryShell, app, app.theme.radius("field", 14f),
-            scale = false, elevate = false, glowInset = app.theme.focusGlowInsetSm, control = true,
-        )
 
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             setPadding(app.theme.gutter, 0, app.theme.gutter, app.theme.px(32f))
         }
-        keys = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(0, app.theme.px(10f), 0, app.theme.px(12f))
-        }
-        content.addView(keys, LinearLayout.LayoutParams(app.theme.px(700f), ViewGroup.LayoutParams.MATCH_PARENT))
+        // The component supplies the plates; this page decides only where they stand.
+        pad.root.setPadding(0, app.theme.px(10f), 0, app.theme.px(12f))
+        content.addView(pad.root, LinearLayout.LayoutParams(app.theme.px(700f), ViewGroup.LayoutParams.MATCH_PARENT))
         content.addView(resultsPane(), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
         root.addView(content, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f).apply {
             topMargin = app.theme.px(20f)
@@ -131,14 +124,13 @@ class SearchActivity : Activity(), PhoneRemote.TextTarget {
         contentRoot = root
 
         Motion.enter(app.theme, root)
-        buildKeyboard()
         if (seededQuery.isNotBlank()) {
             query.append(seededQuery.take(48))
             scheduleSearch()
         }
         renderQuery()
         queryView.postDelayed({
-            (keys.getChildAt(0) as? ViewGroup)?.getChildAt(0)?.requestFocus()
+            pad.firstKey()?.requestFocus()
         }, 120)
     }
 
@@ -212,76 +204,13 @@ class SearchActivity : Activity(), PhoneRemote.TextTarget {
         return pane
     }
 
-    private fun buildKeyboard() {
-        val rows = listOf(
-            listOf("A", "B", "C", "D", "E", "F", "G"),
-            listOf("H", "I", "J", "K", "L", "M", "N"),
-            listOf("O", "P", "Q", "R", "S", "T", "U"),
-            listOf("V", "W", "X", "Y", "Z", "SPACE", "DEL"),
-        )
-        for (row in rows) {
-            val line = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-            }
-            for (label in row) {
-                val key = Views.text(app, "li", 22f, wallInk, label, bold = true, gravity = Gravity.CENTER)
-                key.setTextSize(TypedValue.COMPLEX_UNIT_PX, app.theme.px(if (label.length > 1) 17f else 25f).toFloat())
-                key.isFocusable = true
-                key.isClickable = true
-                key.setOnClickListener { press(label) }
-                // Large, stable light plate: on a TV a focused key must be visible from across
-                // the room, without the layout shift produced by the old lift-only focus.
-                fun paintKey(focused: Boolean) {
-                    key.background = Views.rounded(
-                        if (focused) app.theme.ink else app.theme.surface2,
-                        app.theme.radius("key", 10f),
-                    )
-                    key.setTextColor(if (focused)
-                        app.theme.colorOr("keyFocusInk", app.theme.bg) else wallInk)
-                }
-                paintKey(false)
-                // The key carries the pack's own halo focus — the same control ring the stage
-                // pills and shelf chips get — instead of a colour swap alone.
-                Focus.attach(key, key, app, app.theme.radius("key", 10f), scale = false, elevate = false,
-                    glowInset = app.theme.focusGlowInsetSm, control = true,
-                    onFocus = { focused -> paintKey(focused) })
-                line.addView(key, LinearLayout.LayoutParams(app.theme.px(88f), app.theme.px(64f)).apply {
-                    if (label != row.first()) marginStart = app.theme.px(8f)
-                })
-            }
-            keys.addView(line, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, app.theme.px(72f)))
-        }
-    }
-
-    private fun press(label: String) {
-        when (label) {
-            "DEL" -> {
-                if (query.isNotEmpty()) query.deleteCharAt(query.length - 1)
-            }
-            "SPACE" -> if (query.length < 48) query.append(' ')
-            else -> if (query.length < 48) query.append(label.lowercase())
-        }
-        renderQuery()
-        scheduleSearch()
-    }
-
     /**
      * A phone typed (or dictated) these letters. They join the query exactly the way the on-screen
      * keyboard's presses do — the same debounce, the same generation guard — instead of restarting
      * the search from scratch.
      */
     override fun onRemoteText(text: String): Boolean {
-        var took = false
-        for (ch in text) {
-            if (query.length < 48) {
-                query.append(ch)
-                took = true
-            } else break
-        }
-        if (!took) return true
-        renderQuery()
-        scheduleSearch()
+        pad.appendText(text)
         return true
     }
 
@@ -302,10 +231,7 @@ class SearchActivity : Activity(), PhoneRemote.TextTarget {
      */
     private fun openKeypad() {
         TvKeypad.prompt(this, app, "Search", query.toString()) { text ->
-            query.setLength(0)
-            query.append(text.trim().take(48))
-            renderQuery()
-            scheduleSearch()
+            pad.setQuery(text.trim())
         }
     }
 

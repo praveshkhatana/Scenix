@@ -140,6 +140,14 @@ class YouTubeActivity : Activity() {
     /** The home page's stack of shelves, and the grid a search answer uses instead of them. */
     private var shelvesScroll: ScrollView? = null
     private var gridScroll: View? = null
+    /**
+     * ScenixTube's own search: the same letter plates native search stands on ([LetterPad]), mounted
+     * beside the answer grid so the letters and what they found are read together. It is built when
+     * search is opened and thrown away with the page, never a second keyboard.
+     */
+    private var pad: com.scenix.tv.core.LetterPad? = null
+    private var padColumn: LinearLayout? = null
+    private var padField: TextView? = null
     private var statusLine: TextView? = null
     private val chipFor = LinkedHashMap<String, View>()
     private var tileW = 0
@@ -474,7 +482,25 @@ class YouTubeActivity : Activity() {
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         feedBox = gridHost
         this.gridScroll = gridHost
-        root.addView(gridHost, LinearLayout.LayoutParams(
+        // A search answer and the letters that produced it belong on one surface: the pad sits at the
+        // left, exactly where native search puts it, and the grid takes the room beside it. The column
+        // is GONE until search opens, so browsing never pays for it.
+        val searchRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            clipChildren = false
+            clipToPadding = false
+        }
+        val letters = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            setPadding(theme.gutter, theme.px(10f), theme.px(20f), theme.px(12f))
+        }
+        padColumn = letters
+        pad = null
+        padField = null
+        searchRow.addView(letters, LinearLayout.LayoutParams(theme.px(700f), ViewGroup.LayoutParams.MATCH_PARENT))
+        searchRow.addView(gridHost, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
+        root.addView(searchRow, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
 
         // The hub's status row: same slot height, same type token, and it says nothing until there is
@@ -929,13 +955,80 @@ class YouTubeActivity : Activity() {
         else -> label
     }
 
-    /** D-pad keypad search — the app's own TV keypad, so no second keyboard is built here. */
+    /**
+     * Search on this screen is the pack's letter pad, opened in place: the same plates, the same field
+     * and the same live-search rule native search teaches, so one gesture works on both pages. A whole
+     * title can still be typed at once through the rail's own entry or a phone remote — what is removed
+     * is a second, differently-shaped keyboard that made ScenixTube feel like another app.
+     */
     private fun askSearch() {
-        TvKeypad.prompt(this, app, "Search ScenixTube", query) { q ->
-            val text = q.trim()
-            if (text.isEmpty()) { clearSearch() } else { query = text; showGrid(true); loadSearch(text) }
+        val column = padColumn ?: return
+        var p = pad
+        if (p == null) {
+            p = com.scenix.tv.core.LetterPad(this, app, onChange = { padChanged() })
+            val field = p.newQueryField(this)
+            padField = field
+            column.addView(
+                p.queryShell(this, field, null),
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, app.theme.px(78f)).apply {
+                    bottomMargin = app.theme.px(18f)
+                },
+            )
+            column.addView(
+                p.root,
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT),
+            )
+            pad = p
+        }
+        // Reopening search keeps the letters that were already paid for.
+        if (p.query.isEmpty() && query.isNotBlank()) {
+            p.query.setLength(0)
+            p.query.append(query.take(com.scenix.tv.core.LetterPad.MAX_QUERY))
+        }
+        p.renderQuery(padField!!, "Search ScenixTube")
+        column.visibility = View.VISIBLE
+        showGrid(true)
+        // The pad is the same component native search uses, so its presence here is asserted, not
+        // assumed: one line naming the plate count and the box they were given. Screenshots on this
+        // set are unreliable — the household launcher keeps pulling other windows forward — so the
+        // mount has to leave a trace the reviewer can read without eyes on the television.
+        column.post {
+            Log.i(TAG, "tube-pad: ${com.scenix.tv.core.LetterPad.ROWS.sumOf { it.size }} plates mounted, " +
+                "column=${column.width}x${column.height} rows=${p.root.childCount} visible=${column.visibility == View.VISIBLE}")
+        }
+        setNote(if (p.query.isEmpty()) "Choose letters to find a video" else "")
+        column.postDelayed({ if (!isFinishing) pad?.firstKey()?.requestFocus() }, 120)
+    }
+
+    /**
+     * One press of one plate. Two letters is the first question worth asking a catalogue — one letter
+     * answers with everything — so shorter input repaints the note instead of spending a request, and
+     * 320 ms of patience turns a walk across the alphabet into one search rather than five.
+     */
+    private fun padChanged() {
+        val p = pad ?: return
+        p.renderQuery(padField ?: return, "Search ScenixTube")
+        ui.removeCallbacks(padSearch)
+        val text = p.query.toString().trim()
+        when {
+            text.isEmpty() -> setNote("Choose letters to find a video")
+            text.length < 2 -> setNote("One more letter to search")
+            else -> ui.postDelayed(padSearch, PAD_SEARCH_DEBOUNCE_MS)
         }
     }
+
+    /** The debounced half of [padChanged]: ask the catalogue with the letters as they now stand. */
+    private val padSearch = Runnable {
+        val text = pad?.query?.toString()?.trim().orEmpty()
+        if (text.isEmpty()) clearSearch() else {
+            query = text
+            showGrid(true)
+            loadSearch(text)
+        }
+    }
+
+    /** True while the letter pad is the surface the viewer is looking at. */
+    private fun padOpen(): Boolean = padColumn?.visibility == View.VISIBLE
 
     // ---- feed / search loading -----------------------------------------------------------------
 
@@ -970,6 +1063,7 @@ class YouTubeActivity : Activity() {
     private fun clearSearch() {
         query = ""
         cards = emptyList()
+        padColumn?.visibility = View.GONE
         showGrid(false)
         chipFor.forEach { (name, chip) -> paintChip(chip, name == category) }
         setNote(lastNote)
@@ -979,6 +1073,7 @@ class YouTubeActivity : Activity() {
     private fun loadFeed(cat: String) {
         category = cat
         query = ""
+        padColumn?.visibility = View.GONE
         showGrid(true)
         chipFor.forEach { (name, chip) -> paintChip(chip, name == cat) }
         setNote("Loading ${labelFor(cat).lowercase()}…")
@@ -2838,6 +2933,7 @@ class YouTubeActivity : Activity() {
             return true
         }
         if (event.action == KeyEvent.ACTION_DOWN && event.keyCode == KeyEvent.KEYCODE_DPAD_LEFT &&
+            !padOpen() &&
             currentFocus != null && currentFocus === lastRailTile && lastRailKey.isNotBlank()) {
             val grid = lastRailKey == "feed"
             val rail: RecyclerView? = if (grid) feedRail else railRails[lastRailKey]
@@ -3157,6 +3253,9 @@ class YouTubeActivity : Activity() {
         when {
             // The menu only ever exists over the grid, so it is peeled off in browse mode alone.
             mode == MODE_BROWSE && leftRail?.isOpen == true -> closeGuide()
+            // Letters first, then the page: BACK steps out of search back to the shelves the viewer was
+            // reading rather than quitting the screen they only wanted to leave the keyboard of.
+            mode == MODE_BROWSE && padOpen() -> clearSearch()
             // An open sign-in sheet peels off before anything else, so BACK never leaves a QR running
             // behind the player.
             mode == MODE_PLAYER && signInOpen -> closeSignIn()
@@ -3399,6 +3498,9 @@ class YouTubeActivity : Activity() {
         const val ENTRY_ZONE = "zone"
         const val ENTRY_PAGE = "page"
         private const val TAG = "ScenixTube"
+
+        /** A walk across the letter plates costs one search, not one per letter. */
+        private const val PAD_SEARCH_DEBOUNCE_MS = 320L
         /** How many of one source's requests get described before the log is left to the failure lines. */
         private const val LOG_LIMIT = 16
         private const val MODE_BROWSE = 0

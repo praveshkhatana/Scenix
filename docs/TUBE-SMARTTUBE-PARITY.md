@@ -218,3 +218,115 @@ stays at muxed 360p (itag 18); the ceiling in §6.2 stands.
 Integrity, no SafetyNet, no registered ANDROID client id required (ANDROID/IOS are not in WEBPO_CLIENTS).
 If a future server-side component ever needs to mint attestation material, that ladder works without an
 account. It simply has no effect on these URLs' byte fence.
+
+### 6.4 The black video panel was a SurfaceView that never composited — fixed by drawing through a TextureView
+
+On the TV, ScenixTube playback showed a pure black video panel even though the audio played and the UI was
+alive. This was owner-visible.
+
+**What p31 ruled out.** media3's default **SurfaceView** surface was attached, and the AVC decoder actually
+ran. `onTracksChanged` reported `videoGroups=1 selected=true supported=true fmt=video/avc`, `onVideoSizeChanged`
+fired with 256×144 → 1280×720 → 1920×1080, and the surface was 1920×1080 — yet the panel stayed black. Track
+selection, windowing and container parsing were all exonerated: the behind-window SurfaceView surface never
+composited onto this screen. Earlier checks had ruled out byte-windowing as well — itag 18 MP4 has a
+**faststart moov** (ftyp@0, moov@24 ≈163 KiB, mdat@167285), so byte-windowing does not truncate container
+parsing.
+
+**The fix (p32, commit `c32e871`):** draw the picture as a **TextureView** instead of a SurfaceView.
+
+**The API constraint that fixes the shape of the implementation.** media3 1.4.1 has no runtime surface-type
+setter — `setUseTextureView` and `setSurfaceType` do not exist, and `PlayerView.SURFACE_TYPE_TEXTURE_VIEW` is
+private (verified with `javap`). The surface type therefore **must be declared as an XML attribute**
+`app:surface_type="texture_view"`, and the view **inflated**.
+
+**Implementation.** New layout `app/src/main/res/layout/scenix_tube_player_view.xml` inflates an
+`androidx.media3.ui.PlayerView` with `app:surface_type="texture_view"`; `YouTubeActivity` inflates that layout
+instead of constructing `PlayerView` in code. A `tube-tracks:` diagnostic log line was also added to
+`onTracksChanged`.
+
+**Evidence.** Before: `/tmp/p31_playing.png` — pure black panel. After: `/tmp/p32_play.png` — artwork
+pillarboxed; `/tmp/p32_livecam.png` — full-motion live stream, full-bleed. Log evidence in `/tmp/tv_p32b.log`.
+
+**Still open.** The standalone `PlayerActivity` still uses the default SurfaceView and is a separate, still-open
+item — it is still to do.
+
+### 6.5 One keypad, not two — ScenixTube now types with the pack's own letter pad (p34)
+
+Owner ruling, verbatim, 2026-11-21: *"key keypad must be the same what we have in our native search/theme."*
+
+ScenixTube had been opening the QWERTY `TvKeypad` sheet for its search. That sheet is correct for hub
+address fields, profile names and pairing codes — it is wrong for searching a catalogue, because the
+catalogue's own search surface (`SearchActivity`) teaches big A–Z plates walked with the D-pad. Two
+surfaces of one app were teaching two gestures, which is exactly the "this feels like a different app"
+complaint the owner keeps making about ScenixTube.
+
+**The structural fix.** The pad was lifted out of `SearchActivity` into
+`app/src/main/java/com/scenix/tv/core/LetterPad.kt` — the pack's text-entry grammar, not the search page's
+keyboard. It owns: `ROWS` (A–G / H–N / O–U / V–Z + SPACE + DEL), 88×64 px plates on a 72 px row pitch with
+8 px gutters, `ink`/`surface2` focus plate with the pack's halo (`Focus.attach(..., control = true)`), the
+one-line query field, the `queryShell` that opens a whole-title sheet, and the pure edit rule `edit(query,
+label)` (capital labels type lowercase, SPACE is a character, DEL never goes past empty, cap at `MAX_QUERY`
+= 48). What stays per-screen: where the pad sits, which buffer it feeds, and its own debounce/generation
+guard. `SearchActivity` mounts it exactly as before; `YouTubeActivity` (ScenixTube) mounts it **beside the
+answer grid**, so the letters and what they found are read on one surface, and a QWERTY sheet no longer
+appears anywhere in the tube browse loop.
+
+**Why the mount is asserted in a log line.** Screenshots on this set cannot be trusted: the household
+launcher keeps pulling other windows forward mid-capture (see §6.6). So `askSearch()` posts one measured
+line after layout — `tube-pad: 28 plates mounted, column=WxH rows=4 visible=true`. A reviewer can prove the
+component is on the surface without standing at the television.
+
+**Tested as a fact, not a screenshot:** `app/src/test/java/com/scenix/tv/core/LetterPadTest.kt` pins the row
+layout, the lowercase typing of capital labels, the SPACE/DEL grammar and the query cap — 4 cases, part of
+the 171-green suite.
+
+### 6.6 "Nothing plays" was a moved hub, not a code regression — and the TV now heals it (p34)
+
+Owner symptom, verbatim: *"abhi koi bhi content nahi chal raha hai. esa lag raha hai ki kuch fhirse logic
+change ki wajah se break hua hai sab."*
+
+**Root cause, measured from the device log.** The hub's LAN address changed (`192.168.0.171` → later
+`192.168.0.24`). The TV kept probing the address it had saved:
+
+```
+ScenixHubWatch: no answer from http://192.168.0.171:8793 (1/1)
+ScenixBrowse: native request /app/v1/profiles failed: java.net.ConnectException
+```
+
+No tube logic had changed. Every screen that needs the hub went empty at once, which is why it *felt* like a
+regression ("sab break ho gaya").
+
+**The three fixes that make this self-healing (p34):**
+
+1. **Sweep every port a hub is known to speak**, not just `8788`. The old sweep probed one port, so a hub
+   answering on another port was invisible: `sweepCandidates(known)` now unions `PhonePairing.HUB_PORT` with
+   the ports of every previously known hub and probes the cross product of `/24` addresses × those ports.
+2. **The probe read window has to fit the real hub.** 505 addresses were swept and **zero** hubs were found
+   while `http://192.168.0.24:8788` demonstrably answered a manual request. Cause: the canonical hub's
+   `/healthz` body carries ~794 live-channel health entries, so a 350 ms window completed the *connect* but
+   never finished reading the body — and cancelled probes log nothing, which made the failure look like an
+   absent hub. `SWEEP_PROBE_MS` is now **900 ms** and the sweep budget scales with the number of distinct
+   ports. Proof after the change: the setup screen listed `http://192.168.0.24:8788` under DISCOVERED and the
+   TV connected to it.
+3. **Follow a hub that moved instead of going blind.** New pure rule `core/HubMovePolicy.kt`: adopt the new
+   origin only when the network yields exactly one hub, it differs from the saved address, and its effective
+   port matches (so a different service on another port can never be adopted by accident). `HubWatch` calls
+   it after its retries are exhausted — one LAN search per minute at most — and writes the new address back
+   into whichever slot it came from (`hub_url`, or last-working if the TV never pinned one explicitly):
+
+```
+ScenixHubWatch: nothing answered for http://192.168.0.171:8793; searching this network once for its new address
+ScenixDiscover: asked 1 known + 505 local addresses … LAN search found 1 hub(s)
+```
+
+**Hub topology is now a rule, not an accident** (owner, verbatim): *"we already have a hub .24 then why still
+running hub on my this Mac? don't use mac for hub and keep/use of .24 only."* The household hub is
+`http://192.168.0.24:8788`. A Mac-hosted hub is retired and must not be restarted — see `docs/HUB-TOPOLOGY.md`.
+
+**Measurement hazard recorded with this fix.** On this television `com.gathin.tvhome` (the set's HOME
+launcher) re-takes focus roughly every 60–90 s and immediately resumes **SmartTube**'s `PlaybackActivity`,
+whose SurfaceView panel is pure black. Consequences: a `screencap` returns an all-black ~10.6 KB PNG and
+`uiautomator` reports SmartTube's window even while `mCurrentFocus` reports Scenix. Any "black screen"
+finding on this set must therefore be checked against the byte size of the capture and the foreground
+window before it is called a bug. While measuring p34, `pm disable-user --user 0 com.gathin.tvhome` held
+Scenix in the foreground stably for minutes; with it enabled, foreground was stolen within ~15 s.

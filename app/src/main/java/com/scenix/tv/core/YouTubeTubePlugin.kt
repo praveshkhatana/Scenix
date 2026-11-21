@@ -1045,6 +1045,12 @@ class YouTubeTubePlugin(
     fun search(query: String, limit: Int = 24): List<YtCard> {
         val q = query.trim()
         if (q.isEmpty()) return emptyList()
+        val params = TubeProfile.searchParams(gate.band)
+        // One line per search: the band decided the filter and the request carried it (or the band
+        // decided there is none). This is the on-device proof of the kids gate — a child's search
+        // shows the video-type token here and an adult's shows none, whatever the results grid
+        // later looks like on screen.
+        Log.i(TAG, "tube-search: profile ${gate.describe()} params=${params ?: "none"} q=\"${q.take(32)}\"")
         for (client in CONTENT_CLIENTS) {
             val body = JSONObject()
                 .put("context", contentContext(client, ""))
@@ -1052,7 +1058,7 @@ class YouTubeTubePlugin(
             // Video-type search for a child's band, sent as Innertube's `params`. The token and the bands it
             // applies to are [TubeProfile.searchParams]'s decision, not a network detail: a client that ignores
             // the field answers unfiltered rather than failing, so this can only ever narrow what comes back.
-            TubeProfile.searchParams(gate.band)?.let { body.put("params", it) }
+            params?.let { body.put("params", it) }
             val payload = postJson("search", body, client) ?: continue
             val cards = parseCards(payload, limit, "search")
             if (cards.isNotEmpty()) return cards
