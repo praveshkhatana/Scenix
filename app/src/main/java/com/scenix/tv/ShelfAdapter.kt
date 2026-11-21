@@ -79,9 +79,15 @@ internal class ShelfAdapter(
     private val glass = theme.cardStyle == "glass" || theme.packString("tileMaterial", "") == "glass"
     // Apple's scene cards keep the name under the art instead of over it.
     private val below = theme.cardStyle == "below"
+    // A ScenixTube row brings its own facts — byline and runtime — and must show them under EVERY pack.
+    // Until now those two lines existed only where a pack's card token happened to say "below", which is how
+    // the same video ended up with three facts in one theme and none in another (owner ruling: the core is
+    // identical across themes; a pack may change tokens, geometry and placement only).
+    private val tubeFacts = row.items.any { it.cardMeta.isNotBlank() || it.cardDuration.isNotBlank() }
     private val captionH = when {
         below -> theme.space("captionBlock", 62f)
         frame -> theme.px(56f)
+        tubeFacts -> theme.space("captionBlock", 62f) + theme.px(58f)
         else -> 0
     }
     // A pack may resize the poster lockup from its spacing tokens (Glass replicates the
@@ -145,7 +151,8 @@ internal class ShelfAdapter(
         // Same tests the bind applies, read across the row's items rather than one at a time.
         planCorner = onArt && shown.any { it.rating > 0 || it.maturity.isNotBlank() }
         planBadge = (!below || onTileFacts) && shown.any { it.isNew || it.match > 0 } ||
-            (glass && !below && shown.any { it.isNew || it.match >= 90 })
+            (glass && !below && shown.any { it.isNew || it.match >= 90 }) ||
+            (tubeFacts && shown.any { it.cardDuration.isNotBlank() })
         planNum = ranked || seeAll || shown.any { it.type == "genre" }
         planChevron = seeAll
         planLogo = shown.any { !it.logo.isNullOrBlank() }
@@ -301,6 +308,7 @@ internal class ShelfAdapter(
             bottomMargin = when {
                 below -> if (poster && tileSquare) theme.space("kidsCaptionGap", 16f)
                     else theme.space("captionNameBottom", 26f)
+                tubeFacts -> theme.px(30f)
                 frame -> theme.px(8f)
                 else -> 0
             }
@@ -308,7 +316,7 @@ internal class ShelfAdapter(
         PerfProbe.marks("tile.sub")
         val sub = Views.text(app, "meta", 14f, theme.colorOr("captionSub", theme.ink3), "", maxLines = 1)
         sub.setPadding(theme.px(4f), 0, theme.px(4f), theme.px(4f))
-        sub.visibility = if (below) View.VISIBLE else View.GONE
+        sub.visibility = if (below || tubeFacts) View.VISIBLE else View.GONE
         card.addView(sub, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
             gravity = Gravity.BOTTOM
             bottomMargin = theme.px(6f)
@@ -504,8 +512,15 @@ internal class ShelfAdapter(
             } else Views.rounded(Color.argb(185, 8, 8, 8), theme.px(5f))
             addOverlay(h, badge, FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                gravity = Gravity.TOP or Gravity.START
-                leftMargin = theme.px(10f); topMargin = theme.px(10f)
+                if (tubeFacts) {
+                    // The runtime belongs on the artwork's bottom-right edge, above the caption band that
+                    // `captionH` just reserved under the art — the reference's own placement.
+                    gravity = Gravity.BOTTOM or Gravity.END
+                    rightMargin = theme.px(8f); bottomMargin = captionH + theme.px(8f)
+                } else {
+                    gravity = Gravity.TOP or Gravity.START
+                    leftMargin = theme.px(10f); topMargin = theme.px(10f)
+                }
             })
             if (glass) badge.elevation = overlayZ()
             h.badge = badge
@@ -670,8 +685,8 @@ internal class ShelfAdapter(
         val onTileFacts = below && poster && tileSquare
         holder.name.text = item.title
         holder.name.visibility = View.VISIBLE
-        holder.sub.visibility = if (below && !onTileFacts) View.VISIBLE else View.GONE
-        if (below && !onTileFacts) {
+        holder.sub.visibility = if ((below || tubeFacts) && !onTileFacts) View.VISIBLE else View.GONE
+        if ((below || tubeFacts) && !onTileFacts) {
             if (theme.packString("captionMeta", "") == "dot") {
                 // The glass reference prints "● 7.8 · 2023": an accent dot welded to the
                 // rating, the year quieter behind it. One shared format for the whole pack.
@@ -725,6 +740,7 @@ internal class ShelfAdapter(
             holder.corner?.visibility = View.GONE
         }
         val facts = ArrayList<String>()
+        if (item.cardDuration.isNotBlank()) facts.add(item.cardDuration)
         if (!below || onTileFacts) {
             if (item.isNew) facts.add("NEW")
             if (item.match > 0) facts.add("${item.match}% match")

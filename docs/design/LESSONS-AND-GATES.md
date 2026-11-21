@@ -110,9 +110,15 @@ the console`. Two bugs came from that single fact:
    the currently live container (`attached=true`) and that pixels exist (`read_image` / byte-size check).
    One of the two passing is not evidence.
 3. Tube search is opened **twice** in a test pass, because the crash needed the second open.
-4. The churn itself is a work item: recomputing the kids gate seven times per open is wasted work on a
-   low-RAM TV and is the reason mounts drift; the fix is to build the browse surface once and update rows in
-   place. Until that happens, every tube component must assume replacement.
+4. Rebuild frequency is a work item, but **count the payloads before calling a repeated line churn.** The
+   p35 note claimed "the gate recomputes seven times a second". Reading `/tmp/homehunt.log` (109
+   `tube-gate` lines) says otherwise: each burst is several *different* facts — one page-open line
+   (`sections offered: kids, …`), then per-section audits (`section FEkids_home lost 5 too-long…`,
+   `section FEtopics_gaming lost 11 …`), then an autoplay line. Those audits are the kids fence proving
+   itself and must not be silenced in the name of quiet logs. One genuine duplicate survived: two identical
+   `sections offered` lines 7 ms apart (17:56:27.430 / .437), i.e. the section list is built twice per open.
+   That single duplication — not a runaway loop — is what to fold away; meanwhile every tube component must
+   still assume its host surface may be replaced (item 1).
 
 
 

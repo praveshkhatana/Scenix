@@ -288,6 +288,12 @@ data class Item(
      */
     val cardMeta: String = "",
     /**
+     * The runtime the reference burns into the bottom-right corner of every card ("21:37"). Hub records carry
+     * no such string; ScenixTube lifts it out of its byline. Kept separate from `cardMeta` because it is drawn
+     * ON the art while the byline is drawn under it (docs/TUBE-SMARTTUBE-PARITY.md §7 gap 2).
+     */
+    val cardDuration: String = "",
+    /**
      * What the title is about, in the addon's own words. The hub spells this key `overview` and takes it
      * from an addon's `description`; the detail page reads `overview`, so a standalone answer that leaves
      * the key out shows no synopsis at all under any theme.

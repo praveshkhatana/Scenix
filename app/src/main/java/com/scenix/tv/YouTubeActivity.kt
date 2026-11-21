@@ -443,11 +443,15 @@ class YouTubeActivity : Activity() {
         // clip, then the rails beneath it. The stage is fed from ScenixTube's own record — the clip this
         // television stopped last, else the most recent history card — so it is never a blank rectangle and
         // never needs a network round trip before the page can paint.
-        heroView = buildHomeStage()
-        heroView?.let {
-            shelfCol.addView(it, LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, heroStageHeight(it)))
-        }
+        // ScenixTube takes no part of the pack's private hero surface. Two facts settled it, both measured
+        // on this set: the reference (com.google.android.youtube.tv) has no billboard on its home page at
+        // all — it opens with a heading and a row of cards — and that surface is a SECOND card
+        // implementation (its tile factory builds art plates with no TextView in them), which is exactly how
+        // the same video grew facts under one theme and lost them under another. A pack may change tokens,
+        // geometry and ordering; it must never change which facts exist or whether a row is there at all.
+        heroView = null
+        Log.i(TAG, "tube-anat: pack hero surface dropped — every card row on this page is drawn by the one" +
+            " shared tile component, ${railOrder().size} band(s) queued")
         // Tiles are the hub's tile at the pack's poster size, so the band under a rail is cut off by the
         // fold — which is what tells a viewer the page continues.
         for (key in railOrder()) {
@@ -810,6 +814,14 @@ class YouTubeActivity : Activity() {
      * stopped last comes first, then what it watched; a stage with nothing behind it stays off the page
      * rather than standing as an empty rectangle.
      */
+    /**
+     * The reference wears the runtime on the art's bottom-right corner. TubeParse already resolved it and
+     * folded it into the byline (`cardDuration` in core/TubeParse.kt), so the tile takes it back out of that
+     * composed line rather than paying for a second read of JSON it has already parsed.
+     */
+    private fun durationFrom(meta: String): String =
+        Regex("""\b(?:\d{1,2}:)?\d{1,2}:\d{2}\b""").find(meta)?.value.orEmpty()
+
     private fun heroFeedItems(): List<Item> {
         val kept = TubeLibrary.continueWatching(this, profileId)
         val source = if (kept.isEmpty()) TubeLibrary.entries(this, TubeLibrary.historyKey(profileId))
@@ -824,7 +836,7 @@ class YouTubeActivity : Activity() {
             out.add(Item(
                 identity = card.videoId, type = "video", title = card.title,
                 poster = card.artwork().ifBlank { null }, backdrop = card.artwork().ifBlank { null },
-                cardMeta = card.meta,
+                cardMeta = card.meta, cardDuration = durationFrom(card.meta),
             ))
             if (out.size >= 8) break
         }
@@ -1256,7 +1268,7 @@ class YouTubeActivity : Activity() {
             Item(
                 identity = card.videoId, type = "video", title = card.title,
                 poster = card.artwork().ifBlank { null }, backdrop = card.artwork().ifBlank { null },
-                cardMeta = card.meta,
+                cardMeta = card.meta, cardDuration = durationFrom(card.meta),
             )
         }
         rail.layoutManager = GridLayoutManager(this, columns())
@@ -2309,7 +2321,7 @@ class YouTubeActivity : Activity() {
                 title = card.title,
                 poster = card.artwork().ifBlank { null },
                 backdrop = card.artwork().ifBlank { null },
-                cardMeta = card.meta,
+                cardMeta = card.meta, cardDuration = durationFrom(card.meta),
                 // The tile draws its continue hairline from a ratio; the tube knows the ratio directly, so
                 // it is carried as one second of watched time scaled to it rather than pretending to a length.
                 progress = if (fraction > 0f)
@@ -2876,6 +2888,8 @@ class YouTubeActivity : Activity() {
     private fun showChrome(focus: Boolean) {
         val band = chrome ?: return
         band.visibility = View.VISIBLE
+        Log.i(TAG, "tube-ctl: chrome shown, chips=${chromeChips().size}, focus=" +
+            (currentFocus?.javaClass?.simpleName ?: "none"))
         band.animate().alpha(1f).setDuration(if (app.theme.motionEnabled) 160L else 0L).start()
         if (focus) focusSeekBar()
         armHide()
@@ -3050,6 +3064,16 @@ class YouTubeActivity : Activity() {
                 KeyEvent.KEYCODE_MEDIA_PREVIOUS -> if (down) playPreviousVideo() else return true
             }
             if (down) {
+                // The scrub bar is where every key lands the thumb first, and the rails step out from under
+                // it while the thumb sits on the transport — so a DOWN press there used to look for a rail
+                // that was hidden, take nothing, and leave the viewer holding a remote whose buttons did
+                // nothing ("koi bhi option select nahi ho raha"). DOWN from the scrub bar now means "walk
+                // into the transport row", the one place Speed / Quality / CC / Save live.
+                if (event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN && currentFocus === seekLine) {
+                    focusControl(2)
+                    Log.i(TAG, "tube-ctl: scrub bar -> transport row, ${chromeChips().size} control(s) reachable")
+                    return true
+                }
                 // Any key at all brings the controls back, before the view tree ever sees the press. If the
                 // thumb had nowhere to be — the overlay stepped out from under it while the clip played — it
                 // lands on the scrub bar, the one place where LEFT and RIGHT mean something for this clip.
