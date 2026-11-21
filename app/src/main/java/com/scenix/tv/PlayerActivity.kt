@@ -56,6 +56,8 @@ import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
+import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.recyclerview.widget.RecyclerView
 import com.scenix.tv.core.HubEndpoint
 import com.scenix.tv.core.LocalServer
 import com.scenix.tv.core.TorrentEngine
@@ -141,6 +143,25 @@ class PlayerActivity : Activity() {
     private var tubeNextBusy = false
     /** History is written once a clip has really been watched, not the moment it was opened. */
     private var tubeHistoryWritten = false
+    // ---- the up-next strip under the transport (tube only) --------------------------------------
+    /**
+     * The rail of YouTube's own suggestions, drawn with the SHARED shelf card ([ShelfAdapter]) so the
+     * tile under this film is the same object as the one on the tube page. Null until the chrome first
+     * appears for a clip: a clip whose chrome never comes up never pays for the query, and household
+     * media never builds any of this at all.
+     */
+    private var tubeNextRail: RecyclerView? = null
+    /** The "Up next" head plus the shared card's rail, carried as one band so a reset removes both. */
+    private var tubeNextRailWrap: LinearLayout? = null
+    private var tubeNextAdapter: ShelfAdapter? = null
+    /** The rail's own routes, pointed at this screen: a tile plays in place, nothing leaves the player. */
+    private val tubeNextHost by lazy { TubeNextShelfHost() }
+    private var tubeNextLoading = false
+    private var tubeNextLoaded = false
+    /** Guards a late answer from painting tiles for a clip that is no longer on screen. */
+    private var tubeNextGen = 0
+    /** The transport control the ring left to walk the rail; UP and BACK return it there. */
+    private var tubeNextReturn: View? = null
     private val api by lazy { BrowseApi(applicationContext, (application as ScenixApp).prefs) }
     private val handler = Handler(Looper.getMainLooper())
     private val theme get() = app.theme
@@ -603,6 +624,9 @@ class PlayerActivity : Activity() {
         undoRunnable?.let { handler.removeCallbacks(it) }
         statusClear?.let { handler.removeCallbacks(it) }
         handler.removeCallbacks(hideRunnable)
+        // A suggestion query still in flight belongs to a screen that no longer exists; the generation
+        // bump makes its answer discard itself instead of painting tiles on a finished activity.
+        resetTubeNextRail()
         panel?.let { overlay.removeView(it) }
         panel = null
         playerView?.player = null
@@ -1672,6 +1696,8 @@ class PlayerActivity : Activity() {
         tubeCaptionsGen++
         tubeHistoryWritten = false
         tubeNextBusy = false
+        // The suggestions belong to the clip that was playing; the next one asks YouTube for its own.
+        resetTubeNextRail()
         hubSubs = JSONArray()
     }
 
@@ -1760,6 +1786,212 @@ class PlayerActivity : Activity() {
         tubeSaveButton?.marked = saved
         announce(if (saved) "Saved to Watch later" else "Removed from Watch later")
         Log.i(TAG, "tube-save: $clip watch-later=${if (saved) "on" else "off"}")
+    }
+
+    // =========================================================================================
+    // the up-next strip (ScenixTube clips only)
+    // =========================================================================================
+
+    /**
+     * Ask for this clip's suggestions the first time its chrome appears, and build the strip then.
+     *
+     * The owner's complaint was that YouTube content had no visible "what next" anywhere — only a chip
+     * that required knowing it existed. The strip is the same shelf card every other surface uses, so
+     * nothing about a tile is re-invented here: [ShelfAdapter] is handed a row and a [ShelfHost] whose
+     * routes never leave this screen. The query runs on its own thread; the answer paints on the main one
+     * only while the same clip is still the one holding the player.
+     */
+    private fun ensureTubeNextRail() {
+        val clip = tubeVideoId
+        if (clip.isBlank()) return
+        // Once per clip, and only once the chrome is genuinely up: this is where the strip lives, and a
+        // screen that never shows its chrome never pays for the ask.
+        if (tubeNextLoading || tubeNextLoaded || tubeNextRail != null) return
+        if (!::bottomBar.isInitialized || bottomBar.parent == null) return
+        tubeNextLoading = true
+        val gen = ++tubeNextGen
+        Thread({
+            val answer = try {
+                YtNext.related(applicationContext, clip, profileId, TUBE_NEXT_TILES)
+            } catch (t: Throwable) {
+                Log.w(TAG, "tube-next: $clip: ${t.message}")
+                YtNext.Answer(error = "ScenixTube could not answer what comes next.")
+            }
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                if (gen != tubeNextGen || tubeVideoId != clip) return@runOnUiThread
+                tubeNextLoading = false
+                tubeNextLoaded = true
+                // The clip on screen is never offered as its own follow-on, and one video appears once.
+                val seen = HashSet<String>()
+                val cards = answer.cards.filter {
+                    it.videoId.isNotBlank() && it.videoId != clip && seen.add(it.videoId)
+                }.take(TUBE_NEXT_TILES)
+                if (cards.isEmpty()) {
+                    Log.i(TAG, "tube-next: 0 tile(s) under the film (" +
+                        answer.error.ifBlank { "YouTube named none" } + ")")
+                    return@runOnUiThread
+                }
+                buildTubeNextRail(cards)
+                Log.i(TAG, "tube-next: ${cards.size} tile(s) under the film, " +
+                    "first=${cards.first().videoId}")
+            }
+        }, "scenix-tube-up-next").apply { isDaemon = true }.start()
+    }
+
+    /**
+     * Paint the strip: one band with a quiet head and the shared shelf rail under it, appended inside the
+     * chrome's own scrim so it fades and auto-hides exactly with the transport bar above it.
+     */
+    private fun buildTubeNextRail(cards: List<YtCard>) {
+        if (tubeNextRail != null) return
+        if (!::bottomBar.isInitialized || bottomBar.parent == null) return
+        val wrap = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            clipChildren = false
+            clipToPadding = false
+        }
+        val head = Views.text(app, "li", 19f, playerInk2, "Up next", bold = true, maxLines = 1)
+        // The band already sits inside the chrome's own gutter; the head and rail align with the
+        // transport row above them rather than stepping in a second time.
+        head.setPadding(0, 0, 0, theme.px(4f))
+        wrap.addView(head, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ))
+        val rail = RecyclerView(this).apply {
+            layoutManager = LinearLayoutManager(this@PlayerActivity, RecyclerView.HORIZONTAL, false)
+            itemAnimator = null
+            isNestedScrollingEnabled = false
+            setHasFixedSize(true)
+            // The lifted tile's glow rides outside its art and outside this rail's bounds; the bar's own
+            // bottom padding plus these clips keep the ring from being cut off by the band that holds it.
+            clipChildren = false
+            clipToPadding = false
+            setPadding(0, theme.px(6f), 0, theme.px(6f))
+            id = View.generateViewId()
+        }
+        val items = cards.map { card ->
+            Item(
+                identity = card.videoId,
+                type = "video",
+                title = card.title,
+                poster = card.artwork().ifBlank { null },
+                backdrop = card.artwork().ifBlank { null },
+                // The tube page's own fields, so the tile paints the same title, byline and runtime pill
+                // here as it does on the ScenixTube page (owner ruling: one card, every surface).
+                cardMeta = card.meta,
+                cardDuration = card.duration.ifBlank { durationFrom(card.meta) },
+            )
+        }
+        rail.adapter = ShelfAdapter(this, tubeNextHost,
+            BrowseRow(TUBE_NEXT_ROW, "Up next", "channel", items))
+        wrap.addView(rail, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ))
+        // Below the transport row: DOWN walks the ring down into it, UP returns it, and it fades with the
+        // rest of the chrome because it is a child of the same overlay.
+        bottomBar.addView(wrap, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ))
+        tubeNextRailWrap = wrap
+        tubeNextRail = rail
+        tubeNextAdapter = rail.adapter as? ShelfAdapter
+    }
+
+    /** Forget the strip: a different clip owns a different set of suggestions. */
+    private fun resetTubeNextRail() {
+        tubeNextGen++
+        tubeNextLoading = false
+        tubeNextLoaded = false
+        tubeNextReturn = null
+        tubeNextAdapter = null
+        tubeNextRail = null
+        tubeNextRailWrap?.let { w -> if (::bottomBar.isInitialized && w.parent === bottomBar) bottomBar.removeView(w) }
+        tubeNextRailWrap = null
+    }
+
+    /** Whether the ring is somewhere inside the strip — the question BACK and UP are answered from. */
+    private fun tubeNextHasFocus(): Boolean {
+        val rail = tubeNextRail ?: return false
+        var v: View? = currentFocus
+        while (v != null) {
+            if (v === rail) return true
+            v = v.parent as? View
+        }
+        return false
+    }
+
+    /** The strip is on screen, holds tiles, and belongs to the clip that is playing. */
+    private fun tubeNextRailReady(): Boolean =
+        tubeVideoId.isNotBlank() && controlsVisible() &&
+            tubeNextRail != null && (tubeNextAdapter?.itemCount ?: 0) > 0
+
+    /**
+     * DOWN from the transport row: the ring walks into the strip's first tile. A RecyclerView builds its
+     * tiles as they come into view, so the holder may not exist at the instant of the press; the rail is
+     * scrolled to its head and asked again a frame later.
+     */
+    private fun enterTubeNextRail(): Boolean {
+        val rail = tubeNextRail ?: return false
+        if (!tubeNextRailReady()) return false
+        // The ring goes back to the control it left, not to a hardcoded Play.
+        tubeNextReturn = currentFocus
+        armHide()
+        rail.post {
+            if (rail.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus() == true) return@post
+            rail.scrollToPosition(0)
+            rail.postDelayed({
+                rail.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus()
+            }, 60L)
+        }
+        return true
+    }
+
+    /** UP/BACK out of the strip: the transport row takes the ring back, and the player stays open. */
+    private fun leaveTubeNextRail() {
+        val target = tubeNextReturn?.takeIf { it.isAttachedToWindow && it.visibility == View.VISIBLE }
+            ?: playButton
+        tubeNextReturn = null
+        target.requestFocus()
+        armHide()
+    }
+
+    /**
+     * A suggestion pressed with OK plays IN PLACE: the same screen, the same chrome, the same failover
+     * ladder, no second activity and no stack growth. The outgoing clip's playhead is banked under its own
+     * id before the identity moves, exactly as the Next chip does.
+     */
+    private fun openTubeNextInPlace(item: Item) {
+        val id = item.identity.trim()
+        if (id.isBlank() || id == tubeVideoId) return
+        saveProgress(force = true)
+        Log.i(TAG, "tube-next: tile $id opened in place")
+        tubeVideoId = id
+        open(PlaySpec(id, "video", 0, 0, item.title), 0L)
+    }
+
+    /** The runtime a byline already spells ("12:34", "1:02:15"); blank when it names none. */
+    private fun durationFrom(meta: String): String =
+        Regex("""\b(?:\d{1,2}:)?\d{1,2}:\d{2}\b""").find(meta)?.value.orEmpty()
+
+    /**
+     * The shared card's routes, pointed at this screen. Every hub-only gesture steps aside: there is no
+     * Home row to hide, no see-all list behind a suggestion, and no detail page to open — a tile on this
+     * strip means "play that clip here".
+     */
+    private inner class TubeNextShelfHost : ShelfHost {
+        override fun app(): AppContext = this@PlayerActivity.app
+        override fun api(): BrowseApi = this@PlayerActivity.api
+        override fun profileId(): String = this@PlayerActivity.profileId
+        override fun heroPos(): Int = -1
+        override fun navAnchorId(): Int = View.NO_ID
+        override fun onCardFocused(card: View, item: Item) {}
+        override fun onSlideFocused(position: Int) {}
+        override fun focusFeatured(position: Int) {}
+        override fun openDetail(item: Item) = openTubeNextInPlace(item)
+        override fun openLive(item: Item) = openTubeNextInPlace(item)
+        override fun openRowFull(row: BrowseRow) {}
+        override fun managesRows(): Boolean = false
     }
 
     /**
@@ -5544,6 +5776,9 @@ class PlayerActivity : Activity() {
             applySubtitleStyle()
         }
         overlay.visibility = View.VISIBLE
+        // The one place the chrome becomes visible, and therefore the one place the tube's up-next strip
+        // is first built: same trigger as the chips it sits under, invisible to household playback.
+        if (tubeVideoId.isNotBlank()) ensureTubeNextRail()
         Motion.inAlpha(overlay, theme,
             theme.token("anim", "navFadeMs", 180.0).toLong().coerceIn(60L, 400L))
     }
@@ -6674,6 +6909,12 @@ class PlayerActivity : Activity() {
                 closeMenu()
                 return true
             }
+            // BACK out of the up-next strip is one step, not an exit: the ring goes back to the transport
+            // and the film stays. Only a press from the transport itself leaves the player.
+            if (tubeNextHasFocus()) {
+                leaveTubeNextRail()
+                return true
+            }
             if (engineWait) {
                 // Back out of a copy still being fetched from its peers. The generation guard is what keeps
                 // those bytes from starting playback behind the viewer's back a few seconds later; without it
@@ -6779,9 +7020,26 @@ class PlayerActivity : Activity() {
                     }
                 }
                 KeyEvent.KEYCODE_DPAD_DOWN -> {
+                    // A ScenixTube clip's up-next strip sits under this row: DOWN walks the ring down
+                    // into it rather than opening the settings sheet the timeline opens. Only a tube clip
+                    // has a strip; household media keeps the sheet exactly where it always was.
+                    if (panel == null && !wasHidden && tubeNextRailReady()) {
+                        val focused = currentFocus
+                        if (focused === seekLine || barFocusable.any { it === focused }) {
+                            if (enterTubeNextRail()) return true
+                        }
+                    }
                     // Down from a settled film opens the full settings sheet, like the web player.
                     if (panel == null && !wasHidden && currentFocus === seekLine) {
                         openMenu(MenuKind.AUDIO, audioButton)
+                        return true
+                    }
+                }
+                KeyEvent.KEYCODE_DPAD_UP -> {
+                    // UP out of the strip: the ring returns to the transport control it came from, and
+                    // the player stays exactly where it is.
+                    if (panel == null && !wasHidden && tubeNextHasFocus()) {
+                        leaveTubeNextRail()
                         return true
                     }
                 }
@@ -7374,6 +7632,13 @@ class PlayerActivity : Activity() {
         const val EXTRA_TUBE_PROFILE = "tubeProfile"
         /** Copies the tube resolve may hand this screen before it gives up, same budget as the tube page. */
         private const val TUBE_TRIES = 5
+        /**
+         * How many of YouTube's own suggestions the strip under the transport asks for. One screenful of
+         * tiles at the pack's own count; more would only make the band longer than a remote can love.
+         */
+        private const val TUBE_NEXT_TILES = 12
+        /** The strip's row id, so a card can say which shelf it belongs to. */
+        private const val TUBE_NEXT_ROW = "tube-next"
         /** The television envelope, exactly as the tube page sends it for a media byte. */
         private const val TUBE_UA =
             "Mozilla/5.0 (Linux; Android 9; AFTMM Build/PS7233) AppleWebKit/537.36 (KHTML, like Gecko) " +

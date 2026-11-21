@@ -2827,7 +2827,10 @@ class YouTubeActivity : Activity() {
                 for (spec in specs) {
                     mountBand(spec.key, spec.title)
                     renderRail(spec.key, spec.cards)
-                    if (spec.via.isNotBlank()) setRailNote(spec.key, feedSourceNote(spec.title, spec.via))
+                    // No provenance line under a row that answered: it cost 40 px of a 1080 screen per rail
+                    // and repeated the same sentence eleven times. A note is for a band that has nothing or
+                    // that YouTube refused, not for one that worked.
+                    if (spec.cards.isEmpty()) setRailNote(spec.key, "${spec.title} answered nothing just now.")
                 }
                 // A fixed-category band that the catalogue did not replace has nothing to show.
                 val catalogKeys = specs.map { it.key }.toSet()

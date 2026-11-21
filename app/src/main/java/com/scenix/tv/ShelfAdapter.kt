@@ -98,10 +98,14 @@ internal class ShelfAdapter(
         val metaPx = theme.type("meta", 14f)
         captionH = captionBand(
             below = below, frame = frame, tubeFacts = tubeFacts,
-            captionBlockPx = theme.space("captionBlock", 62f),
+            // Hub rows keep the pack's own caption block. A tube row uses `cards.tube.captionBlock` when the
+            // pack states one, else a compact block sized from the pack's own type — a streaming row is a
+            // picture with a name and one fact under it, not a poster with a plate.
+            captionBlockPx = if (tubeFacts) theme.space("tubeCaptionBlock", 60f)
+                else theme.space("captionBlock", 62f),
             framePx = theme.px(56f),
-            tubeExtraPx = theme.px(58f),
-            minTubeBandPx = tubeBandPx(captionPx, metaPx, theme.px(10f), theme.px(8f), theme.px(6f), theme.px(6f)),
+            tubeExtraPx = if (tubeFacts) theme.px(12f) else theme.px(58f),
+            minTubeBandPx = tubeBandPx(captionPx, metaPx, theme.px(8f), theme.px(6f), theme.px(4f), theme.px(4f)),
         )
     }
 
