@@ -780,11 +780,16 @@ class YouTubeActivity : Activity() {
     /** The height the pack asked its stage to have, capped the way the hub caps its own hero slot. */
     private fun heroStageHeight(stage: View): Int {
         val theme = app.theme
-        // The composition states its own height; the page only caps it so rails stay reachable below it.
+        // Reference anatomy, photographed side by side with com.google.android.youtube.tv on this set: that
+        // page opens with a plain heading and a row of cards, and nothing on it claims more than half the
+        // window. Here the stage was allowed heightPixels − heroReserve ≈ 880 px of a 1080 px screen, which
+        // pushed every rail below the fold — ScenixTube read as a poster with two tiles on it rather than
+        // as YouTube. The stage now gets under half the window so a heading and one row of cards are always
+        // on screen without a key press; the composition may still ask for less.
         val wanted = homeSurface?.preferredHeightPx ?: stage.measuredHeight
             .takeIf { it > 0 } ?: resources.displayMetrics.heightPixels / 2
-        val room = resources.displayMetrics.heightPixels - theme.space("heroReserve", 200f)
-        return wanted.coerceAtMost(maxOf(room, theme.px(420f)))
+        val room = resources.displayMetrics.heightPixels * 46 / 100
+        return wanted.coerceAtMost(maxOf(room, theme.px(360f)))
     }
 
     /** Left and right on the stage walk the same list of titles the rails are made of. */
@@ -819,6 +824,7 @@ class YouTubeActivity : Activity() {
             out.add(Item(
                 identity = card.videoId, type = "video", title = card.title,
                 poster = card.artwork().ifBlank { null }, backdrop = card.artwork().ifBlank { null },
+                cardMeta = card.meta,
             ))
             if (out.size >= 8) break
         }
@@ -1250,6 +1256,7 @@ class YouTubeActivity : Activity() {
             Item(
                 identity = card.videoId, type = "video", title = card.title,
                 poster = card.artwork().ifBlank { null }, backdrop = card.artwork().ifBlank { null },
+                cardMeta = card.meta,
             )
         }
         rail.layoutManager = GridLayoutManager(this, columns())
@@ -2302,6 +2309,7 @@ class YouTubeActivity : Activity() {
                 title = card.title,
                 poster = card.artwork().ifBlank { null },
                 backdrop = card.artwork().ifBlank { null },
+                cardMeta = card.meta,
                 // The tile draws its continue hairline from a ratio; the tube knows the ratio directly, so
                 // it is carried as one second of watched time scaled to it rather than pretending to a length.
                 progress = if (fraction > 0f)

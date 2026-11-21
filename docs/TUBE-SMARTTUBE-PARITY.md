@@ -375,3 +375,25 @@ own A–Z plate grid — same plates, same focus treatment as native search — 
 a rebuilding surface must re-mount components through a safe reparent, and a mount counts as proven only when
 both the live-tree check (`attached=true` against the current container) **and** a pixel check (capture byte
 size / sampled colours) agree. A test pass opens tube search **twice**, because the crash needed the second open.
+
+## 7. Anatomy measured against `com.google.android.youtube.tv` on this set (p39)
+
+Both apps photographed on the same Sony BRAVIA at 1920×1080, Kid-safe browsing only (nothing was played in
+the reference app): `/tmp/ytv_home2.png` (1,335,014 B, reference home) against `/tmp/p34_tube_browse3.png`
+(1,211,374 B, our tube home). The owner's complaint — *"kuch bhi Youtube jaisa nahi hai"* — is an anatomy
+complaint, not a colour one, and the pictures say exactly where it comes from.
+
+| # | Reference behaviour (measured) | ScenixTube today | Verdict |
+|---|---|---|---|
+| 1 | Page opens with a plain sentence-case heading ("Recommended") and a row of cards immediately under it; four ~460 px cards fit across; next heading "Sitcoms and more" follows. | A hero stage took ≈880 px of a 1080 px window, so every rail sat below the fold: the page read as a poster with two portrait tiles. | **Gap — fixed in p39**: `heroStageHeight` caps the stage at 46 % of the window so a heading plus one card row are always on screen. |
+| 2 | Card anatomy: 16:9 art with a **duration pill burned into its bottom-right corner** (`21:37`, `0:20`), then title (bold, up to two lines), then **channel name**, then a meta line — optional `4K` chip + `37k views • 6 days ago`. | Tube tiles draw art + one title line only. The data is already parsed — `core/TubeParse.kt:141-148` collects `ownerText`/`longBylineText`, `viewCountText`/`shortViewCountText`, `publishedTimeText`, `lengthText` — it is simply never shown. | **Gap, open:** render duration badge, channel line and views • age line on tube cards. Display-only change. |
+| 3 | Persistent icon rail down the left edge (x≈80): search, home, shorts, subscriptions, library, bookmarks, history, playlists, … settings at the bottom — navigation is always visible and never modal. | Navigation lives in chips at the top plus a MENU-opened guide; the viewer must perform a gesture to discover where the sections are. | **Gap, open:** make section switching visible without MENU (the chips exist; they need to stay on the surface while rows scroll). |
+| 4 | Search is part of the chrome: one wide rounded field in the top bar (x 250…875) with a mic button beside it, reachable from anywhere. | Search opens from the guide or the chip row and then owns the page (§6.7). | Partial — surface matches once open (pad + answers side by side, `/tmp/p38_pad.png`); entry point is one gesture deeper than the reference. |
+| 5 | Focus treatment: a flat white 3–4 px rounded outline; the tile does not scale and nothing glows. | Pack grammar: tiles lift, scale and glow (`Focus.attach`). | **Deliberate divergence** — the keypad/component ruling keeps one component system across the app; parity is sought in anatomy and information density, not in the pack's focus signature. |
+| 6 | Ad surfaces inline ("Sponsored · Nykaa", "Press and hold for ad options"). | No ad is ever fetched, shown or skipped. | **Deliberate divergence** (standing ruling: ads never visible). |
+| 7 | Watch page: title, channel, views, like/dislike row; up-next as its own column of cards; transport appears on key press only. | Title overlay + on-demand transport chrome ✓; "Up next" lives as a rail inside the overlay; no title/channel/meta block under the picture. | Partial — the watch page lacks the reference's title/channel/views block, which is why a paused video gives no context. |
+
+**Reading for implementation.** The two changes that move ScenixTube from "YouTube-ish" to "like YouTube" are
+#2 (card anatomy) and #1's follow-through (a page that always shows heading + row), because together they set
+the information density the reference is built from: seven text facts per card versus our two. Neither needs
+new network work — the fields arrive today and are dropped on the floor.

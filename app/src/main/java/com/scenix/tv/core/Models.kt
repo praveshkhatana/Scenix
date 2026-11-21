@@ -281,6 +281,13 @@ data class Item(
     /** Tagline shown under the title on the detail page. */
     val tagline: String = "",
     /**
+     * The source app's own byline for a video — "channel · views · runtime". Hub records never set it.
+     * ScenixTube does, because the reference prints exactly this line under every tile and the shared tile
+     * already carries the slot; a second card component for the tube is how the two would drift apart
+     * (docs/TUBE-SMARTTUBE-PARITY.md §7 gap 2).
+     */
+    val cardMeta: String = "",
+    /**
      * What the title is about, in the addon's own words. The hub spells this key `overview` and takes it
      * from an addon's `description`; the detail page reads `overview`, so a standalone answer that leaves
      * the key out shows no synopsis at all under any theme.

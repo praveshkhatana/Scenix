@@ -697,6 +697,10 @@ internal class ShelfAdapter(
                 item.genres.firstOrNull()?.takeIf { it.isNotBlank() }?.let { sub.add(it) }
                 holder.sub.text = sub.joinToString(" · ")
             }
+            // A ScenixTube card arrives with YouTube's own fact line already composed by the parser
+            // (core/TubeParse.kt cardMeta). It outranks the hub-shaped facts above because a YouTube video
+            // has no year, no match percentage and no IMDb score to show.
+            if (item.cardMeta.isNotBlank()) holder.sub.text = item.cardMeta
         }
         holder.logo?.visibility = View.GONE
         holder.logo?.tag = item.identity + ":logo"
