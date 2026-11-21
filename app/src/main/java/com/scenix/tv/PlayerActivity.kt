@@ -1802,6 +1802,11 @@ class PlayerActivity : Activity() {
      * only while the same clip is still the one holding the player.
      */
     private fun ensureTubeNextRail() {
+        // Owner report 2026-11-22, on the build that first carried this shelf: "ab mein player controls ki
+        // options select nahi kar sakta". The shelf is additive polish; the transport is the product. It
+        // stays switched off until the D-pad contract around it is proven on the set, so nothing about the
+        // suggestions can take a press away from a control.
+        if (!TUBE_NEXT_RAIL_ENABLED) return
         val clip = tubeVideoId
         if (clip.isBlank()) return
         // Once per clip, and only once the chrome is genuinely up: this is where the strip lives, and a
@@ -7637,6 +7642,8 @@ class PlayerActivity : Activity() {
          * tiles at the pack's own count; more would only make the band longer than a remote can love.
          */
         private const val TUBE_NEXT_TILES = 12
+        /** See ensureTubeNextRail: the suggestions shelf is gated off while the transport is being proven. */
+        private const val TUBE_NEXT_RAIL_ENABLED = false
         /** The strip's row id, so a card can say which shelf it belongs to. */
         private const val TUBE_NEXT_ROW = "tube-next"
         /** The television envelope, exactly as the tube page sends it for a media byte. */

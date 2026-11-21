@@ -10,6 +10,15 @@ import java.io.BufferedReader
 import java.io.InputStreamReader
 
 /**
+ * The `cards.tube.caption` vocabulary: `overlay` prints a ScenixTube card's facts ON the artwork.
+ * Everything else keeps the band under the art — the word `below`, an absent key, and the old Boolean
+ * `true`/`false` a pack wrote before this token existed (org.json hands a Boolean back to `optString`
+ * as "true"/"false", which is why those spellings must be explicit here rather than assumed away).
+ * Pure on purpose: every spelling is held by a unit test instead of by a device capture.
+ */
+internal fun tubeCaptionIsOverlay(raw: String?): Boolean = raw?.trim()?.lowercase() == "overlay"
+
+/**
  * Theme = one complete pack from `assets/theme-*.json`: colour and type tokens plus the `pack`
  * block that chooses the layout (full/split/centred hero), the rail shape (poster/landscape), the
  * card treatment (overlay/frame/glass), the focus effect (ring/glow/lift), the motion language and
@@ -139,6 +148,22 @@ class Theme private constructor(
         val asp = (c?.optDouble("aspect", 9.0 / 16.0) ?: (9.0 / 16.0)).toFloat()
         return w to (w * asp).toInt()
     }
+
+    /**
+     * Where a ScenixTube card prints its facts, from `cards.tube.caption`.
+     *
+     * `overlay` draws the title, the byline and the runtime pill ON the artwork's bottom — the reference
+     * television app's own placement, and what lets three streaming rows stand on a 1080 screen instead of
+     * under two, because the row stops reserving a fact band under every tile. `below` (the default, and what
+     * every pack shipped before this token existed) keeps the band under the art. A pack that says nothing,
+     * or that still answers the old boolean `true`/`false`, therefore keeps exactly the look it had: this is
+     * a pack choice read through one accessor, never a branch on a theme id.
+     */
+    val tubeCaptionOverlay: Boolean
+        get() {
+            val c = root.optJSONObject("cards")?.optJSONObject("tube") ?: return false
+            return tubeCaptionIsOverlay(c.optString("caption", "below"))
+        }
 
     fun posterTilePx(): Pair<Int, Int> {
         val c = root.optJSONObject("cards")?.optJSONObject("poster")

@@ -6,6 +6,7 @@ import android.graphics.Color
 import android.graphics.drawable.ClipDrawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.LayerDrawable
+import android.util.Log
 import android.view.Gravity
 import android.view.View
 import android.view.ViewOutlineProvider
@@ -90,13 +91,68 @@ internal class ShelfAdapter(
     // can give a fact tile to a shape that reserved no room for it.
     private var tubeFacts = false
     private var captionH = 0
+    // A tube row under a pack whose `cards.tube.caption` says `overlay` prints its own facts ON the art instead
+    // of under it: the reserved band goes to zero and the title, the byline and the runtime pill ride a scrim
+    // at the artwork's bottom. Hub rows are never in this mode (it needs `tubeFacts`), so nothing about a
+    // household tile moves. Recomputed with the rest of the fact policy on every rebind, because a rail IS
+    // re-pointed at other rows in place (see [bindRow]).
+    private var tubeOverlay = false
+
+    // ---- the over-art fact block ---------------------------------------------------------------
+    // Every number that positions the title, the byline and the runtime pill over the artwork comes from the
+    // pack's own type scale and the paddings the reserved band already used — never from a magic pixel. A pack
+    // that raises `type.caption`/`type.meta` widens the whole block (and the scrim behind it) instead of letting
+    // its own two lines collide.
+    private val overlayCaptionPx = theme.type("caption", if (below) 18f else 19f)
+    private val overlayMetaPx = theme.type("meta", 14f)
+    private val overlayGapPx = theme.px(6f)
+    private val overlaySubPadPx = theme.px(8f)
+    private val overlayBottomPadPx = theme.px(6f)
+    private val overlayNamePadPx = theme.px(10f)
+    /** The runtime pill's own height: its type step plus the vertical padding the badge view is built with. */
+    private val overlayPillPx = theme.type("meta", 13f).toInt() + 2 * theme.px(3f)
+    /** Bottom margin that lifts an over-art title clear of its byline — the band's own arithmetic. */
+    private val overlayNameBottomPx =
+        tubeNameBottomMargin(overlayBottomPadPx, overlayMetaPx, overlaySubPadPx, overlayGapPx)
+    // The four numbers below are getters: each is priced against the tile's own art height ([cardH],
+    // [tileInset]), and those geometry properties are initialised after this block.
+    /** The picture the facts stand on: the tile minus the framed plate's inset. */
+    private val overlayArtPx: Int get() = cardH - tileInset * 2
+    /**
+     * Two title lines when the picture has room for the block AND for the runtime pill to stand above it,
+     * one when it has not (a big household zoom multiplies the type but not the tile's own height).
+     */
+    private val overlayTitleLines: Int
+        get() = overlayTitleLines(
+            artPx = overlayArtPx,
+            pillSlotTwoLinesPx = overlayPillSlotPx(
+                overlayNameBottomPx, 2, overlayCaptionPx, overlayGapPx, overlayPillPx),
+        )
+    /** The fact block itself: the height the reserved band would have taken, now printed on the picture. */
+    private val overlayBlockPx: Int
+        get() = tubeBandPx(
+            overlayCaptionPx, overlayMetaPx, overlayNamePadPx, overlaySubPadPx, overlayBottomPadPx,
+            overlayGapPx, lines = overlayTitleLines,
+        )
+    /** The dark wash behind the block, priced by the block and capped by the picture. */
+    private val overlayScrimHeightPx: Int get() = overlayScrimPx(overlayBlockPx, overlayArtPx)
+    /** The runtime pill's bottom margin: lifted clear ABOVE the title block, so it cannot cover a title line. */
+    private val overlayPillBottomPx: Int
+        get() = overlayPillBottomPx(overlayNameBottomPx, overlayCaptionPx, overlayGapPx, overlayTitleLines)
+    /** Over-art ink. White by default because the scrim is dark on every pack — including the light ones. */
+    private val overlayNameInk = theme.colorOr("captionOnArt", Color.WHITE)
+    private val overlaySubInk = theme.colorOr("captionOnArtSub", Color.argb(210, 255, 255, 255))
 
     /** Recompute the row-derived fact policy: which rows carry facts, and how much band they reserve. */
     private fun computeFactBand() {
         tubeFacts = factsIn(row.items)
+        // The pack decides WHERE the facts go; the row decides WHETHER there are any. A pack that says nothing
+        // keeps `below`, so this collapses to the pre-token behaviour for every shipped asset that predates it.
+        tubeOverlay = tubeFacts && theme.tubeCaptionOverlay
         val captionPx = theme.type("caption", if (below) 18f else 19f)
         val metaPx = theme.type("meta", 14f)
-        captionH = captionBand(
+        // An over-art row reserves NOTHING under the art: card = picture, which is the whole point of the token.
+        captionH = factsBandHeight(tubeOverlay, captionBand(
             below = below, frame = frame, tubeFacts = tubeFacts,
             // Hub rows keep the pack's own caption block. A tube row uses `cards.tube.captionBlock` when the
             // pack states one, else a compact block sized from the pack's own type — a streaming row is a
@@ -106,7 +162,20 @@ internal class ShelfAdapter(
             framePx = theme.px(56f),
             tubeExtraPx = if (tubeFacts) theme.px(12f) else theme.px(58f),
             minTubeBandPx = tubeBandPx(captionPx, metaPx, theme.px(8f), theme.px(6f), theme.px(4f), theme.px(4f)),
-        )
+        ))
+    }
+
+    /**
+     * One line per tube row decision, so a device capture can answer "did the pack's token reach the rail?"
+     * without guessing from pixels: `caption=overlay` with `band=0` and a tile that is exactly the picture's
+     * height is the whole change. Hub rows print nothing — they never change, and their pages must stay quiet.
+     */
+    private fun logFactPolicy() {
+        if (!tubeFacts) return
+        val (artW, artH) = tubeCardPx()
+        Log.i(TAG, "tube-facts: row=${row.id} caption=${if (tubeOverlay) "overlay" else "below"} " +
+            "art=${artW}x${artH} band=$captionH block=$overlayBlockPx scrim=$overlayScrimHeightPx " +
+            "tile=${artW}x${artH + captionH}")
     }
 
     init { computeFactBand() }
@@ -138,6 +207,14 @@ internal class ShelfAdapter(
         else theme.px(180f)
     private val radius = if (poster && tileSquare) theme.radius("tile", 24f)
         else theme.radius("card", 6f)
+    // A pack whose below-captions name a plate colour (the Kids stage frames every tile in its own yellow)
+    // gets chunky framed tiles: the photo sits INSIDE a rounded plate with a soft glow, as in the reference,
+    // never pasted bare onto the sheet. Both numbers are theme/density constants, so they live with the rest of
+    // the tile geometry rather than inside the builder: the over-art block has to sit inside the same inset.
+    private val tilePlate = if (below) theme.colorOr("cardTint", 0) else 0
+    private val tileInset = if (tilePlate != 0) theme.space("kidsTileInset", 12f) else 0
+    /** Where an over-art fact block starts: the plate's own inset, so the facts sit on the PHOTO, not the frame. */
+    private val overlayInsetPx: Int get() = if (tubeOverlay) tileInset else 0
     // When the shelf is a slice of a bigger list, its end carries one more tile: the full list.
     private var seeAll = !featured && row.total > row.items.size
     // A tile's geometry is part of its identity. The recycled pool hands holders to whoever asks
@@ -149,8 +226,11 @@ internal class ShelfAdapter(
     // every other property equal does not, so the two must never recycle through one another's holders.
     private var tileType: Int = ShelfShape.viewType(shape()) or factBit()
 
+    init { logFactPolicy() }
+
     /** One bit above every [ShelfShape] flag: this row's tiles reserve the ScenixTube fact band. */
-    private fun factBit(): Int = if (tubeFacts) FACTS_BIT else 0
+    private fun factBit(): Int =
+        (if (tubeFacts) FACTS_BIT else 0) or (if (tubeOverlay) FACTS_OVERLAY_BIT else 0)
 
 
     override fun getItemViewType(position: Int): Int = tileType
@@ -204,12 +284,32 @@ internal class ShelfAdapter(
     init { planOverlays() }
 
     companion object {
+        private const val TAG = "ShelfAdapter"
+
         /** One bit clear of every [ShelfShape] flag (which uses 1..256): this row's tiles carry facts. */
         const val FACTS_BIT = 512
+
+        /**
+         * The next bit up: this row's facts are printed ON the artwork instead of in a band under it, so its
+         * tile reserves no band at all. It rides in the view type for the same reason [FACTS_BIT] does — a
+         * holder built for a band under the art must never come back as the over-art shape (or the other way
+         * round) out of the shared pool, and the two differ by a whole caption band of height.
+         */
+        const val FACTS_OVERLAY_BIT = 1024
 
         /** The row-level fact policy: a ScenixTube row is one whose items bring their own byline/runtime. */
         internal fun factsIn(items: List<Item>): Boolean =
             items.any { it.cardMeta.isNotBlank() || it.cardDuration.isNotBlank() }
+
+        /** The line box one title line occupies at a pack's caption size (the factor the band always used). */
+        private const val TITLE_LINE = 1.22f
+
+        /** [lines] title lines at the pack's own caption size, in device pixels. */
+        internal fun titleLinesPx(lines: Int, captionPx: Float): Int =
+            (lines.toFloat() * captionPx * TITLE_LINE).toInt()
+
+        /** Two title lines at the pack's own caption size, in device pixels. */
+        internal fun twoTitleLinesPx(captionPx: Float): Int = titleLinesPx(2, captionPx)
 
         /**
          * The band reserved UNDER the art for the fact lines. Hub rows keep their exact pre-p42 numbers —
@@ -230,17 +330,60 @@ internal class ShelfAdapter(
             else -> 0
         }
 
+        /**
+         * The band a row actually reserves. An over-art row (`cards.tube.caption: "overlay"`) reserves none:
+         * its facts stand on the picture, so a rail is exactly one picture tall and a 1080 screen holds the
+         * rows the reference app holds. Every other row — every hub row, and a tube row under a pack that
+         * still asks for a band — is [bandPx], byte for byte.
+         */
+        internal fun factsBandHeight(overlay: Boolean, bandPx: Int): Int = if (overlay) 0 else bandPx
+
         /** Two title lines plus the byline, measured in the pack's own type sizes, with its paddings. */
         internal fun tubeBandPx(
             captionPx: Float, metaPx: Float,
-            namePadBottomPx: Int, subPadPx: Int, bottomPadPx: Int, gapPx: Int,
-        ): Int =
-            (2f * captionPx * 1.22f).toInt() + namePadBottomPx +
+            namePadBottomPx: Int, subPadPx: Int, bottomPadPx: Int, gapPx: Int, lines: Int = 2,
+        ): Int = titleLinesPx(lines, captionPx) + namePadBottomPx +
                 gapPx + metaPx.toInt() + subPadPx + bottomPadPx
 
         /** Bottom margin that lifts the title clear of the byline inside the reserved band. */
         internal fun tubeNameBottomMargin(bottomPadPx: Int, metaPx: Float, subPadPx: Int, gapPx: Int): Int =
             bottomPadPx + metaPx.toInt() + subPadPx + gapPx
+
+        /**
+         * The dark wash behind the over-art facts: the fact block plus half again as the fade up the
+         * artwork. Derived from the pack's own type sizes, because a fixed 140 px wash is exactly how a
+         * pack with taller type ends up with half its title on bright thumbnail.
+         */
+        internal fun overlayScrimPx(blockPx: Int, artPx: Int): Int {
+            val wanted = blockPx + blockPx / 2
+            if (artPx <= 0) return wanted
+            // Just over the block always wins: text must never stand on bare pixel. Below that, the wash is
+            // capped at two thirds of the picture, because a pack with big caption type on a small tile (Kids:
+            // 24 px type on a 193 px photo) would otherwise print its facts on an almost-black card.
+            return minOf(wanted, maxOf((artPx * 2) / 3, blockPx))
+        }
+
+        /**
+         * The runtime pill's bottom margin over the art: it stands just ABOVE the title block, so it can never
+         * cover a line of the title it sits beside. Same arithmetic that places the title.
+         */
+        internal fun overlayPillBottomPx(
+            nameBottomPx: Int, captionPx: Float, gapPx: Int, lines: Int = 2,
+        ): Int = nameBottomPx + titleLinesPx(lines, captionPx) + gapPx
+
+        /** The room the pill's slot needs from the picture's bottom edge: the slot plus the pill itself. */
+        internal fun overlayPillSlotPx(
+            nameBottomPx: Int, lines: Int, captionPx: Float, gapPx: Int, pillPx: Int,
+        ): Int = overlayPillBottomPx(nameBottomPx, captionPx, gapPx, lines) + pillPx
+
+        /**
+         * How many title lines an over-art block can afford: two — the reference's own count — while the
+         * picture has room for the block AND the runtime pill standing above it, one when it has not. A pack
+         * whose caption type is large against its tile (Kids: 24 px on 193) or a big household zoom, which
+         * multiplies type but not the tile's height, lands on one line instead of printing off the picture.
+         */
+        internal fun overlayTitleLines(artPx: Int, pillSlotTwoLinesPx: Int): Int =
+            if (artPx <= 0 || pillSlotTwoLinesPx <= artPx) 2 else 1
 
         /**
          * Who gets the byline view. A hub row keeps its exact old gate — `below`, unless the Kids square
@@ -272,6 +415,7 @@ internal class ShelfAdapter(
         myListRow = row.id == "mylist"
         computeFactBand()
         tileType = ShelfShape.viewType(shape()) or factBit()
+        logFactPolicy()
 
         shown = row.items.toMutableList()
         planOverlays()
@@ -311,9 +455,8 @@ internal class ShelfAdapter(
         // A pack whose below-captions name a plate colour (the Kids stage frames every tile in
         // its own yellow) gets chunky framed tiles: the photo sits INSIDE a rounded plate with
         // a soft glow, as in the reference, never pasted bare onto the sheet.
+        // (Both numbers are row-independent theme constants — see the [tilePlate] property.)
         PerfProbe.marks("tile.art")
-        val tilePlate = if (below) theme.colorOr("cardTint", 0) else 0
-        val tileInset = if (tilePlate != 0) theme.space("kidsTileInset", 12f) else 0
         if (tilePlate != 0) {
             card.addView(View(activity).apply {
                 background = Views.rounded(tilePlate,
@@ -344,7 +487,27 @@ internal class ShelfAdapter(
             topMargin = tileInset
         })
         PerfProbe.marks("tile.plates")
-        if (!frame && !below) {
+        if (tubeOverlay) {
+            // A row that prints its facts ON the art needs a dark wash under them on EVERY pack — not only on
+            // the packs whose card style already drew one. White letters on bright thumbnail art are not
+            // readable, and the reference's own tiles carry exactly this bottom gradient. The wash is sized
+            // from the pack's own fact block (block + half again as the fade), so a bigger type scale gets a
+            // taller gradient instead of a title half off the wash. Hub rows never reach this branch.
+            val scrim = View(activity).apply {
+                background = GradientDrawable(
+                    GradientDrawable.Orientation.BOTTOM_TOP,
+                    intArrayOf(Color.argb(if (glass) 190 else 235, 0, 0, 0), Color.TRANSPARENT)
+                )
+                // Parents paint by Z; the glass art plate and a framed tile's photo are both elevated.
+                elevation = factsZ()
+            }
+            card.addView(scrim, FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, overlayScrimHeightPx).apply {
+                gravity = Gravity.BOTTOM
+                // A framed Kids plate keeps the photo inside it; the wash belongs to the photo, not the frame.
+                leftMargin = overlayInsetPx; rightMargin = overlayInsetPx; bottomMargin = overlayInsetPx
+            })
+        } else if (!frame && !below) {
             val shade = View(activity).apply {
                 background = GradientDrawable(
                     GradientDrawable.Orientation.BOTTOM_TOP,
@@ -360,6 +523,8 @@ internal class ShelfAdapter(
         }
         if (frame) {
             // An editorial card is a printed plate: opaque caption bar, hairline border, art above.
+            // An over-art row has no caption bar to print — its facts are on the picture — so the bar keeps
+            // its zero-band (i.e. no bar) and only the hairline border stands, exactly as it did at height 0.
             card.addView(View(activity).apply { setBackgroundColor(theme.surface) },
                 FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, captionH).apply {
                     gravity = Gravity.BOTTOM
@@ -367,7 +532,7 @@ internal class ShelfAdapter(
             card.addView(View(activity).apply {
                 background = Views.ring(theme.line, radius, theme.px(1f))
             }, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-        } else if (glass && !below) {
+        } else if (glass && !below && !tubeOverlay) {
             // A glass tile that OVERLAYS its name gets a darker name strip welded to the art.
             // A below-caption pack must NOT get one: the strip would paint as a stray grey box
             // floating on the wall under every poster (owner ruling 2026-11-03 — the reference
@@ -377,7 +542,8 @@ internal class ShelfAdapter(
             // edge. On a row that carries facts the strip grows to span the whole band (plus 24px
             // biting into the art's bottom edge, so it stays WELDED), and it rides at the overlay Z
             // like the captions themselves — child order keeps the text above it, and a hub row's
-            // strip stays exactly 84px over its art.
+            // strip stays exactly 84px over its art. An OVER-ART tube row gets the scrim above instead
+            // of a strip: it has no band for a nameplate to span.
             card.addView(View(activity).apply {
                 // A console pack's glass is cool blue; a cinema pack can keep the neutral
                 // dark plate. The card shape stays shared while colour remains declarative.
@@ -400,19 +566,31 @@ internal class ShelfAdapter(
             })
         }
         PerfProbe.marks("tile.name")
+        // An over-art title gets the reference's TWO lines whenever the picture can hold them — a band pack
+        // may keep its one-line lockup (below), because its facts live under the art and the picture is the
+        // name, but a row that prints facts on the picture has no band to fall back on. When the pack's own
+        // type scale (or a big household zoom) makes two lines taller than the tile, the block drops to one
+        // rather than printing off the picture — see [overlayTitleLines].
         val name = Views.text(app, "caption", if (below) 18f else 19f,
-            theme.colorOr("captionInk", theme.ink), "", bold = true,
-            maxLines = if (below) 1 else 2)
+            if (tubeOverlay) overlayNameInk else theme.colorOr("captionInk", theme.ink), "", bold = true,
+            maxLines = if (tubeOverlay) overlayTitleLines else if (below) 1 else 2)
         if (poster && tileSquare) {
             // The Kids contract prints captions as letter-spaced capitals.
             name.isAllCaps = true
             name.letterSpacing = 0.12f
         }
-        name.setPadding(theme.px(if (below) 4f else 12f), 0,
-            theme.px(if (below) 4f else 12f), theme.px(if (below) 0f else 10f))
+        // Same 12 px side inset a caption over the art always had; the bottom padding is the block's own
+        // `overlayNamePad`, so the title's last line clears the byline's box instead of touching it.
+        val nameSidePadPx = if (below && !tubeOverlay) theme.px(4f) else theme.px(12f) + overlayInsetPx
+        name.setPadding(nameSidePadPx, 0, nameSidePadPx,
+            if (tubeOverlay) overlayNamePadPx else theme.px(if (below) 0f else 10f))
         card.addView(name, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
             gravity = Gravity.BOTTOM
             bottomMargin = when {
+                // The over-art block's own arithmetic: byline box + its padding + the gap. The band that
+                // used to hold this margin is gone, so the numbers here are the only thing keeping the two
+                // lines apart.
+                tubeOverlay -> overlayNameBottomPx + overlayInsetPx
                 below -> if (poster && tileSquare) theme.space("kidsCaptionGap", 16f)
                     else theme.space("captionNameBottom", 26f)
                 // p42: lift the title clear of the byline with the band's OWN arithmetic — byline height,
@@ -428,23 +606,27 @@ internal class ShelfAdapter(
         // tube rows — whose facts live in the reserved band, not welded into the artwork like the pack's
         // own home tiles — the captions must ride at the same overlay Z or an elevated overlay (halo,
         // lens) can bury them the way the shade buried everything before line 267 learned this trick.
-        if (glass && tubeFacts) name.elevation = overlayZ()
+        // An over-art row goes one step higher still: it must clear the art itself, which a framed tile
+        // raises to px(12) and whose own chips ride at px(14).
+        if (tubeOverlay) name.elevation = factsZ() else if (glass && tubeFacts) name.elevation = overlayZ()
 
         PerfProbe.marks("tile.sub")
-        val sub = Views.text(app, "meta", 14f, theme.colorOr("captionSub", theme.ink3), "", maxLines = 1)
+        val sub = Views.text(app, "meta", 14f,
+            if (tubeOverlay) overlaySubInk else theme.colorOr("captionSub", theme.ink3), "", maxLines = 1)
         // Measured on the set 2026-11-21: a one-line byline on a tube row ("Azura RL · 13K views · 5 days
         // ago · 17:40") is WIDER than the card, and without an ellipsis it simply drew on past the card's
         // right edge into the next tile's space. The title already clips; the byline now ends in an ellipsis
         // at the card's own padding instead of bleeding across the row.
         sub.ellipsize = android.text.TextUtils.TruncateAt.END
-        sub.setPadding(theme.px(4f), 0, theme.px(4f), theme.px(4f))
+        val subSidePadPx = theme.px(4f) + overlayInsetPx
+        sub.setPadding(subSidePadPx, 0, subSidePadPx, theme.px(4f))
         sub.visibility = if (below || tubeFacts) View.VISIBLE else View.GONE
         card.addView(sub, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
             gravity = Gravity.BOTTOM
-            bottomMargin = theme.px(6f)
+            bottomMargin = if (tubeOverlay) overlayBottomPadPx + overlayInsetPx else theme.px(6f)
         })
         // Same insurance as the title: the byline rides above any elevated art-side overlay on glass.
-        if (glass && tubeFacts) sub.elevation = overlayZ()
+        if (tubeOverlay) sub.elevation = factsZ() else if (glass && tubeFacts) sub.elevation = overlayZ()
 
         // Everything between here and the featured marker is OPTIONAL: a plain tile in this pack is
         // art, a name and a subtitle. A franchise logo, a NEW chip, a rank numeral, a See-all chevron,
@@ -599,6 +781,13 @@ internal class ShelfAdapter(
     /** Anything standing ON the elevated art needs its own step of elevation or the art buries it. */
     private fun overlayZ() = theme.space("posterElevation", 10f) + 2f
 
+    /**
+     * The top of a tile's own Z stack: the step a framed plate's overlays ride at. Anything printed OVER the
+     * artwork itself — the scrim and the three facts of an over-art tube card — has to clear the photo (which
+     * a framed tile elevates above its plate) as well as the glass plate, or the picture paints over the text.
+     */
+    private fun factsZ() = theme.px(14f).toFloat()
+
     private fun ensureLogo(h: ShelfCardHolder): ImageView {
         h.logo?.let { return it }
         PerfProbe.span("tile.build logo", 1.0) {
@@ -637,7 +826,14 @@ internal class ShelfAdapter(
             } else Views.rounded(Color.argb(185, 8, 8, 8), theme.px(5f))
             addOverlay(h, badge, FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                if (tubeFacts) {
+                if (tubeOverlay) {
+                    // The runtime pill over the art: bottom-right, and lifted clear ABOVE the two-line title
+                    // block so it never covers a line of it. Both numbers come from the block's own
+                    // arithmetic ([overlayPillBottomPx]); a band pack keeps the placement below.
+                    gravity = Gravity.BOTTOM or Gravity.END
+                    rightMargin = theme.px(8f) + overlayInsetPx
+                    bottomMargin = overlayPillBottomPx + overlayInsetPx
+                } else if (tubeFacts) {
                     // The runtime belongs on the artwork's bottom-right edge, above the caption band that
                     // `captionH` just reserved under the art — the reference's own placement.
                     gravity = Gravity.BOTTOM or Gravity.END
@@ -647,7 +843,7 @@ internal class ShelfAdapter(
                     leftMargin = theme.px(10f); topMargin = theme.px(10f)
                 }
             })
-            if (glass) badge.elevation = overlayZ()
+            if (tubeOverlay) badge.elevation = factsZ() else if (glass) badge.elevation = overlayZ()
             h.badge = badge
         }
         return h.badge!!

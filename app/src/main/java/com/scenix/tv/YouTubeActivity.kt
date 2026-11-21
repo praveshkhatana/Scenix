@@ -1398,7 +1398,16 @@ class YouTubeActivity : Activity() {
         // A link — a shared watch URL or a tile from the hub's ScenixTube zone — goes to the household's one
         // player, the same screen a library film opens. Owner ruling 2026-11-22: one player, not two, and
         // the deep-link path was the last one still building its own.
-        if (openTubeInDefaultPlayer(YtCard(videoId, title, "", ""), resume = false)) return
+        if (openTubeInDefaultPlayer(YtCard(videoId, title, "", ""), resume = false)) {
+            // This page was only a doorway: a tile in the ScenixTube zone (or a shared link) asked for this
+            // clip to play. It hands the clip to the player and steps out of the stack, so BACK from the
+            // player returns to the zone — the page the household calls ScenixTube's home — instead of to
+            // a second tube screen nobody asked to see. Reported on the set 2026-11-22: "back karne pe yeh
+            // ab bhi galat home screen pe le ja rha hai".
+            Log.i(TAG, "tube-open: doorway page stepping out of the stack; BACK from the player lands on the zone")
+            finish()
+            return
+        }
         resolving = true
         val gen = ++playGen
         Thread({
