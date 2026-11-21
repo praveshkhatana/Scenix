@@ -22,6 +22,20 @@ internal const val FIRE_TV_USER_AGENT =
         "(Amazon, AFTMM, Wireless) com.amazon.firetv.youtube/22.3.r2.v66.0"
 
 /**
+ * The byte-fence one signed leg actually honors, measured on this network 2026-11-21 (desktop curl
+ * probes plus logcat from the set): a signed googlevideo address serves roughly **12–16 MiB of one
+ * contiguous window anchored at byte 0**. Any range starting mid-file answers 403 — logcat caught a
+ * sound leg resumed at `bytes=1048576-2097151` refused exactly that way — and re-signing a URL just
+ * re-buys the SAME first N bytes, so chunked HD is impossible keyless. Muxed progressive itag 18 has
+ * no such ceiling (unlimited allowance). Adaptive video-only legs for 1080p measured 29.4 MiB
+ * (itag 248) / 77.2 MiB (itag 137) on a 3½-minute clip via ANDROID/20.10.38 — they die mid-play
+ * inside the fence; 480p pairs measured 8.9–9.4 MiB vp9/av01 (+ 3.3 MiB opus = 12.2 MiB combined)
+ * and fit; 720p (16.9 + 3.3 = 20.2) usually does not. 14 MiB sits mid-band of the measured 12–16 and
+ * is what a pair's declared legs must stay under for this build to call it watchable to the end.
+ */
+internal const val FENCE_BYTES = 14L * 1024 * 1024
+
+/**
  * YouTube/Tube streaming plugin — the "everything is plugin" incarnation of SmartTube-style playback.
  *
  * Uses YouTube's private Innertube API (`youtubei/v1/player`) to extract stream formats, then hands
@@ -242,6 +256,45 @@ class YouTubeTubePlugin(
     }
 
     /**
+     * A rung the viewer picked by hand out of the quality menu: `"480p"`, `"720p"`, `"1080p"` — or null /
+     * `"auto"` for the safe Auto ladder. Consulted by every later [candidatesFor] ask, so choosing one in
+     * the menu influences the next stream pick without any player surgery. The labels and their honesty
+     * come from [qualityChoices], computed against the same pool and the measured [FENCE_BYTES].
+     */
+    var preferredQuality: String?
+        get() = preferredHeight?.let { "${it}p" }
+        set(value) {
+            preferredHeight = value?.trim()?.lowercase()?.removeSuffix("p")?.toIntOrNull()
+            Log.i(TAG, "tube-quality: manual choice now " +
+                (preferredHeight?.let { "${it}p" } ?: "Auto (safe)"))
+        }
+
+    @Volatile private var preferredHeight: Int? = null
+
+    /**
+     * The honest quality menu for one video, computed from the very pool [candidatesFor] orders: Auto, plus
+     * every adaptive rung taller than the self-contained copy, each labeled with what the fence says about
+     * it — "fits free allowance" only when BOTH legs are whole under [FENCE_BYTES]. A viewer picks a rung by
+     * assigning its id to [preferredQuality]; the next open leads with it, ladder intact behind as rescue.
+     */
+    fun qualityChoices(videoId: String): List<QualityChoice> {
+        val res = resolvePlayer(videoId)
+        val parsed = res.answer ?: return listOf(QualityChoice("auto", "Auto (safe)", true))
+        val muxedH = parsed.video.filter { it.muxedItag }.maxOfOrNull { it.height } ?: 0
+        // One rung per height, the best-ranked copy at that height being the one actually played.
+        val rungs = LinkedHashMap<Int, LadderRung>()
+        for (s in parsed.video) {
+            if (s.muxedItag || s.manifest || s.ciphered || s.drm || s.url.isBlank() || s.height <= 0) continue
+            rungs.putIfAbsent(s.height, LadderRung(s.height, s.contentBytes, parsed.audioBytes))
+        }
+        val choices = qualityLadder(muxedH, rungs.values.toList())
+        Log.i(TAG, "tube-quality: $videoId via ${res.client} fence=${FENCE_BYTES / (1024 * 1024)}MiB audio=" +
+            "${parsed.audioBytes / (1024 * 1024)}MiB legs — " +
+            choices.joinToString("; ") { "${it.id} ${if (it.fits) "fits" else "over"}" })
+        return choices
+    }
+
+    /**
      * The copies worth trying, best first. A video-only DASH copy is paired with the best audio track
      * YouTube offered beside it so playback is not silent; a self-contained muxed copy is always kept
      * as the last entry, because one URL that carries both tracks rescues a failed adaptive pair.
@@ -274,12 +327,8 @@ class YouTubeTubePlugin(
         )
 
         val picked = ArrayList<YtStream>()
-        // Learned ordering, not a preference: once this network has refused the sound leg of a paired
-        // copy, everything that carries its own soundtrack goes first and the adaptive pair follows
-        // behind it, so a video starts on the first attempt instead of after three failed ones.
-        val ordered = if (pairedAudioRefused)
-            pool.filter { it.muxedItag || it.manifest } + pool.filter { !(it.muxedItag || it.manifest) }
-        else pool
+        // Honest ordering, learned refusal inside it, viewer's manual rung above both — see [ladderOrder].
+        val ordered = ladderOrder(pool, parsed)
         for (s in ordered) {
             if (picked.size >= max) break
             if (s.url.isBlank() || picked.any { it.url == s.url }) continue
@@ -308,6 +357,51 @@ class YouTubeTubePlugin(
                 if (it.drm) " licence-guarded" else "" } +
             if (picked.any { it.ciphered }) " (${picked.count { it.ciphered }} needing a signature unlock)" else "")
         return picked
+    }
+
+    /**
+     * The pool in the order this build should actually try copies, honest about the measured fence:
+     *
+     *  - A hand-picked rung ([preferredQuality]) leads whatever the fit says — the viewer chose it after
+     *    being told "may stop early", and the safe ladder stays right behind as rescue.
+     *  - Auto/default keeps the **safe self-contained pick** (muxed / manifest first): an adaptive pair
+     *    whose legs together weigh more than [FENCE_BYTES] dies mid-play on this network — 1080p legs are
+     *    29–77 MB and no re-sign extends past the first contiguous window anchored at byte 0 — so leading
+     *    one just spends the retry budget on failures before the copy that finishes ever plays.
+     *  - When a taller video+audio pair does prove it fits (both legs declared, each under the fence AND
+     *    their sum under it), that pair leads instead. This is the answer to "why 360p forever": 480p
+     *    plays when its bytes fit; bigger rungs wait for the menu and its warning.
+     *  - Once this network has refused a sound leg outright ([pairedAudioRefused]), no pair is trusted at
+     *    any size, which reproduces the learned ordering the ladder had before.
+     */
+    private fun ladderOrder(pool: List<Stream>, parsed: Parsed): List<Stream> {
+        val manual = preferredHeight
+        if (manual != null) {
+            val rung = pool.filter { !it.muxedItag && !it.manifest && it.height == manual && it.url.isNotBlank() }
+            if (rung.isNotEmpty()) {
+                Log.i(TAG, "tube-quality: viewer asked ${manual}p — leading that pair even over the free fence")
+                return rung + pool.filterNot { it in rung }
+            }
+            Log.i(TAG, "tube-quality: viewer asked ${manual}p but this answer offers none — Auto order stands")
+        }
+        val safe = pool.filter { it.muxedItag || it.manifest }
+        val pairs = pool.filter { !(it.muxedItag || it.manifest) }
+        val muxedH = pool.filter { it.muxedItag }.maxOfOrNull { it.height } ?: 0
+        val fit = if (pairedAudioRefused) null else pairs.firstOrNull {
+            it.url.isNotBlank() && !it.ciphered && !it.drm && it.height > muxedH &&
+                pairFitsKeylessFence(it.contentBytes, parsed.audioBytes)
+        }
+        return if (fit != null) {
+            Log.i(TAG, "tube-quality: ${fit.height}p pair fits the ${FENCE_BYTES / (1024 * 1024)} MiB free fence " +
+                "(${fit.contentBytes / (1024 * 1024)}+${parsed.audioBytes / (1024 * 1024)} MiB) — it leads; " +
+                "self-contained copy kept behind as rescue")
+            listOf(fit) + safe + pairs.filterNot { it === fit }
+        } else {
+            if (!pairedAudioRefused && pairs.any { it.contentBytes > FENCE_BYTES })
+                Log.i(TAG, "tube-quality: no adaptive pair fits the ${FENCE_BYTES / (1024 * 1024)} MiB free " +
+                    "fence — self-contained copy leads; bigger rungs kept behind it (the menu can force them)")
+            safe + pairs
+        }
     }
 
     /** One player payload, rotated across clients, cached only when it actually produced streams. */
@@ -693,6 +787,7 @@ class YouTubeTubePlugin(
                         height = height,
                         fps = f.optInt("fps", 0),
                         bitrate = bitrateOf(f),
+                        contentBytes = f.optLong("contentLength", 0L),
                         hasAudio = itag == 18 || itag == 22,
                         muxedItag = itag == 18 || itag == 22,
                         ciphered = url.second,
@@ -739,6 +834,7 @@ class YouTubeTubePlugin(
                         height = height,
                         fps = 0,
                         bitrate = bitrateOf(f),
+                        contentBytes = f.optLong("contentLength", 0L),
                         hasAudio = true,
                         muxedItag = true,
                         ciphered = url.second,
@@ -802,6 +898,9 @@ class YouTubeTubePlugin(
         val height: Int,
         val fps: Int,
         val bitrate: Long,
+        /** Whole-file bytes this leg declares (`contentLength`), 0 when the answer says nothing — the
+         *  measured fence fit test ([pairFitsKeylessFence]) reads this for the video leg. */
+        val contentBytes: Long = 0,
         val hasAudio: Boolean,
         /** True for muxed progressive itag 18/22 — kept as a fallback, never first choice. */
         val muxedItag: Boolean,
@@ -923,7 +1022,15 @@ class YouTubeTubePlugin(
     // ---- content: search + feed (keyless) ------------------------------------------------------
 
     /** A category row: browseIds worth trying first, and the query that always answers. */
-    private data class FeedSpec(val browseIds: List<String>, val query: String)
+    /**
+     * A category row: browse ids worth trying first, an optional `params` token per index (the section id
+     * alone is not always the section — see the kids census on [FEEDS]), and the query that always answers.
+     */
+    private data class FeedSpec(
+        val browseIds: List<String>,
+        val query: String,
+        val params: List<String> = emptyList(),
+    )
 
     /*
      * Measured from this network, keyless, with the client versions above: every "FE…" explorer feed id —
@@ -949,7 +1056,27 @@ class YouTubeTubePlugin(
         // A child's shelf set is a browse id rather than a curated channel — but it belongs to its own client:
         // `FEkids_home` answers 200 with 14 compact-video cards on TVHTML5_KIDS and 400 on the ordinary
         // television client (measured twice, on the set and from this machine). feed() picks the client per id.
-        "kids" to FeedSpec(listOf("FEkids_home"), "for kids")
+        //
+        // KIDS SECTION CENSUS, measured 2026-11-21 by keyless desktop curl probes replaying exactly the
+        // envelope feed() sends (TVHTML5_KIDS/3.20231113.03.00 + Fire-TV UA + /tv/kids referer + public
+        // Innertube key, fresh sessions) and counting distinct gated videoIds through TubeParse.cardKeys +
+        // this band's gate. Params are the category chips the home payload itself carries as
+        // `anchoredSectionRenderer`s (SHOWS/MUSIC/LEARNING/EXPLORE):
+        //   section          params        parsed → kept CHILD(30m) → kept PRESCHOOL(12m)
+        //   Kids home        (none)            15  →  9  ✓            →  6
+        //   Shows            kgQCCAI%3D        15  → 10  ✓            →  6
+        //   Music            kgQCCAM%3D        17  → 16  ✓ (rerun 16) → 14
+        //   Learning         kgQCCAQ%3D        16  → 14  ✓            →  8
+        //   Explore          kgQCCAU%3D        11  →  6  ✓ (rerun 7)  →  5  ✗ under the line
+        // Music, Learning and Shows clear six kept cards with room on BOTH child bands; Explore sits at the
+        // line for CHILD and under it for PRESCHOOL, so it joins only the CHILD rail list. These are the
+        // four extra section fetches added for the kids home screen; every one answers only on
+        // TVHTML5_KIDS, which feed()'s per-id client pick already routes.
+        "kids" to FeedSpec(listOf("FEkids_home"), "for kids"),
+        "kids_shows" to FeedSpec(listOf("FEkids_home"), "kids shows", listOf("kgQCCAI%3D")),
+        "kids_music" to FeedSpec(listOf("FEkids_home"), "kids songs", listOf("kgQCCAM%3D")),
+        "kids_learning" to FeedSpec(listOf("FEkids_home"), "kids learning", listOf("kgQCCAQ%3D")),
+        "kids_explore" to FeedSpec(listOf("FEkids_home"), "kids explore", listOf("kgQCCAU%3D"))
     )
 
     /** The category names the browse screen may ask for, in the order its chips show them. */
@@ -1027,8 +1154,14 @@ class YouTubeTubePlugin(
         // six-year-old and a ten-year-old are both children but are not shown the same page, and a fifteen-
         // year-old on an adult pack is not a child at all. Nothing here reads the wallpaper.
         val keep = when (gate.band) {
-            TubeProfile.Band.PRESCHOOL -> listOf("kids")
-            TubeProfile.Band.CHILD -> listOf("kids", "music", "gaming")
+            // The four kids rails exist because the 2026-11-21 census measured them answering ≥6 gated
+            // cards on the kids client (see FEEDS): Music 16, Learning 14, Shows 10 kept for CHILD — and
+            // Music 14 / Learning 8 / Shows 6 even under the preschool cap, so little ones get three
+            // shelves, not one. Explore (CHILD 6, PRESCHOOL 5) joins only the child rail.
+            TubeProfile.Band.PRESCHOOL -> listOf("kids", "kids_learning", "kids_music")
+            TubeProfile.Band.CHILD -> listOf(
+                "kids", "kids_music", "kids_learning", "kids_shows", "kids_explore", "music", "gaming",
+            )
             TubeProfile.Band.TEEN -> all.filter { it != "live" }
             else -> all
         }
@@ -1082,8 +1215,15 @@ class YouTubeTubePlugin(
         // Browse first where a browse id is known to answer, because a curated channel shelf is what a
         // section of a home page should be; search is the floor under it, not the default.
         var richest: YtFeed? = null
-        for (id in spec.browseIds) {
-            if (browseDeadIds.contains(id)) continue
+        val triedKeys = ArrayList<String>()
+        for ((i, id) in spec.browseIds.withIndex()) {
+            // The kids home carries four distinct sections under one browse id; only the `params` token
+            // separates them (census in the FEEDS doc), so "dead" is a fact about the id+params pair,
+            // never about the id alone.
+            val prm = spec.params.getOrNull(i)?.takeIf { it.isNotBlank() }
+            val deadKey = if (prm == null) id else "$id|$prm"
+            triedKeys.add(deadKey)
+            if (browseDeadIds.contains(deadKey)) continue
             /* Cheap-first, but with a quality floor — both halves measured on this TV. TVHTML5
              * answers a channel browse in 0.4 s / 140 KB yet thin (Music: 7 cards), while WEB costs
              * 3.9 MB for 24 and Gaming fills the cap from TVHTML5 alone. A seven-card shelf
@@ -1106,10 +1246,14 @@ class YouTubeTubePlugin(
                 val body = JSONObject()
                     .put("context", contentContext(client, ""))
                     .put("browseId", id)
+                // The section selector, when the id alone names several sections (kids home). Sent as
+                // Innertube's `params`, same percent-encoded spelling the kids search filter already
+                // uses on-device; a client that ignores it answers the whole home rather than failing.
+                prm?.let { body.put("params", it) }
                 val payload = postJson("browse", body, client) ?: continue
-                val cards = parseCards(payload, 24, "section $id")
+                val cards = parseCards(payload, 24, "section $deadKey")
                 if (cards.isEmpty()) continue
-                val answer = YtFeed(cards, "browse · $id", "")
+                val answer = YtFeed(cards, "browse · $deadKey", "")
                 val previous = best
                 if (previous == null || answer.cards.size > previous.cards.size) best = answer
                 val fuller = best
@@ -1119,9 +1263,9 @@ class YouTubeTubePlugin(
             }
             val filled = best
             if (filled == null) {
-                // Nothing from any client for this id: stop paying for it here, and say so once.
-                browseDeadIds.add(id)
-                Log.i(TAG, "tube: browse $id answered no cards keyless — not asked again this session")
+                // Nothing from any client for this id+params pair: stop paying for it here, and say so once.
+                browseDeadIds.add(deadKey)
+                Log.i(TAG, "tube: browse $deadKey answered no cards keyless — not asked again this session")
                 continue
             }
             val before = richest
@@ -1135,7 +1279,7 @@ class YouTubeTubePlugin(
             feedCache[cat.ifBlank { "trending" }] = CachedFeed(it, System.currentTimeMillis())
             return it
         }
-        if (spec.browseIds.isNotEmpty() && browseDeadIds.containsAll(spec.browseIds)) note = "browse rejected"
+        if (triedKeys.isNotEmpty() && browseDeadIds.containsAll(triedKeys)) note = "browse rejected"
 
         val cards = search(spec.query, 24)
         val answer = when {
@@ -1272,6 +1416,13 @@ data class YtCard(
     val thumb: String,
     /** "channel · views · duration" — whatever this response happened to carry. */
     val meta: String,
+    /**
+     * The runtime exactly as this answer spelled it ("12:34" / "1:02:15"), or "" when it stated none.
+     * Fed from [TubeParse.cardDuration] at parse time and from a saved entry's measured length in
+     * [TubeEntry.asCard]; kept apart from [meta] so a tile never has to regex its own byline back open.
+     * Defaulted so every pre-existing four-argument call site keeps compiling untouched.
+     */
+    val duration: String = "",
 ) {
     /**
      * The address this card should actually paint.
@@ -1319,3 +1470,55 @@ data class YtStream(
     /** Which Innertube client answered with this copy, so an ad or wire log can name its source. */
     val via: String = "",
 )
+
+/**
+ * One rung the quality menu may show for one video — honest about the free byte-fence before anyone
+ * presses it. Computed by [qualityChoices] from the same pool the player walks; feed [id] back to
+ * [YouTubeTubePlugin.preferredQuality] to make the next open lead with it.
+ */
+data class QualityChoice(
+    /** "auto", or the picture height as the plugin's [preferredQuality] expects it ("480p"). */
+    val id: String,
+    /** Menu text carrying the honesty already: "480p (fits free allowance)" / "1080p (likely stops early)". */
+    val label: String,
+    /** True only when both legs of this rung are declared whole under the measured [FENCE_BYTES]. */
+    val fits: Boolean,
+)
+
+/** One offered adaptive rung's declared bytes, as [qualityLadder] needs it. */
+internal data class LadderRung(val height: Int, val videoBytes: Long, val audioBytes: Long)
+
+/**
+ * Whether one video+audio pair is fetchable **whole** by a signed-out client on this network: both legs
+ * must declare a size, each sit under [FENCE_BYTES], and their sum too. A partial fit is death, not a
+ * discount — legs honor only contiguous windows anchored at 0 and any resume past that point answers 403
+ * (measured 2026-11-21; see the fence doc above), so a pair that only partly fits is a mid-play death,
+ * not a discount.
+ */
+internal fun pairFitsKeylessFence(videoBytes: Long, audioBytes: Long): Boolean =
+    videoBytes > 0 && audioBytes > 0 &&
+        videoBytes <= FENCE_BYTES && audioBytes <= FENCE_BYTES &&
+        videoBytes + audioBytes <= FENCE_BYTES
+
+/**
+ * The honest menu ladder: Auto always first (it is the safe default), then every offered rung taller
+ * than the self-contained copy, sized by the measured numbers — "fits free allowance" inside the fence,
+ "may stop early" up to twice it, "likely stops early" beyond. Pure, so a unit test can hold the rule
+ * against the measurements without a network, a Context or a television.
+ */
+internal fun qualityLadder(muxedHeight: Int, rungs: List<LadderRung>): List<QualityChoice> {
+    val out = ArrayList<QualityChoice>()
+    out.add(QualityChoice("auto", "Auto (safe)", true))
+    for (r in rungs.filter { it.height > muxedHeight }.distinctBy { it.height }
+            .sortedByDescending { it.height }) {
+        val fits = pairFitsKeylessFence(r.videoBytes, r.audioBytes)
+        val total = if (r.videoBytes > 0 && r.audioBytes > 0) r.videoBytes + r.audioBytes else Long.MAX_VALUE
+        val hint = when {
+            fits -> "fits free allowance"
+            total <= 2 * FENCE_BYTES -> "may stop early"
+            else -> "likely stops early"
+        }
+        out.add(QualityChoice("${r.height}p", "${r.height}p ($hint)", fits))
+    }
+    return out
+}

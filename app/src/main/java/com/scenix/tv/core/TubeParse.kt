@@ -74,7 +74,9 @@ internal object TubeParse {
         val title = cardTitle(o)
         val thumb = cardThumb(o)
         val meta = cardMeta(o)
-        out[id] = YtCard(id, title.ifBlank { "ScenixTube video" }, thumb, meta)
+        // The runtime is a real fact, so it rides as its own field now — not only folded into the byline,
+        // where a tile had to regex it back out again. The byline keeps carrying it too, unchanged.
+        out[id] = YtCard(id, title.ifBlank { "ScenixTube video" }, thumb, meta, cardDuration(o))
     }
 
     private fun isVideoId(s: String): Boolean =
@@ -160,7 +162,10 @@ internal object TubeParse {
                 }
             }
         }
-        cardDuration(o)?.let { if (!parts.contains(it)) parts.add(it) }
+        // The runtime stamp rides into the byline too, but only when this renderer actually carries one —
+        // cardDuration answers "" for "no stamp stated", which must not become an empty meta part.
+        val dur = cardDuration(o)
+        if (dur.isNotBlank() && !parts.contains(dur)) parts.add(dur)
         if (parts.isEmpty()) {
             val rows = o.optJSONObject("metadata")
                 ?.optJSONObject("lockupMetadataViewModel")
@@ -175,16 +180,26 @@ internal object TubeParse {
         return parts.joinToString(" · ")
     }
 
-    /** A TV tile wears its runtime ("34:36") as an overlay badge, not as a lengthText field. */
-    private fun cardDuration(o: JSONObject): String? {
+    /**
+     * The runtime exactly as this response spells it ("12:34" / "1:02:15"), or "" when it says none.
+     *
+     * Three spellings are measured live from this network's own answers: the classic renderers keep a
+     * `lengthText` field, a TV tile wears the stamp as an overlay badge inside `tileHeaderRenderer`, and
+     * a mobile-style compact tile puts the same badge on its `thumbnail`. This is now also what feeds
+     * [YtCard.duration] — the byline at [cardMeta] still composes the same string into its parts.
+     */
+    internal fun cardDuration(o: JSONObject): String {
+        textOf(o.optJSONObject("lengthText"))?.takeIf { it.isNotBlank() }?.let { return it }
         val overlays = o.optJSONObject("header")?.optJSONObject("tileHeaderRenderer")
-            ?.optJSONArray("thumbnailOverlays") ?: return null
+            ?.optJSONArray("thumbnailOverlays")
+            ?: o.optJSONObject("thumbnail")?.optJSONArray("thumbnailOverlays")
+            ?: JSONArray()
         for (i in 0 until minOf(overlays.length(), 4)) {
             val badge = overlays.optJSONObject(i)
                 ?.optJSONObject("thumbnailOverlayTimeStatusRenderer") ?: continue
             textOf(badge.optJSONObject("text"))?.takeIf { it.isNotBlank() }?.let { return it }
         }
-        return null
+        return ""
     }
 
     /** First non-blank string stored under [key] anywhere below this node. Bounded on purpose. */

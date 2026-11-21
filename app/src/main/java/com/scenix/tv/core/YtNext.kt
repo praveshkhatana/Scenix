@@ -46,6 +46,8 @@ object YtNext {
      * answered HTTP 400, and a stale one is answered with a payload that has nothing in it.
      */
     private const val TVHTML5_VERSION = "7.20250901.00.00"
+    /** The kids television client, same pin [YouTubeTubePlugin] uses for every banded ask. */
+    private const val KIDS_VERSION = "3.20231113.03.00"
     private const val WEB_VERSION = "2.20261116.00.00"
 
     /** A related-video run changes slower than a signed URL, so it can be kept a little longer. */
@@ -90,7 +92,12 @@ object YtNext {
 
         var answer = Answer(error = "YouTube did not answer what comes next.")
         var lastClient = ""
-        for (client in listOf("TVHTML5", "WEB")) {
+        // The fence is applied at the SOURCE, not after the fact: measured 2026-11-21 on this set, a Kids
+        // profile's up-next for a children's clip carried Grand Theft Auto VI trailers and reaction videos,
+        // because the ordinary TVHTML5 next answer is not banded at all. A child therefore asks the kids
+        // client and nothing else — no fallback to a grown-up rail, and an empty answer stays empty.
+        val childBandUpNext = autoplayOff
+        for (client in if (childBandUpNext) listOf("TVHTML5_KIDS") else listOf("TVHTML5", "WEB")) {
             lastClient = client
             val payload = postNext(ctx, id, client) ?: continue
             val parsed = parse(payload, limit.coerceIn(1, 30), id, client, autoplayOff)
@@ -111,11 +118,16 @@ object YtNext {
     private fun postNext(ctx: Context, videoId: String, client: String): String? = try {
         val c = JSONObject()
             .put("clientName", client)
-            .put("clientVersion", if (client == "TVHTML5") TVHTML5_VERSION else WEB_VERSION)
+            .put("clientVersion", when (client) {
+                "TVHTML5" -> TVHTML5_VERSION
+                "TVHTML5_KIDS" -> KIDS_VERSION
+                else -> WEB_VERSION
+            })
             .put("hl", "en")
             .put("gl", "US")
         // The TV families carry consent flags; the mobile clients reject unknown ones.
-        if (client == "TVHTML5") c.put("timeZone", "UTC").put("contentCheckOk", true).put("racyCheckOk", true)
+        if (client == "TVHTML5" || client == "TVHTML5_KIDS")
+            c.put("timeZone", "UTC").put("contentCheckOk", true).put("racyCheckOk", true)
         // The television envelope, same as YouTubeTubePlugin.clientContext: tvAppInfo puts the Fire-TV
         // client in Google's own television family, which is why category asks answer 200 and player
         // payloads carry no ad structure. VisitorData personalises a signed-out row without an account.
@@ -146,11 +158,14 @@ object YtNext {
             "User-Agent",
             // The same television agent every other ask carries, read from one place: a second copy of this
             // string in each caller is how the up-next ask and the media legs disagreed about who was asking.
-            if (client == "TVHTML5")
+            if (client == "TVHTML5" || client == "TVHTML5_KIDS")
                 FIRE_TV_USER_AGENT
             else "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
         )
-        if (client == "TVHTML5") conn.setRequestProperty("Referer", "https://www.youtube.com/tv")
+        // A kids ask is a different family on Google's side: it wants the kids referer, exactly as the
+        // banded browse asks in [YouTubeTubePlugin] send it. Without it the kids client answers a shell.
+        if (client == "TVHTML5_KIDS") conn.setRequestProperty("Referer", "https://www.youtube.com/tv/kids")
+        else if (client == "TVHTML5") conn.setRequestProperty("Referer", "https://www.youtube.com/tv")
         val visitorHeader = TubeAuth.visitorData(ctx)
         if (visitorHeader.isNotBlank()) conn.setRequestProperty("X-Goog-Visitor-Id", visitorHeader)
         // A watch-next answer is never worth holding a TV screen for longer than this; the player path
@@ -223,12 +238,22 @@ object YtNext {
                 val meta = o.optJSONObject("metadata")?.optJSONObject("tileMetadataRenderer")
                 val duration = durationOf(header?.optJSONArray("thumbnailOverlays"))
                 val lines = meta?.optJSONArray("lines")
+                // Measured on the set 2026-11-21: a TV tile states its title inside the metadata LINES,
+                // not in a `title` object, so reading only `title` left the card nameless (the parser's
+                // placeholder "ScenixTube video" painted as the name) while the real title was demoted into
+                // the byline. Title first, and the byline starts after whichever line carried it.
+                val line0 = lineText(lines, 0)
+                val titleFromLines = textOf(meta?.optJSONObject("title")).ifBlank { line0 }
+                val bylineFrom = if (titleFromLines == line0 && line0.isNotBlank()) 1 else 0
                 YtCard(
                     videoId = id,
-                    title = textOf(meta?.optJSONObject("title")),
+                    title = titleFromLines,
                     thumb = bestThumb(header?.optJSONArray("thumbnails")).ifBlank { thumbUnder(o, 0) },
-                    meta = listOf(lineText(lines, 0), lineText(lines, 1), duration)
+                    meta = listOf(lineText(lines, bylineFrom), lineText(lines, bylineFrom + 1), duration)
                         .filter { it.isNotBlank() }.joinToString(" · "),
+                    // A TV tile states its runtime as an overlay badge; keep it as the card's own field,
+                    // not only baked into the byline string.
+                    duration = duration,
                 )
             }
             // The web watch page moved its up-next rail to this view model; the id rides as contentId.
@@ -248,17 +273,21 @@ object YtNext {
             "playlistVideoRenderer" -> {
                 val id = o.optString("videoId")
                 if (!isVideoId(id)) return null
+                val dur = textOf(o.optJSONObject("lengthText"))
                 val parts = listOf(
                     textOf(o.optJSONObject("ownerText")).ifBlank { textOf(o.optJSONObject("longBylineText")) },
                     textOf(o.optJSONObject("viewCountText")),
                     textOf(o.optJSONObject("publishedTimeText")),
-                    textOf(o.optJSONObject("lengthText")),
+                    dur,
                 ).filter { it.isNotBlank() }
                 YtCard(
                     videoId = id,
                     title = textOf(o.optJSONObject("title")),
                     thumb = bestThumb(o.optJSONArray("thumbnails")).ifBlank { thumbUnder(o, 0) },
                     meta = parts.joinToString(" · "),
+                    // The classic renderer states the runtime directly; hand it to the card as its own
+                    // field instead of leaving it buried in the joined byline.
+                    duration = dur,
                 )
             }
             else -> null

@@ -35,7 +35,19 @@ data class TubeEntry(
         if (durationMs > 0L && positionMs > 0L) (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
         else 0f
 
-    fun asCard(): YtCard = YtCard(videoId, title, thumb, meta)
+    fun asCard(): YtCard = YtCard(videoId, title, thumb, meta, clockFrom(durationMs))
+
+    /**
+     * A saved copy's measured millisecond length back into the stamp shape a streamed card carries in
+     * [YtCard.duration] — "4:12", or "1:02:15" past an hour; "" when nothing was ever measured, which is
+     * exactly what a live answer without a stamp says too.
+     */
+    private fun clockFrom(ms: Long): String {
+        if (ms <= 0L) return ""
+        val s = ms / 1000
+        return if (s >= 3600) "%d:%02d:%02d".format(s / 3600, (s / 60) % 60, s % 60)
+        else "%d:%02d".format(s / 60, s % 60)
+    }
 }
 
 /**

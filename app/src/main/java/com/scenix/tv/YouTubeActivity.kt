@@ -154,6 +154,14 @@ class YouTubeActivity : Activity() {
 
     /** True while search is the surface being shown, so a rebuilt page re-mounts the pad instead of losing it. */
     private var searchOpen = false
+    /**
+     * The row that carries the search answer (letter pad + grid). It is a WEIGHTED sibling of the shelf
+     * column, and nothing ever toggled its visibility: on a 1080-tall window the two split the leftover
+     * space in half, so the ScenixTube home was drawn in a 480-px strip with the search strip's empty
+     * half underneath it — measured 2026-11-21 as "only the Continue watching row shows and the rest of
+     * the page is empty". One of the two surfaces is on screen at a time; this is the one that was left on.
+     */
+    private var searchRowView: LinearLayout? = null
     private var statusLine: TextView? = null
     private val chipFor = LinkedHashMap<String, View>()
     private var tileW = 0
@@ -276,6 +284,16 @@ class YouTubeActivity : Activity() {
     private var subsChip: TextView? = null
     private var audioChip: TextView? = null
     private var saveChip: TextView? = null
+    /** The chip row(s), and each chip's ring-carrying holder, for the fit pass (`fitTransportRow`). */
+    private var chipRow: LinearLayout? = null
+    private var chipRowExtra: LinearLayout? = null
+    private val chipHolders = HashMap<TextView, FrameLayout>()
+    /** Whether the transport has been fitted against a real width yet (chrome starts GONE). */
+    private var chromeFitted = false
+    /** When a BACK just handed the player screen to tube browse, so one press cannot cascade into a
+     *  second answer: remotes that repeat, or a thumb that double-taps, used to land on the hub home
+     *  because the follow-up press was read as "back from browse". */
+    private var playerBackAtMs = 0L
 
     /** Rails under the player, in the order a viewer is meant to read them. */
     private val railKeys = ArrayList<String>()
@@ -526,6 +544,7 @@ class YouTubeActivity : Activity() {
             // 88x64 dp on an 8 dp gap. A fixed narrower box silently cut the seventh plate in half.
             ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT))
         searchRow.addView(gridHost, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
+        searchRowView = searchRow
         root.addView(searchRow, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
 
@@ -981,8 +1000,23 @@ class YouTubeActivity : Activity() {
         "gaming" -> "Gaming"
         "news" -> "News"
         "live" -> "Live"
+        "movies" -> "Movies"
         "sports" -> "Sports"
-        else -> cat.replaceFirstChar { it.uppercase() }
+        // The child's shelf set. railOrder() carries every section key the plug-in offers straight into a
+        // band, so a new kids row needs nothing here but an honest name — without one, a key like
+        // `kids_learning` would headline the screen as “Kids_learning”, which reads like a debug dump and
+        // not like a shelf a kid can point at. These cover the kid-safe sections keyless InnerTube is
+        // known to answer; anything else still lands with the readable fallback below.
+        "kids" -> "Kids"
+        "kids_music", "music_kids" -> "Music for kids"
+        "kids_learning", "learning_kids", "learning", "educational" -> "Learning"
+        "kids_popular", "popular_kids", "kids_trending", "trending_kids" -> "Popular with kids"
+        "kids_gaming", "gaming_kids" -> "Gaming for kids"
+        "kids_movies", "movies_kids" -> "Movies for kids"
+        "nursery", "nursery_rhymes", "rhymes" -> "Nursery rhymes"
+        "cartoons" -> "Cartoons"
+        "stories", "storytime" -> "Stories"
+        else -> cat.lowercase().split('_').joinToString(" ") { it.replaceFirstChar { c -> c.uppercase() } }
     }
 
     /**
@@ -1112,6 +1146,10 @@ class YouTubeActivity : Activity() {
         // In the player the same scroll view carries "Up next", which search never shows, so it stays put.
         if (mode != MODE_PLAYER) railsScroll?.visibility = browse
         gridScroll?.visibility = if (searching) View.VISIBLE else View.GONE
+        // The strip that holds both of those is a weighted sibling of the shelf column, so it has to leave
+        // the layout entirely when no search is up — a GONE grid inside a VISIBLE strip still claimed half
+        // the window and pushed every rail below it out of sight.
+        searchRowView?.visibility = if (searching) View.VISIBLE else View.GONE
     }
 
     /**
@@ -1568,6 +1606,9 @@ class YouTubeActivity : Activity() {
             visibility = View.GONE
         }
         chrome = band
+        // A fresh overlay starts un-fitted: holders, rows and the width it must answer to belong to this
+        // build alone.
+        chipRow = null; chipRowExtra = null; chipHolders.clear(); chromeFitted = false
 
         // The kept lists and up-next strip used to be a permanent band under the picture, which is what the
         // household saw as content showing through beneath the video. They live inside this overlay now: one
@@ -1636,24 +1677,148 @@ class YouTubeActivity : Activity() {
             clipChildren = false
             clipToPadding = false
         }
-        prevChip = controlChip(row, "Previous video") { playPreviousVideo() }
-        back10Chip = controlChip(row, "Back ${seekFineMs / 1000} seconds") { seekBy(-seekFineMs) }
-        playChip = controlChip(row, "Play or pause") { togglePlay() }
-        fwd10Chip = controlChip(row, "Forward ${seekFineMs / 1000} seconds") { seekBy(seekFineMs) }
+        chipRow = row
+        // Every lambda answers its chip even when the option is not available right now: an unavailable
+        // press says its reason in the title line instead of doing nothing. The chip itself stays a D-pad
+        // stop either way — measured on the set, greyed chips were also unfocusable (`styleChip` used to
+        // tie focusability to availability), so a refused clip left the transport with two live stops and
+        // the household's "player me koi bhi option select nahi kar sakta" followed straight from that.
+        prevChip = controlChip(row, "Previous video") {
+            if (playedStack.isEmpty()) announce("Nothing to go back to — this is the first clip of this run.")
+            else playPreviousVideo()
+        }
+        back10Chip = controlChip(row, "Back ${seekFineMs / 1000} seconds") {
+            if (player == null) announce("Nothing is playing to skip through.") else seekBy(-seekFineMs)
+        }
+        playChip = controlChip(row, "Play or pause") {
+            if (player == null) announce("ScenixTube could not load this clip — try another card below.")
+            else togglePlay()
+        }
+        fwd10Chip = controlChip(row, "Forward ${seekFineMs / 1000} seconds") {
+            if (player == null) announce("Nothing is playing to skip through.") else seekBy(seekFineMs)
+        }
         nextChip = controlChip(row, "Next video") { playNextVideo() }
         speedChip = controlChip(row, "Playback speed") { openMenu("speed") }
         qualityChip = controlChip(row, "Picture quality") { openMenu("quality") }
         subsChip = controlChip(row, "Subtitles") { openMenu("cc") }
         audioChip = controlChip(row, "Audio language") { openMenu("audio") }
-        saveChip = controlChip(row, "Save for later") { toggleWatchLaterPress() }
+        saveChip = controlChip(row, "Save for later") {
+            if (playingCard == null) announce("Nothing is playing to save.") else toggleWatchLaterPress()
+        }
         band.addView(row, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
         ).apply { topMargin = theme.space("chromeRowGap", 18f) })
 
         wireChromeArrows()
         paintControls()
+        // Chips get their labels in `paintControls`, so the fit pass that keeps all ten inside the screen
+        // has to run after them — and again once the overlay actually measures itself in `showChrome`.
+        band.post { fitTransportRow() }
         return band
     }
+
+    /**
+     * Make the transport row answer on this television rather than overflow it.
+     *
+     * Ten WRAP_CONTENT chips laid out side by side measured wider than the screen on some packs: whatever
+     * fell past the right edge was still a child, still focusable in principle, but invisible to the viewer
+     * and not visible-to-user to uiautomator — “chips=10” in the log next to two reachable stops on panel
+     * dumps. The row therefore shrinks inside the pack's own token floors (tighter padding, tighter gaps,
+     * then smaller type down to a legibility floor), and if even that cannot carry all ten, the menu
+     * cluster moves to a second row directly under the transport core. Either way every chip ends up on
+     * screen and a real stop a thumb can land on.
+     */
+    private fun fitTransportRow() {
+        val band = chrome ?: return
+        val row = chipRow ?: return
+        // Chrome starts GONE, so a measurement taken before the first `showChrome` is meaningless — that
+        // call posts this again, which is where real widths first exist. No internal spin-retry here.
+        if (band.width <= 0 || row.width <= 0) return
+        chromeFitted = true
+        val theme = app.theme
+        val chips = chromeChips()
+        fun gapOf(chip: TextView): Int =
+            (chipHolders[chip]?.layoutParams as? LinearLayout.LayoutParams)?.marginEnd
+                ?: theme.space("chipGap", 12f)
+        fun natural(chip: TextView): Int =
+            Math.round(chip.paint.measureText(chip.text.toString())) +
+                chip.paddingLeft + chip.paddingRight + gapOf(chip)
+        fun shrinkAt(list: List<TextView>, avail: Int, padX: Int, gap: Int) {
+            for (chip in list) {
+                chip.setPadding(padX, chip.paddingTop, padX, chip.paddingBottom)
+                (chipHolders[chip]?.layoutParams as? LinearLayout.LayoutParams)?.marginEnd = gap
+            }
+            val total = list.sumOf { natural(it) }
+            if (total > avail) {
+                // Only then the type, scaled once so every chip reads at the same size, never below the
+                // floor a three-metre seat can still decode.
+                val floor = theme.px(13f).toFloat()
+                val k = (avail.toFloat() / total).coerceIn(0f, 1f)
+                val size = maxOf(floor, list.maxOf { it.textSize } * k)
+                for (chip in list) chip.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, size)
+            }
+        }
+        val avail = band.width - band.paddingLeft - band.paddingRight
+        // Membership is read from where each holder actually stands, so a second call after labels change
+        // ("Play"↔"Pause") measures against the rows the chips live in — not one combined width that would
+        // keep shrinking type long after each row already fits.
+        fun members(r: android.view.ViewGroup): List<TextView> =
+            chips.filter { chipHolders[it]?.parent === r }
+        var first = members(row)
+        if (first.sumOf { natural(it) } > avail) {
+            shrinkAt(first, avail, theme.space("chipPadXFit", 9f), theme.space("chipGapFit", 5f))
+            first = members(row)
+            // Still wider than the television: the transport core keeps row one and the menu cluster takes
+            // a second row directly under it, so UP from any chip and DOWN from the scrub line still land
+            // the thumb exactly where the screen says they should.
+            if (first.sumOf { natural(it) } > avail && chipRowExtra == null) {
+                var prefix = 0
+                var used = 0
+                for (chip in first) {
+                    val w = natural(chip)
+                    if (prefix > 0 && used + w > avail) break
+                    used += w; prefix += 1
+                }
+                prefix = prefix.coerceAtLeast(1)
+                val extra = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    clipChildren = false
+                    clipToPadding = false
+                }
+                band.addView(extra, band.indexOfChild(row) + 1, LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = theme.space("chromeRowGap", 18f) })
+                chipRowExtra = extra
+                for (chip in first.drop(prefix)) {
+                    // The holder is what sits in the row — moving the chip alone would leave its ring behind.
+                    val h = chipHolders[chip] ?: continue
+                    (h.parent as? ViewGroup)?.removeView(h)
+                    val lp = h.layoutParams as? LinearLayout.LayoutParams
+                        ?: LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                    lp.marginEnd = theme.space("chipGapFit", 5f)
+                    extra.addView(h, lp)
+                }
+                Log.i(TAG, "tube-ctl: transport wrapped to two rows — $prefix + ${chips.size - prefix}")
+            }
+        }
+        // A second row that grew past the screen on a later repaint (long CC label) shrinks on its own.
+        chipRowExtra?.let { extra ->
+            val second = members(extra)
+            if (second.isNotEmpty() && second.sumOf { natural(it) } > avail) {
+                val total = second.sumOf { natural(it) }
+                val floor = theme.px(13f).toFloat()
+                val k = (avail.toFloat() / total).coerceIn(0f, 1f)
+                val size = maxOf(floor, second.maxOf { it.textSize } * k)
+                for (chip in second) chip.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, size)
+            }
+        }
+        // A chip that keeps a stale width would mislead the next fit; ask every row to re-measure.
+        row.requestLayout()
+        chipRowExtra?.requestLayout()
+    }
+
 
     /** A transport control in this app's chip grammar: text, a plate, a ring — no Material widget. */
     private fun controlChip(parent: LinearLayout, desc: String, action: () -> Unit): TextView {
@@ -1663,13 +1828,37 @@ class YouTubeActivity : Activity() {
         chip.contentDescription = desc
         chip.setPadding(theme.space("chipPadX", 20f), theme.space("chipPadY", 11f),
             theme.space("chipPadX", 20f), theme.space("chipPadY", 11f))
-        parent.addView(chip, LinearLayout.LayoutParams(
+        // The ring rides a holder, not the chip. Focus captures the background it restores on blur at
+        // attach time; `paintControls` repaints plates long after that, so a chip painted directly used to
+        // lose its plate the first time the thumb visited and left it. The holder takes the ring in its
+        // foreground and the chip keeps its own background, so the greyed-but-present state survives every
+        // repaint and every focus change.
+        val holder = FrameLayout(this).apply {
+            clipChildren = false
+            clipToPadding = false
+            addView(chip, FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        }
+        parent.addView(holder, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
         ).apply { marginEnd = theme.space("chipGap", 12f) })
-        // Every chip is a focus stop first and a button second: the ring is how a remote user sees that a
-        // greyed-out option exists at all.
-        Focus.attach(chip, chip, app, theme.radius("chip", 999f), scale = false, elevate = false,
-            control = true, onClick = { action(); armHide() })
+        chipHolders[chip] = holder
+        // Every chip is a focus stop first and a button second: the ring is how a remote user learns that a
+        // greyed-out option even exists. UP walks back to the scrub line and DOWN into the shelves under
+        // the film — stated here rather than left to the system's geometry, since with two rows of chips
+        // the default search sometimes prefers a diagonal over the control directly above. LEFT/RIGHT
+        // answer false so the row itself carries the walk between chips.
+        Focus.attach(chip, holder, app, theme.radius("chip", 999f), scale = false, elevate = false,
+            control = true, onClick = { action(); armHide() },
+            arrow = { code ->
+                when (code) {
+                    KeyEvent.KEYCODE_DPAD_UP -> { closeMenu(); focusSeekBar(); true }
+                    KeyEvent.KEYCODE_DPAD_DOWN -> {
+                        closeMenu(); setRailsShown(true); focusRail(firstFilledRail()); true
+                    }
+                    else -> false
+                }
+            })
         return chip
     }
 
@@ -1700,9 +1889,12 @@ class YouTubeActivity : Activity() {
         styleChip(audioChip, "Audio one track", enabled = false)
         val saved = playingCard?.videoId?.let { TubeLibrary.isSaved(this, profileId, it) } == true
         styleChip(saveChip, if (saved) "Saved" else "Save", playingCard != null, selected = saved)
+        // Labels change width here ("Play"↔"Pause", "Speed Normal"↔"Speed 0.5×"), so the fit pass that
+        // keeps every chip inside the screen has to see each of these repaints too.
+        chrome?.post { fitTransportRow() }
     }
 
-    /** One chip's label, plate and focusability: greyed but present when it cannot be used. */
+    /** One chip's label and plate. Availability colours it; it never removes it from the D-pad walk. */
     private fun styleChip(chip: TextView?, label: String, enabled: Boolean, selected: Boolean = false) {
         val theme = app.theme
         chip ?: return
@@ -1722,8 +1914,15 @@ class YouTubeActivity : Activity() {
             else scrim(theme.surface2, if (enabled) 120 else 60),
             theme.radius("chip", 999f), theme.px(1f),
             if (!enabled) scrim(theme.line, 110) else if (selected) theme.brand else scrim(theme.line, 160))
-        chip.isFocusable = enabled
-        chip.isClickable = enabled
+        // Focusability deliberately does NOT follow availability. Measured on the set with uiautomator:
+        // `showChrome` logged chips=10 while dumps found at most two focusable controls, because every
+        // option this clip could not do right now — Previous before anything had been played, Subtitles
+        // before the track list arrived, Audio for a keyless answer that never carries one — was greyed
+        // AND unfocusable together. A thumb could only ever land on Play and the scrub line, which is
+        // exactly the reported "player me koi bhi option select nahi kar sakta". Grey chips stay real
+        // stops; pressing one says why it cannot answer instead of swallowing the key.
+        chip.isFocusable = true
+        chip.isClickable = true
     }
 
     /** LEFT/RIGHT on the scrub line seek instead of walking off it; DOWN hands the thumb to the rails. */
@@ -1852,8 +2051,15 @@ class YouTubeActivity : Activity() {
         // same moment the plate becomes a signed-in line — and never on a Kids profile.
         // One order, shared with the row provider a console-pack zone would later host, so the two can
         // never drift apart into two different ScenixTubes.
-        return TubeRows.order(kids = kidsProfile(), signedIn = TubeAuth.isSignedIn(this),
+        val base = TubeRows.order(kids = kidsProfile(), signedIn = TubeAuth.isSignedIn(this),
             categories = tube.feedCategories(), player = mode == MODE_PLAYER)
+        // Tolerance for the row the plug-in adds next: whatever keyless InnerTube starts answering for this
+        // household lands as a band without anyone reopening this file. If the shared order helper already
+        // lists every offered section this is a no-op; if it has not caught up yet, the missing sections
+        // append after the known ones rather than vanishing between the two layers. The Kids fence still
+        // sits where it always did — inside the plug-in's answers, untouched here.
+        return if (mode == MODE_PLAYER) base
+        else base + tube.feedCategories().filter { it != "trending" && it !in base }
     }
 
     /**
@@ -2335,11 +2541,13 @@ class YouTubeActivity : Activity() {
             // geometry. Both come from the same adapter, which is why the two never drift apart visually.
             BrowseRow(key, railLabel(key), if (mode == MODE_PLAYER) "channel" else "poster", items),
         )
-        // A band with nothing in it takes a whole row of a television screen to say "nothing". The note is
-        // still set for whoever reads the row after content arrives, but the empty row itself steps out —
-        // which is also what keeps the first filled shelf partly above the fold on the home page.
+        // A band with nothing in it takes a whole row of a television screen to say "nothing". It steps out
+        // only when it also has nothing to explain: a note — why a row is empty, where its cards came from,
+        // or that YouTube refused this clip — is content. Collapsing the band along with the note left bare
+        // strips under the film and read to the household as "content bhi limited hai".
         if (key != "signin") {
-            railBands[key]?.visibility = if (items.isEmpty()) View.GONE else View.VISIBLE
+            val explained = (railNotes[key]?.text ?: "").isNotBlank()
+            railBands[key]?.visibility = if (items.isEmpty() && !explained) View.GONE else View.VISIBLE
             // A band arriving or stepping out changes how tall the tallest one is, and the strip around the
             // rails is sized from that measurement — so it is retaken here rather than only at build time.
             window.decorView.post { fitRailBand() }
@@ -2468,6 +2676,16 @@ class YouTubeActivity : Activity() {
         // came from — so an empty one takes no space rather than leaving a gap under the heading.
         note.text = text
         note.visibility = if (text.isBlank()) View.GONE else View.VISIBLE
+        // A band emptied first and explained second must stand back up to carry its note; the answer and
+        // the reason it failed arrive on different passes.
+        if (text.isNotBlank()) {
+            railBands[key]?.let { band ->
+                if (band.visibility == View.GONE) {
+                    band.visibility = View.VISIBLE
+                    window.decorView.post { fitRailBand() }
+                }
+            }
+        }
     }
 
     /** Watch later and History come out of Scenix's preference file — no network, no account. */
@@ -2706,6 +2924,39 @@ class YouTubeActivity : Activity() {
         playCurrent("Switching to ${qualityLabel(stream)}…", at)
     }
 
+    /**
+     * Take a rung the viewer chose in the Quality menu. The choice is remembered on the plugin for every
+     * later open, and this clip is re-resolved with it leading; playback restarts at the same position —
+     * the windowed fetcher re-anchors each leg at byte 0 (the only range Google honours keyless) and
+     * discards the prefix, so a mid-file pick costs bytes, not a 403.
+     */
+    private fun chooseQuality(id: String, label: String) {
+        val videoId = playingId
+        if (videoId.isBlank()) return
+        tube.preferredQuality = if (id == "auto") null else id
+        Log.i(TAG, "tube-ctl: quality chosen '$id' ($label) — re-resolving ladder for $videoId")
+        closeMenu()
+        announce("Switching to $label…")
+        // The copy that is playing RIGHT NOW is the rescue. Measured on this set: picking 1080p re-resolved a
+        // ladder of 1080p pairs only, every one of them out past the free allowance, so the picture died and
+        // the viewer was left reading "YouTube would not hand over this copy" on a black screen — a menu that
+        // can brick playback is worse than no menu. The working copy now rides at the end of the new ladder,
+        // so a rung that cannot be served falls back to what was already playing instead of stopping.
+        val rescue = playQueue.getOrNull(playIdx)
+        Thread({
+            val q = try { tube.candidatesFor(videoId, MAX_TRIES) } catch (e: Exception) { emptyList() }
+            runOnUiThread {
+                if (isFinishing || isDestroyed || playingId != videoId || mode != MODE_PLAYER) return@runOnUiThread
+                if (q.isEmpty()) { announce("That copy did not survive the resolve — staying where you were."); return@runOnUiThread }
+                val at = player?.currentPosition ?: 0L
+                playQueue = if (rescue != null && q.none { it.url == rescue.url }) q + rescue else q
+                playIdx = 0
+                triesLeft = MAX_TRIES
+                playCurrent("", at)
+            }
+        }, "scenix-tube-quality").apply { isDaemon = true }.start()
+    }
+
     private fun qualityLabel(s: YtStream): String {
         val tag = when (s.kind) {
             "hls" -> "adaptive"
@@ -2763,13 +3014,26 @@ class YouTubeActivity : Activity() {
             TubeOption(speedLabel(speeds[i]), selected = i == speedIdx) { setSpeed(i) }
         }
         "quality" -> {
-            val list = copyChoices.ifEmpty { playQueue }
-            val named = list.filter { it.url.isNotBlank() }
-            if (named.size < 2) listOf(
-                TubeOption("Only one copy ScenixTube handed this TV", enabled = false),
-            ) else named.map { s ->
-                TubeOption(qualityLabel(s), enabled = !s.ciphered || s.kind != "direct",
-                    selected = s.url == playQueue.getOrNull(playIdx)?.url) { switchCopy(s) }
+            // The honest ladder, measured core-side: Auto (the self-contained copy) always leads, and every
+            // taller rung says in its own label whether both legs of the pair fit WHOLE inside the free
+            // signed allowance (~14 MiB per leg anchored at 0, measured on this set 2026-11-21) or whether
+            // picking it risks stopping early. Listing raw copies hid that promise behind a height number.
+            val ladder = try { tube.qualityChoices(playingId) } catch (e: Exception) { emptyList() }
+            if (ladder.size > 1) {
+                val currentHeight = playQueue.getOrNull(playIdx)?.height ?: 0
+                ladder.map { c ->
+                    val on = if (c.id == "auto") currentHeight <= 360 else c.id == "$currentHeight" + "p"
+                    TubeOption(c.label, selected = on) { chooseQuality(c.id, c.label) }
+                }
+            } else {
+                val list = copyChoices.ifEmpty { playQueue }
+                val named = list.filter { it.url.isNotBlank() }
+                if (named.size < 2) listOf(
+                    TubeOption("Only one copy ScenixTube handed this TV", enabled = false),
+                ) else named.map { s ->
+                    TubeOption(qualityLabel(s), enabled = !s.ciphered || s.kind != "direct",
+                        selected = s.url == playQueue.getOrNull(playIdx)?.url) { switchCopy(s) }
+                }
             }
         }
         "cc" -> {
@@ -2888,9 +3152,16 @@ class YouTubeActivity : Activity() {
     private fun showChrome(focus: Boolean) {
         val band = chrome ?: return
         band.visibility = View.VISIBLE
+        // The focusable count sits beside the chip count on purpose: the set showed "chips=10" next to a
+        // dump with two focusable nodes, and one line carrying both numbers retires that argument.
         Log.i(TAG, "tube-ctl: chrome shown, chips=${chromeChips().size}, focus=" +
-            (currentFocus?.javaClass?.simpleName ?: "none"))
+            (currentFocus?.javaClass?.simpleName ?: "none") +
+            ", focusable=${chromeChips().count { it.isFocusable && it.visibility == View.VISIBLE }}" +
+            ", rows=${1 + if (chipRowExtra != null) 1 else 0}, fitted=$chromeFitted")
         band.animate().alpha(1f).setDuration(if (app.theme.motionEnabled) 160L else 0L).start()
+        // The overlay was GONE when the chrome was built, so this is usually the first moment the row has
+        // a real width to fit against.
+        band.post { fitTransportRow() }
         if (focus) focusSeekBar()
         armHide()
         updateSeekLine()
@@ -3303,6 +3574,10 @@ class YouTubeActivity : Activity() {
         if (playingId.isNotBlank() && handOffToExternalPlayer(playingId)) return
         playLabel?.text = "ScenixTube refused this video — none of the ${playQueue.size} copies it offered " +
             "would play. Press BACK to go back to the grid."
+        // The notice also belongs under "Up next", where the rails live: a screen that loses its picture
+        // and keeps empty strips reads as the whole app running out of content. As a rail note it says the
+        // same thing in one place the viewer already looks at, and the row itself stays standing.
+        setRailNote("upnext", "YouTube would not hand over this copy — press BACK for the shelves.")
         releasePlayer()
         playerView?.player = null
     }
@@ -3359,9 +3634,29 @@ class YouTubeActivity : Activity() {
                 // The viewer stopped this video; stopping is not the same as its ending, so nothing
                 // may roll on into the next one.
                 autoplayArmed = false
+                // One answer per press: record the hand-off before anything else can consume a second BACK
+                // from the same physical press and finish the activity out from under the viewer — measured
+                // as "player se back karne pe different layout pe land karta hai", landing on hub home with
+                // tube browse skipped past entirely.
+                playerBackAtMs = android.os.SystemClock.elapsedRealtime()
                 showBrowse()
+                Log.i(TAG, "tube-ctl: BACK from player -> tube browse in this window " +
+                    "(mode=$mode rails=${railKeys.size} shelvesShown=" +
+                    "${shelvesScroll?.visibility == View.VISIBLE})")
             }
-            else -> super.onBackPressed()
+            else -> {
+                // Some remotes deliver the BACK press twice inside a few hundred ms (or the thumb bounces).
+                // If that second arrival lands right after a player hand-off, it used to be read as
+                // "back from browse" and finished the activity — the viewer never got to see the tube home
+                // they had asked for. Swallow the repeat; a deliberate second press still leaves.
+                val since = android.os.SystemClock.elapsedRealtime() - playerBackAtMs
+                if (playerBackAtMs != 0L && since in 0..750L) {
+                    Log.i(TAG, "tube-ctl: BACK repeat ${since}ms after player hand-off — staying on tube browse")
+                    return
+                }
+                playerBackAtMs = 0L
+                super.onBackPressed()
+            }
         }
     }
 
@@ -3438,16 +3733,20 @@ class YouTubeActivity : Activity() {
     }
 
     /**
-     * A data source that always asks for a closed window of bytes.
+     * A data source that always asks for a closed window of bytes, anchored at byte 0 of the leg.
      *
      * Measured on this clip family with the payload our own resolver chose: the very same signed address
-     * answers 206 for `Range: bytes=0-5242879` and again for the span after it, but 403 to a bare GET and
-     * 403 to an open-ended `bytes=0-`. Nothing about the copy is DRM-protected and no proof-of-origin token
-     * is demanded — Google will not stream these app-client addresses to a caller that leaves the end of
-     * its window unstated, and Media3 does exactly that when a file's length is not known up front, which is
-     * why every copy of every video died at the HTTP layer with "Response code: 403". So each request names
-     * its length; when playback walks further into the file it asks for the next window and is served 206
-     * again, and a seek asks only for the window around wherever the thumb landed.
+     * answers 206 for `Range: bytes=0-5242879`, but 403 to a bare GET and 403 to an open-ended
+     * `bytes=0-`. Nothing about the copy is DRM-protected and no proof-of-origin token is demanded —
+     * Google will not stream these app-client addresses to a caller that leaves the end of its window
+     * unstated, and Media3 does exactly that when a file's length is not known up front, which is why
+     * every copy of every video died at the HTTP layer with "Response code: 403". So each request names
+     * its length. And since the 20:49 set run, each request starts at zero too: the grant is one
+     * contiguous run from byte 0 per signed address, so a second window that opens mid-file
+     * (`bytes=1048576-2097151`) re-buys nothing and returns 403 — which is what let a kid clip cascade
+     * through twelve copies and die. Walking further into the file therefore means opening the same leg
+     * again from its start with a longer end; the already-seen prefix is fetched and discarded rather
+     * than pretending a resume range survived signing.
      */
     private class WindowedHttp(private val userAgent: String, private val onSoundRefused: () -> Unit = {}) : DataSource.Factory {
 
@@ -3464,6 +3763,9 @@ class YouTubeActivity : Activity() {
 
             /** How many requests this source has described; enough to see the pattern, not flood logcat. */
             private var opens = 0
+            /** Bytes of the current response that sat before the caller's position; read once, discarded. */
+            private var swallow = 0L
+            private var discard: ByteArray? = null
 
             private val inner = DefaultHttpDataSource.Factory()
                 .setUserAgent(userAgent)
@@ -3493,10 +3795,22 @@ class YouTubeActivity : Activity() {
                 // Only host and path are named — the query carries the signature, which is nobody's business
                 // in a log and changes nothing about the diagnosis.
                 val askedUnbounded = dataSpec.length == C.LENGTH_UNSET.toLong()
-                val spec = bounded(dataSpec)
-                val from = spec.position
-                val to = if (spec.length == C.LENGTH_UNSET.toLong()) -1 else from + spec.length - 1
-                val range = "bytes=$from-" + if (to < 0) "" else to.toString()
+                var spec = bounded(dataSpec)
+                // Re-anchored at zero. Measured on the set (20:49 keyless cascade, kid clip): the allowance
+                // one signed address grants is a contiguous run from byte 0 per leg — `it=251/sound
+                // bytes=0-1048575` is served, while the next window the player wants,
+                // `bytes=1048576-2097151`, re-buys nothing and dies 403 through all twelve copies. So a leg
+                // is only ever fetched from its start with the end stated; whatever sits before the
+                // caller's position is read here and discarded. A scrub re-pulls the prefix instead of
+                // resuming it — bandwidth paid, video bought back. Muxed itag-18 copies are one whole-file
+                // leg anyway, so 0-anchoring costs them nothing they were already getting.
+                val wanted = spec.position
+                if (wanted > 0L) {
+                    spec = spec.buildUpon().setPosition(0L).setLength(wanted + spec.length).build()
+                }
+                swallow = wanted
+                val to = spec.position + spec.length - 1
+                val range = "bytes=0-" + to
                 val where = targetOf(dataSpec.uri)
                 opens += 1
                 val res: Long
@@ -3506,6 +3820,7 @@ class YouTubeActivity : Activity() {
                     if (opens <= LOG_LIMIT) Log.w(TAG,
                         "tube-net: GET $where $range (caller left the window " +
                             (if (askedUnbounded) "unstated, closed it" else "already stated") +
+                            (if (wanted > 0L) ", re-anchored at 0 past ${wanted}B" else "") +
                             ") refused: ${t.javaClass.simpleName} code=${refusedCode(t)}")
                     // A refused *sound* leg is the one pattern worth learning from: Google fences the
                     // separate audio track of a paired copy on this network while handing over its
@@ -3518,9 +3833,13 @@ class YouTubeActivity : Activity() {
                 if (opens <= LOG_LIMIT) Log.i(TAG,
                     "tube-net: GET $where $range (window " +
                         (if (askedUnbounded) "closed by ScenixTube" else "stated by the player") +
+                        (if (wanted > 0L) ", re-anchored at 0 past ${wanted}B" else "") +
                         ") -> ${inner.responseCode} bytes=${if (res < 0) "?" else res} " +
                         "served=${header("Content-Range")}")
-                return res
+                // The loader counted on bytes starting at the position it asked for; hand it an honest
+                // count of what lies ahead of the prefix this source will swallow on read. A sentinel
+                // answer (-1 / "as much as exists") is passed through exactly as the server gave it.
+                return if (res <= 0L || res == Long.MAX_VALUE) res else maxOf(res - wanted, 0L)
             }
 
             private fun header(name: String): String =
@@ -3553,8 +3872,17 @@ class YouTubeActivity : Activity() {
                 return "${u.host.orEmpty()}${u.path.orEmpty()}$leg"
             }
 
-            override fun read(buffer: ByteArray, offset: Int, length: Int): Int =
-                inner.read(buffer, offset, length)
+            override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+                // The prefix an anchored open re-pulled: swallowed here, where the loader can't see it, so
+                // the stream it reads still begins exactly where its DataSpec said it would.
+                while (swallow > 0L) {
+                    val d = discard ?: ByteArray(64 * 1024).also { discard = it }
+                    val got = inner.read(d, 0, minOf(d.size.toLong(), swallow).toInt())
+                    if (got <= 0) { swallow = 0L; break }
+                    swallow -= got
+                }
+                return inner.read(buffer, offset, length)
+            }
 
             override fun close() {
                 inner.close()

@@ -83,13 +83,31 @@ internal class ShelfAdapter(
     // Until now those two lines existed only where a pack's card token happened to say "below", which is how
     // the same video ended up with three facts in one theme and none in another (owner ruling: the core is
     // identical across themes; a pack may change tokens, geometry and placement only).
-    private val tubeFacts = row.items.any { it.cardMeta.isNotBlank() || it.cardDuration.isNotBlank() }
-    private val captionH = when {
-        below -> theme.space("captionBlock", 62f)
-        frame -> theme.px(56f)
-        tubeFacts -> theme.space("captionBlock", 62f) + theme.px(58f)
-        else -> 0
+    // p42 root cause #1 (glass/ps5): this flag was computed ONCE from the row the rail was first built for
+    // and never recomputed on bindRow, so a rail re-pointed at a tube row kept the hub row's zero band, and
+    // the shared recycled pool handed that band-less tile back forever (the viewType did not know the row
+    // carried facts). It is now recomputed per rebind, and its bit rides in the view type so no pool mix-up
+    // can give a fact tile to a shape that reserved no room for it.
+    private var tubeFacts = false
+    private var captionH = 0
+
+    /** Recompute the row-derived fact policy: which rows carry facts, and how much band they reserve. */
+    private fun computeFactBand() {
+        tubeFacts = factsIn(row.items)
+        val captionPx = theme.type("caption", if (below) 18f else 19f)
+        val metaPx = theme.type("meta", 14f)
+        captionH = captionBand(
+            below = below, frame = frame, tubeFacts = tubeFacts,
+            captionBlockPx = theme.space("captionBlock", 62f),
+            framePx = theme.px(56f),
+            tubeExtraPx = theme.px(58f),
+            minTubeBandPx = tubeBandPx(captionPx, metaPx, theme.px(10f), theme.px(8f), theme.px(6f), theme.px(6f)),
+        )
     }
+
+    init { computeFactBand() }
+
+
     // A pack may resize the poster lockup from its spacing tokens (Glass replicates the
     // reference's 264×373 tiles at 27px gaps); packs that omit the keys keep the classic
     // geometry byte for byte. The Kids contract squares its tiles from `cards.poster` instead.
@@ -108,8 +126,14 @@ internal class ShelfAdapter(
     // next - a rail rebound to a new row, tiles surviving from the last one - and a ranked tile
     // with numerals or a landscape 16:9 still must not come back as a portrait poster. Encoding
     // the shape in the viewType keeps every tile the pool holds a tile built for this row's
-    // exact shape, which is also what lets the rails keep a deeper pool without visual bugs.
-    private var tileType: Int = ShelfShape.viewType(shape())
+    // exact shape, which is also what lets the rails keep a deeper pool without visual bugs. The fact band
+    // is part of that shape from p42 on: a tube row reserves a caption band under the art that a hub row of
+    // every other property equal does not, so the two must never recycle through one another's holders.
+    private var tileType: Int = ShelfShape.viewType(shape()) or factBit()
+
+    /** One bit above every [ShelfShape] flag: this row's tiles reserve the ScenixTube fact band. */
+    private fun factBit(): Int = if (tubeFacts) FACTS_BIT else 0
+
 
     override fun getItemViewType(position: Int): Int = tileType
 
@@ -161,6 +185,56 @@ internal class ShelfAdapter(
 
     init { planOverlays() }
 
+    companion object {
+        /** One bit clear of every [ShelfShape] flag (which uses 1..256): this row's tiles carry facts. */
+        const val FACTS_BIT = 512
+
+        /** The row-level fact policy: a ScenixTube row is one whose items bring their own byline/runtime. */
+        internal fun factsIn(items: List<Item>): Boolean =
+            items.any { it.cardMeta.isNotBlank() || it.cardDuration.isNotBlank() }
+
+        /**
+         * The band reserved UNDER the art for the fact lines. Hub rows keep their exact pre-p42 numbers —
+         * below packs pay `captionBlock`, frame packs 56, overlay/glass zero — so nothing about a hub
+         * tile moves. A row that carries facts grows, and it grows at least to [minTubeBandPx], computed
+         * from the pack's OWN type sizes, so title+byline fit under glass/frame/overlay as surely as they
+         * do under "below" (the p42 glass defect was a grown-flag-but-never-painted band; a band too
+         * small for the pack's type is the same defect wearing different clothes).
+         */
+        internal fun captionBand(
+            below: Boolean, frame: Boolean, tubeFacts: Boolean,
+            captionBlockPx: Int, framePx: Int, tubeExtraPx: Int, minTubeBandPx: Int,
+        ): Int = when {
+            below -> captionBlockPx
+            frame && tubeFacts -> maxOf(framePx + tubeExtraPx, minTubeBandPx)
+            frame -> framePx
+            tubeFacts -> maxOf(captionBlockPx + tubeExtraPx, minTubeBandPx)
+            else -> 0
+        }
+
+        /** Two title lines plus the byline, measured in the pack's own type sizes, with its paddings. */
+        internal fun tubeBandPx(
+            captionPx: Float, metaPx: Float,
+            namePadBottomPx: Int, subPadPx: Int, bottomPadPx: Int, gapPx: Int,
+        ): Int =
+            (2f * captionPx * 1.22f).toInt() + namePadBottomPx +
+                gapPx + metaPx.toInt() + subPadPx + bottomPadPx
+
+        /** Bottom margin that lifts the title clear of the byline inside the reserved band. */
+        internal fun tubeNameBottomMargin(bottomPadPx: Int, metaPx: Float, subPadPx: Int, gapPx: Int): Int =
+            bottomPadPx + metaPx.toInt() + subPadPx + gapPx
+
+        /**
+         * Who gets the byline view. A hub row keeps its exact old gate — `below`, unless the Kids square
+         * tile prints facts on canvas. A tube row shows it everywhere, and on the Kids tile too whenever
+         * THIS item carries facts: the canvas captions print the title, never the byline, so hiding the
+         * byline there is how a Kids rail ended up with two facts and every other pack three.
+         */
+        internal fun subVisible(below: Boolean, onTileFacts: Boolean, tubeRow: Boolean, itemHasFacts: Boolean): Boolean =
+            if (tubeRow) !onTileFacts || itemHasFacts else below && !onTileFacts
+    }
+
+
     /**
      * Re-point this rail at another shelf in place. The tiles survive: the pool keeps holders only for
      * the exact tile shape they were built for ([tileType] is part of the view type), so a rail rebound
@@ -178,7 +252,9 @@ internal class ShelfAdapter(
         seeAll = !featured && row.total > row.items.size
         dismissible = row.id == "continue"
         myListRow = row.id == "mylist"
-        tileType = ShelfShape.viewType(shape())
+        computeFactBand()
+        tileType = ShelfShape.viewType(shape()) or factBit()
+
         shown = row.items.toMutableList()
         planOverlays()
         notifyDataSetChanged()
@@ -278,6 +354,12 @@ internal class ShelfAdapter(
             // A below-caption pack must NOT get one: the strip would paint as a stray grey box
             // floating on the wall under every poster (owner ruling 2026-11-03 — the reference
             // rail caption is bare text on the wall; the tile itself is the plate).
+            // p42 (glass tube rows): a fixed 84px strip left the reserved fact band half plate,
+            // half wall — the byline poked out below it and a two-line title started above its top
+            // edge. On a row that carries facts the strip grows to span the whole band (plus 24px
+            // biting into the art's bottom edge, so it stays WELDED), and it rides at the overlay Z
+            // like the captions themselves — child order keeps the text above it, and a hub row's
+            // strip stays exactly 84px over its art.
             card.addView(View(activity).apply {
                 // A console pack's glass is cool blue; a cinema pack can keep the neutral
                 // dark plate. The card shape stays shared while colour remains declarative.
@@ -287,9 +369,16 @@ internal class ShelfAdapter(
                     theme.px(1f),
                     theme.color("glassLine", "rgba(255,255,255,0.35)"),
                 )
-            }, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, theme.px(84f)).apply {
+                if (tubeFacts) elevation = overlayZ()
+            }, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                if (tubeFacts) captionH + theme.px(24f) else theme.px(84f)).apply {
                 gravity = Gravity.BOTTOM
-                leftMargin = theme.px(8f); rightMargin = theme.px(8f); bottomMargin = theme.px(8f)
+                leftMargin = theme.px(8f); rightMargin = theme.px(8f)
+                // Measured on the set 2026-11-21: with the same 8 px bottom margin the plate stopped
+                // short of the card's bottom edge, so the byline — whose own margin is smaller — was
+                // painted on the wall BELOW the plate and read as text falling out of the card. A plate
+                // that carries the facts reaches the bottom edge; a hub tile's 84 px strip keeps its inset.
+                bottomMargin = if (tubeFacts) 0 else theme.px(8f)
             })
         }
         PerfProbe.marks("tile.name")
@@ -308,11 +397,21 @@ internal class ShelfAdapter(
             bottomMargin = when {
                 below -> if (poster && tileSquare) theme.space("kidsCaptionGap", 16f)
                     else theme.space("captionNameBottom", 26f)
-                tubeFacts -> theme.px(30f)
+                // p42: lift the title clear of the byline with the band's OWN arithmetic — byline height,
+                // its bottom padding and a gap, all from pack tokens — instead of trusting a fixed 30px
+                // that a pack with taller type walks straight through.
+                tubeFacts -> tubeNameBottomMargin(theme.px(6f), theme.type("meta", 14f), theme.px(8f), theme.px(6f))
                 frame -> theme.px(8f)
                 else -> 0
             }
         })
+        // p42 (ps5/glass): a FrameLayout paints elevated children over EVERY Z-0 sibling regardless of
+        // child order. The glass art plate rides at posterElevation and the shade two above it, so on the
+        // tube rows — whose facts live in the reserved band, not welded into the artwork like the pack's
+        // own home tiles — the captions must ride at the same overlay Z or an elevated overlay (halo,
+        // lens) can bury them the way the shade buried everything before line 267 learned this trick.
+        if (glass && tubeFacts) name.elevation = overlayZ()
+
         PerfProbe.marks("tile.sub")
         val sub = Views.text(app, "meta", 14f, theme.colorOr("captionSub", theme.ink3), "", maxLines = 1)
         sub.setPadding(theme.px(4f), 0, theme.px(4f), theme.px(4f))
@@ -321,6 +420,9 @@ internal class ShelfAdapter(
             gravity = Gravity.BOTTOM
             bottomMargin = theme.px(6f)
         })
+        // Same insurance as the title: the byline rides above any elevated art-side overlay on glass.
+        if (glass && tubeFacts) sub.elevation = overlayZ()
+
         // Everything between here and the featured marker is OPTIONAL: a plain tile in this pack is
         // art, a name and a subtitle. A franchise logo, a NEW chip, a rank numeral, a See-all chevron,
         // a rating corner and a resume playhead appear on some tiles and not others — and each one used
@@ -683,10 +785,16 @@ internal class ShelfAdapter(
         // card pack — a NEW pill and the rating corner — while its name stays printed below
         // (owner round 5). Scene packs still keep the meta line under the artwork instead.
         val onTileFacts = below && poster && tileSquare
+        // p42 parity gate: a tube item that carries its own byline shows it EVEN on the Kids square tile —
+        // those tiles print title caps to a Canvas and have never painted a channel line, so gating them
+        // out left one pack missing a fact every other pack showed (owner ruling). Hub rows carry no facts,
+        // so their gate collapses to exactly the old `(below) && !onTileFacts`.
+        val itemFacts = item.cardMeta.isNotBlank() || item.cardDuration.isNotBlank()
         holder.name.text = item.title
         holder.name.visibility = View.VISIBLE
-        holder.sub.visibility = if ((below || tubeFacts) && !onTileFacts) View.VISIBLE else View.GONE
-        if ((below || tubeFacts) && !onTileFacts) {
+        holder.sub.visibility = if (subVisible(below, onTileFacts, tubeFacts, itemFacts)) View.VISIBLE else View.GONE
+        if (subVisible(below, onTileFacts, tubeFacts, itemFacts)) {
+
             if (theme.packString("captionMeta", "") == "dot") {
                 // The glass reference prints "● 7.8 · 2023": an accent dot welded to the
                 // rating, the year quieter behind it. One shared format for the whole pack.
