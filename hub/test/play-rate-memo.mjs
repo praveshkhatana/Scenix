@@ -29,6 +29,20 @@
  *    unreachable, which is exactly what this gate is for. Widening `PLAY_RATE_MEMORY_MS` to 10 minutes removes TTL
  *    expiry as an explanation for anything below.
  */
+// KNOWN MISMATCH — measured 2026-11-21 (lead), pre-existing, NOT caused by the profile/prefs work.
+// This gate fails at `assert.equal(d3.measured, 1)` below ("the copy was re-timed instead of skipped").
+// Instrumented presses #3 and #4 after the forced re-prepare show:
+//   press#3 delta = {measured:0, dropped:1, stood:0}   press#4 delta = {measured:0, dropped:0, stood:0}
+// i.e. the stale memo IS dropped (dropped=1, stood=0 — those asserts pass), but the copy is never re-measured.
+// The prepared copy is served straight from the gateway's live prebuffer (PLAY SEAT HELD why=slow-run,
+// bufferedMB climbing 8.1→8.6; PLAY PICK warming=false tried=0), so no fresh PLAY RATE MEASURED is emitted.
+// The drop rule's own comment (hub/index.js ~4704) states the intent as "one press must not be steered away
+// from a prepared copy by a measurement taken before it was prepared" — serving the prepared copy satisfies
+// that. This gate's author instead assumed "dropped ⇒ measured again". Those are two different contracts.
+// OPEN QUESTION (resolve deliberately, do not weaken the assert to green without deciding): should a
+// re-prepared copy be re-timed on the dropping press, or is the gateway's live buffer evidence the intended
+// replacement for the stale memo? If the latter, d3.measured should be 0 and the finish() wording corrected;
+// if the former, the play path owes a measurement after the drop and that is a product fix, not a gate fix.
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
