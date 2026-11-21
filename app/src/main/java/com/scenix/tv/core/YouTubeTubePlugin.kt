@@ -1171,6 +1171,262 @@ class YouTubeTubePlugin(
         return keep
     }
 
+    // ---- content: YouTube's own rows (the catalogue) ------------------------------------------
+    //
+    // The owner's complaint, 2026-11-22: "content bhi bahut limited aur fixed hai... location based rows
+    // nahi banti jaise youtube/smarttube/netflix". The page drew `feedCategories()` — a hardcoded list of
+    // five names we chose — so no matter what YouTube knew about this household, the page could only ever
+    // show our five words. This catalogue asks YouTube for its own home/browse answers and hands back the
+    // ROWS THEY CONTAIN, each with the title YouTube itself put on it.
+    //
+    // What answers keyless was measured from this machine on 2026-11-22 (all keyless, no account, public
+    // Innertube key, the same per-client envelope this file already sends):
+    //
+    //   surface                                   rows  cards/row   what the titles look like
+    //   ANDROID_VR  /browse FEwhat_to_watch          5   11–24      "Recommended", "Recently uploaded",
+    //                                                                "<topic> and more" — changes with gl
+    //   ANDROID_VR  /browse FEstorefront             2    7–16      "Top selling", "Primetime channels"
+    //   TVHTML5     /browse FEtopics_music           4    5–7       "Top 20 music videos in your region",
+    //                                                                "Top charts", "New releases"
+    //   TVHTML5     /browse FEtopics_gaming          4    12–24     "Trending videos", "Top live games"
+    //   TVHTML5     /browse FEtopics_news            4    5         "Live now: News", "Top news",
+    //                                                                "National news", "World news"
+    //   TVHTML5     /browse FEtopics_sports          4    4–5       "Highlights", "Trending", "Top Stories"
+    //   TVHTML5     /browse FEtopics_live            4    5         "Live Now", "Recent Live Streams", …
+    //   TVHTML5     /browse FEtopics_movies          2    5         "Top selling", "Primetime channels"
+    //   TVHTML5     /browse FEtopics_podcasts        4    4–5       "Popular episodes", "Public speaking", …
+    //
+    // The signed-out TV/Android/WEB HOME answers tell the truth about the other half: they carry a
+    // `feedNudgeRenderer` — "Sign in to see the latest videos tailored to your interests" — and zero video
+    // ids, so YouTube's personalised home feed does not exist without an account and this build must not
+    // pretend it does. The rows above are what YouTube itself publishes signed-out, and they are
+    // location/personalisation aware in content: the same ask answered "From the Athletes" for gl=GB,
+    // "National news" vs "Top news" order flipped by gl, and the VR feed answered "Action-adventure games"
+    // for gl=IN, "Cooking shows and more" for gl=GB, "Indian cuisine and more" for gl=JP.
+    //
+    // KIDS FENCE, ABSOLUTE. A child or preschool profile asks exactly one client — TVHTML5_KIDS on the kids
+    // browse id — and nothing else in this catalogue may run for that band: the general YouTube surfaces
+    // above are how "Grand Theft Auto trailers in a child's up-next" happened, and the fence is a branch,
+    // not a filter over a grown answer. The kids rows are the answer's own anchors: "Shows", "Music",
+    // "Learning", "Explore" (home carries every anchor but only fills Shows; each category's own `params`
+    // token carries its fuller list, so a title's row is the union of the two).
+
+    /** One browse answer worth asking. [kidsOnly] is what keeps the general surfaces out of a child's hands. */
+    private data class CatalogSurface(
+        val client: String,
+        val browseId: String,
+        val params: String = "",
+        val kidsOnly: Boolean = false,
+    )
+
+    /**
+     * The general surfaces, in the order their rows are worth showing. VR first because its first row is the
+     * deepest one that answers keyless ("Recommended", 24 cards measured) and it is the closest thing to a
+     * home feed YouTube still publishes signed out; the topic pages follow with the region-aware named rows.
+     */
+    private val GROWN_SURFACES = listOf(
+        CatalogSurface("ANDROID_VR", "FEwhat_to_watch"),
+        CatalogSurface("TVHTML5", "FEtopics_music"),
+        CatalogSurface("TVHTML5", "FEtopics_gaming"),
+        CatalogSurface("TVHTML5", "FEtopics_news"),
+        CatalogSurface("TVHTML5", "FEtopics_sports"),
+        CatalogSurface("TVHTML5", "FEtopics_live"),
+        CatalogSurface("TVHTML5", "FEtopics_movies"),
+        CatalogSurface("TVHTML5", "FEtopics_podcasts"),
+        CatalogSurface("ANDROID_VR", "FEstorefront"),
+    )
+
+    /**
+     * A child's entire catalogue: the kids client, the kids browse id, and the four category tokens that
+     * answer the anchors' fuller lists. Every one of these carries a title of its own ("Shows", "Music",
+     * "Learning", "Explore"), so a child's rows are YouTube's own names too — never the old "Kids_music"
+     * debug key.
+     */
+    private val KIDS_SURFACES = listOf(
+        CatalogSurface("TVHTML5_KIDS", "FEkids_home", "", true),
+        CatalogSurface("TVHTML5_KIDS", "FEkids_home", "kgQCCAI%3D", true),
+        CatalogSurface("TVHTML5_KIDS", "FEkids_home", "kgQCCAM%3D", true),
+        CatalogSurface("TVHTML5_KIDS", "FEkids_home", "kgQCCAQ%3D", true),
+        CatalogSurface("TVHTML5_KIDS", "FEkids_home", "kgQCCAU%3D", true),
+    )
+
+    /** Cards one row of a browse answer may yield; the deepest measured row carries 24. */
+    private val CATALOG_ROW_LIMIT = 24
+
+    /**
+     * Rows below this many cards are not drawn: a shelf holding one tile reads as a broken row, and the
+     * census above shows YouTube's own rows bottom out at four.
+     */
+    private val catalogRowFloor = 2
+
+    private data class CachedCatalog(val rows: List<YtFeedSpec>, val fetchedAt: Long)
+
+    /** One catalogue per band, cached on the same short clock as a feed: rows are not signed answers. */
+    private val catalogCache = ConcurrentHashMap<String, CachedCatalog>()
+
+    /**
+     * YouTube's own rows for whoever is watching, in YouTube's order, with YouTube's titles.
+     *
+     * This is the call a page should make instead of `feedCategories()` when it wants the real catalogue:
+     *
+     *     val rows = tube.feedCatalog()          // worker thread: it is network-backed, then cached
+     *     rows.forEach { spec ->                 // spec.key = stable rail key, spec.title = YouTube's title
+     *         rail(spec.key, spec.title).cards(spec.cards)
+     *     }
+     *
+     * Every row is already gated for this profile and de-duplicated by video id and normalised title; a
+     * child profile's answer contains only kids-client rows. Cached for [feedTtlMs] per band, so a page
+     * rebuild is free. The row list is returned whole (not per-row) because the titles only exist after the
+     * answer has been read — an incremental API would have to invent them first.
+     */
+    fun feedCatalog(): List<YtFeedSpec> {
+        val cacheKey = gate.band.name
+        catalogCache[cacheKey]?.let { cached ->
+            if (System.currentTimeMillis() - cached.fetchedAt < feedTtlMs) return cached.rows
+        }
+        val rows = if (childBand) kidsCatalog() else grownCatalog()
+        catalogCache[cacheKey] = CachedCatalog(rows, System.currentTimeMillis())
+        Log.i(TAG, "tube-catalog: profile ${gate.describe()} — ${rows.size} row(s), " +
+            "${rows.sumOf { it.cards.size }} card(s); " +
+            rows.joinToString(" | ") { "\"${it.title}\"=${it.cards.size}" })
+        return rows
+    }
+
+    /** The rows YouTube's own answers carry for a grown-up viewer, in the order the surfaces are asked. */
+    private fun grownCatalog(): List<YtFeedSpec> {
+        val rows = ArrayList<YtFeedSpec>()
+        for (surface in GROWN_SURFACES) {
+            val payload = fetchBrowse(surface) ?: continue
+            val sections = TubeParse.sections(payload, CATALOG_ROW_LIMIT)
+            for ((index, section) in sections.withIndex()) {
+                val title = section.title.trim()
+                if (title.isBlank()) continue
+                // De-duplication is per ROW (TubeParse.sections does it): a row is exactly what YouTube put
+                // in it, and YouTube itself repeats a clip across two rows. Collapsing repeats across rows
+                // instead made later rows slivers ("Live Now" went 5 → 2), which is the "content limited"
+                // reading this change exists to remove.
+                val cards = gateCards(section.cards, "row \"$title\"")
+                if (cards.isEmpty()) continue
+                // The same row can be published by more than one surface ("Top selling" answers both from
+                // the TV movies page and the storefront, "Recommended" from the live page too). One page,
+                // one row of that name: the later cards join the row already standing rather than heading
+                // a duplicate shelf.
+                val existing = rows.indexOfFirst {
+                    TubeParse.normalisedTitle(it.title) == TubeParse.normalisedTitle(title)
+                }
+                if (existing >= 0) {
+                    val standing = rows[existing]
+                    rows[existing] = standing.copy(
+                        cards = standing.cards + cards.filterNot { c ->
+                            standing.cards.any { have -> have.videoId == c.videoId }
+                        },
+                    )
+                } else {
+                    rows += YtFeedSpec(
+                        key = catalogKey(title, rows),
+                        title = title,
+                        cards = cards,
+                        via = "browse · ${surface.client} ${surface.browseId} · row ${index + 1}",
+                        style = "poster",
+                    )
+                }
+            }
+            Log.i(TAG, "tube-catalog: ${surface.client} ${surface.browseId} answered " +
+                "${sections.size} titled row(s)")
+        }
+        return rows.filter { it.cards.size >= catalogRowFloor }
+    }
+
+    /**
+     * A child's rows, and the fence that makes them safe: only [KIDS_SURFACES] run here, so no branch of
+     * this method can ask a general YouTube surface. The home answer carries every anchor but fills only
+     * some of them; each anchor's own `params` token carries that category's fuller list, so a title's row
+     * is the union of what the kids client said under that title — same title, same YouTube row, deeper.
+     */
+    private fun kidsCatalog(): List<YtFeedSpec> {
+        val byTitle = LinkedHashMap<String, MutableList<YtCard>>()
+        val viaByTitle = HashMap<String, String>()
+        var answered = 0
+        for (surface in KIDS_SURFACES) {
+            // Belt and braces on the absolute rule: this list may only ever name the kids client.
+            if (surface.client != "TVHTML5_KIDS" || !surface.kidsOnly) {
+                Log.w(TAG, "tube-gate: refusing a non-kids catalogue surface ${surface.client} " +
+                    "for profile ${gate.describe()}")
+                continue
+            }
+            val payload = fetchBrowse(surface) ?: continue
+            answered++
+            for (section in TubeParse.sections(payload, CATALOG_ROW_LIMIT)) {
+                val title = section.title.trim()
+                if (title.isBlank()) continue
+                val gated = gateCards(section.cards, "kids row \"$title\"")
+                // One row is one title's UNION across home + its own section token: the home answer
+                // carries every anchor but fills only some, and each category's token carries that
+                // category's fuller list — same YouTube row, deeper. De-duplication is inside the row.
+                val bucket = byTitle.getOrPut(title) { ArrayList() }
+                var added = 0
+                for (card in gated) {
+                    if (bucket.any { it.videoId == card.videoId }) continue
+                    if (bucket.any {
+                            TubeParse.normalisedTitle(it.title) == TubeParse.normalisedTitle(card.title)
+                        }
+                    ) continue
+                    bucket += card
+                    added++
+                }
+                if (added > 0) {
+                    viaByTitle[title] = "browse · TVHTML5_KIDS ${surface.browseId}" +
+                        if (surface.params.isBlank()) "" else " · section ${surface.params}"
+                }
+            }
+        }
+        Log.i(TAG, "tube-gate: profile ${gate.describe()} — catalogue asked ${KIDS_SURFACES.size} " +
+            "kids-client surface(s), $answered answered; only kids-safe rows exist on this page")
+        return byTitle.mapNotNull { (title, cards) ->
+            if (cards.size < catalogRowFloor) null
+            else YtFeedSpec(
+                key = catalogKey(title, emptyList()),
+                title = title,
+                cards = cards,
+                via = viaByTitle[title] ?: "browse · TVHTML5_KIDS FEkids_home",
+                // Every row is a poster row in this app's grammar; the pack's tokens decide the pixels.
+                style = "poster",
+            )
+        }
+    }
+
+    /** One browse ask for a catalogue surface; null when that client refused it this session. */
+    private fun fetchBrowse(surface: CatalogSurface): String? {
+        val body = JSONObject()
+            .put("context", contentContext(surface.client, ""))
+            .put("browseId", surface.browseId)
+        if (surface.params.isNotBlank()) body.put("params", surface.params)
+        val deadKey = "${surface.client}|${surface.browseId}|${surface.params}"
+        if (browseDeadIds.contains(deadKey)) return null
+        val payload = postJson("browse", body, surface.client)
+        if (payload == null) {
+            browseDeadIds.add(deadKey)
+            Log.i(TAG, "tube: catalogue surface $deadKey answered nothing — not asked again this session")
+        }
+        return payload
+    }
+
+    /**
+     * A rail key for one row, derived from YouTube's own title so it is stable across refreshes (the page's
+     * cache and focus order survive a catalogue re-fetch) and readable in a log line.
+     */
+    private fun catalogKey(title: String, existing: List<YtFeedSpec>): String {
+        val base = "yt_" + title.lowercase()
+            .replace(Regex("[^a-z0-9]+"), "_")
+            .trim('_')
+            .take(48)
+            .ifBlank { "row" }
+        if (existing.none { it.key == base }) return base
+        var n = 2
+        while (existing.any { it.key == "$base-$n" }) n++
+        return "$base-$n"
+    }
+
     /**
      * Keyless Innertube search. Returns up to [limit] cards; empty only when every client failed or
      * answered without a single playable-looking renderer.
@@ -1199,6 +1455,13 @@ class YouTubeTubePlugin(
         return emptyList()
     }
 
+    /** A row the catalogue has already read, by rail key; null when this band's catalogue does not hold it. */
+    private fun catalogRowsMatching(key: String): YtFeedSpec? {
+        val k = key.trim()
+        if (k.isEmpty()) return null
+        return catalogCache[gate.band.name]?.rows?.firstOrNull { it.key == k || it.key == k.lowercase() }
+    }
+
     /**
      * Keyless home feed for a category. `/browse` is tried first and remembered dead after one full
      * round of failures; the search fallback is what guarantees the screen never opens empty just
@@ -1206,6 +1469,9 @@ class YouTubeTubePlugin(
      */
     fun feed(category: String): YtFeed {
         val cat = category.trim().lowercase()
+        // A catalogue row: the page may paint from a row it asked for and re-ask for it by key later (a
+        // rebuild, a refocus). The row is already in this band's cache, so this costs no network.
+        catalogRowsMatching(category)?.let { return YtFeed(it.cards, it.via.ifBlank { "browse · ${it.title}" }, "") }
         val spec = FEEDS[cat] ?: FEEDS.getValue("trending")
         val key = cat
 
@@ -1444,6 +1710,30 @@ data class YtFeed(
     val cards: List<YtCard> = emptyList(),
     val via: String = "",
     val error: String = "",
+)
+
+/**
+ * One of YouTube's own rows, as the page should draw it — a rail key, YouTube's title, and the cards it
+ * put in that row.
+ *
+ * This is the answer to "location based rows nahi banti jaise youtube/smarttube/netflix": the title is the
+ * answer's own string ("Top news", "Top 20 music videos in your region", "Recommended", a child's "Shows"),
+ * never a name this build invented, and the cards are exactly the ones under it. Get the list from
+ * [YouTubeTubePlugin.feedCatalog]; pass [cards] through [TubeRows.itemOf] and the household's tile draws the
+ * same byline and runtime it draws for hub rows. [style] is a hint only — a pack's theme tokens decide the
+ * geometry, so no tile size belongs here.
+ */
+data class YtFeedSpec(
+    /** Stable rail key derived from YouTube's own title, safe as a cache/focus key. */
+    val key: String,
+    /** YouTube's own row title, verbatim — the heading a viewer reads. */
+    val title: String,
+    /** The row's cards, already gated for this profile and de-duplicated by video id and normalised title. */
+    val cards: List<YtCard> = emptyList(),
+    /** Where this row came from, for log lines ("browse · TVHTML5 FEtopics_news · row 2"). */
+    val via: String = "",
+    /** Row-style hint for the pack ("poster" / "kids"); the theme's tokens decide every pixel. */
+    val style: String = "poster",
 )
 
 /** The stream pair the in-app player should open for one video, plus why it may be empty. */

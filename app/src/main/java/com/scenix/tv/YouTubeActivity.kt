@@ -69,6 +69,7 @@ import com.scenix.tv.core.PhonePairing
 import com.scenix.tv.core.TubeAuth
 import com.scenix.tv.core.TubeEntry
 import com.scenix.tv.core.TubeCopyWords
+import com.scenix.tv.core.TubeHttpDataSource
 import com.scenix.tv.core.TubeLibrary
 import com.scenix.tv.core.TubeRows
 import com.scenix.tv.core.TvKeypad
@@ -139,6 +140,14 @@ class YouTubeActivity : Activity() {
     private var emptyView: View? = null
     /** The home page's stack of shelves, and the grid a search answer uses instead of them. */
     private var shelvesScroll: ScrollView? = null
+    /**
+     * The column the rail bands live in. Held because the band set is not knowable when the page is built:
+     * [tube.feedCategories] answers nothing until the profile band is resolved, so a page built before that
+     * answer had four local bands and no section rows at all — measured 2026-11-21 as "content bhi limited
+     * load ho raha hai", a ScenixTube home with two rails on it. A section that arrives later is mounted
+     * into this column instead of being dropped.
+     */
+    private var shelfColView: LinearLayout? = null
     private var gridScroll: View? = null
     /**
      * ScenixTube's own search: the same letter plates native search stands on ([LetterPad]), mounted
@@ -324,6 +333,8 @@ class YouTubeActivity : Activity() {
     private var heroIndex = 0
     private var navAnchorId = View.NO_ID
     private val railNotes = LinkedHashMap<String, TextView>()
+    /** A catalogue row is titled by YouTube itself, not by a label table in this file. */
+    private val railHeads = LinkedHashMap<String, TextView>()
     private var railsScroll: ScrollView? = null
     /** The column the player's rail bands live in, kept so the strip around them can be measured. */
     private var railColumn: LinearLayout? = null
@@ -476,7 +487,7 @@ class YouTubeActivity : Activity() {
             railKeys.add(key)
             shelfCol.addView(railBlock(key), LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = theme.space("rowGap", 38f) })
+            ).apply { topMargin = theme.space("rowGap", 24f) })
         }
         val shelves = ScrollView(this).apply {
             isVerticalScrollBarEnabled = false
@@ -486,6 +497,7 @@ class YouTubeActivity : Activity() {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         }
         shelvesScroll = shelves
+        shelfColView = shelfCol
         root.addView(shelves, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
 
@@ -1216,7 +1228,11 @@ class YouTubeActivity : Activity() {
         showBusy()
         val gen = ++feedGen
         Thread({
-            val found = tube.search(q, 24)
+            val raw = tube.search(q, 24)
+            // Measured 2026-11-22 (owner's own search, "the vvaan"): the answer carried the same title
+            // twice under two ids and only one of them resolved to a playable copy — a grid that offers two
+            // identical titles and plays one of them is a wrong answer, not a choice. One title, one tile.
+            val found = raw.distinctBy { it.title.trim().lowercase() }
             runOnUiThread {
                 if (isFinishing || gen != feedGen || mode != MODE_BROWSE) return@runOnUiThread
                 cards = found
@@ -2132,6 +2148,7 @@ class YouTubeActivity : Activity() {
         note.setPadding(theme.gutter, 0, theme.gutter, 0)
         note.visibility = View.GONE
         railNotes[key] = note
+        railHeads[key] = head
         band.addView(note, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         val rail = RecyclerView(this).apply {
@@ -2517,7 +2534,7 @@ class YouTubeActivity : Activity() {
      */
     private fun renderRail(key: String, cards: List<YtCard>, progress: Map<String, Float> = emptyMap()) {
         val rail = railRails[key] ?: return
-        val items = cards.take(UP_NEXT_LIMIT).map { card ->
+        val items = cards.take(if (mode == MODE_PLAYER) PLAYER_RAIL_LIMIT else UP_NEXT_LIMIT).map { card ->
             tubeCards[card.videoId] = card
             bandOf[card.videoId] = key
             val fraction = progress[card.videoId] ?: 0f
@@ -2545,6 +2562,7 @@ class YouTubeActivity : Activity() {
         // only when it also has nothing to explain: a note — why a row is empty, where its cards came from,
         // or that YouTube refused this clip — is content. Collapsing the band along with the note left bare
         // strips under the film and read to the household as "content bhi limited hai".
+        Log.i(TAG, "tube-anat: band $key rendered with ${items.size} card(s), key present=${railRails.containsKey(key)}")
         if (key != "signin") {
             val explained = (railNotes[key]?.text ?: "").isNotBlank()
             railBands[key]?.visibility = if (items.isEmpty() && !explained) View.GONE else View.VISIBLE
@@ -2766,17 +2784,90 @@ class YouTubeActivity : Activity() {
     }
 
     /** The category bands, asked off the UI thread and painted as each answer lands. */
+    /**
+     * Paint ScenixTube from YouTube's own row catalogue. Returns false when the catalogue is empty, so the
+     * page falls back to the legacy per-section fetch instead of showing nothing.
+     *
+     * Each row arrives with the answer's verbatim title and its own stable key; a row this page was built
+     * without is mounted here, and one already standing only has its heading corrected. The kids fence is
+     * not applied here: for a child band the plug-in asked a kids-only surface list, so every row reaching
+     * this point is already safe for the person watching.
+     */
+    private fun catalogRails(): Boolean {
+        val gen = ++railGen
+        val worker = Thread({
+            val specs = try { tube.feedCatalog() } catch (t: Throwable) {
+                Log.w(TAG, "tube-catalog: catalogue ask failed: ${t.message}"); emptyList()
+            }
+            runOnUiThread {
+                if (isFinishing || isDestroyed || gen != railGen || mode == MODE_PLAYER) return@runOnUiThread
+                if (specs.isEmpty()) return@runOnUiThread
+                Log.i(TAG, "tube-catalog: ${specs.size} row(s) from YouTube, " +
+                    "${specs.sumOf { it.cards.size }} card(s)")
+                for (spec in specs) {
+                    mountBand(spec.key, spec.title)
+                    renderRail(spec.key, spec.cards)
+                    if (spec.via.isNotBlank()) setRailNote(spec.key, feedSourceNote(spec.title, spec.via))
+                }
+                // A fixed-category band that the catalogue did not replace has nothing to show.
+                val catalogKeys = specs.map { it.key }.toSet()
+                for (key in tube.feedCategories()) {
+                    if (key !in catalogKeys) railBands[key]?.visibility = View.GONE
+                }
+                window.decorView.post { fitRailBand() }
+            }
+        }, "scenix-tube-catalog")
+        worker.isDaemon = true
+        worker.start()
+        return true
+    }
+
+    /** Mount a band this page was built without, or correct the heading of one already standing. */
+    private fun mountBand(key: String, title: String) {
+        val col = shelfColView ?: return
+        if (railRails[key] == null) {
+            railKeys.add(key)
+            col.addView(railBlock(key), LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = app.theme.space("rowGap", 24f) })
+        }
+        if (title.isNotBlank()) railHeads[key]?.text = title
+    }
+
     private fun loadCategoryRails() {
         // Only the bands actually standing on this screen are asked for. While a film plays the strip carries
         // Up next alone, so the five category answers that used to be fetched regardless were five browse
         // round trips competing for bandwidth with the clip being watched — and one of them surfaced on the
         // screen as the bare word "timeout", which is a protocol word, not a sentence a viewer can act on.
-        val wanted = tube.feedCategories().filter { it != "trending" && railRails.containsKey(it) }
+        // Anything the plug-in now offers that this page was built without is mounted before it is asked
+        // for. The band list is an answer from the profile resolver, and the first paint can happen first.
+        for (cat in tube.feedCategories()) {
+            if (cat == "trending" || railRails.containsKey(cat)) continue
+            val col = shelfColView ?: break
+            railKeys.add(cat)
+            col.addView(railBlock(cat), LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = app.theme.space("rowGap", 24f) })
+            Log.i(TAG, "tube-anat: section \"$cat\" arrived after the page was built — band mounted")
+        }
+        // YouTube names its own rows and this page no longer invents a fixed list: the catalogue answer
+        // carries titles like "Top 20 music videos in your region" or "Trending videos", already gated for
+        // the band watching. The legacy per-category fetch stays below as the fallback.
+        if (catalogRails()) {
+            Log.i(TAG, "tube-catalog: this page is fed by YouTube's own row catalogue")
+            return
+        }
+        val offered = tube.feedCategories()
+        val wanted = offered.filter { it != "trending" && railRails.containsKey(it) }
         val gen = ++railGen
+        Log.i(TAG, "tube-anat: category rails asked=$wanted offered=${offered.size} " +
+            "mounted=${railRails.size} gen=$gen")
         Thread({
             for (cat in wanted) {
                 if (isFinishing || isDestroyed || gen != railGen) return@Thread
                 val answer = tube.feed(cat)
+                Log.i(TAG, "tube-anat: $cat answered cards=${answer.cards.size} " +
+                    "error=${answer.error.ifBlank { "none" }} via=${answer.via.ifBlank { "?" }}")
                 runOnUiThread {
                     // Home and the player carry the same bands now, so an answer paints wherever it lands;
                     // the row itself is the guard, because a rebuilt screen has already dropped it.
@@ -2791,6 +2882,33 @@ class YouTubeActivity : Activity() {
                 }
             }
         }, "scenix-tube-rails").apply { isDaemon = true }.start()
+    }
+
+    /**
+     * Hand a tube card to the household's player. Returns false when the hand-off cannot be built so the
+     * caller keeps its own path instead of dropping the press.
+     */
+    private fun openTubeInDefaultPlayer(card: YtCard, resume: Boolean): Boolean = try {
+        val startAt = if (resume) TubeLibrary.positionFor(this, profileId, card.videoId)?.positionMs
+            ?.takeIf { it > 5_000L } ?: -1L else -1L
+        autoplayArmed = false
+        val i = Intent(this, PlayerActivity::class.java)
+            .putExtra(PlayerActivity.EXTRA_PROFILE, profileId)
+            .putExtra(PlayerActivity.EXTRA_IDENTITY, card.videoId)
+            .putExtra(PlayerActivity.EXTRA_TYPE, "video")
+            .putExtra(PlayerActivity.EXTRA_TITLE, card.title)
+            .putExtra(PlayerActivity.EXTRA_POSTER, card.artwork())
+            .putExtra(PlayerActivity.EXTRA_BACKDROP, card.artwork())
+            .putExtra(PlayerActivity.EXTRA_TUBE, true)
+            .putExtra(PlayerActivity.EXTRA_TUBE_PROFILE, profileId)
+        if (startAt > 0L) i.putExtra(PlayerActivity.EXTRA_POSITION_MS, startAt)
+        Log.i(TAG, "tube-open: ${card.videoId} handed to the household player" +
+            (if (startAt > 0L) " at ${startAt}ms" else ""))
+        startActivity(i)
+        true
+    } catch (t: Throwable) {
+        Log.w(TAG, "tube-open: hand-off failed, staying on this page: ${t.message}", t)
+        false
     }
 
     /**
@@ -2826,6 +2944,11 @@ class YouTubeActivity : Activity() {
     /** A rail card was pressed: it plays here, and what was playing stays reachable through Previous. */
     private fun playFromRail(card: YtCard, resume: Boolean = false) {
         if (resolvingNext) return
+        // Owner ruling 2026-11-22: one player, not two. A ScenixTube clip opens the household's own player —
+        // the mature one with the scrubber, the chips, the resume and the failover — and that screen asks this
+        // page's plug-in for the copy. Keeping a second inline player here is how the same feature set drifted
+        // apart: controls that existed in one and not the other, a seam the viewer reads as a bug.
+        if (openTubeInDefaultPlayer(card, resume)) return
         // History feels like history when a card carries on where it stopped, so the stored position goes
         // into the very first load rather than being seeked to after the fact.
         val startAt = if (resume) TubeLibrary.positionFor(this, profileId, card.videoId)?.positionMs
@@ -3401,7 +3524,7 @@ class YouTubeActivity : Activity() {
                 "hls" -> HlsMediaSource.Factory(http).createMediaSource(MediaItem.fromUri(s.url))
                 "dash" -> DashMediaSource.Factory(http).createMediaSource(MediaItem.fromUri(s.url))
                 else -> {
-                    val f = ProgressiveMediaSource.Factory(WindowedHttp(PLAYER_UA) { tube.notePairedAudioRefused() })
+                    val f = ProgressiveMediaSource.Factory(TubeHttpDataSource(PLAYER_UA, TAG, onSoundRefused = { tube.notePairedAudioRefused() }))
                     val video = f.createMediaSource(MediaItem.fromUri(s.url))
                     if (s.audioUrl.isNotBlank()) {
                         // Innertube's adaptive copies carry picture and sound apart; merging them is the
@@ -3748,158 +3871,6 @@ class YouTubeActivity : Activity() {
      * again from its start with a longer end; the already-seen prefix is fetched and discarded rather
      * than pretending a resume range survived signing.
      */
-    private class WindowedHttp(private val userAgent: String, private val onSoundRefused: () -> Unit = {}) : DataSource.Factory {
-
-        init {
-            // Proof that a progressive copy really is being pulled through here rather than through the
-            // plain factory: the window policy is announced when the player builds its source.
-            Log.i(TAG, "tube-net: picture windows of ${WINDOW_BYTES / (1024 * 1024)} MiB, " +
-                "sound windows of ${SOUND_WINDOW_BYTES / 1024} KiB")
-        }
-
-        override fun createDataSource(): DataSource = Source()
-
-        private inner class Source : HttpDataSource {
-
-            /** How many requests this source has described; enough to see the pattern, not flood logcat. */
-            private var opens = 0
-            /** Bytes of the current response that sat before the caller's position; read once, discarded. */
-            private var swallow = 0L
-            private var discard: ByteArray? = null
-
-            private val inner = DefaultHttpDataSource.Factory()
-                .setUserAgent(userAgent)
-                .setAllowCrossProtocolRedirects(true)
-                .setConnectTimeoutMs(15_000)
-                .setReadTimeoutMs(20_000)
-                .createDataSource()
-
-            /** The bytes this request may carry. Longer than a minute at 1080p, short enough that a seek
-             *  still answers at once — and much smaller for a sound leg, which Google fences past 1 MiB. */
-            private fun bounded(dataSpec: DataSpec): DataSpec =
-                if (dataSpec.length == C.LENGTH_UNSET.toLong()) {
-                    dataSpec.buildUpon().setLength(windowFor(dataSpec.uri)).build()
-                } else dataSpec
-
-            /** The window this address tolerates: an audio leg gets the small one, everything else the big
-             *  one. Both legs of a paired copy share host, path and signature, so only the address itself can
-             *  say which size to send — guessing per source is what produced the 403s. The parameter carries a
-             *  full media type (`mime=audio/mp4`), so the family prefix is what identifies the leg. */
-            private fun windowFor(uri: android.net.Uri?): Long =
-                if (uri?.getQueryParameter("mime").orEmpty().startsWith("audio", true)) SOUND_WINDOW_BYTES
-                else WINDOW_BYTES
-
-            override fun open(dataSpec: DataSpec): Long {
-                // The whole argument about this address is what was actually put on the wire, so say it:
-                // whether the caller left the window unstated, what we sent instead, and how Google answered.
-                // Only host and path are named — the query carries the signature, which is nobody's business
-                // in a log and changes nothing about the diagnosis.
-                val askedUnbounded = dataSpec.length == C.LENGTH_UNSET.toLong()
-                var spec = bounded(dataSpec)
-                // Re-anchored at zero. Measured on the set (20:49 keyless cascade, kid clip): the allowance
-                // one signed address grants is a contiguous run from byte 0 per leg — `it=251/sound
-                // bytes=0-1048575` is served, while the next window the player wants,
-                // `bytes=1048576-2097151`, re-buys nothing and dies 403 through all twelve copies. So a leg
-                // is only ever fetched from its start with the end stated; whatever sits before the
-                // caller's position is read here and discarded. A scrub re-pulls the prefix instead of
-                // resuming it — bandwidth paid, video bought back. Muxed itag-18 copies are one whole-file
-                // leg anyway, so 0-anchoring costs them nothing they were already getting.
-                val wanted = spec.position
-                if (wanted > 0L) {
-                    spec = spec.buildUpon().setPosition(0L).setLength(wanted + spec.length).build()
-                }
-                swallow = wanted
-                val to = spec.position + spec.length - 1
-                val range = "bytes=0-" + to
-                val where = targetOf(dataSpec.uri)
-                opens += 1
-                val res: Long
-                try {
-                    res = inner.open(spec)
-                } catch (t: Throwable) {
-                    if (opens <= LOG_LIMIT) Log.w(TAG,
-                        "tube-net: GET $where $range (caller left the window " +
-                            (if (askedUnbounded) "unstated, closed it" else "already stated") +
-                            (if (wanted > 0L) ", re-anchored at 0 past ${wanted}B" else "") +
-                            ") refused: ${t.javaClass.simpleName} code=${refusedCode(t)}")
-                    // A refused *sound* leg is the one pattern worth learning from: Google fences the
-                    // separate audio track of a paired copy on this network while handing over its
-                    // picture, so every later adaptive pair would fail the same way. Say so once, and the
-                    // plugin puts self-contained copies first instead of discovering it again at 8 s a
-                    // video. The adaptive pair stays in the list behind it in case signing in brings it back.
-                    if (where.endsWith("/sound") && refusedCode(t) == 403) onSoundRefused()
-                    throw t
-                }
-                if (opens <= LOG_LIMIT) Log.i(TAG,
-                    "tube-net: GET $where $range (window " +
-                        (if (askedUnbounded) "closed by ScenixTube" else "stated by the player") +
-                        (if (wanted > 0L) ", re-anchored at 0 past ${wanted}B" else "") +
-                        ") -> ${inner.responseCode} bytes=${if (res < 0) "?" else res} " +
-                        "served=${header("Content-Range")}")
-                // The loader counted on bytes starting at the position it asked for; hand it an honest
-                // count of what lies ahead of the prefix this source will swallow on read. A sentinel
-                // answer (-1 / "as much as exists") is passed through exactly as the server gave it.
-                return if (res <= 0L || res == Long.MAX_VALUE) res else maxOf(res - wanted, 0L)
-            }
-
-            private fun header(name: String): String =
-                inner.responseHeaders[name]?.firstOrNull() ?: "-"
-
-            /** The answer Google gave, when the failure carries one, so a 403 is named as a 403. */
-            private fun refusedCode(t: Throwable): Int = when (t) {
-                is HttpDataSource.InvalidResponseCodeException -> t.responseCode
-                else -> -1
-            }
-
-            /**
-             * Host and path of a signed address, plus the two query parameters that name which copy is
-             * asking — `itag`, YouTube's own format number, and `mime`, which says whether this leg carries
-             * sound. Measured on p17: an adaptive copy arrives as two legs over the same host and path, one
-             * answering 206 inside a closed window (256 MB for itag 313, 85 MB for 271) and the other refusing
-             * the very same window with 403. Without the numbers both legs print identically and the failure
-             * cannot be attributed, so these two — never the signature parameters — are what the line names.
-             */
-            private fun targetOf(uri: android.net.Uri?): String {
-                val u = uri ?: return "(no address)"
-                val itag = u.getQueryParameter("itag")?.takeIf { it.isNotBlank() }
-                val mime = u.getQueryParameter("mime").orEmpty().substringBefore('/')
-                val leg = when {
-                    itag == null -> ""
-                    mime == "audio" -> " it=$itag/sound"
-                    mime == "video" -> " it=$itag/picture"
-                    else -> " it=$itag"
-                }
-                return "${u.host.orEmpty()}${u.path.orEmpty()}$leg"
-            }
-
-            override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
-                // The prefix an anchored open re-pulled: swallowed here, where the loader can't see it, so
-                // the stream it reads still begins exactly where its DataSpec said it would.
-                while (swallow > 0L) {
-                    val d = discard ?: ByteArray(64 * 1024).also { discard = it }
-                    val got = inner.read(d, 0, minOf(d.size.toLong(), swallow).toInt())
-                    if (got <= 0) { swallow = 0L; break }
-                    swallow -= got
-                }
-                return inner.read(buffer, offset, length)
-            }
-
-            override fun close() {
-                inner.close()
-            }
-
-            override fun getUri(): Uri? = inner.uri
-            override fun getResponseCode(): Int = inner.responseCode
-            override fun getResponseHeaders(): Map<String, List<String>> = inner.responseHeaders
-            override fun setRequestProperty(name: String, value: String) =
-                inner.setRequestProperty(name, value)
-
-            override fun clearRequestProperty(name: String) = inner.clearRequestProperty(name)
-            override fun clearAllRequestProperties() = inner.clearAllRequestProperties()
-            override fun addTransferListener(listener: TransferListener) =
-                inner.addTransferListener(listener)
-        }
-    }
 
     companion object {
         const val EXTRA_URL = "url"
@@ -3927,7 +3898,14 @@ class YouTubeActivity : Activity() {
         /** How many copies of a video one press is allowed to try before giving up honestly. */
         private const val MAX_TRIES = 3
         /** Cards in the up-next band. More than this is a wall of thumbnails under a film. */
-        private const val UP_NEXT_LIMIT = 10
+        /**
+         * Cards per rail. This was 10, which is what "content bhi limited load ho raha hai" looks like on a
+         * television: a shelf of ten tiles ends in the middle of the screen with empty wall beside it, while
+         * the answer that fed it carried twenty or more. A row now runs as far as the answer went, and the
+         * player's own strip keeps a short reach because a film should not offer a long menu.
+         */
+        private const val UP_NEXT_LIMIT = 24
+        private const val PLAYER_RAIL_LIMIT = 10
         /** How many unanswered polls one code is given, at Google's own interval (SmartTube's ceiling). */
         private const val MAX_POLL_ATTEMPTS = 200
         /** Rungs the Quality menu may list — wider than the ladder playback is allowed to climb. */

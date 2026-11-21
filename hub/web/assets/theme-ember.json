@@ -164,7 +164,14 @@
     "numeralStrokePx": 8,
     "numeralTextPx": 208,
     "numeralOverlapPx": 96,
-    "numeralRed": 0
+    "numeralRed": 0,
+    "tube": {
+      "width": 336,
+      "aspect": 0.5625,
+      "caption": true,
+      "fullBleed": false,
+      "across": 5
+    }
   },
   "rows": {
     "exploreThreshold": 6,

@@ -125,6 +125,21 @@ class Theme private constructor(
     val focusKeylinePx get() = px(focus.optDouble("keylineWidth", 2.0).toFloat())
 
     /** The shelf tile spec from `cards.poster` (width, height in device px); aspect is height/width. */
+    /**
+     * The ScenixTube rail tile, from `cards.tube`. Theme-driven like every other geometry: the pack decides
+     * how many cards a streaming row holds and at what aspect, and a pack that says nothing inherits the
+     * reference television shape (16:9, five across a 1080 window) rather than the film-poster lockup.
+     */
+    fun tubeTilePx(screenWidthPx: Int): Pair<Int, Int> {
+        val c = root.optJSONObject("cards")?.optJSONObject("tube")
+        val across = (c?.optInt("across", 5) ?: 5).coerceIn(3, 8)
+        val gap = space("gap", 24f)
+        val fallbackW = (screenWidthPx - 2 * gutter - (across - 1) * gap) / across
+        val w = (c?.optDouble("width", 0.0) ?: 0.0).let { if (it > 0.0) px(it.toFloat()) else fallbackW }
+        val asp = (c?.optDouble("aspect", 9.0 / 16.0) ?: (9.0 / 16.0)).toFloat()
+        return w to (w * asp).toInt()
+    }
+
     fun posterTilePx(): Pair<Int, Int> {
         val c = root.optJSONObject("cards")?.optJSONObject("poster")
         val w = (c?.optDouble("width", 280.0) ?: 280.0).toFloat()

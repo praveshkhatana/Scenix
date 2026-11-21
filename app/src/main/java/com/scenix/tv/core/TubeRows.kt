@@ -61,7 +61,34 @@ object TubeRows {
         // public host the category tiles already load from, so the plate stops being empty.
         poster = card.artwork().ifBlank { null },
         backdrop = card.artwork().ifBlank { null },
+        // The facts the tile's text slots draw. Without these every surface that builds its items through
+        // this one mapping — the hub's ScenixTube zone included — painted art with no title, no
+        // "channel · views" byline and no runtime pill, while the tube's own page showed them.
+        cardMeta = card.meta,
+        cardDuration = card.duration,
     )
+
+    /**
+     * YouTube's own rows for this viewer — YouTube's titles, YouTube's cards — or the legacy category list
+     * when the catalogue answer is not in hand yet.
+     *
+     * [Band.row]'s title is the answer's own ("Top news", "Recommended", a child's "Shows"), so a surface that
+     * hosts these bands stops drawing the five names this app chose. Called on a worker thread: the catalogue
+     * is network-backed on first use and cached per band afterwards.
+     */
+    fun catalog(ctx: Context, profileId: String = ""): List<Band> {
+        val rows = try {
+            YouTubeTubePlugin(ctx, profileId).feedCatalog()
+        } catch (t: Throwable) {
+            emptyList()
+        }
+        return rows.map { spec ->
+            Band(
+                BrowseRow(spec.key, spec.title, spec.style, spec.cards.map { itemOf(it) }, spec.cards.size),
+                spec.via.ifBlank { "YouTube's own row for this household" },
+            )
+        }
+    }
 
     /**
      * Whether this television is presenting the Kids home. Composition only — which surface a door opens
@@ -116,6 +143,14 @@ object TubeRows {
     }
 
     /**
+     * Rows one surface is handed at once. The catalogue is the first list in this app that can be longer
+     * than a screenful (YouTube answers ~30 titled rows for a household), and a console zone mounts one rail
+     * per row — so the zone takes the catalogue's own order but only as many rails as the hub home itself
+     * draws. A full catalogue stays available through [catalog] for a page that can page through it.
+     */
+    private const val MAX_BANDS = 14
+
+    /**
      * What YouTube answers for the category bands. Called back on the worker's thread with whatever came
      * back; a band Google refused is simply absent, and [refusals] says how many were refused so the page
      * can say so instead of showing fewer shelves without explanation.
@@ -129,22 +164,42 @@ object TubeRows {
         Thread({
             val bands = ArrayList<Band>()
             var refused = 0
-            for (cat in categories) {
-                val answer = try {
-                    YouTubeTubePlugin(ctx, profileId).feed(cat)
-                } catch (t: Throwable) {
-                    null
-                }
-                val cards = answer?.cards.orEmpty()
-                if (cards.isEmpty()) {
-                    refused += 1
-                    continue
-                }
+            // The catalogue first: YouTube's own titled rows, which is the whole point of the change the
+            // owner asked for ("location based rows nahi banti jaise youtube/smarttube/netflix"). The old
+            // category list stays behind it as a floor for the case where no browse answer arrives at all,
+            // so a console zone is never emptier than it was before.
+            val rows = try {
+                YouTubeTubePlugin(ctx, profileId).feedCatalog()
+            } catch (t: Throwable) {
+                emptyList()
+            }
+            for (spec in rows) {
+                if (spec.cards.isEmpty()) continue
+                if (bands.size >= MAX_BANDS) break
                 bands += Band(
-                    BrowseRow(cat, cat.replaceFirstChar { it.uppercase() }, "poster",
-                        cards.map { itemOf(it) }, cards.size),
-                    "YouTube's ${cat.replaceFirstChar { it.lowercase() }} list, read just now",
+                    BrowseRow(spec.key, spec.title, spec.style, spec.cards.map { itemOf(it) },
+                        spec.cards.size),
+                    spec.via.ifBlank { "YouTube's own row, read just now" },
                 )
+            }
+            if (bands.isEmpty()) {
+                for (cat in categories) {
+                    val answer = try {
+                        YouTubeTubePlugin(ctx, profileId).feed(cat)
+                    } catch (t: Throwable) {
+                        null
+                    }
+                    val cards = answer?.cards.orEmpty()
+                    if (cards.isEmpty()) {
+                        refused += 1
+                        continue
+                    }
+                    bands += Band(
+                        BrowseRow(cat, cat.replaceFirstChar { it.uppercase() }, "poster",
+                            cards.map { itemOf(it) }, cards.size),
+                        "YouTube's ${cat.replaceFirstChar { it.lowercase() }} list, read just now",
+                    )
+                }
             }
             done(bands, refused)
         }, "scenix-tube-rows").apply { isDaemon = true }.start()

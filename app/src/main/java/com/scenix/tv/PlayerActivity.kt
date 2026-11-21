@@ -41,12 +41,17 @@ import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.ResolvingDataSource
+import androidx.media3.datasource.TransferListener
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.source.MergingMediaSource
+import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.CaptionStyleCompat
@@ -55,12 +60,21 @@ import com.scenix.tv.core.HubEndpoint
 import com.scenix.tv.core.LocalServer
 import com.scenix.tv.core.TorrentEngine
 import com.scenix.tv.core.TorrentHandoff
+import com.scenix.tv.core.YouTubeTubePlugin
+import com.scenix.tv.core.TubeHttpDataSource
+import com.scenix.tv.core.TubeCaptionTrack
+import com.scenix.tv.core.TubeCaptions
+import com.scenix.tv.core.TubeLibrary
+import com.scenix.tv.core.YtCard
+import com.scenix.tv.core.YtNext
+import com.scenix.tv.core.YtStream
 import com.scenix.tv.core.AppContext
 import com.scenix.tv.core.Focus
 import com.scenix.tv.core.Item
 import com.scenix.tv.core.Programme
 import com.scenix.tv.core.Motion
 import com.scenix.tv.core.PlaybackOriginPolicy
+import com.scenix.tv.core.QualityChoice
 import com.scenix.tv.core.BandwidthHonesty
 import com.scenix.tv.core.AudioPreference
 import com.scenix.tv.core.Theme
@@ -93,6 +107,40 @@ class PlayerActivity : Activity() {
 
     private lateinit var app: AppContext
     private lateinit var profileId: String
+    /**
+     * Non-blank when this screen plays a ScenixTube clip. The play answer then comes from the tube plug-in
+     * instead of the hub, and the fetch honours the one thing YouTube's signed URLs insist on: a bounded
+     * range per request (an unbounded one answers 302 and silently throttles the stream to nothing).
+     */
+    private var tubeVideoId: String = ""
+    private val tube by lazy { YouTubeTubePlugin(applicationContext, profileId) }
+    // ---- ScenixTube extras, all of them inert while [tubeVideoId] is blank ---------------------------------
+    /**
+     * The copies of this clip this screen may still try, best first: the ladder behind whatever is playing.
+     * A rung the viewer picked leads it, and the copy that was playing when they picked sits at its end, so
+     * a level Google will not serve costs a failover instead of the picture (see [chooseTubeRung]).
+     */
+    private val tubeLadder = ArrayList<YtStream>()
+    /** Addresses already asked for in this clip, so a failover never re-offers the copy that just failed. */
+    private val tubeTried = HashSet<String>()
+    /** The copy on screen. Kept separately from [answer] so a new ladder can rescue it (see [openNextTubeCopy]). */
+    private var tubeCurrent: YtStream? = null
+    /** The copy playing when a rung was picked: appended LAST to the fresh ladder as the way back. */
+    private var tubeRescue: YtStream? = null
+    /** The quality menu's rows for this clip, computed on the resolve thread so the sheet never waits on a network. */
+    private var tubeQualityChoices: List<QualityChoice> = emptyList()
+    /** The subtitle rows this clip offered, and whether that question has been answered yet. */
+    private var tubeCaptions: List<TubeCaptionTrack> = emptyList()
+    private var tubeCaptionsReady = false
+    /** Requests a late caption answer must not overwrite a newer clip's answer. */
+    private var tubeCaptionsGen = 0
+    /** The factory the tube copy is fetched through, kept so a merged picture+sound attach uses it too. */
+    private var tubeMediaFactory: DataSource.Factory? = null
+    private var tubeNextButton: GlyphView? = null
+    private var tubeSaveButton: GlyphView? = null
+    private var tubeNextBusy = false
+    /** History is written once a clip has really been watched, not the moment it was opened. */
+    private var tubeHistoryWritten = false
     private val api by lazy { BrowseApi(applicationContext, (application as ScenixApp).prefs) }
     private val handler = Handler(Looper.getMainLooper())
     private val theme get() = app.theme
@@ -499,6 +547,7 @@ class PlayerActivity : Activity() {
             finish()
             return
         }
+        tubeVideoId = if (intent?.getBooleanExtra(EXTRA_TUBE, false) == true) identity else ""
         val spec = PlaySpec(
             identity = identity,
             type = intent?.getStringExtra(EXTRA_TYPE).orEmpty().ifBlank { "movie" },
@@ -586,7 +635,25 @@ class PlayerActivity : Activity() {
         // household's token.
         val base = HubEndpoint.base(this)
         val hubOrigin = Uri.parse(base)
-        val dataSource = ResolvingDataSource.Factory(
+        // A ScenixTube copy is fetched through the windowed source: YouTube's signed addresses answer a
+        // bounded range with 206 and an unbounded one with a 302 into a throttled stream, which is the
+        // difference between a clip that plays and one that spins. The same source also serves the copy's
+        // adaptive SOUND leg and its side-loaded subtitles — and those subtitles are local `file://`
+        // documents no HTTP source can open — so a tube route chooses its source per address. Everything
+        // downstream, and the household route below, is unchanged: on a household title this whole block
+        // stays null and the very same factory as before is built.
+        tubeMediaFactory = if (tubeVideoId.isNotBlank()) {
+            val tubeSource = TubeHttpDataSource(
+                TUBE_UA, TAG,
+                // A refused separate sound leg is the one pattern the plug-in learns from, and this screen
+                // is where the refusal is seen. Without it every later open leads with a pair Google fences.
+                onSoundRefused = { tube.notePairedAudioRefused() },
+                extraHeaders = mapOf("Referer" to "https://www.youtube.com/tv"),
+            )
+            TubeRouteDataSourceFactory(tubeSource, DefaultDataSource.Factory(this, httpFactory))
+        } else null
+        val dataSource: DataSource.Factory = if (tubeMediaFactory != null) tubeMediaFactory!!
+        else ResolvingDataSource.Factory(
             DefaultDataSource.Factory(this, httpFactory)
         ) { dataSpec ->
             val token = app.prefs.hubToken()
@@ -1051,6 +1118,9 @@ class PlayerActivity : Activity() {
         startRungPending = false
         startRungLocked = false
         forcedRungHeight = 0
+        // A new clip starts with its own ladder and its own subtitle answer; nothing about the clip that
+        // just left this screen may decide how the next one opens.
+        if (tubeVideoId.isNotBlank()) resetTubeClipState()
         seekLine.fraction = 0f
         seekLine.buffered = 0f
         scrubClear?.let { handler.removeCallbacks(it) }
@@ -1068,7 +1138,9 @@ class PlayerActivity : Activity() {
         closeMenu(restore = false)
         showChrome(focus = true)
         if (preloading()) hideCenter() else showCenter("Preparing this copy…", true)
-        requestSubs(spec)
+        // A ScenixTube clip's subtitles are YouTube's own timedtext payloads, not the household's subtitle
+        // addons; a household title keeps exactly the route it had.
+        if (tubeVideoId.isNotBlank()) loadTubeCaptions() else requestSubs(spec)
         // Read the household's ordered audio languages as user data, in parallel with asking for the copy.
         loadAudioPreference()
         resolvePlay(spec, positionMs, WARM_TRIES, null, cause = "play")
@@ -1327,8 +1399,8 @@ class PlayerActivity : Activity() {
         pictureAskedCause = cause
         val body = bodyFor(spec, positionMs, source, emptySet())
         extra?.let { for (key in it.keys()) body.put(key, it.get(key)) }
-        api.play(body) { reply, status, transport ->
-            if (gen != requestGen || isFinishing || isDestroyed) return@play
+        fun handleAnswer(reply: JSONObject?, status: Int, transport: String?) {
+            if (gen != requestGen || isFinishing || isDestroyed) return
             val url = str(reply, "url")
             // Branch on the MODE before the address gate below. A hub with no P2P gateway answers a torrent
             // press from this device with mode:"client-torrent" and a magnet in `url`; the http(s) test read
@@ -1336,7 +1408,7 @@ class PlayerActivity : Activity() {
             // a television that can fetch its own swarm kept being told there was nothing playable.
             if (status in 200..299 && TorrentHandoff.MODE.equals(str(reply, "mode"), ignoreCase = true)) {
                 takeClientTorrent(reply!!, positionMs, gen)
-                return@play
+                return
             }
             // Only an answer that says it is warming earns another ask. A 503 used to qualify on the
             // status alone, so a terminal "no playable source" (the hub's 404, or an older hub's 503
@@ -1355,23 +1427,399 @@ class PlayerActivity : Activity() {
                         resolvePlay(spec, positionMs, warmTries - 1, source, extra, pressAt = pressAt, cause = cause)
                     }
                 }, wait)
-                return@play
+                return
             }
             warmingPending = false
             if (status !in 200..299 || url.isBlank() || !isPlayable(url)) {
                 // The hub may name copies it did not try because the first refusal was this one. Ask
                 // the next one explicitly instead of showing the card while a playable sibling exists.
-                if (failOverToAlternative(reply, positionMs)) return@play
+                if (failOverToAlternative(reply, positionMs)) return
                 val why = explainFailure(
                     reply,
                     transport ?: "The hub could not open this title",
                 )
                 showError(why, title = noSourceHeading(reply), reply = reply)
-                return@play
+                return
             }
             sameCopyRetries = 0
             recoveryScheduled = false
             start(reply!!, positionMs, playWhenReady = true)
+        }
+        // One player, one answer path. A ScenixTube clip is resolved by the tube plug-in and then takes
+        // exactly the same route through this screen as a library title: same chrome, same seek, same
+        // failover. Owner ruling 2026-11-22.
+        if (tubeVideoId.isNotBlank()) {
+            val clip = tubeVideoId
+            val rescue = tubeRescue
+            Thread({
+                val fresh = try { tube.candidatesFor(clip, TUBE_TRIES) } catch (t: Throwable) {
+                    Log.w(TAG, "tube: resolve failed: ${t.message}"); emptyList()
+                }
+                // The rung the viewer picked leads this ladder, whatever came before. The copy that was
+                // playing when they picked it is moved to the END, not dropped: a level Google will not
+                // serve then costs a failover back to the picture they were watching.
+                val ladder = ArrayList<YtStream>()
+                for (s in fresh) if (s.url.isNotBlank() && ladder.none { it.url == s.url }) ladder.add(s)
+                if (rescue != null && rescue.url.isNotBlank()) {
+                    val at = ladder.indexOfFirst { it.url == rescue.url }
+                    when {
+                        // Already the ladder's own first choice (Auto on the safe copy): leave it there.
+                        // Moving it to the end would start a source change the viewer never asked for.
+                        at == 0 -> Unit
+                        // Ranked lower than the rung that was picked: park it last as the way back.
+                        at > 0 -> { ladder.removeAt(at); ladder.add(rescue) }
+                        else -> ladder.add(rescue)
+                    }
+                }
+                // The quality sheet reads a snapshot taken here, on this thread: a menu must never wait on
+                // an Innertube ask. Same pool as the ladder above, so the labels agree with what plays.
+                val choices = try { tube.qualityChoices(clip) } catch (t: Throwable) {
+                    Log.w(TAG, "tube-quality: menu failed for $clip: ${t.message}"); emptyList()
+                }
+                // Only a self-contained delivery can be attached here: a manifest copy would need a
+                // manifest-aware source, and this screen's tube route speaks bytes, not manifests. Such a
+                // copy is left out rather than attempted and crashed — the card is the honest answer.
+                val usable = ladder.filter { it.kind == "direct" && it.url.isNotBlank() }
+                val copy = usable.firstOrNull()
+                runOnUiThread {
+                    if (isFinishing || isDestroyed || gen != requestGen || tubeVideoId != clip) return@runOnUiThread
+                    tubeQualityChoices = choices
+                    if (copy == null) {
+                        Log.w(TAG, "tube: $clip resolved no playable copy " +
+                            "(kinds=${ladder.joinToString(",") { it.kind }.ifBlank { "none" }})")
+                        handleAnswer(null, 404, "ScenixTube handed this television no playable copy")
+                        return@runOnUiThread
+                    }
+                    tubeLadder.clear()
+                    tubeTried.clear()
+                    tubeLadder.addAll(usable.filter { it.url != copy.url })
+                    tubeTried.add(copy.url)
+                    tubeCurrent = copy
+                    tubeRescue = null
+                    Log.i(TAG, "tube: playing $clip ${copy.height}p itag=${copy.itag} " +
+                        "rung=${tube.preferredQuality ?: "Auto"} ladder=${usable.size} " +
+                        "sound=${if (copy.audioUrl.isBlank()) "in file" else "separate leg"}")
+                    handleAnswer(tubeReply(copy), 200, null)
+                }
+            }, "scenix-tube-open").apply { isDaemon = true }.start()
+        } else {
+            api.play(body) { reply, status, transport -> handleAnswer(reply, status, transport) }
+        }
+    }
+
+    // =========================================================================================
+    // ScenixTube extras (only while [tubeVideoId] is non-blank — household media never enters here)
+    // =========================================================================================
+
+    /**
+     * The shape the answer path expects for one ScenixTube copy: its signed address, the television
+     * envelope that produced it, and — when Innertube splits the copy — the separate sound leg so
+     * [attachItem] can put the two back together instead of playing a silent picture.
+     */
+    private fun tubeReply(copy: YtStream): JSONObject {
+        // The television envelope is part of the grant: a copy fetched without the referer that produced
+        // it answers 403 on the first byte.
+        val headers = JSONObject()
+            .put("User-Agent", TUBE_UA)
+            .put("Referer", "https://www.youtube.com/tv")
+        return JSONObject()
+            .put("url", copy.url)
+            .put("audioUrl", copy.audioUrl)
+            .put("kind", copy.kind)
+            .put("headers", headers)
+            .put("height", copy.height)
+            .put("tube", true)
+    }
+
+    /**
+     * Play one of the remaining copies at the same playhead. This is the tube's answer to the hub's
+     * `POST /app/v1/switch`: there is no hub in this route, so the ladder this screen already holds is the
+     * failover list. False when it is exhausted, which is when the caller shows its card.
+     */
+    private fun openNextTubeCopy(positionMs: Long, why: String): Boolean {
+        if (tubeVideoId.isBlank()) return false
+        while (tubeLadder.isNotEmpty()) {
+            val cand = tubeLadder.removeAt(0)
+            // Never hand a manifest to the byte route: the ladder is built from direct copies only, and
+            // this guard keeps a later change from slipping one through to a source that cannot open it.
+            if (cand.kind != "direct" || cand.url.isBlank() || !tubeTried.add(cand.url)) continue
+            failovers++
+            recoveryScheduled = false
+            sameCopyRetries = 0
+            bufferingSince = 0L
+            tubeCurrent = cand
+            clearError()
+            Log.i(TAG, "tube: $why — trying ${cand.height}p itag=${cand.itag} " +
+                "(${tubeLadder.size} left behind it)")
+            start(tubeReply(cand), positionMs, playWhenReady = true)
+            return true
+        }
+        Log.w(TAG, "tube: no copy left for $tubeVideoId")
+        return false
+    }
+
+    /**
+     * A picked rung, from the sheet. The preference is stated to the plug-in in the spelling it expects, the
+     * ladder is asked for again, and the copy playing right now is parked as the rescue at its end — so the
+     * restart lands at this playhead rather than 0, and an unservable level never ends the film.
+     */
+    private fun chooseTubeRung(id: String) {
+        val spec = spec ?: return
+        val pos = player?.let { filmPosition(it) } ?: 0L
+        tubeRescue = tubeCurrent
+        tube.preferredQuality = if (id.equals("auto", true)) null else id
+        clearError()
+        closeMenu()
+        showCenter("Switching to " + (if (id.equals("auto", true)) "Auto…" else "$id…"), true)
+        Log.i(TAG, "tube-quality: viewer picked $id — re-resolving $tubeVideoId at ${pos}ms")
+        resolvePlay(spec, pos, WARM_TRIES, null, cause = "source")
+    }
+
+    /** The quality sheet for a ScenixTube clip, from the snapshot [resolvePlay] took off the UI thread. */
+    private fun tubeQualityRows(parent: LinearLayout) {
+        if (tubeQualityChoices.isEmpty()) {
+            // No ladder has been read yet (the clip is still resolving, or the resolve failed). One
+            // focusable row keeps the remote from being trapped in an empty sheet, and pressing it asks
+            // YouTube again rather than pretending there is nothing to choose.
+            parent.addView(noteRow("ScenixTube has not listed this clip's levels yet"))
+            parent.addView(menuRow("Auto (safe)", "ask ScenixTube again", true) { chooseTubeRung("auto") })
+            parent.addView(noteRow("The free allowance is measured per copy, so the level list arrives with the answer."))
+            return
+        }
+        val chosen = tube.preferredQuality?.takeIf { it.isNotBlank() } ?: "auto"
+        for (c in tubeQualityChoices) {
+            parent.addView(menuRow(c.label, if (c.id == chosen) "chosen" else "", c.id == chosen) {
+                chooseTubeRung(c.id)
+            })
+        }
+        val playing = tubeCurrent
+        if (playing != null && playing.height > 0) {
+            parent.addView(noteRow(
+                "Playing ${playing.height}p ${playing.codec.ifBlank { playing.kind }} now" +
+                    " — it stays last on the new ladder as the way back if a level will not serve"
+            ))
+        }
+        parent.addView(noteRow(
+            "Rungs above the free allowance can stop early; the sheet says which. " +
+                "Auto keeps the safe self-contained copy first."
+        ))
+    }
+
+    /**
+     * This clip's subtitle tracks, as the rows the one subtitle sheet already speaks.
+     *
+     * YouTube hands captions out as separate timedtext payloads, so each track is turned into a local
+     * WebVTT file here ([TubeCaptions.vttFileFor]) and enters the sheet through the same external-file
+     * route the household's subtitle addons use. Empty is a fact, not an error: the sheet says the clip
+     * carried none rather than pretending the panel is broken.
+     */
+    private fun loadTubeCaptions() {
+        val clip = tubeVideoId
+        if (clip.isBlank()) return
+        val gen = ++tubeCaptionsGen
+        tubeCaptions = emptyList()
+        tubeCaptionsReady = false
+        tubeQualityChoices = emptyList()
+        hubSubs = JSONArray()
+        Thread({
+            val tracks = try { TubeCaptions.tracksFor(clip) } catch (t: Throwable) {
+                Log.w(TAG, "tube-cc: track list failed for $clip: ${t.message}"); emptyList()
+            }
+            val rows = JSONArray()
+            for (tr in tracks) {
+                val file = try { TubeCaptions.vttFileFor(applicationContext, tr) } catch (t: Throwable) {
+                    Log.w(TAG, "tube-cc: ${tr.code} not readable: ${t.message}"); null
+                }
+                if (file == null) {
+                    Log.w(TAG, "tube-cc: ${tr.code} could not be prepared as WebVTT")
+                    continue
+                }
+                rows.put(JSONObject()
+                    .put("url", "file://" + file.absolutePath)
+                    .put("lang", tr.code)
+                    .put("label", tr.label)
+                    .put("format", "vtt")
+                    .put("addon", if (tr.autoGenerated) "YouTube auto-captions" else "YouTube"))
+            }
+            runOnUiThread {
+                if (isFinishing || isDestroyed || gen != tubeCaptionsGen || tubeVideoId != clip) {
+                    return@runOnUiThread
+                }
+                tubeCaptions = tracks
+                tubeCaptionsReady = true
+                // Files that were not there when the item was prepared arrive exactly the way a late hub
+                // subtitle does: choosing one reloads the same copy, which is why subsInItem is left alone.
+                hubSubs = rows
+                Log.i(TAG, "tube-cc: $clip → ${tracks.size} track(s), ${rows.length()} readable file(s)")
+                paintChips()
+                if (panelKind == MenuKind.SUBTITLES) rebuildMenu(MenuKind.SUBTITLES)
+            }
+        }, "scenix-tube-cc").apply { isDaemon = true }.start()
+    }
+
+    /** Everything about one clip's ladder and captions, cleared when this screen opens a different clip. */
+    private fun resetTubeClipState() {
+        tubeLadder.clear()
+        tubeTried.clear()
+        tubeCurrent = null
+        tubeRescue = null
+        tubeQualityChoices = emptyList()
+        // A rung is a choice about ONE clip, the way the hub pins a level per title. Carrying it into the
+        // next video would make the chip claim a level that video may not even offer.
+        tube.preferredQuality = null
+        tubeCaptions = emptyList()
+        tubeCaptionsReady = false
+        tubeCaptionsGen++
+        tubeHistoryWritten = false
+        tubeNextBusy = false
+        hubSubs = JSONArray()
+    }
+
+    /** The card this screen's song is about, built only from what it actually knows. */
+    private fun tubeCard(): YtCard = YtCard(
+        videoId = tubeVideoId,
+        title = displayTitle.ifBlank { spec?.title.orEmpty() },
+        thumb = "https://i.ytimg.com/vi/$tubeVideoId/hqdefault.jpg",
+        meta = "ScenixTube",
+    )
+
+    /**
+     * The tube's Continue Watching, written where the tube page reads it ([TubeLibrary]).
+     *
+     * A clip enters History only once it has really been watched ([TubeLibrary.HISTORY_MIN_WATCH_MS]) and
+     * then keeps its playhead fresh, which is the same rule the tube page applied when it owned playback.
+     * Nothing here reaches the hub: a YouTube id is not a hub identity.
+     */
+    private fun saveTubeProgress(force: Boolean) {
+        val clip = tubeVideoId
+        val p = player ?: return
+        if (clip.isBlank()) return
+        // Only the clip the player is actually holding may write a playhead. Without this, the save that
+        // open() performs for the OUTGOING clip would file its position under the incoming video's id.
+        if (loadedSpec?.identity != clip) return
+        val pos = filmPosition(p)
+        if (pos <= 0L) return
+        if (!force && pos == lastSavedPosition) return
+        lastSavedPosition = pos
+        maxPosition = maxOf(maxPosition, pos)
+        // History is written once the clip has really been watched, then only its playhead moves; writing
+        // the entry on every progress post would reorder a shelf the viewer is not looking at.
+        if (!tubeHistoryWritten && pos >= TubeLibrary.HISTORY_MIN_WATCH_MS) {
+            TubeLibrary.recordWatched(applicationContext, profileId, tubeCard())
+            tubeHistoryWritten = true
+        }
+        TubeLibrary.updatePosition(applicationContext, profileId, clip, pos, fullDuration(p))
+    }
+
+    /**
+     * The Next chip: YouTube's own answer to "what comes after this", played through this same screen.
+     *
+     * [YtNext] carries the fence: a child band is only ever asked through TVHTML5_KIDS and its up-next is
+     * playlist-only, so nothing here filters after the fact — the source was already banded.
+     */
+    private fun tubeNextPress() {
+        val clip = tubeVideoId
+        if (clip.isBlank() || tubeNextBusy) return
+        tubeNextBusy = true
+        showCenter("Finding what comes next…", true)
+        Thread({
+            val answer = try { YtNext.related(applicationContext, clip, profileId, 1) } catch (t: Throwable) {
+                Log.w(TAG, "tube-next: $clip: ${t.message}")
+                YtNext.Answer(error = "ScenixTube could not answer what comes next.")
+            }
+            val card = answer.cards.firstOrNull()
+            runOnUiThread {
+                tubeNextBusy = false
+                if (isFinishing || isDestroyed || tubeVideoId != clip) return@runOnUiThread
+                hideCenter()
+                if (card == null) {
+                    announce(answer.error.ifBlank { "ScenixTube named nothing to play next." }, "warn")
+                    Log.i(TAG, "tube-next: $clip → nothing to play (${answer.error.ifBlank { "empty" }})")
+                    return@runOnUiThread
+                }
+                Log.i(TAG, "tube-next: $clip → ${card.videoId} \u201c${card.title}\u201d via ${answer.via}")
+                // Bank the outgoing clip at its true playhead BEFORE the identity moves, so its resume
+                // point is filed under the video that was playing rather than the one about to be.
+                saveProgress(force = true)
+                // The same screen, a different clip: the ladder, the captions and the saved-point bookkeeping
+                // belong to the new video, which open() resets for exactly that reason.
+                tubeVideoId = card.videoId
+                open(PlaySpec(card.videoId, "video", 0, 0, card.title), 0L)
+            }
+        }, "scenix-tube-next").apply { isDaemon = true }.start()
+    }
+
+    /** The Save chip: Watch later is the household's own shelf, written through the tube library. */
+    private fun tubeSavePress() {
+        val clip = tubeVideoId
+        if (clip.isBlank()) return
+        val saved = try { TubeLibrary.toggleWatchLater(applicationContext, profileId, tubeCard()) }
+            catch (t: Throwable) {
+                Log.w(TAG, "tube-save: $clip: ${t.message}"); false
+            }
+        tubeSaveButton?.marked = saved
+        announce(if (saved) "Saved to Watch later" else "Removed from Watch later")
+        Log.i(TAG, "tube-save: $clip watch-later=${if (saved) "on" else "off"}")
+    }
+
+    /**
+     * Attach one copy to the player. A ScenixTube answer whose sound arrives as its own leg (Innertube's
+     * adaptive copies always split picture and sound) is merged back together here, at the same playhead:
+     * a picture without its soundtrack is not a playable copy. Every other copy takes the one-line route
+     * this screen has always taken.
+     */
+    private fun attachItem(p: ExoPlayer, item: MediaItem, reply: JSONObject, startMs: Long) {
+        val audioUrl = str(reply, "audioUrl")
+        val factory = tubeMediaFactory
+        if (tubeVideoId.isNotBlank() && audioUrl.isNotBlank() && factory != null) {
+            val video = ProgressiveMediaSource.Factory(factory).createMediaSource(item)
+            val sound = ProgressiveMediaSource.Factory(factory)
+                .createMediaSource(MediaItem.fromUri(Uri.parse(audioUrl)))
+            Log.i(TAG, "tube: merging the picture and sound legs of this copy")
+            p.setMediaSource(MergingMediaSource(video, sound), startMs)
+            return
+        }
+        p.setMediaItem(item, startMs)
+    }
+
+    /**
+     * One factory for every ScenixTube byte: the windowed HTTP source for the signed addresses, the plain
+     * source for this clip's local WebVTT sidecars. Chosen per request because a factory that only speaks
+     * HTTP cannot open a `file://` caption, and putting the captions through a second player is the second
+     * player the owner ruled out.
+     */
+    private class TubeRouteDataSourceFactory(
+        private val http: DataSource.Factory,
+        private val local: DataSource.Factory,
+    ) : DataSource.Factory {
+        override fun createDataSource(): DataSource = object : DataSource {
+            private var open: DataSource? = null
+            private val listeners = ArrayList<TransferListener>()
+
+            override fun open(dataSpec: DataSpec): Long {
+                val source = if (dataSpec.uri.scheme.equals("file", true))
+                    local.createDataSource() else http.createDataSource()
+                for (l in listeners) source.addTransferListener(l)
+                open = source
+                return source.open(dataSpec)
+            }
+
+            override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+                val source = open ?: return -1
+                return source.read(buffer, offset, length)
+            }
+
+            override fun addTransferListener(transferListener: TransferListener) {
+                listeners.add(transferListener)
+            }
+
+            override fun getUri(): Uri? = open?.uri
+            override fun getResponseHeaders(): Map<String, List<String>> =
+                open?.responseHeaders ?: emptyMap()
+            override fun close() {
+                open?.close()
+                open = null
+            }
         }
     }
 
@@ -1776,6 +2224,11 @@ class PlayerActivity : Activity() {
         val wantedSubLang = if (subChosen) chosenSubLang else AudioPreference.wanted(askSubOrder(), subRows)
         val pressedSub = selectedSubId
         selectedSubId = when {
+            // A ScenixTube caption belongs to the CLIP, not to one of its copies: a rung change re-prepares
+            // the same video, so the track the viewer pressed must survive it by the id [loadTubeCaptions]
+            // gave it. Every other pick keeps the language rule below.
+            subChosen && tubeVideoId.isNotBlank() && pressedSub != null && pressedSub.startsWith("hub:") ->
+                pressedSub
             subChosen && chosenSubLang.isNotBlank() -> carriedSubRow(subRows)?.id ?: answerSub
             // Pressing Off is a choice about this title, and the next copy does not get to argue with it.
             subChosen && pressedSub == null -> null
@@ -1805,6 +2258,11 @@ class PlayerActivity : Activity() {
             maxPosition = 0L
             lastSavedPosition = -1L
             nextProgressAt = 0L
+            // A new ScenixTube clip brings its own shelf state with it: the Save chip must not keep showing
+            // the previous clip's bookmark.
+            if (tubeVideoId.isNotBlank()) {
+                tubeSaveButton?.marked = TubeLibrary.isSaved(applicationContext, profileId, tubeVideoId)
+            }
         }
         loadedSpec = current
         loadedTitle = displayTitle
@@ -1845,7 +2303,7 @@ class PlayerActivity : Activity() {
         Log.i(TAG, "SUB PREF src=$prefSubSource order=" + askSubOrder().joinToString(",") +
             " copy=" + subRows.joinToString(",") { it.language.ifBlank { "und" } } +
             " want=" + (wantedSubLang ?: "copy-default") + " row=" + (selectedSubId ?: "-"))
-        p.setMediaItem(item, mediaStart)
+        attachItem(p, item, reply, mediaStart)
         // The copy is attached now, so this is the press the first frame will belong to.
         pictureShownCause = pictureAskedCause
         // A source switch, an episode roll and a failover all reuse the same ExoPlayer; re-asserting
@@ -2254,7 +2712,7 @@ class PlayerActivity : Activity() {
         audioApplied = false
         subApplied = false
         subsInItem = hubSubs.length()
-        p.setMediaItem(buildItem(reply), mediaPosition(pos))
+        attachItem(p, buildItem(reply), reply, mediaPosition(pos))
         p.prepare()
         p.playWhenReady = playing
         showCenter("Loading subtitles…", true)
@@ -2411,6 +2869,17 @@ class PlayerActivity : Activity() {
             }, wait)
             return
         }
+        // A ScenixTube clip has no hub to ask for another copy: the ladder this screen already holds IS
+        // the failover list, walked at the same playhead. Only when it is empty does the card below speak.
+        if (tubeVideoId.isNotBlank()) {
+            quietOrCenter("This copy stopped — trying another…")
+            if (openNextTubeCopy(pos, "copy failed ($name)")) return
+            showError(
+                "ScenixTube gave this clip no copy that would play here. Try again, or pick another level in Quality.",
+                "This clip won't play",
+            )
+            return
+        }
         answer?.optJSONObject("picked")?.let {
             str(it, "id").takeIf { v -> v.isNotBlank() }?.let { v -> tried.add(v) }
             str(it, "label").takeIf { v -> v.isNotBlank() }?.let { v -> tried.add(v) }
@@ -2491,6 +2960,20 @@ class PlayerActivity : Activity() {
     }
 
     private fun failoverToNext(preferLower: Boolean = false) {
+        // Every no-picture path (the stall clock, the dead-copy clock, a shrinking cushion, the card's
+        // "Next copy") ends here. A ScenixTube clip must never spend that press on the hub: its next copy
+        // is the next entry of the ladder this screen resolved, at the playhead the viewer is on.
+        if (tubeVideoId.isNotBlank()) {
+            val pos = player?.let { filmPosition(it) } ?: 0L
+            if (openNextTubeCopy(pos, if (preferLower) "this copy is falling behind" else "this copy failed")) {
+                return
+            }
+            showError(
+                "ScenixTube has no other copy of this clip to try. Try again, or pick another level in Quality.",
+                "Nothing left to try",
+            )
+            return
+        }
         val spec = spec ?: return
         // A copy the viewer picked by hand is never replaced behind their back. The card below is
         // the honest "it cannot" branch; its Next copy button deliberately clears the strict flag.
@@ -3042,6 +3525,14 @@ class PlayerActivity : Activity() {
         speedButton = icon(GLYPH_SPEED, "Speed", flat = true) { openMenu(MenuKind.SPEED, speedButton) }
         qualityButton = icon(GLYPH_QUALITY, "Quality", flat = true) { openMenu(MenuKind.QUALITY, qualityButton) }
         aspectButton = icon(GLYPH_EXPAND, "Picture size", flat = true) { cycleAspect() }
+        // The ScenixTube-only half of the transport: what comes after this clip, and whether it is on the
+        // household's own shelf. The description of Next is deliberately about the CLIP, not the episode the
+        // same glyph names on a series, because on this screen there is no episode list to move through.
+        if (tubeVideoId.isNotBlank()) {
+            tubeNextButton = icon(GLYPH_NEXT, "Next clip", flat = true) { tubeNextPress() }
+            tubeSaveButton = icon(GLYPH_BOOKMARK, "Save to Watch later", flat = true) { tubeSavePress() }
+                .apply { marked = TubeLibrary.isSaved(applicationContext, profileId, tubeVideoId) }
+        }
         if (intent?.getStringExtra(EXTRA_TYPE).orEmpty() == "series") {
             episodesButton = icon(GLYPH_EPISODES, "Episodes", flat = true) {
                 episodesButton?.let { openMenu(MenuKind.EPISODES, it) }
@@ -3059,6 +3550,11 @@ class PlayerActivity : Activity() {
         buttonRow.addView(speedButton, wrap().withStart(theme.px(4f)))
         buttonRow.addView(qualityButton, wrap().withStart(theme.px(4f)))
         buttonRow.addView(aspectButton, wrap().withStart(theme.px(4f)))
+        if (tubeNextButton != null || tubeSaveButton != null) {
+            buttonRow.addView(divider(), dividerParams(theme.px(14f)))
+            tubeNextButton?.let { buttonRow.addView(it, wrap().withStart(theme.px(10f))) }
+            tubeSaveButton?.let { buttonRow.addView(it, wrap().withStart(theme.px(4f))) }
+        }
         buttonRow.addView(divider(), dividerParams(theme.px(14f)))
         nextButton?.let { buttonRow.addView(it, wrap().withStart(theme.px(10f))) }
         episodesButton?.let { buttonRow.addView(it, wrap().withStart(theme.px(4f))) }
@@ -3076,7 +3572,7 @@ class PlayerActivity : Activity() {
 
         barFocusable = listOf(
             playButton, rewindButton, audioButton, subButton, speedButton, qualityButton, aspectButton,
-        ) + listOfNotNull(nextButton, episodesButton) + listOf(seekLine)
+        ) + listOfNotNull(nextButton, episodesButton, tubeNextButton, tubeSaveButton) + listOf(seekLine)
         wireChromeFocus()
     }
 
@@ -3111,6 +3607,8 @@ class PlayerActivity : Activity() {
             speedButton.takeIf { it.visibility == View.VISIBLE },
             qualityButton,
             aspectButton,
+            tubeNextButton,
+            tubeSaveButton,
             nextButton?.takeIf { it.visibility == View.VISIBLE },
             episodesButton,
         )
@@ -3407,6 +3905,21 @@ class PlayerActivity : Activity() {
     }
 
     private fun audioRows(parent: LinearLayout) {
+        // A keyless ScenixTube answer carries no `audioTracks` at all: YouTube only hands that list to a
+        // signed-in client, so pretending there is a language choice here would be a menu of one thing.
+        // The clip's own track is named, and the row says it is the only one instead of inviting a press.
+        if (tubeVideoId.isNotBlank()) {
+            parent.addView(noteRow(
+                "ScenixTube gave this clip one audio track — keyless answers carry no audio languages"
+            ))
+            val actual = actualTracks(C.TRACK_TYPE_AUDIO, "a")
+            if (actual.isEmpty()) {
+                parent.addView(menuRow("The clip's own track", "the only one", true) { closeMenu() })
+            } else {
+                for (t in actual) parent.addView(menuRow(t.label, "the only one", true) { closeMenu() })
+            }
+            return
+        }
         if (audioOptions.length() > 0) {
             // "Default" told the viewer nothing. When the hub has replaced the picture's audio, the
             // way back is the explicit "Original audio" row below; otherwise Auto is the honest name
@@ -3687,6 +4200,18 @@ class PlayerActivity : Activity() {
             LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
             ).apply { bottomMargin = theme.px(16f) })
+        // Where the list came from, said once, and what an EMPTY list means said rather than left to two
+        // "no files" notes: a keyless answer genuinely carries no track for many videos, and a viewer is
+        // owed that fact instead of a panel that looks broken.
+        if (tubeVideoId.isNotBlank()) {
+            box.addView(noteRow(when {
+                !tubeCaptionsReady -> "Asking ScenixTube for this clip's subtitle tracks…"
+                tubeCaptions.isEmpty() ->
+                    "ScenixTube gave this clip no subtitle tracks — keyless answers carry none for many videos"
+                else -> "From ScenixTube · ${tubeCaptions.size} track(s)" +
+                    if (tubeCaptions.any { it.autoGenerated }) ", some auto-generated by YouTube" else ""
+            }))
+        }
 
         val columns = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -4052,6 +4577,12 @@ class PlayerActivity : Activity() {
     }
 
     private fun qualityRows(parent: LinearLayout) {
+        // A ScenixTube clip has no hub ladder and no "other copies": its honest list is the plug-in's rungs,
+        // each already labelled with what the free byte allowance says about it (see [qualityChoices]).
+        if (tubeVideoId.isNotBlank()) {
+            tubeQualityRows(parent)
+            return
+        }
         // A real ladder is one copy with several rungs. Choosing a rung must not ask the hub for
         // another copy: that is how a "quality" change lands on a different cut. When the answer is
         // a ladder, the top rows are its own rungs and the copy list moves below a heading.
@@ -4906,11 +5437,20 @@ class PlayerActivity : Activity() {
     )
 
     private fun paintChips() {
-        audioButton.contentDescription = "Audio · " + audioValue()
-        subButton.contentDescription = "Subtitles · " + subValue()
+        // A ScenixTube clip names its single track and its absent captions here too, so the chip is honest
+        // before the sheet is ever opened.
+        audioButton.contentDescription = if (tubeVideoId.isNotBlank()) "Audio · one track"
+            else "Audio · " + audioValue()
+        subButton.contentDescription = when {
+            tubeVideoId.isBlank() -> "Subtitles · " + subValue()
+            !tubeCaptionsReady -> "Subtitles · checking"
+            tubeCaptions.isEmpty() -> "Subtitles · none offered"
+            else -> "Subtitles · " + subValue()
+        }
         speedButton.contentDescription = "Speed · " + formatSpeed(speed)
         val ladder = answer?.optJSONObject("ladder")
         val qualityValue = when {
+            tubeVideoId.isNotBlank() -> tube.preferredQuality?.takeIf { it.isNotBlank() } ?: "Auto"
             forcedRungHeight > 0 -> "${forcedRungHeight}p"
             ladder != null -> selectedVideoHeight().let { if (it > 0) "${it}p · Auto" else "Auto" }
             else -> currentSourceLabel.ifBlank { "Auto" }
@@ -6023,6 +6563,9 @@ class PlayerActivity : Activity() {
     }
 
     private fun saveProgress(force: Boolean) {
+        // A ScenixTube clip's playhead belongs to the tube library on this television, not to the hub's
+        // Continue row: posting a YouTube id to /progress would file a film the hub has never heard of.
+        if (tubeVideoId.isNotBlank()) { saveTubeProgress(force); return }
         // Bank watch time under WHATEVER is loaded now, before any identity churn below can route a
         // flush to the wrong channel.
         if (live || loadedAnswer?.optBoolean("live", false) == true) flushLiveWatch()
@@ -6276,6 +6819,11 @@ class PlayerActivity : Activity() {
             set(value) {
                 if (field != value) { field = value; invalidate() }
             }
+        /** The bookmark is filled while the clip is on the household's Watch later shelf. */
+        var marked = false
+            set(value) {
+                if (field != value) { field = value; invalidate() }
+            }
 
         private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
@@ -6472,6 +7020,19 @@ class PlayerActivity : Activity() {
                         canvas.drawRoundRect(glyphBounds, 1f * u, 1f * u, stroke)
                         canvas.drawLine(cx - 1 * u, y, cx + 12 * u, y, stroke)
                     }
+                }
+                GLYPH_BOOKMARK -> {
+                    // A bookmark ribbon: outlined while the clip is not saved, solid once it is, so the
+                    // one press that changes the shelf is visible without a word next to it.
+                    val w = 8.6f * u
+                    glyphPath.reset()
+                    glyphPath.moveTo(cx - w, cy - 11 * u)
+                    glyphPath.lineTo(cx + w, cy - 11 * u)
+                    glyphPath.lineTo(cx + w, cy + 11 * u)
+                    glyphPath.lineTo(cx, cy + 5.4f * u)
+                    glyphPath.lineTo(cx - w, cy + 11 * u)
+                    glyphPath.close()
+                    canvas.drawPath(glyphPath, if (marked) solid else stroke)
                 }
             }
             if (badge) {
@@ -6795,6 +7356,23 @@ class PlayerActivity : Activity() {
         const val EXTRA_PREVIEW = "preview"
         const val EXTRA_PREVIEW_STATE = "previewState"
         const val EXTRA_THEME = "theme"
+        /**
+         * Set when the title being opened belongs to ScenixTube rather than the household's library. The
+         * play answer for a YouTube clip is not the hub's to give: it comes from the tube plug-in, with the
+         * television envelope and a signed URL that only honours bounded ranges. Everything else about this
+         * screen — the scrubber, the chips, the resume, the failover, the auto-hide — is the same screen.
+         *
+         * Owner ruling 2026-11-22: one player, not two. A second inline player in the tube page is how the
+         * same feature set drifted apart in the first place.
+         */
+        const val EXTRA_TUBE = "tube"
+        const val EXTRA_TUBE_PROFILE = "tubeProfile"
+        /** Copies the tube resolve may hand this screen before it gives up, same budget as the tube page. */
+        private const val TUBE_TRIES = 5
+        /** The television envelope, exactly as the tube page sends it for a media byte. */
+        private const val TUBE_UA =
+            "Mozilla/5.0 (Linux; Android 9; AFTMM Build/PS7233) AppleWebKit/537.36 (KHTML, like Gecko) " +
+                "Chrome/79.0.3945.93 Safari/537.36 Cobalt/20.lts.0"
 
         private const val TAG = "ScenixPlayer"
         /**
@@ -6830,6 +7408,8 @@ class PlayerActivity : Activity() {
         private const val GLYPH_NEXT = 9
         private const val GLYPH_VOLUME = 10
         private const val GLYPH_EXPAND = 11
+        /** The one ScenixTube-only mark: Save to Watch later, filled once the card is on the shelf. */
+        private const val GLYPH_BOOKMARK = 12
         /**
          * How many times a warming answer is asked again. A cold torrent's file list comes from the
          * swarm and a hub that is already streaming may take half a minute to produce it; measured on

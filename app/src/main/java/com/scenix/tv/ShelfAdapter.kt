@@ -112,10 +112,24 @@ internal class ShelfAdapter(
     // reference's 264×373 tiles at 27px gaps); packs that omit the keys keep the classic
     // geometry byte for byte. The Kids contract squares its tiles from `cards.poster` instead.
     private val tileSquare = theme.packInt("tileSquare", 0) == 1
-    private val cardW = if (poster && tileSquare) theme.posterTilePx().first
+    /**
+     * A tube row's tile size is a THEME token, not a number chosen here: the pack decides how many cards a
+     * row holds and at what aspect, exactly as it decides every other geometry. [tubeCardPx] reads that
+     * token and falls back to the shape a television streaming row uses — five across a 1080 window at
+     * 16:9 — so a pack that says nothing still lands on the reference look instead of the film-poster
+     * lockup it inherited.
+     */
+    private fun tubeCardPx(): Pair<Int, Int> {
+        val (w, h) = theme.tubeTilePx(activity.resources.displayMetrics.widthPixels)
+        return w.coerceAtLeast(160) to h.coerceAtLeast(90)
+    }
+
+    private val cardW = if (tubeFacts) tubeCardPx().first
+        else if (poster && tileSquare) theme.posterTilePx().first
         else if (poster) theme.space("posterWidth", if (landscape) 480f else 280f)
         else theme.px(320f)
-    private val cardH = if (poster && tileSquare) theme.posterTilePx().second
+    private val cardH = if (tubeFacts) tubeCardPx().second
+        else if (poster && tileSquare) theme.posterTilePx().second
         else if (poster) theme.space("posterHeight", if (landscape) 270f else 420f)
         else theme.px(180f)
     private val radius = if (poster && tileSquare) theme.radius("tile", 24f)
@@ -414,6 +428,11 @@ internal class ShelfAdapter(
 
         PerfProbe.marks("tile.sub")
         val sub = Views.text(app, "meta", 14f, theme.colorOr("captionSub", theme.ink3), "", maxLines = 1)
+        // Measured on the set 2026-11-21: a one-line byline on a tube row ("Azura RL · 13K views · 5 days
+        // ago · 17:40") is WIDER than the card, and without an ellipsis it simply drew on past the card's
+        // right edge into the next tile's space. The title already clips; the byline now ends in an ellipsis
+        // at the card's own padding instead of bleeding across the row.
+        sub.ellipsize = android.text.TextUtils.TruncateAt.END
         sub.setPadding(theme.px(4f), 0, theme.px(4f), theme.px(4f))
         sub.visibility = if (below || tubeFacts) View.VISIBLE else View.GONE
         card.addView(sub, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {

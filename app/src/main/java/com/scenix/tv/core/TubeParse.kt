@@ -19,16 +19,158 @@ internal object TubeParse {
     /** Same log tag as the plugin, so one logcat filter still shows the whole story. */
     private const val TAG = "YouTubeTubePlugin"
 
-    /** Every card in one content payload, de-duplicated by video id, capped at [limit]. */
+    /**
+     * Every card in one content payload, de-duplicated by video id **and by normalised title**, capped at
+     * [limit].
+     *
+     * One title, one tile: on 2026-11-22 the owner's own search ("the vvaan") came back as the same title
+     * twice under two ids and only one of them resolved to a playable copy, so a grid offered two identical
+     * titles and played one of them — a wrong answer, not a choice. The screen used to patch that after the
+     * fact; doing it here means every surface that shows tube cards (a search, a category, YouTube's own
+     * rows, an up-next list) gets the same de-duplicated answer, because they all come through this one
+     * parser. Only the title is compared, never the id: two ids with one title are one tile.
+     */
     fun cards(payload: String, limit: Int): List<YtCard> {
-        val out = LinkedHashMap<String, YtCard>()
+        val sink = Sink(limit)
         try {
-            collectCards(JSONObject(payload), out, 0, limit)
+            collectCards(JSONObject(payload), sink, 0)
         } catch (t: Throwable) {
             Log.w(TAG, "tube: card parse failed", t)
         }
-        return out.values.toList()
+        return sink.byId.values.toList()
     }
+
+    /**
+     * YouTube's own **titled rows** in one browse answer, in the answer's own order.
+     *
+     * The owner's complaint was that the tube page showed "a short hardcoded category list" instead of the
+     * rows YouTube itself draws ("location based rows nahi banti jaise youtube/smarttube/netflix"). A browse
+     * answer already contains exactly that: a sequence of shelves, each with its own title — "Top news",
+     * "Top 20 music videos in your region", "Recommended", "Recently uploaded", a kid's "Shows" — and the
+     * title is the answer's, not ours. This walks the payload once and hands each shelf back with the cards
+     * under it, so the page can render YouTube's rows instead of inventing names for them.
+     *
+     * Only titled shelves are returned (a shelf with no title of its own is not a row the page can draw),
+     * each section is de-duplicated by video id and normalised title like [cards], and a section caps at
+     * [limit]. Matching is by renderer name across all the shapes measured from this network: the TV
+     * client's shelfRenderer (title under headerRenderer.shelfHeaderRenderer.avatarLockup), the VR/mobile
+     * feed's shelfRenderer.title.runs, the music client's carousel header, and the kids client's
+     * anchoredSectionRenderer whose title is a plain string.
+     */
+    fun sections(payload: String, limit: Int = 24): List<YtSection> {
+        val out = ArrayList<YtSection>()
+        try {
+            collectSections(JSONObject(payload), out, 0, limit)
+        } catch (t: Throwable) {
+            Log.w(TAG, "tube: section parse failed", t)
+        }
+        return out
+    }
+
+    /** One titled row of a browse answer: YouTube's own title and the cards beneath it. */
+    data class YtSection(val title: String, val cards: List<YtCard>)
+
+    /**
+     * The cards found so far, with the two de-duplication keys kept beside them: a video id can only be one
+     * tile, and neither can two ids carrying the same title.
+     */
+    private class Sink(private val limit: Int) {
+        val byId = LinkedHashMap<String, YtCard>()
+        val titles = HashSet<String>()
+        fun full(): Boolean = byId.size >= limit
+    }
+
+    /** Renderer names whose payload is one row of a YouTube surface, with a title of its own above the cards. */
+    private val SECTION_KEYS = setOf(
+        "shelfRenderer", "tvShelfRenderer", "richShelfRenderer", "reelShelfRenderer",
+        // A kid's row: anchoredSectionRenderer.title is a plain string ("Shows").
+        "anchoredSectionRenderer",
+        // The music surface's carousels.
+        "musicCarouselShelfRenderer", "musicShelfRenderer", "carouselShelfRenderer"
+    )
+
+    private fun collectSections(
+        node: Any?,
+        out: MutableList<YtSection>,
+        depth: Int,
+        limit: Int,
+    ) {
+        if (depth > 26) return
+        when (node) {
+            is JSONObject -> {
+                val keys = node.keys()
+                while (keys.hasNext()) {
+                    val k = keys.next()
+                    val v = node.opt(k)
+                    if (v is JSONObject && SECTION_KEYS.contains(k)) {
+                        // One row per matched node: its cards live beneath it, so the walk does not
+                        // descend into it again looking for more rows (a nested shelf would otherwise
+                        // surface as a second, overlapping row).
+                        val title = sectionTitle(v)
+                        if (title.isNotBlank()) {
+                            val sink = Sink(limit)
+                            collectCards(v, sink, 0)
+                            if (sink.byId.isNotEmpty()) out += YtSection(title, sink.byId.values.toList())
+                        }
+                        continue
+                    }
+                    collectSections(v, out, depth + 1, limit)
+                }
+            }
+            is JSONArray -> {
+                for (i in 0 until node.length()) collectSections(node.opt(i), out, depth + 1, limit)
+            }
+            else -> Unit
+        }
+    }
+
+    /**
+     * The row's own title, in every shape measured live. Never derived from the cards: a row we cannot name
+     * is a row we do not draw, because a made-up heading is the "fixed category list" the owner objected to.
+     */
+    private fun sectionTitle(o: JSONObject): String {
+        // The VR/mobile feed keeps the row title on the shelf itself.
+        textOf(o.optJSONObject("title"))?.takeIf { it.isNotBlank() }?.let { return it }
+        // The kids client spells it as a plain string.
+        o.optString("title", "").takeIf { it.isNotBlank() }?.let { return it }
+        // The TV client wraps two header renderers around it: headerRenderer.shelfHeaderRenderer
+        // .avatarLockup.avatarLockupRenderer.title. Bounded search, because only header content lives here.
+        (o.optJSONObject("header") ?: o.optJSONObject("headerRenderer"))?.let { header ->
+            firstTitleText(header, 0)?.let { return it }
+        }
+        return ""
+    }
+
+    /** First non-blank `title` text anywhere under a header node, bounded so a card can never be read as one. */
+    private fun firstTitleText(node: Any?, depth: Int): String? {
+        if (depth > 8) return null
+        return when (node) {
+            is JSONObject -> {
+                val t = node.optJSONObject("title")
+                if (t != null) textOf(t)?.takeIf { it.isNotBlank() }?.let { return it }
+                node.optString("title", "").takeIf { it.isNotBlank() }?.let { return it }
+                val keys = node.keys()
+                while (keys.hasNext()) {
+                    when (val v = node.opt(keys.next())) {
+                        is JSONObject -> firstTitleText(v, depth + 1)?.let { return it }
+                        is JSONArray -> for (i in 0 until minOf(v.length(), 4)) {
+                            firstTitleText(v.opt(i), depth + 1)?.let { return it }
+                        }
+                        else -> Unit
+                    }
+                }
+                null
+            }
+            else -> null
+        }
+    }
+
+    /**
+     * A title's comparison form for de-duplication: case, surrounding space and repeated inner whitespace
+     * are not differences a viewer can see, so they must not produce two tiles with the same words on them.
+     */
+    internal fun normalisedTitle(title: String): String =
+        title.trim().lowercase().replace(Regex("""\s+"""), " ")
 
     /** Renderer names a card may arrive under, old shape and new view-model shape alike. */
     private val CARD_KEYS = setOf(
@@ -40,43 +182,46 @@ internal object TubeParse {
         "tileRenderer"
     )
 
-    private fun collectCards(node: Any?, out: LinkedHashMap<String, YtCard>, depth: Int, limit: Int) {
-        if (out.size >= limit || depth > 26) return
+    private fun collectCards(node: Any?, sink: Sink, depth: Int) {
+        if (sink.full() || depth > 26) return
         when (node) {
             is JSONObject -> {
                 val keys = node.keys()
                 while (keys.hasNext()) {
                     val k = keys.next()
                     val v = node.opt(k)
-                    if (v is JSONObject && CARD_KEYS.contains(k)) addCard(v, out, limit)
-                    collectCards(v, out, depth + 1, limit)
-                    if (out.size >= limit) return
+                    if (v is JSONObject && CARD_KEYS.contains(k)) addCard(v, sink)
+                    collectCards(v, sink, depth + 1)
+                    if (sink.full()) return
                 }
             }
             is JSONArray -> {
                 for (i in 0 until node.length()) {
-                    collectCards(node.opt(i), out, depth + 1, limit)
-                    if (out.size >= limit) return
+                    collectCards(node.opt(i), sink, depth + 1)
+                    if (sink.full()) return
                 }
             }
             else -> Unit
         }
     }
 
-    private fun addCard(o: JSONObject, out: LinkedHashMap<String, YtCard>, limit: Int) {
-        if (out.size >= limit) return
+    private fun addCard(o: JSONObject, sink: Sink) {
+        if (sink.full()) return
         // Skip anything without a real videoId — shelves, shelves headers, playlist rows.
         val id = findStringUnder(o, "videoId", 0)
             ?: findStringUnder(o, "contentId", 0)
             ?: return
         if (!isVideoId(id)) return
+        if (sink.byId.containsKey(id)) return
 
         val title = cardTitle(o)
         val thumb = cardThumb(o)
         val meta = cardMeta(o)
         // The runtime is a real fact, so it rides as its own field now — not only folded into the byline,
         // where a tile had to regex it back out again. The byline keeps carrying it too, unchanged.
-        out[id] = YtCard(id, title.ifBlank { "ScenixTube video" }, thumb, meta, cardDuration(o))
+        val card = YtCard(id, title.ifBlank { "ScenixTube video" }, thumb, meta, cardDuration(o))
+        if (!sink.titles.add(normalisedTitle(card.title))) return
+        sink.byId[id] = card
     }
 
     private fun isVideoId(s: String): Boolean =

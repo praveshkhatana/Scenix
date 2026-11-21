@@ -67,6 +67,13 @@ class ShelfActivity : Activity() {
         val backdrop: String,
         val game: GameCard?,
         val channel: LiveChannel?,
+        /**
+         * A ScenixTube clip's own byline — "channel · views · runtime" — as the parser composed it. A hub
+         * card never carries one, which is what keeps the household zones' tiles exactly what they were.
+         */
+        val cardMeta: String = "",
+        /** The runtime the clip's card burns into the art's bottom-right corner ("21:37"); "" = none stated. */
+        val cardDuration: String = "",
     )
 
     private data class Shelf(val label: String, val cards: List<Card>)
@@ -825,6 +832,11 @@ class ShelfActivity : Activity() {
         return Card(
             identity = item.identity, title = item.title, kind = "video",
             poster = poster, backdrop = item.backdrop ?: poster, game = null, channel = null,
+            // The three facts every other surface prints on a clip card. They are carried through as the
+            // parser composed them — never re-derived from the byline here — so this zone and ShelfAdapter
+            // cannot disagree about a title's channel, its views or its runtime.
+            cardMeta = item.cardMeta,
+            cardDuration = item.cardDuration,
         )
     }
 
@@ -1086,6 +1098,16 @@ class ShelfActivity : Activity() {
     private var repaintingRail = false
 
     private fun renderRail(items: List<Card>) {
+        // A row that carries facts is taller than the pack's art-only tile, so the strip's viewport grows
+        // with it. A row that carries none keeps the pack's own number, which is what makes the household
+        // zones byte-identical to before.
+        val factCards = items.count { factsOf(it) }
+        fitFactBand(factCards > 0)
+        // The one line a device walk can check: a ScenixTube rail prints how many of its cards arrived with
+        // facts. Zero here after a build means the items never carried them (see /tmp/HANDOFF-zone.md), not
+        // that this zone refused to paint them.
+        if (zone == ZONE_TUBE) Log.i(TAG, "shelf-card: zone=$zone facts=$factCards/${items.size}" +
+            " bandPx=${if (factCards > 0) factBandPx() else 0}")
         repaintingRail = true
         rail.removeAllViews()
         tiles.clear()
@@ -1105,10 +1127,28 @@ class ShelfActivity : Activity() {
         repaintingRail = false
     }
 
+    /**
+     * One tile on the console rail. This factory is deliberately a single component rather than a second
+     * drawing of [ShelfAdapter]: the zone's rail is a plain LinearLayout whose whole D-pad grammar (UP/DOWN
+     * step the shelf, LEFT on the first tile opens the panel, focus-driven centring) is built around it, and
+     * the same tree paints the loading placeholders. What it lacked was the reference's fact line.
+     *
+     * A clip card carries its own facts, and the owner's ruling is that every surface prints the same three:
+     * title over two lines, one byline line, and the runtime pill on the art's bottom-right. Hub cards carry
+     * none, so nothing below runs for them and their tiles stay exactly the art-only plates they were.
+     */
     private fun makeTile(index: Int, item: Card): View {
         val theme = app.theme
         val width = theme.px(theme.packInt("gameTileWidth", 192).toFloat())
-        val height = theme.px(theme.packInt("gameTileHeight", 256).toFloat())
+        val artHeight = theme.px(theme.packInt("gameTileHeight", 256).toFloat())
+        // The facts live in a band UNDER the art, as they do on every other surface; a card with no facts
+        // reserves zero, so the household zones keep the pack's own tile geometry byte for byte.
+        val facts = factsOf(item)
+        val band = if (facts) factBandPx() else 0
+        val height = artHeight + band
+        // A screen reader hears the same three facts the eye gets; a hub tile is announced exactly as before.
+        val say = if (item.cardMeta.isNotBlank()) "${item.title}. ${item.cardMeta}. Open details"
+        else "${item.title}. Open details"
         val outerPad = theme.focusGlowInsetSm
         val radius = theme.px(4f)
         val root = FrameLayout(this).apply {
@@ -1117,7 +1157,7 @@ class ShelfActivity : Activity() {
             isClickable = true
             clipChildren = false
             clipToPadding = false
-            contentDescription = "${item.title}. Open details"
+            contentDescription = say
             layoutParams = LinearLayout.LayoutParams(width, height).apply {
                 marginEnd = theme.px(theme.packInt("gameTileGap", 18).toFloat())
             }
@@ -1137,7 +1177,7 @@ class ShelfActivity : Activity() {
                 }
             }
         }
-        root.addView(art, FrameLayout.LayoutParams(width, height))
+        root.addView(art, FrameLayout.LayoutParams(width, artHeight))
         if (item.kind == "channel") {
             // Channel tiles are logos on a plate, not posters; CENTER_CROP would guillotine a wordmark.
             art.scaleType = ImageView.ScaleType.FIT_CENTER
@@ -1148,7 +1188,10 @@ class ShelfActivity : Activity() {
             visibility = View.INVISIBLE
             background = Views.ring(Color.argb(150, 255, 255, 255), radius, theme.px(2f))
         }
-        root.addView(keyline, FrameLayout.LayoutParams(width, height))
+        // The ring frames the ART, not the caption band under it — the same treatment a shelf card takes
+        // everywhere else, where the poster is the thing the focus box belongs to.
+        root.addView(keyline, FrameLayout.LayoutParams(width, artHeight))
+        if (facts) addFacts(root, item, band)
         Focus.attach(
             root,
             halo,
@@ -1185,6 +1228,100 @@ class ShelfActivity : Activity() {
         )
         root.isFocusableInTouchMode = true
         return root
+    }
+
+    // ---- the fact line, and the band it reserves ------------------------------------------------
+
+    /**
+     * Whether this card brings its own facts. A hub card answers false, which is the one gate that keeps
+     * every household zone's tile — its size, its rail height, its description — exactly as shipped.
+     */
+    private fun factsOf(card: Card): Boolean =
+        card.cardMeta.isNotBlank() || card.cardDuration.isNotBlank()
+
+    /**
+     * The height a fact card reserves under its art, measured with the SAME arithmetic
+     * [ShelfAdapter] reserves its own band with — two title lines, the byline, and the paddings between
+     * them, all from the pack's own type scale. Sharing the helper rather than restating the numbers is
+     * what keeps the console zone and the shelf card from drifting apart the way p42 found them.
+     */
+    private fun factBandPx(): Int {
+        val theme = app.theme
+        return ShelfAdapter.tubeBandPx(
+            captionPx = theme.type("caption", 19f),
+            metaPx = theme.type("meta", 14f),
+            namePadBottomPx = theme.px(10f),
+            subPadPx = theme.px(8f),
+            bottomPadPx = theme.px(6f),
+            gapPx = theme.px(6f),
+        )
+    }
+
+    /**
+     * Paint the three facts on a clip tile: the title over two lines, the byline on one line ending in an
+     * ellipsis, and the runtime pill on the artwork's bottom-right corner — where the reference puts it and
+     * where ShelfAdapter puts it too. The band these sit in is [band] pixels tall, under the art.
+     */
+    private fun addFacts(root: FrameLayout, item: Card, band: Int) {
+        val theme = app.theme
+        // Title. Its bottom margin clears the byline using the shared arithmetic (byline height, its
+        // padding and the gap), so a pack with taller type cannot make the two lines collide.
+        val title = Views.text(app, "caption", 19f, Console.ink, item.title, bold = true, maxLines = 2)
+        // Same 4 px side inset as the byline below it, so the two lines share one left edge.
+        title.setPadding(theme.px(4f), 0, theme.px(4f), theme.px(10f))
+        root.addView(title, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+        ).apply {
+            gravity = Gravity.BOTTOM
+            bottomMargin = ShelfAdapter.tubeNameBottomMargin(
+                theme.px(6f), theme.type("meta", 14f), theme.px(8f), theme.px(6f),
+            )
+        })
+        if (item.cardMeta.isNotBlank()) {
+            // One line, and it ENDS in an ellipsis: YouTube's byline ("channel · 13K views · 5 days ago ·
+            // 17:40") is wider than this tile, and without the ellipsis it drew across the next card.
+            val byline = Views.text(app, "meta", 14f, Console.ink3, item.cardMeta, maxLines = 1)
+            byline.ellipsize = android.text.TextUtils.TruncateAt.END
+            byline.setPadding(theme.px(4f), 0, theme.px(4f), theme.px(4f))
+            root.addView(byline, FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply {
+                gravity = Gravity.BOTTOM
+                bottomMargin = theme.px(6f)
+            })
+        }
+        if (item.cardDuration.isNotBlank()) {
+            // The runtime pill, ON the art: bottom-right, lifted clear of the caption band by exactly the
+            // band's own height, in the same dark capsule the shared card wears on packs without glass.
+            val pill = Views.text(app, "meta", 13f, Color.WHITE, item.cardDuration, bold = true, maxLines = 1)
+            pill.setPadding(theme.px(8f), theme.px(3f), theme.px(8f), theme.px(3f))
+            pill.background = Views.rounded(Color.argb(185, 8, 8, 8), theme.px(5f))
+            root.addView(pill, FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply {
+                gravity = Gravity.BOTTOM or Gravity.END
+                rightMargin = theme.px(8f)
+                bottomMargin = band + theme.px(8f)
+            })
+        }
+    }
+
+    private var railFactBand = -1
+
+    /**
+     * Grow (or shrink) the rail's viewport by the fact band. A fact row is a taller tile; leaving the strip
+     * at the pack's art-only height would clip the byline off the bottom of the page. A row without facts
+     * asks for band 0, which is the pack's own `gameRailHeight` and every household zone's shipped geometry.
+     */
+    private fun fitFactBand(facts: Boolean) {
+        val host = railHost ?: return
+        val theme = app.theme
+        val band = if (facts) factBandPx() else 0
+        if (band == railFactBand) return
+        railFactBand = band
+        val lp = host.layoutParams as? FrameLayout.LayoutParams ?: return
+        lp.height = theme.px(theme.packInt("gameRailHeight", 306).toFloat()) + band
+        host.layoutParams = lp
     }
 
     /** Move one shelf up/down keeping the viewer's column. Ends hold so the walk feels bounded. */
