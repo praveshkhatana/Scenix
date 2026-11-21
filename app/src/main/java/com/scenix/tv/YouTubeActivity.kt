@@ -1251,6 +1251,20 @@ class YouTubeActivity : Activity() {
                         "view=${playerView?.width ?: 0}x${playerView?.height ?: 0}")
                 }
 
+                override fun onTracksChanged(tracks: androidx.media3.common.Tracks) {
+                    // DIAGNOSTIC (black-video hunt): say which video tracks the selector exposed and whether
+                    // any is selected, plus the surface the renderer would draw into. A muxed itag-18 copy
+                    // declares avc1 in its moov, so a group with type=video should exist and be selected.
+                    val vg = tracks.groups.filter { it.type == C.TRACK_TYPE_VIDEO }
+                    val desc = vg.joinToString { g ->
+                        "len=${g.length} selected=${g.isSelected} supported=${g.isSupported} " +
+                            "fmt=" + (0 until g.length).joinToString(",") { i -> g.getTrackFormat(i).sampleMimeType ?: "?" }
+                    }
+                    Log.i(TAG, "tube-tracks: videoGroups=${vg.size} [$desc] videoSize=${p.videoSize} " +
+                        "view=${playerView?.width ?: 0}x${playerView?.height ?: 0} " +
+                        "surface=${playerView?.videoSurfaceView != null}")
+                }
+
             })
         } else {
             playQueue = queue
@@ -1316,12 +1330,20 @@ class YouTubeActivity : Activity() {
 
         val frame = FrameLayout(this).apply { clipChildren = false; clipToPadding = false }
         playerFrame = frame
-        val view = PlayerView(this).apply {
+        val view = (android.view.LayoutInflater.from(this)
+            .inflate(com.scenix.tv.R.layout.scenix_tube_player_view, frame, false) as PlayerView).apply {
             // media3's own controller stays off: it carries YouTube-shaped chrome, and this screen's
             // transport is drawn in the same chip-and-ring grammar as the rest of Scenix. Verified against
             // media3 1.4.1, where PlayerView has no setControllerView to swap a foreign one in anyway.
             useController = false
             controllerAutoShow = false
+            // The picture surface itself is a TextureView, chosen in the inflated layout's
+            // surface_type attribute (media3 1.4.1 exposes no runtime setter). Measured on the set
+            // (p31): a SurfaceView here decoded video — the avc decoder ran and onVideoSizeChanged
+            // reported 1280x720 for a live cam — yet the panel stayed pure black. A TextureView draws
+            // the frames as an ordinary view in this window, so the chrome above it composites normally
+            // and the picture is actually visible. This is the difference between a watchable video and
+            // a black rectangle with sound.
             resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
             setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
             setShutterBackgroundColor(theme.bg)
