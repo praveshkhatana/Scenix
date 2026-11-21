@@ -148,6 +148,12 @@ class YouTubeActivity : Activity() {
     private var pad: com.scenix.tv.core.LetterPad? = null
     private var padColumn: LinearLayout? = null
     private var padField: TextView? = null
+
+    /** The pad's query line, kept beside the plates so a rebuild can put both back together. */
+    private var padShell: View? = null
+
+    /** True while search is the surface being shown, so a rebuilt page re-mounts the pad instead of losing it. */
+    private var searchOpen = false
     private var statusLine: TextView? = null
     private val chipFor = LinkedHashMap<String, View>()
     private var tileW = 0
@@ -496,9 +502,25 @@ class YouTubeActivity : Activity() {
             setPadding(theme.gutter, theme.px(10f), theme.px(20f), theme.px(12f))
         }
         padColumn = letters
-        pad = null
-        padField = null
-        searchRow.addView(letters, LinearLayout.LayoutParams(theme.px(700f), ViewGroup.LayoutParams.MATCH_PARENT))
+        // A band arriving rebuilds this whole surface — measured: seven rebuilds inside one second while a
+        // Kid profile's sections land — so the pad cannot be mounted once and trusted to survive. The pad
+        // instance keeps the letters already typed; only the column it stands in is replaced, and search
+        // has to follow it. Mounting into a column that was thrown away is exactly how the plates ended up
+        // laid out at 1050x960 and visible=true while nothing painted.
+        if (searchOpen) {
+            try {
+                remountPad()
+            } catch (t: Throwable) {
+                // A lost mount costs the letters, not the television: an uncaught throw here took the whole
+                // app down on the second search open, which reads as a black screen on this set.
+                Log.e(TAG, "tube-pad: re-mount into the rebuilt surface failed: ${t.message}", t)
+                pad = null; padField = null; padShell = null
+            }
+        } else { pad = null; padField = null; padShell = null }
+        searchRow.addView(letters, LinearLayout.LayoutParams(
+            // Wide enough for the widest row of plates as the component defines it — seven plates at
+            // 88x64 dp on an 8 dp gap. A fixed narrower box silently cut the seventh plate in half.
+            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT))
         searchRow.addView(gridHost, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
         root.addView(searchRow, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
@@ -508,7 +530,10 @@ class YouTubeActivity : Activity() {
         statusLine = Views.text(app, "sub", 24f, theme.ink2, "", gravity = Gravity.CENTER)
         root.addView(statusLine!!, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, theme.px(80f)))
-        showGrid(query.isNotBlank())
+        // A rebuild lands on top of whatever surface was in use, so it has to restore that surface: leaving
+        // search here gave the letter pad a 480 px strip for four rows of plates and the last row fell off
+        // the bottom of the television.
+        showGrid(searchOpen || query.isNotBlank())
 
         // This screen's own views are about to be replaced, so any menu that was open went with them.
         leftRail = null
@@ -964,40 +989,66 @@ class YouTubeActivity : Activity() {
     private fun askSearch() {
         val column = padColumn ?: return
         var p = pad
-        if (p == null) {
-            p = com.scenix.tv.core.LetterPad(this, app, onChange = { padChanged() })
-            val field = p.newQueryField(this)
-            padField = field
-            column.addView(
-                p.queryShell(this, field, null),
-                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, app.theme.px(78f)).apply {
-                    bottomMargin = app.theme.px(18f)
-                },
-            )
-            column.addView(
-                p.root,
-                LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT),
-            )
-            pad = p
-        }
+        if (p == null) p = com.scenix.tv.core.LetterPad(this, app, onChange = { padChanged() })
         // Reopening search keeps the letters that were already paid for.
         if (p.query.isEmpty() && query.isNotBlank()) {
             p.query.setLength(0)
             p.query.append(query.take(com.scenix.tv.core.LetterPad.MAX_QUERY))
         }
+        pad = p
+        searchOpen = true
+        if (padField == null) padField = p.newQueryField(this)
+        remountPad()
         p.renderQuery(padField!!, "Search ScenixTube")
-        column.visibility = View.VISIBLE
         showGrid(true)
-        // The pad is the same component native search uses, so its presence here is asserted, not
-        // assumed: one line naming the plate count and the box they were given. Screenshots on this
-        // set are unreliable — the household launcher keeps pulling other windows forward — so the
-        // mount has to leave a trace the reviewer can read without eyes on the television.
-        column.post {
-            Log.i(TAG, "tube-pad: ${com.scenix.tv.core.LetterPad.ROWS.sumOf { it.size }} plates mounted, " +
-                "column=${column.width}x${column.height} rows=${p.root.childCount} visible=${column.visibility == View.VISIBLE}")
-        }
         setNote(if (p.query.isEmpty()) "Choose letters to find a video" else "")
         column.postDelayed({ if (!isFinishing) pad?.firstKey()?.requestFocus() }, 120)
+    }
+
+    /**
+     * Put the pack's letter pad — plates and query line together — into whichever column the browse
+     * surface currently owns, and assert that it landed. This is not a one-time mount: every band that
+     * arrives rebuilds the surface underneath, so the mount has to be repeatable and idempotent or the
+     * component ends up attached to a view nobody is looking at. The log line is the proof, because
+     * captures on this set are unreliable — the household launcher keeps pulling other windows forward.
+     */
+    private fun remountPad(): LinearLayout? {
+        val column = padColumn ?: return null
+        val p = pad ?: return null
+        val field = padField ?: p.newQueryField(this).also { padField = it }
+        var shell = padShell
+        if (shell == null) {
+            shell = p.queryShell(this, field, null)
+            padShell = shell
+        }
+        if (column.indexOfChild(shell) < 0) attachInto(
+            column, shell,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, app.theme.px(78f)).apply {
+                bottomMargin = app.theme.px(18f)
+            },
+        )
+        if (column.indexOfChild(p.root) < 0) attachInto(
+            column, p.root,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT),
+        )
+        column.visibility = View.VISIBLE
+        column.post {
+            Log.i(TAG, "tube-pad: ${com.scenix.tv.core.LetterPad.ROWS.sumOf { it.size }} plates mounted, " +
+                "column=${column.width}x${column.height} rows=${p.root.childCount} " +
+                "attached=${p.root.parent === column && shell.parent === column}")
+        }
+        return column
+    }
+
+    /**
+     * Move a view into this page's current column, detaching it from the column it was in before. The
+     * old browse surface is discarded rather than torn down, so a child still carries its previous
+     * parent — adding it straight into the new one is what threw "The specified child already has a
+     * parent" and took the whole app down the second time search opened.
+     */
+    private fun attachInto(column: LinearLayout, view: View, params: LinearLayout.LayoutParams) {
+        (view.parent as? ViewGroup)?.removeView(view)
+        column.addView(view, params)
     }
 
     /**
@@ -1034,8 +1085,14 @@ class YouTubeActivity : Activity() {
 
     /** Home shows shelves, search shows the grid. Only one of them is ever on screen. */
     private fun showGrid(searching: Boolean) {
-        heroView?.visibility = if (searching) View.GONE else View.VISIBLE
-        shelvesScroll?.visibility = if (searching) View.GONE else View.VISIBLE
+        val browse = if (searching) View.GONE else View.VISIBLE
+        heroView?.visibility = browse
+        shelvesScroll?.visibility = browse
+        // The tube home is fed by rail bands, and those bands were left standing while search opened, so
+        // search was laid out in the bottom half of the window — the letter pad measured 1050x480 and its
+        // four rows had nowhere to go. Real YouTube TV gives a search its whole surface; so does this.
+        // In the player the same scroll view carries "Up next", which search never shows, so it stays put.
+        if (mode != MODE_PLAYER) railsScroll?.visibility = browse
         gridScroll?.visibility = if (searching) View.VISIBLE else View.GONE
     }
 
@@ -1063,6 +1120,7 @@ class YouTubeActivity : Activity() {
     private fun clearSearch() {
         query = ""
         cards = emptyList()
+        searchOpen = false
         padColumn?.visibility = View.GONE
         showGrid(false)
         chipFor.forEach { (name, chip) -> paintChip(chip, name == category) }
@@ -1073,6 +1131,7 @@ class YouTubeActivity : Activity() {
     private fun loadFeed(cat: String) {
         category = cat
         query = ""
+        searchOpen = false
         padColumn?.visibility = View.GONE
         showGrid(true)
         chipFor.forEach { (name, chip) -> paintChip(chip, name == cat) }

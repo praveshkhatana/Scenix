@@ -79,7 +79,44 @@ page, up-next, search surface, transport chrome) are done from captures of that 
 numbered work items in `docs/TUBE-SMARTTUBE-PARITY.md`. "Looks similar" is not a verdict; a geometry or a
 missing element is.
 
-## Gate 7 — content policy is part of the design contract
+## Gate 7 — a rebuilding surface must not orphan or double-parent its components
+
+**Measured.** The tube's browse surface is rebuilt every time a band lands — one Kid-profile open produced
+seven `tube-gate: … sections offered` lines inside a second, plus duplicate `tube-nav: opened as a room of
+the console`. Two bugs came from that single fact:
+
+* p34 mounted the letter pad once into a column that a later rebuild threw away. The view tree still
+  reported `column=1050x960 rows=4 visible=true` while **nothing painted**, because the mounted subtree
+  belonged to a discarded parent. Reading only the log line said "fine"; reading pixels said "absent".
+* p35's first fix re-added the pad to the new column without detaching it from the old one, and the second
+  search open killed the process:
+
+      FATAL EXCEPTION: main  Process: com.scenix.tv
+      java.lang.IllegalStateException: The specified child already has a parent.
+          at android.view.ViewGroup.addViewInner(ViewGroup.java:5235)
+          at com.scenix.tv.YouTubeActivity.R(Unknown Source:92)   # remountPad
+          at com.scenix.tv.YouTubeActivity.a0(Unknown Source:1411) # showBrowse rebuild
+
+  On this television an uncaught throw in the tube looks exactly like a broken picture — the window dies and
+  the set's fallback home is pure black, so every capture becomes a 10,608-byte all-black PNG. What read as
+  "the TV is stealing focus" was Scenix crashing itself: `Force finishing activity com.scenix.tv/.YouTubeActivity`
+  then `Process com.scenix.tv (pid …) has died: prcp TOP`.
+
+**Gate.**
+1. Any component that must survive a rebuild is **re-mounted by an idempotent call that reparents safely**
+   (`attachInto`: remove from the previous parent, then add), never by a one-time mount into a container
+   someone else owns.
+2. A component whose host surface churns gets its mount asserted with *both* facts: that it is attached to
+   the currently live container (`attached=true`) and that pixels exist (`read_image` / byte-size check).
+   One of the two passing is not evidence.
+3. Tube search is opened **twice** in a test pass, because the crash needed the second open.
+4. The churn itself is a work item: recomputing the kids gate seven times per open is wasted work on a
+   low-RAM TV and is the reason mounts drift; the fix is to build the browse surface once and update rows in
+   place. Until that happens, every tube component must assume replacement.
+
+
+
+## Gate 8 — content policy is part of the design contract
 
 Kids gating is driven by `TubeProfile` bands (PRESCHOOL / CHILD / TEEN / ADULT, `<7 / <13 / <18`), and the
 search request carries the matching InnerTube video-type parameter (`EgIQAQ%3D%3D` for PRESCHOOL and CHILD) —

@@ -330,3 +330,48 @@ whose SurfaceView panel is pure black. Consequences: a `screencap` returns an al
 finding on this set must therefore be checked against the byte size of the capture and the foreground
 window before it is called a bug. While measuring p34, `pm disable-user --user 0 com.gathin.tvhome` held
 Scenix in the foreground stably for minutes; with it enabled, foreground was stolen within ~15 s.
+
+### 6.7 The letter pad mounted, painted, crashed, then fitted — four device states, each measured (p35–p38)
+
+The keypad unification in §6.5 was right in code and wrong on the television, and the only way to see that
+was to stop trusting one kind of evidence. Four distinct failure states were caught on `192.168.0.45`
+(Kid profiles throughout; no Adult content was opened):
+
+1. **p34 — mounted into a container somebody else owned.** `tube-pad: 28 plates mounted, column=1050x960
+   rows=4 visible=true`, yet the plate region of the capture held exactly one colour, with zero bright pixels
+   below y=480. The tube browse surface is rebuilt every time a band lands (seven `tube-gate: … sections
+   offered` lines inside one second), and the rebuild threw away the column the pad had been added to. A log
+   line about a detached subtree says nothing about what the viewer sees.
+2. **p35 — the first fix crashed the app.** Re-adding the pad to the new column without detaching it from the
+   old one produced, on the **second** search open:
+
+```
+FATAL EXCEPTION: main  Process: com.scenix.tv, PID 1229
+java.lang.IllegalStateException: The specified child already has a parent.
+    at com.scenix.tv.YouTubeActivity.R(Unknown Source:92)     # remountPad
+    at com.scenix.tv.YouTubeActivity.a0(Unknown Source:1411)  # showBrowse rebuild
+```
+
+   With the window gone, the set's fallback home painted pure black — which is what every 10,608-byte capture
+   in this session actually was: Scenix dying, not the television stealing focus. `Force finishing activity
+   com.scenix.tv/.YouTubeActivity` followed by `Process com.scenix.tv (pid 1229) has died: prcp TOP` is the
+   signature to look for before blaming the hardware. Fixed by `attachInto` (detach from the previous parent,
+   then add); the re-mount path is caught so a lost pad can never again take the picture down.
+3. **p37 — four rows inside a strip built for three.** Measured from the hierarchy, not pixels: the page
+   root's children were `ScrollView 0,0-1920,480`, `LinearLayout 0,480-1920,960` (the search row) and the note
+   at `0,960-1920,1080`. The shelves ScrollView stayed visible because `showBrowse()` restored the surface with
+   `showGrid(query.isNotBlank())` — an open pad with no letters typed yet is `searchOpen`, not a non-blank
+   query. One plate row (≈108 px) plus the query line (≈117 px) does not fit in 480 px, so V–Z / SPACE / DEL
+   fell off the bottom of the television. `showGrid(searchOpen || query.isNotBlank())` gives search its whole
+   surface, matching real YouTube TV, where opening search replaces the page. `showGrid` also hides the rail
+   bands while searching (never in player mode, where the same scroll view carries "Up next").
+4. **p38 — the seventh plate was cut in half.** The column was pinned to `theme.px(700f)` = 1050 px while the
+   component's own widest row needs seven 88×64 dp plates on an 8 dp gap plus gutters ≈ 1122 px. The column is
+   now `WRAP_CONTENT`: the geometry comes from the component instead of a guess placed beside it.
+
+**Keypad ruling proven on the device.** `/tmp/p37_pad.png` (651,604 B) shows ScenixTube rendering the pack's
+own A–Z plate grid — same plates, same focus treatment as native search — instead of the QWERTY sheet that
+`TvKeypad` still provides for whole-title entry. Gates recorded in `docs/design/LESSONS-AND-GATES.md` §Gate 7:
+a rebuilding surface must re-mount components through a safe reparent, and a mount counts as proven only when
+both the live-tree check (`attached=true` against the current container) **and** a pixel check (capture byte
+size / sampled colours) agree. A test pass opens tube search **twice**, because the crash needed the second open.
