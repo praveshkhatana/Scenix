@@ -387,9 +387,19 @@ class YouTubeTubePlugin(
         val safe = pool.filter { it.muxedItag || it.manifest }
         val pairs = pool.filter { !(it.muxedItag || it.manifest) }
         val muxedH = pool.filter { it.muxedItag }.maxOfOrNull { it.height } ?: 0
+        // Measured 2026-11-22 (docs/design/TUBE-HD-PATH.md): the free allowance is a TIME window, not a
+        // byte budget — an adaptive rung is granted roughly the first 60-76 seconds of playback and then
+        // refuses every further range (403; 2 MB refused on one rung while 21.9 MB was granted on another).
+        // A byte-fit test therefore proves nothing about whether a pair can be played to the end, and the
+        // television showed exactly that: Auto led a 480p pair, the picture appeared, and the clip died
+        // about a minute in. Auto leads with the self-contained copy until a token exists; a taller rung
+        // stays one hand press away in the Quality menu, labelled with what it really does.
+        val fitLimitSeconds = 70
+        val measuredSeconds = parsed.durationSeconds
         val fit = if (pairedAudioRefused) null else pairs.firstOrNull {
             it.url.isNotBlank() && !it.ciphered && !it.drm && it.height > muxedH &&
-                pairFitsKeylessFence(it.contentBytes, parsed.audioBytes)
+                pairFitsKeylessFence(it.contentBytes, parsed.audioBytes) &&
+                measuredSeconds in 1..fitLimitSeconds
         }
         return if (fit != null) {
             Log.i(TAG, "tube-quality: ${fit.height}p pair fits the ${FENCE_BYTES / (1024 * 1024)} MiB free fence " +
@@ -733,6 +743,12 @@ class YouTubeTubePlugin(
         // Counted from the payload below and reported at the end of this parse, so the scope that prints it is
         // the same one that found it — ad structure is a fact about the answer, not about one branch of it.
         var adBreaks = 0
+        // The clip's own length, straight from the answer. Auto needs it: the free allowance is a window of
+        // PLAYBACK time, so a two-minute clip can be played through by an adaptive pair while a
+        // nineteen-minute one cannot, and only the length can tell the two apart before the press.
+        val lengthSeconds = try {
+            JSONObject(payload).optJSONObject("videoDetails")?.optInt("lengthSeconds", 0) ?: 0
+        } catch (t: Throwable) { 0 }
         try {
             val root = JSONObject(payload)
             val ps = root.optJSONObject("playabilityStatus")
@@ -889,7 +905,7 @@ class YouTubeTubePlugin(
             Log.i(TAG, "tube: no separate audio track in this answer, so the copies that carry their own " +
                 "sound lead the queue")
         }
-        return Parsed(video, audioUrl, status, reason, adBreaks, audioBytes)
+        return Parsed(video, audioUrl, status, reason, adBreaks, audioBytes, lengthSeconds)
     }
 
     private data class Stream(
@@ -928,6 +944,8 @@ class YouTubeTubePlugin(
         /** Bytes the answer declares for its separate soundtrack, so ranking can tell a pair it can feed from
          *  a pair it was only offered. Zero means the answer said nothing about size. */
         val audioBytes: Long = 0,
+        /** The clip's length in seconds when this answer stated it; 0 when it did not. */
+        val durationSeconds: Int = 0,
     )
 
     /**

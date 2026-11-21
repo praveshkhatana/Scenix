@@ -63,6 +63,22 @@ class TubeHttpDataSource(
                     dataSpec.buildUpon().setLength(windowFor(dataSpec.uri)).build()
                 } else dataSpec
 
+            /**
+             * The self-contained copy (itag 18/22) is the exception the measurements found: Google serves
+             * the WHOLE file and honours a range that starts deep inside it (206 at 5 MB and 12 MB offsets,
+             * measured 2026-11-22), while an adaptive leg only ever grants a window anchored at 0.
+             *
+             * That distinction is the difference between a film that plays and one that re-downloads its own
+             * prefix on every read: measured in the unified player, the anchored path asked for
+             * bytes=0-8388607, then 0-15843544, then 0-24232152 — the same opening bytes bought three times,
+             * which is what a stalling picture looks like. A muxed copy therefore passes the caller's range
+             * through untouched, so a seek is a seek and playback is one pass.
+             */
+            private fun isSelfContained(uri: android.net.Uri?): Boolean {
+                val itag = uri?.getQueryParameter("itag").orEmpty()
+                return itag == "18" || itag == "22"
+            }
+
             /** The window this address tolerates: an audio leg gets the small one, everything else the big
              *  one. Both legs of a paired copy share host, path and signature, so only the address itself can
              *  say which size to send — guessing per source is what produced the 403s. The parameter carries a
@@ -87,12 +103,16 @@ class TubeHttpDataSource(
                 // resuming it — bandwidth paid, video bought back. Muxed itag-18 copies are one whole-file
                 // leg anyway, so 0-anchoring costs them nothing they were already getting.
                 val wanted = spec.position
-                if (wanted > 0L) {
+                // A self-contained copy is the measured exception: Google serves its whole file and honours
+                // deep starts, so the caller's own range goes on the wire untouched and a seek costs a seek
+                // instead of the prefix again.
+                val selfContained = isSelfContained(dataSpec.uri)
+                if (!selfContained && wanted > 0L) {
                     spec = spec.buildUpon().setPosition(0L).setLength(wanted + spec.length).build()
                 }
-                swallow = wanted
+                swallow = if (selfContained) 0L else wanted
                 val to = spec.position + spec.length - 1
-                val range = "bytes=0-" + to
+                val range = "bytes=" + (if (selfContained && wanted > 0L) wanted else 0L) + "-" + to
                 val where = targetOf(dataSpec.uri)
                 opens += 1
                 val res: Long
@@ -102,7 +122,7 @@ class TubeHttpDataSource(
                     if (opens <= LOG_LIMIT) Log.w(tag,
                         "tube-net: GET $where $range (caller left the window " +
                             (if (askedUnbounded) "unstated, closed it" else "already stated") +
-                            (if (wanted > 0L) ", re-anchored at 0 past ${wanted}B" else "") +
+                            (if (!selfContained && wanted > 0L) ", re-anchored at 0 past ${wanted}B" else "") +
                             ") refused: ${t.javaClass.simpleName} code=${refusedCode(t)}")
                     // A refused *sound* leg is the one pattern worth learning from: Google fences the
                     // separate audio track of a paired copy on this network while handing over its
@@ -115,7 +135,8 @@ class TubeHttpDataSource(
                 if (opens <= LOG_LIMIT) Log.i(tag,
                     "tube-net: GET $where $range (window " +
                         (if (askedUnbounded) "closed by ScenixTube" else "stated by the player") +
-                        (if (wanted > 0L) ", re-anchored at 0 past ${wanted}B" else "") +
+                        (if (!selfContained && wanted > 0L) ", re-anchored at 0 past ${wanted}B"
+                         else if (selfContained && wanted > 0L) ", range honoured from ${wanted}B" else "") +
                         ") -> ${inner.responseCode} bytes=${if (res < 0) "?" else res} " +
                         "served=${header("Content-Range")}")
                 // The loader counted on bytes starting at the position it asked for; hand it an honest

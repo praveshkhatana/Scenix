@@ -3172,9 +3172,14 @@ class PlayerActivity : Activity() {
     private fun buildViews() {
         root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
 
-        // SurfaceView (the default surface) sits behind the window, so the overlay draws over the
-        // picture without the texture/compositing cost a transparent WebView carried.
-        playerView = PlayerView(this).apply {
+        // The picture is a TextureView, and that is declared in XML because media3 1.4.1 reads surface_type
+        // only at inflate time (no runtime setter). Measured on this set: with the default SurfaceView the
+        // avc decoder ran, the player reported a 1280x720 picture, and the panel stayed pure black — which
+        // is exactly what a ScenixTube clip looked like in this screen while its audio played fine. The same
+        // fix was already carried by the tube page's own player (p31); this is the same layout, so the two
+        // screens cannot disagree about how a picture reaches a Realtek panel again.
+        val inflater = android.view.LayoutInflater.from(this)
+        playerView = (inflater.inflate(R.layout.scenix_tube_player_view, root, false) as PlayerView).apply {
             useController = false
             controllerAutoShow = false
             // PlayerView is a focusable FrameLayout. With the controller off it draws nothing when it

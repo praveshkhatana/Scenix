@@ -1395,6 +1395,10 @@ class YouTubeActivity : Activity() {
             setNote("That is not a ScenixTube link — browse the categories instead.")
             return
         }
+        // A link — a shared watch URL or a tile from the hub's ScenixTube zone — goes to the household's one
+        // player, the same screen a library film opens. Owner ruling 2026-11-22: one player, not two, and
+        // the deep-link path was the last one still building its own.
+        if (openTubeInDefaultPlayer(YtCard(videoId, title, "", ""), resume = false)) return
         resolving = true
         val gen = ++playGen
         Thread({
