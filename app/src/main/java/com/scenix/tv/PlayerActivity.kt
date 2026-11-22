@@ -81,6 +81,14 @@ import com.scenix.tv.core.BandwidthHonesty
 import com.scenix.tv.core.AudioPreference
 import com.scenix.tv.core.Theme
 import com.scenix.tv.core.Views
+import com.scenix.tv.tube.Control
+import com.scenix.tv.tube.SheetKind
+import com.scenix.tv.tube.TransportPad
+import com.scenix.tv.tube.TransportRows
+import com.scenix.tv.tube.TubeGlyph
+import com.scenix.tv.tube.TubeGlyphView
+import com.scenix.tv.tube.TubeSeekLine
+import com.scenix.tv.tube.TubeTransport
 import com.scenix.tv.plugins.player.Ceilings
 import org.json.JSONArray
 import org.json.JSONObject
@@ -138,8 +146,6 @@ class PlayerActivity : Activity() {
     private var tubeCaptionsGen = 0
     /** The factory the tube copy is fetched through, kept so a merged picture+sound attach uses it too. */
     private var tubeMediaFactory: DataSource.Factory? = null
-    private var tubeNextButton: GlyphView? = null
-    private var tubeSaveButton: GlyphView? = null
     private var tubeNextBusy = false
     /** History is written once a clip has really been watched, not the moment it was opened. */
     private var tubeHistoryWritten = false
@@ -478,13 +484,18 @@ class PlayerActivity : Activity() {
     private lateinit var root: FrameLayout
     private lateinit var overlay: FrameLayout
     private lateinit var topBar: LinearLayout
-    private lateinit var bottomBar: LinearLayout
-    private lateinit var buttonRow: LinearLayout
-    private lateinit var seekLine: SeekLine
+    /**
+     * The one transport component. It owns the bottom bar, the timeline, the chip row and the in-place
+     * sheets; this activity supplies what each control currently says and what pressing it does. The
+     * fields below are the surface's handles onto it, not a second copy of its views.
+     */
+    private lateinit var transport: TubeTransport
+    private val bottomBar: LinearLayout get() = transport.view
+    private val seekLine: TubeSeekLine get() = transport.seekLine
+    private val elapsed: TextView get() = transport.elapsed
+    private val remaining: TextView get() = transport.remaining
     /** The name of the focused control, shown above the transport while the viewer is in it. */
     private lateinit var controlHint: TextView
-    private lateinit var elapsed: TextView
-    private lateinit var remaining: TextView
     private lateinit var titleView: TextView
     private lateinit var metaView: TextView
     private lateinit var ratingBadge: TextView
@@ -492,17 +503,17 @@ class PlayerActivity : Activity() {
     private lateinit var liveBadge: TextView
     /** The resolution the decoder is actually showing, not the one the menu asked for. */
     private lateinit var qualityBadge: TextView
-    private lateinit var backButton: GlyphView
-    private lateinit var playButton: GlyphView
-    private lateinit var rewindButton: GlyphView
-    private var nextButton: GlyphView? = null
-    private lateinit var audioButton: GlyphView
-    private lateinit var subButton: GlyphView
-    private lateinit var speedButton: GlyphView
-    private lateinit var qualityButton: GlyphView
-    private lateinit var aspectButton: GlyphView
-    private lateinit var volumeButton: GlyphView
-    private var episodesButton: GlyphView? = null
+    private val playButton: TubeGlyphView get() = chip("play")
+    private val rewindButton: TubeGlyphView get() = chip("rewind")
+    private val nextButton: TubeGlyphView? get() = transport.chip("next")
+    private val audioButton: TubeGlyphView get() = chip("audio")
+    private val subButton: TubeGlyphView get() = chip("subs")
+    private val speedButton: TubeGlyphView get() = chip("speed")
+    private val qualityButton: TubeGlyphView get() = chip("quality")
+    private val aspectButton: TubeGlyphView get() = chip("aspect")
+    private val episodesButton: TubeGlyphView? get() = transport.chip("episodes")
+    private val tubeNextButton: TubeGlyphView? get() = transport.chip("tube-next")
+    private val tubeSaveButton: TubeGlyphView? get() = transport.chip("tube-save")
     private var volumeShowing = false
     private var volumePanel: View? = null
     private var volumeSlider: VolumeSlider? = null
@@ -512,11 +523,10 @@ class PlayerActivity : Activity() {
     private lateinit var centerSpinner: android.view.View
     private lateinit var centerText: TextView
 
-    private var panel: View? = null
-    private var panelKind: MenuKind? = null
-    private var panelAnchor: View? = null
-    private var panelRows: List<View> = emptyList()
-    private var barFocusable: List<View> = emptyList()
+    /** The open sheet, as the component sees it (the frame and the trap are its; the rows are ours). */
+    private val panel: View? get() = transport.sheetView
+    private val panelKind: SheetKind? get() = transport.openKind
+    private val panelRows: List<View> get() = transport.rows()
 
     private var errorShowing = false
     private var nextShowing = false
@@ -627,8 +637,7 @@ class PlayerActivity : Activity() {
         // A suggestion query still in flight belongs to a screen that no longer exists; the generation
         // bump makes its answer discard itself instead of painting tiles on a finished activity.
         resetTubeNextRail()
-        panel?.let { overlay.removeView(it) }
-        panel = null
+        if (::transport.isInitialized) transport.abandon()
         playerView?.player = null
         player?.release()
         player = null
@@ -1676,7 +1685,7 @@ class PlayerActivity : Activity() {
                 hubSubs = rows
                 Log.i(TAG, "tube-cc: $clip → ${tracks.size} track(s), ${rows.length()} readable file(s)")
                 paintChips()
-                if (panelKind == MenuKind.SUBTITLES) rebuildMenu(MenuKind.SUBTITLES)
+                if (panelKind == SheetKind.SUBTITLES) rebuildMenu(SheetKind.SUBTITLES)
             }
         }, "scenix-tube-cc").apply { isDaemon = true }.start()
     }
@@ -1812,7 +1821,7 @@ class PlayerActivity : Activity() {
         // Once per clip, and only once the chrome is genuinely up: this is where the strip lives, and a
         // screen that never shows its chrome never pays for the ask.
         if (tubeNextLoading || tubeNextLoaded || tubeNextRail != null) return
-        if (!::bottomBar.isInitialized || bottomBar.parent == null) return
+        if (!::transport.isInitialized || transport.view.parent == null) return
         tubeNextLoading = true
         val gen = ++tubeNextGen
         Thread({
@@ -1850,7 +1859,7 @@ class PlayerActivity : Activity() {
      */
     private fun buildTubeNextRail(cards: List<YtCard>) {
         if (tubeNextRail != null) return
-        if (!::bottomBar.isInitialized || bottomBar.parent == null) return
+        if (!::transport.isInitialized || transport.view.parent == null) return
         val wrap = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             clipChildren = false
@@ -1895,9 +1904,7 @@ class PlayerActivity : Activity() {
         ))
         // Below the transport row: DOWN walks the ring down into it, UP returns it, and it fades with the
         // rest of the chrome because it is a child of the same overlay.
-        bottomBar.addView(wrap, LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-        ))
+        transport.addBelow(wrap)
         tubeNextRailWrap = wrap
         tubeNextRail = rail
         tubeNextAdapter = rail.adapter as? ShelfAdapter
@@ -1911,7 +1918,7 @@ class PlayerActivity : Activity() {
         tubeNextReturn = null
         tubeNextAdapter = null
         tubeNextRail = null
-        tubeNextRailWrap?.let { w -> if (::bottomBar.isInitialized && w.parent === bottomBar) bottomBar.removeView(w) }
+        tubeNextRailWrap?.let { w -> if (::transport.isInitialized) transport.removeBelow(w) }
         tubeNextRailWrap = null
     }
 
@@ -2928,7 +2935,7 @@ class PlayerActivity : Activity() {
                 // This subtitle file arrived after the picture started. Adding it to a prepared item
                 // is not possible in media3, so reload the same copy at the same playhead once.
                 reloadWithSubs(id)
-                if (keepOpen) rebuildMenu(MenuKind.SUBTITLES) else closeMenu()
+                if (keepOpen) rebuildMenu(SheetKind.SUBTITLES) else closeMenu()
                 return
             }
         }
@@ -2936,7 +2943,7 @@ class PlayerActivity : Activity() {
         subApplied = false
         applyPendingTracks()
         paintChips()
-        if (keepOpen) rebuildMenu(MenuKind.SUBTITLES) else closeMenu()
+        if (keepOpen) rebuildMenu(SheetKind.SUBTITLES) else closeMenu()
     }
 
     private fun reloadWithSubs(subId: String) {
@@ -2986,7 +2993,7 @@ class PlayerActivity : Activity() {
         // A menu that is open when the container is parsed (a slow source, a switch) is repainted in
         // place, so the viewer never reads a stale list.
         val kind = panelKind ?: return
-        if (kind == MenuKind.AUDIO || kind == MenuKind.SUBTITLES) rebuildMenu(kind)
+        if (kind == SheetKind.AUDIO || kind == SheetKind.SUBTITLES) rebuildMenu(kind)
     }
 
     // =========================================================================================
@@ -3694,16 +3701,20 @@ class PlayerActivity : Activity() {
         })
     }
 
+    /**
+     * The chrome's transport, mounted from the one component.
+     *
+     * The activity supplies what each control currently says and what pressing it does; the bar, the
+     * timeline, the chip row's focus contract and the in-place sheets belong to [TubeTransport]. The row
+     * below is declared once, in the order the eye reads it — the same list is the remote's route.
+     *
+     * The mounted order comes from [TransportRows]: a ScenixTube clip mounts its tube-only chips
+     * (Next clip, Save), household media keeps exactly the chips it had. The 10-control vocabulary lives
+     * in the component (play, previous, −10, +10, next, speed, quality, subtitles, audio, save); a surface
+     * mounts the subset it can drive, which is why household never shows Save and the tube row never
+     * shows Episodes.
+     */
     private fun buildBottomBar() {
-        bottomBar = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(theme.gutter, theme.px(64f), theme.gutter, theme.px(28f))
-            background = GradientDrawable(
-                GradientDrawable.Orientation.BOTTOM_TOP,
-                intArrayOf(Color.argb(0xF5, 0, 0, 0), Color.argb(0xC4, 0, 0, 0), Color.TRANSPARENT),
-            )
-        }
-
         // One line of identity above the timeline: title, a live badge, the episode/meta note and
         // the resolution that is actually on screen. The running-quality pill is Scenix-specific;
         // everything else is the standard cinema layout the remote expects.
@@ -3734,134 +3745,95 @@ class PlayerActivity : Activity() {
             0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f
         ).apply { marginStart = theme.px(14f) })
         titleRow.addView(qualityBadge, wrap().withStart(theme.px(14f)))
-        bottomBar.addView(titleRow, LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-        ))
 
-        seekLine = SeekLine(this)
-        seekLine.isFocusable = true
-        seekLine.isClickable = true
-        seekLine.setOnClickListener { togglePlay() }
-        // A ring around a full-width timeline reads as a giant empty capsule. The timeline shows
-        // focus through its knob glow instead, so no outline view is attached here.
-        Focus.attach(seekLine, null, app, theme.radius("button", 6f), scale = false, elevate = false,
-            onFocus = { focused -> showControlHint(if (focused) "Timeline · LEFT / RIGHT to seek" else null) })
-        bottomBar.addView(seekLine, LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, theme.px(54f)
-        ).apply { topMargin = theme.px(6f) })
-
-        buttonRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, theme.px(4f), 0, 0)
-        }
-        playButton = icon(GLYPH_PLAY, "Play", flat = true) { togglePlay() }
-        rewindButton = icon(GLYPH_REWIND, "Back ${seekBackMs / 1000} seconds", flat = true, seconds = 10) {
-            seekBy(-seekBackMs)
-        }
-        nextButton = icon(GLYPH_NEXT, "Next episode", flat = true) { playNext() }.apply {
-            visibility = View.GONE
-        }
-        audioButton = icon(GLYPH_AUDIO, "Audio", flat = true) { openMenu(MenuKind.AUDIO, audioButton) }
-        subButton = icon(GLYPH_SUBS, "Subtitles", flat = true) { openMenu(MenuKind.SUBTITLES, subButton) }
-        speedButton = icon(GLYPH_SPEED, "Speed", flat = true) { openMenu(MenuKind.SPEED, speedButton) }
-        qualityButton = icon(GLYPH_QUALITY, "Quality", flat = true) { openMenu(MenuKind.QUALITY, qualityButton) }
-        aspectButton = icon(GLYPH_EXPAND, "Picture size", flat = true) { cycleAspect() }
-        // The ScenixTube-only half of the transport: what comes after this clip, and whether it is on the
-        // household's own shelf. The description of Next is deliberately about the CLIP, not the episode the
-        // same glyph names on a series, because on this screen there is no episode list to move through.
-        if (tubeVideoId.isNotBlank()) {
-            tubeNextButton = icon(GLYPH_NEXT, "Next clip", flat = true) { tubeNextPress() }
-            tubeSaveButton = icon(GLYPH_BOOKMARK, "Save to Watch later", flat = true) { tubeSavePress() }
-                .apply { marked = TubeLibrary.isSaved(applicationContext, profileId, tubeVideoId) }
-        }
-        if (intent?.getStringExtra(EXTRA_TYPE).orEmpty() == "series") {
-            episodesButton = icon(GLYPH_EPISODES, "Episodes", flat = true) {
-                episodesButton?.let { openMenu(MenuKind.EPISODES, it) }
-            }
-        }
-
-        elapsed = Views.text(app, "meta", 18f, Color.WHITE, "0:00", maxLines = 1)
-        remaining = Views.text(app, "meta", 18f, Color.argb(0xA6, 255, 255, 255), " / 0:00", maxLines = 1)
-
-        buttonRow.addView(playButton, wrap().withStart(theme.px(2f)))
-        buttonRow.addView(rewindButton, wrap().withStart(theme.px(6f)))
-        buttonRow.addView(divider(), dividerParams(theme.px(14f)))
-        buttonRow.addView(subButton, wrap().withStart(theme.px(10f)))
-        buttonRow.addView(audioButton, wrap().withStart(theme.px(4f)))
-        buttonRow.addView(speedButton, wrap().withStart(theme.px(4f)))
-        buttonRow.addView(qualityButton, wrap().withStart(theme.px(4f)))
-        buttonRow.addView(aspectButton, wrap().withStart(theme.px(4f)))
-        if (tubeNextButton != null || tubeSaveButton != null) {
-            buttonRow.addView(divider(), dividerParams(theme.px(14f)))
-            tubeNextButton?.let { buttonRow.addView(it, wrap().withStart(theme.px(10f))) }
-            tubeSaveButton?.let { buttonRow.addView(it, wrap().withStart(theme.px(4f))) }
-        }
-        buttonRow.addView(divider(), dividerParams(theme.px(14f)))
-        nextButton?.let { buttonRow.addView(it, wrap().withStart(theme.px(10f))) }
-        episodesButton?.let { buttonRow.addView(it, wrap().withStart(theme.px(4f))) }
-        buttonRow.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
-        buttonRow.addView(elapsed, wrap())
-        buttonRow.addView(remaining, wrap())
-
-        bottomBar.addView(buttonRow, LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-        ).apply { topMargin = theme.px(2f) })
-
-        overlay.addView(bottomBar, FrameLayout.LayoutParams(
+        transport = TubeTransport(this, overlay, object : TubeTransport.Host {
+            override fun onSeekPressed() = togglePlay()
+            override fun onHint(text: String?) = showControlHint(text)
+            // The up-next strip below the row is the surface's; the transport only asks before it walks.
+            override fun onBelow(): Boolean = enterTubeNextRail()
+            override fun onSheetOpened(kind: SheetKind) = cancelHide()
+            override fun onSheetClosed(kind: SheetKind?) = armHide()
+        })
+        transport.mount(titleRow, transportRow())
+        overlay.addView(transport.view, FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
         ).apply { gravity = Gravity.BOTTOM })
-
-        barFocusable = listOf(
-            playButton, rewindButton, audioButton, subButton, speedButton, qualityButton, aspectButton,
-        ) + listOfNotNull(nextButton, episodesButton, tubeNextButton, tubeSaveButton) + listOf(seekLine)
-        wireChromeFocus()
+        // The Save bookmark starts on whatever the household's shelf already says about this clip.
+        transport.chip("tube-save")?.marked =
+            tubeVideoId.isNotBlank() && TubeLibrary.isSaved(applicationContext, profileId, tubeVideoId)
     }
 
-    /** The hairline group break used between transport and the track/settings cluster. */
-    private fun divider(): View {
-        val v = View(this)
-        v.setBackgroundColor(Color.argb(0x4D, 255, 255, 255))
-        return v
-    }
-
-    /**
-     * A plain View measures AT_MOST as "fill the parent", so a divider added with wrap_content
-     * became a full-height white slab and stretched the transport to the whole screen. State the
-     * hairline's size.
-     */
-    private fun dividerParams(start: Int) = LinearLayout.LayoutParams(
-        theme.px(1f), theme.px(26f)
-    ).apply { marginStart = start }
-
-    /**
-     * The transport is one line; geometric focus search is unreliable across a flexible spacer, so
-     * the remote's LEFT/RIGHT route is stated explicitly. Hidden controls are omitted every time
-     * transport state changes.
-     */
-    private fun wireChromeFocus() {
-        // Visual order, left to right: the remote's RIGHT must visit the same icons the eye does.
-        val controls = listOfNotNull(
-            playButton,
-            rewindButton.takeIf { it.visibility == View.VISIBLE },
-            subButton,
-            audioButton,
-            speedButton.takeIf { it.visibility == View.VISIBLE },
-            qualityButton,
-            aspectButton,
-            tubeNextButton,
-            tubeSaveButton,
-            nextButton?.takeIf { it.visibility == View.VISIBLE },
-            episodesButton,
-        )
-        if (controls.isEmpty()) return
-        controls.forEach { if (it.id == View.NO_ID) it.id = View.generateViewId() }
-        controls.forEachIndexed { index, control ->
-            control.nextFocusLeftId = controls[(index - 1).coerceAtLeast(0)].id
-            control.nextFocusRightId = controls[(index + 1).coerceAtMost(controls.lastIndex)].id
+    /** The chips this surface can drive, keyed by the component's vocabulary. */
+    private fun chipSpecs(): Map<Control, TubeTransport.ChipSpec> {
+        val specs = LinkedHashMap<Control, TubeTransport.ChipSpec>()
+        specs[Control.PLAY] = TubeTransport.ChipSpec(
+            "play", Control.PLAY, TubeGlyph.PLAY, "Play",
+        ) { togglePlay() }
+        specs[Control.BACK_10] = TubeTransport.ChipSpec(
+            "rewind", Control.BACK_10, TubeGlyph.REWIND, "Back ${seekBackMs / 1000} seconds", seconds = 10,
+        ) { seekBy(-seekBackMs) }
+        specs[Control.SUBTITLES] = TubeTransport.ChipSpec(
+            "subs", Control.SUBTITLES, TubeGlyph.SUBS, "Subtitles",
+        ) { transport.chip("subs")?.let { openMenu(SheetKind.SUBTITLES, it) } }
+        specs[Control.AUDIO] = TubeTransport.ChipSpec(
+            "audio", Control.AUDIO, TubeGlyph.AUDIO, "Audio",
+        ) { transport.chip("audio")?.let { openMenu(SheetKind.AUDIO, it) } }
+        specs[Control.SPEED] = TubeTransport.ChipSpec(
+            "speed", Control.SPEED, TubeGlyph.SPEED, "Speed",
+        ) { transport.chip("speed")?.let { openMenu(SheetKind.SPEED, it) } }
+        specs[Control.QUALITY] = TubeTransport.ChipSpec(
+            "quality", Control.QUALITY, TubeGlyph.QUALITY, "Quality",
+        ) { transport.chip("quality")?.let { openMenu(SheetKind.QUALITY, it) } }
+        specs[Control.PICTURE_SIZE] = TubeTransport.ChipSpec(
+            "aspect", Control.PICTURE_SIZE, TubeGlyph.EXPAND, "Picture size",
+        ) { cycleAspect() }
+        // The ScenixTube-only half of the transport: what comes after this clip, and whether it is on the
+        // household's own shelf. The description of Next is deliberately about the CLIP, not the episode
+        // the same glyph names on a series, because on this screen there is no episode list to move through.
+        if (tubeVideoId.isNotBlank()) {
+            specs[Control.NEXT] = TubeTransport.ChipSpec(
+                "tube-next", Control.NEXT, TubeGlyph.NEXT, "Next clip",
+            ) { tubeNextPress() }
+            specs[Control.SAVE] = TubeTransport.ChipSpec(
+                "tube-save", Control.SAVE, TubeGlyph.BOOKMARK, "Save to Watch later",
+            ) { tubeSavePress() }
+        } else {
+            specs[Control.NEXT] = TubeTransport.ChipSpec(
+                "next", Control.NEXT, TubeGlyph.NEXT, "Next episode", visible = false,
+            ) { playNext() }
         }
-        if (seekLine.id == View.NO_ID) seekLine.id = View.generateViewId()
-        seekLine.nextFocusDownId = controls.first().id
+        if (intent?.getStringExtra(EXTRA_TYPE).orEmpty() == "series") {
+            specs[Control.EPISODES] = TubeTransport.ChipSpec(
+                "episodes", Control.EPISODES, TubeGlyph.EPISODES, "Episodes",
+            ) { transport.chip("episodes")?.let { openMenu(SheetKind.EPISODES, it) } }
+        }
+        return specs
+    }
+
+    /**
+     * The visual row: the declared control order, with the same group breaks the approved chrome has.
+     * A divider sits before Subtitles, before Next, and after the tube-only pair (never between the chips
+     * and the clock on household media, exactly as before).
+     */
+    private fun transportRow(): List<TubeTransport.RowEntry> {
+        val controls = if (tubeVideoId.isNotBlank()) TransportRows.tube else TransportRows.household
+        val specs = chipSpecs()
+        val row = ArrayList<TubeTransport.RowEntry>()
+        for ((index, control) in controls.withIndex()) {
+            val spec = specs[control] ?: continue
+            if (control == Control.SUBTITLES || control == Control.NEXT) {
+                row += TubeTransport.RowEntry.divider(theme.px(14f))
+            }
+            val start = when (control) {
+                Control.PLAY -> theme.px(2f)
+                Control.BACK_10 -> theme.px(6f)
+                Control.SUBTITLES, Control.NEXT -> theme.px(10f)
+                else -> if (index == 0) theme.px(2f) else theme.px(4f)
+            }
+            row += TubeTransport.RowEntry.chip(spec, start)
+            if (control == Control.SAVE) row += TubeTransport.RowEntry.divider(theme.px(14f))
+        }
+        return row
     }
 
     private fun buildCenter() {
@@ -3884,32 +3856,9 @@ class PlayerActivity : Activity() {
         ).apply { gravity = Gravity.CENTER })
     }
 
-    /**
-     * A flat icon button for the transport row. Icons are drawn (not font glyphs and not labels):
-     * on a television the row is read at three metres, and a 20 px word is harder to hit than a
-     * 24 px play/pause mark. The value a control currently holds lives in its menu and in its
-     * content description.
-     */
-    private fun icon(glyph: Int, desc: String, flat: Boolean = false, hint: Boolean = true, seconds: Int = 0, action: () -> Unit): GlyphView {
-        val v = GlyphView(this, glyph, seconds)
-        v.contentDescription = desc
-        if (!flat) {
-            // Standalone transport buttons are soft pills; the menu group shares one wider pill.
-            v.background = Views.rounded(Color.argb(0x1A, 255, 255, 255), theme.px(23f))
-        }
-        v.minimumWidth = theme.px(if (flat) 64f else 60f)
-        v.minimumHeight = theme.px(56f)
-        Focus.attach(
-            v, null, app, theme.px(20f),
-            scale = false, elevate = false, onClick = action,
-            // The player's focus is an underline and a soft plate, not the app's blue capsule.
-            onFocus = { focused ->
-                v.focused = focused
-                if (hint) showControlHint(if (focused) v.contentDescription?.toString() else null)
-            },
-        )
-        return v
-    }
+    /** The transport's chip by id. A missing chip is a mount bug, never a runtime state to tolerate. */
+    private fun chip(id: String): TubeGlyphView =
+        transport.chip(id) ?: error("the transport has no '$id' chip")
 
     /** One quiet line above the transport naming the focused control; null keeps it hidden. */
     private fun showControlHint(text: String?) {
@@ -3963,9 +3912,7 @@ class PlayerActivity : Activity() {
     // menus
     // =========================================================================================
 
-    private enum class MenuKind { AUDIO, SUBTITLES, SPEED, QUALITY, EPISODES }
-
-    private fun openMenu(kind: MenuKind, anchor: View) {
+    private fun openMenu(kind: SheetKind, anchor: View) {
         // A failure card owns the screen until the viewer answers it. Opening a menu behind — or on
         // top of — that card leaves two panels stacked, which is what the last screenshot showed.
         if (errorShowing) return
@@ -3973,106 +3920,84 @@ class PlayerActivity : Activity() {
             closeMenu()
             return
         }
-        closeMenu(restore = false)
-        panelKind = kind
-        panelAnchor = anchor
-        cancelHide()
-        panelRows = emptyList()
-        rebuildMenu(kind, keepFocus = false)
-        markBarFocusable(false)
-    }
-
-    private fun rebuildMenu(kind: MenuKind, keepFocus: Boolean = true) {
-        val focused = if (keepFocus) currentFocus else null
-        panel?.let { overlay.removeView(it) }  // replaced by the fresh sheet on the same frame
-        panel = null
-        panelRows = emptyList()
-        if (kind == MenuKind.SUBTITLES) {
-            buildSubtitleSheet(keepFocus, focused)
+        if (kind == SheetKind.SUBTITLES) {
+            buildSubtitleSheet(keepFocus = false)
             return
         }
+        transport.openSheet(sheetSpec(kind, anchor))
+    }
 
-        val box = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(theme.px(34f), theme.px(28f), theme.px(34f), theme.px(26f))
-            background = Views.rounded(
-                Color.argb(0xFF, 16, 17, 24), theme.px(18f), theme.px(1f),
-                Color.argb(0x33, 255, 255, 255),
-            )
-            elevation = theme.px(16f).toFloat()
-        }
-        val heading = when (kind) {
-            MenuKind.AUDIO -> "Audio"
-            MenuKind.SUBTITLES -> "Subtitles"
-            MenuKind.SPEED -> "Speed"
-            MenuKind.QUALITY -> "Quality" + qualityWord(currentSourceLabel).let { if (it.isBlank()) "" else " · $it" }
-            MenuKind.EPISODES -> "Episodes"
-        }
-        box.addView(Views.text(app, "panelTitle", 28f, playerInk, heading, bold = true),
-            LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = theme.px(12f) })
-
-        val rows = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        when (kind) {
-            MenuKind.AUDIO -> audioRows(rows)
-            MenuKind.SUBTITLES -> subtitleRows(rows)
-            MenuKind.SPEED -> speedRows(rows)
-            MenuKind.QUALITY -> qualityRows(rows)
-            MenuKind.EPISODES -> episodesRows(rows)
-        }
-        if (rows.childCount > 8) {
-            val scroll = ScrollView(this).apply {
-                isVerticalScrollBarEnabled = false
-                isFocusable = false
-                isFocusableInTouchMode = false
+    /**
+     * Repaint the open sheet from current state — an answer arrived, a season changed, a caption style
+     * was cycled. The frame and the focus trap are the component's; the rows are rebuilt here.
+     */
+    private fun rebuildMenu(kind: SheetKind, keepFocus: Boolean = true) {
+        if (kind == SheetKind.SUBTITLES) {
+            if (panelKind == SheetKind.SUBTITLES) {
+                buildSubtitleSheet(keepFocus)
+            } else {
+                transport.chip("subs")?.let { openMenu(SheetKind.SUBTITLES, it) }
             }
-            scroll.addView(rows)
-            box.addView(scroll, LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                theme.px(if (kind == MenuKind.EPISODES) 620f else 560f)
-            ))
-        } else {
-            box.addView(rows, LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-            ))
+            return
         }
-
-        // The player's sheets are centered cinema panels, not a corner popup: the same language
-        // the subtitle sheet speaks, so every option in the player feels like one system.
-        val width = theme.px(when (kind) {
-            MenuKind.AUDIO -> 760f
-            MenuKind.SPEED -> 440f
-            MenuKind.QUALITY -> 820f
-            MenuKind.EPISODES -> 900f
-            else -> 620f
-        })
-        val container = FrameLayout(this)
-        container.addView(box, FrameLayout.LayoutParams(width, ViewGroup.LayoutParams.WRAP_CONTENT))
-        overlay.addView(container, FrameLayout.LayoutParams(
-            width, ViewGroup.LayoutParams.WRAP_CONTENT
-        ).apply { gravity = Gravity.CENTER })
-        panel = container
-        Motion.sheetIn(container, theme)
-
-        trapFocus()
-        val preservedEpisode = if (kind == MenuKind.EPISODES) pendingEpisodeFocus else null
-        val target = when {
-            keepFocus && focused != null && panelRows.contains(focused) -> focused
-            preservedEpisode != null -> nearestEpisodeRow(preservedEpisode)
-            else -> panelRows.getOrNull(selectedRowIndex(kind)) ?: panelRows.firstOrNull()
+        if (panelKind != kind) {
+            transport.chip(sheetChipId(kind))?.let { openMenu(kind, it) }
+            return
         }
-        if (kind == MenuKind.EPISODES) pendingEpisodeFocus = null
-        target?.post { focusMenuTarget(target, container) }
+        transport.refreshSheet(keepFocus)
     }
 
-    /** First/last rows point at themselves so the ring cannot fall out of an open menu. */
-    private fun trapFocus() {
-        if (panelRows.isEmpty()) return
-        for (r in panelRows) r.id = View.generateViewId()
-        panelRows.first().nextFocusUpId = panelRows.first().id
-        panelRows.last().nextFocusDownId = panelRows.last().id
+    /** Which chip owns a sheet's way back, so a rebuild opened from anywhere lands on the same control. */
+    private fun sheetChipId(kind: SheetKind): String = when (kind) {
+        SheetKind.AUDIO -> "audio"
+        SheetKind.SUBTITLES -> "subs"
+        SheetKind.SPEED -> "speed"
+        SheetKind.QUALITY -> "quality"
+        SheetKind.EPISODES -> "episodes"
     }
+
+    private fun sheetHeading(kind: SheetKind): String = when (kind) {
+        SheetKind.AUDIO -> "Audio"
+        SheetKind.SUBTITLES -> "Subtitles"
+        SheetKind.SPEED -> "Speed"
+        SheetKind.QUALITY -> "Quality" + qualityWord(currentSourceLabel).let { if (it.isBlank()) "" else " · $it" }
+        SheetKind.EPISODES -> "Episodes"
+    }
+
+    private fun sheetWidthDp(kind: SheetKind): Float = when (kind) {
+        SheetKind.AUDIO -> 760f
+        SheetKind.SPEED -> 440f
+        SheetKind.QUALITY -> 820f
+        SheetKind.EPISODES -> 900f
+        else -> 620f
+    }
+
+    /** The content of one sheet, as the component's frame needs it: heading, size, default row, rows. */
+    private fun sheetSpec(kind: SheetKind, anchor: View): TubeTransport.SheetSpec =
+        TubeTransport.SheetSpec(
+            kind = kind,
+            anchor = anchor,
+            title = { sheetHeading(kind) },
+            widthPx = theme.px(sheetWidthDp(kind)),
+            scrollHeightPx = theme.px(if (kind == SheetKind.EPISODES) 620f else 560f),
+            selectedRow = { selectedRowIndex(kind) },
+            preferred = { _ ->
+                // A season switch rebuilds the sheet; keep the ring on the episode the viewer was on.
+                pendingEpisodeFocus?.let { key ->
+                    pendingEpisodeFocus = null
+                    nearestEpisodeRow(key)
+                }
+            },
+            build = { rows ->
+                when (kind) {
+                    SheetKind.AUDIO -> audioRows(rows)
+                    SheetKind.SPEED -> speedRows(rows)
+                    SheetKind.QUALITY -> qualityRows(rows)
+                    SheetKind.EPISODES -> episodesRows(rows)
+                    SheetKind.SUBTITLES -> subtitleRows(rows)
+                }
+            },
+        )
 
     private fun sourceKey(o: JSONObject): String =
         str(o, "label").ifBlank { str(o, "id") }.ifBlank { str(o, "provider") }
@@ -4121,17 +4046,6 @@ class PlayerActivity : Activity() {
             (if (o.optBoolean("confirmed")) 2 else 0) +
             (if (str(o, "source").isNotBlank()) 1 else 0)
 
-
-    /**
-     * A panel is attached after its rows are built. Requesting focus one frame too early makes
-     * Android focus the first season chip instead of the episode row; retry the exact target until
-     * the sheet owns it, while ignoring an older sheet that has already been replaced.
-     */
-    private fun focusMenuTarget(target: View, owner: View, tries: Int = 0) {
-        if (panel !== owner) return
-        if (target.isShown && target.requestFocus()) return
-        if (tries < 8) target.postDelayed({ focusMenuTarget(target, owner, tries + 1) }, 80L)
-    }
 
     /** The language Auto resolves to right now, for the Auto row's note. Blank when nothing chosen. */
     private fun autoLanguageNote(): String {
@@ -4383,36 +4297,31 @@ class PlayerActivity : Activity() {
     private fun selectedSubLang(choices: List<SubChoice>): String =
         choices.firstOrNull { it.id == selectedSubId }?.lang.orEmpty()
 
-    private fun buildSubtitleSheet(keepFocus: Boolean, focused: View?) {
+    /**
+     * The subtitle sheet is the transport's only three-column panel, so its content is laid out here and
+     * handed to the component's frame: the styled box, the placement, the motion, the generic trap and
+     * the restore-to-anchor are the component's; the language/file/option columns are this screen's.
+     */
+    private fun buildSubtitleSheet(keepFocus: Boolean) {
         if (timelineOffsetMs > 0L) {
             // A resume ladder's media timeline starts at the resume point; an external subtitle is
             // timed from the film's beginning. Offering files here would show every line early.
-            val box = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                setPadding(theme.px(34f), theme.px(28f), theme.px(34f), theme.px(26f))
-                background = Views.rounded(
-                    Color.argb(0xFF, 16, 17, 24), theme.px(18f), theme.px(1f),
-                    Color.argb(0x33, 255, 255, 255),
-                )
-            }
-            box.addView(Views.text(app, "panelTitle", 30f, playerInk, "Subtitles", bold = true),
-                LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-                ).apply { bottomMargin = theme.px(12f) })
-            box.addView(noteRow("Subtitles are off on a resumed ladder"))
-            val back = menuRow("Back", "", true) { closeMenu() }
-            box.addView(back)
-            val container = FrameLayout(this)
-            container.addView(box, FrameLayout.LayoutParams(
-                theme.px(620f), ViewGroup.LayoutParams.WRAP_CONTENT
-            ))
-            overlay.addView(container, FrameLayout.LayoutParams(
-                theme.px(620f), ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { gravity = Gravity.CENTER })
-            panel = container
-            Motion.sheetIn(container, theme)
-            trapFocus()
-            back.post { focusMenuTarget(back, container) }
+            transport.openSheetFrame(
+                kind = SheetKind.SUBTITLES,
+                anchor = transport.chip("subs") ?: seekLine,
+                widthPx = theme.px(620f),
+                keepFocus = keepFocus,
+                elevated = false,
+                selectedRow = { 0 },
+                build = { box ->
+                    box.addView(Views.text(app, "panelTitle", 30f, playerInk, "Subtitles", bold = true),
+                        LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                        ).apply { bottomMargin = theme.px(12f) })
+                    box.addView(noteRow("Subtitles are off on a resumed ladder"))
+                    box.addView(menuRow("Back", "", true) { closeMenu() })
+                },
+            )
             return
         }
         val choices = subChoices()
@@ -4429,151 +4338,142 @@ class PlayerActivity : Activity() {
         }
         val files = choices.filter { it.lang == subLangFilter }
 
-        val box = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(theme.px(34f), theme.px(28f), theme.px(34f), theme.px(26f))
-            background = Views.rounded(
-                Color.argb(0xFF, 16, 17, 24), theme.px(18f), theme.px(1f),
-                Color.argb(0x33, 255, 255, 255),
-            )
-            elevation = theme.px(16f).toFloat()
-        }
-        box.addView(Views.text(app, "panelTitle", 30f, playerInk, "Subtitles", bold = true),
-            LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = theme.px(16f) })
-        // Where the list came from, said once, and what an EMPTY list means said rather than left to two
-        // "no files" notes: a keyless answer genuinely carries no track for many videos, and a viewer is
-        // owed that fact instead of a panel that looks broken.
-        if (tubeVideoId.isNotBlank()) {
-            box.addView(noteRow(when {
-                !tubeCaptionsReady -> "Asking ScenixTube for this clip's subtitle tracks…"
-                tubeCaptions.isEmpty() ->
-                    "ScenixTube gave this clip no subtitle tracks — keyless answers carry none for many videos"
-                else -> "From ScenixTube · ${tubeCaptions.size} track(s)" +
-                    if (tubeCaptions.any { it.autoGenerated }) ", some auto-generated by YouTube" else ""
-            }))
-        }
-
-        val columns = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.TOP
-        }
-        val (langCol, langRowsBox) = subtitleColumn("Language", theme.px(270f), null)
-        val (fileCol, fileRowsBox) = subtitleColumn("Subtitle", 0, 1f)
-        val (optCol, optRowsBox) = subtitleColumn("Options", theme.px(330f), null)
-        columns.addView(langCol)
-        columns.addView(fileCol, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-            .apply { marginStart = theme.px(26f) })
-        columns.addView(optCol, LinearLayout.LayoutParams(theme.px(330f), ViewGroup.LayoutParams.WRAP_CONTENT)
-            .apply { marginStart = theme.px(26f) })
-        box.addView(columns)
-
         val langRows = ArrayList<View>()
-        var selectedLangRow: View? = null
-        for (lang in langs) {
-            val count = choices.count { it.lang == lang }
-            val row = menuRow(
-                langName(lang),
-                if (count == 1) "1 file" else "$count files",
-                lang == subLangFilter,
-            ) {
-                subLangFilter = lang
-                rebuildMenu(MenuKind.SUBTITLES, keepFocus = false)
-            }
-            langRows.add(row)
-            if (lang == subLangFilter) selectedLangRow = row
-            langRowsBox.addView(row)
-        }
-        if (langs.isEmpty()) langRowsBox.addView(noteRow("No subtitle languages"))
-
         val fileRows = ArrayList<View>()
-        var selectedFileRow: View? = null
-        val off = menuRow("Off", "no subtitles", selectedSubId == null) {
-            chooseSub(null, keepOpen = true)
-        }
-        fileRows.add(off)
-        if (selectedSubId == null) selectedFileRow = off
-        fileRowsBox.addView(off)
-        val perLang = HashMap<String, Int>()
-        for (f in files) {
-            val n = (perLang[f.lang] ?: 0) + 1
-            perLang[f.lang] = n
-            val repeats = files.count { it.lang == f.lang } > 1
-            val label = if (repeats) "${f.label} $n" else f.label
-            val row = menuRow(label, f.note, selectedSubId == f.id) {
-                chooseSub(f.id, keepOpen = true)
-            }
-            fileRows.add(row)
-            if (selectedSubId == f.id) selectedFileRow = row
-            fileRowsBox.addView(row)
-        }
-        if (files.isEmpty()) fileRowsBox.addView(noteRow("No files in this language"))
-
         val optRows = ArrayList<View>()
-        optRows.add(styleRow("Text size", captionSizeName()) {
-            app.prefs.setCaptionSize((app.prefs.captionSize() + 1) % 3)
-            applySubtitleStyle()
-            captionSizeName()
-        })
-        optRows.add(styleRow("Colour", captionColourName()) {
-            app.prefs.setCaptionColour(if (app.prefs.captionColour() == "yellow") "white" else "yellow")
-            applySubtitleStyle()
-            captionColourName()
-        })
-        optRows.add(styleRow("Background", captionBackgroundName()) {
-            app.prefs.setCaptionBackground(
-                when (app.prefs.captionBackground()) {
-                    "dim" -> "black"
-                    "black" -> "none"
-                    else -> "dim"
+        var selectedLangRow: View? = null
+        var selectedFileRow: View? = null
+
+        transport.openSheetFrame(
+            kind = SheetKind.SUBTITLES,
+            anchor = transport.chip("subs") ?: seekLine,
+            widthPx = theme.px(1240f),
+            keepFocus = keepFocus,
+            // The ring lands in the file column: "Off", or the subtitle already playing.
+            preferred = { _ -> selectedFileRow ?: langRows.firstOrNull() },
+            afterTrap = {
+                val langAnchor = selectedLangRow ?: langRows.firstOrNull()
+                val fileAnchor = selectedFileRow ?: fileRows.firstOrNull()
+                val optAnchor = optRows.firstOrNull()
+                for (r in langRows) r.nextFocusRightId = (fileAnchor ?: r).id
+                for (r in fileRows) {
+                    r.nextFocusLeftId = (langAnchor ?: r).id
+                    r.nextFocusRightId = (optAnchor ?: r).id
                 }
-            )
-            applySubtitleStyle()
-            captionBackgroundName()
-        })
-        optRows.add(styleRow("Vertical offset", captionOffsetName()) {
-            app.prefs.setCaptionOffset((app.prefs.captionOffset() + 1) % 3)
-            applySubtitleStyle()
-            captionOffsetName()
-        })
-        for (r in optRows) optRowsBox.addView(r)
-        optRowsBox.addView(noteRow("Saved on this TV"))
+                for (r in optRows) r.nextFocusLeftId = (fileAnchor ?: r).id
+                // Each column traps its own ends so DOWN cannot fall out of the sheet.
+                for (col in listOf(langRows, fileRows, optRows)) {
+                    if (col.isEmpty()) continue
+                    col.first().nextFocusUpId = col.first().id
+                    col.last().nextFocusDownId = col.last().id
+                }
+            },
+            build = { box ->
+                // A refresh (a track list arriving, a language chosen) re-runs this builder; start the three
+                // columns empty so the trap and the anchors below only ever point at THIS sheet's rows.
+                langRows.clear()
+                fileRows.clear()
+                optRows.clear()
+                selectedLangRow = null
+                selectedFileRow = null
+                box.addView(Views.text(app, "panelTitle", 30f, playerInk, "Subtitles", bold = true),
+                    LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                    ).apply { bottomMargin = theme.px(16f) })
+                // Where the list came from, said once, and what an EMPTY list means said rather than left to
+                // two "no files" notes: a keyless answer genuinely carries no track for many videos, and a
+                // viewer is owed that fact instead of a panel that looks broken.
+                if (tubeVideoId.isNotBlank()) {
+                    box.addView(noteRow(when {
+                        !tubeCaptionsReady -> "Asking ScenixTube for this clip's subtitle tracks…"
+                        tubeCaptions.isEmpty() ->
+                            "ScenixTube gave this clip no subtitle tracks — keyless answers carry none for many videos"
+                        else -> "From ScenixTube · ${tubeCaptions.size} track(s)" +
+                            if (tubeCaptions.any { it.autoGenerated }) ", some auto-generated by YouTube" else ""
+                    }))
+                }
 
-        val container = FrameLayout(this)
-        container.addView(box, FrameLayout.LayoutParams(
-            theme.px(1240f), ViewGroup.LayoutParams.WRAP_CONTENT
-        ))
-        overlay.addView(container, FrameLayout.LayoutParams(
-            theme.px(1240f), ViewGroup.LayoutParams.WRAP_CONTENT
-        ).apply { gravity = Gravity.CENTER })
-        panel = container
-        Motion.sheetIn(container, theme)
+                val columns = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.TOP
+                }
+                val (langCol, langRowsBox) = subtitleColumn("Language", theme.px(270f), null)
+                val (fileCol, fileRowsBox) = subtitleColumn("Subtitle", 0, 1f)
+                val (optCol, optRowsBox) = subtitleColumn("Options", theme.px(330f), null)
+                columns.addView(langCol)
+                columns.addView(fileCol, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                    .apply { marginStart = theme.px(26f) })
+                columns.addView(optCol, LinearLayout.LayoutParams(theme.px(330f), ViewGroup.LayoutParams.WRAP_CONTENT)
+                    .apply { marginStart = theme.px(26f) })
+                box.addView(columns)
 
-        trapFocus()
-        val langAnchor = selectedLangRow ?: langRows.firstOrNull()
-        val fileAnchor = selectedFileRow ?: fileRows.firstOrNull()
-        val optAnchor = optRows.firstOrNull()
-        for (r in langRows) r.nextFocusRightId = (fileAnchor ?: r).id
-        for (r in fileRows) {
-            r.nextFocusLeftId = (langAnchor ?: r).id
-            r.nextFocusRightId = (optAnchor ?: r).id
-        }
-        for (r in optRows) r.nextFocusLeftId = (fileAnchor ?: r).id
-        // Each column traps its own ends so DOWN cannot fall out of the sheet.
-        for (col in listOf(langRows, fileRows, optRows)) {
-            if (col.isEmpty()) continue
-            col.first().nextFocusUpId = col.first().id
-            col.last().nextFocusDownId = col.last().id
-        }
+                for (lang in langs) {
+                    val count = choices.count { it.lang == lang }
+                    val row = menuRow(
+                        langName(lang),
+                        if (count == 1) "1 file" else "$count files",
+                        lang == subLangFilter,
+                    ) {
+                        subLangFilter = lang
+                        rebuildMenu(SheetKind.SUBTITLES, keepFocus = false)
+                    }
+                    langRows.add(row)
+                    if (lang == subLangFilter) selectedLangRow = row
+                    langRowsBox.addView(row)
+                }
+                if (langs.isEmpty()) langRowsBox.addView(noteRow("No subtitle languages"))
 
-        val target = when {
-            keepFocus && focused != null && panelRows.contains(focused) -> focused
-            fileAnchor != null -> fileAnchor
-            langAnchor != null -> langAnchor
-            else -> panelRows.firstOrNull()
-        }
-        target?.post { focusMenuTarget(target, container) }
+                val off = menuRow("Off", "no subtitles", selectedSubId == null) {
+                    chooseSub(null, keepOpen = true)
+                }
+                fileRows.add(off)
+                if (selectedSubId == null) selectedFileRow = off
+                fileRowsBox.addView(off)
+                val perLang = HashMap<String, Int>()
+                for (f in files) {
+                    val n = (perLang[f.lang] ?: 0) + 1
+                    perLang[f.lang] = n
+                    val repeats = files.count { it.lang == f.lang } > 1
+                    val label = if (repeats) "${f.label} $n" else f.label
+                    val row = menuRow(label, f.note, selectedSubId == f.id) {
+                        chooseSub(f.id, keepOpen = true)
+                    }
+                    fileRows.add(row)
+                    if (selectedSubId == f.id) selectedFileRow = row
+                    fileRowsBox.addView(row)
+                }
+                if (files.isEmpty()) fileRowsBox.addView(noteRow("No files in this language"))
+
+                optRows.add(styleRow("Text size", captionSizeName()) {
+                    app.prefs.setCaptionSize((app.prefs.captionSize() + 1) % 3)
+                    applySubtitleStyle()
+                    captionSizeName()
+                })
+                optRows.add(styleRow("Colour", captionColourName()) {
+                    app.prefs.setCaptionColour(if (app.prefs.captionColour() == "yellow") "white" else "yellow")
+                    applySubtitleStyle()
+                    captionColourName()
+                })
+                optRows.add(styleRow("Background", captionBackgroundName()) {
+                    app.prefs.setCaptionBackground(
+                        when (app.prefs.captionBackground()) {
+                            "dim" -> "black"
+                            "black" -> "none"
+                            else -> "dim"
+                        }
+                    )
+                    applySubtitleStyle()
+                    captionBackgroundName()
+                })
+                optRows.add(styleRow("Vertical offset", captionOffsetName()) {
+                    app.prefs.setCaptionOffset((app.prefs.captionOffset() + 1) % 3)
+                    applySubtitleStyle()
+                    captionOffsetName()
+                })
+                for (r in optRows) optRowsBox.addView(r)
+                optRowsBox.addView(noteRow("Saved on this TV"))
+            },
+        )
     }
 
     private fun subtitleColumn(
@@ -4706,7 +4606,7 @@ class PlayerActivity : Activity() {
         row.layoutParams = LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, theme.px(68f)
         ).apply { topMargin = theme.space("panelRowGap", 10f) }
-        panelRows = panelRows + row
+        transport.registerRow(row)
         return row
     }
 
@@ -4999,13 +4899,13 @@ class PlayerActivity : Activity() {
 
     /** Rebuild the sheet for [season] and retain the viewer's episode position when possible. */
     private fun showEpisodeSeason(season: Int, preferredEpisode: Int? = focusedEpisodeRow()?.episode) {
-        if (epSeason == season || panelKind != MenuKind.EPISODES) return
+        if (epSeason == season || panelKind != SheetKind.EPISODES) return
         pendingEpisodeFocus = EpisodeRowKey(
             season,
             preferredEpisode ?: spec?.episode?.takeIf { it > 0 } ?: 1,
         )
         epSeason = season
-        rebuildMenu(MenuKind.EPISODES, keepFocus = false)
+        rebuildMenu(SheetKind.EPISODES, keepFocus = false)
     }
 
     /**
@@ -5014,7 +4914,7 @@ class PlayerActivity : Activity() {
      * impossible to use from a remote. Cycling also makes both ends of the rail useful on a TV.
      */
     private fun moveEpisodeSeason(delta: Int): Boolean {
-        if (panelKind != MenuKind.EPISODES) return false
+        if (panelKind != SheetKind.EPISODES) return false
         val seasons = episodeSeasons()
         if (seasons.size < 2) return false
         val playingIndex = seasons.indexOf(spec?.season ?: 0)
@@ -5047,7 +4947,7 @@ class PlayerActivity : Activity() {
                     // A cold hub can time out on a big series record (eight seasons of Game of
                     // Thrones is a heavy read). Caching that miss as "no episodes" would strand the
                     // menu on an empty list forever — leave it unset so the next open asks again.
-                    if (panelKind == MenuKind.EPISODES) rebuildMenu(MenuKind.EPISODES)
+                    if (panelKind == SheetKind.EPISODES) rebuildMenu(SheetKind.EPISODES)
                 }
             }
             return
@@ -5175,17 +5075,17 @@ class PlayerActivity : Activity() {
         row.layoutParams = LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, theme.px(106f)
         ).apply { topMargin = theme.space("panelRowGap", 10f) }
-        panelRows = panelRows + row
+        transport.registerRow(row)
         return row
     }
 
-    private fun selectedRowIndex(kind: MenuKind): Int = when (kind) {
-        MenuKind.AUDIO -> when {
+    private fun selectedRowIndex(kind: SheetKind): Int = when (kind) {
+        SheetKind.AUDIO -> when {
             selectedAudioId == null -> 0
             audioTracks.length() == 0 -> 1 + trackOrdinal(selectedAudioId)
             else -> 1 + indexOfTrack(audioTracks, selectedAudioId)
         }
-        MenuKind.SUBTITLES -> when {
+        SheetKind.SUBTITLES -> when {
             selectedSubId == null -> 3
             embeddedSubs.length() == 0 && hubSubs.length() == 0 -> 3 + 1 + trackOrdinal(selectedSubId)
             else -> {
@@ -5194,9 +5094,9 @@ class PlayerActivity : Activity() {
                 else 3 + 1 + embeddedSubs.length() + subsIndex(selectedSubId)
             }
         }
-        MenuKind.SPEED -> SPEEDS.indexOfFirst { kotlin.math.abs(speed - it) < 0.01f }.coerceAtLeast(0)
-        MenuKind.QUALITY -> 0
-        MenuKind.EPISODES -> {
+        SheetKind.SPEED -> SPEEDS.indexOfFirst { kotlin.math.abs(speed - it) < 0.01f }.coerceAtLeast(0)
+        SheetKind.QUALITY -> 0
+        SheetKind.EPISODES -> {
             val s = spec
             val eps = episodesForSeason()
             if (s == null) 0 else eps.indexOfFirst {
@@ -5264,7 +5164,7 @@ class PlayerActivity : Activity() {
             ViewGroup.LayoutParams.MATCH_PARENT, theme.px(68f)
         ).apply { topMargin = theme.space("panelRowGap", 10f) }
         row.layoutParams = lp
-        panelRows = panelRows + row
+        transport.registerRow(row)
         return row
     }
 
@@ -5274,35 +5174,11 @@ class PlayerActivity : Activity() {
         return v
     }
 
-    private fun closeMenu(restore: Boolean = true) {
-        val had = panel != null
-        panel?.let { p ->
-            // A menu leaves the way chrome does: a quick fade, never a hard pop.
-            Motion.outAlpha(p, theme,
-                (theme.token("anim", "cardFadeInMs", 220.0).toLong() * 2 / 3).coerceIn(60L, 400L)) {
-                if (p.parent === overlay) overlay.removeView(p)
-            }
-        }
-        panel = null
-        panelKind = null
-        panelRows = emptyList()
-        markBarFocusable(true)
-        if (had && restore) {
-            val a = panelAnchor
-            panelAnchor = null
-            a?.post { if (a.isShown) a.requestFocus() }
-        }
-        panelAnchor = null
-        if (had) armHide()
-    }
+    /** The sheet's frame, trap and restore-to-anchor belong to the transport component. */
+    private fun closeMenu(restore: Boolean = true) = transport.closeSheet(restore)
 
-    private fun markBarFocusable(on: Boolean) {
-        for (v in barFocusable) {
-            if (v === seekLine && live) continue
-            v.isFocusable = on
-            if (!on) v.clearFocus()
-        }
-    }
+    /** The transport is unfocusable while a sheet or a card owns the screen. */
+    private fun markBarFocusable(on: Boolean) = transport.markFocusable(on)
 
     /** Fit / Fill / Zoom for a film whose aspect does not match the panel. */
     private fun cycleAspect() {
@@ -5464,7 +5340,7 @@ class PlayerActivity : Activity() {
         volumeShowing = false
         volumePanel?.visibility = View.GONE
         if (restoreFocus) {
-            volumeButton.post { if (volumeButton.isShown) volumeButton.requestFocus() }
+            transport.chip("volume")?.let { pill -> pill.post { if (pill.isShown) pill.requestFocus() } }
         }
         armHide()
     }
@@ -5500,9 +5376,9 @@ class PlayerActivity : Activity() {
         player?.volume = if (muted || volume <= 0.001f) 0f else volume
         val words = volumeWords()
         val isMute = muted || volume <= 0.001f
-        if (::volumeButton.isInitialized) {
-            volumeButton.muted = isMute
-            volumeButton.contentDescription = words
+        transport.chip("volume")?.let { pill ->
+            pill.muted = isMute
+            pill.contentDescription = words
         }
         volumeSlider?.apply {
             level = volume
@@ -5710,7 +5586,7 @@ class PlayerActivity : Activity() {
         val nextVisible = nextEpisode != null && !live
         if (nextButton?.visibility != (if (nextVisible) View.VISIBLE else View.GONE)) {
             nextButton?.visibility = if (nextVisible) View.VISIBLE else View.GONE
-            wireChromeFocus()
+            transport.rewire()
         }
         // A tiny dot is the only "current value" a flat icon can carry without becoming a label:
         // audio when a specific track is chosen, CC when subtitles are on, speed when it is not 1×.
@@ -5736,13 +5612,7 @@ class PlayerActivity : Activity() {
 
     /** A live feed has no position and no rate; a film gets the line and the transport back. */
     private fun paintTransport(ready: Boolean) {
-        val show = ready && !live
-        seekLine.visibility = if (show) View.VISIBLE else View.GONE
-        elapsed.visibility = if (show) View.VISIBLE else View.GONE
-        remaining.visibility = if (show) View.VISIBLE else View.GONE
-        speedButton.visibility = if (show) View.VISIBLE else View.GONE
-        rewindButton.visibility = if (show) View.VISIBLE else View.GONE
-        if (::qualityButton.isInitialized) wireChromeFocus()
+        transport.setPlayheadVisible(ready && !live)
     }
 
     private fun audioValue(): String {
@@ -5784,6 +5654,9 @@ class PlayerActivity : Activity() {
         // The one place the chrome becomes visible, and therefore the one place the tube's up-next strip
         // is first built: same trigger as the chips it sits under, invisible to household playback.
         if (tubeVideoId.isNotBlank()) ensureTubeNextRail()
+        // One line per chrome show, from the component: chips mounted, chips the remote can reach, rows,
+        // and whether the row fitted on one line. "chips=10 focusable=2" was the focus bug a human found.
+        transport.logChromeShown(rows = 1)
         Motion.inAlpha(overlay, theme,
             theme.token("anim", "navFadeMs", 180.0).toLong().coerceIn(60L, 400L))
     }
@@ -6032,7 +5905,7 @@ class PlayerActivity : Activity() {
         }
         val quality = if (live) null else chip("Quality") {
             clearError()
-            if (::qualityButton.isInitialized) openMenu(MenuKind.QUALITY, qualityButton)
+            transport.chip("quality")?.let { openMenu(SheetKind.QUALITY, it) }
         }
         val back = chip("Back") { finishToDetail() }
         row.addView(retry, wrap())
@@ -6958,7 +6831,6 @@ class PlayerActivity : Activity() {
         // channel key still acts at once, because that is what those keys are for.
         val wasHidden = !controlsVisible()
         if (down && wasHidden) {
-            val seeking = code == KeyEvent.KEYCODE_DPAD_LEFT || code == KeyEvent.KEYCODE_DPAD_RIGHT
             val ok = code == KeyEvent.KEYCODE_DPAD_CENTER || code == KeyEvent.KEYCODE_ENTER ||
                 code == KeyEvent.KEYCODE_NUMPAD_ENTER || code == KeyEvent.KEYCODE_SPACE
             // An intro prompt with the ring on it owns OK; this is a skip, not a pause.
@@ -6966,15 +6838,22 @@ class PlayerActivity : Activity() {
                 skipIntro()
                 return true
             }
-            showChrome(focus = !seeking)
-            if (seeking) focusSoon(if (live) playButton else seekLine)
+            val direction = code == KeyEvent.KEYCODE_DPAD_LEFT || code == KeyEvent.KEYCODE_DPAD_RIGHT ||
+                code == KeyEvent.KEYCODE_DPAD_UP || code == KeyEvent.KEYCODE_DPAD_DOWN
+            showChrome(focus = false)
+            // The transport's contract: a direction press on a clean picture reveals the chrome and puts
+            // the ring on the timeline (a live channel has none, so there it lands on Play).
+            if (direction) {
+                focusSoon(if (live) playButton else seekLine)
+                return true
+            }
             // On a television, OK while the picture is clean means "pause", not "show me the chrome
             // so I can press OK again". The chrome comes up with the ring already on Pause.
             if (ok) {
                 togglePlay()
                 return true
             }
-            if (!seeking && !isMediaKey(code)) return true
+            if (!isMediaKey(code)) return true
         } else if (down) {
             armHide()
         }
@@ -7005,7 +6884,7 @@ class PlayerActivity : Activity() {
                     return true
                 }
                 KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT -> {
-                    if (panelKind == MenuKind.EPISODES) {
+                    if (panelKind == SheetKind.EPISODES) {
                         val delta = if (code == KeyEvent.KEYCODE_DPAD_LEFT) -1 else 1
                         if (moveEpisodeSeason(delta)) return true
                     }
@@ -7025,19 +6904,12 @@ class PlayerActivity : Activity() {
                     }
                 }
                 KeyEvent.KEYCODE_DPAD_DOWN -> {
-                    // A ScenixTube clip's up-next strip sits under this row: DOWN walks the ring down
-                    // into it rather than opening the settings sheet the timeline opens. Only a tube clip
-                    // has a strip; household media keeps the sheet exactly where it always was.
-                    if (panel == null && !wasHidden && tubeNextRailReady()) {
-                        val focused = currentFocus
-                        if (focused === seekLine || barFocusable.any { it === focused }) {
-                            if (enterTubeNextRail()) return true
-                        }
-                    }
-                    // Down from a settled film opens the full settings sheet, like the web player.
-                    if (panel == null && !wasHidden && currentFocus === seekLine) {
-                        openMenu(MenuKind.AUDIO, audioButton)
-                        return true
+                    if (panel == null && !wasHidden) {
+                        // A ScenixTube clip's up-next strip sits under this row; the surface owns it, so the
+                        // transport asks first (Host.onBelow). With the ring already in the strip, DOWN is
+                        // the strip's own business.
+                        if (tubeNextHasFocus()) return true
+                        if (transport.handleKey(code, down, chromeVisible = true)) return true
                     }
                 }
                 KeyEvent.KEYCODE_DPAD_UP -> {
@@ -7047,6 +6919,7 @@ class PlayerActivity : Activity() {
                         leaveTubeNextRail()
                         return true
                     }
+                    if (panel == null && transport.handleKey(code, down, chromeVisible = !wasHidden)) return true
                 }
             }
         }
@@ -7068,273 +6941,8 @@ class PlayerActivity : Activity() {
 
 
     // =========================================================================================
-    // flat transport icons
+    // drawing / formatting
     // =========================================================================================
-
-    private class GlyphView(context: android.content.Context, val glyph: Int, val seconds: Int = 0) : View(context) {
-        private val app2 = (context.applicationContext as ScenixApp).ctx
-        private val theme2 get() = app2.theme
-        var playing = false
-            set(value) {
-                if (field != value) { field = value; invalidate() }
-            }
-        var badge = false
-            set(value) {
-                if (field != value) { field = value; invalidate() }
-            }
-        /** The speaker glyph is crossed out while the in-app volume is muted. */
-        var muted = false
-            set(value) {
-                if (field != value) { field = value; invalidate() }
-            }
-        /** The bookmark is filled while the clip is on the household's Watch later shelf. */
-        var marked = false
-            set(value) {
-                if (field != value) { field = value; invalidate() }
-            }
-
-        private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-            strokeCap = Paint.Cap.ROUND
-            strokeJoin = Paint.Join.ROUND
-            color = Color.WHITE
-        }
-        private val solid = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.FILL
-            color = Color.WHITE
-        }
-        private val letters = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.WHITE
-            textAlign = Paint.Align.CENTER
-            typeface = Typeface.DEFAULT_BOLD
-        }
-        var focused = false
-            set(value) {
-                if (field != value) { field = value; invalidate() }
-            }
-        private val focusPlate = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(0x22, 255, 255, 255)
-        }
-        // Transport glyphs redraw with playback/focus state. Reuse their tiny geometry and paints so
-        // a stationary player bar does not produce per-frame garbage on lower-memory TV hardware.
-        private val focusAccent = Paint(Paint.ANTI_ALIAS_FLAG)
-        private val glyphPath = Path()
-        private val glyphBounds = RectF()
-        private val waveformHeights = floatArrayOf(5f, 10f, 16f, 21f, 15f, 9f, 4f)
-        private val speedTickDegrees = intArrayOf(210, 240, 270, 300, 330)
-        private val arrowWingDeltas = doubleArrayOf(2.7, -2.7)
-        private val secondsText = seconds.coerceAtLeast(1).toString()
-
-        // A plain View measures AT_MOST as "fill the parent"; without this a wrap_content icon
-        // button became the whole bottom bar. The glyph box is the suggested minimum.
-        override fun onMeasure(widthSpec: Int, heightSpec: Int) {
-            setMeasuredDimension(
-                resolveSize(minimumWidth, widthSpec),
-                resolveSize(minimumHeight, heightSpec),
-            )
-        }
-
-        override fun onDraw(canvas: Canvas) {
-            val cx = width / 2f
-            val cy = height / 2f
-            val u = minOf(width, height).toFloat() / 38f
-            stroke.strokeWidth = theme2.px(2.4f) * (u.coerceAtMost(1.3f))
-            if (focused) {
-                canvas.drawRoundRect(cx - 19 * u, cy - 15 * u, cx + 19 * u, cy + 15 * u,
-                    12 * u, 12 * u, focusPlate)
-                focusAccent.color = (context.applicationContext as ScenixApp).ctx.let {
-                    val explicit = it.theme.colorOr("playerAccent", -1)
-                    if (explicit != -1) explicit else {
-                        val b = it.theme.color("brand", "#2D8CFF")
-                        val lum = (0.299f * Color.red(b) + 0.587f * Color.green(b)
-                            + 0.114f * Color.blue(b)) / 255f
-                        if (lum < 0.18f) it.theme.color("kids", "#FFD60A") else b
-                    }
-                }
-                canvas.drawRoundRect(cx - 13 * u, cy + 17 * u, cx + 13 * u, cy + 19.5f * u,
-                    1.5f * u, 1.5f * u, focusAccent)
-            }
-            when (glyph) {
-                GLYPH_PLAY -> if (playing) {
-                    val w = 3.4f * u
-                    val h = 10.5f * u
-                    canvas.drawRoundRect(cx - 8 * u, cy - h, cx - 8 * u + w, cy + h, 1.2f * u, 1.2f * u, solid)
-                    canvas.drawRoundRect(cx + 4.6f * u, cy - h, cx + 4.6f * u + w, cy + h, 1.2f * u, 1.2f * u, solid)
-                } else {
-                    glyphPath.reset()
-                    glyphPath.moveTo(cx - 6.5f * u, cy - 10.5f * u)
-                    glyphPath.lineTo(cx + 10 * u, cy)
-                    glyphPath.lineTo(cx - 6.5f * u, cy + 10.5f * u)
-                    glyphPath.close()
-                    canvas.drawPath(glyphPath, solid)
-                }
-                GLYPH_REWIND -> {
-                    // A bar and two left chevrons: the same rewind mark the reference row uses.
-                    // The number lived inside a circular arrow before and read as "replay".
-                    val y = 9 * u
-                    canvas.drawLine(cx - 11 * u, cy - y, cx - 11 * u, cy + y, stroke)
-                    for (k in 0..1) {
-                        val x = cx - 5 * u + k * 7.5f * u
-                        glyphPath.reset()
-                        glyphPath.moveTo(x + 6 * u, cy - y)
-                        glyphPath.lineTo(x - 1 * u, cy)
-                        glyphPath.lineTo(x + 6 * u, cy + y)
-                        canvas.drawPath(glyphPath, stroke)
-                    }
-                }
-                GLYPH_FORWARD -> seekIcon(canvas, cx, cy, u, back = false)
-                GLYPH_BACK -> {
-                    glyphPath.reset()
-                    glyphPath.moveTo(cx + 3.5f * u, cy - 8 * u)
-                    glyphPath.lineTo(cx - 4 * u, cy)
-                    glyphPath.lineTo(cx + 3.5f * u, cy + 8 * u)
-                    canvas.drawPath(glyphPath, stroke)
-                }
-                GLYPH_VOLUME -> {
-                    // A speaker with waves, crossed out when muted: this is the player's own trim,
-                    // distinct from the Audio pill, which picks a language track.
-                    glyphPath.reset()
-                    glyphPath.moveTo(cx - 12 * u, cy - 4.5f * u)
-                    glyphPath.lineTo(cx - 6.5f * u, cy - 4.5f * u)
-                    glyphPath.lineTo(cx - 1 * u, cy - 10 * u)
-                    glyphPath.lineTo(cx - 1 * u, cy + 10 * u)
-                    glyphPath.lineTo(cx - 6.5f * u, cy + 4.5f * u)
-                    glyphPath.lineTo(cx - 12 * u, cy + 4.5f * u)
-                    glyphPath.close()
-                    canvas.drawPath(glyphPath, solid)
-                    if (muted) {
-                        canvas.drawLine(cx + 2 * u, cy - 4.5f * u, cx + 12 * u, cy + 4.5f * u, stroke)
-                        canvas.drawLine(cx + 12 * u, cy - 4.5f * u, cx + 2 * u, cy + 4.5f * u, stroke)
-                    } else {
-                        glyphBounds.set(cx + 1 * u, cy - 6 * u, cx + 9 * u, cy + 6 * u)
-                        canvas.drawArc(glyphBounds, -62f, 124f, false, stroke)
-                        glyphBounds.set(cx + 1 * u, cy - 10 * u, cx + 15 * u, cy + 10 * u)
-                        canvas.drawArc(glyphBounds, -55f, 110f, false, stroke)
-                    }
-                }
-                GLYPH_AUDIO -> {
-                    // A waveform, not a speaker: the control picks a language track, and the bars read
-                    // as "sound" at a glance without implying a volume slider.
-                    for (i in waveformHeights.indices) {
-                        val x = cx + (i - 3) * 3.6f * u
-                        val h = waveformHeights[i] * u
-                        canvas.drawLine(x, cy - h / 2f, x, cy + h / 2f, stroke)
-                    }
-                }
-                GLYPH_SUBS -> {
-                    // A speech bubble with two cue lines and a tail, matching the reference's subtitle
-                    // affordance; "CC" in a box read as a broadcast caption service.
-                    glyphBounds.set(cx - 12 * u, cy - 10 * u, cx + 12 * u, cy + 6 * u)
-                    canvas.drawRoundRect(glyphBounds, 3.2f * u, 3.2f * u, stroke)
-                    canvas.drawLine(cx - 7 * u, cy - 3.4f * u, cx + 7 * u, cy - 3.4f * u, stroke)
-                    canvas.drawLine(cx - 7 * u, cy + 1.4f * u, cx + 2 * u, cy + 1.4f * u, stroke)
-                    glyphPath.reset()
-                    glyphPath.moveTo(cx - 5 * u, cy + 6 * u)
-                    glyphPath.lineTo(cx - 7.5f * u, cy + 12 * u)
-                    glyphPath.lineTo(cx - 1 * u, cy + 6 * u)
-                    canvas.drawPath(glyphPath, stroke)
-                }
-                GLYPH_SPEED -> {
-                    // A dial with ticks and a needle: the same speedometer language as the reference.
-                    val r = 10 * u
-                    canvas.drawCircle(cx, cy, r, stroke)
-                    for (deg in speedTickDegrees) {
-                        val a = Math.toRadians(deg.toDouble())
-                        canvas.drawCircle(
-                            cx + (r - 2.8f * u) * Math.cos(a).toFloat(),
-                            cy + (r - 2.8f * u) * Math.sin(a).toFloat(),
-                            0.9f * u, solid,
-                        )
-                    }
-                    val a = Math.toRadians(300.0)
-                    canvas.drawLine(cx, cy, cx + (6.8 * u * Math.cos(a)).toFloat(), cy + (6.8 * u * Math.sin(a)).toFloat(), stroke)
-                    canvas.drawCircle(cx, cy, 1.5f * u, solid)
-                }
-                GLYPH_QUALITY -> {
-                    // A display: the quality/source sheet is about what the panel is receiving.
-                    glyphBounds.set(cx - 12 * u, cy - 10 * u, cx + 12 * u, cy + 5 * u)
-                    canvas.drawRoundRect(glyphBounds, 2.4f * u, 2.4f * u, stroke)
-                    canvas.drawLine(cx, cy + 5 * u, cx, cy + 9.5f * u, stroke)
-                    canvas.drawLine(cx - 5 * u, cy + 9.5f * u, cx + 5 * u, cy + 9.5f * u, stroke)
-                }
-                GLYPH_EXPAND -> {
-                    // Two diagonal arrows, the standard "picture size" mark: top-right and
-                    // bottom-left point out from the frame.
-                    val d = 8.2f * u
-                    canvas.drawLine(cx - 1 * u, cy - 1 * u, cx - 1 * u + d, cy - 1 * u - d, stroke)
-                    canvas.drawLine(cx - 1 * u + d, cy - 1 * u - d, cx - 1 * u + d - 5 * u, cy - 1 * u - d, stroke)
-                    canvas.drawLine(cx - 1 * u + d, cy - 1 * u - d, cx - 1 * u + d, cy - 1 * u - d + 5 * u, stroke)
-                    canvas.drawLine(cx + 1 * u, cy + 1 * u, cx + 1 * u - d, cy + 1 * u + d, stroke)
-                    canvas.drawLine(cx + 1 * u - d, cy + 1 * u + d, cx + 1 * u - d + 5 * u, cy + 1 * u + d, stroke)
-                    canvas.drawLine(cx + 1 * u - d, cy + 1 * u + d, cx + 1 * u - d, cy + 1 * u + d - 5 * u, stroke)
-                }
-                GLYPH_NEXT -> {
-                    // skip-forward: a solid triangle against a bar
-                    glyphPath.reset()
-                    glyphPath.moveTo(cx - 9 * u, cy - 9 * u)
-                    glyphPath.lineTo(cx + 5 * u, cy)
-                    glyphPath.lineTo(cx - 9 * u, cy + 9 * u)
-                    glyphPath.close()
-                    canvas.drawPath(glyphPath, solid)
-                    canvas.drawRoundRect(cx + 7 * u, cy - 9 * u, cx + 11 * u, cy + 9 * u,
-                        1.2f * u, 1.2f * u, solid)
-                }
-                GLYPH_EPISODES -> {
-                    // A stacked episode list: three still-thumb blocks with a title line beside each,
-                    // the same language the episode rows themselves use.
-                    for (i in 0..2) {
-                        val y = cy + (i - 1) * 7.4f * u
-                        glyphBounds.set(cx - 12 * u, y - 3.2f * u, cx - 4.2f * u, y + 3.2f * u)
-                        canvas.drawRoundRect(glyphBounds, 1f * u, 1f * u, stroke)
-                        canvas.drawLine(cx - 1 * u, y, cx + 12 * u, y, stroke)
-                    }
-                }
-                GLYPH_BOOKMARK -> {
-                    // A bookmark ribbon: outlined while the clip is not saved, solid once it is, so the
-                    // one press that changes the shelf is visible without a word next to it.
-                    val w = 8.6f * u
-                    glyphPath.reset()
-                    glyphPath.moveTo(cx - w, cy - 11 * u)
-                    glyphPath.lineTo(cx + w, cy - 11 * u)
-                    glyphPath.lineTo(cx + w, cy + 11 * u)
-                    glyphPath.lineTo(cx, cy + 5.4f * u)
-                    glyphPath.lineTo(cx - w, cy + 11 * u)
-                    glyphPath.close()
-                    canvas.drawPath(glyphPath, if (marked) solid else stroke)
-                }
-            }
-            if (badge) {
-                canvas.drawCircle(width - 11 * theme2.scale, 11 * theme2.scale, 3.4f * theme2.scale, solid)
-            }
-        }
-
-        /** A circular arrow with the seconds inside it — the television convention for "jump". */
-        private fun seekIcon(canvas: Canvas, cx: Float, cy: Float, u: Float, back: Boolean) {
-            val r = 10.5f * u
-            glyphBounds.set(cx - r, cy - r, cx + r, cy + r)
-            val start = if (back) 240f else 300f
-            val sweep = if (back) -300f else 300f
-            canvas.drawArc(glyphBounds, start, sweep, false, stroke)
-            val end = Math.toRadians((start + sweep).toDouble())
-            val ex = cx + (r * Math.cos(end)).toFloat()
-            val ey = cy + (r * Math.sin(end)).toFloat()
-            // Tangent at the arc's end, in the direction the viewer reads as "back"/"forward".
-            val tx = if (back) Math.sin(end) else -Math.sin(end)
-            val ty = if (back) -Math.cos(end) else Math.cos(end)
-            val tip = Math.atan2(ty, tx)
-            for (delta in arrowWingDeltas) {
-                val a = tip + delta
-                canvas.drawLine(
-                    ex, ey,
-                    ex + (4.6f * u * Math.cos(a)).toFloat(),
-                    ey + (4.6f * u * Math.sin(a)).toFloat(),
-                    stroke,
-                )
-            }
-            letters.textSize = 9.4f * u
-            canvas.drawText(secondsText, cx, cy + 3.5f * u, letters)
-        }
-    }
 
     /** The thin line under the title mark that fills while a copy is prepared. */
     private inner class PreloadLine(context: android.content.Context) : View(context) {
@@ -7356,93 +6964,6 @@ class PlayerActivity : Activity() {
             canvas.drawRoundRect(0f, 0f, w, h, r, r, track)
             val fw = (w * progress).coerceAtLeast(if (progress > 0f) h else 0f)
             if (fw > 0f) canvas.drawRoundRect(0f, 0f, fw, h, r, r, fill)
-        }
-    }
-
-    private inner class SeekLine(context: android.content.Context) : View(context) {
-        var fraction = 0f
-        var buffered = 0f
-        /** Film time being sought to; -1 hides the bubble. Set by showScrubTarget(). */
-        var targetMs = -1L
-        var targetFraction = 0f
-        private val track = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(0x4D, 255, 255, 255) }
-        private val buf = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(0x99, 255, 255, 255) }
-        private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = playerAccent }
-        private val knob = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = playerAccent }
-        private val bubbleBg = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = theme.color("panelScrim", "#E6000000")
-        }
-        private val bubbleText = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = playerInk
-            textAlign = Paint.Align.CENTER
-            typeface = Typeface.DEFAULT_BOLD
-        }
-        private val knobGlow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(0x55, 140, 123, 255)
-        }
-        private val knobCradle = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(0xCC, 0, 0, 0)
-        }
-        private val targetBounds = RectF()
-
-        override fun onFocusChanged(gainFocus: Boolean, direction: Int, previouslyFocusedRect: android.graphics.Rect?) {
-            super.onFocusChanged(gainFocus, direction, previouslyFocusedRect)
-            invalidate()
-        }
-
-        override fun onDraw(canvas: Canvas) {
-            val h = height.toFloat()
-            val w = width.toFloat()
-            val focused = isFocused
-            val bar = theme.px(if (focused) 6f else 4f).toFloat()
-            // The bar sits low in the view: the extra height above it is the seek bubble's room,
-            // so the row can keep a 54 px touch/focus box without moving the bottom bar.
-            val cy = (h - theme.px(18f)).coerceAtLeast(bar)
-            // The timeline grows under the ring: on a 10-foot screen a 6 px bar is a hairline, and
-            // the focused state is where a viewer actually reads it. Buffered and played ranges keep
-            // their own colours so the three depths stay distinguishable at TV distance.
-            val r = bar / 2f
-            canvas.drawRoundRect(0f, cy - bar / 2f, w, cy + bar / 2f, r, r, track)
-            if (buffered > 0f) {
-                canvas.drawRoundRect(0f, cy - bar / 2f, w * buffered, cy + bar / 2f, r, r, buf)
-            }
-            if (fraction > 0f) {
-                canvas.drawRoundRect(0f, cy - bar / 2f, w * fraction, cy + bar / 2f, r, r, fill)
-            }
-            val knobR = theme.px(if (focused) 12f else 8f).toFloat()
-            if (w > knobR * 2f) {
-                val kx = (w * fraction).coerceIn(knobR, w - knobR)
-                if (focused) {
-                    // The knob is the only focus decoration a full-width timeline needs.
-                    canvas.drawCircle(kx, cy, knobR + theme.px(9f), knobGlow)
-                }
-                // A dark cradle under the knob keeps it legible over the light played range.
-                canvas.drawCircle(kx, cy, knobR + theme.px(3f), knobCradle)
-                canvas.drawCircle(kx, cy, knobR, knob)
-            }
-            if (targetMs >= 0L) drawTarget(canvas, w, cy, bar / 2f)
-        }
-
-        /**
-         * The target time in a bubble over the playhead, clamped to the view so a seek at either end
-         * never draws a clipped pill. The played, buffered and knob layers underneath are untouched:
-         * the bubble is feedback about the press, not a second playhead.
-         */
-        private fun drawTarget(canvas: Canvas, w: Float, barCy: Float, barHalf: Float) {
-            val label = clock(targetMs)
-            val pad = theme.px(12f).toFloat()
-            bubbleText.textSize = theme.px(16f).toFloat()
-            val textW = bubbleText.measureText(label)
-            val bubbleH = theme.px(24f).toFloat()
-            val bubbleW = (textW + pad * 2).coerceAtMost(w)
-            val center = (w * targetFraction).coerceIn(0f, w)
-            val left = (center - bubbleW / 2f).coerceIn(0f, (w - bubbleW).coerceAtLeast(0f))
-            val bottom = (barCy - barHalf - theme.px(4f)).coerceAtLeast(bubbleH)
-            val top = bottom - bubbleH
-            targetBounds.set(left, top, left + bubbleW, bottom)
-            canvas.drawRoundRect(targetBounds, bubbleH / 2f, bubbleH / 2f, bubbleBg)
-            canvas.drawText(label, left + bubbleW / 2f,
-                top + bubbleH / 2f + bubbleText.textSize * 0.35f, bubbleText)
         }
     }
 
@@ -7483,15 +7004,8 @@ class PlayerActivity : Activity() {
         }
     }
 
-    private fun clock(ms: Long): String {
-        val total = (ms / 1000L).coerceAtLeast(0L)
-        val h = total / 3600L
-        val m = (total % 3600L) / 60L
-        val s = total % 60L
-        // The cinema bar prints 00:43 / 01:48:39, not 0:43 / 1:48:39: two-digit fields keep the
-        // elapsed/total pair from shifting as the hour rolls over.
-        return if (h > 0) "%02d:%02d:%02d".format(h, m, s) else "%02d:%02d".format(m, s)
-    }
+    /** One clock for the bar and the seek bubble: the component owns the format. */
+    private fun clock(ms: Long): String = TubeTransport.clockText(ms)
 
     private fun formatSpeed(v: Float): String =
         if (kotlin.math.abs(v - 1f) < 0.01f) "1×"
@@ -7643,7 +7157,7 @@ class PlayerActivity : Activity() {
          */
         private const val TUBE_NEXT_TILES = 12
         /** See ensureTubeNextRail: the suggestions shelf is gated off while the transport is being proven. */
-        private const val TUBE_NEXT_RAIL_ENABLED = false
+        private const val TUBE_NEXT_RAIL_ENABLED = true
         /** The strip's row id, so a card can say which shelf it belongs to. */
         private const val TUBE_NEXT_ROW = "tube-next"
         /** The television envelope, exactly as the tube page sends it for a media byte. */
@@ -7673,20 +7187,6 @@ class PlayerActivity : Activity() {
         private const val CUSHION_FALL_TICKS = 8
         /** A viewer may be moved down twice for a shrinking cushion; after that the menu is theirs. */
         private const val CUSHION_SWITCHES_MAX = 2
-        private const val GLYPH_PLAY = 0
-        private const val GLYPH_REWIND = 1
-        private const val GLYPH_FORWARD = 2
-        private const val GLYPH_AUDIO = 3
-        private const val GLYPH_SUBS = 4
-        private const val GLYPH_SPEED = 5
-        private const val GLYPH_QUALITY = 6
-        private const val GLYPH_BACK = 7
-        private const val GLYPH_EPISODES = 8
-        private const val GLYPH_NEXT = 9
-        private const val GLYPH_VOLUME = 10
-        private const val GLYPH_EXPAND = 11
-        /** The one ScenixTube-only mark: Save to Watch later, filled once the card is on the shelf. */
-        private const val GLYPH_BOOKMARK = 12
         /**
          * How many times a warming answer is asked again. A cold torrent's file list comes from the
          * swarm and a hub that is already streaming may take half a minute to produce it; measured on
