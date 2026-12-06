@@ -39,13 +39,6 @@
       "priority": 42
     },
     {
-      "id": "scenix-games",
-      "name": "Scenix Games",
-      "url": "https://praveshkhatana.github.io/scenix-games-addon/manifest.json",
-      "enabled": true,
-      "priority": 43
-    },
-    {
       "id": "local-files",
       "name": "Local Files",
       "native": true,

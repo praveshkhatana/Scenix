@@ -1,14 +1,6 @@
 'use strict';
-/*
- * rows/top10.js — "Top 10" with no analytics at all.
- *
- * Nothing in this system counts plays, so this row is a DETERMINISTIC PSEUDO-RANK: the popularity
- * signal is the order the addons already publish. A title addon's top catalog is upstream-ranked, so
- * titles keep exactly that order; a playlist is alphabetical, so channels rank behind them (evergreen,
- * not popular). Position carries the rank so the app can badge it; `match` is the viewer's own taste,
- * filled in per profile by core/taste.js. Same input => the same ten tiles, restart after restart. If
- * real play counts ever arrive, only THIS file changes.
- */
+const RANKED_TYPES = new Set(['movie', 'series', 'channel']);
+
 module.exports = {
   id: 'top10',
   title: 'Top 10 in this house',
@@ -18,14 +10,23 @@ module.exports = {
   card: 'rank',
   order: 20,
   scope: 'all',
-  max: 10, // the hub trims to this AFTER the rules, so 10 tiles survive a filtered candidate
+  max: 10,
 
   async build(ctx) {
-    const items = await ctx.library();
-    const pool = [
-      ...items.filter((it) => it.type === 'movie' || it.type === 'series'),
-      ...items.filter((it) => it.type === 'channel'),
-    ];
-    return pool.slice(0, 30); // more candidates than the row shows, on purpose
+    const ids = ctx.store.topWatchedIdentities(ctx.profile.id, ctx.now);
+    if (!ids.length) return [];
+    // Read warm catalogue cards first, then give the highest-ranked missing titles one bounded
+    // metadata lookup so titles found through search can still rank.
+    const library = await Promise.race([
+      ctx.library().catch(() => []),
+      new Promise((resolve) => setTimeout(() => resolve([]), 320).unref()),
+    ]);
+    const known = new Map(library.map((item) => [item.identity, item]));
+    const missing = ids.filter((id) => !known.has(id)).slice(0, 12);
+    await Promise.all(missing.map(async (id) => {
+      const item = await ctx.metaOnly(id, null, 240).catch(() => null);
+      if (item) known.set(id, item);
+    }));
+    return ids.map((id) => known.get(id)).filter((item) => item && RANKED_TYPES.has(item.type));
   },
 };

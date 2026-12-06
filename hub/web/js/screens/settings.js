@@ -1,53 +1,26 @@
-/**
- * js/screens/settings.js — this hub's own configuration, drawn from what the hub actually reports.
- *
- * Two rules keep this page from becoming a wall of controls that do nothing:
- *
- *   · Every value is read from `/app/v1/settings` or `/app/v1/prefs`, and every control writes back through
- *     the same endpoint. Nothing here carries a default of its own — if the hub has no value for something,
- *     the row does not appear. A section whose hub answered nothing is not drawn in the rail at all.
- *   · A row is only editable when the manifest says the browser may change it (`settingsAdmin`, `prefsEdit`,
- *     `addonAdmin`, `profileEdit`, `cacheAdmin`). Values that would need a sentence typed — a playlist URL,
- *     an addon path — are shown rather than edited, with a line naming where they belong. A remote and a
- *     touch screen can both move a row; neither should be offered a phantom text field.
- *
- * The page is two panes, the way a TV settings menu has to be. A long scrolling page makes a remote walk
- * past forty rows to reach the one group it came for; here the left rail is the section list — one item
- * per section the hub can actually answer for — and the right pane shows exactly one section at a time,
- * its rows full-width with the value on the right. Up/Down walks the rail or the pane, Left/Right crosses
- * between them, and Back unwinds to the first section before it leaves the screen.
- *
- * The row IS the control, which is what makes it usable from a couch:
- *
- *   · Every setting is one full-width list item showing its name and its current value. The ring selects
- *     the whole row, not a small button parked at its edge — so the only aim a remote needs is up and down.
- *   · OK on a value row (a number, a quality, a provider) opens a big dial: the value huge in the middle,
- *     an arrow above and below. Up and Down on the remote move it, OK saves, Back cancels without writing.
- *   · OK on a choice-with-several (languages) opens a checklist; Save commits, Back discards.
- *   · OK on a row that is one switch flips it where it stands — no modal to walk into and out of.
- *   · OK on a row that has more than one thing that could be done to it (an add-on, a profile, a home row)
- *     opens a short list of those actions, with the destructive one drawn in red and Cancel last.
- *   · A single verb row (clear the cache, open the channel manager) runs straight on OK.
- *
- * The language list is the hub's own (`languageNames`, keyed by the codes it uses), so this page never hardcodes
- * which languages a household watches, and the quality steps come from `prefs.qualityLevels`.
- */
+/** Settings navigation and rows share the native Theme SDK presentation. */
 
 import { el } from '/ui/js/dom.js';
 import * as focus from '/ui/js/focus.js';
 import { icon } from '/ui/js/icons.js';
-import { api, apiBase } from '/ui/js/api.js';
+import { api, apiBase, adminSessionActive } from '/ui/js/api.js';
 import { hubBuild, buildLabel } from '/ui/js/build.js';
 import { backendName } from '/ui/js/player.js';
-import { setTextScale, textScale } from '/ui/js/theme.js';
-import { session, isLocked } from '/ui/js/state.js';
+import { refreshSharedTheme, tokens, setTextScale, textScale } from '/ui/js/theme.js';
+import { session, openExternal } from '/ui/js/state.js';
 import { langList } from '/ui/js/format.js';
 import { withAdultProof } from '/ui/js/profileedit.js';
 import { ensureSettingsAdmin, withSettingsAdmin } from '/ui/js/adminlock.js';
 import { pushHandler, popHandler } from '/ui/js/input.js';
+import { wireStrip } from '/ui/js/strips.js';
+import { themeScreen, themeSlot } from '/ui/js/components/screen.js';
+import { themeTemplates } from '/ui/js/components/screen-contract.js';
+import { scenixButton } from '/ui/js/components/button.js';
+import { settingsRow, settingsValue as value } from '/ui/js/components/settings-row.js';
+
 
 export function screen(ctx) {
-  const root = el('div', { class: 'screen settings' });
+  const root = themeScreen('settings', 'screen settings');
   const profile = ctx.profile || {};
   const manifest = ctx.manifest() || {};
   const caps = manifest.capabilities || {};
@@ -72,6 +45,13 @@ export function screen(ctx) {
   let sourceDirectoryType = '';
   let communityDirectoryQuery = '';
   let communityDirectoryType = '';
+  // What the sources themselves report. The hub already counts whether each source is answering, refusing
+  // or unreachable and how old the answers it serves are, so a household can read that instead of watching
+  // an empty shelf; `configureInfo` is the same source's own option path, masked until asked to reveal it.
+  // A hub that has not grown these routes yet answers 404, and every affordance below hides itself.
+  let shelfRows = [];            // /app/v1/addons/shelf → per-source state and answer ages
+  let discovered = null;         // /app/v1/addons/discover → listings installed sources publish
+  let discoverState = 'idle';    // idle | loading | ready | unavailable
   // Source directories can be much larger than the household's installed list.  Keep the first
   // interaction bounded: a remote never needs ninety focus stops created before it can choose one,
   // and a browser never needs to lay out every unfiltered card before the first frame paints.
@@ -79,54 +59,76 @@ export function screen(ctx) {
   let reviewedDirectoryVisible = SOURCE_DIRECTORY_PAGE_SIZE;
   let communityDirectoryVisible = SOURCE_DIRECTORY_PAGE_SIZE;
   let rowList = null;      // /app/v1/settings → rows, when this backend has any to offer
-  let liveInfo = null;     // /app/v1/settings → live {channels, groups}, the channel manager's data
+  let profileLiveAllowed = false; // The active profile may open its channel manager.
   let catalogOptions = null; // /app/v1/settings → catalogOptions, the material for owner-made categories
   let debridInfo = null;   // /app/v1/settings → debrid status: provider list, tokenSet, never the token
   let busy = false;
 
   let sections = [];       // the rail: one entry per section this hub can answer for, built on every paint
   let current = 0;         // which section the pane is showing
-  let currentSectionId = 'overview'; // preserve the owner’s place if an async write triggers a repaint
-  // Sources are a second-level destination, exactly as they are on the television: the entry lives in
-  // Access & safety, the household Settings PIN is asked before the pane opens, and the rail only
-  // carries the section once this visit has proved the PIN. That keeps a source list — addresses,
-  // tokens, packs — out of the everyday settings walk, where anyone holding the remote can see it.
-  let sourcesOpen = false;
+  const route = ctx.route();
+  let currentSectionId = route?.settingsSection || 'personal'; // preserve the owner’s place if an async write triggers a repaint
+  let householdOpen = route?.settingsHouseholdOpen === true;
   let diagOpen = false;    // the This Hub pane's advanced step; the readout costs a walk to reach otherwise
   let handler = null;      // the Back key, while this screen holds the stage
 
-  root.appendChild(el('div', { class: 'page-head' },
-    el('h1', { text: 'Settings' }),
-    el('div', { class: 'sub', text: 'What your hub is configured to do, and what this profile asks for inside it.' })));
+  const backButton = focus.focusable(scenixButton({
+    label: 'Back', kind: 'ghost', className: 'settings-back',
+    content: icon('back'), press: () => ctx.back(),
+  }));
+  root.appendChild(themeSlot(root, 'header', el('header', { class: 'page-head settings-head' },
+    backButton, el('h1', { text: 'Settings' }))));
 
-  // The compact control header: which area this is, what it currently holds, and
-  // the trust state of the household. It is not a control — the remote never has
-  // to land on it — and it repaints with the section, the way the television's
-  // own header strip does, so the eye never has to check back left.
-  const strip = el('div', { class: 'context-strip', 'aria-hidden': 'true' },
-    el('span', { class: 'ctx-scope' }),
-    el('span', { class: 'ctx-summary' }),
-    el('span', { class: 'ctx-state' }));
-  root.appendChild(strip);
-  paintContextStrip();
-
-  // The rail never scrolls away with its section: the two panes are columns of a grid that fills the
-  // screen, and only the right pane scrolls when a section runs long. The ring enters on the rail, so
-  // the first key a viewer presses is Down through the list of things they came to change.
-  const rail = el('div', { class: 'settings-rail', 'data-nav': 'v' });
-  const pane = el('div', { class: 'settings-pane' });
+  const compact = window.matchMedia('(max-width: 760px)');
+  const rail = el('div', {
+    class: 'settings-rail', role: 'tablist', 'aria-label': 'Settings sections',
+    'aria-orientation': 'horizontal', 'data-nav': 'h',
+  });
+  const pane = themeSlot(root, 'rows', el('section', {
+    class: 'settings-pane', id: 'settings-panel', role: 'tabpanel',
+  }));
   root.appendChild(el('div', { class: 'settings-shell' }, rail, pane));
-  pane.appendChild(el('div', { class: 'row-err' }, el('span', { text: 'Reading this hub’s configuration…' })));
+  const railStrip = wireStrip(rail);
+
+  function syncSettingsLayout() {
+    root.dataset.settingsLayout = 'tabs';
+    root.dataset.settingsFamily = tokens().pack?.homeLayout || 'classic';
+    railStrip.refresh();
+    if (rail.children[current]) railStrip.reveal(rail.children[current]);
+  }
+
+  syncSettingsLayout();
+  compact.addEventListener('change', syncSettingsLayout);
+  const syncDOMFocus = (event) => {
+    const control = event.target.closest('[data-f]');
+    const active = focus.getFocus();
+    if (focus.scopeDepth() > 1) {
+      const next = focus.candidates()[0];
+      if (next === active) active?.focus({ preventScroll: true });
+      else if (next) focus.focusDefault(next);
+      return;
+    }
+    if (control && control !== active) focus.setFocus(control, { source: 'keyboard', scroll: false });
+  };
+  root.addEventListener('focusin', syncDOMFocus);
+  pane.appendChild(el('div', { class: 'row-err', role: 'status' }, el('span', { text: 'Reading this hub’s configuration…' })));
 
   // The rail is a selector, not a queue: the pane must always answer to the name the ring is on, or
-  // walking Down past "Watching" while its playback or live-TV rows sit under another label reads as a
-  // broken page. So the section
+  // walking across tabs while another panel remains visible reads as a broken page. So the section
   // switches the moment the ring lands on a rail item — the same rule every TV settings menu follows,
   // and why the ring never waits for an Enter the viewer has no reason to press.
   // The engine's own focus listener is the hook, not the DOM `focusin` event: the engine moves the ring
   // through setFocus, and a document that has lost browser focus (a backgrounded webview) moves
   // activeElement without ever firing focusin — the pane would then stop answering the rail.
-  const onRailFocus = focus.onFocus((node) => {
+  const onSettingsFocus = focus.onFocus((node, source) => {
+    if (node && source !== 'pointer' && pane.contains(node)) {
+      const scroller = compact.matches ? root : pane;
+      const view = scroller.getBoundingClientRect();
+      const row = node.getBoundingClientRect();
+      const top = (compact.matches ? Math.max(view.top, rail.getBoundingClientRect().bottom) : view.top) + 6;
+      if (row.top < top) scroller.scrollTop -= top - row.top;
+      else if (row.bottom > view.bottom - 6) scroller.scrollTop += row.bottom - view.bottom + 6;
+    }
     const b = node && node.closest ? node.closest('.sitem') : null;
     if (!b || !rail.contains(b)) return;
     const i = Array.prototype.indexOf.call(rail.children, b);
@@ -140,15 +142,9 @@ export function screen(ctx) {
     if (note) g.appendChild(el('p', { class: 'note', text: note }));
     return g;
   }
-  // A row is its own nav band, walked horizontally: Left/Right moves across its controls, and every
-  // Up/Down leaves the band for the row above or below (bandStep walks bands in document order). That
-  // keeps the ring from drifting along a chip line or leaking into the rail column.
   function line(label, note) {
-    const li = el('div', { class: 'li', 'data-nav': 'h' },
-      el('div', {}, el('span', { text: label }), note ? el('span', { class: 'note', text: note }) : null));
-    return li;
+    return settingsRow({ label, note, interactive: false });
   }
-  function value(text) { return el('span', { class: 'lv', text: String(text == null ? '—' : text) }); }
   /** Write a row's value and let it mark the change: a short pop, so a saved number is visibly the
    *  same number the dial just held rather than new text that appeared somewhere. */
   function setLv(b, text) {
@@ -159,24 +155,8 @@ export function screen(ctx) {
     b.__lv.classList.add('bump');
   }
 
-  /**
-   * The whole list item as one focusable button: name on the left, current value on the right, a chevron
-   * saying "OK opens something". One ring stop per row is the point — a remote aims at words, not at a
-   * 64-pixel switch parked in their corner.
-   */
-  function rowShell(label, note, { valueText = null, chev = true, role = null, checked = null } = {}) {
-    const attrs = { class: 'li act', type: 'button', 'data-nav': 'h' };
-    if (role) { attrs.role = role; attrs['aria-checked'] = checked ? 'true' : 'false'; }
-    const b = el('button', attrs,
-      el('div', { class: 'ltext' },
-        el('span', { class: 'lname', text: label }),
-        note ? el('span', { class: 'note', text: note }) : null));
-    let lv = null;
-    if (valueText !== null) { lv = value(valueText); b.appendChild(lv); }
-    if (chev) b.appendChild(el('span', { class: 'chev' }, icon('chevRight')));
-    focus.focusable(b);
-    b.__lv = lv;
-    return b;
+  function rowShell(label, note, { valueText = null, chev = true, role, checked } = {}) {
+    return settingsRow({ label, note, valueText, chevron: chev, role, checked });
   }
 
   /** A row whose OK runs something directly — opens a dialog, navigates, or performs one verb. */
@@ -187,15 +167,10 @@ export function screen(ctx) {
     return b;
   }
 
-  /**
-   * One value out of a fixed list — every number setting, the quality cap, the debrid provider.
-   * The row shows what it is; OK opens the dial the remote actually turns: the value large in the
-   * middle, Up/Down on the remote (or the arrows under the ring) moving it, OK saving, Back cancelling.
-   * Nothing is written until OK, so walking past a wrong value costs nothing.
-   */
+  /** Choose a value from the same one-column picker the TV opens. */
   function pickRow(parent, label, note, options, currentVal, labelFor, write, fmt) {
-    const show = (v) => (fmt ? fmt(v) : String(labelFor ? labelFor(v) : v));
-    if (!write) {
+    const show = (v) => fmt ? fmt(v) : String(labelFor ? labelFor(v) : v);
+    if (!write || !options.length) {
       const li = line(label, note);
       li.appendChild(value(show(currentVal)));
       parent.appendChild(li);
@@ -203,58 +178,36 @@ export function screen(ctx) {
     }
     const b = rowShell(label, note, { valueText: show(currentVal) });
     b.onclick = () => {
-      const values = options.slice();
-      let i = values.indexOf(currentVal);
-      if (i < 0) {
-        const near = values.findIndex((v) => Number(v) >= Number(currentVal));
-        i = near < 0 ? Math.max(0, values.length - 1) : near;
-        if (Number.isNaN(Number(currentVal)) && currentVal == null) i = Math.floor(values.length / 2);
+      if (busy) return;
+      const box = themeSlot(root, 'picker', el('div', { class: 'mbox actions settings-picker' },
+        el('h2', { text: label })));
+      const list = el('div', { class: 'alist', 'data-nav': 'v' });
+      let selected = null;
+      for (const option of options) {
+        const active = Object.is(option, currentVal);
+        const row = settingsRow({
+          label: show(option), valueText: active ? 'Current' : null, chevron: false,
+        });
+        if (active) {
+          row.classList.add('on');
+          row.setAttribute('aria-current', 'true');
+          selected = row;
+        }
+        row.onclick = () => {
+          if (busy) return;
+          ctx.closeModals();
+          if (active) return;
+          setLv(b, show(option));
+          write(option);
+        };
+        list.appendChild(row);
       }
-      const box = el('div', { class: 'mbox wheel' },
-        el('h2', { text: label }),
-        note ? el('p', { class: 'wnote', text: note }) : null,
-        el('div', { class: 'wdial' },
-          (() => { const u = el('button', { class: 'warrow', type: 'button', 'aria-label': 'Higher' }, icon('chevUp')); focus.focusable(u); u.onclick = () => move(1); return u; })(),
-          (() => { const v = el('button', { class: 'wval', type: 'button' }); focus.focusable(v); v.onclick = () => commit(); return v; })(),
-          (() => { const d = el('button', { class: 'warrow', type: 'button', 'aria-label': 'Lower' }, icon('chevDown')); focus.focusable(d); d.onclick = () => move(-1); return d; })()),
-        el('p', { class: 'whint', text: 'Up and Down change it · OK saves · Back cancels' }));
-      const wval = box.querySelector('.wval');
-      const paintVal = () => {
-        wval.textContent = show(values[i]);
-        wval.setAttribute('aria-label', `${label}: ${show(values[i])}`);
-        // The number itself marks every step: it re-pops as it changes, so turning the dial has a
-        // tick you can see instead of silent text swapping in place.
-        wval.classList.remove('pop');
-        void wval.offsetWidth;
-        wval.classList.add('pop');
-      };
-      const move = (d) => {
-        const j = Math.min(values.length - 1, Math.max(0, i + d));
-        if (j === i) return;
-        i = j;
-        paintVal();
-      };
-      const commit = () => {
-        // A prior write may still be waiting on the Hub or a Settings-PIN prompt.  Do not let a
-        // second dial selection paint an unconfirmed value while that first result is pending.
-        if (busy) { ctx.closeModals(); return; }
-        ctx.closeModals();
-        setLv(b, show(values[i]));
-        write(values[i]);
-      };
-      // The dial answers to the D-pad before anything else on the stage does: Up/Down move the value
-      // wherever the ring happens to be inside the box, and OK means "save" — not "click whatever is
-      // focused". Escape falls through to the modal's own handler, which closes without writing: cancel.
-      const lane = (e, key) => {
-        if (key === 'ArrowUp') { move(1); return true; }
-        if (key === 'ArrowDown') { move(-1); return true; }
-        if (key === 'Enter' || key === 'NumpadEnter' || key === ' ') { commit(); return true; }
-        return false;
-      };
-      paintVal();
-      ctx.mountModal(box, () => popHandler(lane));
-      pushHandler(lane);
-      focus.focusDefault(wval);
+      const cancel = focus.focusable(scenixButton({
+        label: 'Cancel', kind: 'ghost', press: () => ctx.closeModals(),
+      }));
+      box.append(list, el('div', { class: 'mfoot' }, cancel));
+      ctx.mountModal(box, () => focus.focusDefault(b));
+      focus.focusDefault(selected || list.firstElementChild);
     };
     parent.appendChild(b);
     return b;
@@ -280,7 +233,7 @@ export function screen(ctx) {
     const b = rowShell(label, note, { valueText: summary() });
     b.onclick = () => {
       const chosen = selected.slice();
-      const box = el('div', { class: 'mbox check' },
+      const box = el('div', { class: 'mbox check', 'data-slot': 'picker' },
         el('h2', { text: label }),
         note ? el('p', { class: 'wnote', text: note }) : null,
         el('div', { class: 'wlist', 'data-nav': 'v' }));
@@ -332,7 +285,7 @@ export function screen(ctx) {
   function actionRow(parent, label, note, { valueText = null, actions }) {
     const b = rowShell(label, note, { valueText });
     b.onclick = () => {
-      const box = el('div', { class: 'mbox actions' },
+      const box = el('div', { class: 'mbox actions', 'data-slot': 'picker' },
         el('h2', { text: label }),
         note ? el('p', { class: 'wnote', text: note }) : null,
         el('div', { class: 'alist', 'data-nav': 'v' }));
@@ -385,14 +338,16 @@ export function screen(ctx) {
       // Turning the dark-red zone on is an adult act on this hub, not a checkbox a child can flip.
       // The hub is asked first; only its refusal makes us ask for an adult PIN, and the same call is
       // repeated with the proof. Every other preference is a normal write.
-      if (patch.xxxEnabled === true) {
-        const out = await withAdultProof(ctx, 'turn adult titles on',
-          (extra) => api.savePrefs(profile.id, Object.assign({}, prefs, patch, extra)));
-        ok = out !== null;
-      } else {
-        await api.savePrefs(profile.id, Object.assign({}, prefs, patch));
+      const saved = patch.xxxEnabled === true
+        ? await withAdultProof(ctx, 'turn adult titles on',
+          (extra) => api.savePrefs(profile.id, { ...patch, ...extra }))
+        : await api.savePrefs(profile.id, patch);
+      ok = saved !== null;
+      if (patch.appearance) {
+        ok = ok && Object.entries(patch.appearance).every(([key, value]) => saved?.prefs?.appearance?.[key] === value);
       }
-      if (ok) { Object.assign(prefs, patch); ctx.toast('Saved for this profile'); }
+      if (ok) { Object.assign(prefs, saved?.prefs || patch); ctx.toast('Saved for this profile'); }
+      else if (patch.appearance) ctx.toast('The Hub did not confirm this profile’s appearance');
     } catch (e) {
       ok = false;
       ctx.toast(e && e.status === 403 ? 'An adult PIN is needed for that' : 'The hub would not take that change');
@@ -410,18 +365,18 @@ export function screen(ctx) {
     let saved = null;
     try {
       saved = await withSettingsAdmin(ctx,
-        () => api.saveSettings({ settings: next }), setting && setting.lock);
+        () => api.saveSettings({ settings: patch }), setting && setting.lock);
       if (saved === null) { ok = false; cancelled = true; }
     }
     catch (e) {
       // Older builds accept the object flat rather than wrapped in `settings`.
       try {
-        saved = await withSettingsAdmin(ctx, () => api.saveSettings(next), setting && setting.lock);
+        saved = await withSettingsAdmin(ctx, () => api.saveSettings(patch), setting && setting.lock);
         if (saved === null) { ok = false; cancelled = true; }
       } catch (e2) { ok = false; }
     }
     if (ok) {
-      setting = next;
+      setting = saved && saved.settings ? saved.settings : next;
       // The PUT reply carries the resolver's fresh status (provider, tokenSet, note). Using it keeps the
       // explanation under the switch from saying "no token stored" after a token was just saved.
       if (saved && saved.debrid) debridInfo = saved.debrid;
@@ -459,84 +414,40 @@ export function screen(ctx) {
    * opacity only, the same language the rest of the product moves in.
    */
   function selectSection(i, { refocus = false } = {}) {
-    if (!sections[i]) return;
+    const section = sections[i];
+    if (!section) return;
+    const changedSection = currentSectionId !== section.id;
     current = i;
-    currentSectionId = sections[i].id;
+    currentSectionId = section.id;
+    if (route) route.settingsSection = section.id;
     for (let k = 0; k < rail.children.length; k++) {
       const selected = k === i;
       rail.children[k].classList.toggle('on', selected);
       rail.children[k].setAttribute('aria-selected', selected ? 'true' : 'false');
+      rail.children[k].tabIndex = selected ? 0 : -1;
     }
+    // On a phone the strip is narrower than the section list; the pill the pane is answering for has to be
+    // the one the viewer can see, not one clipped at the edge.
+    railStrip.refresh();
+    if (rail.dataset.nav === 'h') railStrip.reveal(rail.children[i]);
     // The section itself is not a nav band: a band that spans the whole pane walks members in document
     // order, which reads as Down moving sideways along a chip line. Each row carries its own small band
     // (`data-nav="h"` on the row button), and bandStep between those bands is the row-by-row walk the
     // remote needs.
     pane.textContent = '';
+    pane.setAttribute('aria-labelledby', rail.children[i].id);
     const node = el('div', { class: 'settings-section' });
-    // The pane names itself the way every TV menu does — section title and its mark at the head of the
-    // list — so the eye confirms the selection without checking back to the rail each time.
-    node.appendChild(el('div', { class: 'pane-head' },
-      icon(sections[i].icon), el('h2', { text: sections[i].title })));
-    sections[i].build(node);
+    section.build(node);
+    for (const control of node.querySelectorAll('[data-f]:not(:disabled)')) control.tabIndex = 0;
     pane.appendChild(node);
-    // Rows rise in sequence as a section enters: the same staggered fade the home shelves use, so the
-    // pane arrives as a stack of things rather than a wall that pops into being all at once.
-    // Directory entries can be a large remote catalogue. They render at final geometry: staging the
-    // first fourteen cards made a D-pad switch look like a late, uneven list on lower-memory TVs.
-    const movers = node.querySelectorAll('.pane-head, .sgroup > h3, .li:not(.source-directory-card)');
-    for (let k = 0; k < movers.length && k < 14; k++) {
-      movers[k].classList.add('rise');
-      movers[k].style.animationDelay = `${Math.min(420, k * 35)}ms`;
-    }
     pane.scrollTop = 0;
+    if (compact.matches && changedSection) root.scrollTop = 0;
     if (refocus) focus.focusDefault(rail.children[i]);
-    paintContextStrip();
-  }
-
-  /**
-   * The header strip is the section map: scope, what the area currently holds,
-   * and the trust state. Every value is read from state the page already
-   * loaded; nothing new is fetched, and nothing here can be pressed.
-   */
-  function paintContextStrip() {
-    const scopeEl = strip.querySelector('.ctx-scope');
-    const summaryEl = strip.querySelector('.ctx-summary');
-    const stateEl = strip.querySelector('.ctx-state');
-    if (!scopeEl) return;
-    const locked = !!(setting && setting.lock && setting.lock.enabled);
-    const isKid = profile && profile.kind === 'kids';
-    const backend = caps.preview === true ? 'Local preview'
-      : backendName() === 'native' ? 'This TV' : 'Hub';
-    const firstName = (list) => (Array.isArray(list) && list[0] ? (names[list[0]] || list[0]) : '—');
-    const audio = prefs ? firstName(prefs.audioLanguages) : '—';
-    const subs = prefs ? firstName(prefs.subtitleLanguages) : '—';
-    const quality = prefs && prefs.qualityCap != null ? String(prefs.qualityCap) : 'auto';
-    const selectedTheme = themeChoices.find((choice) => choice.id === (setting && setting.theme));
-    const themeName = (selectedTheme && selectedTheme.name) || (setting && setting.theme) || 'Default';
-    const hidden = new Set(((setting && setting.rows && setting.rows.hidden) || []));
-    const visibleRows = rowList ? rowList.filter((entry) => !hidden.has(entry.id)).length : 0;
-    const pinState = locked ? 'PIN ON' : 'PIN OFF';
-    const map = {
-      overview: ['SETTINGS', `Audio ${audio} · ${backend}`, isKid ? 'CHILD PROFILE' : pinState],
-      watching: ['PROFILE PLAYBACK', `Audio ${audio} · Subtitles ${subs}`, quality],
-      appearance: ['THIS TV', themeName, String(profile.name || 'Default profile')],
-      home: ['HOME ROWS', `${visibleRows} visible`, 'ADMIN'],
-      sources: ['HUB SOURCES', backend, 'ADMIN'],
-      household: ['SHARED HOUSEHOLD', 'Library, live TV and profiles', locked ? 'PIN ON' : 'ADMIN'],
-      access: ['ACCESS & SAFETY', 'Administrator settings', pinState],
-      hub: ['THIS HUB', backend, 'ADMIN'],
-    };
-    const id = sections[current] && sections[current].id;
-    const entry = map[id] || ['SETTINGS', backend, isKid ? 'CHILD PROFILE' : pinState];
-    scopeEl.textContent = entry[0];
-    summaryEl.textContent = entry[1];
-    stateEl.textContent = entry[2];
   }
 
   function paint() {
     const previousSectionId = currentSectionId;
     sections = availableSections();
-    if (!sections.length) sections = [{ id: 'overview', icon: 'home', title: 'Overview', build: buildOverview }];
     const kept = sections.findIndex((section) => section.id === previousSectionId);
     current = kept >= 0 ? kept : 0;
 
@@ -545,9 +456,10 @@ export function screen(ctx) {
       const s = sections[i];
       const b = el('button', {
         class: `sitem${i === current ? ' on' : ''}`, type: 'button',
-        role: 'tab', 'aria-selected': i === current ? 'true' : 'false',
-        onclick: () => selectSection(i),
-      }, icon(s.icon), el('span', { text: s.title }));
+        id: 'settings-section-' + s.id, role: 'tab', 'aria-controls': pane.id,
+        'aria-selected': i === current ? 'true' : 'false',
+        onclick: () => { if (current !== i) selectSection(i); },
+      }, s.title);
       focus.focusable(b);
       rail.appendChild(b);
     }
@@ -560,121 +472,124 @@ export function screen(ctx) {
     if (!had || !had.isConnected || !root.contains(had)) focus.focusDefault(rail.children[current]);
   }
 
-  /** Sections appear only where the hub answered something. An empty rail item is a dead key. */
   function availableSections() {
-    const canHub = !!caps.settingsAdmin;
-    const list = [{ id: 'overview', icon: 'home', title: 'Overview', build: buildOverview }];
-    if (prefs || (setting && setting.live)) list.push({ id: 'watching', icon: 'play', title: 'Watching', build: buildWatching });
-    // Appearance is always present: even a hub that reports no shared themes still has the browser's own
-    // Text size, which is the same control the television keeps beside its theme.
-    list.push({ id: 'appearance', icon: 'sliders', title: 'Appearance', build: buildAppearance });
-    const hasRows = !!(rowList && rowList.length && caps.settingsAdmin);
-    const hasCats = !!(setting && canHub && (Array.isArray(catalogOptions) || Array.isArray(setting.categories)));
-    if (hasRows || hasCats) list.push({ id: 'home', icon: 'home', title: 'Home', build: buildHome });
-    // Sources joins the rail only after Access & safety has proved the household PIN this visit. Until
-    // then the entry is the row inside Access, which is the only way in — a source list is not part of
-    // the everyday walk through settings.
-    if (caps.addonAdmin && sourcesOpen) list.push({ id: 'sources', icon: 'list', title: 'Sources', build: buildSources });
-    const hasHouse = !!caps.profileEdit || !!(setting && setting.debrid);
-    if (hasHouse) list.push({ id: 'household', icon: 'user', title: 'Household', build: buildHousehold });
-    if (setting && canHub) list.push({ id: 'access', icon: 'lock', title: 'Access & safety', build: buildAccess });
-    list.push({ id: 'hub', icon: 'gear', title: 'This Hub', build: buildHub });
-    return list;
-  }
-
-  /** A summary is useful only when it can take the owner to the setting it describes. */
-  function openSection(id) {
-    const target = sections.findIndex((section) => section.id === id);
-    if (target >= 0) selectSection(target, { refocus: true });
-  }
-
-  function buildOverview(parent) {
-    const g = group('At a glance', 'The household backend, profile, sources, and theme in one quiet place. Nothing on this page changes a setting.');
-    const backend = caps.preview === true ? 'Local preview'
-      : backendName() === 'native' ? 'This TV' : 'Hub';
-    const backendRow = line('Backend', 'Where this browser is getting its library and household settings.');
-    backendRow.appendChild(value(backend));
-    g.appendChild(backendRow);
-
-    const profileRow = line('Watching as', 'The active profile controls safe content and playback preferences.');
-    profileRow.appendChild(value(profile.name || 'Default profile'));
-    g.appendChild(profileRow);
-
-    const activeSources = (installed || []).filter((source) => source && source.enabled !== false).length;
-    const sourceRow = line('Sources', 'Only enabled sources can contribute titles or streams.');
-    sourceRow.appendChild(value(`${activeSources} active`));
-    g.appendChild(sourceRow);
-
-    const selectedTheme = themeChoices.find((theme) => theme.id === (setting && setting.theme));
-    const themeRow = line('Theme', 'The same registered theme contract is used by compatible screens.');
-    themeRow.appendChild(value((selectedTheme && selectedTheme.name) || (setting && setting.theme) || 'Default'));
-    g.appendChild(themeRow);
-    parent.appendChild(g);
-
-    const shortcuts = group('Quick links', 'Open the part of the control centre you came to manage.');
-    let shortcutCount = 0;
-    const addShortcut = (id, label, note, valueText) => {
-      if (sections.some((section) => section.id === id)) {
-        openRow(shortcuts, label, note, () => openSection(id), { valueText });
-        shortcutCount += 1;
-      }
+    const build = {
+      personal: buildPersonal,
+      household: buildHousehold,
+      sources: buildSources,
+      hub: (parent) => { if (guardHousehold(parent)) buildHub(parent); },
+      advanced: (parent) => {
+        if (!guardHousehold(parent)) return;
+        buildAccess(parent);
+        if (prefs?.xxxEnabled !== undefined) {
+          const content = group('Content access');
+          toggle(content, 'Include adult titles', 'Show adult titles in this profile’s shelves and search.',
+            !!prefs.xxxEnabled, caps.prefsEdit ? (value) => writePrefs({ xxxEnabled: value }) : null);
+          parent.appendChild(content);
+        }
+        buildPlaybackDisclosure(parent);
+      },
     };
-    addShortcut('watching', 'Playback and live TV', 'Audio, subtitles, quality, buffering, and channels.', 'Open');
-    addShortcut('appearance', 'Appearance', 'Select a shared visual theme for compatible devices.', 'Open');
-    addShortcut('sources', 'Sources', 'Discover, install, and manage the sources this Hub can use.', 'Open');
-    addShortcut('household', 'Household', 'Profiles, kids safety, and household-wide account choices.', 'Open');
-    addShortcut('access', 'Access & safety', 'Protect settings and profile changes with the household PIN.', 'Open');
-    addShortcut('hub', 'This Hub', 'Hub identity, cache, maintenance, and diagnostics.', 'Open');
-    if (shortcutCount) parent.appendChild(shortcuts);
+    return themeTemplates.settings.presentation.sections.map(({ id, label }) => ({
+      id, title: label, build: build[id],
+    }));
   }
 
-  function buildWatching(parent) {
-    buildPlayback(parent);
-    buildLive(parent);
+  function guardHousehold(parent) {
+    if (profile.kind !== 'adult' || !caps.settingsAdmin) {
+      parent.appendChild(el('p', { class: 'note', text: 'Switch to an adult profile to manage household settings.' }));
+      return false;
+    }
+    if (!setting) {
+      parent.appendChild(el('p', { class: 'note', text: 'Household settings are unavailable.' }));
+      return false;
+    }
+    const lock = setting.lock || {};
+    if (householdOpen && adminSessionActive()) return true;
+    const needsSetup = lock.pinSet !== true && lock.enabled !== true;
+    const panel = group('Household settings');
+    openRow(panel, 'Open household settings', 'Sources, Home shelves, network and advanced controls.', async () => {
+      if (needsSetup) {
+        const fresh = await ctx.enterSettingsPin('Choose a 4 to 8 digit Settings PIN');
+        if (!fresh || !root.isConnected) return;
+        try { await saveSettingsLock({ enabled: true, pin: fresh }, 'Settings PIN saved'); }
+        catch (error) { ctx.toast(lockError(error, 'The hub would not store that Settings PIN')); return; }
+      }
+      const currentLock = setting.lock || lock;
+      if (currentLock.enabled === true
+        && !await ensureSettingsAdmin(ctx, currentLock, 'Enter the household Settings PIN')) return;
+      if (currentLock.enabled !== true && currentLock.pinSet === true) {
+        const pin = await ctx.enterSettingsPin('Enter the household Settings PIN');
+        if (!pin) return;
+        try {
+          const answer = await api.unlockSettings(pin);
+          if (!answer || answer.ok === false) { ctx.toast('That Settings PIN is not right'); return; }
+        } catch { ctx.toast('That Settings PIN could not be verified'); return; }
+      }
+      if (!root.isConnected) return;
+      householdOpen = true;
+      if (route) route.settingsHouseholdOpen = true;
+      paint();
+      if (caps.addonAdmin) refreshCommunityDirectory({ quiet: true });
+    }, { valueText: needsSetup ? 'Set a PIN' : 'PIN protected' });
+    parent.appendChild(panel);
+    return false;
+  }
 
-    // The television's Watching pane ends with the two household shortcuts a person reaches for while
-    // tuning playback: what Home shows, and who is watching. The web keeps them in the same place and
-    // the same order, so a person who learned one settings screen can walk the other.
-    const g = group('Home and people', 'The same shortcuts the television puts under Watching: what the home screen shows, and which person is watching.');
-    if (rowList && rowList.length && sections.some((section) => section.id === 'home')) {
-      const hidden = new Set(((setting && setting.rows && setting.rows.hidden) || []));
-      const visible = rowList.filter((entry) => !hidden.has(entry.id)).length;
-      openRow(g, 'Home shelves', 'Show, hide or reorder the rows the home screen draws.',
-        () => openSection('home'), { valueText: `${visible} of ${rowList.length} shown` });
+  function buildPersonal(parent) {
+    buildAppearance(parent);
+    buildPlayback(parent);
+    const people = group('Profiles & kids');
+    if (caps.profileEdit && profile.kind === 'adult') {
+      openRow(people, 'People', 'Add, rename or change who is watching.', () => ctx.navigate('manage'));
     }
-    if (Array.isArray(session.profiles) && session.profiles.length
-      && sections.some((section) => section.id === 'household')) {
-      openRow(g, 'People profiles', 'Add, rename or change who is watching.',
-        () => openSection('household'),
-        { valueText: `${session.profiles.length} ${session.profiles.length === 1 ? 'person' : 'people'}` });
-    }
-    if (g.querySelector('.li')) parent.appendChild(g);
+    openRow(people, 'Switch person', 'Change the active profile.', () => ctx.navigate('profiles'),
+      { valueText: profile.name || null });
+    parent.appendChild(people);
   }
 
   function buildAppearance(parent) {
-    if (themeChoices.length) {
-      const g = group('Theme', 'Choose a look this browser and connected TV both ship. TV-only layouts stay on that television.');
-      pickRow(g, 'Theme', 'Only layouts with synchronized shared tokens appear here. Changing it reloads the browser.', themeChoices.map((theme) => theme.id),
-        (setting && setting.theme) || 'scenix-dark',
-        (id) => { const theme = themeChoices.find((choice) => choice.id === id); return theme ? theme.name : id; },
-        async (id) => {
-          // A refresh is how the web shell applies a new token file. It must follow the Hub's
-          // acknowledgement, never a cancelled PIN pad or a rejected TV-only choice.
-          if (await writeSettings({ theme: id })) window.location.reload();
-        });
-      parent.appendChild(g);
+    const g = group('Appearance');
+    if (themeChoices.length && prefs && caps.prefsEdit) {
+      const labelFor = (id) => themeChoices.find((choice) => choice.id === id)?.name || id;
+      const currentTheme = tokens().id || (setting && setting.theme);
+      const trigger = openRow(g, 'Theme', 'Sets the look for this profile on compatible screens.', () => {
+        if (busy) return;
+        const box = themeSlot(root, 'picker', el('div', { class: 'mbox actions theme-picker' },
+          el('h2', { text: 'Choose a theme' })));
+        const list = el('div', { class: 'alist', 'data-nav': 'v' });
+        let selected = null;
+        for (const theme of themeChoices) {
+          const active = theme.id === currentTheme;
+          const row = openRow(list, theme.name, '', async () => {
+            ctx.closeModals();
+            if (active || !await writePrefs({ appearance: { theme: theme.id } })) return;
+            await refreshSharedTheme(() => root.isConnected && session.profile?.id === profile.id);
+            if (!root.isConnected) return;
+            if (tokens().id !== theme.id) ctx.toast('Saved. Reopen Scenix to load the theme.');
+            root.__themeChanged(tokens().id);
+          }, { valueText: active ? 'Current' : null });
+          if (active) selected = row;
+        }
+        box.appendChild(list);
+        ctx.mountModal(box, () => focus.focusDefault(trigger));
+        focus.focusDefault(selected || list.querySelector('button'));
+      }, { valueText: labelFor(currentTheme || 'Default') });
     }
 
-    // The television's Appearance pane has a Readability group under Theme. The web carries the same
+    // The one scale factor the shell uses. The web carries the same
     // control because it drives the same thing — `--s`, the one scale factor every length in the shell
-    // is derived from — so type, tiles and gaps grow together. The choice is kept on this device.
-    const g2 = group('Readability', 'Make everything bigger or smaller on this browser. It grows type, tiles and gaps together, the way the television’s zoom does, and stays on this device.');
-    pickRow(g2, 'Text size', 'The size of every word and control on this browser.',
+    // is derived from — so type, tiles and gaps grow together.
+    pickRow(g, 'Interface size', 'Scales text, tiles and controls for this profile.',
       [1, 1.15, 1.3, 1.5], textScale(),
       (v) => `${Math.round(Number(v) * 100)}%`,
-      (v) => { setTextScale(v); paint(); },
+      prefs && caps.prefsEdit ? async (v) => {
+        if (!await writePrefs({ appearance: { textScale: v } }) || !root.isConnected) return;
+        setTextScale(v);
+        paint();
+      } : null,
       (v) => `${Math.round(Number(v) * 100)}%`);
-    parent.appendChild(g2);
+    parent.appendChild(g);
   }
 
   /* -------------------------------------------------------------- access */
@@ -693,7 +608,7 @@ export function screen(ctx) {
     return out;
   }
 
-  /** The household lock belongs in a small, explicit Access & safety section rather than diagnostics. */
+  /** The household lock is an Advanced control on both targets. */
   function buildAccess(parent) {
     if (!setting || !canHubSetting()) return;
     const lock = setting.lock || { enabled: false, pinSet: false };
@@ -759,98 +674,89 @@ export function screen(ctx) {
     }
     parent.appendChild(g);
 
-    // Sources live behind the same lock the television puts in front of them. The row is always here
-    // for an owner to see (it is how the PIN is discovered), but pressing it asks the household PIN
-    // first and only then opens the pane — add-ons, source packs and direct copies are addresses and
-    // tokens, not a shelf a child should be able to browse from the couch.
-    if (caps.addonAdmin) {
-      const active = (installed || []).filter((source) => source && source.enabled !== false).length;
-      const lockNow = (setting && setting.lock) || { enabled: false, pinSet: false };
-      const hasPin = lockNow.enabled === true || lockNow.pinSet === true;
-      const gS = group('Sources',
-        'Add-ons, reviewed and community directories, owner source packs and direct copies. The household Settings PIN is asked before the list opens.');
-      openRow(gS, 'Sources',
-        'Discover, install, enable or remove the sources this hub reads.',
-        async () => {
-          if (!hasPin) {
-            // No PIN yet means no one to ask. Creating one here is what the television does before
-            // its Sources rows appear: the directory is a household control, not a shelf a child can
-            // browse because the household never got round to setting a number.
-            const fresh = await ctx.enterSettingsPin('Choose a 4 to 8 digit Settings PIN to protect Sources');
-            if (!fresh) return;
-            try { await saveSettingsLock({ enabled: true, pin: fresh }, 'Settings lock turned on; Sources is now protected'); }
-            catch (error) { ctx.toast(lockError(error, 'The hub would not store that Settings PIN')); return; }
-          } else if (!await ensureSettingsAdmin(ctx, lockNow, 'Enter the Settings PIN to manage sources')) {
-            return;
-          }
-          sourcesOpen = true;
-          paint();
-          openSection('sources');
-        },
-        { valueText: sourcesOpen ? 'Open' : (hasPin ? `${active} active · PIN` : 'Set a PIN') });
-      parent.appendChild(gS);
-    }
   }
 
   /* ------------------------------------------------------------------ paint */
 
   function buildPlayback(parent) {
+    const g = group('Play & display');
     const canPrefs = !!caps.prefsEdit;
-    if (!prefs) return;
-
-    const g = group('Quality and size', 'Ceilings this profile asks the hub to keep to. They narrow which copies are offered, not what the hub can find.');
-    if (Array.isArray(prefs.qualityLevels) && prefs.qualityLevels.length) {
-      const words = { auto: 'Let the hub choose' };
-      pickRow(g, 'Quality', 'The best copy the player is offered. The hub still drops to a smaller one if the line cannot carry it.',
-        prefs.qualityLevels, prefs.qualityCap == null ? 'auto' : prefs.qualityCap,
-        (o) => words[o] || o, canPrefs ? (v) => writePrefs({ qualityCap: v }) : null);
-      if (!canPrefs) g.appendChild(el('p', { class: 'note', text: 'This hub lets a browser read its settings but not change them.' }));
+    if (prefs) {
+      const chosen = [...(prefs.audioLanguages || []), ...(prefs.subtitleLanguages || [])];
+      const byLabel = new Map();
+      for (const k of Object.keys(names)) {
+        const label = names[k] || k;
+        const held = byLabel.get(label);
+        if (!held || (!chosen.includes(held) && chosen.includes(k))) byLabel.set(label, k);
+      }
+      const langKeys = [...byLabel.values()];
+      if (langKeys.length) {
+        multiRow(g, 'Audio language', 'Which audio languages to look for first.',
+          langKeys, prefs.audioLanguages || [], (k) => names[k] || k,
+          canPrefs ? (list) => writePrefs({ audioLanguages: list }) : null);
+        multiRow(g, 'Subtitles', 'Preferred subtitle languages.',
+          langKeys, prefs.subtitleLanguages || [], (k) => names[k] || k,
+          canPrefs ? (list) => writePrefs({ subtitleLanguages: list }) : null);
+      }
+      if (Array.isArray(prefs.qualityLevels) && prefs.qualityLevels.length) {
+        const words = { auto: 'Auto', '4k': 'Up to 4K' };
+        pickRow(g, 'Video quality', 'Highest allowed resolution.',
+          prefs.qualityLevels, prefs.qualityCap ?? 'auto',
+          (v) => words[v] || `Up to ${v}`, canPrefs ? (v) => writePrefs({ qualityCap: v }) : null);
+      }
     }
+    buildLive(g, false, true);
+    if (g.querySelector('.li')) parent.appendChild(g);
+  }
+
+  function buildPlaybackDisclosure(parent) {
+    if (!prefs && !setting?.playback) return;
+    const g = group('Playback');
+    const panel = el('div', { id: 'advanced-playback-options', hidden: true });
+    const toggleOptions = () => {
+      panel.hidden = !panel.hidden;
+      button.setAttribute('aria-expanded', String(!panel.hidden));
+      if (!panel.hidden && !panel.hasChildNodes()) {
+        buildProfilePlaybackLimits(panel);
+        buildPlaybackTuning(panel);
+        for (const control of panel.querySelectorAll('[data-f]:not(:disabled)')) control.tabIndex = 0;
+      }
+    };
+    const button = openRow(g, 'Playback controls', 'Source limits and buffering for troubleshooting.', toggleOptions);
+    button.setAttribute('aria-expanded', 'false');
+    button.setAttribute('aria-controls', panel.id);
+    parent.append(g, panel);
+  }
+
+  function buildProfilePlaybackLimits(parent) {
+    if (!prefs) return;
+    const canPrefs = !!caps.prefsEdit;
+    const g = group('Source limits');
+    const update = (key) => canPrefs ? async (value) => {
+      if (!await writePrefs({ [key]: value }) || !root.isConnected || sections[current]?.id !== 'advanced') return;
+      selectSection(current);
+      const disclosure = pane.querySelector('[aria-controls="advanced-playback-options"]');
+      disclosure?.click();
+      if (disclosure) focus.focusDefault(disclosure);
+    } : null;
     if (Number.isFinite(Number(prefs.maxSizeGB))) {
-      pickRow(g, 'Largest file', 'Anything bigger than this is left out of the copy list.',
-        [0, 2, 4, 6, 8, 12, 16, 24, 40], Number(prefs.maxSizeGB), null,
-        canPrefs ? (v) => writePrefs({ maxSizeGB: v }) : null,
-        (v) => (v === 0 ? 'No cap' : `${v} GB`));
+      pickRow(g, 'Largest file', 'Skip copies larger than this limit.',
+        [0, 2, 4, 6, 8, 12, 16, 24, 40], Number(prefs.maxSizeGB),
+        (v) => v === 0 ? 'Use quality default' : `${v} GB`, update('maxSizeGB'));
     }
     if (prefs.maxBitrateMbps !== undefined) {
-      pickRow(g, 'Bitrate ceiling', 'A live or marginal connection stays watchable below this line.',
-        [0, 3, 5, 8, 12, 20, 40], Number(prefs.maxBitrateMbps || 0), null,
-        canPrefs ? (v) => writePrefs({ maxBitrateMbps: v }) : null,
-        (v) => (v === 0 ? 'Unlimited' : `${v} Mbps`));
+      pickRow(g, 'Bitrate ceiling', 'Prefer copies within this streaming rate.',
+        [0, 3, 5, 8, 12, 20, 40], Number(prefs.maxBitrateMbps || 0),
+        (v) => v === 0 ? 'Use quality default' : `${v} Mbps`, update('maxBitrateMbps'));
     }
     if (prefs.preferAdaptive !== undefined) {
-      toggle(g, 'Prefer a stream that adapts', 'Keep watching through a slow network by changing quality mid-playback, instead of buffering.',
+      toggle(g, 'Prefer adaptive streaming', 'Let playback adjust quality as the connection changes.',
         !!prefs.preferAdaptive, canPrefs ? (v) => writePrefs({ preferAdaptive: v }) : null);
     }
-    parent.appendChild(g);
+    if (g.querySelector('.li')) parent.appendChild(g);
+  }
 
-    /* The hub answers with both the modern and the legacy code for a few languages. Two entries that read
-       "French" are one choice to a viewer, so one per name is kept — preferring the code this profile
-       already uses, which is the one the hub will keep answering in. */
-    const chosen = [].concat(prefs.audioLanguages || [], prefs.subtitleLanguages || []);
-    const byLabel = new Map();
-    for (const k of Object.keys(names)) {
-      const label = names[k] || k;
-      const held = byLabel.get(label);
-      if (!held) byLabel.set(label, k);
-      else if (!chosen.includes(held) && chosen.includes(k)) byLabel.set(label, k);
-    }
-    const langKeys = Array.from(byLabel.values());
-    if (langKeys.length) {
-      const g2 = group('Your audio and subtitles', 'Only the codes your hub already recognises are offered. On the TV the player draws the subtitles itself; these choices decide which tracks the hub goes looking for.');
-      multiRow(g2, 'Audio you expect', 'Which audio languages to look for first.',
-        langKeys, prefs.audioLanguages || [], (k) => names[k] || k,
-        canPrefs ? (list) => writePrefs({ audioLanguages: list }) : null);
-      multiRow(g2, 'Subtitles you expect', 'Which subtitle languages to fetch when a copy has no matching audio.',
-        langKeys, prefs.subtitleLanguages || [], (k) => names[k] || k,
-        canPrefs ? (list) => writePrefs({ subtitleLanguages: list }) : null);
-      if (prefs.xxxEnabled !== undefined) {
-        toggle(g2, 'Include adult titles', 'Off keeps them out of the shelves and out of search for this profile.',
-          !!prefs.xxxEnabled, canPrefs ? (v) => writePrefs({ xxxEnabled: v }) : null);
-      }
-      parent.appendChild(g2);
-    }
-
+  function buildPlaybackTuning(parent) {
     // The two things a hub can do about a picture that stops, in the household's own words: hold a
     // window of the film in memory so a bursty torrent still plays, and refuse a copy the people
     // sharing it cannot carry. Everything here is the owner's call, and the hub takes a change without
@@ -906,11 +812,10 @@ export function screen(ctx) {
     }
   }
 
-  function buildLive(parent) {
-    const canHub = !!caps.settingsAdmin;
-    if (!setting || !setting.live) return;
-    const g = group('Live TV', 'The channels this hub keeps, in the order the remote zaps through them. Hiding a channel stops it being probed, searched or played — the playlist is untouched.');
-    openRow(g, 'Live TV playlist',
+  function buildLive(parent, shared, inline = false) {
+    if (!setting?.live) return;
+    const g = inline ? parent : group('Live TV');
+    if (shared) openRow(g, 'Live TV playlist',
       'The M3U address this hub reads. Type it in; the channel manager chooses which of its channels this house keeps.',
       async () => {
         const url = await ctx.enterText({
@@ -925,23 +830,15 @@ export function screen(ctx) {
         if (url === null) return;
         if (await writeSettings({ live: Object.assign({}, setting.live, { playlist: url }) })) paint();
       },
-      { valueText: canHub ? (setting.live.playlist || 'not set') : (setting.live.playlist || 'no playlist set') });
+      { valueText: setting.live.playlist || 'Not set' });
 
     // A channel line-up is hundreds of rows. It gets its own screen rather than a wall of switches here:
     // the thing an owner needs to see is the list, its order and what is on, not a summary of counts.
-    if (liveInfo || setting.live.playlist) {
-      const counts = liveInfo && Array.isArray(liveInfo.channels)
-        ? `${liveInfo.channels.filter((c) => c.enabled !== false).length} shown of ${liveInfo.channels.length} published`
-        : (setting.live.playlist ? 'playlist loaded' : 'no playlist yet');
-      openRow(g, 'Channel line-up',
-        'Every channel the playlist publishes, in zap order. Switching one off hides it without touching the playlist.',
-        () => ctx.navigate('channels'),
-        { valueText: counts });
+    if (!shared && profileLiveAllowed) {
+      openRow(g, 'Live TV channels', 'Show, hide and reorder channels for this profile.',
+        () => ctx.navigate('channels'), { valueText: 'Channels and order' });
     }
-    if (!setting.live.playlist) {
-      g.appendChild(el('p', { class: 'note', text: 'Set a playlist address first: Settings → Watching → Live TV playlist.' }));
-    }
-    parent.appendChild(g);
+    if (!inline && g.querySelector('.li')) parent.appendChild(g);
   }
 
   function buildHome(parent) {
@@ -1023,147 +920,13 @@ export function screen(ctx) {
     }
   }
 
-  /* -------------------------------------------------------------- profiles */
-
-  /* A PIN is typed the way every other PIN in this app is typed — on the remote's number row or the on-screen
-     pad — and handed straight to the hub, which is the only place the number is ever kept. */
-  /* The hub refuses to move a locked profile's settings without the number already on it, so this screen
-     asks for that number and carries it along. Nothing here decides whether a PIN is right - the hub does,
-     which is the only place the number is kept. */
-  async function proofOfLock(p) {
-    if (!isLocked(p)) return '';
-    const current = await ctx.enterPin(p, `Enter ${p.name}'s current PIN`);
-    if (!current) return null;
-    try {
-      const out = await api.unlockProfile(p.id, current);
-      if (!out || !out.ok) { ctx.toast('That is not the current PIN'); return null; }
-    } catch (e) { ctx.toast('That is not the current PIN'); return null; }
-    return current;
-  }
-
-  function whyRefused(e, fallback) {
-    if (e && e.status === 403 && e.body && e.body.sessionRequired === true) {
-      return 'The household Settings PIN is needed';
-    }
-    return e && e.status === 403 ? 'That is not the current PIN' : fallback;
-  }
-
-  async function setPin(p) {
-    const current = await proofOfLock(p);
-    if (current === null) return;
-    const digits = await ctx.enterPin(p, current ? 'Choose a new PIN' : 'Choose a PIN');
-    if (!digits) return;
-    try {
-      const out = await withSettingsAdmin(ctx,
-        () => api.updateProfile(p.id, { pin: digits, pinRequired: true, pinCurrent: current }), setting && setting.lock);
-      if (out === null) return;
-      ctx.toast(`${p.name} now needs that PIN`);
-      ctx.reload();
-    } catch (e) { ctx.toast(whyRefused(e, 'The hub would not store that PIN')); }
-  }
-
-  async function clearPin(p) {
-    const current = await proofOfLock(p);
-    if (current === null) return;
-    try {
-      // The hub clears the number but leaves the requirement flag behind, which is how a profile ends up
-      // "PIN wanted, none set" and a pad that can never be satisfied. Take both off in one request.
-      const out = await withSettingsAdmin(ctx,
-        () => api.updateProfile(p.id, { pin: null, pinRequired: false, pinCurrent: current }), setting && setting.lock);
-      if (out === null) return;
-      ctx.toast(`${p.name} no longer needs a PIN`);
-      ctx.reload();
-    } catch (e) { ctx.toast(whyRefused(e, 'The hub would not remove the PIN')); }
-  }
-
   function buildHousehold(parent) {
-    // The television's Household pane starts with the shared library it owns: the hub's name and search
-    // limits, the shared Live TV playlist, and the categories built from catalogues. Each is a screen of
-    // its own here too, so this group points at them instead of restating their contents.
-    const gLib = group('Shared library', 'One library for the house: its name and search limits, the shared Live TV playlist, and the shelves you built from catalogues.');
-    if (setting) {
-      const nameRow = line('Library and search', 'The hub name every screen shows, and the limits search obeys.');
-      nameRow.appendChild(value(setting.hubName || 'this hub'));
-      gLib.appendChild(nameRow);
-    }
-    if (setting && setting.live && sections.some((section) => section.id === 'watching')) {
-      openRow(gLib, 'Live TV', 'The shared playlist and the channels this house keeps.',
-        () => openSection('watching'),
-        { valueText: setting.live.playlist ? 'playlist set' : 'no playlist' });
-    }
-    if (Array.isArray(setting && setting.categories) || Array.isArray(catalogOptions)) {
-      const cats = Array.isArray(setting && setting.categories) ? setting.categories : [];
-      openRow(gLib, 'Categories', 'Genre shelves drawn on Home, in your order.',
-        () => ctx.navigate('categories'),
-        { valueText: cats.length ? `${cats.length} made` : 'none yet' });
-    }
-    if (gLib.querySelector('.li')) parent.appendChild(gLib);
+    if (!guardHousehold(parent)) return;
+    buildHome(parent);
+    buildLive(parent, true);
+  }
 
-    if (caps.profileEdit) {
-      const g = group('Profiles', 'Names and ages live in the hub’s profile file. A new profile starts with the house defaults and is renamed there, where a keyboard is comfortable.');
-      for (const p of (session.profiles || [])) {
-        const kids = p.kind === 'kids';
-        const lockedNow = isLocked(p);
-        actionRow(g, p.name,
-          (lockedNow ? 'PIN set' : (p.pinRequired ? 'PIN wanted, none set' : ''))
-          + (p.id === profile.id ? ' · in use now' : ''),
-          {
-            valueText: kids ? 'Kids' : 'Standard',
-            actions: () => {
-              const acts = [{
-                label: kids ? `Make ${p.name} a standard profile` : `Turn Kids mode on for ${p.name}`,
-                run: async () => {
-                  // Flipping Kids mode on a profile that is behind a PIN moves the ceiling over everything
-                  // that profile can see, so it is a gate change and needs the number.
-                  const current = await proofOfLock(p);
-                  if (current === null) return;
-                  try {
-                    const out = await withSettingsAdmin(ctx,
-                      () => api.updateProfile(p.id, { kind: kids ? 'adult' : 'kids', pinCurrent: current }), setting && setting.lock);
-                    if (out === null) return;
-                    ctx.toast(`${p.name} is now a ${kids ? 'standard' : 'kids'} profile`);
-                    ctx.reload();
-                  } catch (e) { ctx.toast(whyRefused(e, 'The hub would not change that profile')); }
-                },
-              }];
-              acts.push({
-                label: lockedNow ? `Change the PIN for ${p.name}` : `Set a PIN for ${p.name}`,
-                run: () => setPin(p),
-              });
-              if (lockedNow) acts.push({ label: `Remove ${p.name}'s PIN`, run: () => clearPin(p) });
-              if (p.id !== profile.id) acts.push({
-                label: `Remove ${p.name}`,
-                danger: true,
-                run: async () => {
-                  // The profile and its preferences go away; what has been watched stays on the hub.
-                  try {
-                    const out = await withSettingsAdmin(ctx, () => api.deleteProfile(p.id), setting && setting.lock);
-                    if (out === null) return;
-                    ctx.toast(`${p.name} removed`);
-                    ctx.reload();
-                  }
-                  catch (e) { ctx.toast('The hub would not remove that profile'); }
-                },
-              });
-              return acts;
-            },
-          });
-      }
-      openRow(g, 'Add profile', 'A new profile starts with the house defaults.', async () => {
-        try {
-          const r = await withSettingsAdmin(ctx,
-            () => api.createProfile({ name: 'New profile', kind: 'adult' }), setting && setting.lock);
-          if (r === null) return;
-          ctx.toast(r && r.profile ? `${r.profile.name} added — give it a name in the hub’s profile file` : 'Profile added');
-          ctx.reload();
-        } catch (e) { ctx.toast('The hub would not add a profile'); }
-      }, { valueText: null });
-      parent.appendChild(g);
-    }
-
-    // Optional, off by default. This belongs with the household's other one-account-for-the-house things:
-    // it is one debrid account shared by every profile. A token is typed through the same keyboard/remote
-    // dialog as every other address in this interface, and is never drawn back: the row says set or not set.
+  function buildDebrid(parent) {
     if (setting && setting.debrid) {
       const d = setting.debrid;
       const info = debridInfo || {};
@@ -2156,6 +1919,369 @@ export function screen(ctx) {
     parent.appendChild(g);
   }
 
+  /** The shelf row this hub already keeps for a source, when it reports one at all. */
+  function shelfFor(id) {
+    return (shelfRows || []).find((r) => String(r.id) === String(id)) || null;
+  }
+
+  /** The hub's own ledger of what each source last did, asked again after anything that could have changed it. */
+  async function refreshShelf() {
+    if (!caps.addonAdmin) return;
+    try {
+      const sh = await api.addonShelf();
+      if (sh) shelfRows = Array.isArray(sh.addons) ? sh.addons : (Array.isArray(sh) ? sh : shelfRows);
+    } catch { /* a hub that does not report ages leaves the rows on their quieter wording */ }
+  }
+
+  const SHELF_WORDS = { answering: 'Answering', refusing: 'Refusing for now', unreachable: 'Not answering' };
+
+  /**
+   * Ages in the words a viewer reads them in. `quietMs` is the hub's own bookkeeping about a host it has
+   * decided to leave alone; what matters on this screen is that a source is being ignored for a while and
+   * how old the copies of an answer are that the shelf is serving from.
+   */
+  function shelfAges(row) {
+    if (!row) return '';
+    const bits = [];
+    const quiet = Math.ceil(Math.max(0, Number(row.quietMs) || 0) / 60000);
+    if (quiet > 0) bits.push(`quiet for ${quiet} min`);
+    const fresh = row.freshestAnswerMin;
+    const oldest = row.oldestAnswerMin;
+    if (fresh != null) bits.push(`serving answers ${fresh} min old`);
+    if (oldest != null && oldest !== fresh) bits.push(`oldest held answer ${oldest} min old`);
+    const held = Number(row.cachedAnswers) || 0;
+    const streams = Number(row.cachedStreamAnswers) || 0;
+    bits.push(`${held} answer${held === 1 ? '' : 's'} held${streams ? `, ${streams} about copies` : ''}`);
+    return bits.join(' · ');
+  }
+
+  /**
+   * One source's own account of itself: how this hub finds it right now, which options the author baked
+   * into its address, and the setup page that author ships. Nothing here probes anything new — the hub made
+   * these observations while serving the shelf, so opening this page cannot wake every third-party host or
+   * turn a quiet upstream into a timing oracle. Secrets stay masked until someone asks to see them, because
+   * a screenshot of a configured source carries a paid debrid account as easily as a title name.
+   */
+  function openSourceStatus(source, returnFocus) {
+    const box = el('div', { class: 'mbox source-detail source-status-detail', role: 'dialog', 'aria-modal': 'true' });
+    const name = source.name || source.id || 'This source';
+    let info = null;
+    let reveal = false;
+    let busy = true;
+    let loadError = '';
+    let outcome = null; // last change attempt: { ok, changed, capabilities } or { ok:false, reason }
+    let dirty = false;
+
+    const close = () => ctx.closeModals();
+    const reload = async () => {
+      busy = true;
+      render();
+      try {
+        info = await api.addonConfigure(source.id, { reveal });
+        loadError = '';
+      } catch (e) {
+        info = null;
+        loadError = (e && e.status === 404)
+          ? 'This hub does not report what a source can change yet. What it answers, and how recently, is shown above.'
+          : (e && e.body && e.body.error) || 'This hub would not describe that source.';
+      }
+      busy = false;
+      if (box.isConnected) render();
+    };
+
+    function render() {
+      box.textContent = '';
+      const closeButton = el('button', {
+        class: 'mclose', type: 'button', text: '✕', 'aria-label': `Close details for ${name}`, title: 'Close', onclick: close,
+      });
+      focus.focusable(closeButton);
+      box.appendChild(closeButton);
+
+      box.appendChild(el('div', {
+        class: 'source-detail-kicker community',
+        text: source.native ? 'Built-in source'
+          : source.provenance === 'reviewed' ? 'Reviewed source'
+            : source.provenance === 'community' ? 'Community source · unreviewed' : 'Advanced manual source',
+      }));
+      box.appendChild(el('h2', { text: name }));
+
+      const shelf = shelfFor(source.id);
+      const shelfLine = shelf
+        ? `${SHELF_WORDS[shelf.state] || shelf.state}${shelfAges(shelf) ? ` — ${shelfAges(shelf)}` : ''}`
+        : (source.enabled === false ? 'Switched off; this hub is not asking it for anything.' : '');
+      if (shelfLine) box.appendChild(el('p', { class: 'source-detail-description', text: shelfLine }));
+
+      const facts = [];
+      if (info) {
+        facts.push(sourceDirectoryFact('Answers with', (info.resources || []).length
+          ? (info.resources || []).map(sourceDirectoryLabel).join(' · ')
+          : 'nothing this hub can use yet'));
+        facts.push(sourceDirectoryFact('Address', info.host || 'no address to report'));
+        if ((info.idPrefixes || []).length) {
+          facts.push(sourceDirectoryFact('Accepts ids starting with', info.idPrefixes.join(' · ')));
+        }
+      }
+      if (info && info.lastError) facts.push(sourceDirectoryFact('Last trouble', String(info.lastError).slice(0, 180)));
+      if (facts.length) box.appendChild(el('div', { class: 'source-detail-facts' }, ...facts));
+
+      if (info) {
+        const opts = info.options || [];
+        box.appendChild(el('h3', { text: 'Its options' }));
+        if (!opts.length) {
+          box.appendChild(el('p', { class: 'note', text: 'Nothing is baked into this source’s address.' }));
+        } else {
+          for (const o of opts) box.appendChild(line(o, ''));
+        }
+        if (info.secretsHidden) {
+          box.appendChild(el('p', { class: 'note',
+            text: 'Anything that looks like a sign-in or key is hidden. Reveal it only where the screen can be read over your shoulder.' }));
+        }
+      } else if (busy) {
+        box.appendChild(el('p', { class: 'note', text: 'Asking this hub what the source reports…' }));
+      } else if (loadError) {
+        box.appendChild(el('p', { class: 'source-detail-unavailable', role: 'status', text: loadError }));
+      }
+
+      if (outcome && outcome.ok) {
+        const before = (outcome.capabilities && outcome.capabilities.before) || [];
+        const after = (outcome.capabilities && outcome.capabilities.after) || [];
+        const added = after.filter((c) => !before.includes(c));
+        const gone = before.filter((c) => !after.includes(c));
+        box.appendChild(el('p', { class: 'source-detail-installed', role: 'status', text: outcome.changed === false
+          ? 'Saved — and it is the same address it already had, so nothing changed.'
+          : `Saved. ${added.length ? `Now also answers: ${added.map(sourceDirectoryLabel).join(', ')}. ` : ''}${gone.length ? `No longer answers: ${gone.map(sourceDirectoryLabel).join(', ')}. ` : ''}${!added.length && !gone.length ? 'It answers to the same things as before, with the new settings.' : ''}` }));
+      } else if (outcome) {
+        box.appendChild(el('p', { class: 'source-detail-error', role: 'alert',
+          text: `${outcome.reason} Nothing was changed — this source keeps answering as it was.` }));
+      }
+
+      const foot = el('div', { class: 'mfoot source-detail-actions' });
+      const cancel = el('button', { class: 'btn line', type: 'button', text: 'Close', onclick: close });
+      focus.focusable(cancel);
+      foot.appendChild(cancel);
+      if (info) {
+        const eye = el('button', {
+          class: 'btn line', type: 'button',
+          text: reveal ? 'Hide the full address' : 'Reveal the full address',
+          'aria-pressed': reveal ? 'true' : 'false',
+          onclick: () => { reveal = !reveal; reload(); },
+        });
+        focus.focusable(eye);
+        foot.appendChild(eye);
+        if (info.configPage) {
+          const page = el('button', {
+            class: 'btn line', type: 'button', text: 'Open its own setup page',
+            onclick: () => { if (!openExternal(info.configPage)) ctx.toast('This browser would not open that page'); },
+          });
+          focus.focusable(page);
+          foot.appendChild(page);
+        }
+        if (info.configurable) {
+          const edit = el('button', {
+            class: 'btn white', type: 'button', text: 'Change its options',
+            onclick: async () => {
+              const typed = await ctx.enterText({
+                title: `Options for ${name}`,
+                reason: 'Type the option path exactly as this source’s own setup page hands it back. The hub asks the new address first and only keeps it when the source answers there, so a typo cannot leave this shelf quietly empty.',
+                initial: (info.options || []).join('/'),
+                placeholder: 'for example sizefilter=200MB-1.5GB',
+                action: 'Save options',
+              });
+              if (typed === null || typed === undefined) return;
+              outcome = null;
+              busy = true;
+              render();
+              try {
+                const out = await withSettingsAdmin(ctx,
+                  () => api.setAddonConfig(source.id, typed), setting && setting.lock);
+                if (out === null) { busy = false; if (box.isConnected) render(); return; }
+                outcome = {
+                  ok: out.ok === true, changed: out.changed, capabilities: out.capabilities || {},
+                  reason: out.error || 'The hub would not accept those options.',
+                };
+                if (out.ok && out.addon) info = out.addon;
+                if (out.ok) dirty = true;
+              } catch (e) {
+                outcome = {
+                  ok: false,
+                  reason: (e && e.body && e.body.error)
+                    || (e && e.status === 422 ? 'Those options do not answer as a source here.' : '')
+                    || 'This hub would not change that source.',
+                };
+              } finally {
+                busy = false;
+                if (box.isConnected) render();
+              }
+            },
+          });
+          edit.dataset.directoryPrimary = 'true';
+          focus.focusable(edit);
+          foot.appendChild(edit);
+        }
+      }
+      box.appendChild(foot);
+      const primary = box.querySelector('[data-directory-primary]') || cancel;
+      focus.focusDefault(primary);
+    }
+
+    ctx.mountModal(box, () => {
+      if (!dirty) {
+        if (returnFocus && returnFocus.isConnected) focus.setFocus(returnFocus, { scroll: false });
+        return;
+      }
+      /* Changing a source's options changes what it answers and when the hub last heard from it, and the line
+         under the row says both out loud. Ask the hub again rather than repaint numbers from before the change,
+         then put the ring back on that same row so a remote never loses its place. */
+      refreshShelf().then(() => {
+        if (!root.isConnected || (ctx.route() && ctx.route().name !== 'settings')) return;
+        paint();
+        const again = [].slice.call(root.querySelectorAll('.li.act'))
+          .find((n) => (n.textContent || '').indexOf(name) >= 0);
+        if (again) focus.setFocus(again, { scroll: false });
+      });
+    });
+    render();
+    reload();
+  }
+
+  /** Ask the installed sources what else they list. These are their lists, not this repository's. */
+  async function refreshDiscovered() {
+    discoverState = 'loading';
+    try {
+      const reply = await api.discoverAddons(communityDirectoryQuery || sourceDirectoryQuery || '');
+      discovered = Array.isArray(reply && reply.addons) ? reply.addons : (Array.isArray(reply) ? reply : []);
+      discoverState = 'ready';
+    } catch (e) {
+      discovered = [];
+      discoverState = 'unavailable';
+    }
+  }
+
+  /**
+   * A discovered listing installs through the same acknowledgement as any other unreviewed source: the
+   * hub validates the address by reading it, but nobody here has vouched for what answers on the other end.
+   */
+  function openDiscoveredSource(row, returnFocus) {
+    const box = el('div', { class: 'mbox source-detail community-source-detail', role: 'dialog', 'aria-modal': 'true' });
+    let acknowledged = false;
+    let installing = false;
+    let failure = '';
+    const name = row.name || row.id || 'Community source';
+
+    const render = () => {
+      box.textContent = '';
+      const closeButton = el('button', {
+        class: 'mclose', type: 'button', text: '✕', 'aria-label': `Close details for ${name}`, title: 'Close',
+        onclick: () => ctx.closeModals(),
+      });
+      focus.focusable(closeButton);
+      box.appendChild(closeButton);
+      box.appendChild(el('div', { class: 'source-detail-kicker community', text: 'Community · found by a source you already trust to answer' }));
+      box.appendChild(el('h2', { text: name }));
+      box.appendChild(el('p', { class: 'source-detail-description', text: row.description || 'This listing carries no description.' }));
+      box.appendChild(el('div', { class: 'source-detail-facts' },
+        sourceDirectoryFact('Trust', `Listed by ${row.discoveredFrom || 'an installed source'} · not reviewed or endorsed by this hub`),
+        sourceDirectoryFact('Version', row.version ? `v${row.version}` : 'Version not supplied'),
+        (row.types || []).length ? sourceDirectoryFact('Says it covers', row.types.map(sourceDirectoryLabel).join(' · ')) : null,
+        sourceDirectoryFact('Safety signals', 'No adult or peer-to-peer indicator was supplied')));
+      if (failure) box.appendChild(el('p', { class: 'source-detail-error', role: 'alert', text: failure }));
+
+      const foot = el('div', { class: 'mfoot source-detail-actions' });
+      const cancel = el('button', { class: 'btn line', type: 'button', text: 'Close', onclick: () => ctx.closeModals() });
+      focus.focusable(cancel);
+      foot.appendChild(cancel);
+      const ack = el('button', {
+        class: `source-detail-ack${acknowledged ? ' on' : ''}`, type: 'button', role: 'checkbox',
+        'aria-checked': acknowledged ? 'true' : 'false',
+        'aria-label': 'Acknowledge that this listing is community-published and not reviewed',
+        text: acknowledged
+          ? 'Acknowledged: this is a community listing, not a reviewed recommendation'
+          : 'Acknowledge: this is a community listing, not a reviewed recommendation',
+        onclick: () => { acknowledged = !acknowledged; render(); },
+      });
+      focus.focusable(ack);
+      box.appendChild(ack);
+      const install = el('button', {
+        class: 'btn white source-detail-community-install', type: 'button',
+        text: installing ? 'Installing…' : 'Install this source',
+        disabled: !acknowledged || installing,
+        'aria-disabled': !acknowledged || installing ? 'true' : 'false',
+        onclick: async () => {
+          if (!acknowledged || installing) return;
+          installing = true;
+          failure = '';
+          render();
+          try {
+            const r = await withSettingsAdmin(ctx, () => api.addAddon(row.manifestUrl), setting && setting.lock);
+            if (r === null) { failure = 'Installation was not completed.'; return; }
+            installed = (r && r.addons) || installed;
+            ctx.closeModals();
+            ctx.toast(`${name} is now a source here`);
+            paint();
+            return;
+          } catch (e) {
+            failure = (e && e.body && e.body.error) || 'The hub would not take that source.';
+          } finally {
+            installing = false;
+            if (box.isConnected) render();
+          }
+        },
+      });
+      if (acknowledged && !installing) {
+        install.dataset.directoryPrimary = 'true';
+        focus.focusable(install);
+      }
+      foot.appendChild(install);
+      box.appendChild(foot);
+      const primary = box.querySelector('[data-directory-primary]') || ack;
+      focus.focusDefault(primary);
+    };
+
+    ctx.mountModal(box, () => {
+      if (returnFocus && returnFocus.isConnected) focus.setFocus(returnFocus, { scroll: false });
+    });
+    render();
+  }
+
+  /**
+   * Community listings the installed sources publish themselves. They sit in the community lane and nowhere
+   * else, because a curated entry answers to this repository and these answer to whoever runs their host.
+   */
+  function buildDiscoveredSources(parent) {
+    if (discoverState === 'idle' || discoverState === 'unavailable') {
+      openRow(parent, 'Ask your sources what else they list',
+        discoverState === 'unavailable'
+          ? 'This hub does not offer community listings yet. Installed curated sources stay unaffected.'
+          : 'A source can publish its own list of other sources. Those listings are community-published: this hub reads them, checks an address answers, and never vouches for it.',
+        async () => { await refreshDiscovered(); paint(); },
+        { valueText: discoverState === 'unavailable' ? 'Unavailable' : 'Ask' });
+      return;
+    }
+    if (discoverState === 'loading') {
+      parent.appendChild(el('p', { class: 'note', text: 'Asking your sources what else they list…' }));
+      return;
+    }
+    const found = discovered || [];
+    openRow(parent, 'Ask your sources what else they list',
+      'Asks again. Nothing is installed by asking.',
+      async () => { await refreshDiscovered(); paint(); }, { valueText: `${found.length} listed` });
+    if (!found.length) {
+      parent.appendChild(el('p', { class: 'note',
+        text: 'None of your installed sources publishes a list of other sources, so there is nothing community-published to show.' }));
+      return;
+    }
+    for (const row of found.slice(0, SOURCE_DIRECTORY_PAGE_SIZE)) {
+      const card = rowShell(row.name || row.id || 'Community source',
+        `${row.description ? String(row.description).slice(0, 90) : 'No description supplied'} · listed by ${row.discoveredFrom || 'an installed source'}`,
+        { valueText: 'Community' });
+      card.onclick = () => openDiscoveredSource(row, card);
+      parent.appendChild(card);
+    }
+    if (found.length > SOURCE_DIRECTORY_PAGE_SIZE) {
+      parent.appendChild(el('p', { class: 'note', text: `Showing the first ${SOURCE_DIRECTORY_PAGE_SIZE} of ${found.length}.` }));
+    }
+  }
+
   function buildSourceDirectory(parent) {
     const g = group('Discover sources',
       'Curated sources are reviewed by this Hub. Community listings are unreviewed and require an explicit acknowledgement before installation.');
@@ -2163,8 +2289,10 @@ export function screen(ctx) {
     openRow(g, 'Finish a source setup code',
       'Complete a setup that was started on this TV. The short code expires after ten minutes; configuration details stay off the TV.',
       () => finishSourceSetupCode(), { valueText: 'Enter code' });
-    if (sourceDirectoryLane === 'community') buildCommunitySourceDirectory(g, { embedded: true });
-    else buildReviewedSourceDirectory(g, { embedded: true });
+    if (sourceDirectoryLane === 'community') {
+      buildCommunitySourceDirectory(g, { embedded: true });
+      buildDiscoveredSources(g);
+    } else buildReviewedSourceDirectory(g, { embedded: true });
     parent.appendChild(g);
   }
 
@@ -2193,12 +2321,22 @@ export function screen(ctx) {
           : ad.provenance === 'community' ? 'Community source · unreviewed'
             : 'Advanced manual source'}${cats ? ` · ${cats} catalogue${cats > 1 ? 's' : ''}` : ''}`;
       const state = sourceState(ad, detail);
+      const shelf = shelfFor(ad.id);
+      // The hub has already watched this source answer or fail; say what it saw rather than a badge word
+      // that leaves the owner guessing whether an empty shelf means "nothing tonight" or "not reachable".
+      const shelfLine = shelf
+        ? `${SHELF_WORDS[shelf.state] || shelf.state}${shelfAges(shelf) ? ` — ${shelfAges(shelf)}` : ''}`
+        : '';
       const name = ad.name || ad.id;
-      actionRow(g, name, state.note, {
+      const rowNote = [state.note, shelfLine].filter(Boolean).join(' · ');
+      const srcRow = actionRow(g, name, rowNote, {
         valueText: state.value,
         actions: () => {
           const on = ad.enabled !== false;
           const acts = [{
+            label: `Status and options of ${name}`,
+            run: () => openSourceStatus(ad, srcRow),
+          }, {
             label: on ? `Turn ${name} off` : `Turn ${name} on`,
             run: async () => {
               try {
@@ -2267,7 +2405,15 @@ export function screen(ctx) {
 
   /** Sources are kept together: discovery, installed add-ons, manual addresses, and owner-managed packs. */
   function buildSources(parent) {
+    if (!guardHousehold(parent)) return;
+    if (caps.immichGallery) {
+      const photos = group('Photos');
+      openRow(photos, 'Immich Gallery & Screensaver', 'Choose albums for each, and preview the screensaver.',
+        () => ctx.navigate('gallery'));
+      parent.appendChild(photos);
+    }
     buildAddons(parent);
+    buildDebrid(parent);
     buildHub(parent, { includeHub: false, includeSourcePacks: true, includeDiagnostics: false });
   }
 
@@ -2371,14 +2517,14 @@ export function screen(ctx) {
     if (includeSourcePacks && setting && caps.addonAdmin) {
       const packs = [
         {
-          key: 'igc', title: 'IGC source pack',
+          key: 'igc', title: 'Picture sources you added',
           note: 'Your own picture sources. The address may contain {title}, {year}, {type}, {season}, {episode}, {identity} and {lang} — a template with {lang} becomes one row per language.',
           addLabel: 'Add a picture source',
           addNote: 'Type a name, an address, and the languages it carries. The hub lists it beside the copies from every other source; nothing about it is written into the app.',
           urlNote: 'The direct address of a copy, or a template like https://example.org/play?name={title}&year={year}&lang={lang}.',
         },
         {
-          key: 'audio', title: 'Audio-only pack',
+          key: 'audio', title: 'Audio-only sources you added',
           note: 'Rows that carry only audio: a dub in another language, a separate commentary track. The hub mixes one of these into a picture that lacks your language; they are never offered as the picture themselves.',
           addLabel: 'Add an audio source',
           addNote: 'One language per row is the useful shape: the hub picks the row that matches the language you asked for.',
@@ -2462,7 +2608,7 @@ export function screen(ctx) {
 
     // The readout is for whoever fixes the box, not for whoever watches: it stays one deliberate step
     // behind a switch, so a viewer walking the pane never reads a wall of capability jargon.
-    if (includeDiagnostics) toggle(parent, 'Show advanced', 'What this hub reports about itself right now: the address it was reached on, what it can do, and what it last tried.',
+    if (includeDiagnostics) toggle(parent, 'Hub details', 'The technical readout: the address this page reached the hub on, what the hub said it can do, and whether it answers. Nothing here needs changing to watch something.',
       diagOpen, async (v) => {
         diagOpen = v;
         if (v) {
@@ -2486,7 +2632,7 @@ export function screen(ctx) {
   function buildDiag() {
     const canPrefs = !!caps.prefsEdit;
     const canHub = !!caps.settingsAdmin;
-    const d = el('div', { class: 'diag' }, el('h4', { text: 'Diagnostics' }));
+    const d = el('div', { class: 'diag' }, el('h4', { text: 'What this hub reports' }));
     const row = (k, v, cls) => d.appendChild(el('div', { class: 'dr' }, el('b', { text: k }), el('span', { class: cls || '', text: String(v) })));
     row('Address used', apiBase());
     row('Player in use', backendName() === 'native' ? 'TV shell player' : 'Browser video');
@@ -2510,43 +2656,39 @@ export function screen(ctx) {
 
   /* --------------------------------------------------------------------- keys */
 
-  // BACK unwinds this screen before the router unwinds the route: from any section but the first it
-  // returns the rail to Overview, which is what "go back" means on a control centre with no history. From the
-  // first section it is left to the router, which leaves Settings the way it leaves any screen.
-  // (A dial or action list that is open is handled above this screen in the key stack: Back there
-  // cancels the modal and never reaches this handler.)
-  //
-  // LEFT and RIGHT get the same treatment at the columns' edges. The focus engine's geometry crosses
-  // honestly most of the time, but a section whose first control sits at the far right edge (Watching)
-  // would put a Right press from the rail into the fixed menu bar, and a Left press from a row would
-  // pick whichever control happens to be leftmost on screen. The two columns are the screen's contract
-  // — one Right is into the pane at its first control, one Left from a row is back to the rail — so the
-  // screen says that itself. Inside a modal the ring is scoped to the dialog, so this handler only ever
-  // sees the rail and the pane's rows.
   handler = (e, key) => {
+    if (key === 'Tab' && focus.scopeDepth() > 1) {
+      const controls = focus.candidates().filter((control) => !control.disabled);
+      if (!controls.length) return false;
+      const index = controls.indexOf(focus.getFocus());
+      const next = index < 0 ? (e.shiftKey ? controls.length - 1 : 0)
+        : (index + (e.shiftKey ? controls.length - 1 : 1)) % controls.length;
+      e.preventDefault();
+      focus.focusDefault(controls[next]);
+      return true;
+    }
     if (key === 'Backspace' || key === 'Escape' || key === 'GoBack' || key === 'BrowserBack' || key === 'Back') {
-      if (current > 0) { selectSection(0, { refocus: true }); return true; }
       return false;
     }
     const at = focus.getFocus();
     if (!at || !root.contains(at)) return false;
-    if (key === 'ArrowRight' && at.classList.contains('sitem')) {
+    const onTab = rail.contains(at);
+    if (at === backButton && key === 'ArrowDown') {
+      if (rail.children[current]) focus.focusDefault(rail.children[current]);
+      return true;
+    }
+    if (onTab && key === 'ArrowUp') {
+      focus.focusDefault(backButton);
+      return true;
+    }
+    if (key === 'ArrowDown' && onTab) {
       const first = pane.querySelector('[data-f]');
       if (first) { focus.focusDefault(first); return true; }
       return false;
     }
-    if (key === 'ArrowLeft') {
-      const band = at.closest('[data-nav]');
-      if (band && !band.classList.contains('settings-rail')) {
-        // A whole-row control is its own band and its only member: `band.querySelectorAll` would miss
-        // the button itself, so count it when the ring is on the band. Left from anywhere in a row
-        // means back out to the rail — there is nothing sideways to reach.
-        const members = band.matches('[data-f]') ? [band] : Array.prototype.slice.call(band.querySelectorAll('[data-f]'));
-        if (!members.length || members.indexOf(at) === 0) {
-          focus.focusDefault(rail.children[current]);
-          return true;
-        }
-      }
+    if (key === 'ArrowUp' && at === pane.querySelector('[data-f]')) {
+      focus.focusDefault(rail.children[current]);
+      return true;
     }
     return false;
   };
@@ -2555,11 +2697,15 @@ export function screen(ctx) {
   /* ------------------------------------------------------------------- load */
 
   (async () => {
-    const [s, p, a3, r4] = await Promise.all([
+    const [s, p, a3, r4, sh, profileCaps] = await Promise.all([
       api.settings().catch(() => null),
       profile.id ? api.prefs(profile.id).catch(() => null) : Promise.resolve(null),
       caps.addonAdmin ? api.addons().catch(() => null) : Promise.resolve(null),
       caps.addonAdmin ? api.reviewedAddons().catch(() => null) : Promise.resolve(null),
+      // The shelf report is the hub's own accounting of what its sources last did, so reading it costs no
+      // outbound request; an older hub simply 404s and the rows fall back to their quieter wording.
+      caps.addonAdmin ? api.addonShelf().catch(() => null) : Promise.resolve(null),
+      profile.id ? api.caps(profile.id).catch(() => null) : Promise.resolve(null),
     ]);
     rowList = Array.isArray(s && s.rows) ? s.rows : null;
     catalogOptions = Array.isArray(s && s.catalogOptions) ? s.catalogOptions : null;
@@ -2568,38 +2714,42 @@ export function screen(ctx) {
     themeChoices = Array.isArray(s && s.themes) ? s.themes : [];
     const ad = a3 ? (a3.addons || []) : [];
     installed = Array.isArray(ad) ? ad : [];
+    shelfRows = Array.isArray(sh && sh.addons) ? sh.addons : (Array.isArray(sh) ? sh : []);
     applyReviewedDirectory(r4);
     setting = s ? (s.settings || s) : null;
-    liveInfo = (s && s.live) || null;
+    profileLiveAllowed = profileCaps?.live === true;
     debridInfo = (s && s.debrid) || null;
     names = (s && s.languageNames) || {};
     prefs = p ? (p.prefs || p) : null;
     // A slow hub answer must not paint, or raise a PIN dialog, over the screen the viewer already left.
     if (!root.isConnected || (ctx.route() && ctx.route().name !== 'settings')) return;
-    // The common gate is also used by direct profile management and the nested administration screens.
-    // It owns the Settings-PIN pad and session expiry recovery, so this page cannot drift into a second
-    // keypad or leave a viewer at a protected row after its short-lived capability expires.
-    if (setting && setting.lock && setting.lock.enabled === true) {
-      pane.textContent = '';
-      pane.appendChild(el('div', { class: 'row-err' }, el('span', { text: 'This settings page is locked.' })));
-      const open = await ensureSettingsAdmin(ctx, setting.lock);
-      if (!open) { ctx.back(); return; }
-    }
     paint();
-    // Community discovery is optional and must not delay a usable Settings page or make curated
-    // discovery wait on a remote catalogue. Its lane paints an honest loading/unavailable state until
-    // this bounded Hub request resolves.
-    if (caps.addonAdmin) refreshCommunityDirectory({ quiet: true });
   })();
 
   // The ring enters on the rail: the first thing a viewer does in Settings is choose a section, not
   // hunt for a control. The rail is empty until the hub answers, so `__defaultFocus` may return null
   // on the very first frame — `paint` puts the ring on the first rail item when the sections arrive.
   root.__defaultFocus = () => rail.querySelector('.sitem');
+  root.__themeChanged = () => {
+    syncSettingsLayout();
+    const focused = focus.getFocus();
+    const wasInPane = focused && pane.contains(focused);
+    const label = wasInPane ? focused.querySelector('.lname')?.textContent : null;
+    const scroll = compact.matches ? root : pane;
+    const top = scroll.scrollTop;
+    selectSection(current);
+    const match = label && [...pane.querySelectorAll('[data-f]')]
+      .find((row) => row.querySelector('.lname')?.textContent === label);
+    if (match) focus.focusDefault(match);
+    scroll.scrollTop = top;
+  };
   root.__dispose = () => {
+    compact.removeEventListener('change', syncSettingsLayout);
+    root.removeEventListener('focusin', syncDOMFocus);
     // The focus engine keeps global listeners. Both its rail subscription and the screen's Back-key
     // handler must leave together; replacing one disposer with the other leaks Settings into later routes.
-    onRailFocus();
+    railStrip.dispose();
+    onSettingsFocus();
     if (handler) popHandler(handler);
   };
   return root;

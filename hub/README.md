@@ -304,6 +304,34 @@ the answer says which provider served it. The token is write-only: settings retu
 the secret, and the log never contains it. If the provider is down, slow or refuses the link, playback
 falls back to the gateway unchanged. The provider contract lives in `core/debrid/` and `core/debrid.js`.
 
+## ScenixTube account linking
+
+The TV creates a five-minute QR code for the selected adult profile. The user scans it, continues in a phone browser, and approves read-only YouTube access on Google's site. The Hub stores the Google grant and uses it to show a selection of recent subscription uploads on TV. ScenixTube watch history and Watch Later use the household's profile library independently of the YouTube account.
+
+In your Google Cloud project, enable **YouTube Data API v3**, configure the consent screen, and create an OAuth **Web application** client. Register the exact redirect URI `https://pair.example.com/app/v1/tube/account/callback` with your own HTTPS hostname. For an app in Testing, add the Google accounts doing the verification as test users. Set these variables on the Hub and restart it.
+
+| Variable | Value |
+|---|---|
+| `SCENIX_YOUTUBE_WEB_CLIENT_ID` | Web application client ID from your project |
+| `SCENIX_YOUTUBE_WEB_CLIENT_SECRET` | Web application client secret, stored in the Hub's private environment |
+| `SCENIX_YOUTUBE_WEB_CALLBACK` | Exact HTTPS redirect URI registered for that client |
+
+If the phone needs a public HTTPS hostname, expose just two paths on that hostname. Keep the TV's regular API address on the LAN. For example, a Caddy site can forward only `/app/v1/tube/account/authorize` and `/app/v1/tube/account/callback` to a private Hub.
+
+```caddy
+pair.example.com {
+    @phone path /app/v1/tube/account/authorize /app/v1/tube/account/callback
+    handle @phone {
+        reverse_proxy 192.168.10.20:8788
+    }
+    handle {
+        respond 404
+    }
+}
+```
+
+Pass the original HTTPS scheme and hostname through the proxy. Keep query strings out of proxy and infrastructure access logs for those two endpoints. Scenix redacts them in its own request logs. Treat `DATA_DIR/tube-accounts.json` and its backups as private; the Hub writes it with file mode `0600`. Disconnecting from ScenixTube removes the profile's local grant and requests revocation at Google when no other Scenix profile has linked that channel. Account linking stays hidden until the Hub has the three settings above. See [Google's web server authorization guide](https://developers.google.com/identity/protocols/oauth2/web-server).
+
 ## Environment
 
 | Var | Default | What it does |
@@ -335,7 +363,7 @@ falls back to the gateway unchanged. The provider contract lives in `core/debrid
 | `TRAILER_CLIENT`, `TRAILERS_MAX_HEIGHT`, `TRAILER_BUDGET_MS`, `TRAILER_TTL_MS` | `android` / 720 / 12000 / 30 d | the trailer resolver: which player it asks, the ceiling, how long one request may take, how long a found video is remembered |
 | `TRAILER_MISS_TTL_MS`, `TRAILER_RETRY_MS` | 7 d / 12 h | how long a "this title has no trailer" answer is honoured before anyone asks again, and how long a failed lookup is retried after |
 | `HERO_MAX` | 5 | how many tiles the billboard may carry |
-| `ADDON_MAX_SOURCES` / `ADDON_MIN_SIZE_MB` | 12 / 100 | **seed** `settings.addons.maxSources` / `minSizeMB`: how many copies a picker shows, and how small a file may be before it stops looking like a film. The names these shipped under before they were settings are accepted for one release |
+| `ADDON_MAX_SOURCES` / `ADDON_MIN_SIZE_MB` | 36 / 100 | **seed** `settings.addons.maxSources` / `minSizeMB`: how many distinct copies each external add-on contributes per title, and the minimum reported size for those copies |
 | `DAYS` | 45 | "just added" window |
 | `HOME_BUDGET_MS`, `ROW_BUDGET_MS`, `CATALOG_BUDGET_MS`, `META_BUDGET_MS`, `ROW_MAX` | 1500/1200/800/3000/80 | time and size ceilings: `/app/v1/*` answers from cache and never waits on the network beyond these |
 | `REMUX_FIRST_BYTE_MS` | 25000 | how long a re-mux waits for the engine to deliver its first byte before admitting the peers are not feeding this copy. It is also published in the manifest as `remux.warmingMs`, because the player decides "still warming" vs "this copy is dead" from this number rather than a guess |

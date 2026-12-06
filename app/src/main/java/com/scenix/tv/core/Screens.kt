@@ -89,15 +89,23 @@ object Screens {
         onClick: () -> Unit,
     ): View {
         val radius = listRadius(app)
+        // Four identical density conversions per row became two: the same px() result was computed for
+        // the left and right padding twice over in the conditional below.
+        val padX = if (app.theme.focusRowScale > 1f) app.theme.px(40f) else null
+        val padStart = padX ?: app.theme.space("listPaddingStart", 28f)
+        val padEnd = padX ?: app.theme.space("listPaddingEnd", 22f)
+        val padY = app.theme.space("listPaddingVertical", 14f)
+        // The resting plate is built once and reused as the unfocused paint in the glow path below;
+        // this used to call rowFill(app) a second time per glow row.
+        val restingPlate = rowFill(app)
         val row = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             minimumHeight = listHeight(app)
             // A pack that lifts its rows on focus needs extra inset so a scaled plate cannot
             // carry the label past the screen edge (owner round 5 asked for the zoom).
-            setPadding(app.theme.px(if (app.theme.focusRowScale > 1f) 40f else 28f), app.theme.px(14f),
-                app.theme.px(if (app.theme.focusRowScale > 1f) 40f else 22f), app.theme.px(14f))
-            background = rowFill(app)
+            setPadding(padStart, padY, padEnd, padY)
+            background = restingPlate
             isFocusable = true
             isClickable = true
             // Rows are a single remote control, even though their visible label, note and value are
@@ -112,9 +120,12 @@ object Screens {
         val texts = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
         val labelView = Views.text(app, "li", 24f, app.theme.ink, label, bold = true, maxLines = 1)
         texts.addView(labelView)
-        if (note.isNotBlank()) {
+        val noteView = note.takeIf { it.isNotBlank() }?.let {
+            Views.text(app, "meta", 16f, app.theme.ink3, it, maxLines = 1)
+        }
+        if (noteView != null) {
             texts.addView(
-                Views.text(app, "meta", 16f, app.theme.ink3, note, maxLines = 1),
+                noteView,
                 LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                     topMargin = app.theme.px(3f)
                 })
@@ -123,6 +134,7 @@ object Screens {
         var valueView: TextView? = null
         if (value.isNotBlank()) {
             valueView = Views.text(app, "liMeta", 20f, app.theme.ink2, value, maxLines = 1, gravity = Gravity.END)
+            valueView.maxWidth = app.theme.space("listValueWidth", 300f)
             row.addView(valueView,
                 LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                     leftMargin = app.theme.px(20f)
@@ -134,15 +146,20 @@ object Screens {
                     leftMargin = app.theme.px(12f)
                 })
         }
+        // Which branch this row actually took is a fact about the pack the profile is using, not something to
+        // infer from design-system/themes.json — so the running app states it. The label costs nothing when the
+        // probe is off (span returns immediately) and prints one line per built row under `debug.scenix.perf.ms 0`.
+        PerfProbe.span("row style=${app.theme.focusStyle}", 0.0) {}
         if (app.theme.focusStyle != "glow") {
-            Focus.attach(row, row, app, radius, scale = false, elevate = false)
+            PerfProbe.span("row path=no-opaque-plate", 0.0) {}
+            Focus.attach(row, row, app, radius, scale = false, elevate = false, control = true)
             return row
         }
         // A settings row is read at three metres while the viewer walks a long list. The artwork
         // halo is deliberately soft, which left Glass/Apple rows with no visible state (owner:
         // "only Kids has better visibility"). Every pack now gets the same unambiguous row focus:
         // the pack's focused plate plus its ring colour, stated on the row itself.
-        val base = rowFill(app)
+        val base = if (PerfProbe.ablate("platememo")) rowFill(app) else restingPlate
         val ring = app.theme.focusRingColor
         val focusedPlate = Views.rounded(
             app.theme.colorOr("listFillFocused", app.theme.surface2),
@@ -152,14 +169,24 @@ object Screens {
         )
         val focusInk = app.theme.colorOr("wallInk", app.theme.ink)
         val focusInk2 = app.theme.colorOr("wallInk2", app.theme.ink2)
-        Focus.attach(row, row, app, radius, scale = false, elevate = false,
-            onFocus = { has ->
-                row.background = if (has) focusedPlate else base
+        Focus.attach(row, row, app, radius, scale = false, elevate = false, control = true,
+            onFocus = { has -> PerfProbe.span("row.focus plate", 1.0) {
+                // Priced because this closure runs once per key press while a viewer walks the list, and no frame
+                // metric attributes work that happens between frames — before this span existed, the only sign of
+                // it was jank% nobody could name. `abl=platememo` restores the pre-task-24 shape (allocate the
+                // focused plate, and a resting fill on blur, on every press) so both arms ride one installed build.
+                if (PerfProbe.ablate("platememo")) {
+                    val fresh = rowFillFocused(app)
+                    if (fresh != null) row.background = if (has) fresh else rowFill(app)
+                } else {
+                    row.background = if (has) focusedPlate else base
+                }
                 // A wall pack's focused plate is light: keep its label and value dark enough to
                 // read while focus is on the row, then restore the resting inks on blur.
                 labelView.setTextColor(if (has) focusInk else app.theme.ink)
+                noteView?.setTextColor(if (has) focusInk2 else app.theme.ink3)
                 valueView?.setTextColor(if (has) focusInk2 else app.theme.ink2)
-            })
+            } })
         return row
     }
 
@@ -205,13 +232,30 @@ object Screens {
                 ringOn.layoutParams = lp
             }
         }
+        // Walking a long list used to re-create both plates on every focus move: `rowFillFocused(app)`
+        // and `rowFill(app)` each allocate a GradientDrawable and re-read the pack's tokens, so the
+        // cost was charged per key press rather than per row built. Take the resting paint from the
+        // row as wrapped (that is what the caller painted, including avatar plates) and build the deep
+        // plate at most once per row.
+        val resting = row.background
+        var deepPlate: android.graphics.drawable.Drawable? = null
+        var deepResolved = false
         Focus.attach(wrap, ringOn, app, radius,
             scale = app.theme.focusRowScale > 1f, scaleTo = app.theme.focusRowScale,
             elevate = false, glowInset = glowPad, control = true, onClick = onClick,
-            onFocus = { has ->
-                val deep = rowFillFocused(app)
-                if (deep != null) row.background = if (has) deep else rowFill(app)
-            })
+            onFocus = { has -> PerfProbe.span("row.focus halo", 1.0) {
+                // The callback is priced because it runs on every key press and no frame metric attributes work
+                // that happens between frames: without this span the cost shows up only as jank% nobody can name.
+                // `debug.scenix.abl=platememo` puts the old per-press cost back, so a before/after walk needs
+                // one installed build instead of two — the same trick task-20 uses for the picker deferral.
+                if (PerfProbe.ablate("platememo")) {
+                    val fresh = rowFillFocused(app)
+                    if (fresh != null) row.background = if (has) fresh else rowFill(app)
+                } else {
+                    if (!deepResolved) { deepResolved = true; deepPlate = rowFillFocused(app) }
+                    if (deepPlate != null) row.background = if (has) deepPlate else resting
+                }
+            } })
         return wrap
     }
 
@@ -351,14 +395,25 @@ object Screens {
         // In a glow pack the row stands in the panel's own halo language; on a light panel a flat
         // keyline disappears, so the row also rides a focus plate — the same tint the selected
         // row carries — giving every picker option a visible, unambiguous focused state.
+        // A picker is rebuilt per typed chunk and walked with the D-pad, so this closure used to run
+        // Views.rounded on every focus gain — one GradientDrawable plus token reads per press. Build it
+        // at most once per option; unselected options that never receive focus still allocate nothing.
+        var focusPlate: android.graphics.drawable.Drawable? = null
         Focus.attach(row, row, app, radius, scale = false, elevate = false,
             glowInset = app.theme.focusGlowInsetSm, control = true,
-            onFocus = { has ->
+            onFocus = { has -> PerfProbe.span("picker.focus", 1.0) {
                 if (selected) labelView.setTextColor(if (has) onBandInk else valueInk)
-                else row.background =
-                    if (has) Views.rounded(app.theme.colorOr("listFillFocused", app.theme.surface2), radius)
-                    else null
-            })
+                else if (has) {
+                    if (PerfProbe.ablate("platememo")) {
+                        row.background = Views.rounded(
+                            app.theme.colorOr("listFillFocused", app.theme.surface2), radius)
+                    } else {
+                        if (focusPlate == null) focusPlate = Views.rounded(
+                            app.theme.colorOr("listFillFocused", app.theme.surface2), radius)
+                        row.background = focusPlate
+                    }
+                } else row.background = null
+            } })
         return row
     }
 }

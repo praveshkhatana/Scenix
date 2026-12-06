@@ -11,8 +11,8 @@
     },
     "family": {
       "type": "enum",
-      "default": "glass",
-      "enum": ["glass", "kids", "apple", "ps5", "roku", "clean"],
+      "default": "legacy",
+      "enum": ["legacy", "glass", "kids", "apple", "ps5", "roku", "clean", "netflix", "magnifier"],
       "description": "Composition family resolved from pack.homeLayout."
     },
     "nav": {
@@ -54,6 +54,23 @@
       "type": "boolean",
       "default": true
     }
+  },
+  "presentation": {
+    "focusedHub": { "itemsPerShelf": 36, "itemsFromEachInAll": 8 },
+    "families": {
+      "legacy": {"aliases": ["legacy", "classic"], "navigation": "pack", "hero": "shared-slider", "rails": "stacked"},
+      "apple": {"aliases": ["apple", "apple-scene", "scene"], "navigation": "pack", "hero": "shared-slider", "rails": "stacked"},
+      "netflix": {"aliases": ["netflix", "netflix-cinema", "cinema"], "navigation": "top-bar", "hero": "cinema-billboard", "rails": "stacked"},
+      "ps5": {"aliases": ["ps5", "ps5-hub", "console", "console-hub"], "navigation": "utility", "hero": "focused-hub", "rails": "hub"},
+      "roku": {"aliases": ["roku", "roku-grid", "grid"], "navigation": "top-bar", "hero": "none", "rails": "grid"},
+      "clean": {"aliases": ["clean", "minimal"], "navigation": "none", "hero": "dual-cards", "rails": "stacked"},
+      "glass": {"aliases": ["glass", "liquid-glass"], "navigation": "none", "hero": "glass-cards", "rails": "stacked"},
+      "kids": {"aliases": ["kids"], "navigation": "none", "hero": "kids-stage", "rails": "stacked"},
+      "magnifier": {"aliases": ["magnifier", "accessible", "large"], "navigation": "none", "hero": "shared-slider", "rails": "large"}
+    },
+    "navigation": {"pack": ["pack"], "top-bar": ["top", "top-bar", "classic"], "utility": ["utility", "ps5-utility", "minimal-utility"], "none": ["none", "owned"]},
+    "hero": {"shared-slider": ["shared-slider"], "cinema-billboard": ["cinema", "cinema-billboard", "billboard"], "focused-hub": ["hub", "focused-hub", "focus-hub"], "dual-cards": ["dual", "dual-cards", "clean-cards"], "glass-cards": ["glass", "glass-cards", "liquid-glass"], "kids-stage": ["kids", "kids-stage"], "none": ["none", "off", "grid"]},
+    "rails": {"stacked": ["stacked"], "hub": ["hub", "integrated", "focus-hub"], "grid": ["grid", "grid-first"], "large": ["large", "magnifier", "accessible"]}
   },
   "states": ["default", "loading", "empty", "error", "focus"],
   "events": ["open", "select", "scroll", "focus"],

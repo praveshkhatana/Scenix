@@ -1,0 +1,17 @@
+{
+  "_note": [
+    "The other household. Same three invented copies as fixtures-ap/, same media, and the ordered audio",
+    "list left the other way round: English first, Hindi second. Running the identical press against this",
+    "directory must change what plays, which is the only fair test of whether the player is reading the",
+    "household's setting or repeating a value someone typed into its source once."
+  ],
+  "profile": "ap",
+  "prefs": {
+    "audioLanguages": [
+      "eng",
+      "hin"
+    ],
+    "subtitleLanguages": [],
+    "qualityCap": "1080p"
+  }
+}

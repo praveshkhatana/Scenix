@@ -335,7 +335,10 @@ object Focus {
         focusable.onFocusChangeListener = View.OnFocusChangeListener { v, has ->
             // A hold that lost the focus mid-press belongs to a card the viewer walked away from:
             // drop it rather than fire an action on a tile they are no longer pointing at.
-            if (!has) cancelHold()
+            if (!has) {
+                cancelHold()
+                holdFired = false
+            }
             paintRing(has)
             onFocus?.invoke(has)
             val target = if (has) {

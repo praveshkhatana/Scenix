@@ -3,7 +3,7 @@ package com.scenix.tv.core
 import java.net.URI
 
 /**
- * Decides whether a playback answer may use the optimistic LAN startup policy.
+ * Decides whether a playback answer uses the Hub's adaptive startup policy.
  *
  * The controller and the media delivery URL are deliberately separate in this product: fixtures
  * and standalone both answer their control API from loopback while they may hand the player a
@@ -12,10 +12,10 @@ import java.net.URI
  * without a device or a network.
  */
 object PlaybackOriginPolicy {
-    const val LOCAL_LADDER_INITIAL_BITRATE_BPS = 9_000_000L
+    const val LOCAL_LADDER_INITIAL_BITRATE_BPS = 2_500_000L
 
     /**
-     * A high initial estimate is safe only for the hub-owned adaptive HLS ladder.  Both origins
+     * The fixed initial estimate is for the hub-owned adaptive HLS ladder. Both origins
      * must match exactly (including effective port), and the delivery host must be local.
      */
     @JvmStatic

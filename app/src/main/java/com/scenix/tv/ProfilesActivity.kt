@@ -62,6 +62,7 @@ class ProfilesActivity : Activity() {
     private var profileNavigationStarted = false
     /** A `tv://detail`/`tv://play` route that waits for the person to be chosen. */
     private var pendingRoute: String? = null
+    private var openingProfile = false
 
     /**
      * The glass pack's wall is a LIGHT surface (measured ~(157,172,179)): every regular ink in the
@@ -537,39 +538,35 @@ class ProfilesActivity : Activity() {
     }
 
     private fun open(p: ProfileInfo) {
-        (application as ScenixApp).prefs.markProfileUnlocked(p.id)
+        if (openingProfile || isFinishing || isDestroyed) return
+        openingProfile = true
+        val owner = application as ScenixApp
+        owner.prefs.markProfileUnlocked(p.id)
+        val switched = owner.selectAppearanceProfile(p.id, p.appearance)
         val route = pendingRoute
         pendingRoute = null
-        if (route != null && route.startsWith("#/detail/")) {
-            val identity = Uri.decode(route.removePrefix("#/detail/"))
-            startActivity(
+        val destination = when {
+            route?.startsWith("#/detail/") == true ->
                 Intent(this, DetailActivity::class.java)
                     .putExtra(DetailActivity.EXTRA_PROFILE, p.id)
-                    .putExtra(DetailActivity.EXTRA_IDENTITY, identity)
-            )
-            finish()
-            return
-        }
-        if (route != null && route.startsWith("#/play/")) {
-            val identity = Uri.decode(route.removePrefix("#/play/"))
-            startActivity(
+                    .putExtra(DetailActivity.EXTRA_IDENTITY, Uri.decode(route.removePrefix("#/detail/")))
+            route?.startsWith("#/play/") == true ->
                 Intent(this, PlayerActivity::class.java)
                     .putExtra(PlayerActivity.EXTRA_PROFILE, p.id)
-                    .putExtra(PlayerActivity.EXTRA_IDENTITY, identity)
+                    .putExtra(PlayerActivity.EXTRA_IDENTITY, Uri.decode(route.removePrefix("#/play/")))
                     .putExtra(PlayerActivity.EXTRA_TYPE, "movie")
-            )
-            finish()
-            return
+            else -> Intent(this, BrowseActivity::class.java).putExtra(BrowseActivity.EXTRA_PROFILE, p.id)
         }
-        val fromBrowse = intent?.getBooleanExtra(EXTRA_FROM_BROWSE, false) == true
-        val intent = Intent(this, BrowseActivity::class.java)
-            .putExtra(BrowseActivity.EXTRA_PROFILE, p.id)
-        if (fromBrowse) {
-            intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        val goesHome = destination.component?.className == BrowseActivity::class.java.name
+        if (switched) {
+            // A viewer transition owns a fresh screen tree and Back stack. The previous viewer's
+            // Home may have a different structure, and their open screens must stay behind the gate.
+            destination.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+        } else if (goesHome && intent?.getBooleanExtra(EXTRA_FROM_BROWSE, false) == true) {
+            destination.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         }
-        startActivity(intent)
-        // Home rises into the gate — one continuous motion law across the whole start flow.
-        overridePendingTransition(R.anim.scenix_enter, R.anim.scenix_exit)
+        startActivity(destination)
+        if (goesHome) overridePendingTransition(R.anim.scenix_enter, R.anim.scenix_exit)
         finish()
     }
 

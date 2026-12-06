@@ -112,7 +112,10 @@ function announce(port) {
     const msg = [
       'NOTIFY * HTTP/1.1',
       'HOST: ' + MCAST + ':' + SSDP_PORT,
-      'NTS: ssdp:scenix-hub',
+      // `ssdp:alive` is what the announcement means; the search target belongs in NT. A responder that
+      // checks the header rather than ignoring it discards an announce carrying something else, and a
+      // client that throws the packet away cannot pair from it.
+      'NTS: ssdp:alive',
       'NT: ' + ST,
       'LOCATION: ' + protocol + '://' + addr + ':' + port + '/',
     ].concat(headers(port)).join('\r\n') + '\r\n\r\n';
@@ -191,15 +194,37 @@ function start(port, scheme) {
       try {
         s.setMulticastTTL(2);
         s.setMulticastLoopback(true);
-        s.addMembership(MCAST);
       } catch (e) {
+        lastError = e.message;
+      }
+      // Join the group on each card this hub actually has rather than letting the kernel choose one for
+      // a bare addMembership. Measured on a household where pairing failed: the call reported no error,
+      // yet `ip -s maddr` showed the SSDP group MAC absent from the LAN interface, so the socket had
+      // joined somewhere the television's SEARCH could never reach it.
+      const joined = [];
+      for (const [name, addrs] of Object.entries(os.networkInterfaces())) {
+        for (const a of addrs || []) {
+          if (a.family !== 'IPv4' || a.internal) continue;
+          try {
+            s.addMembership(MCAST, a.address);
+            joined.push(name + '/' + a.address);
+          } catch (e) {
+            lastError = e.message;
+          }
+        }
+      }
+      if (!joined.length) {
         // Membership can fail on a network with no multicast route. The hub still answers a directed
         // request, which is the case that matters for pairing.
-        sayOnce('mcast', 'DISCOVER multicast unavailable:', e.message);
+        sayOnce('mcast', 'DISCOVER multicast unavailable:', lastError || 'no IPv4 interface to join on');
+      } else {
+        log('DISCOVER joined', MCAST, 'on', joined.join(', '));
       }
       const mine = addressFor(null);
       log('DISCOVER announcing', ST, 'on udp/' + s.address().port, 'as ' + protocol + '://'
-        + (mine ? mine.address : '?') + ':' + port, '(' + settings.get().hubName + ')');
+        + (mine ? mine.address : '?') + ':' + port, '(' + settings.get().hubName + ')',
+        '- if "answered" stays 0 while a TV is searching, inbound udp/' + s.address().port
+        + ' is being dropped by this host before it reaches node, not by the client');
       announce(port);
       timer = setInterval(() => announce(port), NOTIFY_INTERVAL_MS);
       if (timer.unref) timer.unref(); // announce must never be the reason a hub stays up

@@ -33,6 +33,7 @@ const ICONS = {
   kids: '<circle cx="12" cy="8.5" r="4.2"/><path d="M4.5 20a7.5 7.5 0 0 1 15 0"/>',
   refresh: '<path d="M20 11a8 8 0 1 0-2.3 6.3"/><path d="M20 4.5V11h-6.2"/>',
   close: '<path d="M6 6l12 12M18 6 6 18"/>',
+  more: '<circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/>',
   list: '<path d="M4 7h16M4 12h16M4 17h10"/>',
   globe: '<circle cx="12" cy="12" r="9"/><path d="M3.5 9h17M3.5 15h17M12 3c2.6 3 2.6 15 0 18-2.6-3-2.6-15 0-18z"/>',
   external: '<path d="M14 4h6v6M20 4l-9 9"/><path d="M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4"/>',
@@ -46,7 +47,16 @@ const ICONS = {
   user: '<circle cx="12" cy="8" r="4"/><path d="M4 20.5a8 8 0 0 1 16 0"/>',
   wifi: '<path d="M4.5 10.5a10 10 0 0 1 15 0M8 14a5.5 5.5 0 0 1 8 0"/><path d="M12 18.5h.01"/>',
   cast: '<path d="M3 18.5a2.5 2.5 0 0 1 2.5 2.5M3 14a7 7 0 0 1 7 7M3 9.5A11.5 11.5 0 0 1 14.5 21"/><path d="M21 21V6a2 2 0 0 0-2-2H9"/>',
+  // A trailer is a clip of the film, and it deserves a mark of its own rather than a second Play glyph.
+  film: '<rect x="2.5" y="4.5" width="19" height="15" rx="2.5"/><path d="M8 4.5v15M16 4.5v15M2.5 9.5h5.5M16 9.5h5.5M2.5 14.5h5.5M16 14.5h5.5"/>',
+  // Like / dislike: what the hub's `/app/v1/reaction` record stores, drawn as one pair.
+  thumbUp: '<path d="M7 21V10l4.2-7a2 2 0 0 1 3.6 1.4L13.6 9H20a1.8 1.8 0 0 1 1.8 2.2l-1.3 6.4A2.2 2.2 0 0 1 18.3 21H7z"/><path d="M7 10H3.6v11H7"/>',
+  thumbDown: '<path d="M17 3v11l-4.2 7a2 2 0 0 1-3.6-1.4L10.4 15H4a1.8 1.8 0 0 1-1.8-2.2l1.3-6.4A2.2 2.2 0 0 1 5.7 3H17z"/><path d="M17 14h3.4V3H17"/>',
 };
+
+export function iconMarkup(name) {
+  return Object.prototype.hasOwnProperty.call(ICONS, name) ? ICONS[name] : '';
+}
 
 /** Build one icon as a real element (never innerHTML for text the hub sent us). */
 export function icon(name, opts = {}) {
@@ -55,13 +65,8 @@ export function icon(name, opts = {}) {
   svg.setAttribute('viewBox', '0 0 24 24');
   svg.setAttribute('aria-hidden', 'true');
   svg.setAttribute('class', `ico${opts.solid ? ' solid' : ''}${opts.cls ? ' ' + opts.cls : ''}`);
-  const inner = ICONS[name];
-  if (!inner) {
-    svg.innerHTML = '';
-    return svg;
-  }
   // The paths are ours (the table above), not data from the network, so innerHTML is safe here.
-  svg.innerHTML = inner;
+  svg.innerHTML = iconMarkup(name);
   return svg;
 }
 
@@ -71,5 +76,5 @@ export function iconHtml(name) {
 }
 
 export function hasIcon(name) {
-  return !!ICONS[name];
+  return !!iconMarkup(name);
 }

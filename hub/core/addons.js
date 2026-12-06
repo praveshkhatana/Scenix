@@ -22,6 +22,7 @@
  * may wait, and only up to a budget. A dead addon costs an empty row, never a hung request.
  */
 
+const crypto = require('crypto');
 const http = require('http');
 const https = require('https');
 const dns = require('dns');
@@ -32,6 +33,9 @@ const { URL, URLSearchParams } = require('url');
 
 const settings = require('./settings');
 const langdb = require('./langdb');
+// Aliased `qual`: `quality` is the name of the per-stream quality string inside parseStream, and a module
+// that shadows itself there would read as a string where a table is meant.
+const qual = require('./quality');
 
 const ROOT = path.join(__dirname, '..');
 const DATA_DIR = process.env.DATA_DIR || path.join(ROOT, 'data');
@@ -54,6 +58,16 @@ const TTL_MS = Number(process.env.ADDON_TTL_MS || 6 * 60 * 60 * 1000); // freshn
  * kept short so the next press re-asks; a non-empty one still rides the long TTL.
  */
 const EMPTY_TTL_MS = Number(process.env.ADDON_EMPTY_TTL_MS || 3 * 60 * 1000);
+// A household watches a few titles an evening, so a few hundred answers cover weeks of it — but the
+// cache must not be able to grow forever. 600 entries is far past what one household ever re-reads
+// (they are pruned oldest-first, so a warm cache behaves exactly as before), while a runaway crawler
+// or a misconfigured addon can no longer turn data/addon-cache.json into an unbounded file.
+const CACHE_MAX = boundedInteger(process.env.ADDON_CACHE_MAX, 600, 100, 20000);
+// How long a stream answer may be replayed before the source is asked again. Deliberately far shorter than
+// the catalog rule above: an available-copy list describes a swarm that dies. Set high enough that one Play
+// press does not re-probe every source, low enough that "the copies I was offered have no peers" is not the
+// state of a household for six hours.
+const STREAM_TTL_MS = Number(process.env.ADDON_STREAM_TTL_MS || 45 * 60 * 1000);
 // Remote add-ons are untrusted network peers. Keep every wait bounded even when a deployment has a
 // malformed environment value, and leave enough headroom for a slow but otherwise healthy TV network.
 const FETCH_TIMEOUT_MS = boundedInteger(process.env.ADDON_TIMEOUT_MS, 8000, 250, 30000);
@@ -100,7 +114,6 @@ const FALLBACK_DEFAULT_ADDONS = [
   { id: 'cinemeta', name: 'Cinemeta', url: 'https://v3-cinemeta.strem.io/manifest.json', priority: 40 },
   { id: 'opensubtitles', name: 'OpenSubtitles v3', url: 'https://opensubtitles-v3.strem.io/manifest.json', priority: 41 },
   { id: 'watchhub', name: 'WatchHub', url: 'https://watchhub.strem.io/manifest.json', priority: 42 },
-  { id: 'scenix-games', name: 'Scenix Games', url: 'https://praveshkhatana.github.io/scenix-games-addon/manifest.json', priority: 43 },
   { id: 'local-files', name: 'Local Files', native: true },
   { id: 'public-domain', name: 'Public Domain Movies', native: true },
   { id: 'live-tv', name: 'Live TV playlists', native: true },
@@ -384,14 +397,31 @@ function withinTimeout(promise, timeoutMs, message) {
 const DNS_CACHE_MS = Number(process.env.ADDON_DNS_CACHE_MS || 60 * 1000);
 const dnsAnswers = new Map(); // host -> { at, answers } - IPv4-first, briefly trusted.
 
+// The public-address wall exists so a catalogue someone pastes into the Add-ons screen cannot make this
+// hub knock on its own network: no localhost printers, no cloud metadata endpoint, no LAN share that was
+// never meant to be a catalogue. That is the right default for a product sold to households. It is also
+// the wrong rule for the common owner who runs their own add-on server beside the hub, or points the hub
+// at a second hub on the LAN, which is exactly what Stremio users do with a self-hosted addon.
+// `ADDON_ALLOW_PRIVATE=1` turns the wall into a same-network permission: an add-on on loopback or a
+// private address mounts, and the operator has said they meant it. Keep the flag in the environment (and
+// in Settings once the add-on screen grows one) rather than per-URL, so the SSRF surface stays a single
+// documented switch instead of something each URL can argue its way through.
+const ALLOW_PRIVATE_ADDONS = /^(1|true|yes)$/i.test(String(process.env.ADDON_ALLOW_PRIVATE || '').trim());
+
 async function resolvePublicAddresses(value, timeoutMs = FETCH_TIMEOUT_MS) {
   const parsed = httpUrlFor(value);
   const host = parsed.hostname.replace(/^\[|\]$/g, '').replace(/\.$/, '').toLowerCase();
-  if (!host || host === 'localhost' || /\.(localhost|local|internal|home|lan)$/.test(host)) {
+  const privateHost = !host || host === 'localhost' || /\.(localhost|local|internal|home|lan)$/.test(host) ||
+    (net.isIP(host) ? !isPublicAddress(host) : false);
+  if (privateHost && !ALLOW_PRIVATE_ADDONS) {
     throw blockedAddonUrl('addon host is not public');
   }
+  if (!host) throw blockedAddonUrl('addon host is not public');
   if (net.isIP(host)) {
-    if (!isPublicAddress(host)) throw blockedAddonUrl('addon host is not public');
+    if (!isPublicAddress(host)) {
+      if (!ALLOW_PRIVATE_ADDONS) throw blockedAddonUrl('addon host is not public');
+      return [{ address: host, family: net.isIP(host) }];
+    }
     return [{ address: host, family: net.isIP(host) }];
   }
   // DNS results are cached briefly and served IPv4-first. Cloudflare-fronted add-on hosts rotate
@@ -407,7 +437,12 @@ async function resolvePublicAddresses(value, timeoutMs = FETCH_TIMEOUT_MS) {
   } catch (e) {
     throw blockedAddonUrl('addon host did not resolve to a public address');
   }
-  if (!Array.isArray(answers) || !answers.length || answers.some((answer) => !isPublicAddress(answer.address))) {
+  if (!Array.isArray(answers) || !answers.length) {
+    throw blockedAddonUrl('addon host did not resolve to a public address');
+  }
+  // A hostname that resolves into the LAN (`nas.home`, a second hub) is only mountable when the operator
+  // opened the same-network permission above; otherwise the wall stays exactly where it was.
+  if (!ALLOW_PRIVATE_ADDONS && answers.some((answer) => !isPublicAddress(answer.address))) {
     throw blockedAddonUrl('addon host did not resolve to a public address');
   }
   const ordered = answers
@@ -524,6 +559,19 @@ const cache = new Map(); // redirect-policy + url -> { at, body }
 const inflight = new Map(); // redirect-policy + url -> promise
 const pending = new Map(); // identity -> how many upstream calls for that identity are in flight right now
 
+/** Oldest entries first, out of the way: the cap applies to memory and to the persisted file alike. */
+function pruneCache(max = CACHE_MAX) {
+  if (cache.size <= max) return 0;
+  // `at` is the only fair age: an answer re-fetched hours ago must not be pruned ahead of a stale one
+  // that answered this morning. Insertion order is the tiebreaker the sort already gives us.
+  const keys = [...cache.entries()]
+    .sort((a, b) => (Number(a[1].at) || 0) - (Number(b[1].at) || 0))
+    .slice(0, cache.size - max)
+    .map(([key]) => key);
+  for (const key of keys) cache.delete(key);
+  return keys.length;
+}
+
 /**
  * Is the hub still waiting on an answer for this identity from any mounted addon?
  *
@@ -592,9 +640,10 @@ function get(url, timeoutMs = FETCH_TIMEOUT_MS, ok404 = false, options = {}) {
       const mod = currentUrl.protocol === 'https:' ? https : http;
       try {
         req = mod.get(currentUrl, {
-          headers: { 'User-Agent': UA, Accept: 'application/json' },
+          headers: { 'User-Agent': options.userAgent || UA, Accept: 'application/json' },
           timeout: remaining,
           lookup: pinnedLookup(addresses),
+          autoSelectFamilyAttemptTimeout: options.autoSelectFamilyAttemptTimeout,
         }, (res) => {
           const status = Number(res.statusCode) || 0;
           if (status >= 300 && status < 400 && res.headers.location) {
@@ -618,7 +667,10 @@ function get(url, timeoutMs = FETCH_TIMEOUT_MS, ok404 = false, options = {}) {
           }
           if (status !== 200) {
             res.resume();
-            return fail(new Error('addon returned HTTP ' + status));
+            const error = new Error('addon returned HTTP ' + status);
+            error.status = status;
+            if (status === 429) error.retryAfter = res.headers['retry-after'];
+            return fail(error);
           }
           const declaredLength = Number(res.headers['content-length']);
           if (Number.isFinite(declaredLength) && declaredLength > MAX_BODY_BYTES) {
@@ -636,6 +688,89 @@ function get(url, timeoutMs = FETCH_TIMEOUT_MS, ok404 = false, options = {}) {
           });
           res.on('error', fail);
           res.on('end', () => finish(resolve, Buffer.concat(chunks, bytes).toString('utf8')));
+        });
+        req.on('timeout', () => fail(new Error('addon request timed out')));
+        req.on('error', fail);
+      } catch (error) {
+        fail(error);
+      }
+    });
+  };
+
+  return fetchOne(initialUrl, 0);
+}
+
+/**
+ * Streaming GET through the exact same public-address wall as get(): every hop is resolved before
+ * connecting, the validated answer is pinned into the request lookup (no DNS-rebinding gap), and the
+ * per-hop loop is bounded. Callers that stream bodies (the /app/v1/proxy pass-through, a playlist
+ * fetch, a feed liveness probe) use this rather than hand-rolling http.get — a private/loopback target
+ * never gets a connection, so a URL can never become a port scanner against the hub's own LAN.
+ *
+ * Resolves `{ statusCode, headers, response }` where `response` is the IncomingMessage the caller
+ * reads or pipes; the caller owns it from then on (destroy it to tear the connection down). Redirect
+ * bodies are drained and the next hop re-validated. Rejects with the same ADDON_URL_BLOCKED errors
+ * get() throws.
+ */
+function getStream(url, { timeoutMs = FETCH_TIMEOUT_MS, headers, redirectPolicy, maxRedirects } = {}) {
+  let initialUrl;
+  try {
+    initialUrl = httpUrlFor(url);
+  } catch (error) {
+    return Promise.reject(error);
+  }
+  const timeout = boundedInteger(timeoutMs, FETCH_TIMEOUT_MS, 250, 30000);
+  const deadline = Date.now() + timeout;
+  const policy = normalizeRedirectPolicy(redirectPolicy);
+  const maxHops = boundedInteger(maxRedirects, MAX_REDIRECTS, 0, 8);
+
+  const fetchOne = async (currentUrl, redirects) => {
+    const remainingBeforeLookup = deadline - Date.now();
+    if (remainingBeforeLookup <= 0) throw new Error('addon request timed out');
+    const addresses = await resolvePublicAddresses(currentUrl, remainingBeforeLookup);
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) throw new Error('addon request timed out');
+
+    return new Promise((resolve, reject) => {
+      let settled = false;
+      let req = null;
+      const timer = setTimeout(() => fail(new Error('addon request timed out')), remaining);
+      if (timer.unref) timer.unref();
+      const finish = (callback, value) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        callback(value);
+      };
+      const fail = (error) => {
+        if (settled) return;
+        if (req) req.destroy();
+        finish(reject, error);
+      };
+
+      const mod = currentUrl.protocol === 'https:' ? https : http;
+      try {
+        req = mod.get(currentUrl, {
+          headers: { 'User-Agent': UA, ...(headers && typeof headers === 'object' ? headers : {}) },
+          timeout: remaining,
+          lookup: pinnedLookup(addresses),
+        }, (res) => {
+          const status = Number(res.statusCode) || 0;
+          if (status >= 300 && status < 400 && res.headers.location) {
+            res.resume();
+            if (redirects >= maxHops) return fail(new Error('addon redirect limit exceeded'));
+            let redirectedUrl;
+            try {
+              redirectedUrl = httpUrlFor(new URL(res.headers.location, currentUrl));
+            } catch (error) {
+              return fail(error);
+            }
+            if (!redirectAllowed(initialUrl, redirectedUrl, policy)) {
+              return fail(new Error('addon redirect left its origin'));
+            }
+            return finish(resolve, fetchOne(redirectedUrl, redirects + 1));
+          }
+          finish(resolve, { statusCode: status, headers: res.headers, response: res });
         });
         req.on('timeout', () => fail(new Error('addon request timed out')));
         req.on('error', fail);
@@ -911,8 +1046,55 @@ function answerIsShrug(body) {
   return Object.keys(body).length === 0;
 }
 
-function ttlFor(body) {
-  return answerIsShrug(body) ? Math.min(TTL_MS, EMPTY_TTL_MS) : TTL_MS;
+function ttlFor(body, key) {
+  // A stream answer is a photograph of a swarm, not a fact about a film. The catalog entry for a title
+  // stays true for months; which copies have peers does not. Measured here: one aggregator answered
+  // `{"streams":[]}` live while the hub still offered nine copies from a cache written hours earlier, and
+  // every one of those hashes had since lost its peers — the viewer's complaint was "nothing plays" and
+  // nothing in the pipe was broken. Stream answers therefore age out on their own clock, and an empty
+  // answer ages out fastest of all, whichever kind it is.
+  const byAnswer = answerIsShrug(body) ? Math.min(TTL_MS, EMPTY_TTL_MS) : TTL_MS;
+  return /\/stream\//.test(String(key || '')) ? Math.min(byAnswer, STREAM_TTL_MS) : byAnswer;
+}
+
+/**
+ * One row per installed source: whether it is answering, refusing, or unreachable right now, and how old
+ * the answers we are serving from it are. "Almost all content is not playable" has two causes that feel
+ * identical on a TV — the swarm died, or the only source carrying torrents went quiet and we are reading
+ * our own memory — and this is the difference, in numbers an operator can act on.
+ */
+function shelfReport() {
+  const now = Date.now();
+  const rows = [];
+  for (const a of installed.values()) {
+    const e = (a && a.entry) ? a.entry : a;
+    if (!e) continue;
+    let host = '';
+    try { host = new URL(String(e.url || '')).host; } catch (err) { host = '(local/native)'; }
+    const refuseUntil = Number(rateLimited.get(host) || 0);
+    const failUntil = Number(failing.get(host) || 0);
+    let answers = 0, streamAnswers = 0, oldest = 0, newest = 0;
+    for (const [k, v] of cache) {
+      if (host !== '(local/native)' && !String(k).includes(host)) continue;
+      answers++;
+      if (/\/stream\//.test(String(k))) streamAnswers++;
+      const at = Number(v && v.at) || 0;
+      if (!oldest || at < oldest) oldest = at;
+      if (!newest || at > newest) newest = at;
+    }
+    rows.push({
+      id: String(e.id || ''), name: String(e.name || e.id || ''), host,
+      enabled: e.enabled !== false, native: Boolean(a && a.native),
+      state: refuseUntil > Date.now() ? 'refusing'
+        : failUntil > Date.now() ? 'unreachable' : 'answering',
+      quietMs: Math.max(0, Math.max(refuseUntil, failUntil) - Date.now()),
+      cachedAnswers: answers, cachedStreamAnswers: streamAnswers,
+      oldestAnswerMin: oldest ? Math.round((Date.now() - oldest) / 60000) : null,
+      freshestAnswerMin: newest ? Math.round((Date.now() - newest) / 60000) : null,
+      streamTtlMin: Math.round(Math.min(TTL_MS, STREAM_TTL_MS) / 60000),
+    });
+  }
+  return rows;
 }
 
 /**
@@ -946,22 +1128,100 @@ function forgetStreams(identity) {
  * host silence: live calls to it pause for a few minutes and stale cache answers for it instead;
  * a host that keeps refusing waits longer. When the window passes, one call probes it again.
  */
-const rateLimited = new Map(); // host -> until (ms). Set on 429; probed again after.
-function rateLimitedHost(url) {
-  let h = '';
-  try { h = new URL(String(url)).host; } catch (e) { return ''; }
-  const until = rateLimited.get(h);
-  if (until == null) return '';
-  if (until <= Date.now()) { rateLimited.delete(h); return ''; }
-  return h;
+const rateLimited = new Map(); // host -> permission to run one recovery probe after the wait.
+function rateLimitDelay(header, now) {
+  const value = String(header ?? '').trim();
+  if (!value) return null;
+  const delay = /^\d+$/.test(value) ? Number(value) * 1000 : Date.parse(value) - now;
+  return Number.isSafeInteger(delay) ? Math.max(1000, delay) : null;
 }
-function noteRateLimited(url) {
-  let h = '';
-  try { h = new URL(String(url)).host; } catch (e) { return; }
-  const was = rateLimited.get(h);
-  const calm = was && was > Date.now() ? 10 * 60 * 1000 : 3 * 60 * 1000;
-  rateLimited.set(h, Date.now() + calm);
-  if (!was || was <= Date.now()) log('ADDON RATE LIMITED', h, 'refused with 429 - waiting ' + Math.round(calm / 60000) + ' min before asking again');
+function noteRateLimited(host, retryAfter) {
+  const now = Date.now();
+  const was = rateLimited.get(host);
+  const delay = rateLimitDelay(retryAfter, now) ?? (was && was.until <= now ? 600000 : 180000);
+  const until = Math.max(was?.until || 0, now + delay);
+  rateLimited.set(host, { until, probing: false });
+  if (!was || was.until <= now) {
+    log('ADDON RATE LIMITED', host, 'refused with 429 - waiting ' + Math.ceil(delay / 1000) + ' s before asking again');
+  }
+}
+
+/*
+ * Which sources are currently not answering, and how loudly.
+ *
+ * A shelf that answers with no copies is a sentence the family reads as "this title has none", while the
+ * truth is often "the source that carries it is refusing us right now". Measured live on the main hub:
+ * the log carried 18,238 upstream failures in twelve hours and every one of them was invisible to the
+ * viewer -- the TV said "a service page, not a stream" for a copy that was never fetched. The house
+ * cannot act on a reason it is never told.
+ *
+ * So the failures are counted per source, with the last reason kept, and the count is asked for at
+ * play time. A source that has failed recently is *quiet*, and the hub says so instead of blaming the
+ * viewer's copy. The window is deliberately short: a source that answers again is healthy again, and a
+ * stale failure must never keep claiming credit for the silence.
+ */
+const UPSTREAM_WINDOW_MS = Number(process.env.ADDON_UPSTREAM_WINDOW_MS || 30 * 60 * 1000);
+const upstreamFailures = new Map(); // addon id -> { count, since, lastReason, lastAt }
+
+/**
+ * Record one upstream failure against the source it came from.
+ */
+function noteUpstreamFailure(addonId, reason) {
+  if (!addonId) return;
+  const row = upstreamFailures.get(addonId);
+  const now = Date.now();
+  if (row && (now - row.lastAt) < UPSTREAM_WINDOW_MS) {
+    row.count += 1;
+    row.lastReason = String(reason || row.lastReason || 'upstream did not answer');
+    row.lastAt = now;
+  } else {
+    upstreamFailures.set(addonId, {
+      count: 1,
+      since: now,
+      lastAt: now,
+      lastReason: String(reason || 'upstream did not answer'),
+    });
+  }
+}
+
+/**
+ * Clear a source's failure record the moment it answers again. Without this a source that failed once
+ * at boot would keep claiming the silence for the whole window, and the hub would tell the family
+ * their add-ons are down while they are plainly working.
+ */
+function clearUpstreamFailure(addonId) {
+  if (addonId) upstreamFailures.delete(addonId);
+}
+
+/**
+ * Forget every recorded failure. Used by the gate to start from a known state, and by anything that
+ * needs a clean slate (a re-mount of the add-on list, for instance).
+ */
+function clearAllUpstreamFailures() {
+  upstreamFailures.clear();
+}
+
+/**
+ * Pretend a failure happened `ms` ago. The ledger is time-based, so a gate that wants to prove the
+ * window has an honest way to cross it instead of waiting half an hour.
+ */
+function ageUpstreamFailure(addonId, ms) {
+  const row = upstreamFailures.get(addonId);
+  if (row) row.lastAt = Date.now() - Math.max(0, Number(ms) || 0);
+}
+
+/**
+ * The sources that are failing right now, worst first. Empty means every source answered recently.
+ */
+function upstreamFailuresNow() {
+  const now = Date.now();
+  const out = [];
+  for (const [id, row] of upstreamFailures) {
+    if ((now - row.lastAt) >= UPSTREAM_WINDOW_MS) { upstreamFailures.delete(id); continue; }
+    out.push({ addon: id, count: row.count, reason: row.lastReason, lastAt: row.lastAt });
+  }
+  out.sort((a, b) => b.count - a.count || a.addon.localeCompare(b.addon));
+  return out;
 }
 
 /*
@@ -992,12 +1252,12 @@ function noteFailing(url) {
 
 function getJson(url, {
   wait = false, staleOk = false, timeoutMs = FETCH_TIMEOUT_MS, tag = '', ok404 = false,
-  redirectPolicy = DEFAULT_REDIRECT_POLICY, policy: requestedPolicy,
+  redirectPolicy = DEFAULT_REDIRECT_POLICY, policy: requestedPolicy, force = false,
 } = {}) {
   const policy = normalizeRedirectPolicy(requestedPolicy || redirectPolicy);
   const key = addonCacheKey(url, policy);
   const hit = cache.get(key);
-  if (hit && Date.now() - hit.at < ttlFor(hit.body)) return Promise.resolve(hit.body);
+  if (hit && Date.now() - hit.at < ttlFor(hit.body, key)) return Promise.resolve(hit.body);
   // Rate-limit by endpoint host, but retain redirect-policy cache partitioning. A reviewed source can
   // therefore never consume a response fetched through the public redirect policy, even while a host
   // is cooling down after a 429. A host already in its failure cooldown gets no new fetch either -
@@ -1005,14 +1265,22 @@ function getJson(url, {
   // cold copy's peer-warming: the saturated line made strem.io time out again at every probe, and
   // the earlier "only keys with nothing cached fall silent" reading re-probed it on every request
   // that carried stale data - each probe paying another full timeout while viewers watched a spinner.
-  if (!inflight.has(key) && !rateLimitedHost(url) && !failingHost(url)) {
+  let host;
+  try { host = new URL(String(url)).host; } catch (e) { return Promise.resolve(hit?.body || null); }
+  const throttle = rateLimited.get(host);
+  const mayProbe = !throttle || (!throttle.probing && throttle.until <= Date.now());
+  // An explicit configure may retry an unavailable host, while a provider's rate limit still applies.
+  if (!inflight.has(key) && mayProbe && (force || !failingHost(url))) {
+    if (throttle) throttle.probing = true;
     const p = get(url, timeoutMs, ok404, { redirectPolicy: policy })
       .then((body) => {
         const parsed = JSON.parse(body);
         cache.set(key, { at: Date.now(), body: parsed });
+        pruneCache();
         scheduleCacheSave();
-        let host = ''; try { host = new URL(String(url)).host; } catch (e) {}
-        if (host) failing.delete(host); // the probe answered; the whole host is back
+        failing.delete(host);
+        if (throttle && rateLimited.get(host) === throttle) rateLimited.delete(host);
+        if (tag) clearUpstreamFailure(tag); // the source answered; it is not the reason for any silence
         return parsed;
       })
       .catch((e) => {
@@ -1020,10 +1288,17 @@ function getJson(url, {
         // is exactly how one of these hunts went blind, so name the failure by whatever it does carry.
         const msg = e.message || e.code || e.name || String(e);
         if (tag) log('ADDON UPSTREAM FAIL', tag, publicEndpoint(url), msg);
-        if (/HTTP 429/.test(msg)) noteRateLimited(url); else noteFailing(url);
+        if (e.status === 429) noteRateLimited(host, e.retryAfter); else noteFailing(url);
+        // Count it against the source, so a press can say "this source is not answering" instead of
+        // blaming the copy the viewer happened to pick. A 404 is not a failure: the addon answered and
+        // said it has no such title.
+        if (tag && !/HTTP 404/.test(msg)) noteUpstreamFailure(tag, msg);
         return hit ? hit.body : null;
       })
-      .finally(() => inflight.delete(key));
+      .finally(() => {
+        if (throttle) throttle.probing = false;
+        inflight.delete(key);
+      });
     inflight.set(key, p);
   }
   if (staleOk && hit) return Promise.resolve(hit.body);
@@ -1049,6 +1324,7 @@ function loadPersistedCache() {
         n++;
       }
     }
+    pruneCache();
     if (n) log('ADDON cache restored', n, 'entries from', CACHE_FILE);
   } catch (e) {
     if (e.code !== 'ENOENT') log('ADDON cache restore failed', e.message);
@@ -1096,9 +1372,13 @@ async function persistCache() {
     try {
       let buf = '{';
       let first = true;
-      for (const [url, entry] of cache) {
-        // Catalog bodies are re-fetched at boot anyway; per-title responses are what make a restart warm.
-        if (!/\/(meta|stream|subtitles)\//.test(url)) continue;
+      // The disk copy obeys the same cap as memory: freshest entries first, so an old-but-large cache
+      // cannot keep the file growing for ever. A pruned answer costs one re-fetch after a restart.
+      const persistable = [...cache.entries()]
+        .filter(([url]) => /\/(meta|stream|subtitles)\//.test(url))
+        .sort((a, b) => (Number(b[1].at) || 0) - (Number(a[1].at) || 0))
+        .slice(0, CACHE_MAX);
+      for (const [url, entry] of persistable) {
         buf += (first ? '' : ',') + JSON.stringify(url) + ':' + JSON.stringify(entry);
         first = false;
         if (buf.length > 512 * 1024) { await fsWrite(fd, buf); buf = ''; await yieldLoop(); }
@@ -1166,12 +1446,32 @@ function nameList(v) {
     .slice(0, 12);
 }
 
+/**
+ * Tokens that mean "no language" rather than naming one. An addon that answers "n/a" is saying it does
+ * not know, and a rule that treats that as a language claim will read it as a second, contradictory
+ * language — which is how a title whose only real claim was one word became two and got dropped.
+ */
+const LANG_PLACEHOLDERS = new Set([
+  'n/a', 'na', 'none', 'null', 'nil', 'unknown', 'unk', 'undefined', '-', '--', '?', 'x',
+  'und', 'mis', 'zxx', 'qaa', 'mul', 'zxx',
+]);
+
+/**
+ * The language codes this hub recognises. ISO-639-3 is three letters, so anything that is not three
+ * letters is a name (looked up in the table) or nothing at all — and "n/a" is three characters that are
+ * not three letters, which is exactly why it used to slip through as if it were a language.
+ */
+function isLangCode(token) {
+  return /^[a-z]{3}$/.test(token);
+}
+
 function langCodes(raw) {
   if (!raw) return null;
   const list = (Array.isArray(raw) ? raw : String(raw).split(/[,;]/))
     .map((s) => String(s).trim().toLowerCase())
     .filter(Boolean)
-    .map((s) => LANG_NAME_TO_CODE[s] || (s.length === 3 ? s : null))
+    .filter((s) => !LANG_PLACEHOLDERS.has(s))
+    .map((s) => LANG_NAME_TO_CODE[s] || (isLangCode(s) ? s : null))
     .filter(Boolean);
   return list.length ? [...new Set(list)] : null;
 }
@@ -1213,10 +1513,11 @@ function riskOf(seeders) {
   return '0.9x';
 }
 
-const QUALITY_RANK = { '2160p': 5, '1080p': 4, '720p': 3, '480p': 2, '360p': 1 };
+// The picture ladder lives in core/quality.js — one table for the addon shelf, the ranking rule and the
+// clients, so `1440p` means the same ordinal in all three instead of being "unknown" here and "4K-ish"
+// there. `quality.rankOf(null)` is 0, which is what an unlabelled row has always scored.
 
-// What a fetchable media file looks like once you strip the addon's query string. Anything http that
-// does not match is a page the viewer has to open, not a stream the player can read.
+// Recognizable media URLs can use the regular playback path without a format sniff.
 const MEDIA_EXT = /\.(mp4|mkv|webm|m4v|mov|avi|ts|m2ts|flv|wmv|m3u8|mpd)(\?|#|$)/i;
 
 /**
@@ -1308,18 +1609,23 @@ function parseStream(entry) {
   // Some addons spell a plain stream `url`, some `externalUrl`, some `yt`.
   const direct = entry.url || entry.externalUrl || entry.yt || null;
   const torrent = Boolean(entry.infoHash) || Boolean(magnet) || /magnet:/.test(String(direct || ''));
-  // A "stream" that is really a link to a service page (the subscription/rent entries a service
-  // catalog answers with) is not a file a TV can open. The protocol spells that `externalUrl` with no
-  // `url`; some addons put the same landing page straight in `url`. Either way it stays in the list -
-  // the app can offer "watch it on <service>" - but it is marked, so the ranking rule keeps it below a
-  // real file and play() never hands the TV a web page.
   const looksLikeMedia = MEDIA_EXT.test(String(direct || '')) || MEDIA_IN_QUERY.test(String(direct || ''));
-  const link = !torrent && Boolean(direct) && (!looksLikeMedia || (!entry.url && Boolean(entry.externalUrl)));
+  // `url` may be a resolver that uses an opaque path and redirects to the actual media.
+  const opaqueMedia = !torrent && !looksLikeMedia && /^https?:\/\//i.test(String(entry.url || ''));
+  const link = !torrent && Boolean(direct) && !opaqueMedia
+    && (!looksLikeMedia || (!entry.url && Boolean(entry.externalUrl)));
 
   const firstLine = (nameLines[0] || '').trim();
+  // The band this copy belongs to, resolved once here where every text is still in hand — the addon's own
+  // quality field, then the release name (`Titan.VII.2024.CAM.480p.x264`, `S01E05.1080p.HDTV`), which is
+  // what the projection below keeps. A row whose name states no size keeps `band: null`: an unstated size
+  // stays out of the band spread rather than becoming a fake "unknown" band of its own.
+  const releaseText = [tag, desc, hints.filename || ''].join(' · ');
+  const band = qual.bandOf(quality || '') || qual.bandOf(releaseText) || null;
+  const grade = qual.gradeOf(releaseText);
   const label = link
     ? (firstLine || 'watch on ' + (direct ? String(direct).split('/')[2] : 'service')).slice(0, 60)
-    : ([quality || (torrent ? 'torrent' : 'stream'), humanSize(sizeBytes)].filter(Boolean).join(' · ')
+    : ([band || quality || (torrent ? 'torrent' : 'stream'), humanSize(sizeBytes)].filter(Boolean).join(' · ')
       || firstLine.slice(0, 60) || 'stream');
 
   // Audio language is rarely stated in the stream name; when it is, the ranking rule can use it. A
@@ -1333,8 +1639,18 @@ function parseStream(entry) {
   return {
     kind: torrent ? 'torrent' : (/\.m3u8(\?|$)/i.test(String(direct || '')) ? 'hls' : 'http'),
     link, // a service page, not a file: kept in the list, never picked by play()
+    opaqueMedia,
     label,
     quality,
+    band,
+    bandRank: qual.rankOf(band),
+    // CAM / TS / SCREENER / DVD / WEB / BluRay, read off the release name (core/quality.js). Independent of
+    // `band`: a 1080p CAM is a sharpened camcorder print and a 720p BluRay beats it, and the owner reads
+    // both to choose. Null when the name states nothing — inventing a grade here is how a cam print gets
+    // presented as a decent rip.
+    grade: grade ? grade.grade : null,
+    gradeName: grade ? grade.gradeName : null,
+    gradeRank: grade ? grade.gradeRank : null,
     sizeBytes,
     risk: torrent ? riskOf(seeders) : null,
     langs,
@@ -1351,33 +1667,52 @@ function parseStream(entry) {
 
 /**
  * streams[] -> sources[], with the policies that keep a TV picker usable: drop sample clips, keep the
- * best dozen (sharpest picture, then healthiest swarm). Applies to EVERY addon, not to one of them.
+ * strongest distinct copies across quality bands and languages. Applies to every external add-on.
  */
-function sourcesFromStreams(addonId, body) {
+function sourcesFromStreams(addonId, body, identity) {
   const sources = [];
-  const byLabel = new Map();
+  const index = new Map();
   for (const entry of (body && Array.isArray(body.streams) ? body.streams : [])) {
     const t = parseStream(entry);
     if (t.sizeBytes != null && t.sizeBytes < minSizeBytes()) continue;
+    const key = 'stream:' + crypto.createHash('sha256').update(JSON.stringify([
+      t.kind, t.infoHash ? String(t.infoHash).toLowerCase() : t.magnet || t.url,
+      entry.fileIdx ?? null, t.filename, t.proxyHeaders,
+    ])).digest('hex');
+    if (index.has(key)) continue;
+    index.set(key, t);
+    if (!index.has(t.label)) index.set(t.label, t); // Accept cached sources created before stream keys.
     sources.push({
       provider: t.kind === 'torrent' ? 'torrent' : 'adaptive',
       label: t.label,
       kind: t.kind,
       link: t.link || null, // true = a link to a service page, not a file the player can open
+      ...(t.opaqueMedia ? { _opaqueMedia: true } : {}),
       quality: t.quality,
+      band: t.band || null,
+      bandRank: t.bandRank || 0,
+      grade: t.grade || null,
+      gradeName: t.gradeName || null,
+      gradeRank: t.gradeRank || null,
       sizeBytes: t.sizeBytes,
       risk: t.risk,
       // The swarm count as the addon states it. `risk` is a lossy encoding of the same number, and the
       // picker needs the real one: a copy nobody is seeding is not a slow stream, it is a dead one.
       seeders: Number.isFinite(t.seeders) ? t.seeders : null,
       _addon: addonId,
+      _streamKey: key,
+      _streamId: identity,
+      // The signed HTTP links remain in the add-on index. A torrent's immutable, add-on-supplied
+      // address can survive a Hub restart or an upstream throttle without re-minting the same copy.
+      ...(t.kind === 'torrent' && t.magnet ? {
+        _torrent: { magnet: t.magnet, infoHash: t.infoHash, bingeGroup: t.bingeGroup },
+      } : {}),
       _langs: t.langs,
     });
-    byLabel.set(t.label, t);
   }
-  sources.sort((a, b) => (QUALITY_RANK[b.quality] || 0) - (QUALITY_RANK[a.quality] || 0)
-    || ((byLabel.get(b.label) || {}).seeders || 0) - ((byLabel.get(a.label) || {}).seeders || 0));
-  return { sources: spreadAcrossBands(sources), byLabel };
+  sources.sort((a, b) => qual.rankOf(b.band || b.quality) - qual.rankOf(a.band || a.quality)
+    || (b.seeders || 0) - (a.seeders || 0));
+  return { sources: spreadAcrossBands(sources), index };
 }
 
 /**
@@ -1385,7 +1720,7 @@ function sourcesFromStreams(addonId, body) {
  *
  * A flat "keep the best twelve" cut decides the ceiling before the profile has been asked: a title with
  * forty 4K remuxes arrives as a 4K-only tile, the profile's size cap (8 GB at 1080p) then deletes every
- * source it was offered, and the film looks unplayable. Giving each band a share of the dozen keeps the
+ * source it was offered, and the film looks unplayable. Reserving a share across bands keeps the
  * picker able to fall back a level, which is exactly what rules/source_ranking.js does with the list.
  */
 const BAND_SHARE = [0.5, 0.3, 0.2]; // sharpest band gets half, the next ~a third, the rest ~a fifth
@@ -1393,22 +1728,22 @@ const UNKNOWN_BAND_CAP = 2; // a band where quality is only guesswork never take
 
 function spreadAcrossBands(sources) {
   const MAX_SOURCES = maxSources(); // read once: the shares must add up to one number
-  const bands = new Map(); // quality -> that band's sources, healthiest swarm first
+  const bands = new Map(); // band -> that band's sources, healthiest swarm first
   for (const s of sources) {
-    const key = s.quality || 'unknown';
+    const key = s.band || s.quality || 'unknown';
     if (!bands.has(key)) bands.set(key, []);
     bands.get(key).push(s);
   }
   const known = [...bands.keys()].filter((k) => k !== 'unknown')
-    .sort((a, b) => (QUALITY_RANK[b] || 0) - (QUALITY_RANK[a] || 0));
+    .sort((a, b) => qual.rankOf(b) - qual.rankOf(a));
   const order = [...known, ...(bands.has('unknown') ? ['unknown'] : [])];
   const cap = new Map();
-  known.forEach((key, i) => cap.set(key, Math.ceil(MAX_SOURCES * (BAND_SHARE[i] || 0))));
+  known.forEach((key, i) => cap.set(key, Math.max(1, Math.ceil(MAX_SOURCES * (BAND_SHARE[i] || 0)))));
   cap.set('unknown', UNKNOWN_BAND_CAP);
 
   const out = [];
   const taken = new Map();
-  // Round-robin inside each band's share, so the twelve are the strongest entries *of every band*.
+  // Round-robin inside each band's share, keeping fallback quality levels present.
   for (let i = 0; out.length < MAX_SOURCES; i++) {
     let progressed = false;
     for (const key of order) {
@@ -1578,8 +1913,8 @@ class External {
     this.cats = []; // hub catalog descriptors
     this.items = new Map(); // identity -> last item we mapped
     this.types = new Map(); // identity -> upstream type (stream/subtitle paths are type-scoped)
-    this.streamIndex = new Map(); // identity -> Map(label -> parsed stream entry)
-    this.streamSources = new Map(); // identity -> sources[]
+    this.streamIndex = new Map(); // identity -> Map(stream key or legacy label -> parsed stream entry)
+    this.streamSources = new Map(); // identity -> the raw cache entry and its parsed sources
     this.lastError = null;
     this.lastFetch = null;
     this.timer = null;
@@ -1629,9 +1964,9 @@ class External {
     return !!(await this.loadManifest({ wait: true }));
   }
 
-  async loadManifest({ wait = false } = {}) {
+  async loadManifest({ wait = false, force = false } = {}) {
     const body = await this.fetchJson(this.manifestUrl,
-      { wait, staleOk: true, timeoutMs: MANIFEST_WAIT_MS, tag: this.id });
+      { wait, staleOk: true, force, timeoutMs: MANIFEST_WAIT_MS, tag: this.id });
     if (!body || typeof body !== 'object') {
       this.lastError = 'manifest unavailable';
       return null;
@@ -1920,20 +2255,34 @@ class External {
     // series; the tile's own `identity` stays the show so dedupe, progress and rows keep working.
     const identity = (item && (item.streamId || item.identity)) || item.identity;
     if (!addressableBy(identity, this.id)) return [];
-    const cached = this.streamSources.get(identity);
-    if (cached) return cached;
     const hit = this.cacheEntry(this.streamPath(identity));
     if (!hit || !hit.body) return [];
-    const parsed = sourcesFromStreams(this.id, hit.body);
-    // An empty parse is not a fact worth remembering. Memoising it is how a play a minute later answers
-    // "no play target" for a copy the picker is still showing: the tile's sources came from one fetch,
-    // while this label lookup found the memoised nothing.
-    if (parsed.sources.length) {
-      this.streamSources.set(identity, parsed.sources);
-      this.streamIndex.set(identity, parsed.byLabel);
-      this.lastFetch = Date.now();
-    }
+    const cached = this.streamSources.get(identity);
+    const prefs = settings.get();
+    const policy = JSON.stringify([prefs.addons.maxSources, prefs.addons.minSizeMB, prefs.languages]);
+    if (cached?.record === hit && cached.policy === policy) return cached.sources;
+    const parsed = sourcesFromStreams(this.id, hit.body, identity);
+    this.streamSources.set(identity, { record: hit, policy, sources: parsed.sources });
+    this.streamIndex.set(identity, parsed.index);
+    this.lastFetch = Date.now();
     return parsed.sources;
+  }
+
+  cachedEpisodePacks(identity, acceptsFilename, episodeAddress) {
+    if (!this.has('stream') || !addressableBy(identity, this.id)) return [];
+    // Some stream-only add-ons previously cached a series pack under the bare IMDb movie lookup.
+    // An explicitly numbered filename is required before any row from that answer can be considered.
+    const remote = remoteIdFor(identity, this.id);
+    const cacheTypes = /^imdb:tt\d+$/i.test(identity) ? ['series', 'movie'] : ['series'];
+    const paths = cacheTypes.map(type => this.url + '/stream/' + type + '/' + remote + '.json');
+    if (episodeAddress && addressableBy(episodeAddress, this.id)) paths.unshift(this.streamPath(episodeAddress));
+    const streams = paths.flatMap((url) => {
+      const hit = this.cacheEntry(url);
+      return Array.isArray(hit?.body?.streams) ? hit.body.streams : [];
+    }).filter((entry) => acceptsFilename(entry?.behaviorHints?.filename));
+    return sourcesFromStreams(this.id, { streams }, identity).sources
+      .filter((source) => source._torrent)
+      .map((source) => ({ ...source, _exactEpisode: true }));
   }
 
   /** Background warming: the top of every catalog is what the home screen draws, so stream it first. */
@@ -1975,9 +2324,10 @@ class External {
    * swarm) or a link to a service page. That answer is itself useful — the app sees `checked: false`.
    */
   sourceTarget(identity, source) {
+    this.sources({ identity });
     const index = this.streamIndex.get(identity);
     if (!index || !index.size) return null;
-    const entry = (source && source.label && index.get(source.label)) || null;
+    const entry = (source && index.get(source._streamKey || source.label)) || null;
     if (!entry || entry.kind === 'torrent' || entry.link || !entry.url) return null;
     if (!/^https?:\/\//i.test(entry.url)) return null;
     return { url: entry.url, headers: (entry.proxyHeaders && entry.proxyHeaders.request) || {} };
@@ -1989,9 +2339,14 @@ class External {
    * display shapes (label, quality, size); the hash lives here. Null for anything that is not a torrent.
    */
   magnetFor(identity, source) {
+    if (source?._addon === this.id && source._streamId === identity && source.kind === 'torrent'
+        && /^magnet:\?xt=urn:btih:[a-f0-9]{40}(?:&|$)/i.test(source._torrent?.magnet || '')) {
+      return source._torrent.magnet;
+    }
+    this.sources({ identity });
     const index = this.streamIndex.get(identity);
     if (!index || !index.size) return null;
-    const entry = (source && source.label && index.get(source.label)) || null;
+    const entry = (source && index.get(source._streamKey || source.label)) || null;
     if (!entry || entry.kind !== 'torrent') return null;
     return entry.magnet
       || (entry.infoHash
@@ -2002,10 +2357,21 @@ class External {
   }
 
   async play(identity, source) {
+    // This path has no dependency on the upstream manifest or in-memory stream index.
+    const rememberedMagnet = source?._torrent && this.magnetFor(identity, source);
+    if (rememberedMagnet) return {
+      url: rememberedMagnet,
+      headers: {},
+      kind: 'torrent',
+      expiresAt: null,
+      infoHash: source._torrent.infoHash || null,
+      bingeGroup: source._torrent.bingeGroup || null,
+    };
     await this.ensureManifest();
     if (!this.has('stream')) return null;
+    this.sources({ identity });
     let index = this.streamIndex.get(identity);
-    let entry = (source && source.label && index && index.get(source.label)) || null;
+    let entry = (source && index && index.get(source._streamKey || source.label)) || null;
     // The picker is showing this copy, and this addon's own index does not know it: the cached stream
     // answer it was built from has since gone stale or empty. Ask that addon once, live, before calling
     // the copy unplayable — "no play target" was otherwise a hub cache artefact, not a dead file.
@@ -2014,8 +2380,8 @@ class External {
         { wait: true, staleOk: true, timeoutMs: META_WAIT_MS, tag: this.id, ok404: true });
       this.sources({ identity });
       index = this.streamIndex.get(identity);
-      entry = (source && source.label && index && index.get(source.label))
-        || (index && [...index.values()][0]) || null;
+      entry = (source && index && index.get(source._streamKey || source.label))
+        || (!source && index && index.values().next().value) || null;
     }
     if (!entry) return null;
     if (entry.kind === 'torrent') {
@@ -2046,6 +2412,7 @@ class External {
       headers,
       kind: entry.kind,
       link: false,
+      opaqueMedia: entry.opaqueMedia,
       expiresAt: null,
       needsProxy: entry.notWebReady || Boolean(Object.keys(headers).length),
       bingeGroup: entry.bingeGroup || null,
@@ -2468,7 +2835,7 @@ async function add(url, name, options) {
     }
   }
   const probe = new External({ id: 'probe', url: manifestUrl, provenance, redirectPolicy });
-  const manifest = await probe.loadManifest({ wait: true });
+  const manifest = await probe.loadManifest({ wait: true, force: true });
   if (!manifest) return { ok: false, status: 502, error: 'manifest not reachable' };
   if (!manifest.id && !manifest.name && !manifest.catalogs && !manifest.resources) {
     return { ok: false, status: 422, error: 'not an addon manifest' };
@@ -2561,9 +2928,221 @@ function byId(id) {
   return known && !known.native ? known : null;
 }
 
+/*
+ * ---- configuring an installed add-on the way its author intends ----
+ *
+ * Stremio does not give the user a form that it interprets: the add-on itself decides what its options
+ * are and encodes them in the path of its own address (`/sizefilter=200MB-1.5GB,1.5GB-8GB/manifest.json`,
+ * `/debrid=real-debrid:TOKEN/manifest.json`). That is why a household could install torrentio but never
+ * narrow its sizes, and why "add a custom add-on" stopped at pasting a raw manifest URL. The three
+ * functions below are the missing control surface: read what an installed source's options are, change
+ * them with the answer verified before anything is written, and ask the sources we already have for the
+ * sources they list. Options may carry a debrid token, so nothing here hands a raw value back unless the
+ * caller asked to reveal it.
+ */
+const SECRET_OPTION = /(key|token|secret|pass|auth|login|cred|apikey)/i;
+const MAX_DISCOVER = Number(process.env.ADDON_DISCOVER_LIMIT || 60);
+
+function optionSegments(manifestUrl) {
+  let u;
+  try { u = new URL(String(manifestUrl)); } catch (e) { return []; }
+  return String(u.pathname).split('/').filter((s) => s && !/\.json$/i.test(s));
+}
+
+/**
+ * Hide the value but keep the shape, because a screenshot of a configured add-on ends up in a README and
+ * a debrid token pasted into a bug report is a paid account. A segment with no `=` is only masked when the
+ * whole thing looks like a credential, and a long opaque run always is.
+ */
+function redactSegment(seg) {
+  const s = String(seg);
+  const eq = s.indexOf('=');
+  const name = eq < 0 ? s : s.slice(0, eq);
+  const value = eq < 0 ? '' : s.slice(eq + 1);
+  const opaque = /[A-Za-z0-9+/_-]{24,}/.test(value || s);
+  if (!SECRET_OPTION.test(name) && !SECRET_OPTION.test(value) && !opaque) return s;
+  if (eq < 0) return s.split(':')[0] + ':***';
+  return name + '=***';
+}
+
+/**
+ * Rebuild an add-on address from its non-option path plus new option segments — the shape a configure page
+ * hands back. Only the option part changes; the host and any directory prefix stay where the author put them.
+ */
+function withOptions(url, segs) {
+  let u;
+  try { u = new URL(String(url)); } catch (e) { return String(url); }
+  const base = String(u.pathname).split('/').filter((s) => s && !/\.json$/i.test(s))
+    .filter((s) => !s.includes('=') && !s.includes(':'));
+  u.pathname = '/' + [...base, ...segs, 'manifest.json'].join('/');
+  u.search = '';
+  return u.toString();
+}
+
+/** Everything the Settings screen needs to show about one source: its state, its options, what it can do. */
+function configureInfo(id, { reveal = false } = {}) {
+  const entry = entries().find((e) => e.id === id);
+  const addon = byId(id);
+  if (!entry && !addon) return null;
+  const url = String((addon && addon.manifestUrl) || (entry && entry.url) || '');
+  const manifest = (addon && addon.manifest) || null;
+  const hints = (manifest && manifest.behaviorHints) || {};
+  const segs = optionSegments(url);
+  // The configure page lives under the configured address, so it carries the same option segments — which
+  // is how a debrid token leaked into a Settings screenshot once before: options masked, page link not.
+  let safeUrl = url;
+  try { safeUrl = reveal ? url : withOptions(url, segs.map(redactSegment)); } catch (e) { /* keep raw */ }
+  let host = '';
+  let configPage = '';
+  try {
+    host = new URL(url).host;
+    configPage = new URL('configure', safeUrl).href;
+  } catch (e) { /* no address to describe */ }
+  return {
+    id,
+    name: String((entry && entry.name) || (manifest && manifest.name) || id),
+    host,
+    enabled: !entry || entry.enabled !== false,
+    native: Boolean(entry && entry.native),
+    // `configurable` is the protocol's own flag; a source the owner chose by hand can still be re-pointed,
+    // so it counts as configurable too. A source with neither gives the UI nothing to offer.
+    configurable: Boolean(hints.configurable) || Boolean(entry && entry.configured) || !entry?.native,
+    configPage: configPage || null,
+    options: reveal ? segs : segs.map(redactSegment),
+    secretsHidden: !reveal,
+    idPrefixes: (manifest && manifest.idPrefixes) || [],
+    resources: addon ? Object.keys(addon.resources || {}) : [],
+    lastError: (addon && addon.lastError) || null,
+  };
+}
+
+/**
+ * Replace the option part of an installed add-on's address — the same URL a Stremio configure page hands
+ * back. The new address is probed first and the row only changes when it answers as a manifest, because a
+ * typo in a configure string used to leave the source mounted and mute: every shelf it fed went empty with
+ * no explanation. Returns what changed in capability terms, which is the only honest feedback for "did my
+ * filter do anything".
+ */
+async function setConfig(id, config) {
+  const list0 = entries();
+  const entry = list0.find((e) => e.id === id);
+  if (!entry) return { ok: false, status: 404, error: 'no such addon' };
+  if (entry.native) {
+    return { ok: false, status: 400, error: 'this source is built in; it has options, not an address' };
+  }
+  const before = String(entry.url);
+  const raw = String(config == null ? '' : config).trim();
+  let candidate;
+  try {
+    candidate = /^https?:\/\//i.test(raw)
+      ? raw
+      : new URL(before).origin + (raw ? '/' + raw.replace(/^\/+|\/+$/g, '') : '') + '/manifest.json';
+    const checked = manifestUrlFor(candidate).toString();
+    await resolvePublicAddresses(checked, MANIFEST_WAIT_MS);
+    candidate = checked;
+  } catch (e) {
+    return { ok: false, status: 400, error: 'options must build a public HTTP(S) add-on manifest address' };
+  }
+  const probe = new External({
+    id: 'probe-' + String(id), name: 'probe', url: candidate,
+    provenance: entry.provenance, redirectPolicy: entry.redirectPolicy,
+  });
+  const manifest = await probe.loadManifest({ wait: true, force: true });
+  if (!manifest || (!manifest.id && !manifest.name && !manifest.catalogs && !manifest.resources)) {
+    // Nothing was written and nothing was remounted, so the source keeps working exactly as it was.
+    return { ok: false, status: 422, error: 'those options do not answer as an add-on manifest' };
+  }
+  const wasMounted = installed.get(id);
+  const beforeCaps = wasMounted ? Object.keys(wasMounted.resources || {}) : [];
+  entry.url = candidate;
+  entry.configured = true;
+  writeEntries(list0);
+  unmount(id);
+  mount(entry);
+  log('ADDON CONFIGURED', id, publicEndpoint(before), '->', publicEndpoint(candidate));
+  const after = byId(id);
+  return {
+    ok: true,
+    changed: before !== candidate,
+    before: redactSegmentUrl(before),
+    after: redactSegmentUrl(candidate),
+    capabilities: { before: beforeCaps, after: Object.keys(probe.resources || {}) },
+    addon: configureInfo(id, { reveal: true }),
+  };
+}
+
+/** Same masking rule for a full address, so a token in a path never reaches a log line or a screenshot. */
+function redactSegmentUrl(url) {
+  let u;
+  try { u = new URL(String(url)); } catch (e) { return String(url); }
+  u.pathname = u.pathname.split('/').map((s) => (s ? redactSegment(s) : s)).join('/');
+  return u.toString();
+}
+
+/**
+ * The community half of Stremio's model: an installed add-on may publish catalogs of type `addon`, which
+ * is where the lists people actually share live. These are kept visibly unreviewed — the curated directory
+ * in hub/registry answers to this repository, a discovered row answers to whoever runs its host — and an
+ * address already installed is filtered out so the list does not offer the same source twice.
+ */
+async function discoverAddons({ query = '', limit = MAX_DISCOVER } = {}) {
+  const found = [];
+  const seenUrls = new Set();
+  for (const a of installed.values()) {
+    if (!a || a.native) continue;
+    try { seenUrls.add(new URL(a.manifestUrl).href); } catch (e) { /* unsalvageable address */ }
+  }
+  const asks = [];
+  for (const addon of installed.values()) {
+    if (!addon || addon.native) continue;
+    await addon.ensureManifest();
+    for (const cat of (addon.cats || []).filter((c) => c.type === 'addon')) {
+      const searchable = (cat.extra || []).includes('search');
+      const qs = query && searchable ? 'search=' + encodeURIComponent(query) : 'default';
+      const url = addon.url + '/catalog/addon/' + cat.remoteId + '/' + qs + '.json';
+      asks.push(addon.fetchJson(url, { wait: true, staleOk: true, tag: addon.id })
+        .then((body) => ({ addon, body }))
+        .catch(() => ({ addon, body: null })));
+    }
+  }
+  const settled = await Promise.all(asks.slice(0, 12));
+  for (const { addon, body } of settled) {
+    for (const item of (body && Array.isArray(body.metas) ? body.metas : [])) {
+      const manifestUrl = String(item.url || '');
+      if (!/\/manifest\.json$/i.test(manifestUrl)) continue;
+      let host = '';
+      try {
+        const u = new URL(manifestUrl);
+        host = u.host;
+        if (u.protocol !== 'https:' && u.protocol !== 'http:') continue;
+      } catch (e) { continue; }
+      const href = manifestUrlFor(manifestUrl).toString();
+      if (seenUrls.has(href)) continue;
+      seenUrls.add(href);
+      found.push({
+        id: String(item.id || href),
+        name: String(item.name || host),
+        version: item.version ? String(item.version) : null,
+        description: String(item.description || '').slice(0, 300),
+        manifestUrl,
+        reviewed: false,
+        discoveredFrom: addon.id,
+        types: Array.isArray(item.types) ? item.types.map(String) : [],
+      });
+      if (found.length >= limit) return found;
+    }
+  }
+  return found;
+}
+
 module.exports = {
   init, list, add, remove, setEnabled, byId, entries, resyncSeeds, seedAddons, clearCache,
-  pendingFor, episodeAddress, forgetStreams,
+  pendingFor, episodeAddress, forgetStreams, shelfReport,
+  // Which sources are refusing us right now. The play path asks for this so a shelf that answers empty
+  // can say "the source that carries this title is not answering" instead of implying the title has no
+  // copies at all. A getter: the answer is a moment in time, not a value captured at import.
+  get upstreamFailures() { return upstreamFailuresNow(); },
+  configureInfo, setConfig, discoverAddons, optionSegments, redactSegment,
   // Background cache fill for every genre each mounted addon declares. `installed` holds the live objects -
   // `entries()` is the saved config and has no methods to call, which is the kind of mistake that makes a
   // warm-up look like it ran while it fetched nothing at all. Native providers sit in the same map wrapped
@@ -2580,15 +3159,21 @@ module.exports = {
   // A getter, so a client reading its limits sees the owner's current choices rather than the values this
   // process happened to have when it started.
   get limits() {
-    return { TTL_MS, EMPTY_TTL_MS, FETCH_TIMEOUT_MS, META_WAIT_MS,
-      MAX_SOURCES: maxSources(), MIN_SIZE_BYTES: minSizeBytes(), WARM_STREAMS };
+    return { TTL_MS, EMPTY_TTL_MS, STREAM_TTL_MS, FETCH_TIMEOUT_MS, META_WAIT_MS,
+      MAX_SOURCES: maxSources(), MIN_SIZE_BYTES: minSizeBytes(), WARM_STREAMS, CACHE_MAX };
   },
   util: {
     langCodes, humanSize, parseStream, sourcesFromStreams, identityFor, remoteIdFor, mapType,
-    manifestUrlFor, httpUrlFor, isPublicAddress, resolvePublicAddresses, redirectAllowed,
+    // The failure ledger's three verbs, exposed so a gate can prove the ledger's behaviour — the count,
+    // the recovery, and the window — without inventing a private copy of it.
+    noteUpstreamFailure, clearUpstreamFailure, clearAllUpstreamFailures, ageUpstreamFailure,
+    manifestUrlFor, httpUrlFor, isPublicAddress, resolvePublicAddresses, redirectAllowed, pinnedLookup,
     normalizeProvenance, redirectPolicyFor, publicAddonError, publicStats, publicExternalRow,
-    persistProvenance, addonCacheKey,
+    persistProvenance, addonCacheKey, ttlFor,
     get,
+    // Streaming fetch through the same public-address wall: /app/v1/proxy's plain-URL pass-through,
+    // live-tv playlist fetches and feed liveness probes read bodies through this, never raw http.get.
+    getStream,
     normalizeSubtitleFormat, detectSubtitleFormat, subtitleFormatFromName, withSubtitleExtension,
     getHeadText, sniffSubtitleFormat, sniffSubtitleFormats, clearSubFormatCache,
   },

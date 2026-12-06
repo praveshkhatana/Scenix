@@ -11,7 +11,7 @@
 const FIELDS = [
   'identity', 'type', 'title', 'year', 'poster', 'backdrop', 'logo', 'rating', 'match', 'maturity',
   'durationMs', 'languages', 'genres', 'addedAt', 'releasedAt', 'inCinemas', 'live', 'progress',
-  'episodes',
+  'episodes', 'tubeChannel',
   // The detail page's text. Off this whitelist a synopsis picked up from one addon vanishes the
   // moment a second provider touches the same title.
   'overview', 'tagline', 'cast', 'crew', 'country',
@@ -71,16 +71,27 @@ function normalizeArt(item) {
  * adaptive) that the client can render without knowing our plugin names. Anything named `_…` is
  * stripped before a response leaves the hub.
  */
-function sourceKey(s) {
-  return [s && s._addon, s && s.kind, s && s.quality, s && s.sizeBytes, s && s.label].join('|');
+function sourcePresentation(s) {
+  return [s._addon, s.provider, s.kind, s.quality, s.sizeBytes, s.label];
 }
 
-/** Drop duplicate sources, then rank: addon priority first, original addon order within that. */
+function sourceKey(s) {
+  if (!s) return '';
+  if (s._streamKey && !s._url) return JSON.stringify([s._addon, s._streamKey]);
+  return JSON.stringify([...sourcePresentation(s), s._url || null]);
+}
+
+/** Drop duplicate copies, then rank by addon priority and original order. */
 function rankSources(sources, priorities = {}) {
   const seen = new Set();
   const list = [];
+  const indexed = new Set((sources || []).filter((s) => s && s._streamKey)
+    .map((s) => JSON.stringify(sourcePresentation(s))));
   for (const s of sources || []) {
     if (!s || !s.provider) continue;
+    // Old persisted records contain label-only add-on streams. Once the exact copies are back,
+    // do not leave a third ambiguous offer in the picker beside the real ones.
+    if (!s._streamKey && !s._url && indexed.has(JSON.stringify(sourcePresentation(s)))) continue;
     const k = sourceKey(s);
     if (seen.has(k)) continue;
     seen.add(k);

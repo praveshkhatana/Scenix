@@ -42,3 +42,34 @@ bash scripts/verify-android-artifact.sh app/build/outputs/apk/release/app-releas
 
 Replace `4` with the actual installed production version code. The verifier refuses a matching or
 lower version code, so it cannot endorse downgrade-style installation.
+
+Those four properties are read by Gradle, not by the Android tooling, so keeping them in
+`app/local.properties` is not enough on its own — that file is not a Gradle properties source for
+arbitrary keys, and a release build then fails with *"Packaging is disabled until release signing is
+configured: missing Gradle properties: scenix.release.storeFile, …"*. Pass them on the command line
+while leaving the values out of the transcript:
+
+```sh
+cd app
+SF=$(grep '^scenix.release.storeFile=' local.properties | cut -d= -f2-)
+SP=$(grep '^scenix.release.storePassword=' local.properties | cut -d= -f2-)
+KA=$(grep '^scenix.release.keyAlias=' local.properties | cut -d= -f2-)
+KP=$(grep '^scenix.release.keyPassword=' local.properties | cut -d= -f2-)
+./gradlew assembleFullRelease \
+  -Pscenix.release.storeFile="$SF" -Pscenix.release.storePassword="$SP" \
+  -Pscenix.release.keyAlias="$KA" -Pscenix.release.keyPassword="$KP"
+```
+
+No password is printed here or in the Gradle output; a build log with those flags quoted verbatim is
+safe to share, a shell history line is not.
+
+## Exported surface
+
+`MainActivity` is the only exported component in `app/src/main/AndroidManifest.xml` — TV/leanback
+launcher, normal launcher and the browsable `tv://` deep links, all behind intent-filters. Every
+other activity and the FileProvider are `exported="false"`; a production component is exported only
+with an intent-filter that justifies the exposure (the QA manifest is the one deliberate exception,
+for the adb-driven capture harness). `scripts/check-studio-capture-safety.mjs` asserts this: the
+main manifest must export nothing beyond the launcher. The launch extras MainActivity reads
+(`hub_url`, `token`, `addon_url`, `fixture`, `standalone`, `qa_url`) are gated behind
+`BuildConfig.DEBUG`, so no installed app can reconfigure a production television by starting it.

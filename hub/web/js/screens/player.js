@@ -27,13 +27,19 @@
 import { el } from '/ui/js/dom.js';
 import * as focus from '/ui/js/focus.js';
 import { icon } from '/ui/js/icons.js';
-import { api } from '/ui/js/api.js';
+import { api, streamUrl } from '/ui/js/api.js';
 import { createPlayer, describePlayback } from '/ui/js/player.js';
 import { session, hasNativePlayer, effectivePrefs } from '/ui/js/state.js';
 import { clock, langName, qualityWord, codecName, episodeLabel, maturityLabel, size as fmtSize } from '/ui/js/format.js';
 import { token, px } from '/ui/js/theme.js';
 import { setFeatureVisible, setSurfaceLive } from '/ui/js/video.js';
 import { pushHandler, popHandler } from '/ui/js/input.js';
+import { themeScreen, themeSlot } from '/ui/js/components/screen.js';
+import { themeTemplates } from '/ui/js/components/screen-contract.js';
+import { scenixButton } from '/ui/js/components/button.js';
+
+const playerPresentation = themeTemplates.player.presentation;
+
 
 // An intro window is data from the hub, not a guess from the clock. The old 5 s..90 s window put a
 // Skip intro button over the first minute and a half of every series, whether or not it had an intro.
@@ -41,8 +47,18 @@ const SKIP_DEFAULT_LENGTH = 90000;
 const NEXT_WINDOW = 7000;       // spec B: the next-episode card appears in the last 7 s
 
 export function screen(ctx, identity) {
-  const spec = Object.assign({ identity }, session.pendingPlay || {});
-  const root = el('div', { class: 'screen player' });
+  const spec = session.pendingPlay?.identity === identity ? { ...session.pendingPlay } : { identity };
+  const profile = session.profile?.id;
+  const isTubeClip = /^yt:[A-Za-z0-9_-]{11}$/.test(identity);
+  const native = hasNativePlayer();
+  const root = themeScreen('player', native ? 'screen player' : 'screen player browser-player');
+  let waitingForTap = false;
+  let trackedPosition = null;
+  let elapsedWatch = 0;
+  let savedWatch = 0;
+  let postedPosition = null;
+  let pendingProgress = null;
+  let progressAttemptAt = 0;
 
   /* The hub's own word for the title decides what the floor looks like. A channel is a live feed: there is
      no position to scrub to, so no line to scrub and no buttons that move along it. A series has a next
@@ -60,10 +76,8 @@ export function screen(ctx, identity) {
 
   // In the browser path the feature element is already on the page and only needs to be allowed to paint.
   // In the shell it was never appended at all; the transparent background is the whole contract.
-  const native = hasNativePlayer();
-  if (native) setSurfaceLive(true); else setFeatureVisible(true);
-
   const player = createPlayer();
+  if (native) setSurfaceLive(true); else setFeatureVisible(true);
 
   /* ------------------------------------------------------------------ nodes */
 
@@ -81,16 +95,17 @@ export function screen(ctx, identity) {
   const liveBadge = el('span', { class: 'plive', text: 'LIVE' });
   const content = el('div', { class: 'pcontent' },
     isLiveFeed ? liveBadge : null,
-    el('span', { class: 'pccert', text: cert || 'Not rated' }),
+    el('span', { class: 'pccert', text: cert, hidden: !cert || isLiveFeed }),
     advisories.length ? el('span', { class: 'pcadv', text: advisories.join(' · ') }) : null);
-  const status = el('div', { class: 'ply-status' });
+  const status = el('div', { class: 'ply-status', role: 'status' });
   /* The status line keeps the top of the picture: it has to be able to say "stalled", "playing the copy you
      picked" or "subtitles are off" without moving the transport out from under anyone's ring. What the
      picture *is* — its name, the channel's LIVE pill, the certificate — rides the bottom bar above the
      timeline instead, which is where the television's player puts that line. Two clients, one line-up. */
   const hud = el('div', { class: 'ply-hud ply-fade' },
     el('div', { class: 'right' }, status));
-  const titleRow = el('div', { class: 'ply-title ply-fade' }, title, subtitle, content);
+  const resolution = el('span', { class: 'ply-resolution', hidden: true });
+  const titleRow = themeSlot(root, 'title', el('div', { class: 'ply-title ply-fade' }, title, content, subtitle, resolution));
   const top = el('div', { class: 'ply-top ply-fade' });
 
   /*
@@ -110,7 +125,11 @@ export function screen(ctx, identity) {
       if (!spec.title && rec.title) title.textContent = spec.title = rec.title;
       if (!cert) {
         const word = maturityLabel(rec);
-        if (word) content.querySelector('.pccert').textContent = word;
+        if (word) {
+          const badge = content.querySelector('.pccert');
+          badge.textContent = word;
+          badge.hidden = isLiveFeed;
+        }
       }
     };
     if (fills(cached)) fill(cached);
@@ -125,35 +144,42 @@ export function screen(ctx, identity) {
   const buf = el('i', { class: 'buf' });
   const fill = el('i', { class: 'pl' });
   const knob = el('i', { class: 'kn' });
-  const trk = el('div', { class: 'trk' }, buf, fill, knob);
+  const trk = themeSlot(root, 'timeline', el('div', {
+    class: 'trk', role: 'slider', 'aria-label': 'Seek',
+    'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-valuenow': 0,
+    dataset: { component: 'molecule.seek-bar' },
+  }, buf, fill, knob));
   const tLeft = el('span', { text: '0:00' });
   const tRight = el('span', { text: '' });
-  const pbtn = (name, cls, label, fn, ico) => {
-    const b = el('button', {
-      class: `pbtn ${cls || ''}`, type: 'button', 'aria-label': label, title: label,
-      onclick: () => fn(),
-    }, icon(ico || name, { solid: name === 'play' }), el('span', { class: 'lbl', text: label }));
+  const pbtn = (name, cls, label, press, ico = name) => {
+    const b = scenixButton({
+      label, kind: 'ghost', className: `pbtn ${cls}`, press,
+      content: [icon(ico, { solid: name === 'play' }), el('span', { class: 'lbl', text: label })],
+    });
+    b.title = label;
     focus.focusable(b);
     b.addEventListener('focus', () => sayFor(b));
     return b;
   };
-  const btnBack = pbtn('back', '', 'Back', () => ctx.back());
-  const btnRew = pbtn('rew', '', `Rewind ${Math.round(SEEK_BACK / 1000)}s`, () => player.seekBy(-SEEK_BACK), 'rew');
+  const btnBack = pbtn('back', '', 'Back', () => { if (openKind) backOut(); else ctx.back(); });
+  const btnRew = pbtn('rew', 'rewind', `Back ${Math.round(SEEK_BACK / 1000)} seconds`, () => {
+    player.seekBy(-SEEK_BACK);
+    showGhost();
+  }, 'rew');
   const btnPlay = pbtn('play', 'play', 'Play', () => togglePlayback());
-  const btnFwd = pbtn('fwd', '', `Forward ${Math.round(SEEK_FWD / 1000)}s`, () => player.seekBy(SEEK_FWD), 'fwd');
-  // Not in the row with the transport: the next episode waits at the right edge of the picture, where it can
-  // be seen coming without covering the one that is playing.
-  const btnNext = pbtn('next', 'edge', 'Next episode', () => playNext());
-  const tool = (name, label, fn) => {
-    const b = el('button', { class: 'iconbtn', type: 'button', 'aria-label': label, title: label,
-      onclick: () => fn() }, icon(name), el('span', { text: label }), el('b', { class: 'val' }));
+  const btnNext = pbtn('forward', 'ply-next', 'Next episode', () => playNext());
+  const tool = (name, label, press) => {
+    const b = scenixButton({
+      label, kind: 'ghost', className: 'iconbtn', press,
+      content: [icon(name), el('span', { text: label }), el('b', { class: 'val' })],
+    });
+    b.title = label;
     focus.focusable(b);
     b.addEventListener('focus', () => sayFor(b));
     return b;
   };
-  /** The small pills a panel uses for its ways out — the television's chip, not the transport's disc. */
-  const chip = (label, primary, fn) => focus.focusable(el('button', {
-    class: `ply-chip${primary ? ' go' : ''}`, type: 'button', text: label, onclick: () => fn(),
+  const chip = (label, primary, press) => focus.focusable(scenixButton({
+    label, kind: primary ? 'primary' : 'secondary', className: `ply-chip${primary ? ' go' : ''}`, press,
   }));
   const btnSub = tool('cc', 'Subtitles', () => openMenu('sub', btnSub));
   const btnAudio = tool('audio', 'Audio', () => openMenu('audio', btnAudio));
@@ -166,25 +192,26 @@ export function screen(ctx, identity) {
    * it is the one the television has: Picture size, cycling letterboxed to full-screen. A native surface
    * draws its own picture, so the button is not offered where pressing it would do nothing.
    */
-  const ASPECTS = [['', 'Fit'], ['fill', 'Fill']];
+  const ASPECTS = [['', 'Fit'], ['fill', 'Fill'], ['zoom', 'Zoom']];
   let aspectAt = 0;
   const btnAspect = native ? null : tool('expand', 'Picture size', () => {
     aspectAt = (aspectAt + 1) % ASPECTS.length;
     const [cls, label] = ASPECTS[aspectAt];
     const host = document.getElementById('video-host');
-    if (host) host.classList.toggle('fill', cls === 'fill');
+    if (host) {
+      host.classList.toggle('fill', cls === 'fill');
+      host.classList.toggle('zoom', cls === 'zoom');
+    }
     const v = btnAspect.querySelector('.val');
     if (v) v.textContent = label;
+    btnAspect.setAttribute('aria-label', 'Picture size · ' + label);
     setStatus(`Picture size · ${label}`, null);
   });
   if (btnAspect) {
     const v = btnAspect.querySelector('.val');
     if (v) v.textContent = ASPECTS[0][1];
   }
-  // The television's player carries Episodes for a series: the next one is already at the edge of the
-  // picture, but choosing an earlier one without leaving the film is a different want.
   const btnEp = (isSeries && !isLiveFeed) ? tool('list', 'Episodes', () => openMenu('episodes', btnEp)) : null;
-  const rate = el('span', { class: 'rate' });
 
   /* Two rows and no panel: where the programme is (elapsed, the line, what is left) and what you can do to it
      (the transport at one end, the menus that open panels at the other). The scrims app.css fades over the top
@@ -224,47 +251,59 @@ export function screen(ctx, identity) {
   const sayFor = (b) => {
     const name = b.getAttribute('aria-label') || '';
     hintLine.textContent = name;
-    b.addEventListener('blur', () => { if (hintLine.textContent === name) hintLine.textContent = ''; });
+    b.addEventListener('blur', () => { if (hintLine.textContent === name) hintLine.textContent = ''; }, { once: true });
   };
-  // The hairline is the group break the television's row uses: transport on one side, the tracks and the
-  // picture on the other. Without it the row reads as eight equal things rather than two kinds of thing.
-  const bar = el('div', { class: 'ply-bar' },
-    isLiveFeed ? liveMark : times,
-    hintLine,
-    el('div', { class: 'pbtns' }, btnPlay, ...(isLiveFeed ? [] : [btnRew, btnFwd]),
-      el('span', { class: 'ply-div', 'aria-hidden': 'true' }),
-      el('div', { class: 'ply-right' }, btnSub, btnAudio, ...(isLiveFeed ? [] : [btnSpeed]), btnQuality,
-        ...(btnAspect ? [btnAspect] : []), ...(btnEp ? [btnEp] : [])),
-      ...(isLiveFeed ? [] : [clockLine])));
-
-  // Shown only when there is a next episode to go to, so a film and a channel are not offered a button that
-  // does nothing.
-  const edge = el('div', { class: 'ply-edge ply-fade' }, btnNext);
-  edge.hidden = true;
-
-  // The way out of a film sits at the top-left, beside the name of it, which is where a person looks for it —
-  // not in the row of things you can do to it.
+  const buttons = {
+    PLAY: btnPlay, BACK_10: btnRew, SUBTITLES: btnSub, AUDIO: btnAudio, SPEED: btnSpeed,
+    QUALITY: btnQuality, PICTURE_SIZE: btnAspect, NEXT: btnNext, EPISODES: btnEp,
+  };
+  const dividers = new Map();
+  const transport = themeSlot(root, 'transport', el('div', {
+    class: 'pbtns', role: 'group', 'aria-label': 'Playback controls', 'data-nav': 'h',
+  }));
+  for (const key of playerPresentation.householdTransport) {
+    const control = buttons[key];
+    if (!control) continue;
+    if (playerPresentation.dividersBefore.includes(key)) {
+      const divider = el('span', { class: 'ply-div', 'aria-hidden': 'true' });
+      dividers.set(key, divider);
+      transport.appendChild(divider);
+    }
+    control.dataset.control = key;
+    transport.appendChild(control);
+  }
+  const bar = el('div', { class: 'ply-bar' }, liveMark, times, hintLine,
+    el('div', { class: 'ply-controls' }, transport, clockLine));
   top.appendChild(btnBack);
+  const bottom = el('div', { class: 'ply-bottom ply-fade' }, titleRow, bar);
 
-  // Which player answered, and the speed if it is not 1x: below the bar, where a person can read it
-  // without it competing with the thing they are pressing.
-  const ctl = el('div', { class: 'ctl' },
-    el('span', { class: 'iconbtn dim' }, icon(player.backend === 'native' ? 'tv' : 'external'),
-      el('span', { text: player.backend === 'native' ? 'TV player' : 'Browser player' })),
-    rate);
-  const bottom = el('div', { class: 'ply-bottom ply-fade' }, titleRow, bar, ctl);
+  function syncTransport() {
+    for (const key of playerPresentation.liveHidden) {
+      if (buttons[key]) buttons[key].hidden = isLiveFeed;
+    }
+    root.dataset.mode = isLiveFeed ? 'live' : 'vod';
+    times.hidden = isLiveFeed;
+    clockLine.hidden = isLiveFeed;
+    liveMark.hidden = !isLiveFeed;
+    if (btnEp) btnEp.hidden = isLiveFeed;
+    btnNext.hidden = isLiveFeed || !isSeries || !nextEpisode();
+    if (dividers.has('NEXT')) dividers.get('NEXT').hidden = btnNext.hidden;
+    if (isLiveFeed) content.querySelector('.pccert').hidden = true;
+  }
 
   /* An intro is a thing the hub marks on an episode, and the first frame of a film has not been watched long
      enough for anyone to want out of it. So the button starts put away — `gone` is opacity 0, which is also
      how focus.js decides a control is not there — and only a position report that lands inside an intro brings
      it back. */
   let skipToMs = 0;
-  const skip = el('button', { class: 'skip gone', type: 'button', text: 'Skip intro',
-    onclick: () => { if (skipToMs > 0) player.seek(skipToMs); hideSkip(); } });
+  const skip = themeSlot(root, 'skip', scenixButton({
+    label: 'Skip intro', className: 'skip gone',
+    press: () => { if (skipToMs > 0) player.seek(skipToMs); hideSkip(); },
+  }));
   focus.focusable(skip);
   let skipShown = false;
 
-  const nextUp = el('div', { class: 'nextup ply-fade' });
+  const nextUp = themeSlot(root, 'cards', el('div', { class: 'nextup ply-fade' }));
   nextUp.hidden = true;
 
   /* The set-top-box habit on a live feed: when a zap lands, the channel's number and name flash up in the
@@ -311,7 +350,7 @@ export function screen(ctx, identity) {
     showZapBadge(number, name);
   }
 
-  const center = el('div', { class: 'ply-center' });
+  const center = themeSlot(root, 'cards', el('div', { class: 'ply-center' }));
 
   /* The loading surface: the title's own artwork in the middle, with a bar that fills as the hub gets
      the copy ready. A spinner is a generic "wait"; the logo says which film is being fetched, and the bar
@@ -328,6 +367,7 @@ export function screen(ctx, identity) {
   const loadBar = el('div', { class: 'ply-loadbar' }, loadFill);
   const loadText = el('div', { class: 'ply-loadtext' });
   function showLoading(text, pct) {
+    if (waitingForTap) return;
     if (!center.contains(loadBar)) {
       center.textContent = '';
       center.appendChild(loadLogo);
@@ -339,9 +379,17 @@ export function screen(ctx, identity) {
     center.hidden = false;
   }
 
-  const panel = el('div', { class: 'panel', style: 'bottom: calc(100% + 16px); right: 0;' });
+  const panelScrim = el('div', { class: 'ply-menu-scrim', hidden: true, onclick: () => backOut() });
+  const panel = themeSlot(root, 'cards', el('div', {
+    class: 'panel ply-menu', role: 'dialog', 'aria-modal': true, 'aria-labelledby': 'player-menu-heading',
+  }));
+  const panelBack = pbtn('back', 'ply-menu-back', 'Back to playback', () => backOut());
+  function panelHeading(glyph, label) {
+    const heading = el('h4', {}, icon(glyph), el('span', { id: 'player-menu-heading', text: label }), panelBack);
+    panel.appendChild(heading);
+  }
   panel.hidden = true;
-  bottom.appendChild(panel);
+  root.append(panelScrim, panel);
 
   root.appendChild(stage);
   root.appendChild(top);
@@ -350,7 +398,6 @@ export function screen(ctx, identity) {
   root.appendChild(center);
   root.appendChild(skip);
   root.appendChild(nextUp);
-  root.appendChild(edge);
   root.appendChild(bottom);
   skip.style.zIndex = '8';
 
@@ -378,6 +425,8 @@ export function screen(ctx, identity) {
   /* ------------------------------------------------------------------- chrome */
 
   let hidden = false;
+  let keyboardPlayback = native || !matchMedia('(hover: none) and (pointer: coarse)').matches;
+  root.classList.toggle('ply-pointer', !keyboardPlayback);
   let idle = null;
   let openKind = null;
 
@@ -393,7 +442,7 @@ export function screen(ctx, identity) {
 
   // Everything that fades with the chrome, in one list, so no control can be left shining over a film that
   // has decided to hide its buttons.
-  const chrome = [top, hud, bottom, nextUp, edge];
+  const chrome = [top, hud, bottom, nextUp];
 
   function show() {
     hidden = false;
@@ -404,14 +453,15 @@ export function screen(ctx, identity) {
   function hide() {
     if (openKind) return;
     const a = document.activeElement;
-    if (a && skip.parentNode === root && a === skip) { arm(); return; }
+    if (keyboardPlayback && a && skip.parentNode === root && a === skip) { arm(); return; }
     if (player.state().playing === false) { arm(); return; }
     // Netflix never drops the overlay out from under the ring: a viewer whose focus sits inside the
     // chrome is working in it, not idling, so the timer re-arms instead of fading the controls away
     // and leaving an invisible caret. The chrome only leaves once focus has stepped out of it (or the
     // page holds no focus at all) and playback has settled — the first key press brings everything
     // back, the ring included.
-    if (a && a !== document.body && a !== root && chrome.some((n) => n.contains(a))) { arm(); return; }
+    if (keyboardPlayback && a && a !== document.body && a !== root
+        && chrome.some((n) => n.contains(a))) { arm(); return; }
     hidden = true;
     for (const n of chrome) n.classList.add('hide');
   }
@@ -435,13 +485,14 @@ export function screen(ctx, identity) {
 
   /** One honest line, refreshed whenever the hub or the backend says something new. */
   function refreshStatus(extra = {}) {
+    if (waitingForTap) return;
     const d = describePlayback(player, extra);
     // The buffer line is true and useful once; left up for the whole film it is a debug readout. A viewer
     // who has been watching for a moment does not need to be told the hub is holding bytes for them.
     if (d && /^The hub (is holding|started with)/.test(d.text) && playingSince && Date.now() - playingSince > 7000) {
       return setStatus('', null);
     }
-    if (d) return setStatus(d.text, d.tone === 'info' ? 'wait' : d.tone);
+    if (d && (native || d.tone !== 'info')) return setStatus(d.text, d.tone === 'info' ? 'wait' : d.tone);
     const st = player.state();
     if (st.buffering) return setStatus('Buffering…', 'wait');
     if (!st.playing && !player.ended) return setStatus('Paused', null);
@@ -484,7 +535,10 @@ export function screen(ctx, identity) {
     const pos = Number(st.positionMs) || 0;
     const buffered = Number(st.bufferedMs) || 0;
     live = total <= 0;
+    trk.setAttribute('aria-disabled', String(live || isLiveFeed));
     if (live) {
+      trk.setAttribute('aria-valuenow', '0');
+      trk.removeAttribute('aria-valuetext');
       fill.style.transform = 'scaleX(0)';
       buf.style.transform = 'scaleX(1)';
       knob.style.left = '0%';
@@ -500,6 +554,11 @@ export function screen(ctx, identity) {
     fill.style.transform = `scaleX(${p})`;
     buf.style.transform = `scaleX(${Math.max(0, Math.min(1, buffered / total))})`;
     knob.style.left = `${(p * 100).toFixed(2)}%`;
+    const seek = Math.round(p * 100);
+    if (trk.getAttribute('aria-valuenow') !== String(seek)) {
+      trk.setAttribute('aria-valuenow', String(seek));
+      trk.setAttribute('aria-valuetext', clock(pos) + ' of ' + clock(total));
+    }
     tLeft.textContent = clock(pos);
     tRight.textContent = `-${clock(total - pos)}`;
   }
@@ -520,15 +579,6 @@ export function screen(ctx, identity) {
     const n = spec.next || (player.target && player.target.nextEpisode) || null;
     return n && (n.title || n.episode) ? n : null;
   }
-  /** The button at the edge of the picture exists exactly as long as there is an episode to go to. */
-  let edgeShown = false;
-  function paintEdge() {
-    const want = isSeries && !isLiveFeed && !!nextEpisode();
-    if (want === edgeShown) return;
-    edgeShown = want;
-    edge.hidden = !want;
-    if (!hidden) edge.classList.remove('hide');
-  }
   function playNext(fromAuto) {
     const n = nextEpisode();
     if (!n) return;
@@ -548,7 +598,7 @@ export function screen(ctx, identity) {
     });
   }
   function drawNext() {
-    paintEdge();
+    syncTransport();
     const n = nextEpisode();
     const st = player.state();
     const total = Number(st.durationMs) || 0;
@@ -589,7 +639,7 @@ export function screen(ctx, identity) {
   function audioLabel() {
     const id = player.selectedAudio;
     const t = (player.audioTracks || []).find((x) => String(x.id) === String(id));
-    if (t) return langName(t.language) || t.title || `Track ${t.id}`;
+    if (t) return ((native || t.language !== 'und') && langName(t.language)) || t.title || `Track ${t.id}`;
     return 'Auto';
   }
   function subLabel() {
@@ -600,6 +650,11 @@ export function screen(ctx, identity) {
     return 'On';
   }
   function qualityLabel() {
+    if (!native) {
+      const height = player.state().videoHeight;
+      if (height) return height === 2160 ? '4K' : `${height}p`;
+      return 'Auto';
+    }
     const picked = player.target && player.target.picked;
     if (!picked) return 'Auto';
     return qualityWord(picked.quality) || picked.label || 'Chosen by hub';
@@ -644,12 +699,17 @@ export function screen(ctx, identity) {
     q(btnQuality).textContent = qualityLabel();
     const r = Number(player.rate) || 1;
     if (!isLiveFeed) q(btnSpeed).textContent = `${r}x`;
-    rate.textContent = r === 1 ? '' : `${r}x`;
+    const height = Number(player.state().videoHeight);
+    resolution.textContent = height === 2160 ? '4K' : height > 0 ? `${height}p` : '';
+    resolution.hidden = !resolution.textContent;
     btnSub.classList.toggle('on', !!player.selectedSub);
     btnAudio.classList.toggle('on', !!player.selectedAudio
       && (player.audioTracks || []).some((t) => String(t.id) === String(player.selectedAudio)));
     btnQuality.classList.toggle('on', !!player.pinned);
     btnSpeed.classList.toggle('on', r !== 1);
+    for (const button of [btnSub, btnAudio, btnQuality, btnSpeed, btnAspect].filter(Boolean)) {
+      button.setAttribute('aria-label', button.title + ' · ' + button.querySelector('.val').textContent);
+    }
   }
 
   /* The episode list is not part of the play answer, so it is asked for once per film and kept: a viewer
@@ -681,11 +741,12 @@ export function screen(ctx, identity) {
     if (panelTimer) { clearTimeout(panelTimer); panelTimer = null; }
     panel.textContent = '';
     panel.hidden = false;
+    panelScrim.hidden = false;
     // The slide is something that happens *to* a laid-out panel: un-hiding it and adding the open class
     // in the same breath lets the browser skip straight to the end state and show no motion at all.
     requestAnimationFrame(() => panel.classList.add('open'));
     if (kind === 'all') {
-      panel.appendChild(el('h4', {}, icon('sliders'), el('span', { text: 'Playback settings' })));
+      panelHeading('sliders', 'Playback settings');
       const nAudio = (player.audioTracks || []).length;
       panel.appendChild(row('Audio', nAudio ? `${nAudio} track${nAudio === 1 ? '' : 's'}` : null,
         false, () => openMenu('audio'), { val: audioLabel(), chev: true }));
@@ -697,18 +758,17 @@ export function screen(ctx, identity) {
         { val: `${Number(player.rate) || 1}x`, chev: true }));
       /* The sheet is the bar in a list, so a series carries the same Episodes entry the bar does. */
       if (btnEp) panel.appendChild(row('Episodes', null, false, () => openMenu('episodes'), { chev: true }));
-      panel.appendChild(el('div', { class: 'note', text: 'Up and down pick a row; OK opens the choice; Back leaves the player.' }));
     } else if (kind === 'episodes') {
       /* The television's Episodes menu, in the same place: the list the hub holds for this series, the one
          playing marked, and picking a row starts that episode instead of making the viewer leave the film to
          go back to the detail page. The next episode is already at the edge of the picture; this is for the
          want that is not "next". */
-      panel.appendChild(el('h4', {}, icon('list'), el('span', { text: 'Episodes' })));
+      panelHeading('list', 'Episodes');
       panel.appendChild(el('div', { class: 'note', text: 'Asking the hub for this series…' }));
       const paintList = (rec) => {
         if (openKind !== 'episodes') return;
         panel.textContent = '';
-        panel.appendChild(el('h4', {}, icon('list'), el('span', { text: 'Episodes' })));
+        panelHeading('list', 'Episodes');
         const eps = (rec && rec.episodes) || [];
         if (!eps.length) {
           panel.appendChild(el('div', { class: 'note', text: 'The hub has no episode list for this series yet.' }));
@@ -732,11 +792,11 @@ export function screen(ctx, identity) {
       episodesFor().then(paintList, () => {
         if (openKind !== 'episodes') return;
         panel.textContent = '';
-        panel.appendChild(el('h4', {}, icon('list'), el('span', { text: 'Episodes' })));
+        panelHeading('list', 'Episodes');
         panel.appendChild(el('div', { class: 'note', text: 'The hub could not answer for this series.' }));
       });
     } else if (kind === 'audio') {
-      panel.appendChild(el('h4', {}, icon('audio'), el('span', { text: 'Audio' })));
+      panelHeading('audio', 'Audio');
       // Symmetric with Subtitles' "Off": one row that gives up any manual pick and lets the hub rank
       // tracks by the profile's languages again.
       panel.appendChild(row('Auto', 'best match for your languages',
@@ -755,7 +815,7 @@ export function screen(ctx, identity) {
           `${player.audioMix.languageName || player.audioMix.language} audio mixed from ${player.audioMix.source || 'another source'} into this picture.` }));
       }
     } else if (kind === 'sub') {
-      panel.appendChild(el('h4', {}, icon('cc'), el('span', { text: 'Subtitles' })));
+      panelHeading('cc', 'Subtitles');
       panel.appendChild(row('Off', '', !player.selectedSub,
         () => { player.setSub('off').then(() => { paintChips(); menuDone(); }); }));
       const list = player.tracks().text || [];
@@ -769,16 +829,11 @@ export function screen(ctx, identity) {
     } else if (kind === 'quality') {
       // The heading names the copy playing right now, so opening the menu answers "what am I watching"
       // before the viewer has to read down the list looking for the ticked row.
-      panel.appendChild(el('h4', {}, icon('globe'), el('span', { text: `Quality · ${qualityLabel()}` })));
+      panelHeading('globe', `Quality · ${qualityLabel()}`);
       panel.appendChild(row('Let the hub choose', 'it ranks every copy it can find',
         !(player.target && player.target.picked && player.pinned),
         () => { player.pinned = false; player.setQuality('auto').then(() => { paintChips(); menuDone(); refreshStatus(); }); }));
-      // `player.sources(list)` is the setter, and it writes the list onto itself - so until a play answer
-      // has named a copy, the property still holds the function rather than an array. Walking it then
-      // threw "function is not iterable" and killed the Quality sheet for exactly the titles that were
-      // still resolving.
-      const copies = Array.isArray(player.sources) ? player.sources : [];
-      for (const s of copies) {
+      for (const s of player.sources) {
         // Spec D: a copy that already froze on this title stays offered - it may be the biggest file and the
         // viewer may want to gamble - but it is dimmed and labelled, because pretending it is as good as the
         // others is how someone ends up re-choosing the broken link five times in a row.
@@ -794,7 +849,7 @@ export function screen(ctx, identity) {
       }
       panel.appendChild(el('div', { class: 'note', text: 'Switching quality re-opens the title from the new copy, a few seconds in.' }));
     } else if (kind === 'speed') {
-      panel.appendChild(el('h4', {}, icon('speed'), el('span', { text: 'Speed' })));
+      panelHeading('speed', 'Speed');
       const segs = el('div', { class: 'segs' });
       for (const x of [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2]) {
         const b = el('button', { class: `seg${player.rate === x ? ' on' : ''}`, type: 'button', text: `${x}x`,
@@ -832,7 +887,7 @@ export function screen(ctx, identity) {
     // nothing re-opened it in the meantime.
     if (panelTimer) clearTimeout(panelTimer);
     panelTimer = setTimeout(() => {
-      if (!openKind) { panel.hidden = true; panel.textContent = ''; }
+      if (!openKind) { panel.hidden = true; panelScrim.hidden = true; panel.textContent = ''; }
     }, PANEL_MS);
     // The ring goes back to whoever opened the panel: a control that was just closed is a dead key, and
     // the viewer pressing Back expects the bar they came from, not the top of the page.
@@ -856,8 +911,10 @@ export function screen(ctx, identity) {
 
   const offs = [];
   offs.push(player.on('negotiating', () => {
-    setStatus('Finding a copy that will play on this TV…', 'wait');
-    showLoading('Finding the best copy for this TV…', 14);
+    waitingForTap = false;
+    root.classList.remove('awaiting-play');
+    setStatus('Getting playback ready…', 'wait');
+    showLoading('Getting playback ready…', 14);
   }));
   offs.push(player.on('preparing', (d) => {
     // The hub has the copy but has not put a byte on the wire yet. Keep the screen calm and say what
@@ -877,18 +934,34 @@ export function screen(ctx, identity) {
     loadFill.style.width = '100%';
     armBufferNote();
     const st = player.state();
-    if (!asking && (st.positionMs > 400 || st.playing)) center.hidden = true;
+    if (!asking && !waitingForTap && (st.positionMs > 400 || st.playing)) center.hidden = true;
     setPlayIcon();
     drawPosition();
+    paintChips();
     refreshStatus();
     // Native captions are painted by the shell, which does not know our bar is there.
     player.subMargin(Math.round(bottom.getBoundingClientRect().height || px(140)));
   }));
   offs.push(player.on('position', () => {
     drawPosition(); drawNext(); tickSkip();
+    const st = player.state();
+    const now = performance.now();
+    const position = Math.round(st.positionMs);
+    if (trackedPosition && st.playing && (native || st.videoWidth > 0)) {
+      const elapsed = now - trackedPosition.at;
+      const moved = position - trackedPosition.position;
+      if (elapsed < 3000 && (isLiveFeed || (moved > 0 && moved < Math.max(1500, elapsed * 3)))) {
+        elapsedWatch += Math.round(elapsed);
+      }
+      if (savedWatch === 0 && elapsedWatch >= 2000 && now - progressAttemptAt > 2500) postProgress();
+    }
+    trackedPosition = { at: now, position };
+    if (!asking && !waitingForTap && st.playing && st.positionMs > 400 && center.contains(loadBar)) {
+      center.hidden = true;
+      setPlayIcon();
+    }
     // A question about a frozen copy is answered by the picture moving again, not only by a keypress.
     if (asking) {
-      const st = player.state();
       if (st.playing && st.positionMs > 0) {
         asking = false;
         center.hidden = true;
@@ -903,26 +976,26 @@ export function screen(ctx, identity) {
     if (d && d.buffering && st.positionMs < 800) showLoading('Buffering the first seconds…', 68);
   }));
   offs.push(player.on('tracks', () => paintChips()));
+  offs.push(player.on('resize', () => paintChips()));
   offs.push(player.on('speed', () => paintChips()));
   offs.push(player.on('target', (t) => {
     playingSince = 0;
+    trackedPosition = null;
     // A channel played by identity (a deep link, a zap) has no `type` in the URL. The hub names the kind
     // in its answer, so the floor becomes a live floor even when the route did not say so.
     if (t && (t.live === true || String(t.type || '').toLowerCase() === 'channel')) {
       isLiveFeed = true;
       if (!liveBadge.isConnected) content.insertBefore(liveBadge, content.firstChild);
     }
-    player.sources(t.alternatives || t.sources || []);
+    player.setSources(t.alternatives || t.sources || []);
     paintChips();
     // The play answer is often the first thing that knows the channel's stable number, so the badge gets
     // a second look here — with the number the hub itself named.
     maybeZapBadge(t);
     if (t.title && !spec.title) title.textContent = t.title;
-    if (t.tagline && !spec.subtitle) subtitle.textContent = t.tagline;
+    if (native && t.tagline && !spec.subtitle) subtitle.textContent = t.tagline;
     live = !(Number(t.durationMs) > 0);
-    // The hub names the following episode in the same answer that gives us this copy, so the button at the
-    // edge of the picture can appear the moment there is something to press it for.
-    paintEdge();
+    syncTransport();
     refreshStatus();
   }));
   offs.push(player.on('retrying', () => {
@@ -938,8 +1011,24 @@ export function screen(ctx, identity) {
   offs.push(player.on('healed', () => { center.hidden = true; asking = false; refreshStatus(); }));
   offs.push(player.on('stuck', (d) => drawStuck(d)));
   offs.push(player.on('error', (e) => {
+    waitingForTap = e?.code === 'autoplay';
+    root.classList.toggle('awaiting-play', waitingForTap);
     center.hidden = false;
     center.textContent = '';
+    if (waitingForTap) {
+      setPlayIcon();
+      const start = chip('Play', true, () => {
+        waitingForTap = false;
+        root.classList.remove('awaiting-play');
+        center.hidden = true;
+        player.play();
+        setPlayIcon();
+      });
+      center.appendChild(el('div', { class: 'ply-panel ply-start' }, start));
+      focus.focusDefault(start);
+      setStatus('', null);
+      return;
+    }
     // Two different dead streams. One is a copy the swarm has not started feeding yet, and the answer is
     // to wait and re-ask the same address; only a copy that died after it began, or that this browser
     // cannot decode at all, is worth sending the viewer off to look for another.
@@ -1068,6 +1157,8 @@ export function screen(ctx, identity) {
 
   // Topmost while this screen lives: the transport owns left/right/OK, and digits mean "jump to".
   const handler = (e, key) => {
+    keyboardPlayback = true;
+    root.classList.remove('ply-pointer');
     show();
     if (key === 'Escape' || key === 'GoBack' || key === 'BrowserBack' || key === 'Back') {
       if (openKind) { backOut(); return true; }
@@ -1078,15 +1169,25 @@ export function screen(ctx, identity) {
       return false;
     }
     if (key === 'MediaPlayPause' || key === 'PlayPause') { togglePlayback(); return true; }
-    // A TV viewer expects Down to reveal what can be changed. Opening the settings sheet on the first
-    // Down is more discoverable than walking right through transport buttons to the small icons.
-    if (key === 'ArrowDown' && !openKind && !asking && center.hidden) { openMenu('all'); return true; }
+    if (!openKind && !asking && center.hidden) {
+      const active = focus.getFocus();
+      if (key === 'ArrowDown' && active === trk) {
+        focus.focusDefault(btnPlay);
+        return true;
+      }
+      if (key === 'ArrowUp' && !isLiveFeed && transport.contains(active)) {
+        focus.focusDefault(trk);
+        return true;
+      }
+      if (key === 'ArrowDown' && transport.contains(active)) return true;
+    }
     // A live feed has no position for a remote to jump around, so the transport keys are left to the router
     // rather than spending them on a seek that cannot land.
     // A channel has no position, so left/right are the channel keys. This is the same habit as a
     // set-top box: the remote's arrows change the channel, and there is no scrubber to land on. A sheet
     // that is open owns left/right instead — the ring has to be able to walk the panel's rows.
-    if (isLiveFeed && !openKind && (key === 'ArrowLeft' || key === 'ArrowRight')) {
+    if (isLiveFeed && !openKind && !transport.contains(focus.getFocus())
+        && (key === 'ArrowLeft' || key === 'ArrowRight')) {
       ctx.zap(key === 'ArrowLeft' ? -1 : 1);
       return true;
     }
@@ -1143,7 +1244,6 @@ export function screen(ctx, identity) {
   // The scrubber is only a control when there is a position to scrub to.
   if (!isLiveFeed) {
     focus.focusable(trk);
-    trk.setAttribute('aria-label', 'Position');
     // On the bar itself the D-pad scrubs; a press lands on the point that was pointed at, which is the only
     // way to move without a keyboard.
     trk.addEventListener('click', (e) => {
@@ -1151,6 +1251,7 @@ export function screen(ctx, identity) {
       const st = player.state();
       if (!r.width || live || !st.durationMs) return;
       player.seek(Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * st.durationMs);
+      showGhost();
     });
   }
 
@@ -1161,12 +1262,12 @@ export function screen(ctx, identity) {
      the way out moved to the top-left would be Back, so the very first press of OK on arrival would leave
      the film. Play is the answer: it is the biggest thing on the floor and the one a person arrives to press.
      A live feed is the same answer, because play/pause is the only transport a channel offers. */
-  root.__defaultFocus = () => btnPlay;
+  root.__defaultFocus = () => isLiveFeed || !keyboardPlayback ? btnPlay : trk;
 
   setPlayIcon();
   paintChips();
   drawPosition();
-  paintEdge();
+  syncTransport();
   show();
   // Arriving on a channel *is* a tune, however we got here — from a card, a zap, or the error card's
   // channel buttons — so the badge is checked at build time with the name we were given, and again when
@@ -1175,7 +1276,7 @@ export function screen(ctx, identity) {
 
   player.start({
     identity: spec.identity,
-    profile: session.profile && session.profile.id,
+    profile,
     type: spec.type,
     season: spec.season,
     episode: spec.episode,
@@ -1183,7 +1284,7 @@ export function screen(ctx, identity) {
     title: spec.title,
   }).then((target) => {
     if (!target) return;
-    center.hidden = true;
+    if (!waitingForTap) center.hidden = true;
     // Subtitles from the addon are worth fetching even when the file has none of its own.
     const langs = (effectivePrefs().subtitleLanguages || []).join(',');
     api.subs(spec.identity, session.profile && session.profile.id, langs)
@@ -1193,42 +1294,82 @@ export function screen(ctx, identity) {
 
   // The hub keeps "continue watching" alive from what we post, so a TV that is turned off mid-film is not a
   // title that was finished.
-  const postMs = Number(token('player', 'progressPostMs', 10000));
+  const postMs = Math.max(3000, Number(token('player', 'progressPostMs', 10000)) || 10000);
   function postProgress() {
+    if (pendingProgress) return pendingProgress;
+    if (!profile || !player.target || elapsedWatch <= 0) return;
     const st = player.state();
-    if (!st.positionMs) return;
-    api.progress({
-      identity: spec.identity, profile: session.profile && session.profile.id, type: spec.type,
-      season: spec.season, episode: spec.episode, title: spec.title,
-      positionMs: Math.round(st.positionMs), durationMs: Math.round(st.durationMs || 0),
-      watchedMs: Math.round(st.watchedMs || st.positionMs),
+    const positionMs = Math.round(st.positionMs);
+    const watch = elapsedWatch;
+    const countActualWatch = isLiveFeed || isTubeClip;
+    if (postedPosition === positionMs && (watch === savedWatch || !countActualWatch)) return;
+    if (!isLiveFeed && positionMs <= 0) return;
+    const target = player.target;
+    progressAttemptAt = performance.now();
+    const episode = target.episode || (spec.season && spec.episode
+      ? { season: spec.season, episode: spec.episode } : undefined);
+    pendingProgress = api.progress({
+      identity: spec.identity, profile, type: target.type || spec.type,
+      episode, title: target.title || spec.title,
+      positionMs, durationMs: Math.round(st.durationMs || target.durationMs || 0),
+      ...(countActualWatch ? { watchMs: watch - savedWatch } : { watchedMs: positionMs }),
       // Name the copy this screen holds, so the hub's starvation report is about THIS film and not
       // "whichever watched copy was touched last" (two tabs, two screens: one starved buffer used to
       // downgrade the other's healthy stream).
-      stream: player.srcUrl || undefined,
+      stream: streamUrl(target) || undefined,
     }).then((r) => {
+      postedPosition = positionMs;
+      savedWatch = watch;
+      if (session.profile?.id === profile) session.home = null;
       // The hub answers this with what it is doing with the bytes of this film: the rate the swarm is
       // actually delivering against the bitrate the copy needs, and how much picture is sitting in its
       // memory in front of the screen. The player keeps that so the one silent heal moves to a smaller
       // copy instead of reloading one the hub can already prove is too slow.
       player.noteStream(r && r.stream);
-    }).catch(() => {});
+    }).catch(() => {}).finally(() => { pendingProgress = null; });
+    return pendingProgress;
   }
   const post = setInterval(postProgress, postMs);
+  const flushProgress = () => { void postProgress(); };
+  const onVisibility = () => { if (document.hidden) flushProgress(); };
+  document.addEventListener('visibilitychange', onVisibility);
+  window.addEventListener('pagehide', flushProgress);
+  root.__beforeLeave = async () => {
+    if (session.profile?.id === profile && elapsedWatch > 0) session.home = null;
+    let deadline;
+    try {
+      await Promise.race([
+        Promise.resolve(pendingProgress).then(postProgress),
+        new Promise((resolve) => { deadline = setTimeout(resolve, 500); }),
+      ]);
+    } finally {
+      clearTimeout(deadline);
+    }
+  };
 
   root.addEventListener('pointermove', show);
+  root.addEventListener('pointerdown', () => {
+    keyboardPlayback = false;
+    if (!native) root.classList.add('ply-pointer');
+    show();
+  });
   root.__dispose = () => {
-    clearInterval(idle);
+    clearTimeout(idle);
     clearInterval(post);
+    document.removeEventListener('visibilitychange', onVisibility);
+    window.removeEventListener('pagehide', flushProgress);
     // Leaving mid-film is exactly when the next screen needs to know where the film was. The native player
     // writes the position down on exit; without this the web player loses up to one post interval.
     postProgress();
     popHandler(handler);
-    closeMenu();
+    if (openKind) closeMenu();
+    clearTimeout(idle);
     // A zap to another channel disposes this screen with the sheet mid-slide and the badge mid-flash:
     // the timers belong to a page nobody is looking at anymore.
     if (panelTimer) { clearTimeout(panelTimer); panelTimer = null; }
     if (zapTimer) { clearTimeout(zapTimer); zapTimer = null; }
+    if (ghostTimer) clearTimeout(ghostTimer);
+    document.getElementById('video-host')?.classList.remove('fill', 'zoom');
     player.stop();
     player.dispose();
     setFeatureVisible(false);

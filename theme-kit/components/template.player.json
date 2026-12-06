@@ -3,6 +3,14 @@
   "version": 2,
   "level": "template",
   "summary": "The player as PlayerActivity draws it: a cinema preloader while a copy is prepared, then no header at all — one bottom gradient with the title row, a full-width timeline and a single transport line. Live drops the timeline, the elapsed pair, speed and rewind; the error, track-menu and up-next cards sit over the picture.",
+  "presentation": {
+    "householdTransport": [
+      "PLAY", "BACK_10", "SUBTITLES", "AUDIO", "SPEED", "QUALITY",
+      "PICTURE_SIZE", "NEXT", "EPISODES"
+    ],
+    "liveHidden": ["BACK_10", "SPEED"],
+    "dividersBefore": ["SUBTITLES", "NEXT"]
+  },
   "props": {
     "title": {
       "type": "string",

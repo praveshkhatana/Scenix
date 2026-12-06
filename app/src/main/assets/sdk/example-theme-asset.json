@@ -1,0 +1,26 @@
+{
+  "id": "com.example.mytheme",
+  "version": "1.0.0",
+  "colors": {
+    "background": "#0a0a0a",
+    "surface": "#1a1a1a",
+    "primary": "#ffffff",
+    "ink": "#ffffff",
+    "ink2": "#b3b3b3",
+    "line": "#262626",
+    "panelScrim": "#E6000000"
+  },
+  "typography": {
+    "li": { "family": "sans-serif", "size": 20, "weight": 400 },
+    "meta": { "family": "sans-serif", "size": 17, "weight": 400 },
+    "title": { "family": "sans-serif", "size": 28, "weight": 700 }
+  },
+  "layout": {
+    "gutter": 40,
+    "radius": 10
+  },
+  "components": {
+    "chip": { "height": 44, "radius": 22 },
+    "card": { "height": 220, "radius": 12 }
+  }
+}

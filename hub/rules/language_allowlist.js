@@ -17,6 +17,37 @@
  */
 const settings = require('../core/settings');
 
+/**
+ * Tokens that mean "no language" rather than naming one. "n/a" is three characters that are not three
+ * letters, so it once passed the ISO-639-3 shape test and became a language claim — and a claim is
+ * counted, so one unknown token turned a one-word claim into a two-word contradiction and the title was
+ * dropped. Unknown is not the same as wrong, and that rule is this rule's whole purpose.
+ */
+const LANG_PLACEHOLDERS = new Set([
+  'n/a', 'na', 'none', 'null', 'nil', 'unknown', 'unk', 'undefined', '-', '--', '?', 'x',
+  'und', 'mis', 'zxx', 'qaa', 'mul',
+]);
+
+/** A language claim that actually names a language. Placeholders and blanks are not claims. */
+function realClaims(raw) {
+  if (!Array.isArray(raw)) return [];
+  return raw.filter((l) => typeof l === 'string' && l && !LANG_PLACEHOLDERS.has(l.trim().toLowerCase()));
+}
+
+/**
+ * The languages a title's copies state. Sources carry their languages under `_langs` (the field the
+ * addons write) and older tiles carry `languages` / `language`; the rule has to read all of them, or the
+ * evidence it asks for is invisible and every multi-word title gets dropped no matter what is in the
+ * folder. Reading a field nobody writes is how this rule contradicted its own shelf.
+ */
+function fileClaims(item) {
+  return (item.sources || []).flatMap((s) => [
+    ...realClaims(Array.isArray(s._langs) ? s._langs : []),
+    ...realClaims(Array.isArray(s.languages) ? s.languages : []),
+    ...realClaims(s.language ? [s.language] : []),
+  ]);
+}
+
 /** Read when the rule runs, not when the file loads: a settings change lands on the next request. */
 function allowFor(ctx) {
   const r = ctx.profile && ctx.profile.rules && ctx.profile.rules['language-allowlist'];
@@ -32,16 +63,16 @@ module.exports = {
   async apply(item, ctx) {
     const allow = allowFor(ctx);
     if (!allow.length) return item; // filter switched off
-    const langs = item.languages;
-    if (!Array.isArray(langs) || !langs.length) return item; // unknown language: not classifiable
+    // The tile's claim, with the placeholders removed: a claim is a word that names a language, and an
+    // addon answering "n/a" has said it does not know, not that the title speaks something else.
+    const langs = realClaims(item.languages);
+    if (!langs.length) return item; // unknown language: not classifiable
     if (langs.some((l) => allow.includes(l))) return item;
     // An addon's one-word "language" field is a claim about a title; the copies are evidence about what
     // can actually be watched. Cinemeta has been seen calling The Dark Knight Dutch. Before a title
     // disappears from the shelf entirely, ask the files: if a copy states a language this profile
     // allows, the viewer can watch it, and hiding the title would be the hub contradicting its own shelf.
-    const fromFiles = (item.sources || [])
-      .flatMap((s) => [s.language, ...(Array.isArray(s.languages) ? s.languages : [])])
-      .filter((l) => typeof l === 'string' && l);
+    const fromFiles = fileClaims(item);
     if (fromFiles.some((l) => allow.includes(l))) return item;
     // Deleting a title is the loudest thing a rule can do, so it needs more than one addon's single
     // word: the files have to say the same thing, or the title has to name several languages and none

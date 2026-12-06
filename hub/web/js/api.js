@@ -99,7 +99,7 @@ export class ApiError extends Error {
   }
 }
 
-async function request(path, { method = 'GET', body, timeout = 12000, headers = {} } = {}) {
+async function request(path, { method = 'GET', body, timeout = 12000, headers = {}, keepalive = false } = {}) {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeout);
   const t0 = Date.now();
@@ -113,6 +113,7 @@ async function request(path, { method = 'GET', body, timeout = 12000, headers = 
     res = await fetch(apiUrl(path), {
       method,
       signal: ctrl.signal,
+      keepalive,
       headers: body ? Object.assign({ 'Content-Type': 'application/json' }, requestHeaders) : requestHeaders,
       body: body ? JSON.stringify(body) : undefined,
       // A stale billboard on a TV is worse than one extra round trip; the hub caches everything anyway.
@@ -141,11 +142,22 @@ async function request(path, { method = 'GET', body, timeout = 12000, headers = 
 
 export const api = {
   manifest: () => request('/app/v1/manifest', { timeout: 8000 }),
+  immichOpen: (profile) => request('/app/v1/immich/session', { method: 'POST', body: { profile } }),
+  immichClose: () => request('/app/v1/immich/session', { method: 'DELETE', keepalive: true }),
+  immichAlbums: () => request('/app/v1/immich/albums'),
+  immichAssets: (scope, cursor, view) => {
+    const query = new URLSearchParams();
+    if (cursor) query.set('cursor', cursor);
+    if (view) query.set('view', view);
+    return request('/app/v1/immich/' + scope + (query.size ? '?' + query : ''));
+  },
+  immichSave: (body) => request('/app/v1/immich/preferences', { method: 'PUT', body }),
+
   profiles: () => request('/app/v1/profiles', { timeout: 8000 }),
   // What the navigation may offer, in one small answer. The bar asks this at start-up rather than
   // guessing: a hub without a games add-on (or without a live playlist) must not offer a tab it
   // cannot fill. The native client gates its doors on the same two facts.
-  caps: () => request('/app/v1/caps', { timeout: 6000 }),
+  caps: (profile) => request('/app/v1/caps' + (profile ? `?profile=${encodeURIComponent(profile)}` : ''), { timeout: 6000 }),
   // Game mode shelves. A game is not a title — it carries `playUrl`, `fallbackUrl` and a controller
   // flag instead of sources — so this stays its own endpoint, the same one the TV reads.
   games: () => request('/app/v1/games', { timeout: 12000 }),
@@ -160,7 +172,15 @@ export const api = {
   // aborted by the client and shown as "the hub did not answer".
   play: (body) => request('/app/v1/play', { method: 'POST', body, timeout: 30000 }),
   switchSource: (body) => request('/app/v1/switch', { method: 'POST', body, timeout: 30000 }),
-  progress: (body) => request('/app/v1/progress', { method: 'POST', body, timeout: 6000 }),
+  progress: (body) => request('/app/v1/progress', { method: 'POST', body, timeout: 6000, keepalive: true }),
+  tube: (profile) => request(`/app/v1/tube?profile=${encodeURIComponent(profile)}`, { timeout: 6000 }),
+  setTubeWatchLater: (profile, identity, add, seed = false) => request('/app/v1/tube/library', {
+    method: 'POST', timeout: 15000, body: {
+      profile: String(profile), watchLater: [{ identity, add, at: Date.now(), seed }], history: [],
+    },
+  }),
+  followTube: (profile, channel, follow) => request('/app/v1/tube/follow',
+    { method: 'POST', body: { profile, channel, follow }, timeout: 6000 }),
   // Continue watching management: dismiss hides the tile (the position survives, and pressing the
   // title again brings it back); reset rewinds a title to never-started.
   dismiss: (body) => request('/app/v1/progress/dismiss', { method: 'POST', body, timeout: 6000 }),
@@ -169,7 +189,14 @@ export const api = {
   myList: (profile) => request(`/app/v1/list?profile=${encodeURIComponent(profile)}`, { timeout: 6000 }),
   setMyList: (profile, identity, add) => request('/app/v1/list',
     { method: 'POST', body: { profile, identity, add }, timeout: 6000 }),
+  /* What the viewer thinks of a title. The hub keeps one record per profile, so a like pressed on the
+     television is standing there when the same title is opened in a browser. `none` clears it. */
+  reactions: (profile) => request(`/app/v1/reaction?profile=${encodeURIComponent(profile)}`, { timeout: 6000 }),
+  setReaction: (profile, identity, reaction) => request('/app/v1/reaction',
+    { method: 'POST', body: { profile, identity, reaction }, timeout: 6000 }),
   prefs: (profile) => request(`/app/v1/prefs?profile=${encodeURIComponent(profile)}`, { timeout: 6000 }),
+  liveChannels: (profile, manage = false) => request(`/app/v1/live/channels?profile=${encodeURIComponent(profile)}${manage ? '&manage=1' : ''}`,
+    { timeout: 12000 }),
   // The hub's POST reads the profile from the body (the native client has always sent it there); the
   // query is for a reader. Sending only the query made every write from this page answer `400 profile
   // required`, so a switch flipped on screen and the value never changed.
@@ -220,6 +247,34 @@ export const api = {
   // Installing asks the hub to go and read the other side's manifest, which is a network round trip on
   // someone else's schedule, so this gets more time than the calls that only touch local state.
   addAddon: (url) => request('/app/v1/addons', { method: 'POST', body: { url }, timeout: 15000 }),
+
+  /*
+   * Add-on control at the depth the add-on author intended. The hub already knows whether each source is
+   * answering, refusing or unreachable and what its own option path holds, so a household can narrow a
+   * source instead of only switching it off. Values come back masked unless reveal is asked for, because a
+   * Settings screenshot carries a debrid token as easily as it carries a title name, and discovery rows
+   * arrive marked unreviewed — they answer to whoever runs the host, not to this repository.
+   */
+  /* The hub answers these two under a wrapper of its own choosing - `{ shelf: [...] }` and `{ addon: {...} }` -
+     so the unwrapping happens once, here, where every screen agrees on what came back. A hub that answers with
+     the rows at the top level still works; a screen should never fail because an extra name got in the way. */
+  addonShelf: async () => {
+    const j = await request('/app/v1/addons/shelf', { timeout: 9000 });
+    const rows = Array.isArray(j) ? j
+      : (j && Array.isArray(j.shelf)) ? j.shelf
+        : (j && Array.isArray(j.addons)) ? j.addons : [];
+    return { addons: rows };
+  },
+  addonConfigure: async (id, { reveal = false } = {}) => {
+    const j = await request(
+      `/app/v1/addons/${encodeURIComponent(id)}/configure${reveal ? '?reveal=1' : ''}`, { timeout: 9000 },
+    );
+    return (j && j.addon) || j || null;
+  },
+  setAddonConfig: (id, config) => request(`/app/v1/addons/${encodeURIComponent(id)}/configure`,
+    { method: 'POST', body: { config: String(config == null ? '' : config) }, timeout: 25000 }),
+  discoverAddons: (q = '') => request(`/app/v1/addons/discover${q ? `?q=${encodeURIComponent(q)}` : ''}`,
+    { timeout: 20000 }),
   /* Settings and administration — the hub owns all of it, and the manifest says which of it exists. */
   settings: () => request('/app/v1/settings', { timeout: 8000 }),
   saveSettings: (body) => request('/app/v1/settings', { method: 'PUT', body, timeout: 8000 }),

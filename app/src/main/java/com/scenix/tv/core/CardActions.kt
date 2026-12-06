@@ -61,9 +61,21 @@ object CardActions {
      * Take a title off Continue watching. The watch position stays on the hub, so pressing the title
      * again re-arms the row — this is a dismissal, not a deletion.
      */
-    fun dismissContinue(ctx: Context, api: BrowseApi, profileId: String, item: Item) {
-        api.dismiss(profileId, item.identity) { }
-        speak(ctx, "Removed from Continue watching · ${item.title}")
+    fun dismissContinue(
+        ctx: Context,
+        api: BrowseApi,
+        profileId: String,
+        item: Item,
+        removed: () -> Unit,
+    ) {
+        api.dismiss(profileId, item.identity) { dismissed ->
+            if (dismissed) {
+                speak(ctx, "Removed from Continue watching · ${item.title}")
+                removed()
+            } else {
+                speak(ctx, "Could not remove ${item.title} from Continue watching")
+            }
+        }
     }
 
     /**
@@ -94,8 +106,7 @@ object CardActions {
         ) { toggleMyList(activity, app, api, profileId, item, afterList) })
         if (canDismissContinue && item.progress != null) {
             choices.add(CardActionSheet.Choice("Remove from Continue watching") {
-                dismissContinue(activity, api, profileId, item)
-                afterDismiss()
+                dismissContinue(activity, api, profileId, item, afterDismiss)
             })
         }
         if (rowId != null) {
@@ -104,6 +115,34 @@ object CardActions {
             ) { hideRow(activity, api, profileId, rowId, rowTitle, afterHideRow) })
         }
         return CardActionSheet.open(activity, app, item.title, choices)
+    }
+
+    fun tubeSheet(
+        activity: android.app.Activity,
+        app: AppContext,
+        profileId: String,
+        item: Item,
+        savedByHub: Boolean = false,
+        afterSave: (Boolean) -> Unit = {},
+    ): Boolean {
+        val id = TubeRows.videoIdOf(item) ?: return false
+        val scope = app.prefs.profileScope(profileId)
+        val band = TubeProfile.context(activity, profileId).band
+        val add = !savedByHub && !TubeLibrary.isSaved(activity, profileId, id)
+        val label = if (add) "Save to Watch later" else "Remove from Watch later"
+        return CardActionSheet.open(activity, app, item.title, listOf(CardActionSheet.Choice(label) {
+            if (scope != app.prefs.profileScope(profileId) || band != TubeProfile.context(activity, profileId).band) {
+                return@Choice
+            }
+            val card = YtCard(id, item.title, item.artFor(false).orEmpty(), item.cardMeta,
+                item.cardDuration, item.tubeAlternateVideoIds)
+            if (TubeLibrary.setWatchLater(activity, profileId, card, add)) {
+                speak(activity, if (add) "Saved to Watch later" else "Removed from Watch later")
+                afterSave(add)
+            } else {
+                speak(activity, "Could not update Watch later")
+            }
+        }))
     }
 
     /**

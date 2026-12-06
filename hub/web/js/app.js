@@ -15,13 +15,15 @@ import { el, byId, clear, layer, toast } from '/ui/js/dom.js';
 import * as focus from '/ui/js/focus.js';
 import { initInput, pushHandler, popHandler, setDigitSink,
   setTypingTarget, currentTypingTarget } from '/ui/js/input.js';
-import { load as loadTheme, token, px } from '/ui/js/theme.js';
+import { load as loadTheme, refreshSharedTheme, selectAppearanceProfile, tokens, token, px } from '/ui/js/theme.js';
 import { initVideo, stopPreview } from '/ui/js/video.js';
 import * as state from '/ui/js/state.js';
 import { icon } from '/ui/js/icons.js';
 import { entryField } from '/ui/js/keyboard.js';
 import { initials } from '/ui/js/format.js';
 import { paintAvatar } from '/ui/js/avatars.js';
+import { wireStrip } from '/ui/js/strips.js';
+import { forgetGallerySession, initImmichIdle } from '/ui/js/immich.js';
 
 /* Screens are plugins too: the route table is the only place that knows a screen exists. */
 const SCREENS = {
@@ -35,6 +37,8 @@ const SCREENS = {
   settings: () => import('/ui/js/screens/settings.js'),
   profiles: () => import('/ui/js/screens/profiles.js'),
   channels: () => import('/ui/js/screens/channels.js'),
+  gallery:  () => import('/ui/js/screens/gallery.js'),
+  tube:     () => import('/ui/js/screens/tube.js'),
   categories: () => import('/ui/js/screens/categories.js'),
   add:      () => import('/ui/js/screens/add.js'),
   manage:   () => import('/ui/js/screens/manage.js'),
@@ -65,10 +69,13 @@ function surfaceError(where, err) {
 window.addEventListener('unhandledrejection', (e) => surfaceError('unexpected', e.reason));
 
 let nav = null;
+let navStrip = null;   // the phone bar's scroll state, so CSS knows what is clipped (js/strips.js)
+let navProfileObserver = null;
 let mounted = null;          // the screen node currently in #stage
 let routeStack = [];         // the routes we have pushed, so BACK can unwind them
 let renderToken = 0;         // a slow screen module must not overwrite a newer route
 let modals = [];             // { node, onClose } stacked in #layer
+let pendingZapRoute = null;
 
 /* ------------------------------------------------------------------ context */
 
@@ -92,7 +99,13 @@ const ctx = {
   toast,
   px,
   token,
-  open(item) { if (item && item.identity) navigate('detail', item.identity); },
+  open(item, opts) {
+    if (!item || !item.identity) return;
+    // A surface that asks for the trailer is not asking for a different page, it is asking this one to
+    // arrive already playing the clip, which the title page can do and a tile cannot.
+    const q = opts && opts.trailer ? new URLSearchParams({ trailer: '1' }) : null;
+    navigate('detail', item.identity, q);
+  },
   play(item, opts) {
     if (!item || !item.identity) return;
     if (item.type === 'channel' || item.live) state.session.zapping = item.identity;
@@ -107,32 +120,59 @@ const ctx = {
     }, opts || {});
     navigate('play', item.identity);
   },
-  /**
-   * Live TV has no seek bar, so left/right are the channel keys, the way a set-top box behaves. The list
-   * is the hub's live row in the owner's order; wrapping at the ends is deliberate (channel 1 -> last).
-   */
-  zap(delta) {
-    const rows = (state.session.home && state.session.home.rows) || [];
-    const row = rows.find((r) => r.id === 'live') || rows.find((r) => r.card === 'channel');
-    const items = (row && row.items) || [];
-    if (!items.length) { toast('No other channels are loaded'); return; }
-    const current = state.session.zapping || (state.session.pendingPlay && state.session.pendingPlay.identity);
-    let at = items.findIndex((i) => i.identity === current);
-    if (at < 0) at = 0;
-    const next = items[(at + (delta < 0 ? -1 : 1) + items.length) % items.length];
-    state.session.zapping = next.identity;
-    state.session.pendingPlay = { identity: next.identity, type: 'channel', live: true, title: next.title };
-    navigate('play', next.identity);
+  /** Use the viewer's full zap order, including when a direct link has no Home shelf. */
+  async zap(delta) {
+    const route = ctx.route();
+    const profileId = state.session.profile?.id;
+    if (!profileId || route.name !== 'play' || pendingZapRoute === route) return;
+    pendingZapRoute = route;
+    let wall;
+    try {
+      wall = await api.liveChannels(profileId);
+    } catch (e) {
+      if (ctx.route() === route) toast('Could not load your Live TV lineup');
+      return;
+    } finally {
+      if (pendingZapRoute === route) pendingZapRoute = null;
+    }
+    if (ctx.route() !== route || state.session.profile?.id !== profileId) return;
+    const items = wall.channels || [];
+    if (!items.length) { toast('No other channels in your lineup'); return; }
+    const at = items.findIndex((channel) => channel.identity === route.arg);
+    const step = delta < 0 ? -1 : 1;
+    const index = at < 0 ? (step < 0 ? items.length - 1 : 0) : (at + step + items.length) % items.length;
+    const next = items[index];
+    if (next.identity === route.arg) { toast('No other channels in your lineup'); return; }
+    ctx.play({ identity: next.identity, type: 'channel', live: true,
+      title: next.name, logo: next.logo }, { number: next.number });
   },
-  list(item) {
+  list(item, requested) {
     if (!item) return;
-    const on = state.toggleMyList(item.identity);
-    toast(on ? `${item.title} is in your list` : `Removed from your list`);
-    document.querySelectorAll(`.card[data-identity="${cssEscape(item.identity)}"]`).forEach((n) => {
-      const plus = n.querySelector('.exp .r:nth-child(2) .ico');
-      if (plus) plus.replaceWith(icon(on ? 'check' : 'plus'));
+    const profile = state.session.profile?.id;
+    const name = state.listName(item.identity);
+    const paint = () => {
+      const on = state.inMyList(item.identity);
+      const label = state.listActionLabel(item.identity, on);
+      document.querySelectorAll(`.card[data-identity="${cssEscape(item.identity)}"] .exp [data-act="list"]`).forEach((button) => {
+        button.setAttribute('aria-label', label);
+        button.title = label;
+        button.replaceChildren(icon(on ? 'check' : 'plus'));
+      });
+    };
+    const saved = state.toggleMyList(item.identity, requested);
+    paint();
+    return saved.then((on) => {
+      if (state.session.profile?.id === profile) toast(on ? `Added to ${name}` : `Removed from ${name}`);
+      return on;
+    }, () => {
+      if (state.session.profile?.id === profile) {
+        paint();
+        toast(`${name} could not be updated. Try again.`);
+      }
+      return null;
     });
   },
+  cardActions,
   mountModal,
   closeModals,
   askPin,
@@ -200,6 +240,11 @@ function back() {
     mount(prev, false);
     return;
   }
+  if (['play', 'detail', 'settings', 'gallery'].includes(routeStack[0]?.name)) {
+    routeStack.pop();
+    navigate('home');
+    return;
+  }
   // At the root: in a native shell BACK is the remote's way out of the app, and the shell has already
   // exhausted web.canGoBack() before it hands us the key.
   const s = state.shell();
@@ -222,12 +267,17 @@ async function mount(route, _pushed) {
     const season = Number(route.query.get('season')) || 0;
     const episode = Number(route.query.get('episode')) || 0;
     if (season > 0 && episode > 0) {
-      state.session.pendingPlay = Object.assign({}, state.session.pendingPlay || {}, {
+      const pending = state.session.pendingPlay;
+      state.session.pendingPlay = Object.assign({}, pending?.identity === route.arg ? pending : {}, {
         identity: route.arg, type: 'series', season, episode,
       });
     }
   }
   const token = ++renderToken;
+  if (mounted && mounted.__beforeLeave) {
+    await mounted.__beforeLeave();
+    if (token !== renderToken) return;
+  }
   closeModals();
   focus.resetScopes();
   if (route.name !== 'home') stopPreview();
@@ -279,7 +329,7 @@ async function mount(route, _pushed) {
   mounted = node;
   wireNavScroll(node);
 
-  const chromeless = route.name === 'play' || GATE_SCREENS.indexOf(route.name) >= 0;
+  const chromeless = ['play', 'detail', 'settings', 'gallery'].includes(route.name) || GATE_SCREENS.includes(route.name);
   // `utility` and `none` are explicit Home contracts: their composition supplies its own real
   // navigation stops, so leaving the host bar in place would create the duplicate Apple-like
   // header those packs deliberately reject. The contract applies to Home only; every other route
@@ -381,7 +431,7 @@ function buildNav() {
   // the live wall — plus the list the viewer saved. Movies and Series open the browse page, which turns
   // the hub's section row into shelves; Live TV opens the channel wall itself, not a grid that merely
   // names it. syncSectionTabs pulls any tab the hub cannot fill.
-  nav = el('div', { class: 'nav', 'data-nav': 'h' },
+  nav = el('nav', { class: 'nav', 'data-nav': 'h', 'aria-label': 'Main navigation' },
     el('button', { class: 'brand', type: 'button', 'aria-label': 'Scenix home', onclick: () => navigate('home') },
       el('span', { class: 'brand-mark' })),
     el('div', { class: 'nav-items' },
@@ -392,12 +442,36 @@ function buildNav() {
       item('home', 'Home', 'home'),
       item('movies', 'Movies', 'browse', 'movies'),
       item('series', 'Series', 'browse', 'series'),
+      item('tube', 'ScenixTube', 'tube'),
       item('games', 'Games', 'games'),
       item('live', 'Live TV', 'channels'),
       item('list', 'My list', 'list'),
+      item('gallery', 'Gallery', 'gallery'),
       item('search', 'Search', 'search'),
       item('settings', 'Settings', 'settings')));
   for (const n of nav.querySelectorAll('.nav-item, .brand, .avatar-chip')) focus.focusable(n);
+  // On a phone this bar is wider than the screen — eight destinations, five of them visible. js/strips.js
+  // reports whether the strip overflows and where its end is: that is what lets the edge fade show up only
+  // when something is actually behind it, and what keeps the lit tab from sitting flush against the edge.
+  const tabs = nav.querySelector('.nav-items');
+  const profile = tabs.querySelector('.avatar-chip');
+  navStrip = wireStrip(tabs);
+  const dockProfile = () => {
+    // Kids gives the avatar a dedicated slot outside its masked horizontal tabs.
+    const docked = document.documentElement.dataset.nav === 'kids';
+    if (docked && profile.parentNode !== nav) nav.appendChild(profile);
+    else if (!docked && profile.parentNode !== tabs) tabs.prepend(profile);
+  };
+  dockProfile();
+  navProfileObserver?.disconnect();
+  navProfileObserver = new MutationObserver(dockProfile);
+  navProfileObserver.observe(document.documentElement, {
+    attributes: true, attributeFilter: ['data-nav'],
+  });
+  nav.addEventListener('focusin', (e) => {
+    const item = e.target && e.target.closest ? e.target.closest('.nav-item') : null;
+    if (item && navStrip) navStrip.reveal(item);
+  });
   nav.addEventListener('scroll', () => { /* the screen scrolls, not the bar */ }, { passive: true });
   stage().addEventListener('scroll', (e) => {
     const top = e.target === stage() ? e.target.scrollTop : 0;
@@ -461,13 +535,18 @@ function syncSectionTabs() {
   const on = {
     movies: hasRow('movies'),
     series: hasRow('series'),
+    tube: hasRow('scenix-tube-home'),
     live: (caps ? !!caps.live : false) || !!liveFilled,
     games: caps ? caps.games !== false : true,
+    gallery: (caps?.immichGallery ?? state.session.manifest?.capabilities?.immichGallery) === true
+      && state.session.profile?.kind === 'adult',
   };
   for (const [tab, show] of Object.entries(on)) {
     const b = nav.querySelector(`.nav-item[data-tab="${tab}"]`);
     if (b) b.hidden = !show;
   }
+  // Pulling a destination changes what the strip has off its edge.
+  if (navStrip) navStrip.refresh();
 }
 
 /* The lit tab is the one the viewer came from, not merely a bar item that shares a route: three of
@@ -486,7 +565,15 @@ function navTabFor(route) {
 function setNavActive(route) {
   if (!nav) return;
   const tab = navTabFor(route);
-  for (const n of nav.querySelectorAll('.nav-item')) n.classList.toggle('on', n.dataset.tab === tab);
+  for (const n of nav.querySelectorAll('.nav-item')) {
+    const active = n.dataset.tab === tab;
+    n.classList.toggle('on', active);
+    if (active) n.setAttribute('aria-current', 'page');
+    else n.removeAttribute('aria-current');
+  }
+  // The lit tab is the one fact in the bar the viewer is using to know where they are. If it is off the
+  // edge on a phone — which it was, with Settings as the active route at 390 px — bring it into view.
+  if (navStrip) { navStrip.refresh(); navStrip.reveal(nav.querySelector('.nav-item.on')); }
   const p = state.session.profile;
   const chip = nav.querySelector('.avatar-chip');
   if (chip && p) {
@@ -547,6 +634,91 @@ function closeTopModal() {
 
 function closeModals() {
   while (modals.length) closeTopModal();
+}
+
+function cardActions(item, card, row, toggleList, opener) {
+  if (!card.isConnected || modals.length) return;
+  const profile = state.session.profile;
+  const actions = el('div', { class: 'alist', 'data-nav': 'v' });
+  const dialog = el('div', {
+    class: 'mbox actions card-action-dialog', role: 'dialog', 'aria-modal': 'true',
+    'aria-label': `Options for ${item.title || 'this title'}`,
+  }, el('h2', { text: item.title || 'Title options' }), actions);
+  function action(label, run) {
+    const button = el('button', {
+      class: 'li act', type: 'button', tabindex: '0', text: label,
+      onclick: () => { closeTopModal(); run(); },
+    });
+    focus.focusable(button);
+    actions.appendChild(button);
+  }
+  const saved = row?.watchLater?.has(item.identity) ?? state.inMyList(item.identity);
+  action(state.listActionLabel(item.identity, saved), () => toggleList(item, !saved));
+  if (row?.id === 'continue') {
+    action('Remove from Continue Watching', async () => {
+      try {
+        await api.dismiss({ profile: profile?.id, identity: item.identity });
+      } catch (e) {
+        toast('Continue Watching could not be updated. Try again.');
+        return;
+      }
+      if (state.session.profile !== profile) return;
+      const from = (items) => (items || []).filter((entry) => entry.identity !== item.identity);
+      for (const entry of state.session.home?.rows || []) {
+        if (entry.id === 'continue') entry.items = from(entry.items);
+      }
+      row.items = from(row.items);
+      if (card.isConnected) {
+        const shelf = card.closest('.row');
+        const next = card.nextElementSibling || card.previousElementSibling
+          || shelf?.nextElementSibling?.querySelector('.card')
+          || shelf?.previousElementSibling?.querySelector('.card');
+        const ring = focus.getFocus();
+        const removedFocus = ring === card || card.contains(ring);
+        if (shelf) shelf.__items = from(shelf.__items);
+        card.remove();
+        if (shelf && !shelf.__items.length) shelf.remove();
+        if (removedFocus) focus.focusDefault(next);
+      }
+      toast('Removed from Continue Watching');
+    });
+  }
+  const cancel = el('button', {
+    class: 'btn line cancel', type: 'button', tabindex: '0', text: 'Cancel', onclick: closeTopModal,
+  });
+  focus.focusable(cancel);
+  dialog.appendChild(el('div', { class: 'mfoot' }, cancel));
+  opener?.setAttribute('aria-expanded', 'true');
+  const wrap = mountModal(dialog, () => {
+    opener?.setAttribute('aria-expanded', 'false');
+    focus.focusDefault(opener?.isConnected ? opener : card.isConnected ? card : null);
+  });
+  let pressedInDialog = false;
+  let backdropPressed = false;
+  wrap.addEventListener('pointerdown', (event) => {
+    pressedInDialog = true;
+    backdropPressed = event.target === wrap;
+  });
+  wrap.addEventListener('click', (event) => {
+    // Releasing a hold can produce a native click on the sheet that just appeared under the finger.
+    if (event.detail && !pressedInDialog) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      return;
+    }
+    pressedInDialog = false;
+    if (event.target === wrap && backdropPressed) closeTopModal();
+  }, true);
+  wrap.addEventListener('keydown', (event) => {
+    if (event.key !== 'Tab') return;
+    const stops = [...dialog.querySelectorAll('button')];
+    const at = stops.indexOf(document.activeElement);
+    const next = at < 0 ? (event.shiftKey ? stops.length - 1 : 0)
+      : (at + (event.shiftKey ? -1 : 1) + stops.length) % stops.length;
+    event.preventDefault();
+    focus.setFocus(stops[next], { scroll: false });
+  });
+  focus.focusDefault(actions.firstElementChild);
 }
 
 /**
@@ -744,18 +916,30 @@ function askPin(profile, { reason = 'Enter your PIN', mode = 'verify', minLength
 
 /* ---------------------------------------------------------------- profile */
 
-function setProfile(p) {
-  state.setProfile(p);
-  // Native Detail opens the shared player in a new WebShell. This local trust mark lets that page
-  // skip the same PIN prompt within the session; a browser has no bridge and always asks.
+let pendingAppearance = null;
+
+async function setProfile(p) {
+  const selection = {};
+  pendingAppearance = selection;
   try {
-    if (p && window.Scenix && typeof window.Scenix.markProfileUnlocked === 'function') {
-      window.Scenix.markProfileUnlocked(String(p.id));
-    }
-  } catch (e) { /* older shell */ }
-  document.body.classList.toggle('kids', state.isKids(p));
-  state.loadMyList();
-  setNavActive(ctx.route());
+    await selectAppearanceProfile(p?.id);
+    if (pendingAppearance !== selection) return false;
+    if (state.session.profile?.id !== p?.id) forgetGallerySession();
+    state.setProfile(p);
+    // Native Detail opens the shared player in a new WebShell. This local trust mark lets that page
+    // skip the same PIN prompt within the session; a browser has no bridge and always asks.
+    try {
+      if (p && window.Scenix && typeof window.Scenix.markProfileUnlocked === 'function') {
+        window.Scenix.markProfileUnlocked(String(p.id));
+      }
+    } catch (e) { /* older shell */ }
+    document.body.classList.toggle('kids', state.isKids(p));
+    state.loadMyList();
+    setNavActive(ctx.route());
+    return true;
+  } finally {
+    if (pendingAppearance === selection) pendingAppearance = null;
+  }
 }
 
 /**
@@ -818,7 +1002,11 @@ async function switchProfile(profile, node) {
   // before Home mounts, because the screen it stands on is about to be torn down.
   const mark = lift(wrap && wrap.querySelector('.pbrand .brand-mark'), 'logo-ghost');
   if (wrap) wrap.classList.add('leaving');
-  setProfile(profile);
+  if (!await setProfile(profile)) {
+    mark?.ghost.remove();
+    ghost?.remove();
+    return;
+  }
   await navigate('home');
   if (mark) land(mark, document.querySelector('.nav .brand .brand-mark'));
   if (!ghost) return;
@@ -837,8 +1025,7 @@ async function switchProfile(profile, node) {
 async function unlock(p) {
   if (!p) return false;
   if (state.isLocked(p) && !await askPin(p)) return false;
-  setProfile(p);
-  return true;
+  return setProfile(p);
 }
 export { unlock };
 
@@ -887,6 +1074,11 @@ let splashAt = Date.now();
  * paint the profile grid in a fallback font and re-lay it out when the real face arrives.
  */
 async function hideBoot() {
+  /* The intro is a beat, not a lock on the page. The landing screen is already mounted underneath, so from
+     this moment the splash stops being an input surface: a full-screen layer that swallows the first
+     tap/OK for `boot.minMs` reads as a hub that does not answer. */
+  const early = bootEl();
+  if (early) early.classList.add('clickthrough');
   const min = Number(token('boot', 'minMs', 1500));
   const left = min - (Date.now() - splashAt);
   if (left > 0) await new Promise((r) => setTimeout(r, left));
@@ -905,6 +1097,16 @@ async function hideBoot() {
 }
 
 let booted = false;
+
+async function syncSharedTheme() {
+  if (!booted || pendingAppearance || document.hidden || modals.length || ctx.route().name === 'play') return;
+  const active = mounted;
+  const canApply = () => !pendingAppearance && active === mounted && !document.hidden
+    && !modals.length && ctx.route().name !== 'play';
+  if (!await refreshSharedTheme(canApply) || !canApply()) return;
+  if (typeof active?.__themeChanged === 'function') active.__themeChanged(tokens().id);
+  else ctx.reload();
+}
 
 async function boot() {
   // ?api= lets the page be opened from a file, a laptop, or a different box on the network.
@@ -930,10 +1132,14 @@ async function boot() {
     },
   });
   bridgeShellKeys();
+  initImmichIdle(ctx, () => !state.shell() && !modals.length && state.session.profile?.kind === 'adult'
+    && !['play', 'games', 'detail', ...GATE_SCREENS].includes(ctx.route().name));
 
   // A renderer restart on the panel re-runs boot() on the same page: make it idempotent.
   if (booted) { ctx.reload(); return; }
   booted = true;
+  document.addEventListener('visibilitychange', syncSharedTheme);
+  window.setInterval(syncSharedTheme, 30_000);
 
   try {
     const m = await api.manifest();
@@ -965,6 +1171,15 @@ async function boot() {
   // ?profile=<id> opens a page as a specific person. The launcher and the native shell hand a deep link
   // over with it, and a PIN-gated profile still has to be unlocked.
   const wanted = q.get('profile');
+  /* A phone browser reloads this page on its own — pull-to-refresh, a tab the OS evicted and brought
+     back, the swipe-back gesture landing on the picker entry the gate pushed into history. `setProfile`
+     already remembers who chose (localStorage `scenix.profile`); this is where that memory is honoured,
+     so a reload resumes the person instead of pushing them back through the row of faces. A profile that
+     asks for a PIN is deliberately not restored: the gate stays in front of a locked person. */
+  if (!wanted && !state.session.profile) {
+    const remembered = state.profileById(state.lastProfileId());
+    if (remembered && !state.isLocked(remembered)) await setProfile(remembered);
+  }
   const gated = route.name === 'home' || GATE_SCREENS.indexOf(route.name) >= 0;
   const needsProfilePicker = gated && !state.session.profile && !wanted;
 
@@ -983,7 +1198,7 @@ async function boot() {
       trusted = !!(p && window.Scenix && typeof window.Scenix.profileUnlocked === 'function'
         && window.Scenix.profileUnlocked(String(p.id)));
     } catch (e) { /* an older shell asks for the PIN */ }
-    if (trusted) setProfile(p);
+    if (trusted) await setProfile(p);
     else await unlock(p);
   }
   if (!gated && !state.session.profile) {

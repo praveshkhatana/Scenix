@@ -57,6 +57,11 @@ export function isLocked(profile) {
 }
 
 export function setProfile(p) {
+  if (String(session.profile?.id || '') !== String(p?.id || '')) {
+    session.prefs = null;
+    session.home = null;
+    session.homeKey = null;
+  }
   session.profile = p || null;
   try { if (p) localStorage.setItem(LS.profile, p.id); } catch (e) { /* private mode */ }
 }
@@ -82,42 +87,93 @@ export function profileAvatarClass(p, index) {
  * pushed up once instead of silently vanishing.
  */
 
-function listKey() { return `${LS.list}.${session.profile ? session.profile.id : 'default'}`; }
+function listKey(profile) { return `${LS.list}.${profile}`; }
+let listRequest = 0;
+const listWrites = new Map();
 
 export function loadMyList() {
-  try {
-    const raw = localStorage.getItem(listKey());
-    session.myList = new Set(raw ? JSON.parse(raw) : []);
-  } catch (e) { session.myList = new Set(); }
-  // Ask the hub, then adopt its answer. The GET also seeds the hub with what this browser already
-  // had, so the migration cannot lose a list on the day of the switch.
   const profile = session.profile ? session.profile.id : 'default';
-  const local = [...session.myList];
-  api.myList(profile).then((r) => {
+  const key = listKey(profile);
+  const request = ++listRequest;
+  let seeded = false;
+  try {
+    const raw = localStorage.getItem(key);
+    session.myList = new Set(raw ? JSON.parse(raw) : []);
+    seeded = localStorage.getItem(key + '.synced') === '1';
+  } catch (e) { session.myList = new Set(); }
+  const local = session.myList;
+  api.myList(profile).then(async (r) => {
     const hubIds = (r && Array.isArray(r.ids)) ? r.ids : [];
-    const missing = hubIds.filter((id) => !session.myList.has(id));
-    missing.forEach((id) => session.myList.add(id));
-    local.filter((id) => !hubIds.includes(id)).forEach((id) => api.setMyList(profile, id, true));
-    try { localStorage.setItem(listKey(), JSON.stringify([...session.myList])); } catch (e) { /* ignore */ }
-    if (missing.length) window.dispatchEvent(new CustomEvent('mylist-changed'));
+    if (request !== listRequest || session.myList !== local) return;
+    const ids = new Set(hubIds);
+    if (!seeded) {
+      await Promise.all([...local].filter((id) => !ids.has(id)).map(async (id) => {
+        if (isTubeClip(id)) {
+          const result = await api.setTubeWatchLater(profile, id, true, true);
+          if (!result.watchLater?.some((entry) => entry.identity === id)) return;
+        } else {
+          await api.setMyList(profile, id, true);
+        }
+        ids.add(id);
+      }));
+    }
+    if (request !== listRequest || session.myList !== local) return;
+    session.myList = ids;
+    try {
+      localStorage.setItem(key, JSON.stringify([...ids]));
+      localStorage.setItem(key + '.synced', '1');
+    } catch (e) { /* ignore */ }
+    if (ids.size !== local.size || [...ids].some((id) => !local.has(id))) {
+      window.dispatchEvent(new CustomEvent('mylist-changed'));
+    }
   }).catch(() => { /* offline: the local cache is the list until the hub answers */ });
   return session.myList;
 }
 
 export function inMyList(identity) { return session.myList.has(identity); }
 
-export function toggleMyList(identity) {
-  const on = !session.myList.has(identity);
-  // Optimistic: the button must flip this frame. The POST confirms; a failed POST flips back.
-  if (on) session.myList.add(identity); else session.myList.delete(identity);
-  try { localStorage.setItem(listKey(), JSON.stringify([...session.myList])); } catch (e) { /* ignore */ }
+function isTubeClip(identity) { return /^yt:[A-Za-z0-9_-]{11}$/.test(identity); }
+
+export function listName(identity) { return isTubeClip(identity) ? 'Watch Later' : 'My List'; }
+
+export function listActionLabel(identity, saved = inMyList(identity)) {
+  return `${saved ? 'Remove from' : 'Add to'} ${listName(identity)}`;
+}
+
+async function writeList(profile, identity, add) {
+  if (!isTubeClip(identity)) return api.setMyList(profile, identity, add);
+  const result = await api.setTubeWatchLater(profile, identity, add);
+  if (!result.eligible?.includes(identity)
+      || !!result.watchLater?.some((entry) => entry.identity === identity) !== add) {
+    throw new Error('Watch Later was not updated');
+  }
+}
+
+export function toggleMyList(identity, requested) {
   const profile = session.profile ? session.profile.id : 'default';
-  api.setMyList(profile, identity, on).catch(() => {
-    if (on) session.myList.delete(identity); else session.myList.add(identity);
-    try { localStorage.setItem(listKey(), JSON.stringify([...session.myList])); } catch (e) { /* ignore */ }
-    window.dispatchEvent(new CustomEvent('mylist-changed'));
-  });
-  return on;
+  const key = listKey(profile);
+  const writes = `${key}:${identity}`;
+  if (listWrites.has(writes)) return listWrites.get(writes);
+  listRequest++;
+  const ids = session.myList;
+  const wasOn = ids.has(identity);
+  const on = typeof requested === 'boolean' ? requested : !wasOn;
+  // Optimistic: the button must flip this frame. The POST confirms; a failed POST flips back.
+  if (on) ids.add(identity); else ids.delete(identity);
+  const save = () => {
+    if (session.myList === ids) {
+      try { localStorage.setItem(key, JSON.stringify([...ids])); } catch (e) { /* ignore */ }
+    }
+  };
+  save();
+  const result = writeList(profile, identity, on).then(() => on, (error) => {
+    if (wasOn) ids.add(identity); else ids.delete(identity);
+    save();
+    if (session.myList === ids) window.dispatchEvent(new CustomEvent('mylist-changed'));
+    throw error;
+  }).finally(() => listWrites.delete(writes));
+  listWrites.set(writes, result);
+  return result;
 }
 
 /* ---- trailer preview cache: one lookup per title per session, including the misses ---- */

@@ -79,25 +79,39 @@ let failureStreak = 0;
 let retryTimer = null;
 const log = (...a) => console.log(new Date().toISOString(), ...a);
 
+// The addons transport: every host resolved to a public address before a socket opens, the validated
+// answer pinned into the connect, redirects bounded and each hop re-validated. A playlist URL or a
+// mirror probe must never become a way to reach this hub's loopback or LAN. An operator whose IPTV
+// lives on their own LAN can still open it with ADDON_ALLOW_PRIVATE=1.
+const addonsTransport = require('../core/addons').util;
+const MAX_BODY_BYTES = 2 * 1024 * 1024; // mirrors core/addons.js ADDON_MAX_BODY_BYTES
+const MANIFEST_HEAD_BYTES = 24000; // a live manifest declares itself in its first lines
+
 function get(url, timeoutMs = 20000) {
-  return new Promise((resolve, reject) => {
-    const mod = url.startsWith('https:') ? https : http;
-    const req = mod.get(url, { headers: { 'User-Agent': UA }, timeout: timeoutMs }, (res) => {
-      if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
-        res.resume();
-        return resolve(get(new URL(res.headers.location, url).toString(), timeoutMs));
-      }
-      if (res.statusCode !== 200) {
-        res.resume();
-        return reject(new Error('HTTP ' + res.statusCode + ' for ' + url));
-      }
+  // getStream follows redirects internally (bounded, per-hop validated), so the old self-recursion —
+  // a playlist host answering a redirect loop could recurse for ever — is gone with it.
+  return addonsTransport.getStream(url, { timeoutMs, headers: { 'User-Agent': UA } }).then(({ statusCode, response }) => {
+    if (statusCode !== 200) {
+      response.resume();
+      throw new Error('HTTP ' + statusCode + ' for ' + url);
+    }
+    return new Promise((resolve, reject) => {
       let body = '';
-      res.setEncoding('utf8');
-      res.on('data', (c) => (body += c));
-      res.on('end', () => resolve(body));
+      // The request timer covered body stalls too in the old code; keep one here.
+      const stall = setTimeout(() => response.destroy(new Error('timeout')), timeoutMs);
+      if (stall.unref) stall.unref();
+      response.setEncoding('utf8');
+      response.on('data', (c) => {
+        body += c;
+        if (body.length > MAX_BODY_BYTES) {
+          // Kill the stream the moment the cap is passed; a giant (or malicious) playlist must not be
+          // able to hold this hub's memory.
+          response.destroy(new Error('playlist response exceeded size limit'));
+        }
+      });
+      response.on('error', (e) => { clearTimeout(stall); reject(e); });
+      response.on('end', () => { clearTimeout(stall); resolve(body); });
     });
-    req.on('timeout', () => req.destroy(new Error('timeout')));
-    req.on('error', reject);
   });
 }
 
@@ -107,54 +121,47 @@ function get(url, timeoutMs = 20000) {
  * "working", the app opened the channel, and ExoPlayer sat on a black screen. So: fetch the manifest,
  * then reach one level deeper (a variant's playlist, or a media playlist's first segment) and require
  * that to answer too. Redirects count; two round-trips is the budget a channel change can afford.
+ *
+ * Every probe rides the addons public-address transport, so a channel pointing at the hub's loopback
+ * or LAN is simply dead, with no timing difference a caller could read. A feed the transport refuses
+ * ("not a public address") resolves false, never throws — a blocked channel costs nothing more.
  */
 function feedAlive(url, headers, timeoutMs = 3500) {
   const isM3U8 = /\.m3u8(\?|$)/i.test(url);
-  const probe = (target) => new Promise((res) => {
-    let done = false;
-    const finish = (ok) => { if (!done) { done = true; res(ok); } };
-    try {
-      const mod = target.startsWith('https:') ? https : http;
-      const req = mod.get(target, {
-        headers: Object.assign({ Range: 'bytes=0-0' }, headers || {}),
-        timeout: timeoutMs,
-      }, (r) => {
-        const code = r.statusCode || 0;
-        r.resume();
-        if (code >= 300 && code < 400 && r.headers.location) return finish(true);
-        finish(code === 200 || code === 206);
-      });
-      req.on('timeout', () => { req.destroy(); finish(false); });
-      req.on('error', () => finish(false));
-    } catch (e) { finish(false); }
-  });
+  const probe = (target) => addonsTransport.getStream(target, {
+    timeoutMs,
+    headers: Object.assign({ Range: 'bytes=0-0' }, headers || {}),
+  }).then(({ statusCode, response }) => {
+    response.resume();
+    return statusCode === 200 || statusCode === 206;
+  }).catch(() => false);
   if (!isM3U8) return probe(url);
-  return new Promise((res) => {
-    let done = false;
-    const finish = (ok) => { if (!done) { done = true; res(ok); } };
-    try {
-      const mod = url.startsWith('https:') ? https : http;
-      const req = mod.get(url, { headers: headers || {}, timeout: timeoutMs }, (r) => {
-        const code = r.statusCode || 0;
-        if (code >= 300 && code < 400 && r.headers.location) {
-          r.resume();
-          return finish(probe(new URL(r.headers.location, url).toString()));
-        }
-        if (code !== 200) { r.resume(); return finish(false); }
-        let body = '';
-        r.setEncoding('utf8');
-        r.on('data', (c) => { body += c; if (body.length > 24000) r.destroy(); });
-        r.on('error', () => finish(true)); // manifest answered; deep check lost the race
-        r.on('end', () => {
-          const lines = body.split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !l.startsWith('#'));
-          if (!lines.length) return finish(false);
-          finish(probe(new URL(lines[0], url).toString()));
-        });
+  return addonsTransport.getStream(url, { timeoutMs, headers: headers || {} }).then(({ statusCode, response }) => {
+    if (statusCode !== 200) {
+      response.resume();
+      return false;
+    }
+    return new Promise((resolve) => {
+      let body = '';
+      response.setEncoding('utf8');
+      let done = false;
+      const finish = (ok) => {
+        if (done) return;
+        done = true;
+        try { response.destroy(); } catch (e) { /* already ending */ }
+        if (!ok) return resolve(false);
+        const lines = body.split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !l.startsWith('#'));
+        if (!lines.length) return resolve(false);
+        probe(new URL(lines[0], url).toString()).then(resolve, () => resolve(false));
+      };
+      response.on('data', (c) => {
+        body += c;
+        if (body.length > MANIFEST_HEAD_BYTES) finish(true); // manifest answered; deep check lost the race
       });
-      req.on('timeout', () => { req.destroy(); finish(false); });
-      req.on('error', () => finish(false));
-    } catch (e) { finish(false); }
-  });
+      response.on('error', () => finish(true)); // manifest answered; deep check lost the race
+      response.on('end', () => finish(true));
+    });
+  }).catch(() => false);
 }
 
 /**
@@ -783,6 +790,12 @@ module.exports = {
   native: true,
   kind: 'channel',
   priority: 10,
+  /**
+   * The identity namespaces this provider owns outright, because it minted them from its own playlist:
+   * `norm:<slug>` on the hub contract, `inlive___…` on the compat rails. `/app/v1` uses this to settle an
+   * identity locally instead of asking add-ons that never published it (index.js `nativeOwnerOf`).
+   */
+  namespaces: ['norm:', ID_PREFIX],
 
   // Hub-side warmup: /app/v1 never waits on the network, it reads whatever this holds.
   start() {
@@ -884,8 +897,19 @@ module.exports = {
   },
 
   async meta(identity) {
-    if (!identity || !String(identity).startsWith('norm:')) return null;
-    const list = channels.filter((c) => identityForName(c.name) === identity);
+    // One channel leaves this provider under two names, and both have to resolve here. `norm:<slug>` is
+    // the hub-contract identity (`identityForName`) that the rail, the hidden list and the health ledger
+    // key on. `inlive___…` is the compat id this same file mints for every playlist row (parse, line 320),
+    // and it is what `/catalog/tv/in_live.json` puts on the tile a viewer presses — so a press on a
+    // channel that plays perfectly through the compat route used to find nothing here, fall through to the
+    // video add-ons, and come back as "the sources that carry this title are not answering right now".
+    // An identity this hub published is this hub's to name: match it in whichever namespace it arrived in.
+    if (!identity) return null;
+    const id = String(identity);
+    let list;
+    if (id.startsWith(ID_PREFIX)) list = channels.filter((c) => c.id === id);
+    else if (id.startsWith('norm:')) list = channels.filter((c) => identityForName(c.name) === id);
+    else return null;
     return list.length ? hubItems(list)[0] : null;
   },
 

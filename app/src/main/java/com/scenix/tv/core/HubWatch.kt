@@ -40,6 +40,9 @@ class HubWatch(context: Context, private val ctx: AppContext) {
     @Volatile private var online = true
     private var running = false
 
+    /** When the last "is my hub simply moving?" LAN search ran, so a down hub is not swept every 10 s. */
+    private var lastMoveSearchAt = 0L
+
     /** True when nothing is paired and the LAN search found no hub — the app asks instead of waiting. */
     @Volatile var unpaired = false
         private set
@@ -118,7 +121,11 @@ class HubWatch(context: Context, private val ctx: AppContext) {
     /** Try candidate `i`; on a miss move to the next one. A miss is normal, not an error. */
     private fun tryAt(list: List<String>, i: Int, tried: Int, done: ((Boolean) -> Unit)?) {
         if (tried >= list.size) {
-            settle(false, done)
+            // Every address this TV is allowed to use is silent. Before telling the family that the
+            // hub is gone, ask the network once whether that same hub is merely answering from a new
+            // address: a laptop renewing its lease looks identical to a deleted installation, and it
+            // is the failure that actually happened in this house on 2026-11-21.
+            if (!adoptMovedHub(done)) settle(false, done)
             return
         }
         val url = list[i]
@@ -144,6 +151,42 @@ class HubWatch(context: Context, private val ctx: AppContext) {
                 tryAt(list, (i + 1) % list.size, tried + 1, done)
             }
         }, "scenix-probe").apply { isDaemon = true }.start()
+    }
+
+    /**
+     * One LAN search per failure streak, and one narrow decision inside it: follow a hub that is the
+     * same service at another address ([HubMovePolicy]). Returns false when no search was allowed to
+     * run, which is how the caller falls back to the honest "unreachable" page.
+     */
+    private fun adoptMovedHub(done: ((Boolean) -> Unit)?): Boolean {
+        // The address this TV has been using, whichever slot it came from: a person's explicit choice,
+        // or the origin that last answered when nothing was chosen. Both are "my hub", and both go quiet
+        // for the same reason when the box behind them renews its lease.
+        val selected = ctx.prefs.hubSelected() ?: ctx.prefs.hubLastWorking() ?: return false
+        // The setup screen or an earlier pass already owns the network while it is scanning.
+        if (HubDiscovery.isScanning()) return false
+        val now = System.currentTimeMillis()
+        if (now - lastMoveSearchAt < MOVE_SEARCH_MS) return false
+        lastMoveSearchAt = now
+        Log.i(TAG, "nothing answered for $selected; searching this network once for its new address")
+        val target = app.getString(R.string.ssdp_search_target)
+        val ms = app.resources.getInteger(R.integer.ssdp_search_ms)
+        HubDiscovery.scan(app, target, ms) { found ->
+            val urls = found.map { it.url }
+            val to = HubMovePolicy.adoption(selected, urls)
+            if (to == null) {
+                Log.i(TAG, "no hub answering for $selected; LAN search returned ${urls.size} other origin(s)")
+                settle(false, done)
+                return@scan
+            }
+            Log.i(TAG, "hub moved: nothing answers at $selected, and the only hub on this network is $to — following it")
+            // Write the slot the address actually came from. An explicit choice stays explicit; a TV
+            // that never chose anything must not be given a selection it never made.
+            if (ctx.prefs.hubSelected() != null) ctx.prefs.setHubUrl(to) else ctx.prefs.setHubLastWorking(to)
+            ctx.prefs.setDiscoveredHubs(found)
+            check(done)
+        }
+        return true
     }
 
     private fun settle(ok: Boolean, done: ((Boolean) -> Unit)?) {
@@ -180,5 +223,8 @@ class HubWatch(context: Context, private val ctx: AppContext) {
         private const val ONLINE_MS = 30_000L
         private const val RETRY_MS = 10_000L
         private const val SEARCH_MS = 60_000L
+
+        /** A selected address that stays dead is genuinely dead: sweep for its new home once a minute. */
+        private const val MOVE_SEARCH_MS = 60_000L
     }
 }

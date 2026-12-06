@@ -3,6 +3,15 @@
   "version": 1,
   "level": "template",
   "summary": "A secondary page from the Screens layer: the pack wall, back/title/status bar, grouped settings rows and the modal picker a row opens.",
+  "presentation": {
+    "sections": [
+      { "id": "personal", "label": "Personal" },
+      { "id": "household", "label": "Household" },
+      { "id": "sources", "label": "Sources" },
+      { "id": "hub", "label": "Hub" },
+      { "id": "advanced", "label": "Advanced" }
+    ]
+  },
   "props": {
     "title": {
       "type": "string",

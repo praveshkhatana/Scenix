@@ -49,6 +49,11 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { URL } = require('url');
+// The addons transport: the public-address wall (resolve before connect, pin the validated answer,
+// per-hop redirect re-validation). A probe is a ranged GET with a measured latency — exactly the
+// primitive that turns it into a reachability oracle for the hub's own loopback and LAN if it is
+// allowed to open sockets anywhere, so a source URL the wall refuses is simply not probeable.
+const transport = require('./addons').util;
 
 const ROOT = path.join(__dirname, '..');
 const DATA_DIR = process.env.DATA_DIR || path.join(ROOT, 'data');
@@ -162,9 +167,28 @@ function keyFor(url, headers) {
   return hash(url, h).slice(0, 16);
 }
 
-/** Only a plain http(s) URL can be touched. A magnet is a promise about a swarm, not an endpoint. */
-function probeable(url) {
-  return typeof url === 'string' && /^https?:\/\//i.test(url);
+/**
+ * Only a plain http(s) URL can be touched. A magnet is a promise about a swarm, not an endpoint.
+ * Loopback, link-local and private addresses are refused outright (fail fast): probing them answers
+ * "how fast does this host answer", which is exactly the latency oracle an addon-supplied URL must not
+ * become. The one exception a caller may grant is `allowLoopback` — the play walk measures the hub's
+ * own engine, which lives on loopback by design, and timing it is timing this hub's own serving, not
+ * someone else's LAN. Hostnames are re-checked per hop inside the walk, where the transport resolves
+ * them; `allowLoopback` still never admits a private LAN address.
+ */
+function probeable(url, opts = {}) {
+  if (typeof url !== 'string' || !/^https?:\/\//i.test(url)) return false;
+  try {
+    const parsed = new URL(url);
+    const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
+    const loopback = host === 'localhost' || host === '::1' || /^127\.\d+\.\d+\.\d+$/.test(host) || host === '0.0.0.0';
+    if (loopback && opts.allowLoopback) return true;
+    if (!host || loopback || host === 'localhost' || /\.(localhost|local|internal|home|lan)$/.test(host)) return false;
+    if (/^\d+\.\d+\.\d+\.\d+$/.test(host) || host.includes(':')) return transport.isPublicAddress(host);
+    return true; // a name: the transport's per-hop resolution decides before any socket opens
+  } catch (e) {
+    return false;
+  }
 }
 
 /**
@@ -176,13 +200,28 @@ function probeable(url) {
  */
 function sourceId(source) {
   if (!source || typeof source !== 'object') return null;
+  if (source._streamKey && !source._url) return 'src' + hash(source._addon, source._streamKey).slice(0, 20);
   return 'src' + hash(
-    source._addon, source.provider, source.kind, source.quality,
-    source.sizeBytes, source.label, source._url
+    source._addon, source.provider, source.kind, source.quality, source.sizeBytes, source.label, source._url
   ).slice(0, 10);
 }
 
 // ---- one probe ------------------------------------------------------------------------------------
+
+function mediaFormat(head) {
+  const start = head.toString('utf8').replace(/^\s+/, '');
+  if (/^#EXTM3U(?:\s|$)/.test(start)) return 'hls';
+  if (/^(?:<\?xml[^>]*\?>\s*)?<MPD[\s>]/i.test(start)) return 'dash';
+  if (head.subarray(4, 8).toString('ascii') === 'ftyp') return 'mp4';
+  if (head.subarray(0, 4).equals(Buffer.from([0x1a, 0x45, 0xdf, 0xa3]))) {
+    return head.includes('webm') ? 'webm' : 'mkv';
+  }
+  if (head.subarray(0, 4).toString('ascii') === 'RIFF'
+      && head.subarray(8, 12).toString('ascii') === 'AVI ') return 'avi';
+  if (head[0] === 0x47 && head[188] === 0x47 && head[376] === 0x47) return 'ts';
+  if (head.subarray(0, 3).toString('ascii') === 'FLV') return 'flv';
+  return null;
+}
 
 /**
  * GET the first `maxBytes` of `url`, with a hard wall-clock cap. We always stop the transfer ourselves
@@ -191,7 +230,7 @@ function sourceId(source) {
  * An HTML page answering 200 (a parked domain, a captcha, an addon's landing page) is NOT a stream —
  * that verdict is the whole reason this module exists.
  */
-function probeOne(url, headers = {}, { timeoutMs = PROBE_TIMEOUT_MS, maxBytes = PROBE_BYTES } = {}) {
+function probeOne(url, headers = {}, { timeoutMs = PROBE_TIMEOUT_MS, maxBytes = PROBE_BYTES, allowLoopback = false } = {}) {
   timeoutMs = coldAllowance(url, timeoutMs); // a sleeping dyno is waking, not dying
   // hrtime, not Date.now: a transfer over a fast pipe finishes in well under a millisecond, and a
   // clock that cannot see it reports a 0 ms window, which would report the speed as zero.
@@ -206,7 +245,7 @@ function probeOne(url, headers = {}, { timeoutMs = PROBE_TIMEOUT_MS, maxBytes = 
     let fileName = null;
     let seekable = false;
     let bytes = 0;
-    let head = '';
+    const sample = Buffer.alloc(512);
     let ttfb = null; // hrtime mark of the response headers
     let firstByte = null; // hrtime mark of the first body byte
 
@@ -235,6 +274,7 @@ function probeOne(url, headers = {}, { timeoutMs = PROBE_TIMEOUT_MS, maxBytes = 
         rateFloor,
         contentType,
         fileName,
+        mediaFormat: mediaFormat(sample.subarray(0, Math.min(bytes, sample.length))),
         seekable,
         sampleMs: rnd(transferMs), // how long the rate was measured over — honesty about the number
         checkedAt: Date.now(),
@@ -258,17 +298,37 @@ function probeOne(url, headers = {}, { timeoutMs = PROBE_TIMEOUT_MS, maxBytes = 
     }, timeoutMs);
     if (hard.unref) hard.unref();
 
-    const walk = (target, redirectsLeft) => {
+    const walk = async (target, redirectsLeft) => {
       let mod;
       try {
         mod = new URL(target).protocol === 'https:' ? https : http;
       } catch (e) {
         return finish({ ok: false, error: 'bad url' });
       }
-      req = mod.get(target, {
-        headers: { 'User-Agent': UA, Accept: '*/*', 'Accept-Encoding': 'identity', Range: 'bytes=0-' + (maxBytes - 1), ...headers },
-        timeout: timeoutMs,
-      }, (res) => {
+    // Same public-address wall as the check(): every hop resolved and pinned before a socket opens, so
+    // the verdict cannot become a timing oracle for this hub's loopback or LAN. A host the caller has
+    // explicitly vouched for as the hub's own engine (allowLoopback, set from the engine allowlist in
+    // index.js) skips the wall — it is this hub's own serving being measured, and the wall's public-only
+    // rule would make every gateway walk refuse to measure it.
+    const loopbackOk = allowLoopback && (() => {
+      try {
+        const h = new URL(target).hostname.toLowerCase().replace(/^\[|\]$/g, '');
+        return h === 'localhost' || h === '::1' || /^127\.\d+\.\d+\.\d+$/.test(h) || h === '0.0.0.0';
+      } catch (e) { return false; }
+    })();
+    let addresses = null;
+    if (!loopbackOk) {
+      try {
+        addresses = await transport.resolvePublicAddresses(target, timeoutMs);
+      } catch (e) {
+        return finish({ ok: false, error: 'not a public address' });
+      }
+    }
+    req = mod.get(target, {
+      headers: { 'User-Agent': UA, Accept: '*/*', 'Accept-Encoding': 'identity', Range: 'bytes=0-' + (maxBytes - 1), ...headers },
+      timeout: timeoutMs,
+      ...(loopbackOk ? {} : { lookup: transport.pinnedLookup(addresses) }),
+    }, (res) => {
         status = res.statusCode;
         if (status >= 300 && status < 400 && res.headers.location && redirectsLeft > 0) {
           res.resume();
@@ -295,8 +355,8 @@ function probeOne(url, headers = {}, { timeoutMs = PROBE_TIMEOUT_MS, maxBytes = 
         seekable = status === 206 || /bytes/i.test(String(res.headers['accept-ranges'] || ''));
         res.on('data', (chunk) => {
           if (!firstByte) firstByte = process.hrtime.bigint();
+          if (bytes < sample.length) chunk.copy(sample, bytes, 0, sample.length - bytes);
           bytes += chunk.length;
-          if (head.length < 512) head += chunk.slice(0, 512 - head.length).toString('utf8');
           const window = ms(process.hrtime.bigint() - firstByte);
           if (bytes >= SAMPLE_BYTES_MAX) {
             // A fast pipe: we have all the evidence we asked for.
@@ -308,7 +368,8 @@ function probeOne(url, headers = {}, { timeoutMs = PROBE_TIMEOUT_MS, maxBytes = 
         });
         res.on('end', () => {
           // An HTML page with a 200 is a dead source wearing a costume.
-          if (looksLikeHtml(head, contentType, target)) {
+          const head = sample.subarray(0, Math.min(bytes, sample.length));
+          if (!mediaFormat(head) && looksLikeHtml(head.toString('utf8'), contentType, target)) {
             return finish({ ok: false, error: 'answered 200 with an HTML page, not a stream' });
           }
           finish({ ok: bytes > 0, error: bytes > 0 ? null : '200 with no bytes' });
@@ -345,7 +406,7 @@ function probeOne(url, headers = {}, { timeoutMs = PROBE_TIMEOUT_MS, maxBytes = 
  *
  * Returns { ok, reason, status, contentType, bytes, latencyMs, checkedAt } and never throws.
  */
-function check(url, headers = {}, { timeoutMs = 1200, maxBytes = 4096 } = {}) {
+function check(url, headers = {}, { timeoutMs = 1200, maxBytes = 4096, allowLoopback = false } = {}) {
   timeoutMs = coldAllowance(url, timeoutMs); // a sleeping dyno is waking, not dying
   const verdict = (ok, reason, extra) => ({
     ok,
@@ -357,7 +418,7 @@ function check(url, headers = {}, { timeoutMs = 1200, maxBytes = 4096 } = {}) {
     checkedAt: Date.now(),
     ...(extra || {}),
   });
-  if (!probeable(url)) return Promise.resolve(verdict(false, 'not an HTTP URL'));
+  if (!probeable(url, { allowLoopback })) return Promise.resolve(verdict(false, 'not an HTTP URL'));
 
   const t0 = process.hrtime.bigint();
   const ms = (big) => Number(big) / 1e6;
@@ -407,16 +468,33 @@ function check(url, headers = {}, { timeoutMs = 1200, maxBytes = 4096 } = {}) {
     }, timeoutMs);
     if (hard.unref) hard.unref();
 
-    const walk = (target, redirectsLeft) => {
+    const walk = async (target, redirectsLeft) => {
       let mod;
       try {
         mod = new URL(target).protocol === 'https:' ? https : http;
       } catch (e) {
         return done(false, 'bad url');
       }
+      // Same public-address wall as probeOne. A loopback host the caller vouched for (the hub's own
+      // engine) skips the wall for the same reason probeOne skips it.
+      const loopbackOk = allowLoopback && (() => {
+        try {
+          const h = new URL(target).hostname.toLowerCase().replace(/^\[|\]$/g, '');
+          return h === 'localhost' || h === '::1' || /^127\.\d+\.\d+\.\d+$/.test(h) || h === '0.0.0.0';
+        } catch (e) { return false; }
+      })();
+      let addresses = null;
+      if (!loopbackOk) {
+        try {
+          addresses = await transport.resolvePublicAddresses(target, timeoutMs);
+        } catch (e) {
+          return done(false, 'not a public address');
+        }
+      }
       req = mod.get(target, {
         headers: { 'User-Agent': UA, Accept: '*/*', 'Accept-Encoding': 'identity', Range: 'bytes=0-' + (bytesLimit - 1), ...headers },
         timeout: timeoutMs,
+        ...(loopbackOk ? {} : { lookup: transport.pinnedLookup(addresses) }),
       }, (res) => {
         status = res.statusCode;
         if (status >= 300 && status < 400 && res.headers.location && redirectsLeft > 0) {
@@ -521,6 +599,7 @@ function publicEntry(entry) {
     rateFloor: entry.rateFloor === true,
     contentType: entry.contentType || null,
     fileName: entry.fileName || null,
+    mediaFormat: entry.mediaFormat,
     seekable: entry.seekable === true,
     error: entry.error || null,
     checkedAt: Number(entry.checkedAt) || null,
@@ -533,8 +612,8 @@ function publicEntry(entry) {
  * Measure one URL, or reuse a fresh measurement. Never rejects: a probe that cannot answer is `null`.
  * `force` ignores the cache (the app asked for a re-check because playback was stalling).
  */
-function probeUrl(url, headers = {}, { force = false, timeoutMs = PROBE_TIMEOUT_MS } = {}) {
-  if (!ENABLED || !probeable(url)) return Promise.resolve(null);
+function probeUrl(url, headers = {}, { force = false, timeoutMs = PROBE_TIMEOUT_MS, allowLoopback = false } = {}) {
+  if (!ENABLED || !probeable(url, { allowLoopback })) return Promise.resolve(null);
   const key = keyFor(url, headers);
   const hit = state.entries[key];
   if (!force && freshEnough(hit)) {
@@ -546,7 +625,7 @@ function probeUrl(url, headers = {}, { force = false, timeoutMs = PROBE_TIMEOUT_
     return inflight.get(key);
   }
   const p = acquire()
-    .then(() => probeOne(url, headers, { timeoutMs })
+    .then(() => probeOne(url, headers, { timeoutMs, allowLoopback })
       .finally(release)
       .catch((e) => {
         log('PROBE INTERNAL FAIL', e.message); // a probe must never throw into a request path

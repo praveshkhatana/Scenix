@@ -24,7 +24,7 @@ const http = require('http');
 const https = require('https');
 const crypto = require('crypto');
 const zlib = require('zlib');
-const { URL, URLSearchParams } = require('url');
+const { URL, URLSearchParams, fileURLToPath } = require('url');
 
 const ROOT = __dirname;
 // This must run before the cores below are imported: most choose their state files at module load.
@@ -76,16 +76,39 @@ function authorized(req) {
   return false;
 }
 const HUB_ID = process.env.HUB_ID || 'scenix-hub';
-const HUB_VERSION = process.env.HUB_VERSION || '0.1.0';
+const HUB_VERSION = process.env.HUB_VERSION || '0.1.6';
 
 const registry = require('./core/registry').load(ROOT);
-const store = require('./core/store').create(ROOT, OFFLINE_PREVIEW ? {
+// The store is the hub's whole memory across restarts, so it has to follow DATA_DIR like every other
+// file under it does (the item cache at ITEM_CACHE_FILE already did). Until now it moved only with
+// OFFLINE_PREVIEW: a harness that passed its own DATA_DIR still wrote hub/data/progress.json, and the
+// next process read it back. Measured cost of that leak: one press of quality=1080p in
+// scripts/check-client-torrent-handoff.mjs left imdb:tt0000009 pinned to 1080p for two profiles in the
+// repo's own data dir, so EVERY later run of that gate started pinned and its free-space record went red
+// for a reason no ranking change could explain.
+const store = require('./core/store').create(ROOT, process.env.DATA_DIR ? {
+  dataDir: process.env.DATA_DIR,
+} : OFFLINE_PREVIEW ? {
   dataDir: offlinePreview.dataDir,
   profilesSeedFile: offlinePreview.profilesSeedFile,
 } : undefined);
+// Two traps a long-running household process needs. A rejected promise no one awaited used to print
+// and vanish; a throw inside one now logs and keeps serving — the TV must never go dark because a
+// background cache write promised something. An uncaughtException is different: the process state is
+// not trustworthy, so flush the store to disk (the same hook core/store.js already installs for
+// SIGINT/SIGTERM/exit) and leave with a non-zero code for the supervisor to restart from.
+process.on('unhandledRejection', (reason) => {
+  log('UNHANDLED REJECTION', reason && (reason.stack || reason.message) ? (reason.stack || reason.message) : String(reason));
+});
+process.on('uncaughtException', (e) => {
+  log('UNCAUGHT EXCEPTION', e && (e.stack || e.message) ? (e.stack || e.message) : String(e));
+  try { store.flush(); } catch (err) { /* exiting anyway */ }
+  process.exit(1);
+});
 const merge = require('./core/merge');
 const shelves = require('./core/catalogs');
 const taste = require('./core/taste');
+const homeDiscovery = require('./core/home-discovery');
 const prefs = require('./core/prefs');
 const gateway = require('./core/gateway');
 const liveHealth = require('./core/live-health');
@@ -108,12 +131,19 @@ const remote = require('./core/remote');
 const ratings = require('./core/ratings');
 const castApi = require('./core/cast');
 const probe = require('./core/probe');
+// The one grade/band parser, shared with rules/source_ranking.js and core/addons.js so a release name
+// means the same thing on the shelf, in the picker, on the web sheet and on the TV (task-10).
+const qualityCore = require('./core/quality');
 const webui = require('./core/webui');
+const immich = require('./core/immich').create({ dataDir: store.dataDir });
+const tubeAccountRoutes = require('./core/tube-account');
+const tubeAccount = tubeAccountRoutes.create({ dataDir: store.dataDir });
 const { origin } = require('./core/origin');
 // What a copy actually contains (core/media.js) and how to re-wrap it for a browser (core/remux.js).
 // Both are read-only against the engine's own stream URL and both report themselves in /healthz.
 const media = require('./core/media');
 const remux = require('./core/remux');
+const hlsSource = require('./core/hls-source');
 const ladder = require('./core/ladder');
 const fingerprint = require('./core/fingerprint');
 const introdb = require('./core/introdb');
@@ -164,7 +194,11 @@ const SEARCH_MAX = Number(process.env.SEARCH_MAX || 60);
 const CATALOG_OPTIONS_BUDGET_MS = Number(process.env.CATALOG_OPTIONS_BUDGET_MS || 600);
 // A person typed this, so it is worth a round trip; a home row is never allowed one.
 const SEARCH_BUDGET_MS = Number(process.env.SEARCH_BUDGET_MS || 3000);
-const ALT_MAX = Number(process.env.ALT_MAX || 9);
+// The Quality sheet's length cap. Nine was a layout convenience and became a hidden-option bug: a title
+// with thirty copies on the shelf showed nine of them, and the owner's request was "all source must be
+// there with proper peer counts + media resolution". The cap now only bounds one response's bytes — it no
+// longer decides which copies exist — because nothing is dropped for being unmeasured or unpeered.
+const ALT_MAX = Number(process.env.ALT_MAX || 60);
 // The picker's own budgets. `PLAY_TOTAL_BUDGET_MS` is how long one Play press may spend looking for a
 // link that actually answers; `GATEWAY_DELIVER_MS` is how long a single cold torrent is allowed to
 // prove it can put bytes on the wire. Both are generous on purpose: a viewer waiting 8s for a film
@@ -182,6 +216,33 @@ const PLAY_MAX_TRIES = Number(process.env.PLAY_MAX_TRIES || 6);
 // its first 256 KB, so on a title whose HTTP copies are all dead this is the time it takes the engine
 // to prove a swarm works - 5 s was measured too tight for one engine mint plus proof.
 const PLAY_TOTAL_BUDGET_MS = Number(process.env.PLAY_TOTAL_BUDGET_MS || 8000);
+const PLAY_TORRENT_FALLBACK_MS = 2500;
+const PLAY_HLS_RETRY_MS = 15000;
+const PLAY_HLS_PARALLEL = 4;
+const PLAY_HLS_OPEN_MS = 2600;
+const PLAY_DIRECT_OPEN_MS = 5000;
+const PLAY_DIRECT_PARALLEL = 4;
+// Asking the engine what it already holds costs one list call plus a few per-hash confirmations. Both are
+// capped here so the question can never eat the press that asked it: an engine on a busy box answers the
+// list late or not at all, and "we do not know what it holds" must stay cheaper than a cold start.
+const ENGINE_HOLD_LIST_MS = Number(process.env.ENGINE_HOLD_LIST_MS || 900);
+const ENGINE_HOLD_CONFIRM_SEATS = Number(process.env.ENGINE_HOLD_CONFIRM_SEATS || 4);
+// How many peers make a swarm count as alive for this press. Torrentio writes the number into every row,
+// so on a healthy shelf these are not guesses: a copy stating four figures is carrying viewers now, and a
+// copy stating one or two is a coin toss that costs the press seconds of cold metadata to find out.
+const PLAY_LIVE_SEEDERS = Number(process.env.PLAY_LIVE_SEEDERS || 25);
+const PLAY_WEAK_SEEDERS = Number(process.env.PLAY_WEAK_SEEDERS || 3);
+// How long one press waits for the first bytes of the seat it chose, and the longer look a known-live seat
+// is owed. Measured against the built-in engine on a real swarm: a cold head delivers 0.6-0.8 Mbps, which
+// is ~0.1 MB in the 1.5 s this used to allow — usually not one byte inside the sample window, so the press
+// answered "still being prepared" over a swarm that was answering. Patience follows the same rule as seat
+// order (R18): spend it where the peers demonstrably are. A copy the shelf or the engine calls live gets
+// PLAY_PREROLL_LIVE_MS; every other seat keeps the short look so the walk can still reach its next try.
+// The long look is also withheld from a seat this press *measured* below its own bitrate bar: a stated
+// seeder count says bytes are possible, a measurement says what the pipe is doing right now, and the
+// second outranks the first (see the pre-roll block in `pickMeasured`).
+const PLAY_PREROLL_MS = Number(process.env.PLAY_PREROLL_MS || 1500);
+const PLAY_PREROLL_LIVE_MS = Number(process.env.PLAY_PREROLL_LIVE_MS || 4000);
 // How long a warming title asks the player to wait before pressing again. The hub says it rather than
 // the client guessing, because only the hub knows whether it is talking to an engine that is awake.
 const PLAY_RETRY_AFTER_MS = Number(process.env.PLAY_RETRY_AFTER_MS || 2000);
@@ -190,11 +251,39 @@ const PLAY_RETRY_AFTER_MS = Number(process.env.PLAY_RETRY_AFTER_MS || 2000);
 // Mbps over 4 s and produced nothing in the 1.5 s pre-roll either, so the hub answered `warming` and the
 // television pressed again every 7.6 s — nine identical refusals, ~70 s of "the hub is preparing this
 // copy", in front of a copy that had never handed over a single byte. The retry is what warms a cold
-// torrent, so it is allowed twice; after that the same open read hearing nothing again is evidence.
+// torrent, so require multiple samples and a startup allowance before treating it as silence.
 const PLAY_NOBYTE_TRIES = Number(process.env.PLAY_NOBYTE_TRIES || 2);
+const PLAY_SWARM_STARTUP_MS = 17000;
+const EPISODE_WARM_ROTATION_MS = 30000;
+const recentEpisodeOpens = new Map();
 // Presses further apart than this are separate attempts rather than one retry loop, so each gets its
 // evidence again: a swarm can gain a peer at any moment.
 const PLAY_NOBYTE_WINDOW_MS = Number(process.env.PLAY_NOBYTE_WINDOW_MS || 90000);
+// How long one timed read of a copy counts as an answer about that copy. Measured on this box against a
+// live TorrServer: a title whose six copies had all just been measured paid `walk=8420ms measure=8413ms`
+// on the first press and `walk=8417ms measure=8410ms` on a second press two minutes later — the same
+// eight seconds twice, because nothing remembered that the 2160p seat needs ~6.1 Mbps while this engine
+// was carrying ~1.0. The swarm can gain a peer at any moment, so this is a short memory and it never
+// refuses a copy; it only declines to spend another window proving a number the viewer is still waiting on.
+const PLAY_RATE_MEMORY_MS = Number(process.env.PLAY_RATE_MEMORY_MS || 120000);
+// How long one press may spend opening timed windows at all. Measured on this box with six torrent seats
+// none of which clears its own bitrate bar: the walk paid `measure=8413ms` — a 1 s window on every seat in
+// turn — and the viewer stood there for ten seconds before anything appeared on screen. One copy having
+// been judged is enough to answer honestly about the rest, so after this much measuring the remaining
+// copies keep their place in Quality and are named in `tried[]` without being re-probed.
+const PLAY_MEASURE_BUDGET_MS = Number(process.env.PLAY_MEASURE_BUDGET_MS || 4000);
+// A television that carries its own BitTorrent engine — the installed Android app does, and standalone
+// has played magnets with it for months — does not need this box to turn a magnet into an address. It
+// mints a loopback one for itself. `torrentClient: true` is that client saying it owns an engine, and
+// `engineFreeMB` is what it says it has room for in its own cache. Neither changes which copy the
+// household ranking puts first; the only thing that changes is who fetches it. Measured on a default
+// install (GATEWAY unset, no debrid account): every torrentio title answered 404 `torrents-need-gateway`,
+// which is why "almost nothing plays" in hub mode.
+const CLIENT_TORRENT_MODE = 'client-torrent';
+// Space a device keeps back from a torrent: its player's buffer plus the rest of the television. The app
+// applies the same number to its own cache (core/TorrentEngine.kt); here it only stops a copy that
+// cannot fit from taking the front seat ahead of one that can.
+const CLIENT_ENGINE_RESERVE_BYTES = Number(process.env.CLIENT_ENGINE_RESERVE_MB || 300) * 1024 * 1024;
 const GATEWAY_DELIVER_MS = Number(process.env.GATEWAY_DELIVER_MS || 1500);
 // A direct/adaptive addon can mint its playable URL at play time, so the hub has no measurement of that
 // exact link and cannot rank it honestly. One short check catches a service page answering 200 before a
@@ -237,7 +326,7 @@ const GATEWAY_FIT = 0.85; // keep 15% of the measured pipe for the player's own 
 const PLAY_PROBE_BUDGET_MS = Number(process.env.PLAY_PROBE_BUDGET_MS || probe.limits.BUDGET_MS);
 const PLAY_PROBE_MAX = Number(process.env.PLAY_PROBE_MAX || 6); // measured candidates per decision
 const DAYS = Number(process.env.DAYS || 45); // "just added" window
-const THEME_ID = process.env.THEME_ID || 'scenix-apple';
+const THEME_ID = process.env.THEME_ID || 'scenix-ps5';
 const HEALTH_CACHE_MS = 15000;
 const UPSTREAM_UA = process.env.ADDON_UA || 'Mozilla/5.0 (Linux; Android 11) AppleWebKit/537.36 ScenixHub/0.1';
 
@@ -319,6 +408,8 @@ function capabilities() {
     // client never learns which kind of box it is facing - it hides a control whose name is absent.
     search: true, // /app/v1/search answers across every mounted addon
     subtitles: hasSubtitleSource(), // an addon here supplies subtitle files
+    immichGallery: !OFFLINE_PREVIEW,
+    immichConnected: !OFFLINE_PREVIEW && immich.configured,
     settingsAdmin: true, // languages, channels and rows: GET+PUT /app/v1/settings
     addonAdmin: true, // addons are added, enabled, disabled and removed over HTTP
     prefsEdit: true, // the per-profile definition of "the stream I want"
@@ -440,6 +531,37 @@ function unlockFailed(id) {
 }
 function unlockSucceeded(id) { unlockTries.delete(String(id)); }
 
+/**
+ * The same shape as the PIN's unlockTries, applied to the hub token: per-source-IP failure backoff.
+ * The gate is a single household token, so an address that keeps failing is a guesser, not a member —
+ * and it used to be able to guess at wire speed. After the window, the count restarts, so the real TV
+ * coming back (or a person who mistyped twice) is never locked out for longer than five minutes.
+ */
+const AUTH_RETRY_MS = Number(process.env.AUTH_RETRY_MS || 5 * 60e3);
+const authTries = new Map(); // ip -> { count, until }
+function authAttemptAllowed(ip) {
+  const now = Date.now();
+  const row = authTries.get(String(ip));
+  if (!row || row.until <= now) return true;
+  return row.count < 10;
+}
+function noteAuthFailure(ip) {
+  const now = Date.now();
+  const key = String(ip);
+  const row = authTries.get(key) || { count: 0, until: now + AUTH_RETRY_MS };
+  row.count++;
+  if (row.until <= now) row.until = now + AUTH_RETRY_MS;
+  authTries.set(key, row);
+  // Addresses churn on a LAN; the map must not be able to grow for ever with them.
+  if (authTries.size > 4096) {
+    for (const [k, r] of authTries) {
+      if (!r || r.until <= now) authTries.delete(k);
+      if (authTries.size <= 4096) break;
+    }
+  }
+}
+function authSucceeded(ip) { authTries.delete(String(ip)); }
+
 // A successful PIN entry grants a short-lived, client-bound capability. The old implementation
 // returned `{ok:true}` but never attached that proof to later writes, so a direct request could
 // change household settings while the on-screen PIN pad was locked.
@@ -447,6 +569,27 @@ const ADMIN_SESSION_HEADER = 'x-scenix-admin-session';
 const ADMIN_SESSION_TTL_MS = Math.max(60e3, Math.min(60 * 60e3,
   Number(process.env.ADMIN_SESSION_TTL_MS || 30 * 60e3) || 30 * 60e3));
 const adminSessions = new Map(); // opaque token -> { client, expiresAt }
+
+function tubeAccountProfile(id) {
+  const profile = store.profileById(id);
+  const row = registry.byId['row:scenix-tube-home'];
+  if (!profile) return null;
+  return {
+    id: profile.id,
+    name: profile.name,
+    kind: profile.kind,
+    visible: !!row && rowVisible(row, profile),
+    pinVersion: profileHasPin(profile) ? String(profile.pinHash || profile.pin || '') : '',
+  };
+}
+
+function requestLogPath(url) {
+  // The phone QR and OAuth callback carry single-use capabilities in their query strings.
+  try {
+    const requestPath = decodeURIComponent(new URL(url || '/', 'http://localhost').pathname);
+    return requestPath.startsWith(tubeAccountRoutes.ROOT) ? requestPath : url;
+  } catch { return String(url || '').split('?')[0]; }
+}
 
 function adminLockActive() {
   const lock = settings.get().lock || {};
@@ -488,6 +631,14 @@ function validAdminSession(req) {
 }
 
 function clearAdminSessions() { adminSessions.clear(); }
+
+/** Older callers may omit a profile. An explicit stale ID must never inherit a different viewer. */
+function contentProfile(id, res) {
+  if (id == null || id === '') return store.profile();
+  const profile = store.profileById(id);
+  if (!profile) send(res, 404, { error: 'Choose a profile to continue', code: 'profile-not-found' });
+  return profile;
+}
 
 /** Enforce the server-side half of the household lock only while it is enabled. */
 function requireAdminSession(req, res) {
@@ -739,6 +890,7 @@ function rememberItems(items) {
     const old = itemCache.get(it.identity);
     if (old && Array.isArray(old.episodes) && old.episodes.length > (it.episodes || []).length)
       it.episodes = merge.unionEpisodes(it.episodes, old.episodes);
+    if (old?._verifiedEpisodeSources) it._verifiedEpisodeSources = old._verifiedEpisodeSources;
     itemCache.delete(it.identity);
     itemCache.set(it.identity, it);
     changed = true;
@@ -761,8 +913,8 @@ function cachedItem(identity) {
 
 // ---- the row context (what a row's build(ctx) gets) -----------------------------------------------
 
-function makeCtx(profile, metaBudget) {
-  const memo = { library: null };
+function makeCtx(profile, metaBudget, languageHeader = '') {
+  const memo = { library: null, metadata: new Map() };
   const ctx = {
     profile,
     store,
@@ -773,6 +925,7 @@ function makeCtx(profile, metaBudget) {
     // still has to dedupe like the whole-library walk does.
     priorities: registry.priorities,
     prefs: prefs.resolve(profile),
+    languageHeader,
     days: DAYS,
     now: Date.now(),
 
@@ -811,12 +964,18 @@ function makeCtx(profile, metaBudget) {
     },
 
     /** One identity across every addon, merged into one tile with all its sources. */
-    async resolve(identity, hint) {
+    async resolve(identity, hint, requestedEpisode) {
       const known = cachedItem(identity);
       const parts = known ? [known] : [];
       // Ask the addons together, not one after another: ten providers at 300 ms each made a cold
       // detail page a three-second wait, and the route's own budget then served nothing.
-      const askers = registry.providers.filter((p) => typeof p.meta === 'function');
+      // One exception, and it is an ownership question rather than a performance one: an identity a native
+      // provider minted out of its own list — a Live TV channel from this hub's playlist — belongs to that
+      // provider. The add-ons never published it, so they cannot answer for it, and their combined silence
+      // used to be reported as "the sources that carry this title are not answering right now".
+      const owner = nativeOwnerOf(identity);
+      const askers = (owner ? [owner] : registry.providers)
+        .filter((p) => typeof p.meta === 'function');
       const raw = askers.map((p) => Promise.resolve().then(() => p.meta(identity, hint)));
       const answers = await Promise.all(
         raw.map((pr, i) => withBudget(pr, metaBudget || 300, null, 'meta ' + askers[i].id)),
@@ -851,21 +1010,21 @@ function makeCtx(profile, metaBudget) {
         if (item.type === 'series') {
           item.progress = store.progressFor(ctx.profile.id, item.identity);
           item.inList = store.inList(ctx.profile.id, item.identity);
-          const ep = episodeOf(item, null, null);
+          const ep = episodeOf(item, requestedEpisode?.season, requestedEpisode?.episode);
           if (ep) item.streamId = episodeStreamId(item, ep);
         }
         await contributeSources(item);
-        // A detail page may spend one round trip so the picker is complete before anyone taps Play.
-        // An addon that already answered from cache is not asked twice.
-        for (const p of registry.providers) {
-          if (typeof p.fetchStreams !== 'function') continue;
-          if ((item.sources || []).some((s) => s._addon === p.id)) continue;
-          const fresh = await withBudget(
-            Promise.resolve().then(() => p.fetchStreams(item.streamId || identity)),
-            META_BUDGET_MS, [], 'streams ' + p.id,
-          );
-          if (fresh && fresh.length) item.sources.push(...fresh);
-        }
+        // Details and Play can expand the active source list in one bounded round trip. Providers
+        // with a separate set of announced alternates may expand even after contributing cached rows.
+        const present = new Set((item.sources || []).map((s) => s._addon));
+        const streamProviders = registry.providers.filter((p) => (!owner || p === owner)
+          && typeof p.fetchStreams === 'function' && (p.refreshStreamsOnResolve || !present.has(p.id)));
+        const expanded = await Promise.all(streamProviders.map((p) => withBudget(
+          Promise.resolve().then(() => p.fetchStreams(item.streamId || identity)),
+          item.type === 'series' ? Math.max(META_BUDGET_MS, p.episodeStreamBudgetMs || 0) : META_BUDGET_MS,
+          [], 'streams ' + p.id,
+        )));
+        for (const fresh of expanded) if (fresh && fresh.length) item.sources.push(...fresh);
         item.sources = merge.rankSources(item.sources, registry.priorities);
         rememberItems([item]);
       }
@@ -878,18 +1037,16 @@ function makeCtx(profile, metaBudget) {
      * Continue Watching: twenty of those in a row is how the row missed its budget and disappeared.
      */
     async metaOnly(identity, hint, budget = 400) {
-      const parts = [];
-      for (const p of registry.providers) {
-        if (typeof p.meta !== 'function') continue;
-        const it = await withBudget(
-          Promise.resolve().then(() => p.meta(identity, hint)), budget, null, 'meta ' + p.id,
-        );
-        if (it) parts.push(it);
-      }
-      const item = merge.mergeItems(parts, registry.priorities);
+      const known = cachedItem(identity);
+      const key = JSON.stringify([identity, hint || null, budget]);
+      if (!known && !memo.metadata.has(key)) memo.metadata.set(key, metaOnly(identity, hint, budget));
+      const item = known || await memo.metadata.get(key);
       if (item) {
-        item.progress = store.progressFor(ctx.profile.id, item.identity);
-        item.inList = store.inList(ctx.profile.id, item.identity);
+        return {
+          ...item,
+          progress: store.progressFor(ctx.profile.id, item.identity),
+          inList: store.inList(ctx.profile.id, item.identity),
+        };
       }
       return item;
     },
@@ -903,9 +1060,14 @@ function makeCtx(profile, metaBudget) {
  * ranked picker, and it is the only place that asks. Cache-only: sources() reads the addon's warmed
  * stream cache; the background warm is kicked separately so the next request has it.
  */
-async function contributeSources(item) {
+async function contributeSources(item, owner) {
   if (!item || !Array.isArray(item.sources)) return;
+  // A caller that did not name an owner gets one derived from the item: copies for an identity a native
+  // provider minted (a Live TV channel, a local file row) come from that provider, not from every add-on
+  // that speaks `stream`. `null` means "nobody owns it", which is the old fan-out and stays the default.
+  const who = owner === undefined ? nativeOwnerOf(item.identity || '') : owner;
   for (const p of registry.providers) {
+    if (who && p !== who) continue;
     if (typeof p.sources !== 'function') continue;
     const extra = await withBudget(
       Promise.resolve().then(() => p.sources(item)), SOURCE_BUDGET_MS, [], 'sources ' + p.id,
@@ -943,6 +1105,7 @@ function ruleDropBody(identity, drops) {
     'maturity': 'this title is above the age this profile allows',
     'kids-allowlist': 'this title is not on the kids list for this profile',
     'size-cap': 'no copy of this title fits the file-size limit this profile uses',
+    'live-lineup': 'this channel is hidden by the Live TV lineup',
   }[by && by.rule];
   // The household can fix a setting only if they can see what the hub believed.
   const detail = words || 'a hub rule hides this title for this profile';
@@ -950,21 +1113,38 @@ function ruleDropBody(identity, drops) {
     ? detail + ' (it says ' + by.because.claimed.join(', ')
       + '; this profile allows ' + (by.because.allowed || []).join(', ') + ')'
     : detail;
+  // A rule that removed copies says how many it removed, and a title dropped because nothing was left
+  // is a different answer from a title dropped on its own merits. Measured live: a kids profile whose
+  // only copies were torrents got "this title is not on the kids list for this profile" -- true about
+  // the rule, useless about the reason, because the family could not see that the copies existed and
+  // were merely not offered to them. The rule leaves the count on the item; the answer reads it here.
+  const removed = by && by.removedByRule;
+  const withCount = removed && removed.removed > 0
+    ? named + ' (' + removed.removed + ' ' + (removed.kind || 'copies') + ' of this title are not offered'
+      + ' to this profile' + (removed.reason ? ': ' + removed.reason : '') + ')'
+    : named;
   return {
     identity,
     droppedByRule: rule,
     error: 'dropped by rule',
-    detail: named,
+    detail: withCount,
+    ...(removed && removed.removed > 0
+      ? { removedByRule: { rule: removed.rule, removed: removed.removed, kind: removed.kind || null } }
+      : {}),
   };
 }
 
-async function pipeline(items, ctx, drops) {
+async function pipeline(items, ctx, drops, { prewarm = true, manageLive = false } = {}) {
   const deduped = merge.dedupe(items, registry.priorities);
   store.touchItems(deduped);
   for (const it of deduped) await contributeSources(it);
-  warmStreams(deduped.slice(0, addons.limits.WARM_STREAMS).map((it) => it.identity));
+  if (prewarm) warmStreams(deduped.slice(0, addons.limits.WARM_STREAMS).map((it) => it.identity));
   const kept = [];
   for (const start of deduped) {
+    if ((start.type === 'channel' || start.live) && !liveRow.visibleChannel(start, ctx.profile, manageLive)) {
+      if (drops) drops.push({ identity: start.identity, rule: 'live-lineup' });
+      continue;
+    }
     let it = start;
     for (const rule of registry.rules) {
       try {
@@ -980,6 +1160,10 @@ async function pipeline(items, ctx, drops) {
           identity: start && start.identity,
           rule: rule.id,
           because: start && start._langDroppedBecause,
+          // A rule that removed copies before it dropped the title leaves the count on the item, so
+          // the answer can say "23 copies are not offered to this profile" instead of "this title is
+          // not on the kids list" -- which is true and tells the family nothing about the copies.
+          removedByRule: start && start._copiesRemovedByRule,
         });
         log('DROP BY RULE', (start && start.identity) || '?', rule.id,
           'tier', start && start.tier, 'minAge', start && start.minAge,
@@ -1110,6 +1294,7 @@ function rowVisible(row, profile) {
   // billboard is decided by the rules that run over its items (maturity, then the kids allowlist) rather
   // than by a second hero row for kids. rows/hero.js is scope 'all' and carries no adult-only content.
   if (row.card === 'hero') return true;
+  if (row.id === 'continue' || row.id === 'mylist' || row.id === 'scenix-tube-home') return true;
   if (profile.kind === 'kids') return scope === 'kids'; // kids: kids rows only
   return scope === 'all' || scope === 'adult';
 }
@@ -1118,12 +1303,14 @@ async function buildRow(row, ctx, budgetMs, maxOverride) {
   const raw = await withBudget(
     Promise.resolve().then(() => row.build(ctx)), budgetMs || ROW_BUDGET_MS, [], 'row ' + row.id,
   );
-  const items = await pipeline(raw || [], ctx);
+  // Discover rotates through older catalog pages. Probe a title once the viewer opens it instead
+  // of spending upstream stream requests on titles that may never leave this candidate pool.
+  const items = await pipeline(raw || [], ctx, null, { prewarm: row.id !== 'discover' && row.prewarm !== false });
   rememberItems(items);
-  // Trim after the rules: a row may hand back more candidates than it wants on screen. The section
-  // page ("See all") passes a larger cap than the home rail: the rail is a preview, the section is
-  // the shelf, and a category page that stops where the rail stopped is the "limited content" bug.
-  return items.slice(0, maxOverride || row.max || ROW_MAX);
+  // Apply visibility before trimming so hidden candidates do not consume one of the ranked spots.
+  // Section pages may grow a preview, while a ranked row keeps its published size on both routes.
+  const max = row.max || ROW_MAX;
+  return generalItems(row.id, items).slice(0, row.card === 'rank' ? max : maxOverride || max);
 }
 
 /**
@@ -1133,9 +1320,9 @@ async function buildRow(row, ctx, budgetMs, maxOverride) {
  * a title the owner asked for can be opened by name, but the general shelves never advertise it.
  */
 const ADULT_ROW_ID = 'latenight';
-// The first screen is a preview, not the whole shelf. Eighteen cards fit two screens of a TV row and
-// keep the home payload (and the DOM the WebView must build) roughly a third smaller than thirty.
-const HOME_ROW_MAX = Number(process.env.HOME_ROW_MAX || 18);
+// Keep previews bounded for the TV, then let See all load the rest on demand.
+const HOME_ROW_MAX = Number(process.env.HOME_ROW_MAX || 24);
+const HOME_UTILITY_MAX = 18;
 // The section page a "See all" tile opens is the shelf itself, not the rail: deeper, but bounded,
 // so one page can never ask an addon for its entire catalogue.
 const SECTION_MAX = Number(process.env.SECTION_MAX || 120);
@@ -1148,24 +1335,9 @@ const LIVE_WALL_BUDGET_MS = Number(process.env.LIVE_WALL_BUDGET_MS || 4000);
 function generalItems(rowId, items) {
   if (!Array.isArray(items)) return items;
   if (rowId === ADULT_ROW_ID) return items;
-  const allowed = items.filter((it) => Number(it && it.tier) !== 3);
-  // The same film can reach one row from two providers under two identities — the aggregator's nature.
-  // Identities differ, so deduping by identity misses it and a shelf shows the identical poster twice
-  // a few tiles apart. Title plus year is what a viewer actually recognises as "the same thing"; keep
-  // the first arrival, which is already ordered by the row's ranking.
-  const seenYears = new Map();   // lower-cased title -> years already on this row (null = an undated arrival)
-  return allowed.filter((it) => {
-    if (!it || !it.title) return true;
-    const t = String(it.title).trim().toLowerCase();
-    const y = it.year == null ? null : String(it.year);
-    // Same title plus same year is the same thing twice. A missing year is a hole in one provider's
-    // metadata, not evidence of another film: "Home" with no year collides with whatever "Home" years
-    // are already there — but dated 1988 and dated 2015 stay apart.
-    const ys = seenYears.get(t);
-    if (ys && (y === null || ys.has(null) || ys.has(y))) return false;
-    if (ys) ys.add(y); else seenYears.set(t, new Set([y]));
-    return true;
-  });
+  // Pipeline already unions the sources for a shared catalog identity. A matching display title
+  // and year alone can describe a different program and cannot replace its playback address.
+  return items.filter((it) => Number(it && it.tier) !== 3);
 }
 
 /**
@@ -1206,14 +1378,13 @@ const HERO_MAX = Number(process.env.HERO_MAX || 5);
  * shelf header — while core/registry.js still requires every row module to name itself, and /app/v1/
  * manifest reports that name to a settings screen that lists the shelves this hub can build.
  *
- * The dedupe runs one way on purpose: the shelves below keep their tiles, because those rows are what a
- * person browses. If that leaves the billboard with nothing at all, its best candidate stays — one title
- * shown twice is a smaller loss than a home screen with no billboard.
+ * Shared preview allocation gives the discovery shelves distinct cards before those cards are reserved
+ * against the billboard. The billboard fills from its own best candidates in a small catalogue.
  */
 function arrangeHome(rows) {
   const heroes = rows.filter((r) => r.card === 'hero');
-  if (!heroes.length) return rows;
   const rest = rows.filter((r) => r.card !== 'hero');
+  homeDiscovery.allocatePreviews(rest, HOME_ROW_MAX);
   const below = new Set();
   for (const r of rest) for (const it of r.items) below.add(it.identity);
   for (const h of heroes) {
@@ -1233,7 +1404,7 @@ function arrangeHome(rows) {
     h.items = chosen.slice(0, HERO_MAX);
     h.title = null;
   }
-  return [...heroes, ...rest];
+  return [...heroes, ...rest].filter((row) => row.items.length);
 }
 
 // ---- legacy addon-compat surface -------------------------------------------------------------------
@@ -1319,6 +1490,24 @@ function claimsPrefix(p, id) {
   return prefixes.some((prefix) => String(id).startsWith(prefix));
 }
 
+/**
+ * The native provider that minted this identity itself, if one did.
+ *
+ * A live TV channel is not a title somebody else indexes: its id comes out of this hub's own playlist —
+ * `inlive___…` on the compat rails, `norm:<slug>` on the hub contract (`providers/live-tv.js`). So this hub
+ * is the source of record for it, exactly as the app's own `LocalHub` resolves the channels it publishes.
+ * Measured before this existed: a press on a channel that streams fine through `/stream/tv/<id>.json` went
+ * to the video add-ons instead, and `/app/v1/play` answered 404 `upstream-unavailable` naming demo-arcade
+ * and torrentio — sources that never carried the title in the first place.
+ */
+function nativeOwnerOf(identity) {
+  const id = String(identity || '');
+  if (!id) return null;
+  return registry.providers.find((p) =>
+    p.native === true && ((p.namespaces || []).some((n) => id.startsWith(n)) || claimsPrefix(p, id))
+  ) || null;
+}
+
 // ---- HTTP ------------------------------------------------------------------------------------------
 
 /** Internal plugin fields (`_addon`, `_addons`) are hub plumbing and never cross the wire. */
@@ -1336,7 +1525,7 @@ function corsHeaders() {
   return {
     'Access-Control-Allow-Origin': '*',
     'Access-Control-Allow-Methods': 'GET,POST,DELETE,OPTIONS',
-    'Access-Control-Allow-Headers': 'content-type,range,accept-encoding,x-scenix-admin-session',
+    'Access-Control-Allow-Headers': 'content-type,range,accept-encoding,x-scenix-admin-session,x-scenix-tube-session',
     'Access-Control-Expose-Headers': 'content-range,accept-ranges,content-length',
   };
 }
@@ -1344,7 +1533,7 @@ function corsHeaders() {
 function send(res, code, body, type = 'application/json', extra = null) {
   const req = res.req;
   if (process.env.LOG_REQUESTS === '1' && req) {
-    console.log(new Date().toISOString(), 'REQ', req.method, req.url, '->', code);
+    console.log(new Date().toISOString(), 'REQ', req.method, requestLogPath(req.url), '->', code);
   }
   const headers = { 'Content-Type': type, 'Cache-Control': 'no-cache', ...corsHeaders(), ...(extra || {}) };
   let data = type === 'application/json' ? JSON.stringify(scrub(body)) : body;
@@ -1507,29 +1696,103 @@ async function healthBody() {
  * about to close it".
  */
 /**
+ * Which http(s) URLs are this hub's OWN engine and therefore allowed to be loopback.
+ *
+ * The play path hands /app/v1/proxy the address the hub itself minted for the P2P engine
+ * (core/gateway.js: TORR_URL, or the built-in engine's ephemeral loopback port) and the media root via
+ * file:// — both must keep working, and both are a LAN-harmless loopback read. Everything else goes
+ * through the public-address wall below. The check mirrors gateway.js rather than asking it: engine
+ * paths exist in both dialects (`/play/<hash>/<fileId>` and the current release's
+ * `/api/stream/<hash>/<fileId>`, where gateway.parsePlayUrl only answers the first), and the engine's
+ * live origin is asked of gateway.enginePlayUrl so a built-in engine adopted onto a fresh ephemeral
+ * port after boot is still recognised.
+ */
+const TORR_ENGINE_ORIGIN = (() => {
+  try { return new URL(String(process.env.TORR_URL || 'http://127.0.0.1:8090').replace(/\/+$/, '')).origin; }
+  catch (e) { return null; }
+})();
+const ENGINE_PATH_RE = /^\/(?:play|api\/stream)\/([0-9a-fA-F]{40})(?:\/(\d+))?$/;
+function engineTarget(target) {
+  try {
+    const parsed = new URL(String(target));
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
+    if (!ENGINE_PATH_RE.test(parsed.pathname)) return false;
+    const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+    const loopback = host === 'localhost' || host === '::1' || /^127\.\d+\.\d+\.\d+$/.test(host)
+      || host === '0.0.0.0';
+    if (loopback) return true;
+    if (TORR_ENGINE_ORIGIN && parsed.origin === TORR_ENGINE_ORIGIN) return true;
+    // The engine this process adopted (the built-in one may listen on an ephemeral loopback port).
+    try {
+      const minted = gateway.enginePlayUrl('0'.repeat(40), 0);
+      return Boolean(minted) && parsed.origin === new URL(minted).origin;
+    } catch (e) {
+      return false;
+    }
+  } catch (e) {
+    return false;
+  }
+}
+
+const MAX_UPSTREAM_REDIRECTS = Math.min(8, Math.max(0, Number(process.env.PROXY_MAX_REDIRECTS) || 4));
+
+/**
  * Follow a CDN's redirect while keeping the headers the addon asked for. Google Video answers a
  * proxied trailer with a 302 to a signed host; handing that 302 back to a <video> element makes the
  * browser request it without the User-Agent/Referer the link requires, and the trailer just fails.
  * Torrent-engine URLs never redirect, so this only changes the ordinary-URL path.
+ *
+ * Every hop of every non-engine target now goes through the same public-address transport the addons
+ * use (core/addons.js): the host must resolve to a public address before a socket is opened, and the
+ * validated answer is pinned into the connect, so a redirect chain cannot walk the hub into its own
+ * loopback or LAN. Engine URLs — which this hub minted — skip the wall; the file:// branch above never
+ * comes here. An operator who runs media on the LAN can open it with ADDON_ALLOW_PRIVATE=1.
  */
-function upstreamGet(target, headers, timeoutMs, depth = 0) {
-  const mod = target.startsWith('https:') ? https : http;
-  return new Promise((resolve) => {
-    const r = mod.get(target, { headers, timeout: timeoutMs }, (got) => {
-      r.setTimeout(0);
-      const loc = got.headers && got.headers.location;
-      if (loc && got.statusCode >= 300 && got.statusCode < 400 && depth < 4) {
-        got.resume();
-        let next;
-        try { next = new URL(loc, target).toString(); } catch (e) { resolve(got); return; }
-        resolve(upstreamGet(next, headers, timeoutMs, depth + 1));
-        return;
+async function upstreamGet(target, headers, timeoutMs, depth = 0) {
+  let current = String(target);
+  const engineHop = engineTarget(current);
+  for (;;) {
+    if (depth > MAX_UPSTREAM_REDIRECTS) return { error: new Error('too many redirects') };
+    let pinned = null;
+    if (!engineHop) {
+      try {
+        pinned = await addons.util.resolvePublicAddresses(current, Math.max(1000, timeoutMs));
+      } catch (e) {
+        // Name the refusal instead of leaving it indistinguishable from a dead CDN: the player is
+        // told the address was refused, and the log says why.
+        return { error: e };
       }
-      resolve(got);
+    }
+    const mod = current.startsWith('https:') ? https : http;
+    const got = await new Promise((resolve) => {
+      const options = { headers, timeout: timeoutMs };
+      // The validated answer is pinned into the connect, closing the DNS-rebinding gap between the
+      // check above and the socket the proxy actually opens.
+      if (pinned) options.lookup = addons.util.pinnedLookup(pinned);
+      const r = mod.get(current, options, (res) => {
+        // Headers in: the body is never cut on a timer at all (see the note above — a cold swarm may
+        // stream silently for a minute). The old code cleared the request timeout exactly here.
+        r.setTimeout(0);
+        resolve(res);
+      });
+      r.on('error', (e) => resolve({ error: e }));
+      r.on('timeout', () => { r.destroy(); resolve({ error: new Error('upstream timeout after ' + timeoutMs + 'ms') }); });
     });
-    r.on('error', (e) => resolve({ error: e }));
-    r.on('timeout', () => { r.destroy(); resolve({ error: new Error('upstream timeout after ' + timeoutMs + 'ms') }); });
-  });
+    if (got.error) return got;
+    const loc = got.headers && got.headers.location;
+    if (loc && got.statusCode >= 300 && got.statusCode < 400) {
+      got.resume();
+      let next;
+      try { next = new URL(loc, current); } catch (e) { return got; }
+      if (engineHop && (next.origin !== new URL(current).origin || !ENGINE_PATH_RE.test(next.pathname))) {
+        return { error: new Error('engine redirect left its stream origin') };
+      }
+      current = next.toString();
+      depth++;
+      continue;
+    }
+    return got;
+  }
 }
 
 /**
@@ -1576,28 +1839,34 @@ function parseRange(header, total) {
   return { start, end: Math.min(end, total - 1) };
 }
 
-async function serveLocalFile(req, res, target) {
+async function resolveLocalMediaPath(target) {
   let filePath;
   try {
-    filePath = decodeURIComponent(new URL(target).pathname);
+    filePath = fileURLToPath(target);
   } catch (e) {
-    return send(res, 400, { error: 'u is not a file url' });
+    return { status: 400, error: 'u is not a file url' };
   }
   let real;
   try {
     real = await fs.promises.realpath(filePath);
   } catch (e) {
-    return send(res, 404, { error: 'no such file' });
+    return { status: 404, error: 'no such file' };
   }
   const inside = localRoots().some((root) => real === root || real.startsWith(root + path.sep));
-  if (!inside) return send(res, 403, { error: 'this file is outside every media root' });
+  if (!inside) return { status: 403, error: 'this file is outside every media root' };
   let stat;
   try {
     stat = await fs.promises.stat(real);
   } catch (e) {
-    return send(res, 404, { error: 'no such file' });
+    return { status: 404, error: 'no such file' };
   }
-  if (!stat.isFile()) return send(res, 404, { error: 'not a file' });
+  if (!stat.isFile()) return { status: 404, error: 'not a file' };
+  return { real, stat };
+}
+
+async function serveLocalFile(req, res, target) {
+  const { real, stat, status: errorStatus, error } = await resolveLocalMediaPath(target);
+  if (error) return send(res, errorStatus, { error });
   const total = stat.size;
   const type = FILE_MIME[path.extname(real).toLowerCase()] || 'application/octet-stream';
   const base = {
@@ -1622,6 +1891,30 @@ async function serveLocalFile(req, res, target) {
   const stream = fs.createReadStream(real, { start, end });
   stream.on('error', () => res.destroy());
   stream.pipe(res);
+}
+
+function localMediaInput(relativeUrl) {
+  try {
+    const url = new URL(relativeUrl, 'http://scenix.invalid');
+    const input = url.searchParams.get('u');
+    if (url.pathname === '/app/v1/proxy' && /^file:\/\//i.test(input || '')) return input;
+  } catch (e) { /* The upstream can be an ordinary HTTP URL. */ }
+  return null;
+}
+
+function browserVideoFormat(input, probe) {
+  if (probe?.mediaFormat) return probe.mediaFormat;
+  const type = String(probe && probe.contentType || '').split(';')[0].trim().toLowerCase();
+  const subtype = {
+    'video/x-matroska': 'mkv',
+    'video/x-msvideo': 'avi',
+    'video/mp2t': 'ts',
+    'video/quicktime': 'mov',
+    'video/x-ms-wmv': 'wmv',
+  }[type];
+  if (subtype) return subtype;
+  try { return path.extname(new URL(input).pathname).slice(1).toLowerCase(); }
+  catch (e) { return ''; }
 }
 
 async function proxyStream(req, res, u) {
@@ -1671,6 +1964,11 @@ async function proxyStream(req, res, u) {
         hash,
         fileId,
       }, 'application/json', { 'Retry-After': '5' });
+    }
+    // A non-public address is a refusal, not a broken link: the proxy is a play surface, and a URL
+    // pointing at this hub's loopback or LAN must not turn it into a port scanner.
+    if (upstream.error && upstream.error.code === 'ADDON_URL_BLOCKED') {
+      return send(res, 403, { error: 'proxy target refused', detail: 'address is not a public endpoint' });
     }
     return send(res, 502, { error: 'proxy failed', detail: upstream.error.message });
   }
@@ -1815,13 +2113,11 @@ async function bufferStream(req, res, u) {
  * paying for the stream warm-up ctx.resolve() does for a detail page.
  */
 async function metaOnly(identity, hint, budgetMs = 300) {
-  const parts = [];
-  for (const p of registry.providers) {
-    if (typeof p.meta !== 'function') continue;
-    const it = await withBudget(Promise.resolve().then(() => p.meta(identity, hint)), budgetMs, null, 'meta ' + p.id);
-    if (it) parts.push(it);
-  }
-  return merge.mergeItems(parts, registry.priorities);
+  const owner = nativeOwnerOf(identity);
+  const askers = (owner ? [owner] : registry.providers).filter((p) => typeof p.meta === 'function');
+  const parts = await Promise.all(askers.map((p) =>
+    withBudget(Promise.resolve().then(() => p.meta(identity, hint)), budgetMs, null, 'meta ' + p.id)));
+  return merge.mergeItems(parts.filter(Boolean), registry.priorities);
 }
 
 /**
@@ -1885,6 +2181,9 @@ async function probePass(sources, identity, { force = false, budgetMs = PLAY_PRO
   for (const s of sources) {
     s.checked = false; // measured only if a result says so
     s.probe = null; // checked:false must never travel beside a stale measurement
+    // Opaque resolvers have their own bounded opening race. Filling the shared probe queue here
+    // would leave a lower-band fallback waiting for every high-band resolver to time out first.
+    if (s._opaqueMedia) continue;
     if (targets.length >= PLAY_PROBE_MAX) continue;
     const t = sourceTarget(s, identity);
     if (t) targets.push({ source: s, url: t.url, headers: t.headers });
@@ -1963,6 +2262,81 @@ function magnetOf(streamId, s) {
   return a && typeof a.magnetFor === 'function' ? a.magnetFor(s._streamId || streamId, s) : null;
 }
 
+/**
+ * What a magnet says about itself: the v1 info hash and the announce list the addon published.
+ * The hash is how every engine on the network names this torrent — the hub's gateway, the TV's
+ * libtorrent session, and the `/app/v1/torrent/<hash>/<fileId>` address the player reads — so it is
+ * read from the string rather than trusted from whatever field the addon happened to fill. A base32
+ * btih is deliberately not decoded: both engines here name torrents by 40 hex characters, and handing
+ * one a hash it cannot look up is a play press spent on nothing.
+ */
+function readMagnet(url) {
+  const s = String(url || '');
+  const hex = /btih:([a-fA-F0-9]{40})/i.exec(s);
+  const trackers = [];
+  for (const m of s.matchAll(/[?&]tr=([^&\s]+)/g)) {
+    let t = m[1];
+    try { t = decodeURIComponent(t); } catch (e) { /* already literal */ }
+    if (t && !trackers.includes(t)) trackers.push(t);
+  }
+  return { hash: hex ? hex[1].toLowerCase() : null, trackers };
+}
+
+/**
+ * The answer for a client that runs its own engine: the magnet, named in the pieces that client needs.
+ * This is deliberately the same copy the hub would have pushed through a gateway — the picker reached it
+ * first in the seated order, and nothing below re-ranks on the way out. `url` stays the magnet: no part
+ * of this hub can fetch it, so inventing an address here would be the lie that produced "unknown
+ * protocol: magnet" on the television.
+ *
+ * Returns null when the mint produced no hash this client's engine could look up; the caller then falls
+ * back to the honest refusal every older client already gets.
+ */
+function handToClientEngine(o, cand, ep) {
+  const raw = String(o && o.url || '');
+  const magnet = /^magnet:/i.test(raw) ? raw
+    : (/^[a-fA-F0-9]{40}$/.test(String((o && o.infoHash) || ''))
+      ? 'magnet:?xt=urn:btih:' + String(o.infoHash).toLowerCase() : null);
+  if (!magnet) return null;
+  const read = readMagnet(magnet);
+  const hash = read.hash || (/^[a-fA-F0-9]{40}$/.test(String((o && o.infoHash) || ''))
+    ? String(o.infoHash).toLowerCase() : null);
+  if (!hash) return null;
+  const size = Number(cand.sizeBytes) > 0 ? Number(cand.sizeBytes) : Number(o.sizeBytes) || 0;
+  const seeders = Number.isFinite(Number(cand.seeders)) ? Number(cand.seeders) : null;
+  o.mode = CLIENT_TORRENT_MODE;
+  o.kind = 'torrent';
+  // The magnet is kept as the URL on purpose: this hub never opened the copy, so there is no address of
+  // ours to hand over. The client builds its own loopback one from `hash` once its engine has read the
+  // file list, which is the same route standalone already takes.
+  o.url = magnet;
+  o.magnet = magnet;
+  o.proxied = false;
+  o.headers = {};
+  o.hash = hash;
+  o.trackers = read.trackers;
+  o.torrent = { hash, fileId: null, fileName: null, fileSize: size || null, seeders };
+  // Nothing has been measured here, and the answer must not pretend otherwise: a copy served by the
+  // viewer's own engine is unproven, not "warming", because nothing on this box is warming.
+  o.unproven = true;
+  o.checked = false;
+  o.label = labelOf(cand);
+  o.provider = cand.provider || cand._addon || null;
+  // The id every other mode returns for the Quality menu and for `exclude` on a failover.
+  o.id = cand.id === undefined ? null : cand.id;
+  o.sizeBytes = size || null;
+  o.seeders = seeders;
+  if (ep) {
+    o.season = ep.season;
+    // `episode` stays the object the rest of this contract uses (the player labels its button and
+    // autoplay rolls from it); the plain number rides beside it for an engine that only wants S/E.
+    o.episodeNumber = ep.episode;
+    o.torrent.season = ep.season;
+    o.torrent.episode = ep.episode;
+  }
+  return o;
+}
+
 function attachTracks(sources, want, streamId) {
   let attached = 0;
   for (const s of sources || []) {
@@ -1984,6 +2358,10 @@ function attachTracks(sources, want, streamId) {
     s.audioTracks = (entry.audioTracks || []).map((t) => ({ ...t }));
     s.subtitleTracks = (entry.subtitleTracks || []).map((t) => ({ ...t }));
     if (entry.video && entry.video.codec) s.videoCodec = entry.video.codec;
+    // The picture the file actually draws. This is the only quality fact worth more than the uploader's
+    // words: a row named `1080p` that carries a 720x576 stream is a mislabel, and core/quality.js lets this
+    // number overrule the name (`bandFrom: 'probe'`) instead of trusting the label twice.
+    if (entry.video && Number(entry.video.height) > 0) s.heightPx = Number(entry.video.height);
     // The same facts in the shape a list row can render and a picker can grey out without walking the
     // track arrays: which languages this file states its audio and subtitles are in, and that they came
     // from the file rather than from the uploader's filename.
@@ -2049,6 +2427,41 @@ function episodeStreamId(item, ep) {
   return alt && alt !== built ? alt : built;
 }
 
+function cachedEpisodePacks(item, ep) {
+  if (!ep || gateway.MODE !== 'http') return [];
+  const published = registry.providers.flatMap((p) => p.cachedEpisodePacks?.(item.identity,
+    (filename) => gateway.matchesEpisodeFile(filename, ep), episodeStreamId(item, ep)) || []);
+  const retained = (itemCache.get(item.identity)?._verifiedEpisodeSources || [])
+    .filter(entry => entry.season === ep.season && entry.episode === ep.episode
+      && entry.at + VERIFIED_EPISODE_SOURCE_TTL_MS > Date.now()
+      && registry.providers.some(p => p.id === entry.source?._addon
+        && episodeSourceProviderKey(p) === entry.providerKey));
+  return [...retained.map(entry => ({ ...entry.source, _priorOpening: true })), ...published];
+}
+
+const VERIFIED_EPISODE_SOURCE_TTL_MS = 24 * 60 * 60 * 1000;
+
+function episodeSourceProviderKey(provider) {
+  return provider?.url && typeof provider.cachedEpisodePacks === 'function'
+    ? crypto.createHash('sha256').update(provider.url).digest('hex') : null;
+}
+
+function rememberEpisodeSource(identity, ep, source, file) {
+  if (!ep || !source?._torrent || !file || !gateway.matchesEpisodeFile(file.fileName, ep)) return;
+  const record = itemCache.get(identity);
+  const providerKey = episodeSourceProviderKey(registry.providers.find(p => p.id === source._addon));
+  const head = readahead.get(file)?.find(0)?.buf;
+  if (!record || !providerKey || !head?.subarray(0, 32).some(byte => byte !== 0)) return;
+  const at = Date.now();
+  const earlier = (record._verifiedEpisodeSources || []).filter(entry =>
+    entry.at + VERIFIED_EPISODE_SOURCE_TTL_MS > at && (entry.season !== ep.season || entry.episode !== ep.episode));
+  const { status, probe, score, why, ...copy } = source;
+  record._verifiedEpisodeSources = [{
+    season: ep.season, episode: ep.episode, at, providerKey, source: { ...copy, _exactEpisode: true },
+  }, ...earlier].slice(0, 8);
+  scheduleItemCacheSave();
+}
+
 /** Streams for an address nobody has asked for yet — the detail page's waiting path, reused by Play. */
 async function fetchEpisodeSources(item) {
   const askers = registry.providers.filter((p) => typeof p.fetchStreams === 'function');
@@ -2060,7 +2473,7 @@ async function fetchEpisodeSources(item) {
     // the list is re-ranked below whatever order they land in.
     await Promise.all(askers.map(async (p) => {
       const extra = await withBudget(Promise.resolve().then(() => p.fetchStreams(item.streamId)),
-        META_BUDGET_MS, [], 'episode streams ' + p.id);
+        Math.max(META_BUDGET_MS, p.episodeStreamBudgetMs || 0), [], 'episode streams ' + p.id);
       if (extra && extra.length) item.sources.push(...extra);
     }));
   };
@@ -2483,6 +2896,19 @@ function fileLooksLikeTitle(fileName, title) {
   return words.some((w) => stem.includes(w));
 }
 
+function verifiedDirectMedia(measurement, item, ep) {
+  return !!measurement?.ok && !!measurement.mediaFormat
+    && fileLooksLikeTitle(measurement.fileName, item.title) && episodeInLabel(measurement.fileName, ep);
+}
+
+function measureDirectMedia(url, headers, timeoutMs, force = false) {
+  const cached = probe.peek(url, headers);
+  return probe.probeUrl(url, headers, {
+    timeoutMs,
+    force: force || (cached?.ok === true && cached.mediaFormat === undefined),
+  });
+}
+
 // Words that describe a release rather than name a film. A source label is often the only clue an
 // HLS provider gives before the player opens it: `480p · Hindi · Bowler XVIII (Citadel)` is a
 // perfectly valid stream, and the wrong title for the row that asked for The Office.
@@ -2578,6 +3004,7 @@ function labelNamesARelease(label, title) {
 }
 
 const labelOf = (s) => (s && (s.label || s.provider || s.id)) || 'source';
+const releaseLabelOf = (s) => s?._releaseLabel ?? labelOf(s);
 
 /**
  * Does this copy's own name disagree with the title the page is about? Two tests: the label is a
@@ -2630,15 +3057,44 @@ function labelNamesOtherTitle(label, title) {
  * MP4` says nothing about the picture, and the app's source rows need one word the viewer can
  * compare copies by. Order of trust: the addon's own field, then the label, then the tagline.
  */
-function resolutionOf(source) {
-  const direct = String((source && source.quality) || '').match(/(\d{3,4})[pP]/);
-  if (direct) return direct[1].toUpperCase() + 'P';
-  for (const field of ['label', 'tagline']) {
-    const m = String((source && source[field]) || '').match(/\b(\d{3,4})[pP]\b/i);
-    if (m) return m[1].toUpperCase() + 'P';
+/**
+ * Attach the two quality facts that stop a row being just a string: `band` (the picture size — probed when
+ * a file has been measured, otherwise read off the release name) and `grade` (how that picture was made:
+ * camcorder, DVD screener, web rip, BluRay). One parser for both, core/quality.js, shared with the ranking
+ * rule and the picker, so `2160p · CAM` on a sheet and the copy the walk seats say the same thing.
+ * Unknowns stay absent: an unlabelled row is not a low-grade row.
+ */
+function attachQuality(sources) {
+  for (const s of sources) {
+    if (!s) continue;
+    // A row measured after it was labelled must be graded again: `1080p BluRay` in the uploader's name and
+    // a file that actually draws 720 lines is a mislabel, and the tier filter would otherwise seat a 720-row
+    // under a "1080p" heading. Cheap (a regex over strings the row already carries) and idempotent.
+    const q = qualityCore.describe(s, s.heightPx);
+    s.band = q.band;
+    s.bandRank = q.bandRank;
+    s.bandFrom = q.bandFrom;
+    s.grade = q.grade;
+    s.gradeName = q.gradeName;
+    s.gradeRank = q.gradeRank;
+    s.gradeFrom = q.gradeFrom;
+    // The peer count, stated once for every surface under one name. Add-ons spell it `seeders`, an engine
+    // reports what it has seen, and a client should not have to know which of the three spoke. Unknown
+    // stays absent rather than becoming 0 — "nobody counted" and "nobody is sharing" are different answers
+    // to a viewer holding a remote.
+    const peers = qualityCore.peersOf(s);
+    if (peers !== null) s.peers = peers;
+    if (q.resolution || s.resolution) s.resolution = q.resolution;
   }
-  const wide = String((source && source.label) || '').match(/\b(4K|UHD)\b/i);
-  return wide ? '2160P' : null;
+  return sources;
+}
+
+function resolutionOf(source) {
+  // One parser for every surface (core/quality.js): the initials a row prints come from the same band the
+  // ranking rule scores on and the manual switch offers, so `1080P` on the sheet, `1080p` in the picker and
+  // the tier the viewer can choose are the same statement about the same file.
+  const q = qualityCore.describe(source, source && source.heightPx);
+  return q.resolution;
 }
 
 /**
@@ -2664,7 +3120,7 @@ function statesTheEpisode(label, ep) {
  * that is not answering, and the viewer has been told "preparing" for a minute. A copy that hands over a
  * byte clears this, and so does pressing again after the window closes.
  */
-const noByte = new Map(); // hash:file -> { streak, at, waitedMs }
+const noByte = new Map(); // hash:file -> { streak, since, at }
 function noByteKey(who) {
   return who && who.hash ? String(who.hash) + ':' + who.fileId : '';
 }
@@ -2672,10 +3128,11 @@ function noteNoByte(who, waitedMs) {
   const k = noByteKey(who);
   if (!k) return 0;
   const now = Date.now();
-  const prev = noByte.get(k);
-  if (prev && prev.at + PLAY_NOBYTE_WINDOW_MS < now) noByte.delete(k);
-  const streak = ((noByte.get(k) || {}).streak || 0) + 1;
-  noByte.set(k, { streak, at: now, waitedMs: Math.round(waitedMs || 0) });
+  const last = noByte.get(k);
+  const prev = last && last.at + PLAY_NOBYTE_WINDOW_MS >= now ? last : null;
+  const streak = (prev?.streak || 0) + 1;
+  const since = prev?.since ?? now - Math.max(0, Number(waitedMs) || 0);
+  noByte.set(k, { streak, since, at: now });
   // Entries are only ever added here and expire when the copy is asked about again, so a hub that met a
   // handful of dead torrents does not carry them forever.
   if (noByte.size > 200) for (const [k2, v] of noByte) if (v.at + PLAY_NOBYTE_WINDOW_MS < now) noByte.delete(k2);
@@ -2686,23 +3143,122 @@ function clearNoByte(who) {
   if (k) noByte.delete(k);
 }
 
+const recentHlsFailures = new Map();
+function hlsFailureKey(identity, streamId, source) {
+  return JSON.stringify([identity, streamId, source._addon, source._renditionKey || merge.sourceKey(source)]);
+}
+function rememberHlsFailure(key, message) {
+  recentHlsFailures.delete(key);
+  recentHlsFailures.set(key, { message, until: Date.now() + PLAY_HLS_RETRY_MS });
+  if (recentHlsFailures.size > 256) recentHlsFailures.delete(recentHlsFailures.keys().next().value);
+}
+
+// One measured rate per file, for as long as it counts as an answer about that file. This is not a ranking
+// cache and it never promotes a copy: a seat that measured below its own bitrate bar stays on the list and
+// stays last-resort-eligible exactly as before. What it removes is the walk opening another 1 s window on
+// a copy this hub timed seconds ago, which is where a press on a marginal link spends its patience.
+const rateMemory = new Map(); // hash/fileId -> { mbps, needMbps, at }
+function noteRate(who, mbps, needMbps) {
+  const k = noByteKey(who);
+  if (!k || !Number.isFinite(mbps)) return;
+  rateMemory.set(k, {
+    mbps, needMbps: Number.isFinite(needMbps) ? needMbps : null, at: Date.now(),
+    // Which engine this number belongs to. Prepared copies and their buffers do not survive an engine
+    // switch, so a throughput answer recorded against the previous one is not an answer at all.
+    epoch: gateway.engineGeneration(),
+  });
+  if (rateMemory.size > 200) {
+    for (const [k2, v] of rateMemory) if (v.at + PLAY_RATE_MEMORY_MS < Date.now()) rateMemory.delete(k2);
+  }
+}
+function recallRate(who) {
+  const k = noByteKey(who);
+  const hit = k ? rateMemory.get(k) : null;
+  if (!hit) return null;
+  if (hit.at + PLAY_RATE_MEMORY_MS < Date.now()) { rateMemory.delete(k); return null; }
+  if (hit.epoch !== gateway.engineGeneration()) { rateMemory.delete(k); return null; }
+  return hit;
+}
 function listAlternatives(candidates, source, title, ep = null) {
   const others = candidates.filter((s) => s !== source);
   // A copy whose parenthetical names a different title, or whose own SxxEyy is another episode,
   // is not a quality choice — it is a different programme. Keep them out of Quality while any
   // honest copy remains; if every copy is odd, keep the list (flagged) rather than empty it.
-  const honest = others.filter((s) => !labelNamesOtherTitle(labelOf(s), title)
-    && episodeInLabel(labelOf(s), ep));
+  const honest = others.filter((s) => !labelNamesOtherTitle(releaseLabelOf(s), title)
+    && episodeInLabel(releaseLabelOf(s), ep));
   const pool = honest.length ? honest : others;
   const flagged = pool.map((s) => (
     // The episode number in the file's own name outranks an unfamiliar house name on it.
-    nameIsntTheTitle(labelOf(s), title) && !statesTheEpisode(labelOf(s), ep)
+    nameIsntTheTitle(releaseLabelOf(s), title) && !statesTheEpisode(releaseLabelOf(s), ep)
       ? Object.assign({}, s, { mislabeled: true }) : s
   ));
+  // Best first, exactly as the ranking rule left it, with mislabelled copies after the honest ones. This
+  // function reorders nothing else: "sorted best-first but never hiding options" means the order comes from
+  // the rules and the list stays whole.
   flagged.sort((a, b) => (a.mislabeled === true ? 1 : 0) - (b.mislabeled === true ? 1 : 0));
-  return flagged.slice(0, ALT_MAX).map((s) => (
-    s.resolution ? s : Object.assign({}, s, { resolution: resolutionOf(s) })
-  ));
+  return flagged.slice(0, ALT_MAX).map((s) => {
+    const q = qualityCore.describe(s, s.heightPx);
+    const o = Object.assign({}, s, {
+      // Every row states its size class and its source print, in the same words the picker ranked on. An
+      // unknown stays absent rather than becoming an empty box or a made-up grade.
+      resolution: s.resolution || q.resolution,
+      band: s.band || q.band,
+      grade: s.grade || q.grade,
+      gradeName: s.gradeName || q.gradeName,
+      // The swarm count as the last answer stated it, and `null` renders as "peers unknown", never as 0.
+      // The live count for a copy nobody has opened yet costs an engine round trip per row, so this route
+      // never pays one: the walk's own `engineHoldings` reads the engine's whole list in a single call and
+      // logs `PLAY ENGINE HELD shelf=N engine=N usable=N`, which is where tonight's numbers come from.
+      peers: qualityCore.peersOf(s),
+    });
+    // The picker needs to say which copy speaks the household's language before anyone presses it.
+    // Measured tracks only - a filename claim ("Hindi Dub") is not evidence, same rule as hasAudioTrack.
+    const langs = (Array.isArray(o.audioTracks) ? o.audioTracks : [])
+      .map((t) => (t && media.langOf(t.language)) || null).filter(Boolean);
+    const uniq = Array.from(new Set(langs));
+    if (!uniq.length) return o;
+    return o === s ? Object.assign({}, o, { audioLanguages: uniq }) : Object.assign(o, { audioLanguages: uniq });
+  });
+}
+
+/**
+ * The Quality control's state, in the shape both clients draw it from: the level this title is pinned to
+ * (`current`, null when the hub is choosing), and the levels its copies can honestly be switched to.
+ * `detail`/`nextAction` are what make a refusal inside a pinned level actionable instead of mysterious —
+ * "the 1080p copies you picked did not start" is a different problem from "this title has nothing", and
+ * the viewer holding the remote is the only one who can decide whether to drop a level.
+ */
+function qualityBody(q) {
+  if (!q) return null;
+  return {
+    current: q.applied || null,
+    auto: !q.applied,
+    asked: q.asked || null,
+    unavailable: q.chosen && !q.applied ? q.chosen : null,
+    offered: q.offered || [],
+    // The pairing a pinned press settled on, so the sheet can say "picture 1080p, Hindi sound from the
+    // 720p copy" instead of leaving the viewer to notice the language silently is not theirs.
+    mixedFrom: q.mixedFrom || null,
+    // And when that pairing was impossible: why, in machine-readable form, rather than a band that moved.
+    mixBlocked: q.mixBlocked || null,
+  };
+}
+
+/** A sentence naming the other levels this title really has, for a refusal that stayed inside one tier. */
+function tierAdvice(q) {
+  if (!q || !q.applied || !(q.offered || []).length) return null;
+  const others = q.offered.filter((t) => t.band !== q.applied);
+  if (!others.length) return null;
+  return 'The ' + q.applied + ' copies you chose are the only ones this press will try. Other levels this'
+    + ' title has: ' + others.map((t) => t.name + ' (' + t.count + ')').join(', ') + '.'
+    // A pinned level that had to borrow its sound from another copy says so here too: the other levels
+    // listed are NOT a suggestion to drop down, and a viewer who sees "Hindi from the 720p" must be able
+    // to tell that from "the picture went to 720p".
+    + (q.mixedFrom
+      ? ' Sound stays paired: ' + (ranking.LANG_NAMES[q.mixedFrom.language] || q.mixedFrom.language)
+        + ' comes from ' + (q.mixedFrom.band ? q.mixedFrom.band + ' ' : '')
+        + (q.mixedFrom.label || 'another copy') + ' while the picture keeps ' + q.applied + '.'
+      : '');
 }
 
 /**
@@ -2732,6 +3288,12 @@ function playClock(identity) {
       log('PLAY TIMING', identity, 'total=' + (Date.now() - start) + 'ms',
         'status=' + ((answer && answer.status) || '?'),
         'sources=' + counts.sources, 'seats=' + counts.seats, 'tries=' + counts.tries,
+        // A press that seated inside a level the viewer picked must say so on the same line: "the 1080p
+        // choice buffered" and "auto chose 1080p and buffered" are different bugs to chase.
+        ...(this.quality && this.quality.applied
+          ? ['tier=' + this.quality.applied
+            + ' copies=' + (this.quality.offered.find((t) => t.band === this.quality.applied) || {}).count]
+          : []),
         parts.join(' ').slice(0, 300));
     },
   };
@@ -2749,6 +3311,57 @@ function isRefusal(text) {
   return /(?:HTTP\s*)?(?:401|403|404|410|451)\b|forbidden|blocked|geo-?blocked/i.test(String(text || ''));
 }
 
+/**
+ * What this hub's engine already holds, read once per press and keyed by info hash.
+ *
+ * An add-on shelf is a photograph of a swarm taken whenever someone last looked at it. Measured on
+ * `imdb:tt7526136`: nine copies came off a cached shelf, four of them stating no seeder count at all, and
+ * every one that reached the engine sat at "Torrent added, 0 files, peers=0" for over a minute because
+ * nobody in those swarms has metadata — while that same TorrServer carried another release of the same
+ * film at 409 peers. Nothing in the play path had ever asked it. A copy the engine can already name costs
+ * this press no cold add and no metadata round trip; a copy it has never heard of may still be perfect and
+ * simply has to pay first. Ranking cannot tell those apart without being told.
+ *
+ * The list route alone is not trustworthy about peers — measured here, entries whose list row reports
+ * `peers=0` answer a per-hash status with live peers — so anything the list under-reports is confirmed
+ * individually, bounded to the seats a press could actually try. An engine that will not answer leaves the
+ * map empty, and the press is ranked exactly as it was before this function existed.
+ */
+async function engineHoldings(want, identity, held, episode) {
+  if (gateway.MODE !== 'http' || !Array.isArray(want) || !want.length) return held;
+  const at = Date.now();
+  let listed = [];
+  try {
+    listed = await gateway.resident(ENGINE_HOLD_LIST_MS, episode);
+  } catch (e) {
+    // gateway.resident() does not throw today; a surprise here is still only a missing fact.
+    log('PLAY ENGINE HELD FAILED', identity, String((e && e.message) || e));
+    listed = [];
+  }
+  for (const t of listed) {
+    if (t && t.hash && want.includes(t.hash)) {
+      held.set(t.hash, { peers: Number(t.peers) || 0, files: Number(t.files) || 0,
+        hasEpisode: !!t.hasEpisode, episodeHeadBytes: Number(t.episodeHeadBytes) || 0 });
+    }
+  }
+  // Confirm the ones the list claims are unpeered, because that is where the list and the status route
+  // disagree in practice. `gateway.peers` answers null when the engine is idle or does not know the hash —
+  // an unknown number stays unknown rather than becoming a zero the ranking would punish.
+  const unsure = want.filter((h) => held.has(h) && held.get(h).peers === 0)
+    .slice(0, ENGINE_HOLD_CONFIRM_SEATS);
+  if (unsure.length) {
+    await Promise.all(unsure.map(async (h) => {
+      let n = null;
+      try { n = await gateway.peers(h); } catch (e) { n = null; }
+      if (Number.isFinite(n)) held.get(h).peers = n;
+    }));
+  }
+  const live = [...held.values()].filter((v) => v.peers > 0 || v.files > 0).length;
+  log('PLAY ENGINE HELD', identity,
+    'shelf=' + want.length, 'engine=' + held.size, 'usable=' + live, 'ms=' + (Date.now() - at));
+  return held;
+}
+
 async function pickAndPlay(identity, profile, wanted, type, opts = {}) {
   const clock = playClock(identity);
   const answer = await pickMeasured(identity, profile, wanted, type, opts, clock);
@@ -2756,14 +3369,123 @@ async function pickAndPlay(identity, profile, wanted, type, opts = {}) {
   return answer;
 }
 
+/**
+ * Run the ranking over a gate's own rows, in this process, without touching anything outside it.
+ *
+ * Why this exists: the seat order is a claim about the arithmetic in `pickMeasured`, and the only gates
+ * that could see it were ones that spawn a whole hub on a port. A gate that opens no port cannot reach
+ * that arithmetic at all, so the previous liveness gate read the shelf instead of the ranking, and the
+ * defect it was written to catch - an uncounted swarm losing only to a size bonus - sat in the arithmetic
+ * undisturbed. This hands the same rows to the same function, reads the terms back through `seatReport`,
+ * and returns before anything is measured, minted or fetched.
+ *
+ * It is deliberately not a second ranking: no comparator is reimplemented here, and the numbers the gate
+ * asserts on are the ones `rankDown`/`cutScore`/`seedersOf` produced for the real sort.
+ */
+/** One gate row -> the source shape the ranking already reads. Unknown stays absent, never 0. */
+function rankOnlyRow(raw) {
+  const s = {
+    provider: 'torrent', kind: 'torrent', _addon: 'gate-fixture',
+    label: String((raw && (raw.label || raw.name)) || 'copy'),
+    quality: (raw && raw.quality) || null, band: (raw && raw.band) || (raw && raw.quality) || null,
+    sizeBytes: Number.isFinite(raw && raw.sizeBytes) ? raw.sizeBytes : null,
+    status: (raw && raw.status) || null, link: null,
+    videoCodec: (raw && raw.videoCodec) || null,
+  };
+  if (raw && raw.kind) s.kind = raw.kind;
+  // The peer field is copied exactly as stated. A gate row that says `peers: null` means "nobody has
+  // counted this", which is the whole distinction this gate is about; `Number(null)` anywhere in this
+  // path would collapse it back into a dead swarm and the check would pass for the wrong reason.
+  if (raw && Object.prototype.hasOwnProperty.call(raw, 'peers')) s.peers = raw.peers;
+  if (raw && Object.prototype.hasOwnProperty.call(raw, 'seeders')) s.seeders = raw.seeders;
+  return s;
+}
+
+async function rankOnlySources(sources) {
+  if (!Array.isArray(sources) || !sources.length) {
+    return { error: 'rankOnly needs a non-empty sources[] to rank', status: 400 };
+  }
+  const rows = sources.filter((r) => r && typeof r === 'object').map(rankOnlyRow);
+  const clock = playClock('gate:rank-only');
+  // The item the ranking scores against: the same fields a shelf's tile carries, and nothing that could
+  // veto a seat (no per-profile size cap, no language list, no pinned level). A veto here would be the
+  // gate measuring the fixture rather than the liveness rung.
+  const item = {
+    identity: 'gate:rank-only', type: 'movie', name: 'Gate Fixture', year: '2026',
+    sources: rows.map((s) => Object.assign({}, s)),
+  };
+  // `seatFixture` routes these rows into `candidates` and restates no explicit copy, so every row enters
+  // the same `tierSeats` filter, the same `cutScore` sort and the same comparator chain a real press uses.
+  // Nothing in the module is instrumented globally: the report is handed to one call and this process has
+  // no other listener.
+  //
+  // The seat decision sits behind the rules pipeline, which is asynchronous even when every rule answers
+  // synchronously, so this waits for `seatReport` rather than assuming a tick. It waits on the report and
+  // never on the walk that follows it - the promise is caught so a later failure cannot go unhandled, and
+  // this returns as soon as the queue exists rather than spending a press's seconds on a walk nobody asked
+  // about. If the report never arrives the caller is told, because an empty order would read exactly like a
+  // ranking that agreed with itself.
+  let reported = null;
+  let failed = null;
+  const run = pickMeasured(item.identity, store.profile('gate-rank-only'), null, 'movie',
+    {
+      seatFixture: rows, clientOrigin: null, fast: true,
+      seatReport: (terms) => { reported = terms; },
+    }, clock);
+  Promise.resolve(run).catch((e) => { failed = e; });
+  const deadline = Date.now() + 5000;
+  while (!reported && !failed && Date.now() < deadline) await new Promise((r) => setTimeout(r, 5));
+  // A silent miss here would turn this gate into a vacuous pass - an empty order reads exactly like a
+  // ranking that agreed with itself - so it names the structural cause instead.
+  if (!reported) {
+    return { error: 'the seat decision never reported: ' + (failed ? 'the ranking threw (' + failed.message + ')'
+      : 'no queue was cut within 5 s, so the ranking moved behind a wait this door does not cover'),
+      status: 500 };
+  }
+  return { seats: reported.length, order: reported, unseated: rows.length - reported.length };
+}
+
 async function pickMeasured(identity, profile, wanted, type, opts, clock) {
   const ctx = makeCtx(profile, META_BUDGET_MS);
-  const item = await clock.time('meta', () => ctx.resolve(identity, type));
+  // The picture level this title's own sheet picked (task-10). Stated on the context BEFORE the resolve,
+  // because `source-ranking` is what sorts these rows and it must score on the same level the seat filter
+  // below will honour: one notion of fit, not two that can disagree about which copy suits this title.
+  // The pin is the title's, not one file inside it: on a series this press names an episode, and the
+  // level the viewer picked was picked for the show.
+  ctx.qualityTier = store.qualityFor(profile.id, qualityCore.titleKey(identity));
+  // A gate that handed in its own rows has already supplied the resolved item they hang off, so the
+  // resolve below - which reaches for add-ons over a network - is skipped rather than faked. Nothing
+  // about a real press changes: `seatFixture` is null for every one of them, and the resolve runs.
+  const item = opts.seatFixture
+    ? { identity, type, name: 'Gate Fixture', sources: opts.seatFixture.map((s) => Object.assign({}, s)) }
+    : await clock.time('meta', () => ctx.resolve(identity, type));
   if (!item) {
     if (addons.pendingFor(identity)) {
       return { status: 503, body: {
         error: 'warming', warming: true, retryAfterMs: 1500, identity,
         detail: 'the hub is still resolving this title with its addons',
+      } };
+    }
+    // "Not found" is a claim about the title, and it is the same class of lie the play path already
+    // stopped telling. Measured on the live hub: a source that timed out once was put into its
+    // failure cooldown, the hub then refused to ask it again, and the catalogue came back empty --
+    // so the detail screen answered "not found" for a title that exists, and the app had nothing to
+    // show but a title that does not exist. The ledger already knew which source was refusing; the
+    // answer simply never read it. A cooled source and an absent title are different facts and need
+    // different sentences: one clears by waiting, the other does not.
+    const metaUpstream = addons.upstreamFailures;
+    if (metaUpstream.length) {
+      const metaNames = metaUpstream.slice(0, 4).map((u) => u.addon + ' (' + u.count + ')');
+      log('META UPSTREAM DOWN', identity, metaNames.join(', '),
+        'the catalogue came back empty while these sources were refusing');
+      return { status: 404, body: {
+        error: 'not found',
+        code: 'upstream-unavailable',
+        identity,
+        detail: 'The sources that carry this title are not answering right now'
+          + (metaNames.length ? ' (' + metaNames.join(', ') + ')' : '') + '.',
+        nextAction: 'This is a fault at the source, not with this title. Wait a few minutes and try again.',
+        upstream: metaUpstream,
       } };
     }
     return { status: 404, body: { error: 'not found', identity } };
@@ -2781,6 +3503,7 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
   const epAddr = ep ? episodeStreamId(item, ep) : null;
   let packCopies = [];
   if (ep) {
+    item.sources = (item.sources || []).filter((source) => !source._exactEpisode);
     if (process.env.PLAY_DEBUG) {
       log('PLAY EP ADDR', identity, 'tile=' + String(item.streamId || item.identity).slice(0, 30),
         'want=' + String(epAddr).slice(0, 30), 'had=' + (item.sources || []).length);
@@ -2809,6 +3532,7 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
       item.streamId = epAddr;
       item.sources = [];
     }
+    packCopies.push(...cachedEpisodePacks(item, ep));
     let usedWarmPack = false;
     if (!(item.sources || []).length && packCopies.length && gateway.MODE === 'http') {
       // A show-address copy the engine has already resolved is the fastest start this press can get:
@@ -2835,30 +3559,21 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
     if (!usedWarmPack && !(item.sources || []).length) {
       await clock.time('sources', () => fetchEpisodeSources(item)); // cheap when resolve already asked
     }
+    if (packCopies.length && !usedWarmPack) {
+      item.sources = merge.rankSources([...packCopies, ...item.sources], registry.priorities);
+    }
     // "Sources answered, but not one of them is this title" — the walk below would reject every copy
     // with `its name is not <title>` — is the same dead end as silence, and must not block the join
     // that exists for it: an aggregator that replies to an episode address with some other show's
     // releases (measured live: "Grand Warden I" for a Taarak Mehta episode) is answering, wrongly.
     const nothingRight = (item.sources || []).length > 0 && type === 'series'
-      && (item.sources || []).every((s) => labelNamesOtherTitle(labelOf(s), item.title));
+      && (item.sources || []).every((s) => labelNamesOtherTitle(releaseLabelOf(s), item.title));
     if ((!(item.sources || []).length || nothingRight) && type === 'series'
         && await adoptEpisodeSibling(item, ctx, opts)) {
       // The sibling carried the episode the show itself could not. Sources are on the item now.
     } else if (!(item.sources || []).length || nothingRight) {
-      // Episode addressing is the right question, but some addons only list a show as a whole (a season
-      // pack, or a catalog with no episode ids). An empty answer must not cost the title: fall back to
-      // the show address the hub used before this existed.
-      log('EPISODE MISS', item.streamId, 'falling back to the show address');
-      item.streamId = null;
-      ep = null;
-      await clock.time('sources', () => contributeSources(item));
-    }
-    if (ep && packCopies.length && !usedWarmPack) {
-      // The episode's own copies lead; the show-address packs sit behind them. `sourceKey` includes
-      // the label and size, so a pack never dedupes away an episode copy or the other way round,
-      // and `rankSources` preserves the `_streamId` tag because the objects themselves travel.
-      item.sources.push(...packCopies);
-      item.sources = merge.rankSources(item.sources, registry.priorities);
+      log('EPISODE MISS', item.streamId, 'no copies for the requested episode');
+      item.sources = [];
     }
   }
   // The intro window does not depend on which copy wins, so ask IntroDB while the sources rank. A
@@ -2888,6 +3603,47 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
     // No addon offered a copy for this title. That is a verdict, not a spinner: answer once in the
     // same terminal shape the app's error card reads (code/detail/nextAction), so the press ends in
     // a card instead of a retry loop that can learn nothing new.
+    // But an empty shelf and a silent source are different sentences. When the sources are failing,
+    // say that instead -- "this title has no copies" is a claim about the title, and it is false.
+    //
+    // The rules case comes first here for the same reason it comes first after the walk: a profile
+    // that removed the copies will not get them back by waiting, so it is the one fact the family can
+    // act on. Measured live and caught by the new gate: a kids profile whose copies were all torrents
+    // left an empty shelf, the ledger held one failing source, and this branch answered "the sources
+    // are not answering" -- true about the add-ons, false about why the shelf was empty. The rule had
+    // left the fact on the item; the answer simply was not reading it here.
+    const emptyRemoved = kept && kept._copiesRemovedByRule;
+    if (emptyRemoved && emptyRemoved.removed > 0) {
+      log('PLAY RULES REMOVED', identity, emptyRemoved.rule,
+        emptyRemoved.removed + ' ' + (emptyRemoved.kind || 'copies') + ' removed for this profile');
+      return { status: 404, body: {
+        error: 'no playable source',
+        code: 'rules-removed-copies',
+        identity, title: kept.title || null,
+        detail: 'This profile is not allowed ' + emptyRemoved.removed + ' of the copies of this title'
+          + ' (' + (emptyRemoved.reason || 'removed by this profile\'s rules') + '),'
+          + ' and no copy remains that this profile can open.',
+        nextAction: 'Ask an adult profile to play this title, or choose something this profile is allowed.',
+        removedByRule: { rule: emptyRemoved.rule, removed: emptyRemoved.removed, kind: emptyRemoved.kind || null },
+        tried: [],
+      } };
+    }
+    const upstreamEmpty = addons.upstreamFailures;
+    if (upstreamEmpty.length) {
+      const namesEmpty = upstreamEmpty.slice(0, 4).map((u) => u.addon + ' (' + u.count + ')');
+      log('PLAY UPSTREAM DOWN', identity, namesEmpty.join(', '),
+        'no copy at all, and the sources are not answering');
+      return { status: 404, body: {
+        error: 'no playable source',
+        code: 'upstream-unavailable',
+        identity, title: kept.title || null,
+        detail: 'The sources that carry this title are not answering right now'
+          + (namesEmpty.length ? ' (' + namesEmpty.join(', ') + ')' : '') + '.',
+        nextAction: 'This is a fault at the source, not with this title. Wait a few minutes and try again.',
+        upstream: upstreamEmpty,
+        tried: [],
+      } };
+    }
     return { status: 404, body: {
       error: 'no playable source',
       code: 'no-copy',
@@ -2898,7 +3654,7 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
     } };
   }
   if (kept.type !== 'channel' && sources.length
-      && sources.every((s) => labelNamesOtherTitle(labelOf(s), kept.title))) {
+      && sources.every((s) => labelNamesOtherTitle(releaseLabelOf(s), kept.title))) {
     // Every saved copy for this id carries some OTHER title's name (measured live: "Grand Warden I"
     // answers for Taarak Mehta and for The Housemaid) — the aggregator's stored answer is for the
     // wrong show, and the walk below would reject each copy with `its name is not`. Once per press,
@@ -2928,8 +3684,7 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
   // fell back to a different one.
   if (wanted && (wanted.id || wanted.label)) {
     for (const s of sources) {
-      if ((wanted.id && String(s.id) === String(wanted.id))
-          || (wanted.label && s.label === wanted.label)) {
+      if (wanted.id ? String(s.id) === String(wanted.id) : wanted.label === s.label) {
         skip.delete(s.id);
         if (s.label) skip.delete(s.label);
         if (s.provider && s.label) skip.delete(s.provider + ':' + s.label);
@@ -2958,6 +3713,11 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
   // all, so a hub with PROBE_ENABLED=0 answers exactly as it did before any of this existed — except
   // that when the files themselves stated a language, ranking on that is worth the pass, and the rule
   // still refuses to invent a status or tagline without a measurement.
+  // Grade every copy the ranking is about to score, not only the ones an addon's parseStream labelled: a
+  // debrid row, a built-in engine file and an adaptive ladder reach this point by other routes, and the rule
+  // ranks on `band`/`gradeRank`. Runs before the rerank pass so the sheet order and the seat order come from
+  // the same reading of the same names.
+  attachQuality(sources);
   if (probe.ENABLED || attached) {
     await clock.time('rerank', () => rerank(kept, ctx));
     sources = kept.sources || sources;
@@ -2971,12 +3731,71 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
   // An audio-only row is a donor, not a picture: it must never become the primary source when any video
   // copy exists. It stays in the candidate list only when a title has no picture at all.
   const videoPool = broad.filter((s) => !(s.audioOnly === true || s.kind === 'audio'));
-  const candidates = videoPool.length ? videoPool : broad;
-  const prefAudio = (prefs.resolve(profile).audioLanguages || []).map((c) => media.langOf(c));
-  let source = candidates[0];
-  // `explicit` means the viewer named one copy by id or label. It changes the whole walk below:
-  // an explicit copy is played or refused, never swapped for the automatic pick.
+  let candidates = videoPool.length ? videoPool : broad;
+  // A gate may hand the ranking its own rows instead of a shelf's (see `rankOnlySources`). Same shape,
+  // same chain, same comparator — only the source of the list differs. `null` here is every ordinary
+  // press in the hub's life; this line changes nothing for any of them.
+  if (Array.isArray(opts && opts.seatFixture) && opts.seatFixture.length) {
+    candidates = opts.seatFixture.slice();
+    opts = { ...opts, explicit: null };
+  }
+  // Every copy this press can reach gets its two quality facts attached once, here, from the one parser
+  // (core/quality.js): what band it is (`2160p`, read from the file if it has been probed, otherwise from
+  // the release name) and how the picture was made (`grade`: CAM → BluRay). Debrid copies, built-in engine
+  // rows and adaptive ladders arrive through paths that never went through an addon's parseStream, so this
+  // is where a row stops being a label each client interprets for itself.
+  attachQuality(candidates);
+  // The manual switch: "allow me to change video resolution from 'auto' to my choice for that particular
+  // title". The tier is this title's own stored choice unless the press names one now, and the choice is
+  // remembered per profile+identity so the next press of this film honours it without being asked again.
+  // What this client has told us about itself, settled BEFORE any copy is seated: a screen that owns a
+  // BitTorrent engine can be handed the magnet instead of being refused for want of one, and a screen
+  // that states its free space cannot be handed a file its engine will refuse to write. These are hints
+  // about the device, never facts about a file — which copy wins among the ones that CAN play stays the
+  // ranking's decision, exactly as it is on a hub that serves the torrents itself.
+  const clientEngine = opts.torrentClient === true;
+  // `engineFreeMB` is what the client says its cache has room for. Absent means "the client did not say",
+  // which is not the same as "there is no room": an older client imposes no constraint here.
+  const engineRoom = Number.isFinite(Number(opts.engineFreeMB)) && Number(opts.engineFreeMB) >= 0
+    ? Math.round(Number(opts.engineFreeMB) * 1024 * 1024) : null;
+  // The reserve is the same number fitRank already prices torrents against, so there is one answer in
+  // this file to "can this device hold this file" — stated once here and used by the seat cut below.
+  const roomCeiling = engineRoom == null ? null : engineRoom - CLIENT_ENGINE_RESERVE_BYTES;
+  const overDeviceRoom = (s) => roomCeiling != null && s && s.kind === 'torrent'
+    && Number.isFinite(Number(s.sizeBytes)) && Number(s.sizeBytes) > roomCeiling;
+  const offeredTiers = qualityCore.tiersOffered(candidates);
+  const tierAskedRaw = opts.quality !== undefined && opts.quality !== null
+    ? String(opts.quality).trim().toLowerCase() : null;
+  // Clients spell the same shelf of copies different ways — "4k", "uhd", "2160p". Canonicalise once, here,
+  // so the stored pin, the seat filter below and the ranking rule all compare one word. A spelling this
+  // core cannot resolve is kept as asked, so the refusal can quote it back instead of dropping it.
+  const tierAsked = tierAskedRaw && tierAskedRaw !== 'auto'
+    ? (qualityCore.bandOf(tierAskedRaw) || tierAskedRaw) : tierAskedRaw;
+  const pinKey = qualityCore.titleKey(identity);
+  if (tierAsked && tierAsked !== 'auto') store.setQuality(profile.id, pinKey, tierAsked);
+  else if (tierAsked === 'auto') store.setQuality(profile.id, pinKey, null);
+  const tierChosen = tierAsked && tierAsked !== 'auto'
+    ? tierAsked : store.qualityFor(profile.id, pinKey);
+  // A level is only real if copies exist at it: the allowed set comes from what the shelf offers, never
+  // from a hardcoded menu. Asking for a band this title has no copy in is reported, not guessed at.
+  const tierReal = tierChosen && offeredTiers.some((t) => t.band === tierChosen) ? tierChosen : null;
+  // The rule that ranked these very rows must score on the same level this press will seat on, or the sheet
+  // and the walk disagree about which copy "fits" — one notion of fit, stated once on the context.
+  ctx.qualityTier = tierReal;
+  if (tierChosen && !tierReal) {
+    log('PLAY TIER UNAVAILABLE', identity, 'asked=' + tierChosen,
+      'offered=' + (offeredTiers.map((t) => t.band).join(',') || 'none'));
+  }
+  clock.quality = { asked: tierAsked, chosen: tierChosen || null, applied: tierReal, offered: offeredTiers };
+  const playPrefs = prefs.resolve(profile);
+  const prefAudio = (playPrefs.audioLanguages || [])
+    .map((code) => media.langOf(code)).filter((code) => code !== 'und');
+  // `explicit` means the viewer named one copy by id or label. It changes the whole walk below: an
+  // explicit copy is played or refused, never swapped for the automatic pick — and it outranks a quality
+  // tier too, because clicking one copy is the more specific instruction of the two. Settled before the
+  // seats are cut for the same reason.
   let explicit = false;
+  let source = candidates[0];
   const wantsExact = !!(wanted && (wanted.id || wanted.label));
   if (wanted) {
     // The id is the exact handle the picker sent. Label/provider are only fallbacks: several copies
@@ -2987,7 +3806,7 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
     // from the same provider, which is how choosing an audio language quietly changed the film.
     let match = wanted.id
       ? candidates.find((s) => String(s.id) === String(wanted.id)) : null;
-    if (!match && wanted.label) match = candidates.find((s) => s.label === wanted.label);
+    if (!wanted.id && wanted.label) match = candidates.find((s) => s.label === wanted.label);
     if (!match && !wanted.id && !wanted.label && wanted.provider) {
       match = candidates.find((s) => s._addon === wanted.provider || s.provider === wanted.provider);
     }
@@ -3004,18 +3823,70 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
       identity,
     } };
   }
+  // The viewer picked a level; this press seats inside it. Quietly falling back a level is what would make
+  // the control useless — "a chosen resolution is honoured absolutely… buffers there until the viewer
+  // switches" — so out-of-tier copies stay on the sheet and in every refusal (the switch has to be able to
+  // reach them, and a refusal that names what else exists is a shorter road back to a playing film) but
+  // take no seat here.
+  const tierSeatsAll = tierReal && !explicit
+    ? candidates.filter((s) => s.band === tierReal) : candidates;
+  // Free bytes are not a preference the ranking may outvote: a 2.68 GB torrent handed to a panel with
+  // 900 MB free is a file the device's own engine refuses, so it never becomes a seat at all — this is
+  // where scripts/check-client-torrent-handoff.mjs's `a tight panel is handed a copy it can write` was
+  // decided, long before fitRank could sort it (fitRank prices LINK rate and abstains when the link is
+  // unknown, which every fixture press here reads as `link=unknown`). Copies the device cannot store stay
+  // on the sheet and in alternatives[]; they just do not take a seat this press.
+  const fittableSeats = tierSeatsAll.filter((s) => !overDeviceRoom(s));
+  if (tierReal && explicit !== true && !fittableSeats.length && tierSeatsAll.length) {
+    // The viewer pinned a level this device has no room for. Honouring the pin absolutely means NOT
+    // quietly playing another level, and there is nothing inside the pin that can play — so refuse, and
+    // hand back the same quality block the switch itself is drawn from, with the levels that do fit named.
+    const smallestInTier = Math.min(...tierSeatsAll.map((x) => Number(x.sizeBytes) || 0));
+    log('PLAY TIER NO ROOM', identity, 'band=' + tierReal, 'freeMB=' + Math.round(engineRoom / 1048576),
+      'smallestCopyMB=' + Math.round(smallestInTier / 1048576));
+    clock.counts.seats = 0;
+    const qNoRoom = { ...clock.quality, applied: null };
+    return { status: 409, body: {
+      error: 'the quality you chose does not fit this device',
+      code: 'pinned-tier-no-room',
+      identity,
+      title: kept.title || null,
+      detail: 'You set this title to ' + tierReal + '. The smallest copy at that level is '
+        + (Math.round(smallestInTier / 1048576)) + ' MB and this screen has room for about '
+        + (Math.round((engineRoom - CLIENT_ENGINE_RESERVE_BYTES) / 1048576)) + ' MB more, so its own player'
+        + ' could not hold the file.',
+      nextAction: 'Free space on this device, or set Quality for this title to one of: '
+        + (offeredTiers.filter((t) => t.band !== tierReal)
+          .map((t) => t.name + ' (' + t.count + ')').join(', ') || 'no other level') + '.',
+      quality: qualityBody(qNoRoom),
+      tried: ['the ' + tierReal + ' copies you chose: none of them fit in the space this device reported'],
+      alternatives: listAlternatives(candidates, null, kept.title, ep),
+    } };
+  }
+  const tierSeats = fittableSeats.length ? fittableSeats : tierSeatsAll;
+  if (!tierSeats.length) source = candidates[0];
   const addonOf = (s) => registry.byId[s && s._addon];
   // Which wrapper the caller can read — settled BEFORE the picker runs, because the speed bar a copy has
   // to clear is a property of the client as much as of the file (PLAY_NATIVE_HEADROOM_SCALE explains why
   // a TV and a browser are not held to the same number).
   const asked = String(opts.container || 'any').toLowerCase();
-  const container = ['any', 'mp4', 'hls'].includes(asked) ? asked : 'any';
+  let container = ['any', 'mp4', 'hls'].includes(asked) ? asked : 'any';
   const nativeClient = container === 'any';
+  const nativeVodHls = nativeClient || (container === 'mp4' && opts.nativeHls === true);
+  const profileHeight = ['4k', 'auto'].includes(playPrefs.qualityCap) ? 2160
+    : Number.parseInt(playPrefs.qualityCap, 10) || 1080;
+  const upstreamAdaptation = nativeVodHls && playPrefs.preferAdaptive && playPrefs.quality !== 'lowest'
+    && !explicit && !tierChosen && !prefAudio.length && !opts.audio && !opts.audioMix
+    ? { maxHeight: Math.min(profileHeight, Number(opts.displayMaxHeight) || 2160),
+      maxBitrateMbps: playPrefs.maxBitrateMbps }
+    : null;
   // Which codecs this device says it can decode, in the device's own words. A client that names nothing
   // imposes no constraint - the TV plays whatever the torrent holds - so this only ever narrows the
   // choices for a client that has actually checked.
   const decodable = (Array.isArray(opts.codecs) ? opts.codecs : [])
     .map((c) => ranking.codecFamily(c)).filter(Boolean);
+  const canConvertVideo = remux.status().binFound
+    && (nativeClient || (container === 'mp4' && decodable.includes('h264')));
   const speedBar = ranking.HEADROOM * (nativeClient ? PLAY_NATIVE_HEADROOM_SCALE : 1);
   const fitCeiling = GATEWAY_FIT / (nativeClient ? PLAY_NATIVE_HEADROOM_SCALE : 1);
 
@@ -3054,30 +3925,151 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
   // repeat of that. The pack that is warm in metadata but whose pieces nobody in the swarm has
   // measured 0 Mbps for four seconds, twice, while per-episode copies of the same episode played.
   // The end of a press already records these strikes; the seat order is where they belong.
-  const provenDead = (s) => {
+  const recentNoByte = (s) => {
     const i = engineInfo(s);
-    if (!i || i.fileId === undefined) return false;
-    const hit = noByte.get(noByteKey({ hash: i.hash, fileId: i.fileId }));
-    return !!(hit && hit.streak > 0 && hit.at + PLAY_NOBYTE_WINDOW_MS > Date.now());
+    if (!i || i.fileId === undefined) return null;
+    const who = { hash: i.hash, fileId: i.fileId };
+    const hit = noByte.get(noByteKey(who));
+    if (!hit) return null;
+    if (readahead.get(who)?.held() > 0) {
+      clearNoByte(who);
+      gateway.clearCold(i.hash);
+      if (recallRate(who)?.mbps === 0) rateMemory.delete(noByteKey(who));
+      return null;
+    }
+    return hit.at + PLAY_NOBYTE_WINDOW_MS > Date.now() ? hit : null;
+  };
+  // What the engine itself already holds for this title — see `engineHoldings`, which fills the map just
+  // below, before any seat is chosen. This is the one fact a shelf cannot state: whether the box two feet
+  // away can name the file now, or has to go ask the swarm for it.
+  const held = new Map();
+  // The same hash the walk will ask the engine for, derived the same way: the magnet this add-on published
+  // for the copy (it carries the hash and its trackers), falling back to whatever address the row has. A row
+  // whose only P2P handle is a bare info hash in `link` is invisible to `hashOf` until it is made a magnet,
+  // and then the seat ordering silently never sees what the engine was just asked about.
+  const torrentHash = (s) => (s && s.kind === 'torrent')
+    ? gateway.hashOf({ ...s, url: magnetOf(kept.streamId || identity, s) || s.link || '' }) : null;
+  const engineHeld = (s) => (s && s.kind === 'torrent' && gateway.MODE === 'http')
+    ? (held.get(torrentHash(s) || '') || null) : null;
+  const heldNow = (s) => { const h = engineHeld(s); return Boolean(h && (h.files > 0 || h.peers > 0)); };
+  /**
+   * How alive this copy's swarm is, from the two numbers that know: what the add-on stated and what the
+   * engine counted. An unknown number stays unknown — no boost, no penalty — because a shelf that does not
+   * report peers is a formatting fact about the shelf, not a verdict on the copy.
+   */
+  const seedersOf = (s) => {
+    // `Number(null)` is 0, so a shelf row that states no count must be tested before it is converted —
+    // otherwise "this add-on does not report peers" is filed with "this swarm has nobody in it", and a
+    // copy loses its seat to a number nobody ever counted. core/quality.js answers null for unknown.
+    const stated = qualityCore.peersOf(s);
+    const h = engineHeld(s);
+    const seen = h ? Number(h.peers) : NaN;
+    if (stated !== null) {
+      return Number.isFinite(seen) && seen > stated ? seen : stated;
+    }
+    return Number.isFinite(seen) ? seen : null;
+  };
+  // Whether a copy can be watched at all is decided by its swarm; how sharp it looks only decides what
+  // watching it is like. Measured on `imdb:tt7526136`: six seats went to the best quality/size pairs on
+  // the shelf, their swarms gave the engine no peer, the walk stopped at two cold copies — and a release of
+  // the same film stating 3,340 seeders sat untried in the very same answer. So liveness is seated first,
+  // and the household's ranking breaks ties between copies equally able to play.
+  // The held branch of this tier is a WARMTH BONUS, not a liveness reading: "the engine already holds this
+  // copy" says nothing about whether its swarm is alive. It is split out so it can travel with the other hold
+  // bonuses when the owner rule puts warmth below the household's language and below fit (task-21: holdings may
+  // break ties within a rung, never across one). Measured as the second half of the `-2` in PLAY QUEUE: `engineHas`
+  // contributes one and this branch contributes the other, and leaving it welded here let a warm copy keep jumping
+  // the queue even after the two explicit terms moved.
+  const swarmHeldBonus = (s) => (s && s.kind === 'torrent' && seedersOf(s) == null && heldNow(s)) ? -1 : 0;
+  // Every torrent is placed somewhere on this ladder, and the ladder is strictly ordered:
+  //
+  //   LIVE    a proven healthy swarm          -2
+  //   COUNTED a swarm somebody has counted    -1   (4 .. PLAY_LIVE_SEEDERS-1 peers)
+  //   UNKNOWN nobody has counted this copy     0
+  //   WEAK    a proven-weak swarm             +1   (< PLAY_WEAK_SEEDERS peers)
+  //
+  // Three rungs was the original shape and only two numbers were ever used: unknown returned 0 and so
+  // did a merely-mediocre swarm, so an uncounted copy was ranked EQUAL to a counted one - which is not
+  // "no opinion", it is a tie the household's ranking then broke. Measured on this household's own hub
+  // (`imdb:tt0111161`, profile 1000, the owner's buffering title), the answer's own alternatives[] carry
+  // the rule's scores: the 480p/542MB copy stating NOTHING scored 672, above the 89-peer 1080p at 596,
+  // and the picked 2.37GB copy stating nothing scored 174 - at the top of the table for a swarm nobody
+  // had ever counted. The size bonus broke those ties, which is how a press lands on a dead swarm.
+  //
+  // The honest order is known-good -> counted -> unknown -> known-bad, and the numbers have to be
+  // DISTINCT or the ordering is a comment rather than a comparator. The previous revision learned half
+  // of this: it left unknown at 0 and gave the middle rung its own +1, which put the middle exactly
+  // where the weak rung already was - so a 10-peer copy still lost to an uncounted one, the same defect
+  // one tier down, and scripts/check-seat-swarm-liveness.mjs caught it on the first run.
+  //
+  // `null` still never becomes 0: unknown is its own rung and not a weak one, so an add-on that reports
+  // no peers is not punished as a dead swarm - it only stops being *free* to outrank a copy the swarm
+  // can actually feed. Liveness is still seated ahead of the household's ranking (the comment above is
+  // the ruling); this moves the rungs so that ordering is expressible at all.
+  const SEAT_LIVE = -2;    // proven healthy: PLAY_LIVE_SEEDERS or more peers
+  const SEAT_COUNTED = -1; // counted, and neither healthy nor weak
+  const SEAT_UNKNOWN = 0;  // nobody has counted this copy - not a verdict, but not a free pass either
+  const SEAT_WEAK = 1;     // proven weak: below PLAY_WEAK_SEEDERS peers
+  const swarmTierCore = (s) => {
+    if (!s || s.kind !== 'torrent') return 0; // an HTTP source has no swarm to be alive or dead
+    const n = seedersOf(s);
+    if (n == null) return SEAT_UNKNOWN;
+    if (n >= PLAY_LIVE_SEEDERS) return SEAT_LIVE;
+    if (n < PLAY_WEAK_SEEDERS) return SEAT_WEAK;
+    return SEAT_COUNTED;
   };
   const rankDown = (s) => (s && s.status === 'down' ? 2 : 0) + (s && s.seeders === 0 ? 1 : 0)
     + (decodable.length && s && s.videoCodec
-      && !decodable.includes(ranking.codecFamily(s.videoCodec)) ? 3 : 0)
+      && !decodable.includes(ranking.codecFamily(s.videoCodec)) ? (canConvertVideo ? 1 : 3) : 0)
     // A copy whose own release name states another programme cannot pass the walk's name test — it
     // is a certain rejection wearing a seat. Measured live: three such copies occupied the front of
     // a 10-copy title while five working torrent copies waited behind a 5-second budget. Same
     // predicates the walk applies (channels exempt, their labels are qualities, not release names;
     // a copy that states the wanted episode is not treated as another film).
     + (s && kept.type !== 'channel' && !kept.live
-      && !statesTheEpisode(labelOf(s), ep)
-      && nameIsntTheTitle(labelOf(s), kept.title) ? 4 : 0)
+      && !statesTheEpisode(releaseLabelOf(s), ep)
+      && nameIsntTheTitle(releaseLabelOf(s), kept.title) ? 4 : 0)
     // A copy the engine has already read is the one this press can start now: its file list costs a
     // millisecond, a cold magnet costs the engine ten to twenty seconds of metadata. Seated behind
     // cold copies, the season pack this hub had warmed never got a press — the walk gave up after
     // two cold per-episode magnets with the warm pack still untried. A copy that has already failed
     // to hand over a byte is the one exception, and is pushed behind everything that has not.
     - (engineHas(s) ? 1 : 0)
-    + (provenDead(s) ? 2 : 0);
+    // A copy this engine is already holding, with a file list or peers on it, is the seat that can start
+    // inside a second; the cold magnets above it on the shelf will each spend the press's patience first.
+    - (heldNow(s) && !engineHas(s) ? 1 : 0)
+    // The four swarm rungs, already strictly ordered by `swarmTierCore` (SEAT_LIVE < SEAT_COUNTED <
+    // SEAT_UNKNOWN < SEAT_WEAK), so this one term separates them and no second term has to be kept in
+    // agreement with it. A counted-but-mediocre swarm therefore wins a tie against an uncounted copy
+    // without any extra arithmetic here: "we asked and got an answer" is worth something on its own.
+    + swarmTierCore(s) + swarmHeldBonus(s)
+    + (recentNoByte(s) ? 2 : 0);
+  /** The terms one copy contributed to the seat order, read from the very functions that decide it. */
+  const seatTerms = (s) => ({
+    label: labelOf(s), kind: (s && s.kind) || null, peers: seedersOf(s),
+    swarm: swarmTierCore(s), held: swarmHeldBonus(s), counted: seedersOf(s) != null,
+    base: rankDown(s), cut: cutScore(s), dead: recentNoByte(s) ? 2 : 0,
+    engineHas: engineHas(s), heldNow: heldNow(s),
+  });
+  // Call sites that want the tier as one number keep using this.
+  const swarmTier = (s) => swarmTierCore(s) + swarmHeldBonus(s);
+
+  // task-21, measured not argued: rankDown welds two kinds of fact together - a PENALTY (down, no seeders,
+  // undecodable codec, wrong release name, dead strikes) and a BONUS for copies the engine already read or is
+  // already holding (the two negative terms above, plus a held branch inside swarmTier). The owner thread that
+  // opened this started because the same wrong-language copy won twice in a row on warmth alone, so the bonus
+  // may deserve to stop outranking the household's audio language while the penalty stays first. SEAT_HOLD_BONUS
+  // selects where the bonus sits; `first` is tonight's behaviour exactly, and the other two orders move ONLY
+  // these two explicit terms - swarmTier's held component still rides inside the first tier and needs its own
+  // split by whoever owns that function. Numbers for all three orders are what the ruling needs; today's
+  // fixtures cannot separate `after-lang` from `after-fit`, because fitRank abstains (-1 for every seat) when
+  // the pipe was never measured through this hub.
+  const holdBonus = (s) => -(engineHas(s) ? 1 : 0) - (heldNow(s) && !engineHas(s) ? 1 : 0)
+    + swarmHeldBonus(s);   // rankDown carries it once, via swarmTier, so subtracting here unbonds both halves
+  const HOLD_BONUS_ORDER = ['first', 'after-lang', 'after-fit'].includes(process.env.SEAT_HOLD_BONUS)
+    ? process.env.SEAT_HOLD_BONUS : 'first';
+  const rankBase = (x) => (HOLD_BONUS_ORDER === 'first' ? rankDown(x) : rankDown(x) - holdBonus(x));
+  const holdSeat = (x) => (HOLD_BONUS_ORDER === 'first' ? 0 : holdBonus(x));
   // When every copy measured down, the fallback is not the first one the walk happened to meet: it is
   // the copy that asks the least of the link. An adult HLS source hands the hub four separate rungs
   // (1080p/720p/480p/240p); the 1080p one needs ~8 Mbps, measured 0 in its window, and was handed to
@@ -3093,12 +4085,224 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
   // whose two H.264 copies ranked fourth and fifth of twelve, a browser that had already said it cannot
   // draw H.265 was handed a black screen with sound because three better-ranked H.265 files got there
   // first. A viewer who picked a source by hand still leads.
-  const seated = candidates.slice().sort((a, b) => rankDown(a) - rankDown(b));
+  // Ask the engine what it holds before the seats are cut, because the answer changes which copies deserve
+  // a seat at all. The hashes come from the same place the walk reads them — the magnet the add-on published
+  // for this copy, falling back to whatever address the row carries. Bounded inside `engineHoldings`; an
+  // engine that will not list costs this press about a second and leaves the ranking exactly as it was.
+  if (gateway.MODE === 'http') {
+    const want = [];
+    for (const s of candidates) {
+      if (!s || s.kind !== 'torrent') continue;
+      const h = torrentHash(s);
+      if (h && !want.includes(h)) want.push(h);
+    }
+    await engineHoldings(want, identity, held, ep);
+  }
+  // The CUT is decided before any comparator runs, so the ruling has to reach it too: with the bonus welded into
+  // rankDown, `SEAT_HOLD_BONUS=after-lang`/`after-fit` changed the ORDER of the seats but never which copies were
+  // seated at all, and no fixture could tell the two placements apart. `cutScore` removes the warmth bonus from
+  // the membership decision whenever the placement says it must not outrank language or fit.
+  const cutScore = (x) => (HOLD_BONUS_ORDER === 'first' ? rankDown(x) : rankBase(x));
+  // A verified on-demand HLS rendition can begin while cold swarms are resolving metadata.
+  const checkedHls = (s) => !kept.live && kept.type !== 'channel'
+    && s.kind === 'hls' && s._addon === 'framextv'
+    && ((nativeVodHls && s._releaseLabel !== undefined) || (container === 'mp4' && remux.status().binFound));
+  const streamAddress = (copy) => copy._streamId || kept.streamId || identity;
+  const hlsKeyFor = (copy) => checkedHls(copy) ? hlsFailureKey(identity, streamAddress(copy), copy) : null;
+  const viableHlsOpening = (copy) => {
+    const key = hlsKeyFor(copy);
+    if (!key || (recentHlsFailures.get(key)?.until || 0) > Date.now()) return false;
+    const release = releaseLabelOf(copy);
+    return episodeInLabel(release, ep) && !labelNamesOtherTitle(release, kept.title)
+      && (statesTheEpisode(release, ep) || !nameIsntTheTitle(release, kept.title));
+  };
+  const readinessLimits = readahead.cfg();
+  const readyFloorMB = Math.max((readinessLimits.preMB || 0) / (1024 * 1024), 8);
+  const readySec = Math.max(readinessLimits.preSec || 0, 15);
+  const slowOpeningSec = Math.max(readySec, readinessLimits.graceSec + 1, 30);
+  const openingBuffer = (file) => {
+    const who = { hash: file.hash, fileId: file.fileId };
+    const copy = readahead.get(who);
+    const stats = copy && readahead.statsFor(who);
+    // All decoders open at the container header. Bytes held at a different playhead do not
+    // make this opening ready, and a failed reader may still retain bytes from an old attempt.
+    if (!stats || copy.base !== 0 || copy.givenUp || stats.starved) return null;
+    // A quiet rate window should not block a buffered opening long enough to absorb it.
+    const deep = stats.bufferedSec >= slowOpeningSec;
+    if (stats.slowRun > 0 && !deep) return null;
+    const via = stats.bufferedMB >= readyFloorMB ? 'bytes'
+      : stats.bufferedSec >= readySec ? 'seconds' : null;
+    return via ? { stats, via, deep } : null;
+  };
+  const autoDirectOpening = !wanted && !opts.fast && !opts.audio
+    && !(opts.audioMix && typeof opts.audioMix === 'object') && !kept.live && kept.type !== 'channel';
+  const autoOpening = autoDirectOpening && !opts.reprobe;
+  const readyToOpen = (s) => {
+    if (!autoOpening || s.kind !== 'torrent' || s.status === 'down'
+        || (!canConvertVideo && s.videoCodec && decodable.length
+          && !decodable.includes(ranking.codecFamily(s.videoCodec)))) return false;
+    const file = engineInfo(s);
+    if (!file || file.fileId === undefined || gateway.isCold(file.hash)
+        || (!nativeClient && remux.openingFailed(file))) return false;
+    const opening = openingBuffer(file);
+    if (!opening || opening.deep) return !!opening;
+    const memo = recallRate(file);
+    const needs = ranking.estimateMbps({ ...s, sizeBytes: file.fileSize || s.sizeBytes }, kept);
+    return !(memo && Number.isFinite(needs) && memo.mbps < needs * GATEWAY_FIT);
+  };
+  const openingLanguage = (s) => {
+    const index = prefAudio.findIndex(language => hasAudioTrack(s, language));
+    return index < 0 ? prefAudio.length : index;
+  };
+  const readyPriority = (a, b) => {
+    const readyA = readyToOpen(a);
+    const readyB = readyToOpen(b);
+    return Number(readyB) - Number(readyA) || (readyA && readyB ? openingLanguage(a) - openingLanguage(b) : 0);
+  };
+  // Race a few opaque resolvers before a cold torrent or playlist can consume the opening seats.
+  // Keep one lower picture band in the race so equally labelled copies cannot fill every slot.
+  const directTargets = autoDirectOpening && probe.ENABLED && !tierSeats.some(readyToOpen)
+    ? tierSeats.flatMap((copy) => {
+      if (copy.kind !== 'http' || copy.link || (ep && copy._streamId !== kept.streamId)) return [];
+      const release = releaseLabelOf(copy);
+      if (!episodeInLabel(release, ep) || labelNamesOtherTitle(release, kept.title)
+          || (!statesTheEpisode(release, ep) && nameIsntTheTitle(release, kept.title))) return [];
+      const target = sourceTarget(copy, copy._streamId || kept.streamId || identity);
+      if (!target) return [];
+      const measured = probe.peek(target.url, target.headers);
+      if (!copy._opaqueMedia && !verifiedDirectMedia(measured, kept, ep)) return [];
+      if (measured?.ok === false && !opts.reprobe) return [];
+      return [{ copy, target }];
+    }) : [];
+  const readyDirect = (copy) => {
+    const entry = directTargets.find((row) => row.copy === copy);
+    if (!entry) return false;
+    return verifiedDirectMedia(probe.peek(entry.target.url, entry.target.headers), kept, ep);
+  };
+  if (directTargets.length && (opts.reprobe || !directTargets.some(({ copy }) => readyDirect(copy)))) {
+    const firstBand = directTargets[0].copy.bandRank;
+    const lower = directTargets.find(({ copy }) => copy.bandRank > 0 && copy.bandRank < firstBand);
+    const race = lower ? [lower, ...directTargets.filter((row) => row !== lower)] : directTargets;
+    let opened;
+    const firstMedia = new Promise((resolve) => { opened = resolve; });
+    const checks = race.slice(0, PLAY_DIRECT_PARALLEL).map(async ({ target }) => {
+      const measured = await measureDirectMedia(target.url, target.headers, PLAY_DIRECT_OPEN_MS, opts.reprobe);
+      if (verifiedDirectMedia(measured, kept, ep)) opened();
+    });
+    await clock.time('direct opening', () => withBudget(Promise.race([firstMedia, Promise.all(checks)]),
+      PLAY_DIRECT_OPEN_MS, null, 'direct opening'));
+  }
+  const directPriority = (a, b) => Number(readyDirect(b)) - Number(readyDirect(a));
+  const hlsPriority = (a, b) => Number(checkedHls(b)) - Number(checkedHls(a));
+  const hlsLanguage = (s) => {
+    const index = prefAudio.findIndex((language) => hasAudioLanguage(s, language));
+    return index < 0 ? prefAudio.length : index;
+  };
+  const hlsAudioPriority = (a, b) => checkedHls(a) && checkedHls(b) ? hlsLanguage(a) - hlsLanguage(b) : 0;
+  const seated = tierSeats.slice().sort((a, b) =>
+    readyPriority(a, b) || directPriority(a, b) || hlsPriority(a, b) || hlsAudioPriority(a, b) || cutScore(a) - cutScore(b));
+  // The seats arrive from the ranking rule already ordered inside each picture level — core/quality.js
+  // `withinTierCompare` is the last term of that rule's own sort, and this sort is stable, so "smaller
+  // file first, then the healthier swarm" survives into the cut without this line repeating it. It does
+  // NOT belong here as an active tiebreak: read across bands it hands a roomy link the 120 MB 480p copy
+  // instead of the 1080p one (measured: scripts/check-client-torrent-handoff.mjs went 21/22), and it also
+  // steps over a household's audio preference, which outranks picture size (scripts/check-seat-language-
+  // ranking.mjs, 5/6 when size was consulted across bands). Language and fit reorder this queue below.
   // The whole ranked walk is kept: an ordinary press only seats PLAY_MAX_TRIES copies, but a minted link
   // refused below may wake one more copy from further down the same ranking (bounded by the retry count).
-  const ranked = explicit ? [source] : seated.slice();
+  const unusable = [];
+  const seatedFiles = new Set();
+  const exactFiles = new Set(seated.filter(copy => copy._exactEpisode).map(engineInfo).filter(Boolean).map(noByteKey));
+  const ranked = explicit ? [source] : seated.filter((copy) => {
+    const file = engineInfo(copy);
+    if (!file) return true;
+    if (!nativeClient && remux.openingFailed(file)) {
+      unusable.push(copy);
+      return false;
+    }
+    // Add-ons can list one episode file under several labels. Leave room for distinct copies in
+    // the measured queue while keeping all of the original rows available for manual selection.
+    const key = noByteKey(file);
+    if (seatedFiles.has(key) || (!copy._exactEpisode && exactFiles.has(key))) return false;
+    seatedFiles.add(key);
+    return true;
+  });
+  // Mirrors from one episode provider can share the same failed opening. Keep the best-ranked
+  // valid copy from each provider in contention before a second mirror takes a seat.
+  const episodeHlsLeads = new Set();
+  if (ep && autoDirectOpening) {
+    const groups = new Set();
+    for (const copy of ranked) {
+      if (!viableHlsOpening(copy)) continue;
+      const group = copy._framexGroup || copy._framexProvider || 'primary';
+      if (groups.has(group)) continue;
+      groups.add(group);
+      episodeHlsLeads.add(copy);
+      if (episodeHlsLeads.size >= PLAY_HLS_PARALLEL) break;
+    }
+    const mirrors = ranked.filter(copy => checkedHls(copy) && !episodeHlsLeads.has(copy));
+    const openings = [...episodeHlsLeads, ...mirrors];
+    let next = 0;
+    for (let index = 0; index < ranked.length; index++) {
+      if (checkedHls(ranked[index])) ranked[index] = openings[next++];
+    }
+  }
+  const episodeHlsPriority = (a, b) => checkedHls(a) && checkedHls(b)
+    ? Number(episodeHlsLeads.has(b)) - Number(episodeHlsLeads.has(a)) : 0;
+  const episodeHashes = new Set();
+  const exactCandidates = autoOpening && ep ? ranked.filter((copy) => {
+    const hash = copy._exactEpisode && torrentHash(copy);
+    if (!hash || copy.status === 'down' || (seedersOf(copy) === 0 && !engineHeld(copy)?.episodeHeadBytes)
+        || (gateway.isCold(hash) && !engineHeld(copy)?.episodeHeadBytes)
+        || episodeHashes.has(hash)) return false;
+    episodeHashes.add(hash);
+    return true;
+  }) : [];
+  const rotationKey = ep && JSON.stringify([profile.id, identity, ep.season, ep.episode, tierReal || '', nativeClient]);
+  const attempts = recentEpisodeOpens.get(rotationKey) || new Map();
+  const lastOpen = (copy) => {
+    const at = attempts.get(torrentHash(copy)) || 0;
+    return Date.now() - at < EPISODE_WARM_ROTATION_MS ? at : 0;
+  };
+  const episodeEvidence = (copy) => {
+    const known = engineHeld(copy);
+    if (known?.episodeHeadBytes > 0) return 2;
+    return known?.hasEpisode && known.peers > 0 && !recentNoByte(copy) ? 1 : 0;
+  };
+  const knownEpisode = exactCandidates.slice().sort((a, b) =>
+    episodeEvidence(b) - episodeEvidence(a) || Number(!!b._priorOpening) - Number(!!a._priorOpening))
+    .find(copy => episodeEvidence(copy) > 0);
+  const rotated = exactCandidates.filter(copy => copy !== knownEpisode)
+    .sort((a, b) => lastOpen(a) - lastOpen(b) || Number(!!b._priorOpening) - Number(!!a._priorOpening));
+  const verifiedEpisodes = (knownEpisode ? [knownEpisode, ...rotated] : rotated).slice(0, 2);
+  const verifiedEpisodePriority = (copy) => {
+    const found = verifiedEpisodes.indexOf(copy);
+    return found < 0 ? verifiedEpisodes.length : found;
+  };
+  for (const copy of verifiedEpisodes) {
+    const at = ranked.indexOf(copy);
+    if (at < PLAY_MAX_TRIES) continue;
+    const replace = ranked.slice(0, PLAY_MAX_TRIES)
+      .findLastIndex(row => !verifiedEpisodes.includes(row) && !readyToOpen(row) && !readyDirect(row));
+    if (replace >= 0) [ranked[replace], ranked[at]] = [ranked[at], ranked[replace]];
+  }
+  // Several renditions of one failing HLS upstream must not use every opening seat.
+  if (autoOpening && gateway.MODE === 'http' && ranked.length > PLAY_MAX_TRIES
+      && ranked.slice(0, PLAY_MAX_TRIES).every(checkedHls)) {
+    const fallback = ranked.findIndex((s) => s.kind === 'torrent' && s.status !== 'down' && s.seeders !== 0);
+    if (fallback >= PLAY_MAX_TRIES) {
+      [ranked[PLAY_MAX_TRIES - 1], ranked[fallback]] = [ranked[fallback], ranked[PLAY_MAX_TRIES - 1]];
+    }
+  }
   const queue = ranked.slice(0, PLAY_MAX_TRIES);
   clock.counts.seats = queue.length;
+  // What the seat order actually read, handed to whoever asked for it. scripts/check-seat-swarm-liveness.mjs
+  // is the only caller: it hands this function its own rows through `seatFixture` and reads the terms back
+  // here, so it asserts on the arithmetic that decided a real press instead of re-deriving it. Undefined on
+  // every ordinary press in the hub's life - the line is one `typeof` and changes nothing. It fires at the
+  // seat decision, not inside `rankDown`, because a comparator may run before this point (kanban order) and
+  // after it (the fit pass), and the queue is the answer both of them were racing to produce.
+  if (typeof opts.seatReport === 'function') opts.seatReport(queue.map(seatTerms));
   // Ask the engine about every seated copy at once, before the walk starts.
   //
   // A cold torrent costs the press a couple of seconds of metadata wait each, and the walk used to pay
@@ -3107,20 +4311,110 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
   // press addresses the EPISODE, whose copies are a different set of torrents — so that warm lands on
   // hashes this press never asks about. Firing the same warm here, over the seats this press will
   // actually walk, waits on nothing and makes the second and third copies arrive already resolved.
-  if (gateway.MODE === 'http' && queue.length > 1) {
-    gateway.prewarm(queue.map((s) => {
-      if (!s || s.kind !== 'torrent') return s;
+  if (gateway.MODE === 'http' && queue.length && !queue.some(readyToOpen)) {
+    const openingHashes = verifiedEpisodes.map(torrentHash);
+    if (openingHashes.length) {
+      const now = Date.now();
+      const recent = new Map([...attempts].filter(([, at]) => now - at < EPISODE_WARM_ROTATION_MS));
+      openingHashes.forEach(hash => recent.set(hash, now));
+      recentEpisodeOpens.delete(rotationKey);
+      recentEpisodeOpens.set(rotationKey, recent);
+      while (recentEpisodeOpens.size > 256) recentEpisodeOpens.delete(recentEpisodeOpens.keys().next().value);
+    }
+    gateway.prewarm(queue.filter((s) => s?.kind === 'torrent').map((s) => {
       const magnet = magnetOf(kept.streamId || identity, s);
       return magnet ? Object.assign({}, s, { url: magnet }) : s;
-    }), ep ? { season: ep.season, episode: ep.episode } : null);
+    }), ep ? { season: ep.season, episode: ep.episode } : null, {
+      estimateNeed: (copy, file) => ranking.estimateMbps({ ...copy, sizeBytes: file.fileSize || copy.sizeBytes }, kept),
+      openingHashes,
+    });
   }
   // Then the copies this connection can actually feed. Once the hub has measured the engine's rate, a
   // 6 GB 4K copy stops competing with a 900 MB 720p one: the smaller is tried first because the bigger
   // one is known to stall. A source that is not a torrent gets the same standing as one that fits,
   // because it is the 70 Mbps HTTP path rather than the 1 Mbps BitTorrent one. The viewer asked for top
   // quality and gets the top quality that plays — which is what "Auto" means in a paid app.
+  // What this pipe can carry, for the purpose of seating. Only a measurement of the swarm path counts:
+  // measured tonight, the panel's read of this hub ran at 23 Mbps through loopback while the swarm behind
+  // the hub carried 0.7, so a client's own downlink number describes a different pipe and seats nothing.
+  const seatLinkMbps = () => swarmMbps;
+  // Language belongs to the copy, so it has to be weighed where copies are weighed - not only after a
+  // copy is chosen, which is what the post-hoc track pick at the answer stage does today (byPref/desiredLang
+  // far below). A household that asks for Hindi gets a 720p copy whose measured track list contains Hindi
+  // ahead of an English-only 1080p copy; a copy whose audio tracks were never probed abstains rather than
+  // being guessed at, exactly like `link == null` does in fitRank. This demotes provably-wrong copies; it
+  // never promotes past a rankDown tier, and it reads prefAudio, the same resolved household list the
+  // answer stage uses, so there is one source for the number.
+  const wantLang = (Array.isArray(prefAudio) ? prefAudio : []).filter(Boolean);
+  const probedCopies = (list) => list.filter((x) => Array.isArray(x && x.audioTracks) && x.audioTracks.length);
+  // Which rung of the household's ordered list each copy actually satisfies. The owner's setting is
+  // "1. Hindi -> 2. English -> default", an ORDER tried rung by rung, and a set test broke it: with
+  // ['hin','eng'] an English-only copy counted as carrying the request through its second rung and was
+  // never demoted, which is the owner's "i selected hindi but it played english anyway".
+  const langRung = (x) => {
+    if (!wantLang.length) return 0;
+    const tracks = x && Array.isArray(x.audioTracks) ? x.audioTracks : [];
+    if (!tracks.length) return 0;                     // unprobed: no opinion, ranking alone decides
+    for (let i = 0; i < wantLang.length; i++) if (hasAudioTrack(x, wantLang[i])) return i;
+    return wantLang.length;                            // probed and carries none of them
+  };
+  // Measured against the best rung this title can actually satisfy, not against rung 0. The first version
+  // of the ordered rule put unprobed copies at 0 and a fallback-language copy above them, which handed a
+  // roomy panel 480p/120 MB instead of the best-ranked 1080p: a copy whose audio was never probed is not
+  // evidence of anything, so it must not outrank a copy that provably speaks one of the household's
+  // languages. baseline = the best rung any PROBED copy reaches while carrying a listed language; carriers
+  // at that level and ignorant copies both sit at 0, and only copies strictly below what this title can do
+  // step down. With no preference, or nothing probed, baseline is 0 and every seat is unchanged.
+  // Over the WHOLE ranked walk, not the cut queue: the queue's membership now depends on a score that has
+  // language removed from it, so measuring the best achievable rung against the cut would be circular -
+  // langSeat needs baseline, baseline would need the cut, and the cut would be choosing copies without ever
+  // having seen what this title can do for the household's languages.
+  let baseline = -1;
+  for (const x of ranked) {
+    if (!wantLang.length || !Array.isArray(x && x.audioTracks) || !x.audioTracks.length) continue;
+    if (!wantLang.some((l) => hasAudioTrack(x, l))) continue;   // carries none of them: not a carrier
+    const r = langRung(x);
+    if (baseline < 0 || r < baseline) baseline = r;
+  }
+  if (baseline < 0) baseline = 0;
+  const langSeat = (x) => {
+    if (!Array.isArray(x && x.audioTracks) || !(x.audioTracks || []).length) return 0;
+    return Math.max(0, langRung(x) - baseline);
+  };
+  const firstRungCarries = (list) => list.filter((x) => Array.isArray(x && x.audioTracks)
+    && x.audioTracks.length && hasAudioTrack(x, wantLang[0])).length;
+  const anyRungCarries = (list) => list.filter((x) => Array.isArray(x && x.audioTracks)
+    && x.audioTracks.length && wantLang.some((l) => hasAudioTrack(x, l))).length;
   const fitRank = (s) => {
-    if (!swarmMbps || !s || s.kind !== 'torrent') return -1;
+    // On this device a copy larger than its free cache minus the reserve it keeps for everything else
+    // does not fit, whatever the swarm says: its own engine refuses it, after the press has spent its
+    // patience waiting. The seat order learns that from the number the client sent, instead of letting
+    // the player discover it twenty seconds later.
+    if (engineRoom != null && s && s.kind === 'torrent' && Number(s.sizeBytes) > 0
+        && Number(s.sizeBytes) > engineRoom - CLIENT_ENGINE_RESERVE_BYTES) return Number(s.sizeBytes);
+    // A panel that owns its BitTorrent engine fetches the swarm itself; this hub never carries those
+    // bytes, so what this box's pipe can feed says nothing about what that copy will do. Only the room
+    // on the device constrains the seat. (Measured the other way round: with the hub as fetcher the same
+    // rule demoted the best copy for a link the client was never going to use.)
+    if (clientEngine) return -1;
+    const link = seatLinkMbps();
+    if (!s || s.kind !== 'torrent') return -1;
+    // Nothing has been measured through this engine yet - the first press of a session. An unknown pipe is
+    // not a wide one: measured on the household hub (TorrServer :8090, imdb:tt7526136), the first walk of
+    // a session seated 2160p/4.6 GB ahead of everything because quality was the only remaining tiebreak,
+    // then spent the press on copies its 0.7 Mbps could never feed. Until the pipe is known, the copy with
+    // the smallest claim on it takes the seat. This is seating only; the ladder the viewer reads is still
+    // quality then size, and the first measurement replaces this guess from the next press onward.
+    // An unmeasured pipe gets no opinion here. The first draft of this rule treated "unknown" as "thin"
+    // and seated the smallest claim first, because the household hub's first walk of a session did exactly
+    // that on a 0.7 Mbps swarm and spent the press on copies it could not feed. Measured the other side of
+    // the same rule: on a healthy line the first press then handed viewers 480p/120 MB instead of the
+    // 1080p they asked for, because the only evidence in hand was the size of the claim. Guessing capacity
+    // wrong is a quality loss on every good connection; waiting for the measurement now costs little,
+    // since a copy that delivers no byte is failed over inside 15 s rather than two minutes
+    // (core/StallBudget.kt + PlayerActivity). Margin applies to a measured pipe; an unmeasured one is
+    // ordered by the ranking alone, with the ignorance stated in PLAY QUEUE.
+    if (link == null) return -1;
     // A season pack's `sizeBytes` is the whole season, while this press plays one file inside it.
     // Judged on that number a 2.4 GB pack needs 45 Mbps against this swarm's 2 and sorts behind every
     // per-episode copy — which is how the pack the engine already had open never took a seat. The
@@ -3131,41 +4425,136 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
       ? ranking.estimateMbps({ ...s, sizeBytes: inside }, kept)
       : (s._streamId ? null : ranking.estimateMbps(s, kept));
     if (!need) return -1; // an adaptive ladder has no fixed bitrate; it adjusts itself
-    return need <= swarmMbps * fitCeiling ? 0 : need;
+    return need <= link * fitCeiling ? 0 : need;
   };
   // The seats keep their known-bad order under the fit pass: fitRank reorders WITHIN a rankDown tier,
   // it may not promote past one. Reordering by fit alone let a dead hoster link and an aggregator's
   // wrong-title answer keep the two front seats of a 13-copy title - they are HTTP (fit -1) so they
   // led every time, while five working torrent copies waited below the 5-second budget.
-  queue.sort((a, b) => (rankDown(a) - rankDown(b)) || (fitRank(a) - fitRank(b)));
+  queue.sort((a, b) => readyPriority(a, b) || directPriority(a, b) || hlsPriority(a, b)
+    || episodeHlsPriority(a, b) || hlsAudioPriority(a, b)
+    || verifiedEpisodePriority(a) - verifiedEpisodePriority(b) || (rankBase(a) - rankBase(b))
+    || (langSeat(a) - langSeat(b))
+    || (HOLD_BONUS_ORDER === 'after-lang' ? (holdSeat(a) - holdSeat(b)) : 0)
+    || (fitRank(a) - fitRank(b))
+    || (HOLD_BONUS_ORDER === 'after-fit' ? (holdSeat(a) - holdSeat(b)) : 0)
+    // Last, and only between two copies of the SAME level: the owner's order inside a tier is fewer bytes
+    // first, then the healthier swarm. Ahead of it sit liveness, the household's audio language and what
+    // the link can feed, because on this owner's list those outrank "fewer bytes" (their words: within one
+    // tier smaller first; and the language gate at scripts/check-seat-language-ranking.mjs).
+    || qualityCore.tierOrderCompare(a, b));
   if (process.env.PLAY_DEBUG) {
+    const seenLink = seatLinkMbps();
     log('PLAY QUEUE', identity, queue.length + ' seats: '
       + queue.map((s) => (s._addon || '?') + '/' + rankDown(s) + '/' + fitRank(s)
-        + ':' + String(labelOf(s)).slice(0, 22)).join(' | ').slice(0, 700));
+        + ':' + String(labelOf(s)).slice(0, 22)).join(' | ').slice(0, 700)
+      // Which number ordered this walk, so "why did the 2160p lose" is answered from the log rather than
+      // argued about. Copies demoted by the margin are never tried, so they never appear in tried[].
+      + ' | link=' + (seenLink == null ? 'unknown' : seenLink.toFixed(2))
+      + ' fits-under=' + (seenLink == null ? '?' : (seenLink * fitCeiling).toFixed(2))
+      // Which languages this household asked for and how many of these seats actually carry them, so
+      // "why did the 1080p lose" is answered from the line too. Unprobed copies are counted as unknown
+      // rather than as missing.
+      + ' | langs=' + (wantLang.length ? wantLang.join(',') : 'none-asked')
+      // Both counts, because they answer different questions: how many seats satisfy the request at all,
+      // and how many satisfy its FIRST rung - the difference between the two is exactly the set-vs-order
+      // bug this rule used to have, and it is the number to read when a household's fallback language wins.
+      + ' carry=' + (wantLang.length ? anyRungCarries(queue) : 0)
+      + '/' + probedCopies(queue).length
+      + ' carry-first=' + (wantLang.length ? firstRungCarries(queue) : 0)
+      + '/' + probedCopies(queue).length);
   }
   // An explicit copy is the only copy this press may start: "try this copy" is a person's decision,
   // and the answer is either that copy or an honest refusal. Copies past the first seats are only
   // woken by an automatic walk.
   const spare = explicit ? [] : ranked.slice(PLAY_MAX_TRIES)
-    .sort((a, b) => (rankDown(a) - rankDown(b)) || (fitRank(a) - fitRank(b)));
+    .sort((a, b) => readyPriority(a, b) || directPriority(a, b) || hlsPriority(a, b) || hlsAudioPriority(a, b) || (rankBase(a) - rankBase(b))
+      || (langSeat(a) - langSeat(b))
+      || (HOLD_BONUS_ORDER === 'after-lang' ? (holdSeat(a) - holdSeat(b)) : 0)
+      || (fitRank(a) - fitRank(b))
+      || (HOLD_BONUS_ORDER === 'after-fit' ? (holdSeat(a) - holdSeat(b)) : 0)
+      || qualityCore.tierOrderCompare(a, b));
 
   const deadline = Date.now() + PLAY_TOTAL_BUDGET_MS;
+  // Exact packs begin resolving together. Allow one shared metadata window while HLS opens and keep
+  // the rest of the Play budget for bytes. Each cold alias must not spend another 2.5 seconds.
+  const episodeMetadataDeadline = verifiedEpisodes.length ? Date.now() + 4000 : null;
   const tried = [];
   // A torrent only becomes an address the TV can open through a P2P gateway or a paid resolver. With
   // both off, a torrent seat is a press this hub cannot finish, and a magnet is not a stream: the
   // walk must not spend its seconds on copies whose only possible answer is a "warming" that will
   // never warm. Keep the best magnet for clients that do own an engine, and for the log.
   const canServeTorrents = gateway.MODE === 'http' || debrid.ready();
+  // A client that owns an engine does not need this hub to serve the swarm: it can be handed the magnet.
+  // This is only ever the case when the hub itself cannot serve one, so every press on a hub with a
+  // gateway or a debrid account keeps the answer it has always given, measurement included.
+  const canTakeTorrents = clientEngine && !canServeTorrents;
+  const hasTorrentFallback = !explicit && (canServeTorrents || canTakeTorrents)
+    && queue.some((s) => s.kind === 'torrent');
+  let deferredHls = false;
+  let walkTimedOut = false;
   let magnetOnly = null; // the best torrent copy when this hub has no way to hand one over
   let mintedTries = 0; // how many minted links this press has actually had to check
   // What this response adds to the source's own reasoning: the container it chose and why, and whether
   // the engine is the one holding the copy back. Appended to `source.why` at the end, never replacing it.
   const extraWhy = [];
   let out = null;
+  let vodInput = null;
   let lastResort = null; // a torrent the gateway could not serve: unplayable here, fine on an engine client
   let slowGateway = null; // a gateway link that resolved but has not proved it can carry this file
   let tooSlow = null; // a gateway link that produced bytes, just not fast enough for this file
   let coldEngine = 0; // copies the engine has not read yet this press
+  let reseated = 0;   // times this press has cut in a live copy after the engine went cold on two
+
+  const hlsDeadline = hasTorrentFallback ? deadline - PLAY_TORRENT_FALLBACK_MS : deadline;
+  const mintCopy = (cand, addon, cutoff, cached = false) => {
+    const tube = addon.id === 'kids-yt';
+    const mintOpts = tube ? { maxHeight: Math.min(profileHeight, Number(opts.displayMaxHeight) || 720),
+      reprobe: opts.reprobe === true } : { cached };
+    return withBudget(Promise.resolve().then(() => addon.play(streamAddress(cand), cand, mintOpts)),
+      Math.max(1, Math.min(tube ? PLAY_TOTAL_BUDGET_MS : META_BUDGET_MS, cutoff - Date.now())), null, 'play ' + addon.id);
+  };
+  const requestedHlsAudio = remux.streamIndex(opts.audio, 'a');
+  const hlsAudioSelection = container === 'mp4' && nativeVodHls ? {
+    trackId: requestedHlsAudio == null ? null : 'a:' + requestedHlsAudio,
+    languages: typeof opts.audio === 'string' && /^[a-z]{2,3}$/i.test(opts.audio)
+      ? [media.langOf(opts.audio), ...prefAudio] : prefAudio,
+    languageOf: media.langOf,
+    maxHeight: Math.min(profileHeight, Number(opts.displayMaxHeight) || 2160),
+    maxBitrateMbps: playPrefs.maxBitrateMbps,
+  } : null;
+  const prepareHls = (target, cutoff) => hlsSource.prepare(target.url, target.headers || {},
+    Math.max(100, Math.min(PLAY_HLS_OPEN_MS, cutoff - Date.now())), upstreamAdaptation, true,
+    hlsAudioSelection);
+
+  // Validate a bounded set of VOD alternatives concurrently. The walk still considers results in
+  // preference order, so a quick English copy doesn't leapfrog one carrying the preferred Hindi audio.
+  const hlsOpenings = new Map();
+  if (autoOpening && !queue.some(readyToOpen)) {
+    const eligible = queue.filter(viableHlsOpening).slice(0, PLAY_HLS_PARALLEL);
+    for (const cand of eligible) {
+      const addon = addonOf(cand);
+      if (typeof addon?.play !== 'function') continue;
+      const cutoff = Math.min(hlsDeadline, Date.now() + PLAY_HLS_OPEN_MS);
+      const opening = (async () => {
+        let target = await mintCopy(cand, addon, cutoff, true);
+        if (!target?.url || target.kind !== 'hls') return { target };
+        try {
+          return { target, input: await prepareHls(target, cutoff) };
+        } catch (error) {
+          const status = readahead.originRefusal(error.message);
+          if (![401, 403, 404, 410].includes(status) || cutoff - Date.now() < 400) return { target, error };
+          // The current discovery result can contain an expired link. Re-mint just this rendition.
+          const fresh = await mintCopy(cand, addon, cutoff);
+          if (!fresh?.url || fresh.url === target.url || fresh.kind !== 'hls') return { target, error };
+          target = fresh;
+          try { return { target, input: await prepareHls(target, cutoff) }; }
+          catch (refused) { return { target, error: refused }; }
+        }
+      })();
+      hlsOpenings.set(cand, opening.catch((error) => ({ target: null, error })));
+    }
+  }
 
   /**
    * The optional paid resolver, tried before the gateway. It only ever *adds* an answer: disabled, slow
@@ -3173,7 +4562,7 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
    * smaller than a Play press, so a provider that is thinking cannot spend the time the gateway needs.
    */
   const tryDebrid = async (o, cand) => {
-    if (!debrid.ready()) return null;
+    if (cand._exactEpisode || !debrid.ready()) return null;
     const isTorrent = cand.kind === 'torrent' || /^magnet:/i.test(String(o.url || ''))
       || /^[a-fA-F0-9]{40}$/.test(String(o.infoHash || ''));
     const isHoster = cand.kind === 'hoster' || o.kind === 'hoster' || debrid.isHosterUrl(o.url);
@@ -3221,15 +4610,53 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
     return value;
   };
 
+  for (const copy of unusable) tried.push(labelOf(copy) + ': this file has an unreadable video header');
+  const resolvedTorrentFiles = new Set();
   let labelOverride = null; // set when a named pick plays despite its own release name
   let reminted = false; // one throw-away of the cached stream answer per play press
   const walkAt = Date.now();
-  for (const cand of queue) {
+  let windowsPaid = 0; // timed measurement windows this press has paid for
+  let deadMeasured = false; // this press already measured a copy at ~0 bytes — stop paying for more
+  for (let seat = 0; seat < queue.length; seat++) {
+    // The parallel warm may have filled a source while the first provider was answering.
+    const readySeat = queue.findIndex((copy, i) => i >= seat && readyToOpen(copy));
+    if (readySeat > seat) [queue[seat], queue[readySeat]] = [queue[readySeat], queue[seat]];
+    else if (readySeat < 0) {
+      const readySpare = spare.findIndex(readyToOpen);
+      if (readySpare >= 0) [queue[seat], spare[readySpare]] = [spare[readySpare], queue[seat]];
+    }
+    const cand = queue[seat];
     clock.counts.tries++;
     const addon = addonOf(cand);
     if (!addon || typeof addon.play !== 'function') continue;
+    // A short zero-byte sample cannot rule out an open reader. Keep it eligible until the full
+    // startup allowance has passed, and always reconsider it when the reader gains usable bytes.
+    const silent = recentNoByte(cand);
+    if (!explicit && silent && silent.streak >= PLAY_NOBYTE_TRIES
+        && silent.at - silent.since >= PLAY_SWARM_STARTUP_MS) {
+      tried.push(labelOf(cand) + ': no bytes across recent attempts');
+      continue;
+    }
     const left = deadline - Date.now();
-    if (left <= 0) { tried.push('out of time after ' + queue.indexOf(cand) + ' tries'); break; }
+    if (left <= 0) {
+      walkTimedOut = true;
+      tried.push('out of time after ' + queue.indexOf(cand) + ' tries');
+      break;
+    }
+    const hlsKey = hlsKeyFor(cand);
+    const copyDeadline = hlsKey ? hlsDeadline : deadline;
+    if (hlsKey && !explicit) {
+      const recent = recentHlsFailures.get(hlsKey);
+      if (recent && recent.until > Date.now()) {
+        tried.push(labelOf(cand) + ': ' + recent.message + ' (recent attempt)');
+        continue;
+      }
+      if (!hlsOpenings.has(cand) && Date.now() + 400 > copyDeadline) {
+        deferredHls = true;
+        tried.push(labelOf(cand) + ': reserved time for the other copies');
+        continue;
+      }
+    }
     // The label tests, run BEFORE paying for the mint. Asking an aggregator for an address costs
     // ~3 s per copy on this hub, and the copy it mints is the one its label already named: when the
     // label states another programme the mint is spent and the rejection is certain. Measured live:
@@ -3237,32 +4664,34 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
     // then threw away. An explicit Quality-menu pick still pays the mint first (it may play despite
     // an odd release name), and every test below is re-applied to the minted copy unchanged.
     const liveChannel = kept.type === 'channel' || !!kept.live;
-    const named = wanted && ((wanted.id && String(cand.id) === String(wanted.id))
-      || (wanted.label && labelOf(cand) === wanted.label));
+    const named = wanted && (wanted.id ? String(cand.id) === String(wanted.id)
+      : wanted.label && labelOf(cand) === wanted.label);
+    const release = releaseLabelOf(cand);
     if (!named && !liveChannel) {
-      if (labelNamesOtherTitle(labelOf(cand), kept.title)) {
+      if (labelNamesOtherTitle(release, kept.title)) {
         tried.push(labelOf(cand) + ': its name is another title');
         log('PLAY WRONG TITLE', identity, labelOf(cand), kept.title);
         continue;
       }
-      if (!episodeInLabel(labelOf(cand), ep)) {
+      if (!episodeInLabel(release, ep)) {
         tried.push(labelOf(cand) + ': its name is another episode');
         log('PLAY WRONG EPISODE', identity, labelOf(cand), ep ? ('S' + ep.season + 'E' + ep.episode) : '?');
         continue;
       }
-      if (!statesTheEpisode(labelOf(cand), ep) && nameIsntTheTitle(labelOf(cand), kept.title)) {
+      if (!statesTheEpisode(release, ep) && nameIsntTheTitle(release, kept.title)) {
         tried.push(labelOf(cand) + ': its name is not ' + (kept.title || 'this title'));
         log('PLAY LABEL MISMATCH', identity, labelOf(cand), kept.title);
         continue;
       }
     }
-    const o = await clock.time('mint', () => withBudget(
-      Promise.resolve().then(() => addon.play(cand._streamId || kept.streamId || identity, cand)),
-      Math.min(META_BUDGET_MS, left), null, 'play ' + addon.id));
+    const prepared = hlsOpenings.has(cand)
+      ? await clock.time('HLS opening', () => hlsOpenings.get(cand)) : null;
+    const o = prepared ? prepared.target : await clock.time('mint', () => mintCopy(cand, addon, copyDeadline));
     if (!o || !o.url) {
       // The addon named this copy and then had no address for it. Saying which addon is the whole
       // diagnosis: one aggregator whose mint endpoint is failing looks nothing like a dead internet.
       tried.push(labelOf(cand) + ': no play target from ' + addon.id);
+      if (hlsKey && !explicit) rememberHlsFailure(hlsKey, 'no play target from ' + addon.id);
       log('PLAY NO TARGET', identity, addon.id, labelOf(cand));
       continue;
     }
@@ -3271,14 +4700,14 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
     // A live channel's "label" is a quality ("576p stream"), not a release name. The film title
     // guard does not apply: it rejected every channel whose label was not its name, which was most
     // of the wall. Identity is the channel; the variants are its feeds.
-    const otherTitle = liveChannel ? false : labelNamesOtherTitle(labelOf(cand), kept.title);
+    const otherTitle = liveChannel ? false : labelNamesOtherTitle(release, kept.title);
     // The episode number the file states about itself is a fact about the copy, and it is the strongest
     // one an aggregator's release name offers. "Titan VII - S01E01 Direct MP4" asked for as S01E01 is
     // the right episode under a house name, so it is not treated as another film. A label that claims a
     // different title in parentheses still is.
-    const rightEpisode = !liveChannel && statesTheEpisode(labelOf(cand), ep);
+    const rightEpisode = !liveChannel && statesTheEpisode(release, ep);
     const mislabeled = liveChannel ? false
-      : (rightEpisode ? false : nameIsntTheTitle(labelOf(cand), kept.title));
+      : (rightEpisode ? false : nameIsntTheTitle(release, kept.title));
     // A person who named this copy in the Quality menu outranks an odd release name: providers
     // mislabel real copies, and the better-quality one is often exactly the odd-named file. That
     // grace does NOT extend to a copy whose own name (or SxxEyy) is a different programme: an
@@ -3289,7 +4718,7 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
       log('PLAY WRONG TITLE', identity, labelOf(cand), kept.title);
       continue;
     }
-    if (!liveChannel && !episodeInLabel(labelOf(cand), ep)) {
+    if (!liveChannel && !episodeInLabel(release, ep)) {
       tried.push(labelOf(cand) + ': its name is another episode');
       log('PLAY WRONG EPISODE', identity, labelOf(cand), ep ? ('S' + ep.season + 'E' + ep.episode) : '?');
       continue;
@@ -3302,6 +4731,19 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
     if (mislabeled && named) {
       labelOverride = labelOf(cand);
       log('PLAY LABEL OVERRIDE', identity, labelOf(cand), kept.title);
+    }
+
+    if (o.opaqueMedia) {
+      const measured = autoDirectOpening ? probe.peek(o.url, o.headers)
+        : await withBudget(measureDirectMedia(o.url, o.headers, PLAY_DIRECT_OPEN_MS, opts.reprobe),
+          Math.max(1, Math.min(PLAY_DIRECT_OPEN_MS, deadline - Date.now())), null, 'opaque media');
+      if ((ep && cand._streamId !== kept.streamId) || !verifiedDirectMedia(measured, kept, ep)) {
+        tried.push(labelOf(cand) + ': ' + (measured?.error || 'media for this title could not be verified'));
+        continue;
+      }
+      o.probe = measured;
+      o.checked = true;
+      if (measured.mediaFormat === 'hls') o.kind = 'hls';
     }
 
     // Debrid first: a magnet or a hoster link becomes ordinary HTTP and skips the swarm entirely. If it
@@ -3321,11 +4763,44 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
       // accepted here because it answers instantly and "succeeds", and the TV's player then sniffed an
       // HTML page and reported a corrupt file: that is the whole of "error playing any movie/series".
       // These links belong on the title page as "Watch on <service>", never behind the Play button.
-      if (o.link === true || o.kind === 'link' || o.needsProxy === true) {
+      if (o.link === true || o.kind === 'link') {
         tried.push(labelOf(cand) + ': a service page, not a stream');
         continue;
       }
-      if (rankDown(cand) && queue.length > 1) {
+      if (hlsKey && o.kind === 'hls') {
+        try {
+          if (prepared?.error) throw prepared.error;
+          const input = prepared?.input || await clock.time('HLS source', () => prepareHls(o, copyDeadline));
+          if (kept.type === 'movie' && Number(kept.durationMs) > 0
+              && !fingerprint.matches(kept.durationMs, input.durationMs) && !explicit) {
+            tried.push(labelOf(cand) + ': the playlist duration does not match this film');
+            continue;
+          }
+          input.publish();
+          o.url = input.path;
+          o.headers = {};
+          o.mode = 'hls-source';
+          o.durationMs = input.durationMs;
+          vodInput = input;
+          o.checked = true;
+          recentHlsFailures.delete(hlsKey);
+          out = o;
+          source = cand;
+          break;
+        } catch (error) {
+          // The native player can open the original manifest when it requires features the relay does not handle.
+          if (!(nativeClient && error instanceof hlsSource.UnsupportedPlaylist)) {
+            const message = error.message || 'HLS opening timed out';
+            tried.push(labelOf(cand) + ': ' + message);
+            if (!explicit && !(error instanceof hlsSource.UnsupportedPlaylist)) {
+              rememberHlsFailure(hlsKey, message);
+            }
+            log('PLAY HLS SKIP', identity, labelOf(cand), message);
+            continue;
+          }
+        }
+      }
+      if (!o.opaqueMedia && rankDown(cand) && queue.length > 1) {
         const down = (cand.probe && cand.probe.error) || 'no bytes';
         tried.push(labelOf(cand) + ': measured down (' + down + ')');
         // Keep the least demanding down copy as the fallback, not the first one met: the rungs of an
@@ -3350,7 +4825,8 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
       // kind of answer it is. One short ranged read, and a refusal walks the ranking instead of handing
       // the player an HTML page. Cached measurements are trusted above (mintedRefusal reads them first),
       // so a link the hub already probed never waits here.
-      if (mintedTries < 1 + PLAY_VALIDATE_RETRIES) {
+      if (!o.opaqueMedia && !(addon.id === 'kids-yt' && o.progressiveMp4 && o.probe?.ok === true)
+          && mintedTries < 1 + PLAY_VALIDATE_RETRIES) {
         mintedTries++;
         const refusal = await mintedRefusal(o, deadline);
         if (refusal) {
@@ -3423,8 +4899,11 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
       // extra sockets per zap against an IPTV host that reads them as abuse, and the bytes it parks
       // in RAM are dead weight — the answer hands the origin URL to the screen directly (out.live).
       // probePass is the only live check the picker needs; it already GETs the manifest.
-      const directOn = readahead.cfg().direct && kept.type !== 'channel' && !o.live
+      const measuredOpening = o.opaqueMedia && o.probe.seekable && o.probe.rateReliable
+        && o.probe.kbps >= ((needDirect || 1) * speedBar * 1000);
+      const directOn = readahead.cfg().direct && kept.type !== 'channel' && !o.live && o.kind !== 'hls'
         && opts.fast !== true
+        && !measuredOpening
         && cand._noCushion !== true
         && /^https?:\/\//i.test(String(o.url || ''));
       if (directOn) {
@@ -3547,6 +5026,25 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
       // gateway here returns "gateway off" and leaves a magnet as the fallback, which the next
       // branch then reports as "still warming" — true for nobody, since nothing is warming. Record
       // the fact once per copy and keep the best magnet for the terminal answer below.
+      //
+      // A screen that said it runs its own engine is the whole exception, and it is answered here
+      // rather than at the end of the walk: the seat the ranking already gave this copy is honoured,
+      // and the magnet goes back as a 200 in `client-torrent` mode instead of a refusal. It is the same
+      // copy a hub with a gateway would have pushed through that gateway, because nothing re-ranks on
+      // the way out — the walk reached this one first, and the first seat is the household's order.
+      if (canTakeTorrents) {
+        const handed = handToClientEngine(o, cand, ep);
+        if (handed) {
+          tried.push(labelOf(cand) + ": fetched by this device's own peer-to-peer engine");
+          extraWhy.push('peer-to-peer: this screen is fetching the swarm itself; this hub chose the copy and named it');
+          log('PLAY CLIENT TORRENT', identity, labelOf(cand), 'hash=' + handed.hash.slice(0, 12),
+            'trackers=' + handed.trackers.length, 'seat=' + (queue.indexOf(cand) + 1) + '/' + queue.length);
+          out = handed; source = cand; break;
+        }
+        // The mint stated no hash this client could look up — a base32 btih, or a hoster link filed as a
+        // torrent. Say which, instead of the generic refusal or a warming nobody is waiting on.
+        tried.push(labelOf(cand) + ': its magnet states no hash a client engine can resolve');
+      }
       tried.push(labelOf(cand) + ': a torrent, and this hub has no P2P gateway or debrid account to serve it');
       if (!magnetOnly || fallbackNeed(cand) < fallbackNeed(magnetOnly.cand)) magnetOnly = { o, cand };
       o.checked = true;
@@ -3571,9 +5069,9 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
         // most likely to play: measured on a cold episode, three copies handed two and a half seconds
         // each produced three failures and a 24 s press, while the metadata the engine was fetching
         // arrived a second or two after the last one gave up.
-        budgetMs: Math.max(1200, Math.min(
-          queue.indexOf(cand) === 0 ? 4000 : 2500,
-          deadline - Date.now() - 1200)),
+        budgetMs: episodeMetadataDeadline === null
+          ? Math.max(1200, Math.min(queue.indexOf(cand) === 0 ? 4000 : 2500, deadline - Date.now() - 1200))
+          : Math.max(0, Math.min(episodeMetadataDeadline - Date.now(), deadline - Date.now() - 1200)),
         // A season pack is one torrent holding the whole season. The engine has to be told which file
         // inside it this press means, or the biggest file wins and a Play on S01E04 plays S01E01.
         want: ep ? { season: ep.season, episode: ep.episode } : null },
@@ -3584,13 +5082,60 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
       // torrent whose metadata never resolved and an addon that never gave us a hash.
       tried.push(labelOf(cand) + ': ' + r.reason);
       if (gateway.MODE === 'http') log('GATEWAY MISS', identity, r.reason);
+      if (r.code === 'episode-missing') continue;
       o.mode = 'direct';
-      if (!lastResort || fallbackNeed(cand) < fallbackNeed(lastResort.cand)) lastResort = { o, cand };
+      if (!cand._exactEpisode && (!lastResort || fallbackNeed(cand) < fallbackNeed(lastResort.cand))) {
+        lastResort = { o, cand };
+      }
       // One cold copy is a fact about that copy. Two of them is a fact about this press: the engine is
       // behind on the swarms and asking it about a third, fourth and fifth torrent in turn is how a
       // 24 s press with nothing to show for it happens. Stop, answer honestly, and let the engine
       // catch up on the conversations this press already started — the client's retry lands on them.
       if (/metadata still arriving|has not read this copy/.test(r.reason)) coldEngine++;
+      // Two cold copies is a fact about this press: the engine is behind on these swarms and asking it about
+      // a third and fourth in turn is how a 24 s press with nothing to show for it happens. It is not a
+      // licence to quit while the queue still holds a copy somebody says is alive. Measured on
+      // `imdb:tt7526136`: the walk stopped here with four copies untried — one of them stating 3,340 seeders
+      // for the same film — because the two seats that had just gone cold were chosen on quality alone. So
+      // the live seat is cut in ahead of the remaining cold ones, once per press, inside the deadline; the
+      // conversations this press already started keep warming for the client's retry either way.
+      const next = queue.indexOf(cand) + 1;
+      const ahead = queue.slice(next);
+      if (coldEngine >= 2 && ahead.length && deadline - Date.now() > 1200) {
+        // The cold limit applies to metadata waits. An exact episode file already resolved by
+        // prewarming can be measured immediately. A resident pack's file list is also available
+        // after a Hub restart, even before this process caches the episode file it needs.
+        const remaining = [...ahead, ...spare];
+        const prepared = remaining.find((copy) => {
+          const file = engineInfo(copy);
+          return file && !gateway.isCold(file.hash) && !recentNoByte(copy);
+        }) || remaining.find((copy) => engineHeld(copy)?.files > 0 && !gateway.isCold(torrentHash(copy)));
+        if (prepared) {
+          if (ahead.includes(prepared)) queue.splice(queue.indexOf(prepared), 1);
+          else {
+            spare.splice(spare.indexOf(prepared), 1);
+            spare.unshift(queue.pop());
+          }
+          queue.splice(next, 0, prepared);
+          continue;
+        }
+      }
+      const live = ahead.filter((s) => heldNow(s) || Number(seedersOf(s)) >= PLAY_LIVE_SEEDERS)
+        .sort((a, b) => ((heldNow(b) ? 1 : 0) - (heldNow(a) ? 1 : 0))
+          || ((Number(seedersOf(b)) || 0) - (Number(seedersOf(a)) || 0)));
+      if (coldEngine >= 2 && live.length && reseated < 1 && deadline - Date.now() > 2500) {
+        reseated++;
+        const pick = live[0];
+        const at = queue.indexOf(cand);
+        queue.splice(queue.indexOf(pick), 1);
+        queue.splice(at + 1, 0, pick);
+        log('PLAY WALK RESEATED', identity, 'cold=' + coldEngine,
+          'untried=' + (queue.length - at - 1),
+          'next=' + String(labelOf(pick)).slice(0, 34),
+          'seeders=' + (seedersOf(pick) == null ? '?' : seedersOf(pick)),
+          'engine=' + (heldNow(pick) ? 'holds' : 'cold'));
+        continue;
+      }
       if (coldEngine >= 2 && queue.indexOf(cand) < queue.length - 1) {
         tried.push('the engine is still reading two copies, so the walk stopped and left it catching up');
         log('PLAY COLD ENGINE', identity, coldEngine + ' copies not read yet',
@@ -3599,10 +5144,27 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
       }
       continue;
     }
+    const fileKey = noByteKey(r);
+    if (resolvedTorrentFiles.has(fileKey)) {
+      tried.push(labelOf(cand) + ': same torrent file as a copy already checked');
+      continue;
+    }
+    resolvedTorrentFiles.add(fileKey);
+    if (!nativeClient && remux.openingFailed(r)) {
+      tried.push(labelOf(cand) + ': this file has an unreadable video header');
+      continue;
+    }
     o.mode = 'gateway';
     o.magnet = o.url; // kept: a client with its own engine plays the magnet, and a warming answer falls back to it
     o.url = r.url;
     o.torrent = { hash: r.hash, fileId: r.fileId, fileName: r.fileName, fileSize: r.fileSize, seeders: r.seeders };
+    // A copy that is streaming has peers, whatever the add-on said when nobody had looked recently. If this
+    // press counted them from the engine, that number is both newer and truer than the shelf's zero, and a
+    // viewer reading "0 seeders" under a moving picture reasonably concludes it is about to stop.
+    if (o.torrent.seeders == null || o.torrent.seeders === 0) {
+      const n = Number(seedersOf(cand));
+      if (Number.isFinite(n) && n > 0) o.torrent.seeders = n;
+    }
     // The engine's seeder count is read seconds after the torrent is added, before the swarm has had a
     // chance to connect, so a zero there proves nothing. The number the addon states — Torrentio writes
     // it into every stream — is the one that predicts whether a copy can play.
@@ -3639,6 +5201,56 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
     const needs = ranking.estimateMbps(
       Number(r.fileSize) > 0 && (!Number(cand.sizeBytes) || Number(r.fileSize) < Number(cand.sizeBytes))
         ? { ...cand, sizeBytes: Number(r.fileSize) } : cand, kept);
+    // A window this hub already timed on this file counts as an answer about it, briefly. The copy stays on
+    // the list and stays last-resort-eligible exactly as a slow one does; what is skipped is spending
+    // another second of the viewer's patience re-timing a number that has not had time to change. When this
+    // is the only copy left standing — the usual shape of a torrentio movie once the size cap and language
+    // rules have spoken — the skip applies only while the buffer still holds that file open, because an open
+    // reader is live evidence and a closed one could have been re-added to a different swarm.
+    let memo = recallRate({ hash: r.hash, fileId: r.fileId });
+
+    // A memo older than the moment this copy became known to the engine measured a cold path that no longer
+    // exists: the gateway has since pulled it in, its reader may be open, and its swarm is a different one.
+    // The TTL is only a backstop for the case where nothing tells us sooner -- one press must not be steered
+    // away from a prepared copy by a measurement taken before it was prepared.
+    const preparedWhen = gateway.preparedAt(r.hash);
+    if (memo && preparedWhen && memo.at < preparedWhen) {
+      log('PLAY RATE MEMO DROPPED', identity, labelOf(cand), 'mbps=' + memo.mbps.toFixed(2),
+        'measured=' + Math.round((Date.now() - memo.at) / 1000) + 's ago',
+        'prepared=' + Math.round((Date.now() - preparedWhen) / 1000) + 's ago — using current evidence for the newly prepared copy');
+      rateMemory.delete(noByteKey({ hash: r.hash, fileId: r.fileId }));
+      memo = null;
+    }
+    const opening = openingBuffer(r);
+    if (memo && !explicit && !opening?.deep && Number.isFinite(needs) && memo.mbps < needs * GATEWAY_FIT
+      && (queue.length > 1 || heldNow(cand))) {
+      tried.push(labelOf(cand) + ': timed ' + memo.mbps.toFixed(1) + ' Mbps '
+        + Math.round((Date.now() - memo.at) / 1000) + 's ago against the ~' + needs.toFixed(1)
+        + ' Mbps this file needs — not re-timed while that answer still stands');
+      log('PLAY RATE MEMO', identity, labelOf(cand), 'mbps=' + memo.mbps.toFixed(2),
+        'need=' + needs.toFixed(1), 'age=' + Math.round((Date.now() - memo.at) / 1000) + 's');
+      o.checked = true;
+      o.slow = true;
+      o.measuredMbps = Number(memo.mbps.toFixed(2));
+      o.neededMbps = Number(needs.toFixed(2));
+      slowGateway = slowGateway || { o, cand };
+      continue;
+    }
+    // One press may not spend the viewer’s whole patience timing every copy. After this much measuring,
+    // and at least one window actually paid, the copies still unjudged keep their seat in Quality and are
+    // named in tried[] — the walk simply stops opening new windows over them.
+    if (windowsPaid >= 1 && clock.counts.tries > 1
+      && Date.now() - walkAt > PLAY_MEASURE_BUDGET_MS
+      && !deadMeasured) {
+      tried.push(labelOf(cand) + ': not timed in this press — ' + windowsPaid
+        + ' other ' + (windowsPaid === 1 ? 'copy was' : 'copies were')
+        + ' measured and this press has spent its ' + PLAY_MEASURE_BUDGET_MS + 'ms of measuring');
+      o.checked = true;
+      o.slow = true;
+      o.neededMbps = Number.isFinite(needs) ? Number(needs.toFixed(2)) : null;
+      slowGateway = slowGateway || { o, cand };
+      continue;
+    }
     // The engine has recently failed to answer for this torrent at all. Asking it again on the very next
     // press spends the viewer's whole patience budget finding that out again, so while any other copy is
     // on the list this one waits for its turn.
@@ -3652,15 +5264,60 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
       continue;
     }
     let m = null;
+    // A copy this engine has prepared *and* this hub's cushion is already full of needs no re-timing.
+    // The sustain window below always waits out its budget watching bytes that landed before the press
+    // began: measured on the same fixture, an unopened copy answered in 10,336 ms and the same copy after
+    // warming in 1,537 ms, and the difference was not the swarm - it was four seconds of standing still in
+    // front of bytes already sitting in RAM. Skipping is only free when the bytes are demonstrably there
+    // right now, so all of these have to hold: the gateway does not consider this torrent cold and
+    // readahead says this exact hash:fileId is holding a full pre-roll and has not starved. A slow
+    // window or rate memo only yields to a longer opening. A full pre-roll uses the byte cushion it
+    // promises (cfg().preMB, named in bytes) or the seconds of playback that cushion already covers
+    // (cfg().preSec), whichever the copy satisfies - a primed copy holds 24 MB, under the byte floor and
+    // over a minute of a 3 Mbps film, which is why the seconds rule is what makes a title page's warm
+    // count. The safety net for getting this wrong is not a measurement but the byte deadline the panel
+    // enforces (core/StallBudget.kt): a source that promises and delivers nothing is failed over inside
+    // 15 s, not two minutes.
+    const buffered = opening?.stats || readahead.statsFor({ hash: r.hash, fileId: r.fileId });
+    const readyVia = opening?.via;
+    const memoSaysSlow = !!(memo && Number.isFinite(needs) && memo.mbps < needs * GATEWAY_FIT);
+    if (!frozen && opening && (!memoSaysSlow || opening.deep)) {
+      m = { ok: true, cached: true, mbps: buffered.mbps, real: false, bytes: 0, ms: 0,
+        bufferedMB: buffered.bufferedMB, preparedBuffered: true };
+      clock.mark('measure', 0);
+      log('PLAY SEAT', identity, labelOf(cand), 'evidence=prepared-buffered', 'lookMs=0',
+        'via=' + readyVia, 'bufferedMB=' + buffered.bufferedMB,
+        'bufferedSec=' + (buffered.bufferedSec == null ? '?' : buffered.bufferedSec),
+        'readyFloorMB=' + readyFloorMB.toFixed(0), 'readySec=' + readySec,
+        'need=' + (needs == null ? '?' : needs.toFixed(1)),
+        'lastMbps=' + (buffered.mbps == null ? 'never' : buffered.mbps.toFixed(1)));
+      tried.push(labelOf(cand) + ': the engine holds it and ' + buffered.bufferedMB
+        + ' MB are already in this hub\u2019s buffer \u2014 seated without re-timing a number that has not had time to change');
+    } else {
+      if (buffered) log('PLAY SEAT HELD', identity, labelOf(cand),
+        'why=' + (!heldNow(cand) ? 'engine-not-holding' : memoSaysSlow ? 'memo-says-slow'
+          : buffered.starved ? 'starved' : (buffered.slowRun > 0 ? 'slow-run'
+            : 'buffered-' + buffered.bufferedMB + 'MB/' + (buffered.bufferedSec == null ? '?' : buffered.bufferedSec)
+              + 's-under-ready-' + readyFloorMB.toFixed(0) + 'MB-or-' + readySec + 's')),
+        'bufferedMB=' + buffered.bufferedMB, 'need=' + (needs == null ? '?' : needs.toFixed(1)));
     // Before measuring, give this file the torrent's whole pipe: the title page's warm, an earlier
     // press and this one can all be holding readers on the same torrent at different files, and a
     // sample taken while the swarm is feeding those sees nothing arrive and calls a working copy dead.
     try { readahead.dropSiblings(r.hash, r.fileId, 'this file is being measured now'); }
     catch (e) { /* nothing open is nothing to close */ }
-    const buf = readahead.acquire({ hash: r.hash, fileId: r.fileId });
+    // Read this copy from where the gateway says it lives, not from the address in the environment. With
+    // GATEWAY=auto this hub spawned an engine of its own on a random port while TORR_URL still named the
+    // one it had been told to probe; the sample and the pre-roll then read a host that refused every
+    // connection, reported zero bytes press after press, and the picker buried a copy that streams fine.
+    const engBase = String((gateway.status() || {}).engine || '').replace(/\/+$/, '');
+    const buf = readahead.acquire({
+      hash: r.hash, fileId: r.fileId,
+      engineUrl: engBase ? gateway.enginePlayUrl(r.hash, r.fileId) : r.url,
+    });
     if (buf) {
       readahead.noteNeed({ hash: r.hash, fileId: r.fileId }, needs);
       const susAt = Date.now();
+      windowsPaid++;
       m = await readahead.sustain(buf, {
         needMbps: needs,
         // The head of the file, not the byte the resume sits on: the same lesson the direct path
@@ -3688,6 +5345,9 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
       const p = await probe.probeUrl(r.url, o.headers || {}, {
         timeoutMs: Math.max(800, Math.min(GATEWAY_DELIVER_MS, deadline - Date.now())),
         force: true,
+        // A torrent copy's URL is the hub's own engine on loopback — hub-minted, and the thing the play
+        // walk exists to measure. Only an address on the engine allowlist may be loopback here.
+        allowLoopback: engineTarget(r.url),
       });
       clock.mark('measure', Date.now() - probeAt);
       // A sample that arrived faster than it can be timed is a floor, not a rate — and a floor taken out
@@ -3704,6 +5364,11 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
         probe: p,
       };
     }
+    }
+    if (!nativeClient && remux.openingFailed(r)) {
+      tried.push(labelOf(cand) + ': this file has an unreadable video header');
+      continue;
+    }
     if (m && m.ok === false) {
       tried.push(labelOf(cand) + ': engine served nothing (' + m.error + ')');
       // A gateway link that was merely slow still beats a magnet on a TV that has no engine of its
@@ -3714,7 +5379,9 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
       extraWhy.push('you chose this copy; the engine has not served a byte of it yet, so it may start cold');
     }
     const got = m && Number.isFinite(m.mbps) ? m.mbps : null;
-    const rateIsReal = !!m && !!m.real && got != null;
+    // A zero-byte window cannot pass the rate comparison when the copy has no bitrate estimate.
+    // Send it through the existing cold-copy path so the next source still gets a turn.
+    const rateIsReal = !!m && !!m.real && got != null && (m.bytes > 0 || needs > 0);
     if (m && m.cached) {
       // The cushion is already full of this copy, so it is sitting on a fast server — the one advantage a
       // paid caching service sells, arrived at with RAM instead of money. Nothing left to measure.
@@ -3725,6 +5392,58 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
       clearNoByte({ hash: r.hash, fileId: r.fileId });
     } else if (rateIsReal) {
       swarmMbps = swarmMbps ? swarmMbps * 0.6 + got * 0.4 : got;
+      // A low verdict that the measurement itself disproved. The rule above takes the WORST window on
+      // purpose (a hub that measured the average played a copy that stalled 30 s in, and its viewer paid
+      // for that reading), but a swarm does not deliver evenly: it bursts its whole head into window one
+      // and then waits on the pieces the remaining windows were hoping for. When the burst landed in the
+      // cushion the seconds it bought now cover the film the viewer is about to watch — 20.6 MB is 86 s
+      // of a 1.9 Mbps release — the same `prepared-buffered` evidence this function seats an untouched
+      // copy on, just built by the measurement rather than inherited from a warm engine. Measured on the
+      // emulator: the engine handed over 20.6 MB in window one at 134 Mbps, three windows behind it went
+      // quiet, and the press refused the copy out of hand while those bytes sat in RAM — and every press
+      // after that paid the expiry again, since a refused copy is re-measured from cold.
+      //
+      // The decay is deliberately NOT forgiven. `starved` is the one verdict this module trusts about a dying
+      // cushion, and it is gated on far more than a quiet window: `declareStarved` refuses to set it while
+      // the cushion still holds more than `graceSec` of picture ("a deep cushion and a slow window is a
+      // blip the buffer is there to absorb") and refuses it entirely unless a screen was actually reading.
+      // The raw `slowRun` counter is NOT that verdict — it counts the closed windows of the sample this very
+      // measurement is taking, so it is high on every bursty swarm and low on none. Measured on
+      // imdb:tt43655467: a copy that delivered 20.6 MB in window one and then went quiet scored
+      // `slowRun=3` against a 90-second cushion, and testing that counter refused the copy while its own
+      // starve detector had declined to record anything against it.
+      const filled = readahead.statsFor({ hash: r.hash, fileId: r.fileId });
+      const fillSec = filled && Number.isFinite(Number(filled.bufferedSec)) ? Number(filled.bufferedSec) : null;
+      const filledEnough = (filled && Number(filled.bufferedMB) >= readyFloorMB)
+        || (fillSec != null && fillSec >= readySec);
+      const failedOnTheFloor = !!(buffered && buffered.starved) || !!(filled && filled.starved);
+      // `heldNow` is deliberately NOT reused here. It is read from a snapshot the engine's list route gave
+      // the walk before it started, and the engine answers `0 files` while it is still resolving the
+      // metadata of exactly the torrent it then served 20 MB of — measured on imdb:tt43655467, where the
+      // snapshot said unheld and the socket in this copy's own buffer then read 20.6 MB of it. The proof
+      // that the engine serves this file is the bytes the sample itself moved, not a map filled before
+      // the sample ran. A dead engine moves none, so nothing is loosened.
+      const provedThisSample = Number(m && m.bytes) > 0;
+      if (filledEnough && provedThisSample && !failedOnTheFloor
+        && Boolean(needs) && got > 0 && got < needs * speedBar) {
+        log('PLAY SEAT', identity, labelOf(cand), 'evidence=prepared-buffered',
+          'bufferedMB=' + Math.round(filled.bufferedMB * 10) / 10,
+          'bufferedSec=' + (fillSec == null ? '?' : Math.round(fillSec)),
+          'need=' + (needs == null ? '?' : needs.toFixed(1)) + ' Mbps',
+          'worst-window ' + got.toFixed(1) + ' Mbps' + (buffered && buffered.neverMoved ? ' neverMoved' : ''));
+        o.checked = true;
+        o.cached = true;
+        o.bufferedMB = Math.round(filled.bufferedMB * 10) / 10;
+        if (Number.isFinite(needs)) o.neededMbps = Number(needs.toFixed(2));
+        if (Number.isFinite(got)) o.measuredMbps = Number(got.toFixed(2));
+        gateway.clearCold(r.hash);
+        readahead.clearSlow(r.hash);
+        clearNoByte({ hash: r.hash, fileId: r.fileId });
+        out = o; source = cand;
+        clock.mark('walk', Date.now() - walkAt);
+        break;
+      }
+      noteRate({ hash: r.hash, fileId: r.fileId }, got, needs);
       log('PLAY RATE MEASURED', identity, labelOf(cand),
         'mbps=' + got.toFixed(1), 'need=' + (needs == null ? '?' : needs.toFixed(1)),
         'avg=' + m.avgMbps, 'over=' + m.ms + 'ms', 'windows=' + JSON.stringify(m.windows || []),
@@ -3747,8 +5466,17 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
       // A look this long that produced nothing is evidence the file itself is not in the swarm — the
       // season pack that is warm in metadata while its later episodes are unseeded is the measured case.
       // Record it so the next press seats the copy behind the ones that have not failed, instead of
-      // spending the same four seconds proving the same thing again.
-      if (m.ms >= 3000 && (m.windows || []).length >= 2) noteNoByte({ hash: r.hash, fileId: r.fileId }, m.ms);
+      // spending the same four seconds proving the same thing again. Zero bytes over any paid window is
+      // itself a dead signal — do not wait for a particular elapsed time, because under load each
+      // measurement window is shorter and the strike would never reach the seat order before the next
+      // press. The strike expires after PLAY_NOBYTE_WINDOW_MS (90 s), so a cold-but-real copy gets a
+      // fresh try on the viewer's next retry.
+      if (m.bytes === 0) {
+        deadMeasured = true;
+        noteNoByte({ hash: r.hash, fileId: r.fileId }, m.ms);
+      } else if (m.ms >= 3000 && (m.windows || []).length >= 2) {
+        noteNoByte({ hash: r.hash, fileId: r.fileId }, m.ms);
+      }
       o.warming = true;
       o.measuredBytes = 0;
       o.neededMbps = Number.isFinite(needs) ? Number(needs.toFixed(2)) : null;
@@ -3801,6 +5529,13 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
       o.checked = true;
       if (m.probe) o.probe = m.probe;
       o.measuredBytes = m.bytes || 0;
+      // A copy that delivered zero bytes over a paid window is proven dead this press:
+      // record the strike so the next press does not pay to measure it again, and tell
+      // the walk to keep measuring the remaining copies instead of serving an unmeasured one.
+      if (m.bytes === 0) {
+        deadMeasured = true;
+        noteNoByte({ hash: r.hash, fileId: r.fileId }, m.ms);
+      }
       o.slow = true;
       o.neededMbps = Number(needs.toFixed(2));
       o.measuredMbps = Number(got.toFixed(2));
@@ -3833,14 +5568,56 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
   // actually moved bytes beats one that never started, and among those that tie, the one with more people
   // sharing it and a smaller file is the one a swarm can carry. The candidate list is already in the
   // household's own preference order and the sort is stable, so a tie leaves the preference alone.
-  const scored = [tooSlow, slowGateway].filter(Boolean).map((f) => ({
+  const canOpenFallback = (f) => f && (nativeClient || !f.o.torrent || !remux.openingFailed(f.o.torrent));
+  const scored = [tooSlow, slowGateway].filter(canOpenFallback).map((f) => ({
     f,
     bytes: (f.o && f.o.measuredBytes) || 0,
     seeders: Number(f.cand && f.cand.seeders) || 0,
     size: Number(f.cand && f.cand.sizeBytes) || Infinity,
   }));
   scored.sort((x, y) => (y.bytes - x.bytes) || (y.seeders - x.seeders) || (x.size - y.size));
-  const fallback = (scored[0] && scored[0].f) || lastResort;
+  // The sort above prefers the copy that moved the most bytes, and a copy that moved ZERO bytes is still
+  // eligible. That is the whole defect: a copy this press watched deliver nothing, over a window it paid
+  // for, is not "the best of a bad lot" — it is a copy the hub has already proven cannot carry the
+  // picture, and handing it over spends the viewer's patience twice (once measuring it, once discovering
+  // it on the TV). It stays a legal answer only when nothing at all is known against it: a missing
+  // `measuredBytes` means no timed window ever ran on this seat, which is an absence of evidence and not
+  // evidence of absence.
+  const priced = scored.find((x) => (x.f.o && x.f.o.measuredBytes) > 0) || null;
+  const unpriced = scored.find((x) => !(x.f.o && x.f.o.measuredBytes > 0)) || null;
+  const fallback = (priced && priced.f) || (unpriced && unpriced.f)
+    || (canOpenFallback(lastResort) ? lastResort : null);
+  const fallbackCanPlay = priced && Number(priced.f.o.measuredMbps) >= 0.35;
+  if (!out && !fallbackCanPlay && !explicit && ep) {
+    const progressing = ranked.some((copy) => {
+      const file = engineInfo(copy);
+      if (!file) return gateway.episodeConnecting({ ...copy, url: magnetOf(kept.streamId || identity, copy) }, ep);
+      if (!gateway.matchesEpisodeFile(file.fileName, ep) || gateway.isCold(file.hash)) return false;
+      const reader = readahead.get(file);
+      if (!reader?.isActive() || reader.base !== 0 || reader.givenUp || reader.starved) return false;
+      const now = Date.now();
+      const since = noByte.get(noByteKey(file))?.since ?? file.at;
+      const recentlyMoved = reader.held() > 0 && (reader.win?.bytes > 0 && now - reader.win.at < 2000
+        || reader.windows.some((window) => window.bytes > 0 && now - window.at < 2000));
+      return recentlyMoved || (file.seeders > 0 && now - since < PLAY_SWARM_STARTUP_MS);
+    });
+    const opened = recentEpisodeOpens.get(rotationKey);
+    const alternate = !progressing && rotated.find(copy => !opened?.has(torrentHash(copy)));
+    if (alternate) {
+      const magnet = magnetOf(kept.streamId || identity, alternate);
+      gateway.prewarm([{ ...alternate, url: magnet }], ep, {
+        openingHashes: [torrentHash(alternate)],
+        estimateNeed: (copy, file) => ranking.estimateMbps({ ...copy, sizeBytes: file.fileSize || copy.sizeBytes }, kept),
+      });
+    }
+    if (progressing || alternate) {
+      return { status: 503, body: {
+        error: 'this episode is still being prepared', code: 'episode-preparing',
+        warming: true, retryAfterMs: Math.max(250, Math.min(PLAY_RETRY_AFTER_MS, 1000)), identity, tried,
+        quality: qualityBody(clock.quality),
+      } };
+    }
+  }
   if (!out && !fallback && magnetOnly && !explicit) {
     // This is the honest end of the adult/late-night report: every copy the hub found is a torrent,
     // and this hub has no way to turn one into an address the TV can open. It is a capability fact,
@@ -3859,6 +5636,7 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
       nextAction: 'Turn on P2P streaming in the hub (set GATEWAY=http with a torrent engine) or connect'
         + ' a debrid account, then try again.',
       magnet: (magnetOnly.o && magnetOnly.o.url) || null,
+      quality: qualityBody(clock.quality),
       tried,
       alternatives: listAlternatives(candidates, magnetOnly.cand, kept.title, ep),
     } };
@@ -3867,7 +5645,7 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
     // A direct copy whose short validation window was silent is not proof it cannot play: a busy
     // archive/CDN node often takes longer to first byte than the window. Hand the player the URL it
     // chose and let its own read timeout decide, exactly as the automatic path does.
-    if (lastResort && lastResort.o && lastResort.o.url) {
+    if (canOpenFallback(lastResort) && lastResort.o.url) {
       out = lastResort.o;
       source = lastResort.cand;
       tried.push('letting the player read the chosen copy directly');
@@ -3932,6 +5710,53 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
     } };
   }
   if (!out && fallback) {
+    // Every copy on this title was priced and none of them can carry it. Serving the least-bad one is how
+    // a measured 0.0 Mbps copy reached a television and froze 73 minutes into a film. A 0 Mbps measurement
+    // is not a slow copy, it is a copy that is not there; the difference between this and the warming
+    // answer is that warming is a promise time can keep and this is not.
+    const fb = fallback.o || {};
+    const fbMbps = Number(fb.measuredMbps);
+    const fbNeed = Number(fb.neededMbps);
+    const neverMoved = !(Number(fb.measuredBytes) > 0);
+    // 0.35 is MIN_TRUSTED_MBPS from hub/core/readahead.js, which already justifies the number: below it an
+    // estimate is not a rate. Deliberately NOT `fbMbps < fbNeed` — a copy measuring 0.9 Mbps against a
+    // 0.8 Mbps need is genuinely watchable and must still be served. Only the "effectively nothing" band
+    // is refused, because only that band is certain to freeze the picture.
+    const fbBytes = fb.measuredBytes !== undefined ? Number(fb.measuredBytes) : -1;
+    const warmReader = fb.mode === 'gateway' && fb.torrent && readahead.get(fb.torrent);
+    const warming = warmReader && (!warmReader.everBytes || warmReader.held() > 0)
+      && (noByte.get(noByteKey(fb.torrent))?.since ?? Date.now()) + PLAY_SWARM_STARTUP_MS > Date.now();
+    // Refuse a copy that delivered zero bytes over a paid window even when measuredMbps was
+    // never resolved because the press spent its budget on an earlier seat. A copy that
+    // never moved a byte is proven dead, not merely unmeasured. An unmeasured copy
+    // (measuredBytes never set) is not refused here — it simply has no verdict yet.
+    if (!warming && ((Number.isFinite(fbMbps) && fbMbps < 0.35 && Number.isFinite(fbNeed))
+      || (fb.measuredBytes !== undefined && fbBytes === 0))) {
+      const label = labelOf(fallback.cand);
+      tried.push(label + ': measured ' + fbMbps.toFixed(1) + ' Mbps against the ~' + fbNeed.toFixed(1)
+        + ' Mbps this file needs — the best of ' + tried.length + ' copies this press priced');
+      log('PLAY ALL COPIES DEAD', identity, labelOf(fallback.cand),
+        'mbps=' + fbMbps.toFixed(1), 'need=' + fbNeed.toFixed(1),
+        'tried=' + tried.length, 'neverMoved=' + neverMoved);
+      // 404 and not 503 on purpose: a 503 invites the app's warming retry loop, and the app retrying
+      // re-measures the same dead copies for another twenty seconds. A 404 ends the press in an error card
+      // that names the cause, which is what the client's `deadCopyCheck` path already renders.
+      return { status: 404, body: {
+        error: 'every copy of this title was measured and none of them is delivering it',
+        code: neverMoved ? 'copies-silent' : 'copies-too-slow',
+        identity, title: kept.title || null, tried,
+        detail: 'The hub opened ' + tried.length + ' copies of this title and timed them. The best one, '
+          + label + ', delivered ' + fbMbps.toFixed(1) + ' Mbps over ' + Math.round(PLAY_MEASURE_BUDGET_MS / 1000)
+          + 's of measuring while this file needs about ' + fbNeed.toFixed(1) + ' Mbps to play without'
+          + ' stopping. ' + (neverMoved
+            ? 'None of them sent the hub a single byte.'
+            : 'They are sending bytes, just not enough of them.'),
+        nextAction: tierAdvice(clock.quality)
+          || 'Try another copy in Quality, or add a source that will serve this hub.',
+        quality: qualityBody(clock.quality),
+        alternatives: listAlternatives(candidates, fallback.cand, kept.title, ep),
+      } };
+    }
     out = fallback.o;
     source = fallback.cand;
     tried.push('nothing better than ' + labelOf(source));
@@ -3946,6 +5771,12 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
   if (!out || !out.url) {
     // The viewer sees "nothing played" either way; the difference is whether the log can say why.
     log('PLAY FAIL', identity, tried.join(' | '));
+    if (!explicit && (deferredHls || (walkTimedOut && hasTorrentFallback))) {
+      return { status: 503, body: {
+        error: 'warming', warming: true, retryAfterMs: PLAY_RETRY_AFTER_MS, identity, tried,
+        quality: qualityBody(clock.quality), detail: 'the hub is still checking the other copies',
+      } };
+    }
     // "No play target" means the candidate list named copies that had no address behind them — the
     // addon's stream answer was a shrug, or its mint failed at play time. Drop the cached answers for
     // this identity and answer with the warming bargain: the retry the app already makes goes back to
@@ -3955,6 +5786,7 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
       addons.forgetStreams(identity);
       return { status: 503, body: {
         error: 'warming', warming: true, retryAfterMs: 1500, identity, tried,
+        quality: qualityBody(clock.quality),
         detail: 'the copies this hub was told about had no address behind them; asking the addons again',
       } };
     }
@@ -3969,7 +5801,9 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
         identity, title: kept.title || null,
         detail: 'The copies of this title were refused by their host (blocked or unavailable from this'
           + ' hub).',
-        nextAction: 'Try another copy in Quality, or add a direct source that will serve this hub.',
+        nextAction: tierAdvice(clock.quality)
+          || 'Try another copy in Quality, or add a direct source that will serve this hub.',
+        quality: qualityBody(clock.quality),
         tried,
         alternatives: listAlternatives(candidates, source, kept.title, ep),
       } };
@@ -3984,7 +5818,62 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
     if (silenceOnly) {
       return { status: 503, body: {
         error: 'warming', warming: true, retryAfterMs: 2500, identity, tried,
-        detail: 'every copy answered too slowly to measure; they stay candidates, not verdicts',
+        quality: qualityBody(clock.quality),
+        detail: 'every copy answered too slowly to measure; they stay candidates, not verdicts'
+          + (clock.quality && clock.quality.applied
+            ? ' — still inside the ' + clock.quality.applied + ' you chose for this title' : ''),
+      } };
+    }
+    // Every copy was refused. Three different reasons can produce that, and they need three different
+    // sentences -- the family can act on "the source is down" (wait) and on "your profile is not
+    // allowed these copies" (ask an adult), but neither action helps when the screen says "a service
+    // page, not a stream".
+    //
+    // The rules case comes first, because it is the one that is true regardless of what the add-ons
+    // are doing. Measured live: the TV sat on a kids profile, every torrent copy had been removed by
+    // `rules/kids_allowlist.js` ("a torrent is never offered to a kid"), and the only copies left were
+    // service pages the player cannot open. The screen said the copy was unopenable. The truth was that
+    // this profile is not allowed the copies that exist -- and no amount of waiting changes that.
+    // The rule leaves the fact on the item (`_copiesRemovedByRule`), so this does not have to guess.
+    const removedByRule = kept && kept._copiesRemovedByRule;
+    if (removedByRule && removedByRule.removed > 0) {
+      log('PLAY RULES REMOVED', identity, removedByRule.rule,
+        removedByRule.removed + ' ' + (removedByRule.kind || 'copies') + ' removed for this profile');
+      return { status: 404, body: {
+        error: 'no playable source',
+        code: 'rules-removed-copies',
+        identity, title: kept.title || null,
+        detail: 'This profile is not allowed ' + removedByRule.removed + ' of the copies of this title'
+          + ' (' + (removedByRule.reason || 'removed by this profile\'s rules') + '),'
+          + ' and the copies that remain cannot be opened as a stream.',
+        nextAction: 'Ask an adult profile to play this title, or choose something this profile is allowed.',
+        removedByRule: { rule: removedByRule.rule, removed: removedByRule.removed, kind: removedByRule.kind || null },
+        quality: qualityBody(clock.quality),
+        tried,
+        alternatives: listAlternatives(candidates, source, kept.title, ep),
+      } };
+    }
+    // Every copy was refused, and the reason on the record is that the sources are not answering.
+    // This is the case that told the family "this title has no copies" when the truth was "the source
+    // that carries it is refusing us right now" -- measured live on the main hub, where 18,238 upstream
+    // failures over twelve hours were invisible to every viewer. Name the source instead of the copy.
+    const upstream = addons.upstreamFailures;
+    if (upstream.length) {
+      const names = upstream.slice(0, 4).map((u) => u.addon + ' (' + u.count + ')');
+      log('PLAY UPSTREAM DOWN', identity, names.join(', '),
+        'every copy refused; the sources that carry them are not answering');
+      return { status: 404, body: {
+        error: 'no playable source',
+        code: 'upstream-unavailable',
+        identity, title: kept.title || null,
+        detail: 'The sources that carry this title are not answering right now'
+          + (names.length ? ' (' + names.join(', ') + ')' : '') + '.',
+        nextAction: 'This is a fault at the source, not with this title. Wait a few minutes and try again,'
+          + ' or pick a different copy in Quality.',
+        upstream,
+        quality: qualityBody(clock.quality),
+        tried,
+        alternatives: listAlternatives(candidates, source, kept.title, ep),
       } };
     }
     return { status: 404, body: {
@@ -3992,7 +5881,9 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
       code: 'no-copy',
       identity, title: kept.title || null,
       detail: 'The hub found copies of this title, but none of them could be opened as a stream.',
-      nextAction: 'Try another copy in Quality, or add a source that serves direct video.',
+      nextAction: tierAdvice(clock.quality)
+        || 'Try another copy in Quality, or add a source that serves direct video.',
+      quality: qualityBody(clock.quality),
       tried,
       alternatives: listAlternatives(candidates, source, kept.title, ep),
     } };
@@ -4004,13 +5895,17 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
   // cannot read a path that does not name the hub.
   const hubOrigin = opts.clientOrigin || ('http://127.0.0.1:' + PORT);
   const hubRelative = typeof out.url === 'string' && out.url.startsWith('/');
+  const localInput = hubRelative ? localMediaInput(out.url) : null;
   // A magnet is not a stream. It is an invitation to run a BitTorrent client, and no client of this
   // route is one: the TV passes it to a media decoder that reports "unknown protocol: magnet", and a
   // browser tab cannot open it either. So when the gateway produced HTTP for nothing, say what is
   // actually true — the hub has no copy ready to serve yet, and here is how long to wait — instead of
   // answering 200 with something unopenable and letting the screen call it a broken file. The magnet is
   // still in the answer, for the sake of any client that can use one and for the log.
-  if (!hubRelative && !/^https?:\/\//i.test(String(out.url || ''))) {
+  // A `client-torrent` answer is the one case where that is already settled: the caller declared an
+  // engine before the press started, so the magnet is the hand-off and not a failure. Rewriting its URL
+  // into a hub proxy would point the player at a route this hub cannot fetch.
+  if (out.mode !== CLIENT_TORRENT_MODE && !hubRelative && !/^https?:\/\//i.test(String(out.url || ''))) {
     if (!canServeTorrents) {
       // Defence in depth: a candidate shaped as "direct" handed back a magnet even though no gateway
       // or debrid can serve it. Waiting cannot change that, so it is the same terminal answer as the
@@ -4051,11 +5946,27 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
     if (buf) {
       // Enough to prove the copy is moving, not a six-second wait in front of a black screen. The
       // cushion keeps filling while the player reads it, so the rest of the pre-roll is free.
-      const leftMs = Math.max(0, Math.min(1500, deadline - Date.now() - 400));
+      // The look is as long as the evidence about this swarm justifies, never longer than what the press
+      // has left: one live seat waited on for 4 s plays; six seats waited on for 1.3 s each spin.
+      // A rate this press measured outranks a peer count some shelf stated. On the household hub
+      // (TorrServer at :8090, imdb:tt7526136, 2026-11-15) the chosen copy came back `PLAY RATE MEASURED
+      // mbps=0.5 need=3.0 over=4080ms`, and because its row stated thousands of seeders the live look
+      // then spent 3505 ms collecting 2.3 MB it already had — the press answered 9.1 s after the button,
+      // and the copy starved in front of the viewer regardless. A stated swarm says bytes are *possible*;
+      // a measurement says what this pipe is actually doing, and patience belongs with the second.
+      const liveSeat = gateway.MODE === 'http' &&
+        (heldNow(source) || Number(seedersOf(source)) >= PLAY_LIVE_SEEDERS);
+      const need = ranking.estimateMbps(source, kept);
+      const measured = Number(out.measuredMbps);
+      const starving = Number.isFinite(measured) && Number.isFinite(Number(need)) && Number(need) > 0 &&
+        measured < Number(need) * GATEWAY_FIT;
+      const lookMs = liveSeat && !starving ? PLAY_PREROLL_LIVE_MS : PLAY_PREROLL_MS;
+      // The opening can already cover enough playback time below preBuffer's 8 MiB floor.
+      const bufferedOpening = out.cached && !!openingBuffer(bufWho);
+      const leftMs = bufferedOpening ? 0 : Math.max(0, Math.min(lookMs, deadline - Date.now() - 400));
       const preAt = Date.now();
       const pb = await readahead.preBuffer(buf, { budgetMs: leftMs });
       clock.mark('prebuffer', Date.now() - preAt);
-      const need = ranking.estimateMbps(source, kept);
       out.prebuffer = {
         ms: pb.ms,
         bytes: Math.round(pb.bytes || 0),
@@ -4066,19 +5977,34 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
       };
       log('PLAY PREBUFFER', identity, labelOf(source),
         'MB=' + pb.MB, 'sec=' + (pb.sec == null ? '?' : pb.sec), 'ms=' + pb.ms,
-        'complete=' + pb.complete, 'targetMB=' + (pb.targetMB == null ? '?' : pb.targetMB));
+        'complete=' + pb.complete, 'targetMB=' + (pb.targetMB == null ? '?' : pb.targetMB),
+        // Which evidence sized this wait, so a press can be argued about instead of guessed at.
+        'lookMs=' + leftMs, 'evidence=' + (
+          bufferedOpening ? 'buffered-opening'
+            : starving ? 'measured-' + measured + 'Mbps-below-' + (need == null ? '?' : need.toFixed(2))
+            : liveSeat ? 'swarm-live' : 'unproven'));
       // A gateway link that produced no byte at all is not a stream yet, however honest the ranking was
       // about its peers. Answer "preparing" and leave the reader open; the client asks again a beat later
       // and finds the head already in RAM. A 200 here is what produced "This copy has not started moving
       // yet" on the TV after a twelve-second wait.
-      if (!pb.complete && !(Number(out.measuredBytes) > 0) && out.warming !== false) {
-        const strikes = noteNoByte(bufWho, pb.ms);
-        // Twice the retry is the bargain a cold torrent is owed — its first byte has been measured
-        // arriving seventeen seconds after we asked. Past that, with this same buffer never having taken
-        // a byte of the copy, "still preparing" is a guess the hub has now watched fail, and the viewer
-        // has spent a minute being asked to wait for a copy that is not answering. Say which copy was
-        // tried and that another is likelier, and stop offering this one first while one exists.
-        if (strikes >= PLAY_NOBYTE_TRIES && !buf.everBytes) {
+      const bufferedHead = bufferedOpening && pb.bytes > 0 && buf.base === 0 && !buf.givenUp && !buf.starved;
+      if (!pb.complete && !bufferedHead && !(Number(out.measuredBytes) > 0) && out.warming !== false) {
+        // A strike is a claim about the copy — "this host has handed us nothing" — so only an absence of
+        // bytes of ANY kind earns one. Two things used to say louder than that absence:
+        //   · The target. It was derived from the copy's own bitrate estimate, and on a copy with no known
+        //     duration that guess is ~0.04 Mbps — a 75 KB cushion printed as `targetMB=0`, judged one
+        //     millisecond after the wait began. Presses were counted against a number that meant nothing.
+        //   · Which read this press happened to open. Under load (three hubs and two fixture engines alive
+        //     at once) the pre-roll's own read lost every race for six presses while the same viewer pulled
+        //     262 KB proxy reads of the same file in 5 ms each. Both readings say the same thing about the
+        //     copy: it is answering. Bytes in the cushion, or any byte this copy has ever put on the wire,
+        //     clear the count; a genuinely silent copy still accumulates them and still gets buried.
+        const strikes = (Number(pb.bytes) > 0 || buf.everBytes) ? (clearNoByte(bufWho), 0) : noteNoByte(bufWho, pb.ms);
+        // The first byte has been measured arriving seventeen seconds after an open read began.
+        // Require both elapsed time and multiple samples before asking the viewer to try another copy.
+        const firstMiss = noByte.get(noByteKey(bufWho))?.since;
+        if (strikes >= PLAY_NOBYTE_TRIES && !buf.everBytes
+          && firstMiss != null && Date.now() - firstMiss >= PLAY_SWARM_STARTUP_MS) {
           gateway.noteCold(out.torrent.hash, pb.ms, 'not one byte in ' + strikes + ' presses of an open read');
           log('PLAY COPY SILENT', identity, labelOf(source), 'presses=' + strikes, 'ms=' + pb.ms,
             'the hub has had this copy open and never received a byte of it');
@@ -4119,7 +6045,19 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
     out.proxied = true;
   } else if (/^https?:\/\//i.test(out.url)) {
     const h = Object.entries(out.headers || {}).map(([k, v]) => k + ':' + v).join('||');
-    out.proxiedUrl = '/app/v1/proxy?u=' + encodeURIComponent(out.url)
+    // The proxy opens this address *from the hub*, so it must be the address the hub configured, not the
+    // one we would hand a client. Measured on an emulator against a TorrServer sharing the hub's box: the
+    // client-facing rewrite turned the loopback engine into http://10.0.2.2:8090, keep-warm streamed
+    // 262144 bytes through the real address, and the byte path the player then used spent 30 s being
+    // refused by an address that exists only inside the emulator (`PROXY FAIL cause=upstream-refused`).
+    // Two sides of one copy disagreed about where the engine lives; this is the line where they split.
+    const gwRef = out.torrent || out;
+    const proxyTarget = (out.mode === 'gateway'
+      && typeof gwRef.hash === 'string' && gwRef.hash
+      && gwRef.fileId !== undefined && gwRef.fileId !== null)
+      ? gateway.enginePlayUrl(gwRef.hash, gwRef.fileId)
+      : out.url;
+    out.proxiedUrl = '/app/v1/proxy?u=' + encodeURIComponent(proxyTarget)
       + (h ? '&h=' + encodeURIComponent(h) : '')
       // What this copy has to sustain, carried on the address the player will use, so a reconnect an
       // hour later still knows what "slow" is supposed to mean for this file.
@@ -4143,10 +6081,15 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
   // fragmented MP4 by core/remux.js, audio copied when MP4 can carry it and AAC only when it cannot.
   // `hls` is the optional playlist for players that want segments.
   //
-  // Nothing in this file transcodes video. This box has an i5-8500T and no GPU; decoding 1080p24 to
-  // re-encode it is how a remux turns into a slideshow.
-  out.container = container; // validated once, before the picker, so the bar and the answer agree
+  // When the chosen copy's video codec is not decodable on this screen, the picker below forces
+  // `container = mp4` and the hub re-encodes video to H.264 in core/remux.js (`-c:v libx264`) instead of
+  // copying packets. This box has an i5-8500T and no GPU; a 1080p24 re-encode is a fallback, not the
+  // default — screens that can decode the codec still get `-c:v copy`.
+  out.container = out.mode === 'hls-source' ? 'hls' : container;
+  const tubeProgressive = source._addon === 'kids-yt' && out.progressiveMp4 === true;
   out.remuxed = false;
+  const localHub = SCHEME + '://127.0.0.1:' + PORT;
+  const vodUrl = vodInput ? localHub + vodInput.path : null;
   // The app hands this straight to DefaultHttpDataSource. An empty object is an answer, not an
   // omission: a torrent needs no headers, and the field being *present* is what lets one client code
   // path serve every mode.
@@ -4158,20 +6101,41 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
   // tracks; when the ladder is asked for, one short probe of its URL supplies the languages and the true
   // picture height, so the ladder neither drops a language nor upscales a small file.
   const playHash = out.torrent && out.torrent.hash;
-  const adaptiveWanted = opts.ladder === true
+  // A copy handed to the viewer's own engine was never opened here, so this box has no probe of it to
+  // read and no business starting one: ffprobe against a gateway that is switched off spends the press's
+  // last seconds hearing nothing. The languages the addon stated on the row are the honest answer.
+  const clientHanded = out.mode === CLIENT_TORRENT_MODE;
+  const adaptiveWanted = !tubeProgressive && opts.ladder === true && !tierReal && !explicit
     && (settings.get().adaptive || {}).enabled === true
     && (settings.get().adaptive || {}).transcode !== false
-    && out.kind !== 'hls' && !out.remuxed && !out.audioMix;
-  const tracks = playHash
-    ? await clock.time('picture', () => media.tracksFor(out.torrent.hash, out.torrent.fileId, null,
+    && out.kind !== 'hls' && !out.remuxed && !out.audioMix && !clientHanded;
+  const tracks = playHash && !clientHanded
+    ? await clock.time('picture', () => media.tracksFor(out.torrent.hash, out.torrent.fileId,
+      container === 'mp4' ? gateway.enginePlayUrl(out.torrent.hash, out.torrent.fileId) : null,
       { waitMs: Math.max(0, Math.min(1200, deadline - Date.now())) }))
     : null;
-  const probed = (!tracks && adaptiveWanted && /^https?:\/\//i.test(out.url))
-    ? await clock.time('picture', () => media.probeUrl(out.url, {
-      timeoutMs: Math.max(700, Math.min(3000, deadline - Date.now() - 300)),
-    }))
-    : null;
-  const picture = tracks || probed;
+  const pictureUrl = vodInput && !vodInput.alternateAudio && (prefAudio.length || opts.audio || opts.audioMix?.language)
+    ? localHub + vodInput.probePath : (adaptiveWanted && /^https?:\/\//i.test(out.url) ? out.url : null);
+  const probed = !tracks && pictureUrl
+    ? await clock.time('picture', () => media.probeUrl(pictureUrl, {
+      timeoutMs: Math.max(600, Math.min(vodUrl ? 1700 : 3000, deadline - Date.now() - 300)),
+    })) : null;
+  const browserFormat = container === 'mp4'
+    ? browserVideoFormat(localInput || out.url, out.probe || source.probe) : '';
+  const gatewayAvi = (container === 'any' || container === 'mp4') && out.mode === 'gateway'
+    && /\.avi$/i.test(String(out.torrent?.fileName || '')) && remux.status().binFound;
+  const legacyVideo = ['ts', 'm2ts', 'avi', 'wmv'].includes(browserFormat);
+  const needsBrowserContainer = legacyVideo || browserFormat === 'mkv' || browserFormat === 'mov';
+  const canRemux = container === 'mp4' && remux.status().binFound;
+  const localPicture = canRemux && localInput && needsBrowserContainer && await clock.time('local picture', async () => {
+    const { real, stat } = await resolveLocalMediaPath(localInput);
+    const format = real && remux.localVideoFormat(real);
+    return format ? media.probeLocal(real, stat, format, {
+      timeoutMs: Math.max(250, Math.min(1200, deadline - Date.now())),
+    }) : null;
+  });
+  const picture = tracks || probed || localPicture || (vodInput?.alternateAudio
+    ? { audioTracks: vodInput.alternateAudio } : null);
   const pictureHeight = picture && picture.video && Number(picture.video.height) > 0
     ? Number(picture.video.height) : null;
   // Copies, not the cache's own objects: the TV needs absolute subtitle URLs and the browser needs the
@@ -4179,10 +6143,28 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
   // The codec the picture is in, so the player can say "this browser cannot draw H.265" instead of
   // serving a black screen with sound. Entries written before the probe recorded video have nothing to
   // report, and are left unknown rather than guessed at.
-  out.videoCodec = (picture && picture.video && picture.video.codec) || source.videoCodec || null;
-  if (decodable.length && out.videoCodec && !decodable.includes(ranking.codecFamily(out.videoCodec))) {
-    extraWhy.push('this device cannot decode ' + ranking.codecFamily(out.videoCodec)
-      + ', and no copy of this title it can play was found');
+  out.videoCodec = (picture && picture.video && picture.video.codec)
+    || (tubeProgressive && out.videoCodec) || source.videoCodec || null;
+  // A cold gateway file can begin delivering before its track probe finishes. Older episodes may
+  // contain MPEG-2 video that fits in MP4 but cannot play in the browser. Give a browser that
+  // advertises H.264 a compatible first stream and let the background probe inform later starts.
+  const unknownBrowserCodec = canRemux && out.mode === 'gateway' && !out.videoCodec
+    && decodable.includes('h264');
+  if (unknownBrowserCodec) {
+    out.needsTranscode = true;
+    extraWhy.push('video codec still being checked — transcoding to H.264 for this browser');
+  } else if (gatewayAvi || (out.videoCodec && ((decodable.length && !decodable.includes(ranking.codecFamily(out.videoCodec)))
+      || (legacyVideo && !decodable.length && ranking.codecFamily(out.videoCodec) !== 'h264')))) {
+    // This screen cannot draw the copy's native video codec. Rather than refusing, transcode it:
+    // force the mp4 container so ffmpeg can re-encode to H.264 while the player still gets one
+    // seekable address. The actual `-c:v libx264` happens in core/remux.js when `tc=1`.
+    out.needsTranscode = !gatewayAvi || ranking.codecFamily(out.videoCodec) !== 'h264';
+    if (container === 'any') {
+      container = 'mp4';
+      out.container = 'mp4';
+    }
+    extraWhy.push(gatewayAvi ? 'AVI copied into MP4 for this player'
+      : 'this device cannot decode ' + ranking.codecFamily(out.videoCodec) + ' — transcoding to H.264 so it can play');
   }
   // The picture probe is the best truth, but it is not always there: a cold torrent's header read
   // runs out of the play budget, and the addon's own track list is then the only fact about the copy
@@ -4205,7 +6187,7 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
   const wantSub = remux.streamIndex(opts.sub, 's');
   const byIndex = (list, prefix, idx) => (idx == null ? null : list.find((t) => t.id === prefix + ':' + idx)) || null;
   const byLanguage = (list, raw) => (typeof raw === 'string' && /^[a-z]{2,3}$/i.test(raw) && !/^\d+$/.test(raw)
-    ? list.find((t) => t.language === String(raw).toLowerCase()) : null) || null;
+    ? list.find((t) => media.langOf(t.language) === media.langOf(raw)) : null) || null;
   // The household's codes and the file's codes are not always spelled alike, so both sides go through the
   // same normalizer this hub uses for every other language claim it makes. `prefAudio` was resolved with
   // the profile before ranking, so the audio picker and the donor search use the same order.
@@ -4237,7 +6219,7 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
   // states that track, and re-wraps the picture with the donor's audio as a second input. The donor is
   // never the primary video source; it is an input to remux, not a replacement for the picture.
   const mixOpt = opts.audioMix && typeof opts.audioMix === 'object' ? opts.audioMix : null;
-  const mixRequested = opts.audioMix !== false && !(mixOpt && mixOpt.enabled === false);
+  const mixRequested = !tubeProgressive && opts.audioMix !== false && !(mixOpt && mixOpt.enabled === false);
   let desiredLang = null;
   if (mixRequested) {
     if (mixOpt && mixOpt.language) desiredLang = media.langOf(mixOpt.language);
@@ -4258,9 +6240,9 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
   // connection to a host that rationes them. On a direct internet copy that address is this hub's own
   // cushion: several ranged reads, the head of the file in RAM, cut reads retried by the hub. The probe
   // below and the remux further down both read it, so one fill serves both.
-  let engineUrl = out.url;
+  let engineUrl = vodUrl || out.url;
   let engineHeadersIn = out.headers;
-  if (desiredLang && mixRequested && out.mode !== 'gateway' && readahead.cfg().direct
+  if (desiredLang && mixRequested && !vodUrl && out.mode !== 'gateway' && readahead.cfg().direct
       && /^https?:\/\//i.test(String(out.url || ''))) {
     const buf = readahead.acquire({ url: out.url, headers: out.headers || {} });
     if (buf) {
@@ -4296,7 +6278,7 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
         'heldMB=' + Math.round(buf.held() / 1048576));
     }
   }
-  if (desiredLang && mixRequested && !hasAudioTrack(source, desiredLang)
+  if (desiredLang && mixRequested && !vodUrl && !hasAudioTrack(source, desiredLang)
       && /^https?:\/\//i.test(String(engineUrl || '')) && deadline - Date.now() > 1200) {
     const audioProbeAt = Date.now();
     pictureProbe = await media.probeUrl(engineUrl, {
@@ -4316,9 +6298,15 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
         pictureProbe.audioTracks.map((t) => (t.language || '?') + '@' + t.id).join(','));
     }
   }
-  const pictureHasTrack = desiredLang ? hasAudioTrack(source, desiredLang)
+  const pictureHasTrack = desiredLang ? hasAudioTrack(source, desiredLang) || hasAudioTrack(picture, desiredLang)
     || hasAudioTrack(pictureProbe, desiredLang) : false;
   let donor = null;
+  // A donor mix is ffmpeg over bytes, so the search only makes sense on a box that has ffmpeg. Without
+  // it the picker would promise a pairing (`audioMix` in the answer, `mixedAudio` on the stream) that the
+  // serve path then cannot deliver, which is worse than refusing: the viewer sees two languages arriving
+  // and hears one. Refusing here also routes the answer to the `no-mix-binary` reason below, which blames
+  // this box instead of the shelf.
+  const canMix = remux.status().binFound === true;
   // The picture's own runtime, needed again by the mix metadata after the donor block closes.
   let pictureMs = 0;
   if (pictureHasTrack) {
@@ -4331,7 +6319,12 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
         + ' itself, so its own track was selected — no donor, no re-mux');
     }
   }
-  if (desiredLang && mixRequested && !pictureHasTrack && (forcedMix || !primaryHas)) {
+  if (canMix && desiredLang && mixRequested && !pictureHasTrack && (forcedMix || !primaryHas)
+    && !clientHanded) {
+    // A donor mix is ffmpeg over bytes. The hub never holds the bytes of a copy it handed to the
+    // viewer's own engine, so promising a language here would mean fetching the whole torrent through
+    // this box to change its sound — the answer is to say which language the chosen copy lacks and let
+    // the Audio menu pick a copy that carries it.
     const donorPool = (allExcluded ? sources : pool).filter((s) => s !== source && !isExcluded(s, skip));
     let list = donorPool.filter((s) =>
       audioEvidence(s, desiredLang).fromTracks || audioEvidence(s, desiredLang).fromClaims);
@@ -4394,6 +6387,27 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
       break;
     }
   }
+  // A pinned level that cannot carry the household's language and found no donor is the moment where a
+  // hub is most tempted to move the picture down a band to get the sound. The owner ruled that out twice:
+  // the chosen level is honoured absolutely, so what the answer must do instead is name why the pairing
+  // failed. Without this field the viewer gets 1080p English and no way to tell "no Hindi exists" from
+  // "this box cannot mix" from "the copy was handed to my own engine, which does not mix".
+  if (desiredLang && !donor && !pictureHasTrack && mixRequested) {
+    const blocked = remux.status().binFound !== true ? 'no-mix-binary'
+      : clientHanded ? 'handed-to-device-engine'
+        // The picture row claimed the language in its name but the file does not carry it, so the donor
+        // search never ran at all unless the viewer forced the mix. Saying so beats a silent downgrade.
+        : (primaryHas && !forcedMix) ? 'claimed-not-proven'
+          : 'no-donor-for-that-language';
+    if (clock.quality) clock.quality.mixBlocked = blocked;
+    log('AUDIO MIX BLOCKED', identity,
+      'lang=' + desiredLang, 'why=' + blocked,
+      'picture=' + ((clock.quality && clock.quality.applied) || 'auto') + ' ' + labelOf(source),
+      'band=' + (source.band || '?'));
+    extraWhy.push('audio: ' + (ranking.LANG_NAMES[desiredLang] || desiredLang)
+      + ' is not on this copy and could not be mixed in (' + blocked
+      + ') — the picture stayed where you put it');
+  }
   let audioUrl = null;
   let audioOrd = null;
   let audioPlan = null;
@@ -4440,6 +6454,24 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
       driftMs: (donor.target.durationMs && pictureMs)
         ? donor.target.durationMs - pictureMs : null,
     };
+    // The same facts on the quality answer, because a pinned press that borrows its sound is exactly the
+    // case where "did it drop my resolution?" is the question. `band` is what the donor row draws, never a
+    // guess from its label; `confirmed` says whether the language was measured in the file or claimed by
+    // its name, which is the difference between "this plays Hindi" and "someone called a file Hindi".
+    if (clock.quality) {
+      clock.quality.mixedFrom = {
+        band: donor.source.band || qualityCore.bandOf(donor.source),
+        label: donor.source.label || donor.source.provider || null,
+        language: desiredLang,
+        plan: audioPlan,
+        confirmed: audioEvidence(donor.source, desiredLang).fromTracks,
+      };
+    }
+    log('AUDIO MIX', identity,
+      'picture=' + ((clock.quality && clock.quality.applied) || 'auto') + ' ' + labelOf(source),
+      'sound=' + (donor.source.band || '?') + ' ' + (donor.source.label || donor.source.provider || '?'),
+      'lang=' + desiredLang, 'plan=' + audioPlan,
+      'proven=' + (audioEvidence(donor.source, desiredLang).fromTracks ? 'track' : 'name'));
     extraWhy.push('audio: mixed ' + (ranking.LANG_NAMES[desiredLang] || desiredLang)
       + ' from ' + (donor.source.label || donor.source.provider || 'a donor')
       + ' while keeping the picture copy');
@@ -4523,35 +6555,61 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
       || String(a.languageName).localeCompare(String(b.languageName)))
     .slice(0, 12);
 
-  const remuxNeeded = !!donor || (out.mode === 'gateway' && out.torrent
+  // Progressive browser copies still need a playable wrapper and codec. Keep compatible HTTP
+  // copies on the direct path and use the same remux pipeline as gateway copies for the rest.
+  const gatewayCopy = out.mode === 'gateway' && out.torrent;
+  const browserCopy = container === 'mp4' && !gatewayCopy && (!hubRelative || localInput)
+    && out.kind !== 'hls' && canRemux
+    && (out.needsTranscode || needsBrowserContainer);
+  // Media3's HLS MPEG-TS extractor exposes only the first PID of each codec. Remux an alternate
+  // same-codec track so the TV decoder receives the language it has been asked to play.
+  const firstOfCodec = chosenAudio && out.audioTracks.find((track) => track.codec === chosenAudio.codec);
+  const nativeAlternate = nativeVodHls && vodInput?.format === 'ts' && !vodInput.alternateAudio
+    && firstOfCodec !== chosenAudio;
+  const vodRemux = !!vodUrl && remux.status().binFound
+    && (!nativeVodHls || nativeAlternate || out.needsTranscode || donor);
+  if (browserCopy && legacyVideo && !out.videoCodec) out.needsTranscode = true;
+  const remuxNeeded = !!donor || browserCopy || vodRemux || (gatewayCopy
     && (out.container === 'mp4' || out.container === 'hls'));
   if (remuxNeeded) {
     if (donor && out.container === 'any') out.container = 'mp4';
-    const engine = out.mode === 'gateway' && out.torrent
+    if (vodRemux) {
+      out.container = 'mp4';
+      out.kind = 'http';
+      out.mode = 'hls-remux';
+    }
+    const engine = gatewayCopy
       ? gateway.enginePlayUrl(out.torrent.hash, out.torrent.fileId)
-      : engineUrl;
-    const engineHeaders = out.mode === 'gateway' ? out.headers : engineHeadersIn;
+      : localInput || (browserCopy ? out.url : engineUrl);
+    const engineHeaders = gatewayCopy || browserCopy ? out.headers : engineHeadersIn;
     const audioIdx = donor ? null
       : (wantAudio != null ? wantAudio
         : (chosenAudio ? Number(String(chosenAudio.id).slice(2)) : null));
-    const plan = donor ? audioPlan : remux.planFor(tracks, Number.isInteger(audioIdx) ? audioIdx : null);
+    const explicitAudioPlan = browserCopy || vodRemux || gatewayAvi || (unknownBrowserCodec && !tracks?.ok);
+    const plan = donor ? audioPlan : explicitAudioPlan ? 'aac'
+      : remux.planFor(tracks, Number.isInteger(audioIdx) ? audioIdx : null);
     const common = {
       url: engine,
       audio: out.selectedAudio,
       sub: out.selectedSub,
       audioUrl,
       audioOrd,
-      audioPlan: plan,
-      tracks,
+      audioPlan: donor || explicitAudioPlan ? plan : undefined,
+      tracks: picture,
       // For a direct copy there is no probe entry; carry the facts the remux needs to map a byte
       // range to a time so seeking does not restart the film.
-      sizeBytes: (tracks && tracks.sizeBytes) || (source && source.sizeBytes) || 0,
-      durationMs: (tracks && tracks.durationMs) || Number(kept.durationMs) || 0,
+      sizeBytes: (picture && picture.sizeBytes) || (source && source.sizeBytes) || 0,
+      durationMs: vodInput?.durationMs || (picture && picture.durationMs) || Number(kept.durationMs) || 0,
       // A remux is a fresh ffmpeg run from this film position. The client must add it back to its
       // own timeline; without it a seek looks like the film restarted at zero.
       startMs: Math.max(0, Number(opts.positionMs) || 0),
       headers: engineHeaders,
       audioHeaders: donor && donor.target.headers ? donor.target.headers : null,
+      // The chosen copy's video codec is not decodable on this screen — ffmpeg re-encodes it to
+      // H.264 instead of copying packets.
+      transcode: out.needsTranscode === true,
+      streamOpening: !nativeClient && out.needsTranscode === true && gatewayCopy
+        && /\.mkv$/i.test(String(out.torrent.fileName || '')),
     };
     const rel = out.container === 'mp4'
       ? remux.mp4Url(common)
@@ -4562,23 +6620,30 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
     out.remuxed = true;
     out.remux = {
       container: out.container,
-      video: 'copy',
+      video: out.needsTranscode ? 'libx264' : 'copy',
       audio: plan,
       audioCodec: donor ? null : (chosenAudio ? chosenAudio.codec : null),
       subtitle: out.selectedSub ? 'mov_text' : null,
       mixedAudio: !!donor,
       startMs: Math.max(0, Number(opts.positionMs) || 0),
+      transcode: out.needsTranscode === true,
     };
+    const videoPlan = out.needsTranscode ? 'video converted to H.264' : 'video copied';
     extraWhy.push(donor
-      ? 'container: fragmented MP4, video copied, donor audio re-encoded into the film'
+      ? 'container: fragmented MP4, ' + videoPlan + ', donor audio mixed into the film'
       : out.container === 'mp4'
-        ? 'container: fragmented MP4, video copied'
+        ? 'container: fragmented MP4, ' + videoPlan
           + (plan === 'aac'
             ? ', audio re-encoded to AAC because '
               + (chosenAudio && chosenAudio.codec ? chosenAudio.codec.toUpperCase() : 'that codec')
               + ' cannot live in an MP4 a browser will play'
             : plan === 'none' ? ', this copy has no audio track' : ', audio copied')
         : 'container: HLS segments, video copied');
+  } else if (vodInput?.adaptive && nativeVodHls) {
+    const { path, ...adaptive } = vodInput.adaptive;
+    out.proxiedUrl = path;
+    out.url = hubOrigin + path;
+    out.adaptive = adaptive;
   } else if (out.container !== 'any') {
     extraWhy.push(out.mode === 'gateway'
       ? 'container: asked for ' + out.container + ', but this copy is not a P2P copy — handed over as it is'
@@ -4641,6 +6706,11 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
     source.checked = true;
     if (out.probe.ok) source.status = 'available';
   }
+  if (tubeProgressive && out.heightPx > 0) {
+    source.heightPx = out.heightPx;
+    source.label = 'YouTube · ' + out.heightPx + 'p';
+    source.resolution = out.heightPx + 'p';
+  }
   out.picked = source;
   out.why = (source.why || []).concat(extraWhy);
   // The three things the player actually asks: is this one known to stream, what was measured, and
@@ -4654,7 +6724,7 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
   // here, an ending that shows up minutes early is recognisable as a stall and gets healed instead.
   // The probe of the file we are about to play wins over the title's metadata: they disagree when the copy
   // is a different cut, and the file on disk is what the client will actually be watching.
-  out.durationMs = (out.probe && out.probe.durationMs) || (picture && picture.durationMs)
+  out.durationMs = vodInput?.durationMs || (out.probe && out.probe.durationMs) || (picture && picture.durationMs) || out.durationMs
     || kept.durationMs || null;
   // The kind of thing this is, so a player that arrived by identity (a deep link, a zap) does not have to
   // guess whether it is holding a film or a channel.
@@ -4692,6 +6762,12 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
     out.picked = Object.assign({}, out.picked, { resolution: resolutionOf(source) });
   }
   out.alternatives = listAlternatives(candidates, source, kept.title, ep);
+  // The Quality control's own state: what level this title is pinned to (null = auto), and the levels it
+  // can honestly be switched to, counted from the copies that exist. Nothing hardcoded on the client.
+  out.quality = Object.assign(qualityBody(clock.quality) || {
+    current: null, auto: true, asked: null, unavailable: null,
+    offered: qualityCore.tiersOffered(candidates),
+  }, { copies: out.alternatives.length + 1 });
   // A copy this panel's decoder cannot draw is not a quality choice. Say so on the row instead of
   // letting the viewer pick it and land back on the current picture with no explanation.
   if (decodable.length) {
@@ -4800,7 +6876,7 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
   // them, and a host that refuses a suffix range can no longer kill playback of an otherwise fine file.
   const cushioned = readahead.cfg().direct
     && source && source._noCushion !== true
-    && !out.remuxed && !out.audioMix && !out.live
+    && !out.remuxed && !out.audioMix && !out.live && out.kind !== 'hls'
     && out.mode !== 'gateway' && out.mode !== 'ladder'
     && /^https?:\/\//i.test(String(out.url || ''));
   if (cushioned) {
@@ -4844,16 +6920,23 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
         'measured=' + (out.measuredMbps == null ? '?' : out.measuredMbps));
     }
   }
+  if (!out.proxied && !out.remuxed && out.kind === 'http' && out.proxiedUrl
+      && (out.opaqueMedia || out.needsProxy)) {
+    out.url = hubOrigin + out.proxiedUrl;
+    out.proxied = true;
+    out.headers = {};
+  }
   // Be honest when the household's first language is nowhere in what is about to play, after the
   // donor block has had its chance: the client can say so instead of quietly starting in another
   // language. A missing Hindi track is a fact about this title's copies, not about the player.
-  if (prefAudio.length) {
+  if (!tubeProgressive && prefAudio.length) {
     const have = new Set((out.audioTracks || []).map((t) => media.langOf(t.language)));
     if (!have.has(prefAudio[0])) {
       out.audioMissing = prefAudio[0];
       out.audioMissingName = ranking.LANG_NAMES[prefAudio[0]] || prefAudio[0];
     }
   }
+  if (out.mode === 'gateway') rememberEpisodeSource(identity, ep, source, out.torrent);
   return { status: 200, body: out };
 }
 
@@ -4871,12 +6954,12 @@ function themeCatalog() {
 }
 
 /** A requested theme and the browser renderer's truthful effective choice. */
-function resolveWebTheme(requested = String(settings.get().theme || 'scenix-apple')) {
+function resolveWebTheme(requested = String(settings.get().theme || 'scenix-ps5')) {
   const themes = themeCatalog();
-  const wanted = String(requested || '').trim() || 'scenix-apple';
+  const wanted = String(requested || '').trim() || 'scenix-ps5';
   const requestedChoice = themes.find((theme) => theme.id === wanted);
-  const fallback = themes.find((theme) => theme.id === 'scenix-apple') || themes[0]
-    || { id: 'scenix-apple', name: 'Apple', asset: 'theme-apple.json', targets: ['web'] };
+  const fallback = themes.find((theme) => theme.id === 'scenix-ps5') || themes[0]
+    || { id: 'scenix-ps5', name: 'Netflix', asset: 'theme-netflix.json', targets: ['web'] };
   return {
     themes,
     wanted,
@@ -4889,8 +6972,9 @@ function isSharedTheme(id) {
   return themeCatalog().some((theme) => theme.id === String(id || '').trim());
 }
 
-function themePayload() {
-  const { themes, wanted, choice, available } = resolveWebTheme();
+function themePayload(profile = null) {
+  const appearance = profile?.prefs?.appearance;
+  const { themes, wanted, choice, available } = resolveWebTheme(appearance?.theme || undefined);
   let tokens = null;
   try {
     // The manifest is the allow-list; an id from a request never becomes a path.
@@ -4907,6 +6991,7 @@ function themePayload() {
     reason: available ? '' : 'This theme is available on this TV only',
     themes,
     tokens,
+    ...(profile ? { profile: profile.id, appearance: appearance || {} } : {}),
   };
 }
 
@@ -5029,7 +7114,7 @@ async function handle(req, res) {
   // with a Range header is where playback problems are decided, and without the incoming Range in the
   // log the hub can only report what it answered, not what it was asked.
   if (process.env.LOG_REQUESTS === '1') {
-    log('REQ IN', req.method, raw, 'range=' + (req.headers.range || '-'),
+    log('REQ IN', req.method, requestLogPath(raw), 'range=' + (req.headers.range || '-'),
       'ua=' + String(req.headers['user-agent'] || '-').slice(0, 40));
   }
 
@@ -5039,6 +7124,39 @@ async function handle(req, res) {
       return res.end();
     }
 
+    // Liveness checks must not rebuild catalog diagnostics or depend on upstream services.
+    if ((req.method === 'GET' || req.method === 'HEAD') &&
+        path === '/healthz' && u.searchParams.get('probe') === '1') {
+      return send(res, 200, { status: 'ok', hub: HUB_ID, version: HUB_VERSION });
+    }
+
+    // Cross-origin writes are refused, reads stay open (the browser UI reads with CORS `*`).
+    // A state-changing request that carries an Origin header must be this hub's own origin —
+    // scheme, host and port of the Host header the browser actually reached (core/origin.js knows
+    // about the TLS terminator). Requests with NO Origin (the TV native app, curl, adb) keep
+    // working, and same-origin web UI fetches keep working, because the browser sends the hub's
+    // own origin back on those. Without this, any page on the internet could POST at the hub's
+    // routes with CORS `*` on reads and `POST` in the allowed methods.
+    if (req.method !== 'GET' && req.method !== 'HEAD' && req.method !== 'OPTIONS') {
+      const originHeader = String((req.headers && req.headers.origin) || '').trim();
+      if (originHeader) {
+        const own = origin(req);
+        const same = own && (() => {
+          try {
+            const want = new URL(own);
+            const got = new URL(originHeader);
+            // Browsers elide the default port of a scheme, so compare it that way on both sides.
+            const port = (x) => Number(x.port) || (x.protocol === 'https:' ? 443 : x.protocol === 'http:' ? 80 : NaN);
+            return got.protocol === want.protocol && got.hostname.toLowerCase() === want.hostname.toLowerCase()
+              && port(got) === port(want);
+          } catch (e) {
+            return false; // a malformed or `null` Origin is a stranger's Origin
+          }
+        })();
+        if (!same) return send(res, 403, { error: 'cross-origin write refused', origin: originHeader.slice(0, 96) });
+      }
+    }
+
     // A token is an access gate, not a second identity system. The public health answer is the one
     // thing pairing needs before it has a token, and it carries no library, paths or counts.
     // The scanned remote page and its session routes are the other exception: a phone has only the
@@ -5046,10 +7164,21 @@ async function handle(req, res) {
     // session still pass the normal gate inside core/remote.js.
     const phoneRemote = path === '/remote' || path === '/remote/' ||
       path === '/app/v1/remote/events' || path === '/app/v1/remote/state' || path === '/app/v1/remote/send';
-    if (!authorized(req) && !phoneRemote) {
+    const clientIp = (req.socket && req.socket.remoteAddress) || 'unknown';
+    const authed = authorized(req);
+    if (authed) authSucceeded(clientIp);
+    if (!authed && !phoneRemote && !tubeAccountRoutes.isPhoneRoute(path, req.method)) {
+      // An online guesser used to be able to try the token at wire speed. Failures now buy silence
+      // for that address (the same shape as the admin PIN's unlockTries below), long enough to turn
+      // brute force into years, short enough that one typo by a human is invisible.
+      if (!authAttemptAllowed(clientIp)) {
+        return send(res, 429, { error: 'too many failed attempts', retryAfterMs: AUTH_RETRY_MS },
+          'application/json', { 'Retry-After': String(Math.ceil(AUTH_RETRY_MS / 1000)) });
+      }
       if (path === '/healthz') {
         return send(res, 200, { status: 'ok', hub: HUB_ID, version: HUB_VERSION });
       }
+      noteAuthFailure(clientIp);
       return send(res, 401, { error: 'authentication required' }, 'application/json', {
         'WWW-Authenticate': 'Basic realm="Scenix", charset="UTF-8"',
       });
@@ -5057,6 +7186,34 @@ async function handle(req, res) {
 
     // The phone remote's routes and page. The page is served by webui below; these are the queue.
     if (await remote.handle(req, res, path, u, send, readBody, authorized)) return;
+
+    if (path === tubeAccountRoutes.ROOT || path.startsWith(tubeAccountRoutes.ROOT + '/')) {
+      return await tubeAccount.handle(req, res, path, u, {
+        disabled: OFFLINE_PREVIEW,
+        origin: origin(req),
+        client: adminClientKey(req),
+        profile: tubeAccountProfile,
+        send,
+        readBody,
+      });
+    }
+
+    if (path === '/app/v1/immich' || path.startsWith('/app/v1/immich/')) {
+      const own = origin(req);
+      const source = String(req.headers.origin || '');
+      const fetchSite = String(req.headers['sec-fetch-site'] || '');
+      return await immich.handle(req, res, path, u.searchParams, {
+        disabled: OFFLINE_PREVIEW,
+        protected: !!HUB_TOKEN || adminLockActive(),
+        secure: !!own && own.startsWith('https:'),
+        client: adminClientKey(req),
+        lockVersion: adminLockActive() ? settings.get().lock.pinHash : '',
+        crossSite: (source && source !== own) || ['cross-site', 'same-site'].includes(fetchSite),
+        profile: (id) => id == null || id === '' ? null : store.profileById(id),
+        admin: () => requireAdminSession(req, res),
+        readBody,
+      });
+    }
 
     // ---- the front-end itself ----
     // One UI everywhere: a browser loads the app straight from the hub, and the TV app shows the very
@@ -5070,7 +7227,29 @@ async function handle(req, res) {
       // each build a fresh one — every row through the pipeline, twice, while the TV waited. One
       // in-flight build serves them all.
       if (!healthInflight) healthInflight = healthBody().finally(() => { healthInflight = null; });
-      return send(res, 200, await healthInflight);
+      const body = await healthInflight;
+      // Rows and add-on stats cost a pipeline pass, so they stay memoised for HEALTH_CACHE_MS. What the
+      // cushion holds costs nothing to ask, and answering it from a 15-second-old snapshot lied about the
+      // present: /healthz reported `copies: 0, heldMB: 0` for four seconds while 11 MB of the film sat in
+      // RAM behind the player, because the cached body was built before the copy was opened. Anything
+      // watching a playback start — the seam harness, an operator, the TV's own wait screen — read that as
+      // "read-ahead is not holding anything" and concluded the buffer had collapsed. Re-stamp the live
+      // blocks with what this second says.
+      try { if (body) body.readahead = readahead.status(); } catch (e) { /* keep the memoised snapshot */ }
+      // Same reason for the engine block: which copies are being held open, which are being read right now
+      // and which the engine recently refused is the difference between "the cushion collapsed" and "that
+      // torrent is cold on this box", and all three of those change within a second of a press. It costs a
+      // handful of map reads, so it is asked live rather than read from a 15-second-old answer.
+      try {
+        if (body) body.gateway = Object.assign({}, body.gateway || {}, gateway.status());
+      } catch (e) { /* keep the memoised snapshot */ }
+      // Which add-on sources are refusing us right now. Asked live for the same reason as the blocks
+      // above: it changes within a minute, and a snapshot would let a recovered source keep claiming
+      // the silence. The family needs this to tell "the title has no copies" from "the source is down".
+      try {
+        if (body) body.addonUpstream = { failing: addons.upstreamFailures };
+      } catch (e) { /* keep the memoised snapshot */ }
+      return send(res, 200, body);
     }
 
     // ---- legacy addon-compat (byte-compatible with the predecessor addon) ----
@@ -5121,7 +7300,8 @@ async function handle(req, res) {
     // downloading the manifest to count add-ons. A household without the games add-on, or without a
     // live playlist, gets no tab for a mode it cannot enter.
     if (path === '/app/v1/caps') {
-      const profile = store.profile(u.searchParams.get('profile') || u.searchParams.get('profileId'));
+      const profile = contentProfile(u.searchParams.get('profile') || u.searchParams.get('profileId'), res);
+      if (!profile) return;
       return send(res, 200, await navCaps(profile));
     }
 
@@ -5132,6 +7312,7 @@ async function handle(req, res) {
     // restarts the process — which is why any client may press it: the TV after installing a new
     // APK, the browser's Settings, or the hub's own six-hourly pass.
     if (path === '/app/v1/hub/update') {
+      if (req.method === 'GET' || req.method === 'HEAD') { if (u.searchParams.has('apk')) return hubupdate.serveApk(req, res); }
       if (req.method === 'POST') {
         const r = await hubupdate.update();
         if (r.updated && hubupdate.selfRestart()) {
@@ -5246,7 +7427,10 @@ async function handle(req, res) {
     }
 
     if (path === '/app/v1/theme') {
-      return send(res, 200, themePayload());
+      const id = u.searchParams.get('profile') || u.searchParams.get('profileId');
+      const profile = id ? contentProfile(id, res) : null;
+      if (id && !profile) return;
+      return send(res, 200, themePayload(profile));
     }
 
     if (path === '/app/v1/settings' && req.method === 'GET') {
@@ -5499,20 +7683,26 @@ async function handle(req, res) {
         return send(res, 429, { error: 'too many attempts; wait a few minutes', retryAfterMs: 300000 });
       }
       const body = await readBody(req);
-      const held = store.profile(m[1]);
+      const held = store.profileById(m[1]);
+      if (!held) return send(res, 404, { error: 'no such profile' });
       const asked = String((body && body.pin) || '');
-      if (!held || !profileHasPin(held)) return send(res, 200, { ok: true, unlocked: m[1], noPin: true });
+      if (!profileHasPin(held)) return send(res, 200, { ok: true, unlocked: m[1], noPin: true });
       if (pinMatches(held, asked)) {
         unlockSucceeded(m[1]);
-        return send(res, 200, { ok: true, unlocked: m[1] });
+        return send(res, 200, {
+          ok: true,
+          unlocked: m[1],
+          tubeSession: !OFFLINE_PREVIEW ? tubeAccount.unlocked(tubeAccountProfile(m[1]), adminClientKey(req)) : undefined,
+        }, 'application/json', { 'Cache-Control': 'no-store' });
       }
       unlockFailed(m[1]);
       return send(res, 403, { error: 'wrong PIN', unlocked: null });
     }
 
     if (path === '/app/v1/home') {
-      const profile = store.profile(u.searchParams.get('profile') || u.searchParams.get('profileId'));
-      const ctx = makeCtx(profile, HEALTH_BUDGET_MS);
+      const profile = contentProfile(u.searchParams.get('profile') || u.searchParams.get('profileId'), res);
+      if (!profile) return;
+      const ctx = makeCtx(profile, HEALTH_BUDGET_MS, req.headers['accept-language']);
       // Rows build in parallel, each inside the home budget: /app/v1/home never waits on a slow
       // upstream, it answers from addon cache and degrades to a shorter row. The owner's categories are
       // virtual rows built the same way and appended after the plugin rows, so a category from a slow
@@ -5524,10 +7714,14 @@ async function handle(req, res) {
         .concat(enabledCategoryRows().filter((r) => rowVisible(r, profile)));
       const built = await Promise.all(
         rowsToBuild.map(async (row) => {
-          const full = generalItems(row.id, await buildRow(row, ctx, HOME_BUDGET_MS));
-          // `total` rides along with the trimmed shelf: a row that shows its eighteen delivered titles is
-          // not hiding anything, and the web stops drawing a See-all tile on it. A row trimmed from a
-          // longer answer says so honestly.
+          const shared = homeDiscovery.sharesPreview(row);
+          const rowMax = row.max || ROW_MAX;
+          const cap = shared ? Math.max(rowMax, SECTION_MAX) : rowMax;
+          const full = await buildRow(row, ctx, HOME_BUDGET_MS, cap);
+          // Preview selection runs after policy and maturity checks. Keep the section's depth so a
+          // viewer can still open titles already featured on a different Home shelf.
+          const previewLimit = row.card === 'genre' ? rowMax
+            : Math.min(rowMax, shared ? HOME_ROW_MAX : HOME_UTILITY_MAX);
           // A row that can read the viewer's own history writes its headline per request —
           // "Because you watched City Hunter", not a template. `label` falls back to the static
           // title when it has nothing to say, so every consumer still always receives a string.
@@ -5541,7 +7735,8 @@ async function handle(req, res) {
             order: row.order,
             scope: row.scope || 'all',
             total: full.length,
-            items: full.slice(0, HOME_ROW_MAX),
+            previewLimit,
+            items: full,
           };
         }),
       );
@@ -5571,9 +7766,10 @@ async function handle(req, res) {
       }
       // Every tile carries this viewer's own match percentage and one shared definition of "New".
       // The fingerprint is built from data/progress.json only; no recommendation service is involved.
-      await taste.decorate(ctx, filled.flatMap((r) => r.items));
+      const arranged = arrangeHome(filled);
+      await taste.decorate(ctx, arranged.flatMap((r) => r.items));
       return send(res, 200, {
-        rows: arrangeHome(filled).map((r) => ({ ...r, items: shelfItems(r.items) })),
+        rows: arranged.map(({ previewLimit, ...row }) => ({ ...row, items: shelfItems(row.items) })),
       });
     }
 
@@ -5584,22 +7780,112 @@ async function handle(req, res) {
       return send(res, 200, { rows: await gamesApi.rows() });
     }
 
+    if (path === '/app/v1/tube/library' && req.method === 'POST') {
+      if (rejectPreviewSourceMutation(res)) return;
+      const body = await readBody(req);
+      const watchLater = body?.watchLater;
+      const history = body?.history;
+      const now = Date.now();
+      const checkedList = (edits, valid) => Array.isArray(edits) && edits.length <= 1000
+        && edits.every((edit) => /^yt:[A-Za-z0-9_-]{11}$/.test(edit?.identity)
+          && Number.isSafeInteger(edit.at) && edit.at > 0 && edit.at <= now + 5 * 60_000 && valid(edit));
+      const checkedMs = (value) => Number.isSafeInteger(value) && value >= 0 && value <= 7 * 24 * 60 * 60_000;
+      if (typeof body?.profile !== 'string' || !body.profile
+          || !checkedList(watchLater, (edit) => typeof edit.add === 'boolean')
+          || !checkedList(history, (edit) => checkedMs(edit.positionMs) && checkedMs(edit.durationMs))) {
+        return send(res, 400, { error: 'Provide a profile and valid ScenixTube library changes' });
+      }
+      const profile = contentProfile(body.profile, res);
+      if (!profile) return;
+      const row = registry.byId['row:scenix-tube-home'];
+      if (!row || !rowVisible(row, profile)) return send(res, 403, { error: 'ScenixTube is hidden for this profile' });
+      const ctx = makeCtx(profile, HEALTH_BUDGET_MS, req.headers['accept-language']);
+      const items = await buildRow(row, ctx, undefined, Math.max(SECTION_MAX, 400));
+      const byId = new Map(items.map((item) => [item.identity, item]));
+      // Both the phone and the TV can write, but only the profile's eligible clips can cross the Hub.
+      // An unavailable clip stays in the TV's outbox and can rejoin the shared library on a later pass.
+      const allowedSaves = watchLater.filter((edit) => byId.has(edit.identity));
+      const allowedHistory = history.filter((edit) => byId.has(edit.identity));
+      for (const edit of allowedSaves) store.syncTubeList(profile.id, edit.identity, edit);
+      for (const edit of allowedHistory) store.syncTubeHistory(profile.id, edit.identity, edit);
+      // The TV can discard these operations as soon as it receives the snapshot. Persist first.
+      if ((allowedSaves.length || allowedHistory.length) && !store.flush()) {
+        return send(res, 503, { error: 'Could not save the ScenixTube library. Try again.' });
+      }
+      const card = (identity) => {
+        const { name, title, thumb, thumbnail, poster, durationMs, tubeChannel } = byId.get(identity);
+        return { identity, title: title || name, thumb: thumb || thumbnail || poster, durationMs,
+          meta: tubeChannel?.name || '' };
+      };
+      return send(res, 200, {
+        profile: profile.id,
+        eligible: [...byId.keys()],
+        watchLater: store.myListIds(profile.id, 1000).filter((id) => byId.has(id)).slice(0, 100)
+          .map((id) => ({ ...card(id), at: store.tubeListEditedAt(profile.id, id) })),
+        history: store.tubeHistoryIds(profile.id, 1000).filter((id) => byId.has(id)).slice(0, 100)
+          .map((id) => ({ ...card(id), ...store.tubeHistoryEntry(profile.id, id) })),
+      });
+    }
+
+    if (path === '/app/v1/tube' && req.method === 'GET') {
+      const profile = contentProfile(u.searchParams.get('profile'), res);
+      if (!profile) return;
+      const row = registry.byId['row:scenix-tube-home'];
+      if (!row || !rowVisible(row, profile)) return send(res, 403, { error: 'ScenixTube is hidden for this profile' });
+      const ctx = makeCtx(profile, HEALTH_BUDGET_MS, req.headers['accept-language']);
+      const items = await buildRow(row, ctx, undefined, Math.max(SECTION_MAX, 400));
+      const visible = new Set(items.map((item) => item.identity));
+      return send(res, 200, {
+        items: shelfItems(items),
+        history: store.tubeHistoryIds(profile.id, 1000).filter((id) => visible.has(id)).slice(0, 100),
+        watchLater: store.myListIds(profile.id, 1000).filter((id) => visible.has(id)),
+        followed: Array.isArray(profile.tubeFollowedChannels) ? profile.tubeFollowedChannels : [],
+      });
+    }
+
+    if (path === '/app/v1/tube/follow' && req.method === 'POST') {
+      const body = await readBody(req);
+      if (!body?.profile || !/^UC[A-Za-z0-9_-]{22}$/.test(body.channel) || typeof body.follow !== 'boolean') {
+        return send(res, 400, { error: 'Choose a ScenixTube channel and profile' });
+      }
+      const profile = contentProfile(body.profile, res);
+      if (!profile) return;
+      const row = registry.byId['row:scenix-tube-home'];
+      if (!row || !rowVisible(row, profile)) return send(res, 403, { error: 'ScenixTube is hidden for this profile' });
+      if (body.follow) {
+        const ctx = makeCtx(profile, HEALTH_BUDGET_MS, req.headers['accept-language']);
+        const items = await buildRow(row, ctx, undefined, Math.max(SECTION_MAX, 400));
+        if (!items.some((item) => item.tubeChannel?.id === body.channel)) {
+          return send(res, 404, { error: 'This channel is unavailable for the current profile' });
+        }
+      }
+      const latest = contentProfile(body.profile, res);
+      if (!latest) return;
+      const previous = Array.isArray(latest.tubeFollowedChannels) ? latest.tubeFollowedChannels : [];
+      const remaining = previous.filter((id) => id !== body.channel);
+      const followed = body.follow ? [body.channel, ...remaining].slice(0, 100) : remaining;
+      const changed = store.patchProfile(profile.id, { tubeFollowedChannels: followed });
+      if (!changed || changed.error) return send(res, 503, { error: 'Could not save this channel. Try again.' });
+      return send(res, 200, { followed });
+    }
+
     m = /^\/app\/v1\/row\/([^/]+)$/.exec(path);
     if (m) {
       // Plugin rows come from the registry; a category is a virtual row that exists only in settings.
       // Both answer the same shape, which is what lets "See all" open an owner-made shelf too.
       const row = registry.rows.find((r) => r.id === m[1]) || categoryById(m[1]);
       if (!row) return send(res, 404, { error: 'no such row', rowId: m[1] });
-      const profile = store.profile(u.searchParams.get('profile') || u.searchParams.get('profileId'));
+      const profile = contentProfile(u.searchParams.get('profile') || u.searchParams.get('profileId'), res);
+      if (!profile) return;
       if (!rowVisible(row, profile)) {
         return send(res, 403, { error: 'row not for this profile', rowId: row.id, scope: row.scope });
       }
-      const ctx = makeCtx(profile, HEALTH_BUDGET_MS);
+      const ctx = makeCtx(profile, HEALTH_BUDGET_MS, req.headers['accept-language']);
       // A section page is the shelf itself, so it gets the deeper cap — but a row that says "I am a
       // wall" (rows/live.js declares 700 channels) gets its own number. Capping a 358-channel wall at
       // 120 is how the remote's zap ring ran out of channels it had never heard of.
       const cap = Math.max(SECTION_MAX, Number(row.max) || 0);
-      const items = generalItems(row.id, await buildRow(row, ctx, undefined, cap));
+      const items = await buildRow(row, ctx, undefined, cap);
       await taste.decorate(ctx, items);
       const title = typeof row.label === 'function'
         ? (await Promise.resolve(row.label(ctx)).catch(() => null)) || row.title
@@ -5615,7 +7901,8 @@ async function handle(req, res) {
       // the profile's rules and lineup already applied. `channels` is in zap order — the order the
       // remote walks — and `unlisted` says how many channels the profile's lineup is holding back, so a
       // screen can say "your lineup shows 12 of 358" instead of quietly hiding the rest.
-      const profile = store.profile(u.searchParams.get('profile') || u.searchParams.get('profileId'));
+      const profile = contentProfile(u.searchParams.get('profile') || u.searchParams.get('profileId'), res);
+      if (!profile) return;
       const row = registry.rows.find((r) => r.id === 'live');
       const live = registry.byId['live-tv'];
       if (!row) {
@@ -5628,9 +7915,11 @@ async function handle(req, res) {
         return send(res, 403, { error: 'live TV is not for this profile', scope: row.scope });
       }
       const ctx = makeCtx(profile, HEALTH_BUDGET_MS);
-      const items = generalItems('live', await buildRow(row, ctx, LIVE_WALL_BUDGET_MS, LIVE_WALL_MAX));
+      const items = await buildRow(row, ctx, LIVE_WALL_BUDGET_MS, LIVE_WALL_MAX);
       const local = (profile.prefs && profile.prefs.live) || {};
-      const wall = await channelItems(ctx);
+      const manage = u.searchParams.get('manage') === '1';
+      const wall = manage ? await pipeline(await channelItems(ctx), ctx, null,
+        { prewarm: false, manageLive: true }) : await channelItems(ctx);
       // The lineup vocabulary is the profile's channel ids. The provider's tvg id would be nicer for
       // a person editing by hand, but the prefs editor, the live-health numbers and the zap ring all
       // speak `norm:<slug>` today, so the wall's identity is the lineup key everywhere. `channel` is
@@ -5638,14 +7927,14 @@ async function handle(req, res) {
       const only = Array.isArray(local.only) ? local.only : [];
       const order = Array.isArray(local.order) ? local.order : [];
       const hiddenLocal = Array.isArray(local.hidden) ? local.hidden : [];
+      const groupsHidden = Array.isArray(local.groupsHidden) ? local.groupsHidden : [];
       const channelOf = (it) => (it.live && it.live.channel) || it.identity;
       // In the lineup = it is one of the profile's chosen channels: in the watch-only gate OR anywhere
       // in the favourites order. Order alone still means "chosen" — the gate only decides whether the
       // OTHER channels are hidden from Live TV, not whether these belong to the viewer.
       const inLineup = (it) => only.includes(it.identity) || only.includes(channelOf(it))
         || order.includes(it.identity) || order.includes(channelOf(it));
-      return send(res, 200, {
-        channels: items.map((it) => {
+      const projectChannel = (it) => {
           const lv = it.live || {};
           return {
             identity: it.identity,
@@ -5664,12 +7953,15 @@ async function handle(req, res) {
             inLineup: inLineup(it),
             languages: it.languages || null,
           };
-        }),
-        lineup: { only, order, hidden: hiddenLocal },
+        };
+      return send(res, 200, {
+        channels: items.map(projectChannel),
+        ...(manage ? { editable: wall.map(projectChannel) } : {}),
+        lineup: { only, order, hidden: hiddenLocal, groupsHidden },
         unlisted: Math.max(0, (wall?.length ?? 0) - items.length),
         groups: (() => {
           const set = new Set();
-          for (const it of items) for (const g of it.genres || []) set.add(g);
+          for (const it of (manage ? wall : items)) for (const g of it.genres || []) set.add(g);
           return [...set].sort((a, b) => a.localeCompare(b));
         })(),
         // Why the wall is what it is: the playlist address, how many channels it published, and the
@@ -5683,7 +7975,8 @@ async function handle(req, res) {
 
     if (path === '/app/v1/search') {
       const q = u.searchParams.get('q') || '';
-      const profile = store.profile(u.searchParams.get('profile') || u.searchParams.get('profileId'));
+      const profile = contentProfile(u.searchParams.get('profile') || u.searchParams.get('profileId'), res);
+      if (!profile) return;
       const ctx = makeCtx(profile, HEALTH_BUDGET_MS);
       // Two sources of answers, one pipeline: what the hub already carries (instant, offline) and any
       // addon whose catalog declares a search extra. Both then pass the same profile rules.
@@ -5712,7 +8005,8 @@ async function handle(req, res) {
     if (path === '/app/v1/genre') {
       const genre = (u.searchParams.get('name') || u.searchParams.get('genre') || '').trim();
       if (!genre) return send(res, 400, { error: 'genre name required' });
-      const profile = store.profile(u.searchParams.get('profile') || u.searchParams.get('profileId'));
+      const profile = contentProfile(u.searchParams.get('profile') || u.searchParams.get('profileId'), res);
+      if (!profile) return;
       const ctx = makeCtx(profile, SEARCH_BUDGET_MS);
       // A category is a genre query, not a title-word search: "Crime" must bring crime films, not
       // films whose name happens to contain Crime. And a category page must hold the CATEGORY, not
@@ -5757,7 +8051,8 @@ async function handle(req, res) {
       if (!provider || typeof provider.catalog !== 'function' || !catalogId) {
         return send(res, 404, { error: 'no such addon catalog' });
       }
-      const profile = store.profile(u.searchParams.get('profile') || u.searchParams.get('profileId'));
+      const profile = contentProfile(u.searchParams.get('profile') || u.searchParams.get('profileId'), res);
+      if (!profile) return;
       const ctx = makeCtx(profile, SEARCH_BUDGET_MS);
       const raw = await withBudget(
         Promise.resolve().then(() => provider.catalog(catalogId, {})),
@@ -5773,7 +8068,8 @@ async function handle(req, res) {
     m = /^\/app\/v1\/meta\/(.+)$/.exec(path);
     if (m) {
       const identity = m[1];
-      const profile = store.profile(u.searchParams.get('profile') || u.searchParams.get('profileId'));
+      const profile = contentProfile(u.searchParams.get('profile') || u.searchParams.get('profileId'), res);
+      if (!profile) return;
       // A viewer opening a detail page must not wait on a slow addon, so this route answers inside
       // META_BUDGET_MS and serves a cached/partial item when the upstream call is still running. That
       // is the right trade for a person holding a remote and the wrong trade for a background learner:
@@ -5783,8 +8079,13 @@ async function handle(req, res) {
       const askedBudget = Number(u.searchParams.get('budgetMs'));
       const budget = Number.isFinite(askedBudget) ? Math.min(20000, Math.max(300, askedBudget)) : META_BUDGET_MS;
       const ctx = makeCtx(profile, budget);
+      // The title's own picture choice (task-10) reaches the ranking rule on this route too, so the list a
+      // viewer is reading is ordered the way their next press will seat — the sheet never shows a copy as
+      // "best" that the picker is going to ignore.
+      ctx.qualityTier = store.qualityFor(profile.id, qualityCore.titleKey(identity));
       // The client knows the tile's type; passing it stops an addon guessing the wrong one.
-      const item = await ctx.resolve(identity, u.searchParams.get('type'));
+      const requestedEpisode = { season: u.searchParams.get('season'), episode: u.searchParams.get('episode') };
+      const item = await ctx.resolve(identity, u.searchParams.get('type'), requestedEpisode);
       if (!item) {
         // An upstream that is still past its budget is not an absence: answer the hub's warming bargain
         // (the same one the play route makes) so the app retries and the same tap succeeds. A settled
@@ -5797,6 +8098,12 @@ async function handle(req, res) {
         }
         return send(res, 404, { error: 'not found', identity });
       }
+      const detailEpisode = episodeOf(item, requestedEpisode.season, requestedEpisode.episode);
+      if (detailEpisode) {
+        item.sources = merge.rankSources([
+          ...cachedEpisodePacks(item, detailEpisode), ...(item.sources || []).filter((source) => !source._exactEpisode),
+        ], registry.priorities);
+      }
       const metaDrops = [];
       const [kept] = await pipeline([item], ctx, metaDrops);
       // Anything already measured is free, so the detail page shows the same status the play path
@@ -5805,7 +8112,8 @@ async function handle(req, res) {
       // only do that if the tracks are on the source before the rule runs. The detail page is where that
       // measurement is worth having — it is what turns "audio language not stated" into "Hindi audio".
       const attached = kept
-        ? attachTracks(kept.sources || [], wantFromStreamId(kept.streamId || identity), kept.streamId || identity) : 0;
+        ? attachTracks(kept.sources || [], detailEpisode || wantFromStreamId(kept.streamId || identity),
+          kept.streamId || identity) : 0;
       if (kept && probe.ENABLED) {
         // The stream index is keyed by the address that was fetched — for a series that is the episode,
         // not the show, so every lookup below has to use the same key or it finds nothing.
@@ -5827,6 +8135,18 @@ async function handle(req, res) {
       if (kept) {
         kept.reaction = store.reactionFor(profile.id, identity) || null;
         kept.seen = store.seenFor(profile.id, identity);
+        // Quality, stated once by the hub for every surface: each copy carries its band (`2160p`) and the
+        // grade of the print (`CAM`, `DVDSCR`, `WEB`, `BLURAY`), and the title carries the levels its copies
+        // actually offer plus the one this viewer pinned it to. A label then means the same thing on the web
+        // sheet and on the TV, and neither client guesses at a release name.
+        attachQuality(kept.sources || []);
+        const tiers = qualityCore.tiersOffered(kept.sources || []);
+        const pinned = store.qualityFor(profile.id, qualityCore.titleKey(identity));
+        kept.qualityChoice = {
+          current: tiers.some((t) => t.band === pinned) ? pinned : null,
+          auto: !tiers.some((t) => t.band === pinned),
+          offered: tiers,
+        };
       }
       // A series whose tile is thin is usually complete somewhere else under its own title. Run
       // that join BEFORE the answer goes out: a sibling that answers inside the window is listed on
@@ -5873,7 +8193,9 @@ async function handle(req, res) {
         gateway.prewarm((kept.sources || []).map((s) => {
           const magnet = magnetOf(kept.streamId || identity, s);
           return magnet ? { ...s, url: magnet } : s;
-        }), wantFromStreamId(kept.streamId || identity));
+        }), detailEpisode || wantFromStreamId(kept.streamId || identity), {
+          estimateNeed: (copy, file) => ranking.estimateMbps({ ...copy, sizeBytes: file.fileSize || copy.sizeBytes }, kept),
+        });
       }
       // Must not fall through: the next matcher would answer this same request a second time, and a
       // second send on a finished response takes the whole hub down (ERR_HTTP_HEADERS_SENT).
@@ -5892,7 +8214,8 @@ async function handle(req, res) {
       try { identity = decodeURIComponent(m[1]); } catch (e) {
         return send(res, 404, { error: 'no trailer', identity: m[1], reason: 'unreadable identity' });
       }
-      const profile = store.profile(u.searchParams.get('profile') || u.searchParams.get('profileId'));
+      const profile = contentProfile(u.searchParams.get('profile') || u.searchParams.get('profileId'), res);
+      if (!profile) return;
       // A title hidden from this profile does not have a trailer either.
       const seen = await visibleTo(identity, profile, u.searchParams.get('type'));
       if (!seen.ok) return send(res, 403, { identity, droppedByRule: true, tier: seen.tier, minAge: seen.minAge });
@@ -5939,7 +8262,8 @@ async function handle(req, res) {
     m = /^\/app\/v1\/subs\/(.+)$/.exec(path);
     if (m) {
       const identity = m[1];
-      const profile = store.profile(u.searchParams.get('profile') || u.searchParams.get('profileId'));
+      const profile = contentProfile(u.searchParams.get('profile') || u.searchParams.get('profileId'), res);
+      if (!profile) return;
       const seen = await visibleTo(identity, profile, u.searchParams.get('type'));
       if (!seen.ok) return send(res, 403, { identity, droppedByRule: true, tier: seen.tier, minAge: seen.minAge });
       const want = String(u.searchParams.get('lang') || prefs.resolve(profile).audioLanguages.join(','))
@@ -6232,6 +8556,48 @@ async function handle(req, res) {
         ? send(res, 200, { ok: true, addon: st })
         : send(res, 404, { error: 'no such addon', id: m[1] });
     }
+    // How a source the owner already installed is tuned, discovered, and audited. Three things a support
+    // conversation needs and the list route cannot answer: what can be configured on this source without
+    // printing its token, whether the community add-on catalogues can name another source for the thing
+    // being asked about, and whether the sources that are installed are answering or have gone quiet.
+    // Same four shapes in standalone mode (core/LocalHub.kt), because one Settings screen serves both.
+    if (path === '/app/v1/addons/shelf') {
+      return send(res, 200, { shelf: addons.shelfReport() });
+    }
+    if (path === '/app/v1/addons/discover') {
+      const found = await addons.discoverAddons({
+        query: u.searchParams.get('q') || '',
+        limit: Math.max(1, Math.min(50, Number(u.searchParams.get('limit') || 12))),
+      });
+      return send(res, 200, { addons: found, curated: false });
+    }
+    m = /^\/app\/v1\/addons\/([^/]+)\/configure$/.exec(path);
+    if (m && req.method === 'GET') {
+      // `?reveal=1` is the whole difference between a Settings page that can show an owner their own key and
+      // one that only promises it. The core already understands the flag (`configureInfo(id, { reveal })`) and
+      // uses it internally; dropping it here meant Reveal on a real hub flipped a label over an unchanged
+      // string, and masked-with-no-way-back is how a household ends up retyping a debrid token.
+      const info = addons.configureInfo(m[1], { reveal: u.searchParams.get('reveal') === '1' });
+      return info
+        ? send(res, 200, { addon: info })
+        : send(res, 404, { error: 'no such addon', id: m[1] });
+    }
+    if (m && req.method === 'POST') {
+      if (rejectPreviewSourceMutation(res)) return;
+      if (!requireAdminSession(req, res)) return;
+      const body = await readBody(req);
+      // `options` is the path segment(s) a configure page hands back — `stream/200MB-1.5GB` for a size
+      // filter, `debrid provider/token` for a premium link — or a whole manifest address. An empty value
+      // means "take the options off", which is a real setting, not an absent one.
+      const given = body && (body.options !== undefined ? body.options : body.config);
+      if (given === undefined) {
+        return send(res, 400, { error: 'send the options to set, or an empty string to clear them' });
+      }
+      const out = await addons.setConfig(m[1], given);
+      if (!out.ok) return send(res, out.status || 500, { error: out.error, id: m[1] });
+      invalidateCaches();
+      return send(res, 200, out);
+    }
     // ---- faces ---------------------------------------------------------------------------
     // Character pictures, cached here, plus a proxy for whatever generated-avatar service the owner
     // configured. A TV asks its own hub for both and never learns a third-party hostname.
@@ -6278,6 +8644,28 @@ async function handle(req, res) {
       const links = probe.clearCache();
       invalidateCaches();
       return send(res, 200, { ok: true, cleared, tracks, links });
+    }
+
+    // Forget what this process remembers about ONE copy: its file list and any failure verdict. The whole
+    // reason this is a route rather than a test-only export is ordering. A throughput memo is keyed to the
+    // engine epoch, so inside one epoch the only way to ask "what would this press look like if the copy had
+    // been prepared after the measurement instead of before" is to drop the preparation record - and doing
+    // that by restarting the engine moves the epoch, which expires the memo by a different rule and proves
+    // nothing. `hub/test/play-rate-memo.mjs` probes this route and switches its ordering assertions on when
+    // it answers. It also has a real use beyond the suite: an operator who knows a copy lied about what it
+    // holds can say so without flushing every add-on response the hub has.
+    if (path === '/app/v1/gateway/forget' && req.method === 'POST') {
+      if (!requireAdminSession(req, res)) return;
+      // readBody already parses JSON and resolves an object (or null on malformed input), so
+      // re-parsing its result here silently dropped every body-form request.
+      const body = (await readBody(req)) || {};
+      const hash = String((body && (body.hash || body.infoHash)) || u.searchParams.get('hash') || '')
+        .toLowerCase();
+      if (!/^[0-9a-f]{40}$/.test(hash)) {
+        return send(res, 400, { error: 'needs a 40-character info hash', hash });
+      }
+      const forgotten = gateway.forgetCopy(hash);
+      return send(res, 200, { ok: true, hash, forgotten, prepared: gateway.preparedAt(hash) });
     }
 
     m = /^\/app\/v1\/addons\/([^/]+)$/.exec(path);
@@ -6340,13 +8728,23 @@ async function handle(req, res) {
       }
       if (src.live && typeof src.live === 'object') {
         const live = {};
-        for (const k of ['hidden', 'order', 'only']) {
+        for (const k of ['hidden', 'order', 'only', 'groupsHidden']) {
           // An absent key leaves the stored list alone; an EMPTY array is a decision — "this profile has
           // no lineup" — and dropping it (the old behaviour) meant a lineup could never be switched off.
           if (!Array.isArray(src.live[k])) continue;
           live[k] = cleanIds(src.live[k]);
         }
         if (Object.keys(live).length) out.live = live;
+      }
+      if (src.appearance && typeof src.appearance === 'object') {
+        const appearance = {};
+        const raw = src.appearance;
+        if (typeof raw.theme === 'string' && isSharedTheme(raw.theme)) appearance.theme = raw.theme.trim();
+        if ([1, 1.15, 1.3, 1.5].includes(raw.textScale)) appearance.textScale = raw.textScale;
+        if (Number.isInteger(raw.tubeCardScale) && raw.tubeCardScale >= 100 && raw.tubeCardScale <= 150) {
+          appearance.tubeCardScale = raw.tubeCardScale;
+        }
+        if (Object.keys(appearance).length) out.appearance = appearance;
       }
       const bytes = Number(src.maxFileSizeBytes || src.maxSizeBytes || 0);
       if (bytes > 0) out.maxSizeGB = Number((bytes / 1e9).toFixed(3));
@@ -6358,14 +8756,19 @@ async function handle(req, res) {
       }
       const rate = Number(src.maxBitrate || src.maxBitrateBps || 0);
       if (rate > 0) out.maxBitrateMbps = rate > 1000 ? Number((rate / 1e6).toFixed(2)) : rate;
-      if (src.maxBitrateMbps) out.maxBitrateMbps = Number(src.maxBitrateMbps);
+      if (src.maxBitrateMbps !== undefined && src.maxBitrateMbps !== null && Number.isFinite(Number(src.maxBitrateMbps))) {
+        out.maxBitrateMbps = Math.max(0, Number(src.maxBitrateMbps));
+      }
       return out;
     };
     if (path === '/app/v1/prefs' && req.method === 'POST') {
       const body = await readBody(req);
       const wanted = (body && (body.profile || body.profileId)) || u.searchParams.get('profile') || u.searchParams.get('profileId') || '';
       if (!wanted) return send(res, 400, { error: 'profile required' });
-      const current = store.profile(wanted);
+      /* A write may only ever touch the person it names. `store.profile()` supplies the first viewer
+         for unnamed legacy calls, so named writes use the exact profile ID. Resolve strictly,
+         the same way the lock route does: the record must carry the id that was asked for, or refuse. */
+      const current = store.profiles().find((p) => String(p.id) === String(wanted));
       if (!current || !current.id) return send(res, 404, { error: 'no such profile', profile: wanted });
       const patchPrefs = fromWire(body);
       /* The dark-red zone is a switch the household turns on, and while it is off rules/maturity.js hides
@@ -6376,7 +8779,11 @@ async function handle(req, res) {
       if (patchPrefs.xxxEnabled === true && !prefs.resolve(current).xxxEnabled && !adultProofOk(body)) {
         return refuseAdult(res, body, 'turn the adult switch on for that profile');
       }
-      const saved = store.patchProfile(current.id, { prefs: { ...(current.prefs || {}), ...patchPrefs } });
+      const previous = current.prefs || {};
+      for (const key of ['appearance', 'live', 'rows']) {
+        if (patchPrefs[key]) patchPrefs[key] = { ...previous[key], ...patchPrefs[key] };
+      }
+      const saved = store.patchProfile(current.id, { prefs: { ...previous, ...patchPrefs } });
       return send(res, 200, {
         profile: current.id,
         prefs: toWire(prefs.resolve(saved || current)),
@@ -6385,7 +8792,8 @@ async function handle(req, res) {
     }
     if (path === '/app/v1/prefs') {
       // `profile` and `profileId` are the same question in two spellings; the app uses the second.
-      const profile = store.profile(u.searchParams.get('profile') || u.searchParams.get('profileId'));
+      const profile = contentProfile(u.searchParams.get('profile') || u.searchParams.get('profileId'), res);
+      if (!profile) return;
       return send(res, 200, { profile: profile.id, prefs: toWire(prefs.resolve(profile)), defaults: toWire(prefs.DEFAULTS) });
     }
 
@@ -6393,13 +8801,19 @@ async function handle(req, res) {
     // A direct internet copy this hub is cushioning for the screen. The player reads this address rather
     // than the host that published the file; see bufferStream.
     if (path === '/app/v1/buffer') return await bufferStream(req, res, u);
+    if (path.startsWith(hlsSource.PREFIX) && req.method === 'GET') {
+      return hlsSource.serve(req, res, path, corsHeaders());
+    }
 
     // A browser cannot play Matroska, and a TV does not want its Dolby re-encoded on the way to it, so
     // the caller says which container it can read. `any` (the default, and what the installed app sends)
     // is the copy untouched; `mp4` is fragmented MP4 from core/remux.js; `hls` is the optional playlist.
     // `audio` and `sub` are track ids from the source list (`a:1`, `s:2`) — the container's own stream
     // indexes, which is what lets the same id drive a native track selection and an ffmpeg `-map`.
-    if (path === '/app/v1/remux' && req.method === 'GET') return remux.serve(req, res, u, corsHeaders(), media.peek);
+    if (path === '/app/v1/remux' && req.method === 'GET') {
+      return remux.serve(req, res, u, corsHeaders(), media.peek, resolveLocalMediaPath,
+        SCHEME + '://127.0.0.1:' + PORT);
+    }
 
     m = /^\/app\/v1\/ladder\/([a-f0-9]+)\/(.+)$/.exec(path);
     if (m && req.method === 'GET') return ladder.serve(req, res, corsHeaders(), m[1], m[2]);
@@ -6414,18 +8828,40 @@ async function handle(req, res) {
     if (path === '/app/v1/play' && req.method === 'POST') {
       const body = await readBody(req);
       if (!body || !body.identity) return send(res, 400, { error: 'identity required' });
-      const profile = store.profile(body.profile || body.profileId);
+      const profile = contentProfile(body.profile || body.profileId, res);
+      if (!profile) return;
+      // `rankOnly` is the offline gate's door: the seat order is computed from the sources the gate
+      // handed in, its terms are read from the hook, and the press stops before a byte is measured or a
+      // link minted. It exists so scripts/check-seat-swarm-liveness.mjs can drive the REAL ranking chain
+      // - addon-shaped sources, tierSeats, cutScore, the comparator - on a gate that boots no network
+      // port of its own and finishes well inside two seconds. Nothing else sets it, and it never reaches
+      // the walk. `sources` is what makes the fixture independent of any add-on.
+      if (body.rankOnly === true) {
+        const got = await rankOnlySources(Array.isArray(body.sources) ? body.sources : null);
+        return got.error ? send(res, got.status || 400, { error: got.error })
+          : send(res, 200, { seats: got.seats, order: got.order.map((s) => labelOf(s)) });
+      }
       const picked = await pickAndPlay(body.identity, profile,
         body.source || (body.provider ? { provider: body.provider } : null), body.type,
         { exclude: body.exclude, reprobe: body.reprobe === true, clientOrigin: origin(req),
           season: body.season, episode: body.episode,
-          container: body.container, audio: body.audio, sub: body.sub, audioMix: body.audioMix,
+          container: body.container, nativeHls: body.nativeHls === true,
+          audio: body.audio, sub: body.sub, audioMix: body.audioMix,
           // Where the viewer already is: the hub measures and pre-buffers the part of the file they are
           // about to watch, not the part of it they finished an hour ago.
           positionMs: body.positionMs,
           // Which video codecs this device can draw. Not a preference and never inferred here: the client
           // states it, and it decides which copies are worth offering this screen at all.
-          codecs: body.codecs, ladder: body.ladder === true, fast: body.fast === true });
+          codecs: body.codecs, ladder: body.ladder === true, displayMaxHeight: body.displayMaxHeight,
+          fast: body.fast === true,
+          // This screen runs its own BitTorrent engine (the installed TV app does). It changes who fetches
+          // the swarm, never which copy the ranking chooses; a client that says nothing keeps the old
+          // 404 `torrents-need-gateway` answer.
+          torrentClient: body.torrentClient === true, engineFreeMB: body.engineFreeMB,
+          // "change video resolution from 'auto' to my choice for that particular title": the level this
+          // sheet is pinned to. Stored per title on the hub, so it survives an app restart and needs no
+          // second copy of the ladder on either client. `auto` clears it.
+          quality: body.quality });
       return send(res, picked.status, picked.body);
     }
 
@@ -6436,35 +8872,46 @@ async function handle(req, res) {
     if (path === '/app/v1/switch' && req.method === 'POST') {
       const body = await readBody(req);
       if (!body || !body.identity) return send(res, 400, { error: 'identity required' });
-      const profile = store.profile(body.profile || body.profileId);
+      const profile = contentProfile(body.profile || body.profileId, res);
+      if (!profile) return;
       const picked = await pickAndPlay(body.identity, profile,
         body.source || (body.provider ? { provider: body.provider } : null), body.type,
         { exclude: body.exclude, reprobe: body.reprobe !== false, clientOrigin: origin(req),
           season: body.season, episode: body.episode,
-          container: body.container, audio: body.audio, sub: body.sub, audioMix: body.audioMix,
+          container: body.container, nativeHls: body.nativeHls === true,
+          audio: body.audio, sub: body.sub, audioMix: body.audioMix,
           // Where the viewer already is, so the hub measures and pre-buffers the part of the file they are
           // about to watch instead of the part they watched an hour ago.
           positionMs: body.positionMs,
-          codecs: body.codecs, ladder: body.ladder === true });
+          codecs: body.codecs, ladder: body.ladder === true, displayMaxHeight: body.displayMaxHeight,
+          // The failover ask carries the same capability as the first press; without it a switch would
+          // hand back a 404 for the very copies the press before had played on this screen's engine.
+          torrentClient: body.torrentClient === true, engineFreeMB: body.engineFreeMB,
+          // A switch can change the level at the same time it changes the copy — which is the whole point
+          // of the mid-playback control: one press, same position, different picture level.
+          quality: body.quality });
       return send(res, picked.status, picked.body);
     }
 
     if (path === '/app/v1/progress' && req.method === 'POST') {
       const body = await readBody(req);
       if (!body || !body.identity) return send(res, 400, { error: 'identity required' });
-      const who = body.profile || body.profileId || 'default';
+      const named = body.profile || body.profileId;
+      const profile = contentProfile(named, res);
+      if (!profile) return;
       // A tier-3 title whose switch is off does not exist for this profile, so it cannot have a history
       // entry either: refuse the write instead of storing something no view is allowed to show. Turning
       // the switch back on brings the stored entries of the person who switched it on out again — the
       // records are kept, only the views filter them (rows/continue.js runs through the same rule).
       // Judge the real item, not whatever the client chose to send: the folder a file lives in, or the
       // addon that published a title, is what marks it tier 3, and neither is in the request body.
-      const item = await metaOnly(body.identity, body.type);
+      const item = itemCache.get(String(body.identity)) || await metaOnly(body.identity, body.type);
       const known = ratings.know(body.identity, item || { identity: body.identity, title: body.title, genres: body.genres, type: body.type });
-      if (known.tier === 3 && !prefs.resolve(store.profile(who)).xxxEnabled) {
+      if (known.tier === 3 && !prefs.resolve(profile).xxxEnabled) {
         return send(res, 403, { error: 'not stored: the adult switch is off for this profile', identity: body.identity, tier: 3 });
       }
-      const progress = store.setProgress(who, body.identity, body);
+      if (item && !itemCache.has(String(body.identity))) rememberItems([item]);
+      const progress = store.setProgress(profile.id, body.identity, body);
       // The answer carries what the hub is doing with the bytes of the film this profile is watching:
       // the rate the swarm is really delivering against the bitrate the copy needs, and how many seconds
       // of picture are sitting in RAM in front of the screen. A client that asks every
@@ -6505,8 +8952,9 @@ async function handle(req, res) {
     if (path === '/app/v1/progress/dismiss' && req.method === 'POST') {
       const body = await readBody(req);
       if (!body || !body.identity) return send(res, 400, { error: 'identity required' });
-      const who = body.profile || body.profileId || 'default';
-      const done = store.dismissProgress(who, body.identity);
+      const profile = contentProfile(body.profile || body.profileId, res);
+      if (!profile) return;
+      const done = store.dismissProgress(profile.id, body.identity);
       return send(res, 200, { ok: true, dismissed: done, identity: body.identity });
     }
 
@@ -6643,3 +9091,9 @@ server.listen(PORT, HUB_BIND, () => {
       .catch(() => {});
   }
 });
+
+// The one export this file has ever needed. A gate that wants the seat arithmetic used to have no way to
+// reach it: `hub/index.js` is a server, and the only door in was a port. scripts/check-seat-swarm-liveness.mjs
+// boots this module with `http.Server.prototype.listen` stubbed out (it never binds anything) and then calls
+// this with fixture rows, so the real ranking runs in-process, in milliseconds, in a gate that opens no port.
+module.exports = { rankOnlySources, pickAndPlay };

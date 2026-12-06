@@ -14,6 +14,7 @@
  */
 
 const shelves = require('./catalogs');
+const taste = require('./taste');
 
 function shortRace(promise, ms) {
   return Promise.race([
@@ -27,30 +28,20 @@ function shortRace(promise, ms) {
 
 /** The titles this profile watched most recently, resolved enough to know what they are. */
 async function recentTitles(ctx, n = 3) {
-  const ids = (ctx.store.continueIdentities(ctx.profile.id, 12) || [])
+  const ids = taste.historyFor(ctx.store, ctx.profile.id, Number(ctx.now) || Date.now())
+    .map((entry) => entry.identity).slice(0, 12)
     .filter((id) => id && !String(id).startsWith('norm:')); // zapping live TV is not a taste
   if (!ids.length) return [];
   const library = await shortRace(ctx.library(), 400);
   const byId = new Map();
   for (const it of library || []) if (it && it.identity) byId.set(it.identity, it);
-  const out = [];
-  const missing = [];
-  for (const id of ids) {
-    const it = byId.get(id);
-    if (it && it.title) {
-      out.push(it);
-      if (out.length >= n) break;
-    } else if (missing.length < 3) missing.push(id);
-  }
   // A title watched long ago is not in the catalogue cache any more: ONE bounded meta ask each.
   // A history-driven row must never pay the home budget for the whole world.
-  if (missing.length && out.length < n) {
-    const got = await Promise.all(
-      missing.map((id) => ctx.metaOnly(id, undefined, 500).catch(() => null)),
-    );
-    for (const g of got) if (g && g.title && out.length < n) out.push(g);
-  }
-  return out;
+  await Promise.all(ids.filter((id) => !byId.get(id)?.title).slice(0, 4).map(async (id) => {
+    const item = await ctx.metaOnly(id, undefined, 300).catch(() => null);
+    if (item) byId.set(id, item);
+  }));
+  return ids.map((id) => byId.get(id)).filter((item) => item?.title && item?.genres?.length).slice(0, n);
 }
 
 function titleKey(it) {
@@ -83,18 +74,25 @@ async function similarTo(ctx, seeds, opts = {}) {
     if (s.identity) skip.add(String(s.identity));
     skip.add('t:' + titleKey(s));
   }
-  const seen = new Map();
+  const history = taste.historyFor(ctx.store, ctx.profile.id, Number(ctx.now) || Date.now());
+  for (const { identity } of history) skip.add(identity);
+  const seen = new Set();
   const pool = [];
   const take = (list) => {
     for (const it of list || []) {
       if (!it || !it.identity || !it.title || it.type === 'channel') continue;
-      if (skip.has(String(it.identity)) || skip.has('t:' + titleKey(it))) continue;
-      if (seen.has(it.identity)) continue;
-      seen.set(it.identity, it);
+      const title = 't:' + titleKey(it);
+      if (skip.has(String(it.identity)) || skip.has(title)) continue;
+      if (ctx.store.reactionFor?.(ctx.profile.id, it.identity) === 'dislike') continue;
+      if (seen.has(it.identity) || seen.has(title)) continue;
+      seen.add(it.identity);
+      seen.add(title);
       pool.push(it);
     }
   };
-  take(await shortRace(ctx.library(), 500));
+  const library = await shortRace(ctx.library(), 500);
+  for (const item of library) if (item?.identity && skip.has(item.identity)) skip.add('t:' + titleKey(item));
+  take(library);
   // The live genre shelves reach past the cached first pages. Bounded, in parallel, cache-cheap.
   const live = await Promise.all(ask.map((g) =>
     shelves.genreTitles(ctx, g, { limit: Math.max(20, Math.ceil(limit / 2)), budget: 900 })

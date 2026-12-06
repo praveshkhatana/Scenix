@@ -2,6 +2,8 @@ package com.scenix.tv
 
 import android.animation.ValueAnimator
 import android.app.Activity
+import android.content.Context
+import android.content.Intent
 import android.content.res.ColorStateList
 import android.graphics.Canvas
 import android.graphics.Color
@@ -41,25 +43,58 @@ import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.ResolvingDataSource
+import androidx.media3.datasource.TransferListener
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.source.MergingMediaSource
+import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
+import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.recyclerview.widget.RecyclerView
 import com.scenix.tv.core.HubEndpoint
+import com.scenix.tv.core.LocalServer
+import com.scenix.tv.core.TorrentEngine
+import com.scenix.tv.core.TorrentHandoff
+import com.scenix.tv.core.YouTubeTubePlugin
+import com.scenix.tv.core.TubeHttpDataSource
+import com.scenix.tv.core.TubeCaptionTrack
+import com.scenix.tv.core.TubeCaptions
+import com.scenix.tv.core.TubeLibrary
+import com.scenix.tv.core.TubePlayback
+import com.scenix.tv.core.YtCard
+import com.scenix.tv.core.YtNext
+import com.scenix.tv.core.YtStream
 import com.scenix.tv.core.AppContext
 import com.scenix.tv.core.Focus
+import com.scenix.tv.core.HomeLayoutSpec
+import com.scenix.tv.core.TubeRows
 import com.scenix.tv.core.Item
 import com.scenix.tv.core.Programme
 import com.scenix.tv.core.Motion
 import com.scenix.tv.core.PlaybackOriginPolicy
+import com.scenix.tv.core.AdaptiveStartup
+import com.scenix.tv.core.QualityChoice
+import com.scenix.tv.core.BandwidthHonesty
+import com.scenix.tv.core.AudioPreference
 import com.scenix.tv.core.Theme
 import com.scenix.tv.core.Views
+import com.scenix.tv.tube.Control
+import com.scenix.tv.tube.SheetKind
+import com.scenix.tv.tube.TransportPad
+import com.scenix.tv.tube.TransportRows
+import com.scenix.tv.tube.TubeGlyph
+import com.scenix.tv.tube.TubeGlyphView
+import com.scenix.tv.tube.TubeSeekLine
+import com.scenix.tv.tube.TubeTransport
 import com.scenix.tv.plugins.player.Ceilings
 import org.json.JSONArray
 import org.json.JSONObject
@@ -88,6 +123,64 @@ class PlayerActivity : Activity() {
 
     private lateinit var app: AppContext
     private lateinit var profileId: String
+    /**
+     * Non-blank when this screen plays a ScenixTube clip. The play answer then comes from the tube plug-in
+     * instead of the hub, and the fetch honours the one thing YouTube's signed URLs insist on: a bounded
+     * range per request (an unbounded one answers 302 and silently throttles the stream to nothing).
+     */
+    private var tubeVideoId: String = ""
+    private var tubeResolvedVideoId = ""
+    private var tubeUploadResolving = false
+    private var tubeAlternateVideoIds: List<String> = emptyList()
+    private val tubeAttemptedUploads = LinkedHashSet<String>()
+    private val tube by lazy { YouTubeTubePlugin(applicationContext, profileId) }
+    // ---- ScenixTube extras, all of them inert while [tubeVideoId] is blank ---------------------------------
+    /**
+     * The copies of this clip this screen may still try, best first: the ladder behind whatever is playing.
+     * A rung the viewer picked leads it; the last rendered copy follows the requested level directly.
+     */
+    private val tubeLadder = ArrayList<YtStream>()
+    /** Addresses already asked for in this clip, so a failover never re-offers the copy that just failed. */
+    private val tubeTried = HashSet<String>()
+    /** The candidate attached to the player. */
+    private var tubeCurrent: YtStream? = null
+    /** A first video frame confirms a candidate before it is shown as playing or used for recovery. */
+    private var tubeRendered: YtStream? = null
+    private var tubeRenderedHeight = 0
+    /** The previously rendered copy kept while a requested quality is being tried. */
+    private var tubeRescue: YtStream? = null
+    /** The quality menu's rows for this clip, computed on the resolve thread so the sheet never waits on a network. */
+    private var tubeQualityChoices: List<QualityChoice> = emptyList()
+    /** The subtitle rows this clip offered, and whether that question has been answered yet. */
+    private var tubeCaptions: List<TubeCaptionTrack> = emptyList()
+    private var tubeCaptionsReady = false
+    /** Requests a late caption answer must not overwrite a newer clip's answer. */
+    private var tubeCaptionsGen = 0
+    /** The factory the tube copy is fetched through, kept so a merged picture+sound attach uses it too. */
+    private var tubeMediaFactory: DataSource.Factory? = null
+    private var tubeNextBusy = false
+    /** History is written once a clip has really been watched, not the moment it was opened. */
+    private var tubeHistoryWritten = false
+    // ---- the up-next strip under the transport (tube only) --------------------------------------
+    /**
+     * The rail of YouTube's own suggestions, drawn with the SHARED shelf card ([ShelfAdapter]) so the
+     * tile under this film is the same object as the one on the tube page. Null until the chrome first
+     * appears for a clip: a clip whose chrome never comes up never pays for the query, and household
+     * media never builds any of this at all.
+     */
+    private var tubeNextRail: RecyclerView? = null
+    /** The "Up next" head plus the shared card's rail, carried as one band so a reset removes both. */
+    private var tubeNextRailWrap: LinearLayout? = null
+    private var tubeNextAdapter: ShelfAdapter? = null
+    /** The rail's own routes, pointed at this screen: a tile plays in place, nothing leaves the player. */
+    private val tubeNextHost by lazy { TubeNextShelfHost() }
+    private var tubeNextLoading = false
+    private var tubeNextLoaded = false
+    /** Guards a late answer from painting tiles for a clip that is no longer on screen. */
+    private var tubeNextGen = 0
+    /** The transport control the ring left to walk the rail; UP and BACK return it there. */
+    private var tubeNextReturn: View? = null
+    private var tubeNextPosition = RecyclerView.NO_POSITION
     private val api by lazy { BrowseApi(applicationContext, (application as ScenixApp).prefs) }
     private val handler = Handler(Looper.getMainLooper())
     private val theme get() = app.theme
@@ -131,6 +224,18 @@ class PlayerActivity : Activity() {
     private var loadedAnswer: JSONObject? = null
     private var answer: JSONObject? = null
     private var live = false
+    /** Cached next-episode play reply for instant "Play next" with zero buffering. */
+    private var prefetchedNextReply: JSONObject? = null
+    /** Whether a prefetch request is currently in flight. */
+    private var prefetchInFlight = false
+    /** Sponsor segments for the current video, from sponsor.ajay.app: [startMs, endMs] pairs. */
+    private var sponsorSegments: List<Pair<Long, Long>> = emptyList()
+    /** Whether a sponsor lookup is in flight. */
+    private var sponsorLookupInFlight = false
+    /** The sponsor segment the viewer is currently inside or approaching (within 5s). */
+    private var currentSponsorSegment: Pair<Long, Long>? = null
+    /** Chip for skipping a sponsor segment, mirrors skipChip. */
+    private var skipAdChip: TextView? = null
     /** Debug catalogue: draw the real chrome on a sample title, without asking the hub for a copy. */
     private var previewMode = false
     /** Whether the chrome is up; captions ride above it when it is, and drop to the safe area when not. */
@@ -190,6 +295,40 @@ class PlayerActivity : Activity() {
     /** The language column's current filter in the subtitle sheet. */
     private var subLangFilter = ""
     private var audioChosen = false
+    /**
+     * The household's ordered audio languages, as user data — `prefs.audioLanguages` for this profile,
+     * read from `/app/v1/prefs` when the player opens. It arrives in whatever order the person left it
+     * and this file never adds to it: nothing here knows that Hindi outranks English, because that is a
+     * fact about one family, not about the product. Empty means nobody stated an order, and then the
+     * copy's own default is what plays.
+     */
+    private var prefAudioOrder = listOf<String>()
+    /** Where [prefAudioOrder] came from for this answer: `prefs`, `cache` or `none`. Logged, so a proof can say which. */
+    private var prefAudioSource = "none"
+    /** Guards a late prefs reply from a profile/person that has since changed mid-open. */
+    private var prefAudioGen = 0
+    /**
+     * The LANGUAGE of the track the viewer pressed, kept across copies. A row id belongs to one file, so
+     * carrying it into another is how a Quality change used to move the sound without anyone touching Audio.
+     */
+    private var chosenAudioLang = ""
+    /** A language the viewer asked for by hand; ranked above the household's list until they choose Auto. */
+    private var requestedAudioLang = ""
+    /** Set when the copy in play cannot carry the language asked for, so the screen says so once per answer. */
+    private var audioUnmetLang = ""
+    /** The codec of the row the viewer pressed, so a new copy can offer the same thing rather than its number. */
+    private var chosenAudioCodec = ""
+    /**
+     * The ordered list for what the viewer READS. The household named one preference — "Hindi → English →
+     * content language" — and it governs sound and text alike, so this is their subtitle list when they
+     * spelled one out and [prefAudioOrder] otherwise. Two hardcoded sorts, one for each track type, is how
+     * a family's taste ends up hardcoded twice and wrong twice.
+     */
+    private var prefSubOrder = listOf<String>()
+    /** Where [prefSubOrder] came from: `prefs`, `cache` or `audio` (the household never split the two). */
+    private var prefSubSource = "none"
+    /** The LANGUAGE of the subtitle row the viewer pressed, kept across copies the way audio's is. */
+    private var chosenSubLang = ""
     private var subChosen = false
     private var speed = 1f
     /**
@@ -201,13 +340,10 @@ class PlayerActivity : Activity() {
     private var muted = false
     private var volumeBeforeMute = 1f
     private var durationMs = 0L
-    /**
-     * A ladder starts on a high rung on this household's LAN instead of waiting four seconds on
-     * 480p to measure the link. The override is cleared on the first rendered frame, so adaptive
-     * selection takes over before the viewer can notice it was ever fixed.
-     */
+    /** A Hub HLS ladder opens on its lightest supported rung while the link is being measured. */
     private var startRungPending = false
     private var startRungLocked = false
+    private val adaptiveStartup = AdaptiveStartup()
     /** A rung the viewer pinned from the Quality menu, in pixels; 0 means adaptive selection. */
     private var forcedRungHeight = 0
     private var bandwidthMeter: DefaultBandwidthMeter? = null
@@ -260,7 +396,7 @@ class PlayerActivity : Activity() {
      * retry/failover budget; an ExoPlayer error still gets its own two soft reloads first.
      */
     private val stallCheck = Runnable {
-        if (isFinishing || isDestroyed) return@Runnable
+        if (isFinishing || isDestroyed || tubeUploadResolving) return@Runnable
         val p = player ?: return@Runnable
         if (p.playbackState != Player.STATE_BUFFERING) {
             bufferingSince = 0L
@@ -289,6 +425,31 @@ class PlayerActivity : Activity() {
         }
     }
     private val tried = LinkedHashSet<String>()
+    /** When this copy was last started, and whether it has ever produced a playable state. */
+    private var sourceStartedAt = 0L
+    private var readyForThisSource = false
+    private var firstByteDeadlineMs = com.scenix.tv.core.StallBudget.CAP_MS
+    /** What the answer said about this copy's bitrate, kept only so the log can name the threshold used. */
+    private var firstByteNeedMbps: Double? = null
+    /**
+     * A source that never delivers a byte is not "still loading". The stall clock above re-loads the same
+     * dead copy twice before it spends a failover, which is right for a copy that once had a picture and
+     * wrong for one that has never had anything; media3 sits on such a source for two minutes by itself.
+     * This check ends that wait at the deadline the copy's own stated bitrate sets (see [StallBudget]).
+     */
+    private val deadCopyCheck = Runnable {
+        if (isFinishing || isDestroyed || readyForThisSource || tubeUploadResolving) return@Runnable
+        val p = player ?: return@Runnable
+        if (p.playbackState != Player.STATE_BUFFERING) return@Runnable
+        if (live || strictSource || failovers >= MAX_FAILOVERS) return@Runnable
+        recoveryScheduled = true
+        val waited = System.currentTimeMillis() - sourceStartedAt
+        Log.i(TAG, "no byte from this copy in ${waited}ms" +
+            (firstByteNeedMbps?.let { " (it asked for ${String.format("%.2f", it)} Mbps)" } ?: "") +
+            " — asking for another")
+        showCenter("This copy never started — trying another one…", true)
+        failoverToNext(preferLower = true)
+    }
     private var liveChannels: List<Item> = emptyList()
     /** Channels this session already failed to tune. The zap ring parks them (see [markChannelDead]). */
     private val deadChannels = HashSet<String>()
@@ -333,13 +494,18 @@ class PlayerActivity : Activity() {
     private lateinit var root: FrameLayout
     private lateinit var overlay: FrameLayout
     private lateinit var topBar: LinearLayout
-    private lateinit var bottomBar: LinearLayout
-    private lateinit var buttonRow: LinearLayout
-    private lateinit var seekLine: SeekLine
+    /**
+     * The one transport component. It owns the bottom bar, the timeline, the chip row and the in-place
+     * sheets; this activity supplies what each control currently says and what pressing it does. The
+     * fields below are the surface's handles onto it, not a second copy of its views.
+     */
+    private lateinit var transport: TubeTransport
+    private val bottomBar: LinearLayout get() = transport.view
+    private val seekLine: TubeSeekLine get() = transport.seekLine
+    private val elapsed: TextView get() = transport.elapsed
+    private val remaining: TextView get() = transport.remaining
     /** The name of the focused control, shown above the transport while the viewer is in it. */
     private lateinit var controlHint: TextView
-    private lateinit var elapsed: TextView
-    private lateinit var remaining: TextView
     private lateinit var titleView: TextView
     private lateinit var metaView: TextView
     private lateinit var ratingBadge: TextView
@@ -347,17 +513,17 @@ class PlayerActivity : Activity() {
     private lateinit var liveBadge: TextView
     /** The resolution the decoder is actually showing, not the one the menu asked for. */
     private lateinit var qualityBadge: TextView
-    private lateinit var backButton: GlyphView
-    private lateinit var playButton: GlyphView
-    private lateinit var rewindButton: GlyphView
-    private var nextButton: GlyphView? = null
-    private lateinit var audioButton: GlyphView
-    private lateinit var subButton: GlyphView
-    private lateinit var speedButton: GlyphView
-    private lateinit var qualityButton: GlyphView
-    private lateinit var aspectButton: GlyphView
-    private lateinit var volumeButton: GlyphView
-    private var episodesButton: GlyphView? = null
+    private val playButton: TubeGlyphView get() = chip("play")
+    private val rewindButton: TubeGlyphView get() = chip("rewind")
+    private val nextButton: TubeGlyphView? get() = transport.chip("next")
+    private val audioButton: TubeGlyphView get() = chip("audio")
+    private val subButton: TubeGlyphView get() = chip("subs")
+    private val speedButton: TubeGlyphView get() = chip("speed")
+    private val qualityButton: TubeGlyphView get() = chip("quality")
+    private val aspectButton: TubeGlyphView get() = chip("aspect")
+    private val episodesButton: TubeGlyphView? get() = transport.chip("episodes")
+    private val tubeNextButton: TubeGlyphView? get() = transport.chip("tube-next")
+    private val tubeSaveButton: TubeGlyphView? get() = transport.chip("tube-save")
     private var volumeShowing = false
     private var volumePanel: View? = null
     private var volumeSlider: VolumeSlider? = null
@@ -367,11 +533,10 @@ class PlayerActivity : Activity() {
     private lateinit var centerSpinner: android.view.View
     private lateinit var centerText: TextView
 
-    private var panel: View? = null
-    private var panelKind: MenuKind? = null
-    private var panelAnchor: View? = null
-    private var panelRows: List<View> = emptyList()
-    private var barFocusable: List<View> = emptyList()
+    /** The open sheet, as the component sees it (the frame and the trap are its; the rows are ours). */
+    private val panel: View? get() = transport.sheetView
+    private val panelKind: SheetKind? get() = transport.openKind
+    private val panelRows: List<View> get() = transport.rows()
 
     private var errorShowing = false
     private var nextShowing = false
@@ -422,6 +587,10 @@ class PlayerActivity : Activity() {
         if (!previewMode && (profileId.isBlank() || identity.isBlank())) {
             finish()
             return
+        }
+        tubeVideoId = if (intent?.getBooleanExtra(EXTRA_TUBE, false) == true) identity else ""
+        if (tubeVideoId.isNotBlank()) {
+            tubeAlternateVideoIds = intent?.getStringArrayListExtra(EXTRA_TUBE_ALTERNATES).orEmpty()
         }
         val spec = PlaySpec(
             identity = identity,
@@ -478,8 +647,10 @@ class PlayerActivity : Activity() {
         undoRunnable?.let { handler.removeCallbacks(it) }
         statusClear?.let { handler.removeCallbacks(it) }
         handler.removeCallbacks(hideRunnable)
-        panel?.let { overlay.removeView(it) }
-        panel = null
+        // A suggestion query still in flight belongs to a screen that no longer exists; the generation
+        // bump makes its answer discard itself instead of painting tiles on a finished activity.
+        resetTubeNextRail()
+        if (::transport.isInitialized) transport.abandon()
         playerView?.player = null
         player?.release()
         player = null
@@ -510,7 +681,25 @@ class PlayerActivity : Activity() {
         // household's token.
         val base = HubEndpoint.base(this)
         val hubOrigin = Uri.parse(base)
-        val dataSource = ResolvingDataSource.Factory(
+        // A ScenixTube copy is fetched through the windowed source: YouTube's signed addresses answer a
+        // bounded range with 206 and an unbounded one with a 302 into a throttled stream, which is the
+        // difference between a clip that plays and one that spins. The same source also serves the copy's
+        // adaptive SOUND leg and its side-loaded subtitles — and those subtitles are local `file://`
+        // documents no HTTP source can open — so a tube route chooses its source per address. Everything
+        // downstream, and the household route below, is unchanged: on a household title this whole block
+        // stays null and the very same factory as before is built.
+        tubeMediaFactory = if (tubeVideoId.isNotBlank()) {
+            val tubeSource = TubeHttpDataSource(
+                TUBE_UA, TAG,
+                // A refused separate sound leg is the one pattern the plug-in learns from, and this screen
+                // is where the refusal is seen. Without it every later open leads with a pair Google fences.
+                onSoundRefused = { tube.notePairedAudioRefused() },
+                extraHeaders = mapOf("Referer" to "https://www.youtube.com/tv"),
+            )
+            TubeRouteDataSourceFactory(tubeSource, DefaultDataSource.Factory(this, httpFactory))
+        } else null
+        val dataSource: DataSource.Factory = if (tubeMediaFactory != null) tubeMediaFactory!!
+        else ResolvingDataSource.Factory(
             DefaultDataSource.Factory(this, httpFactory)
         ) { dataSpec ->
             val token = app.prefs.hubToken()
@@ -521,10 +710,8 @@ class PlayerActivity : Activity() {
                 dataSpec
             }
         }
-        // An adaptive ladder begins on the rung the player's starting bandwidth estimate allows. This
-        // path is entered only after a play answer proved that the HLS ladder is both local and owned
-        // by this control origin. A loopback fixture/standalone controller may still hand us a public
-        // URL, where media3 must retain its cautious default instead of inheriting a LAN assumption.
+        // A Hub ladder gets a conservative seed before the supported tracks are known. Other
+        // delivery origins use Media3's own estimate.
         val meterBuilder = DefaultBandwidthMeter.Builder(this)
             // A network-type callback at startup would otherwise replace the LAN seed with media3's
             // country default (often 1 Mbps) before the first segment is measured.
@@ -539,6 +726,7 @@ class PlayerActivity : Activity() {
             .setBandwidthMeter(meter)
             .setLoadControl(Ceilings.loadControl(ctx))
         Ceilings.seekIncrements(builder, ctx)
+        Ceilings.live(builder, ctx)
         val p = builder.build()
         Ceilings.applyDefaults(p, ctx)
         // Audio focus: a television may hand the speakers to another input or app. Without this the
@@ -551,13 +739,20 @@ class PlayerActivity : Activity() {
                 // The picture is visibly playing; whatever was covering it was a state that has
                 // now ended on its own.
                 hasPicture = true
+                if (tubeVideoId.isNotBlank() && eventTime.mediaPeriodId == eventTime.currentMediaPeriodId) {
+                    tubeRendered = tubeCurrent
+                    tubeRenderedHeight = selectedVideoHeight().takeIf { it > 0 } ?: tubeCurrent?.height ?: 0
+                    paintChips()
+                }
                 if (errorShowing) clearError()
                 hideCenter()
-                releaseStartRung()
+                if (eventTime.mediaPeriodId == eventTime.currentMediaPeriodId) adaptiveStartup.rendered()
+                maybeReleaseStartRung()
             }
 
             override fun onVideoSizeChanged(eventTime: AnalyticsListener.EventTime, videoSize: androidx.media3.common.VideoSize) {
                 Log.i(TAG, "video size ${videoSize.width}x${videoSize.height} par=${videoSize.pixelWidthHeightRatio}")
+                if (tubeVideoId.isNotBlank()) paintChips()
             }
 
             override fun onBandwidthEstimate(
@@ -566,8 +761,13 @@ class PlayerActivity : Activity() {
                 totalBytesLoaded: Long,
                 bitrateEstimate: Long,
             ) {
-                Log.i(TAG, "bandwidth estimate ${bitrateEstimate / 1000} kbps"
-                    + " (${totalBytesLoaded}B in ${totalLoadTimeMs}ms)")
+                // A network-type table default and this app's own local-ladder seed both arrive on this
+                // event with 0 bytes behind them (see [BandwidthHonesty]). The line says which it is, so
+                // an assumption is never read as something the link was observed to do.
+                Log.i(TAG, BandwidthHonesty.of(bitrateEstimate, totalBytesLoaded, totalLoadTimeMs).describe())
+                if (startRungLocked && eventTime.mediaPeriodId == eventTime.currentMediaPeriodId) {
+                    adaptiveStartup.sample(totalLoadTimeMs, totalBytesLoaded, bitrateEstimate)
+                }
             }
 
             override fun onDroppedVideoFrames(eventTime: AnalyticsListener.EventTime, droppedFrames: Int, elapsedMs: Long) {
@@ -601,6 +801,7 @@ class PlayerActivity : Activity() {
                     if (bufferingSince == 0L) {
                         bufferingSince = System.currentTimeMillis()
                         handler.removeCallbacks(stallCheck)
+        handler.removeCallbacks(deadCopyCheck)
                         // The freeze says nothing on its own; what the cushion was doing a second earlier
                         // does. A thin cushion that had already been shrinking for seconds is a copy being
                         // outrun by its own film, and twelve seconds of "Buffering…" plus two same-copy
@@ -621,6 +822,15 @@ class PlayerActivity : Activity() {
                                 else "This copy fell behind — trying another one…"
                             )
                             failoverToNext(preferLower = true)
+                        } else if (!readyForThisSource && !live && !strictSource &&
+                            failovers < MAX_FAILOVERS
+                        ) {
+                            // Nothing has ever been playable on this copy. The deadline is its own bitrate
+                            // talking (see [StallBudget]); after that another copy costs less than patience.
+                            handler.postDelayed(
+                                deadCopyCheck,
+                                maxOf(250L, sourceStartedAt + firstByteDeadlineMs - System.currentTimeMillis()),
+                            )
                         } else {
                             handler.postDelayed(stallCheck, STALL_AFTER_MS)
                         }
@@ -628,8 +838,24 @@ class PlayerActivity : Activity() {
                     updatePlayLabel()
                 }
                 Player.STATE_READY -> {
+                    // This copy has produced something playable, so it is no longer a source that never
+                    // started; from here a stall is a rate problem and the cushion clock owns it.
+                    readyForThisSource = true
+                    // The one line that says whether a Play press actually produced a moving image, and how
+                    // long the viewer waited for it. Every other number in these logs is about a decision —
+                    // which copy was seated, what it measured — while the promise on the box is about this one.
+                    if (pictureAskedAt != 0L && pictureTimedGen != requestGen) {
+                        pictureTimedGen = requestGen
+                        Log.i(
+                            TAG, "PICTURE +" + (System.currentTimeMillis() - pictureAskedAt) +
+                                "ms after asking for this copy" +
+                                if (currentSourceLabel.isBlank()) "" else " ($currentSourceLabel)" +
+                                " cause=" + pictureShownCause,
+                        )
+                    }
                     bufferingSince = 0L
                     handler.removeCallbacks(stallCheck)
+        handler.removeCallbacks(deadCopyCheck)
                     finishPreloader()
                     hideCenter()
                     // A retune builds a fresh surface; the viewer's Zoom survives the channel change.
@@ -656,6 +882,7 @@ class PlayerActivity : Activity() {
                 Player.STATE_IDLE -> {
                     bufferingSince = 0L
                     handler.removeCallbacks(stallCheck)
+        handler.removeCallbacks(deadCopyCheck)
                     updatePlayLabel()
                 }
             }
@@ -686,6 +913,7 @@ class PlayerActivity : Activity() {
                 bufferingSince = 0L
                 liveEndedRetries = 0
                 handler.removeCallbacks(stallCheck)
+        handler.removeCallbacks(deadCopyCheck)
                 // A frame is moving: no loading card and no failure card may sit on top of it. This
                 // is the one place that guarantees the rule, whichever path started the picture.
                 if (errorShowing) clearError()
@@ -699,8 +927,10 @@ class PlayerActivity : Activity() {
         }
 
         override fun onTracksChanged(tracks: Tracks) {
-            startOnHighRung(tracks)
+            startOnLightRung(tracks)
             applyPendingTracks()
+            // The settled answer, not the one read at the moment of the press: text selections land here.
+            logActiveText(player ?: return)
             applySubtitleStyle()
             paintChips()
             refreshTrackMenus()
@@ -738,6 +968,13 @@ class PlayerActivity : Activity() {
         if (spec.season > 0 && spec.episode > 0) {
             body.put("season", spec.season).put("episode", spec.episode)
         }
+        // This screen runs its own peer-to-peer engine (core/TorrentEngine.kt), so a hub with no gateway of
+        // its own can name the copy it would have served and hand the magnet here instead of answering 404
+        // "no playable source". The room number is read off the UI thread when a copy is opened and kept for
+        // the next press; while unknown it is simply omitted, and the hub ranks without it rather than
+        // guessing at this panel's disk.
+        body.put("torrentClient", true)
+        if (engineFreeMB >= 0L) body.put("engineFreeMB", engineFreeMB)
         if (source != null) body.put("source", source)
         if (exclude.isNotEmpty()) body.put("exclude", JSONArray(exclude.toList()))
         // The donor is on by default; the Audio menu's "Original audio" turns it off for this title.
@@ -911,7 +1148,15 @@ class PlayerActivity : Activity() {
         selectedAudioId = null
         selectedSubId = null
         subLangFilter = ""
+        chosenSubLang = ""
         audioChosen = false
+        // A new title starts from the household's ordered list. The language a viewer pressed belongs to
+        // the title they pressed it on; a Quality or copy switch inside THIS title keeps it, because
+        // applyPlayAnswer re-resolves that language against whatever rows the new copy carries.
+        chosenAudioLang = ""
+        chosenAudioCodec = ""
+        requestedAudioLang = ""
+        audioUnmetLang = ""
         subChosen = false
         audioTracks = JSONArray()
         embeddedSubs = JSONArray()
@@ -927,6 +1172,9 @@ class PlayerActivity : Activity() {
         startRungPending = false
         startRungLocked = false
         forcedRungHeight = 0
+        // A new clip starts with its own ladder and its own subtitle answer; nothing about the clip that
+        // just left this screen may decide how the next one opens.
+        if (tubeVideoId.isNotBlank()) resetTubeClipState()
         seekLine.fraction = 0f
         seekLine.buffered = 0f
         scrubClear?.let { handler.removeCallbacks(it) }
@@ -944,9 +1192,246 @@ class PlayerActivity : Activity() {
         closeMenu(restore = false)
         showChrome(focus = true)
         if (preloading()) hideCenter() else showCenter("Preparing this copy…", true)
-        requestSubs(spec)
-        resolvePlay(spec, positionMs, WARM_TRIES, null)
+        // A ScenixTube clip's subtitles are YouTube's own timedtext payloads, not the household's subtitle
+        // addons; a household title keeps exactly the route it had.
+        if (tubeVideoId.isBlank()) requestSubs(spec)
+        // Read the household's ordered audio languages as user data, in parallel with asking for the copy.
+        loadAudioPreference()
+        resolvePlay(spec, positionMs, WARM_TRIES, null, cause = "play")
         if (live) prefetchLiveChannels()
+    }
+
+    // ---- audio preference (the household's ordered list, as user data) -------------------------
+
+    /**
+     * The order to play audio in for this profile, read from where the household set it: `/app/v1/prefs`
+     * answers the resolved preferences — the same ordered list the hub ranks copies with — so the player
+     * and the hub cannot end up wanting different things. The process cache lets an episode roll or a
+     * Quality switch decide before any reply arrives; the fetch still runs on every open, so a change made
+     * under Settings → Audio language lands on the next press of Play. A profile that stated nothing keeps
+     * an empty list, and that is not "prefer English": it means this copy's own default is the answer.
+     */
+    private fun loadAudioPreference() {
+        audioPrefCache[profileId]?.let {
+            prefAudioOrder = it
+            prefAudioSource = "cache"
+        }
+        subPrefCache[profileId]?.let {
+            prefSubOrder = it
+            prefSubSource = "cache"
+        }
+        val generation = ++prefAudioGen
+        api.prefs(profileId) { prefs, error ->
+            if (isFinishing || isDestroyed || generation != prefAudioGen) return@prefs
+            if (prefs == null) {
+                // No answer is not a preference of its own. What this already knew stands; inventing an
+                // order here would be the player guessing at a family instead of asking it.
+                Log.i(TAG, "AUDIO PREF unavailable(" + (error ?: "no answer") + ") keep=" +
+                    prefAudioOrder.joinToString(",") + " src=" + prefAudioSource)
+                return@prefs
+            }
+            val order = AudioPreference.orderOf(prefs.optJSONArray("audioLanguages"))
+            audioPrefCache[profileId] = order
+            prefAudioOrder = order
+            prefAudioSource = "prefs"
+            // Subtitles follow the household's own subtitle list when they wrote one, and their audio list
+            // when they did not — the setting was named once, for what they want to hear AND read.
+            val subOrder = AudioPreference.orderOf(prefs.optJSONArray("subtitleLanguages")).ifEmpty { order }
+            subPrefCache[profileId] = subOrder
+            prefSubOrder = subOrder
+            prefSubSource = if ((prefs.optJSONArray("subtitleLanguages")?.length() ?: 0) > 0) "prefs" else "audio"
+            Log.i(TAG, "AUDIO PREF order=" + order.joinToString(",") + " src=$prefAudioSource")
+            Log.i(TAG, "SUB PREF order=" + subOrder.joinToString(",") + " src=$prefSubSource")
+            // The copy may have started before the setting arrived — a cold profile, a slow hub. Put the
+            // order into the player now rather than waiting for a different copy to turn up; re-ranking
+            // audio in place does not restart the stream or move the playhead.
+            if (!audioChosen) reassertAudioRanking()
+            if (!subChosen) reassertTextRanking()
+        }
+    }
+
+    /** The audio rows of one copy exactly as the hub recorded them: id, the language written for the row, codec. */
+    private fun recordedAudioRows(rows: JSONArray): List<AudioPreference.Row> {
+        val ids = ArrayList<String>()
+        val langs = ArrayList<String?>()
+        val codecs = ArrayList<String?>()
+        for (i in 0 until rows.length()) {
+            val row = rows.optJSONObject(i) ?: continue
+            ids.add(str(row, "id").ifBlank { "a:$i" })
+            langs.add(str(row, "language").ifBlank { str(row, "lang") })
+            codecs.add(str(row, "codec"))
+        }
+        return AudioPreference.rowsOf(ids, langs, codecs)
+    }
+
+    /**
+     * What to rank, in order: the language this viewer pressed on this title first, then the household's
+     * list behind it. Pressing English in a Hindi-first house is a decision about this film, not a request
+     * to be overruled by the next scene; and a copy that carries neither leaves `null`, which means accept
+     * the copy's default rather than pick a language nobody asked for.
+     */
+    private fun askOrder(): List<String> =
+        AudioPreference.orderOf(listOf(chosenAudioLang, requestedAudioLang) + prefAudioOrder)
+
+    /**
+     * The row that keeps this viewer's own pick inside a different copy: the same row if this file has it,
+     * otherwise the row speaking the language they pressed, and under that the same codec in that language.
+     * Nothing here falls back to "the track with the same number", which is how a Quality change used to
+     * change the language without anyone asking.
+     */
+    private fun carriedRow(rows: List<AudioPreference.Row>): AudioPreference.Row? {
+        if (chosenAudioLang.isBlank()) return null
+        val blocked = app.prefs.audioBlockedCodecs()
+        val speaking = rows.filter { AudioPreference.matches(it.language, chosenAudioLang) }
+        if (speaking.isEmpty()) return null
+        return speaking.firstOrNull { it.id == selectedAudioId }
+            ?: speaking.firstOrNull { chosenAudioCodec.isNotBlank() && it.codec.equals(chosenAudioCodec, ignoreCase = true) }
+            ?: speaking.firstOrNull { !AudioPreference.blocksItsCodec(it, blocked) }
+            ?: speaking.first()
+    }
+
+    /**
+     * Put the ordered preference into the player's selection parameters. This is the only place media3
+     * ranks audio on its own, and it does so when the media item is prepared — a preference applied later
+     * still lands, but the viewer hears the packager's default for a moment first. The list is ranked in
+     * the order the household left it, so nothing here hard-codes one language against another, and an
+     * empty list hands the choice back to the copy's own default flag. VIDEO and TEXT are built on top of
+     * the current parameters instead of replacing them, so a pinned Quality rung or a subtitle choice
+     * survives this.
+     */
+    private fun applyAudioRanking(p: ExoPlayer, rows: List<AudioPreference.Row>): String? {
+        val blocked = app.prefs.audioBlockedCodecs()
+        val order = askOrder()
+        val ranked = AudioPreference.ranking(order, rows, blocked)
+        p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+            .setPreferredAudioLanguages(*ranked.toTypedArray())
+            .build()
+        return AudioPreference.wanted(order, rows, blocked)
+    }
+
+    /** Re-rank the copy already on screen under a preference that arrived after it started. */
+    private fun reassertAudioRanking() {
+        val p = player ?: return
+        if (answer == null) return
+        val rows = recordedAudioRows(audioTracks)
+        val want = applyAudioRanking(p, rows)
+        // Ranking alone is the quiet half. On a cold start the picture was already prepared against this
+        // copy's own row, so the language that arrives afterwards has to become the pending track as well —
+        // otherwise the next `onTracksChanged` re-applies the row prepare chose and undoes the ask one frame
+        // later. Measured on emulator-5556, 2026-11-16 at 05:17 IST: `AUDIO PREF rerank want=hin` selected
+        // Hindi (`AUDIO ACTIVE lang=hi ch=1 rows=en;hi*`) and 63 ms after that the same player logged
+        // `lang=en rows=en*;hi`, because the pending track still named the row prepare had picked.
+        if (!audioChosen) {
+            val row = want?.let { AudioPreference.rowFor(rows, it, app.prefs.audioBlockedCodecs()) }
+            if (row != null && row.id != selectedAudioId) {
+                selectedAudioId = row.id
+                pendingAudio = row.id
+                audioApplied = false
+                applyPendingTracks()
+            }
+        }
+        // The same fields as the prepare-time span, so the ask-vs-copy verdict is legible whichever half of
+        // the startup race the answer wins. A late arrival used to log only `missing=-` anywhere in the run,
+        // which left a proof unable to tell "this copy cannot speak Hindi" from "nobody had asked yet" —
+        // measured on emulator-5556 at 06:47 IST over the Tamil copy. Computed locally rather than stored:
+        // `audioUnmetLang` belongs to the play-answer that announced itself, and a late re-rank must not
+        // rewrite what the viewer was already told.
+        val order = askOrder()
+        val unmet = if (want == null && !audioChosen && order.isNotEmpty()) order.first() else ""
+        Log.i(TAG, "AUDIO PREF rerank want=" + (want ?: "copy-default") +
+            " copy=" + rows.joinToString(",") { it.language.ifBlank { "und" } } +
+            " missing=" + unmet.ifBlank { "-" })
+    }
+
+    /** The subtitle rows of one copy exactly as the hub recorded them — same shape, different namespace. */
+    private fun recordedSubRows(rows: JSONArray): List<AudioPreference.Row> {
+        val ids = ArrayList<String>()
+        val langs = ArrayList<String?>()
+        val codecs = ArrayList<String?>()
+        for (i in 0 until rows.length()) {
+            val row = rows.optJSONObject(i) ?: continue
+            ids.add(str(row, "id").ifBlank { "s:$i" })
+            langs.add(str(row, "language").ifBlank { str(row, "lang") })
+            codecs.add(str(row, "codec"))
+        }
+        return AudioPreference.rowsOf(ids, langs, codecs)
+    }
+
+    /** What to rank subtitles by: the language this viewer pressed, then the household's reading list. */
+    private fun askSubOrder(): List<String> = AudioPreference.orderOf(listOf(chosenSubLang) + prefSubOrder)
+
+    /** A pressed subtitle carried into a new copy by its language, never by the number it had last time. */
+    private fun carriedSubRow(rows: List<AudioPreference.Row>): AudioPreference.Row? =
+        if (chosenSubLang.isBlank()) null else AudioPreference.rowFor(rows, chosenSubLang)
+
+    /**
+     * The same ordered list media3 ranks audio with, handed to it for text tracks before prepare. Ranking
+     * is the quiet half of the promise; the explicit row selection below is what makes the outcome certain
+     * when two rows in one file speak the wanted language.
+     */
+    private fun applyTextRanking(p: ExoPlayer, rows: List<AudioPreference.Row>): String? {
+        val order = askSubOrder()
+        val ranked = AudioPreference.ranking(order, rows)
+        if (ranked.isEmpty()) return null
+        p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+            .setPreferredTextLanguages(*ranked.toTypedArray())
+            .build()
+        return AudioPreference.wanted(order, rows)
+    }
+
+    /** A subtitle order that arrives after the picture started still applies, without touching the playhead. */
+    private fun reassertTextRanking() {
+        val p = player ?: return
+        if (answer == null) return
+        val rows = recordedSubRows(embeddedSubs)
+        val want = applyTextRanking(p, rows)
+        if (!subChosen) {
+            val row = want?.let { AudioPreference.rowFor(rows, it) }
+            if (row != null && row.id != selectedSubId) {
+                selectedSubId = row.id
+                pendingSub = row.id
+                subApplied = false
+                applyPendingTracks()
+            }
+        }
+        Log.i(TAG, "SUB PREF rerank want=" + (want ?: "copy-default") +
+            " copy=" + rows.joinToString(",") { it.language.ifBlank { "und" } })
+    }
+
+    /**
+     * The text track media3 actually has selected, in the same shape as [logActiveAudio]. It runs from
+     * onTracksChanged as well as from a press, because an override handed to media3 is not a done deal: the
+     * selection lands when the player re-ranks, and a proof that reads only the instant of the press reports
+     * what was true a moment ago. Measured on emulator-5556, 2026-11-16: an English subtitle pick showed
+     * `lang=hi` in the log taken inside the press and `en*` once the player had re-ranked.
+     */
+    private fun logActiveText(p: ExoPlayer) {
+        val groups = p.currentTracks.groups.filter { it.type == C.TRACK_TYPE_TEXT }
+        val chosen = groups.firstOrNull { g -> (0 until g.length).any { i -> g.isTrackSelected(i) } }
+            ?.let { g -> (0 until g.length).firstOrNull { i -> g.isTrackSelected(i) }?.let { i -> g.getTrackFormat(i) } }
+        Log.i(TAG, "TEXT ACTIVE lang=" + (chosen?.language ?: "none") +
+            " label=" + (chosen?.label ?: "-") +
+            " rows=" + groups.joinToString(";") { g ->
+                (0 until g.length).joinToString(",") { i ->
+                    (g.getTrackFormat(i).language ?: "und") + (if (g.isTrackSelected(i)) "*" else "")
+                }
+            })
+    }
+
+    /** What media3 has playing right now, logged so a proof reads the outcome off the player itself. */
+    private fun logActiveAudio(p: ExoPlayer) {
+        val groups = p.currentTracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }
+        val chosen = groups.firstOrNull { g -> (0 until g.length).any { i -> g.isTrackSelected(i) } }
+            ?.let { g -> (0 until g.length).firstOrNull { i -> g.isTrackSelected(i) }?.let { i -> g.getTrackFormat(i) } }
+        val detail = groups.joinToString(";") { g ->
+            (0 until g.length).joinToString(",") { i ->
+                (g.getTrackFormat(i).language ?: "und") + (if (g.isTrackSelected(i)) "*" else "")
+            }
+        }
+        Log.i(TAG, "AUDIO ACTIVE lang=" + (chosen?.language ?: "none") +
+            " codec=" + codecName(chosen?.sampleMimeType ?: "") +
+            " label=" + (chosen?.label ?: "-") +
+            " ch=" + (chosen?.channelCount ?: 0) + " rows=" + detail)
     }
 
     /** Ask the hub for the copy. Warming answers are retried; only a real refusal becomes an error. */
@@ -956,13 +1441,28 @@ class PlayerActivity : Activity() {
         warmTries: Int,
         source: JSONObject?,
         extra: JSONObject? = null,
+        // The instant the viewer pressed Play, carried through every warming retry of the same press so the
+        // time-to-picture line measures the wait the viewer felt, not just the last ask that happened to win.
+        pressAt: Long = System.currentTimeMillis(),
+        // Which press this is: `play`, `audio`, `source`, `live`. Carried through the retry like
+        // pressAt is -- a retry is the same press asking again, not a new cause.
+        cause: String = "play",
+        tubeFailover: Boolean = false,
     ) {
         val gen = ++requestGen
-        val body = bodyFor(spec, positionMs, source, emptySet())
-        extra?.let { for (key in it.keys()) body.put(key, it.get(key)) }
-        api.play(body) { reply, status, transport ->
-            if (gen != requestGen || isFinishing || isDestroyed) return@play
+        pictureAskedAt = pressAt
+        pictureAskedCause = cause
+        fun handleAnswer(reply: JSONObject?, status: Int, transport: String?) {
+            if (gen != requestGen || isFinishing || isDestroyed) return
             val url = str(reply, "url")
+            // Branch on the MODE before the address gate below. A hub with no P2P gateway answers a torrent
+            // press from this device with mode:"client-torrent" and a magnet in `url`; the http(s) test read
+            // that magnet as an unusable address and sent the title to the failure card, which is exactly how
+            // a television that can fetch its own swarm kept being told there was nothing playable.
+            if (status in 200..299 && TorrentHandoff.MODE.equals(str(reply, "mode"), ignoreCase = true)) {
+                takeClientTorrent(reply!!, positionMs, gen)
+                return
+            }
             // Only an answer that says it is warming earns another ask. A 503 used to qualify on the
             // status alone, so a terminal "no playable source" (the hub's 404, or an older hub's 503
             // carrying a magnet) bought seven retries and a minute of spinner before the card.
@@ -971,32 +1471,816 @@ class PlayerActivity : Activity() {
             if ((url.isBlank() || !isPlayable(url)) && warming && warmTries > 0) {
                 warmingPending = true
                 val wait = maxOf(
-                    (reply?.optLong("retryAfterMs", 1500L) ?: 1500L).coerceIn(900L, 4000L),
+                    (reply?.optLong("retryAfterMs", 1500L) ?: 1500L).coerceIn(500L, 4000L),
                     cooldown,
                 )
                 showCenter("The hub is preparing this copy…", true)
                 handler.postDelayed({
                     if (gen == requestGen && !isFinishing) {
-                        resolvePlay(spec, positionMs, warmTries - 1, source, extra)
+                        resolvePlay(spec, positionMs, warmTries - 1, source, extra, pressAt = pressAt, cause = cause)
                     }
                 }, wait)
-                return@play
+                return
             }
             warmingPending = false
             if (status !in 200..299 || url.isBlank() || !isPlayable(url)) {
                 // The hub may name copies it did not try because the first refusal was this one. Ask
                 // the next one explicitly instead of showing the card while a playable sibling exists.
-                if (failOverToAlternative(reply, positionMs)) return@play
+                if (tubeVideoId.isBlank() && failOverToAlternative(reply, positionMs)) return
                 val why = explainFailure(
                     reply,
                     transport ?: "The hub could not open this title",
                 )
                 showError(why, title = noSourceHeading(reply), reply = reply)
-                return@play
+                return
             }
             sameCopyRetries = 0
             recoveryScheduled = false
             start(reply!!, positionMs, playWhenReady = true)
+        }
+        // One player, one answer path. A ScenixTube clip is resolved by the tube plug-in and then takes
+        // exactly the same route through this screen as a library title: same chrome, same seek, same
+        // failover. Owner ruling 2026-11-22.
+        if (tubeVideoId.isNotBlank()) {
+            tubeUploadResolving = true
+            val logicalId = tubeVideoId
+            val activeId = tubeResolvedVideoId
+            val rescue = tubeRescue
+            val requestedHeight = tube.preferredQuality?.removeSuffix("p")?.toIntOrNull()
+            val uploads = TubePlayback.uploadIds(logicalId, tubeAlternateVideoIds)
+            val preferred = if (activeId.isNotBlank() && !tubeFailover) {
+                listOf(activeId) + uploads.filterNot { it == activeId }
+            } else uploads
+            val attempts = if (tubeFailover) LinkedHashSet(tubeAttemptedUploads) else LinkedHashSet()
+            Thread({
+                val selection = TubePlayback.firstPlayable(preferred, attempts) { id ->
+                    val fresh = try {
+                        tube.candidatesFor(id, TUBE_TRIES, budgetMs = if (uploads.size > 1) 4_000L else null)
+                    } catch (t: Throwable) {
+                        Log.w(TAG, "tube: resolve failed for $id", t)
+                        emptyList()
+                    }
+                    val usable = fresh.filter {
+                        it.kind == "direct" && it.url.isNotBlank() && !it.ciphered && !it.drm
+                    }
+                        .distinctBy { it.url }
+                    if (id == activeId && rescue != null) {
+                        TubePlayback.qualitySwitchCopies(usable, rescue, requestedHeight)
+                    } else usable
+                }
+                val choices = selection?.let {
+                    try { tube.qualityChoices(it.id, cachedOnly = true) } catch (t: Throwable) {
+                        Log.w(TAG, "tube-quality: menu failed for ${it.id}", t)
+                        emptyList()
+                    }
+                }.orEmpty()
+                runOnUiThread {
+                    if (isFinishing || isDestroyed || gen != requestGen || tubeVideoId != logicalId) {
+                        return@runOnUiThread
+                    }
+                    tubeUploadResolving = false
+                    tubeAttemptedUploads.clear()
+                    tubeAttemptedUploads.addAll(attempts)
+                    if (selection == null) {
+                        tubeRescue = null
+                        Log.w(TAG, "tube: $logicalId resolved no playable copy after ${attempts.size} upload(s)")
+                        handleAnswer(null, 404, "ScenixTube could not open this video")
+                        return@runOnUiThread
+                    }
+                    if (tubeResolvedVideoId != selection.id) {
+                        tubeResolvedVideoId = selection.id
+                        loadTubeCaptions()
+                        resetTubeNextRail()
+                        if (controlsVisible()) ensureTubeNextRail()
+                    }
+                    tubeQualityChoices = choices
+                    val copy = selection.copies.first()
+                    tubeLadder.clear()
+                    tubeTried.clear()
+                    tubeLadder.addAll(selection.copies.drop(1))
+                    tubeTried.add(copy.url)
+                    tubeCurrent = copy
+                    if (selection.id != activeId) tubeRescue = null
+                    restoreTubeQuality(copy)
+                    Log.i(TAG, "tube: playing ${selection.id} ${copy.height}p itag=${copy.itag} " +
+                        "rung=${tube.preferredQuality ?: "Auto"} ladder=${selection.copies.size} " +
+                        "upload=${uploads.indexOf(selection.id) + 1}/${uploads.size}")
+                    handleAnswer(tubeReply(copy), 200, null)
+                }
+            }, "scenix-tube-open").apply { isDaemon = true }.start()
+        } else {
+            val body = bodyFor(spec, positionMs, source, emptySet())
+            extra?.let { for (key in it.keys()) body.put(key, it.get(key)) }
+            api.play(body) { reply, status, transport -> handleAnswer(reply, status, transport) }
+        }
+    }
+
+    // =========================================================================================
+    // ScenixTube extras (only while [tubeVideoId] is non-blank — household media never enters here)
+    // =========================================================================================
+
+    /**
+     * The shape the answer path expects for one ScenixTube copy: its signed address, the television
+     * envelope that produced it, and — when Innertube splits the copy — the separate sound leg so
+     * [attachItem] can put the two back together instead of playing a silent picture.
+     */
+    private fun tubeReply(copy: YtStream): JSONObject {
+        // The television envelope is part of the grant: a copy fetched without the referer that produced
+        // it answers 403 on the first byte.
+        val headers = JSONObject()
+            .put("User-Agent", TUBE_UA)
+            .put("Referer", "https://www.youtube.com/tv")
+        return JSONObject()
+            .put("url", copy.url)
+            .put("audioUrl", copy.audioUrl)
+            .put("kind", copy.kind)
+            .put("headers", headers)
+            .put("height", copy.height)
+            .put("tube", true)
+    }
+
+    /**
+     * Play one of the remaining copies at the same playhead. This is the tube's answer to the hub's
+     * `POST /app/v1/switch`: there is no hub in this route, so the ladder this screen already holds is the
+     * failover list. False when it is exhausted, which is when the caller shows its card.
+     */
+    private fun openNextTubeCopy(positionMs: Long, why: String): Boolean {
+        if (tubeVideoId.isBlank()) return false
+        if (tubeUploadResolving) return true
+        while (tubeLadder.isNotEmpty()) {
+            val cand = tubeLadder.removeAt(0)
+            // Never hand a manifest to the byte route: the ladder is built from direct copies only, and
+            // this guard keeps a later change from slipping one through to a source that cannot open it.
+            if (cand.kind != "direct" || cand.url.isBlank() || !tubeTried.add(cand.url)) continue
+            failovers++
+            recoveryScheduled = false
+            sameCopyRetries = 0
+            bufferingSince = 0L
+            tubeCurrent = cand
+            clearError()
+            restoreTubeQuality(cand)
+            Log.i(TAG, "tube: $why — trying ${cand.height}p itag=${cand.itag} " +
+                "(${tubeLadder.size} left behind it)")
+            start(tubeReply(cand), positionMs, playWhenReady = true)
+            return true
+        }
+        val current = spec ?: return false
+        if (TubePlayback.uploadIds(tubeVideoId, tubeAlternateVideoIds).any { it !in tubeAttemptedUploads }) {
+            failovers++
+            resolvePlay(current, positionMs, 0, null, cause = "source", tubeFailover = true)
+            return true
+        }
+        Log.w(TAG, "tube: no copy left for $tubeVideoId")
+        return false
+    }
+
+    /** Recover the previously rendered source and report the failed quality only once. */
+    private fun restoreTubeQuality(copy: YtStream) {
+        if (copy.url != tubeRescue?.url) return
+        tubeRescue = null
+        val requested = tube.preferredQuality ?: return
+        if (requested == "${copy.height}p") return
+        tube.preferredQuality = null
+        announce("$requested could not play. Returning to ${copy.height}p…", "warn")
+    }
+
+    /** Reopen the requested level at the current playhead, with the rendered copy ready to resume. */
+    private fun chooseTubeRung(id: String) {
+        val spec = spec ?: return
+        val pos = player?.let { filmPosition(it) } ?: 0L
+        tubeRescue = tubeRendered ?: tubeRescue
+        tube.preferredQuality = if (id.equals("auto", true)) null else id
+        failovers = 0
+        clearError()
+        closeMenu()
+        showCenter("Switching to " + (if (id.equals("auto", true)) "Auto…" else "$id…"), true)
+        Log.i(TAG, "tube-quality: viewer picked $id — re-resolving $tubeVideoId at ${pos}ms")
+        resolvePlay(spec, pos, WARM_TRIES, null, cause = "source")
+    }
+
+    /** The quality sheet for a ScenixTube clip, from the snapshot [resolvePlay] took off the UI thread. */
+    private fun tubeQualityRows(parent: LinearLayout) {
+        if (tubeQualityChoices.isEmpty()) {
+            // No ladder has been read yet (the clip is still resolving, or the resolve failed). One
+            // focusable row keeps the remote from being trapped in an empty sheet, and pressing it asks
+            // YouTube again rather than pretending there is nothing to choose.
+            parent.addView(noteRow("ScenixTube has not listed this clip's levels yet"))
+            parent.addView(menuRow("Auto (safe)", "ask ScenixTube again", true) { chooseTubeRung("auto") })
+            parent.addView(noteRow("The free allowance is measured per copy, so the level list arrives with the answer."))
+            return
+        }
+        val chosen = tube.preferredQuality?.takeIf { it.isNotBlank() } ?: "auto"
+        for (c in tubeQualityChoices) {
+            parent.addView(menuRow(c.label, if (c.id == chosen) "chosen" else "", c.id == chosen) {
+                chooseTubeRung(c.id)
+            })
+        }
+        val playing = tubeRendered
+        if (playing != null && tubeRenderedHeight > 0) {
+            parent.addView(noteRow(
+                "Playing ${tubeRenderedHeight}p ${playing.codec.ifBlank { playing.kind }} now"
+            ))
+        }
+        parent.addView(noteRow(
+            "Rungs above the free allowance can stop early; the sheet says which. " +
+                "Auto keeps the safe self-contained copy first."
+        ))
+    }
+
+    /**
+     * This clip's subtitle tracks, as the rows the one subtitle sheet already speaks.
+     *
+     * YouTube hands captions out as separate timedtext payloads, so each track is turned into a local
+     * WebVTT file here ([TubeCaptions.vttFileFor]) and enters the sheet through the same external-file
+     * route the household's subtitle addons use. Empty is a fact, not an error: the sheet says the clip
+     * carried none rather than pretending the panel is broken.
+     */
+    private fun loadTubeCaptions() {
+        val clip = tubeResolvedVideoId
+        if (clip.isBlank()) return
+        val gen = ++tubeCaptionsGen
+        tubeCaptions = emptyList()
+        tubeCaptionsReady = false
+        hubSubs = JSONArray()
+        Thread({
+            val tracks = try { TubeCaptions.tracksFor(clip) } catch (t: Throwable) {
+                Log.w(TAG, "tube-cc: track list failed for $clip: ${t.message}"); emptyList()
+            }
+            val rows = JSONArray()
+            for (tr in tracks) {
+                val file = try { TubeCaptions.vttFileFor(applicationContext, tr) } catch (t: Throwable) {
+                    Log.w(TAG, "tube-cc: ${tr.code} not readable: ${t.message}"); null
+                }
+                if (file == null) {
+                    Log.w(TAG, "tube-cc: ${tr.code} could not be prepared as WebVTT")
+                    continue
+                }
+                rows.put(JSONObject()
+                    .put("url", "file://" + file.absolutePath)
+                    .put("lang", tr.code)
+                    .put("label", tr.label)
+                    .put("format", "vtt")
+                    .put("addon", if (tr.autoGenerated) "YouTube auto-captions" else "YouTube"))
+            }
+            runOnUiThread {
+                if (isFinishing || isDestroyed || gen != tubeCaptionsGen || tubeResolvedVideoId != clip) {
+                    return@runOnUiThread
+                }
+                tubeCaptions = tracks
+                tubeCaptionsReady = true
+                // Files that were not there when the item was prepared arrive exactly the way a late hub
+                // subtitle does: choosing one reloads the same copy, which is why subsInItem is left alone.
+                hubSubs = rows
+                Log.i(TAG, "tube-cc: $clip → ${tracks.size} track(s), ${rows.length()} readable file(s)")
+                paintChips()
+                if (panelKind == SheetKind.SUBTITLES) rebuildMenu(SheetKind.SUBTITLES)
+            }
+        }, "scenix-tube-cc").apply { isDaemon = true }.start()
+    }
+
+    /** Everything about one clip's ladder and captions, cleared when this screen opens a different clip. */
+    private fun resetTubeClipState() {
+        tubeResolvedVideoId = ""
+        tubeUploadResolving = false
+        tubeAttemptedUploads.clear()
+        tubeLadder.clear()
+        tubeTried.clear()
+        tubeCurrent = null
+        tubeRendered = null
+        tubeRenderedHeight = 0
+        tubeRescue = null
+        tubeQualityChoices = emptyList()
+        // A rung is a choice about ONE clip, the way the hub pins a level per title. Carrying it into the
+        // next video would make the chip claim a level that video may not even offer.
+        tube.preferredQuality = null
+        tubeCaptions = emptyList()
+        tubeCaptionsReady = false
+        tubeCaptionsGen++
+        tubeHistoryWritten = false
+        tubeNextBusy = false
+        // The suggestions belong to the clip that was playing; the next one asks YouTube for its own.
+        resetTubeNextRail()
+        hubSubs = JSONArray()
+    }
+
+    /** The card this screen's song is about, built only from what it actually knows. */
+    private fun tubeCard(): YtCard = YtCard(
+        videoId = tubeVideoId,
+        title = displayTitle.ifBlank { spec?.title.orEmpty() },
+        thumb = "https://i.ytimg.com/vi/$tubeVideoId/hqdefault.jpg",
+        meta = "ScenixTube",
+        alternateVideoIds = TubePlayback.uploadIds(tubeVideoId, tubeAlternateVideoIds).drop(1),
+    )
+
+    /**
+     * The tube's Continue Watching, written where the tube page reads it ([TubeLibrary]).
+     *
+     * A clip enters History only once it has really been watched ([TubeLibrary.HISTORY_MIN_WATCH_MS]) and
+     * then keeps its playhead fresh, which is the same rule the tube page applied when it owned playback.
+     * Nothing here reaches the hub: a YouTube id is not a hub identity.
+     */
+    private fun saveTubeProgress(force: Boolean) {
+        val clip = tubeVideoId
+        val p = player ?: return
+        if (clip.isBlank()) return
+        // Only the clip the player is actually holding may write a playhead. Without this, the save that
+        // open() performs for the OUTGOING clip would file its position under the incoming video's id.
+        if (loadedSpec?.identity != clip) return
+        val pos = filmPosition(p)
+        if (pos <= 0L) return
+        if (!force && pos == lastSavedPosition) return
+        lastSavedPosition = pos
+        maxPosition = maxOf(maxPosition, pos)
+        // History is written once the clip has really been watched, then only its playhead moves; writing
+        // the entry on every progress post would reorder a shelf the viewer is not looking at.
+        if (!tubeHistoryWritten && pos >= TubeLibrary.HISTORY_MIN_WATCH_MS) {
+            TubeLibrary.recordWatched(applicationContext, profileId, tubeCard())
+            tubeHistoryWritten = true
+        }
+        TubeLibrary.updatePosition(applicationContext, profileId, clip, pos, fullDuration(p))
+    }
+
+    /**
+     * The Next chip: YouTube's own answer to "what comes after this", played through this same screen.
+     *
+     * [YtNext] carries the fence: a child band is only ever asked through TVHTML5_KIDS and its up-next is
+     * playlist-only, so nothing here filters after the fact — the source was already banded.
+     */
+    private fun tubeNextPress() {
+        val clip = tubeResolvedVideoId
+        if (clip.isBlank() || tubeNextBusy) return
+        tubeNextBusy = true
+        showCenter("Finding what comes next…", true)
+        Thread({
+            val answer = try { YtNext.related(applicationContext, clip, profileId, 1) } catch (t: Throwable) {
+                Log.w(TAG, "tube-next: $clip: ${t.message}")
+                YtNext.Answer(error = "ScenixTube could not answer what comes next.")
+            }
+            val card = answer.cards.firstOrNull()
+            runOnUiThread {
+                tubeNextBusy = false
+                if (isFinishing || isDestroyed || tubeResolvedVideoId != clip) return@runOnUiThread
+                hideCenter()
+                if (card == null) {
+                    announce(answer.error.ifBlank { "ScenixTube named nothing to play next." }, "warn")
+                    Log.i(TAG, "tube-next: $clip → nothing to play (${answer.error.ifBlank { "empty" }})")
+                    return@runOnUiThread
+                }
+                Log.i(TAG, "tube-next: $clip → ${card.videoId} \u201c${card.title}\u201d via ${answer.via}")
+                // Bank the outgoing clip at its true playhead BEFORE the identity moves, so its resume
+                // point is filed under the video that was playing rather than the one about to be.
+                saveProgress(force = true)
+                // The same screen, a different clip: the ladder, the captions and the saved-point bookkeeping
+                // belong to the new video, which open() resets for exactly that reason.
+                tubeVideoId = card.videoId
+                tubeAlternateVideoIds = card.alternateVideoIds
+                open(PlaySpec(card.videoId, "video", 0, 0, card.title), 0L)
+            }
+        }, "scenix-tube-next").apply { isDaemon = true }.start()
+    }
+
+    /** The Save chip: Watch later is the household's own shelf, written through the tube library. */
+    private fun tubeSavePress() {
+        val clip = tubeVideoId
+        if (clip.isBlank()) return
+        val saved = try { TubeLibrary.toggleWatchLater(applicationContext, profileId, tubeCard()) }
+            catch (t: Throwable) {
+                Log.w(TAG, "tube-save: $clip: ${t.message}"); false
+            }
+        tubeSaveButton?.marked = saved
+        announce(if (saved) "Saved to Watch later" else "Removed from Watch later")
+        Log.i(TAG, "tube-save: $clip watch-later=${if (saved) "on" else "off"}")
+    }
+
+    // =========================================================================================
+    // the up-next strip (ScenixTube clips only)
+    // =========================================================================================
+
+    /**
+     * Ask for this clip's suggestions the first time its chrome appears, and build the strip then.
+     *
+     * The owner's complaint was that YouTube content had no visible "what next" anywhere — only a chip
+     * that required knowing it existed. The strip is the same shelf card every other surface uses, so
+     * nothing about a tile is re-invented here: [ShelfAdapter] is handed a row and a [ShelfHost] whose
+     * routes never leave this screen. The query runs on its own thread; the answer paints on the main one
+     * only while the same clip is still the one holding the player.
+     */
+    private fun ensureTubeNextRail() {
+        // Owner report 2026-11-22, on the build that first carried this shelf: "ab mein player controls ki
+        // options select nahi kar sakta". The shelf is additive polish; the transport is the product. It
+        // stays switched off until the D-pad contract around it is proven on the set, so nothing about the
+        // suggestions can take a press away from a control.
+        if (!TUBE_NEXT_RAIL_ENABLED) return
+        val clip = tubeResolvedVideoId
+        if (clip.isBlank()) return
+        // Once per clip, and only once the chrome is genuinely up: this is where the strip lives, and a
+        // screen that never shows its chrome never pays for the ask.
+        if (tubeNextLoading || tubeNextLoaded || tubeNextRail != null) return
+        if (!::transport.isInitialized || transport.view.parent == null) return
+        tubeNextLoading = true
+        val gen = ++tubeNextGen
+        Thread({
+            val answer = try {
+                YtNext.related(applicationContext, clip, profileId, TUBE_NEXT_TILES)
+            } catch (t: Throwable) {
+                Log.w(TAG, "tube-next: $clip: ${t.message}")
+                YtNext.Answer(error = "ScenixTube could not answer what comes next.")
+            }
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                if (gen != tubeNextGen || tubeResolvedVideoId != clip) return@runOnUiThread
+                tubeNextLoading = false
+                tubeNextLoaded = true
+                // The clip on screen is never offered as its own follow-on, and one video appears once.
+                val seen = HashSet<String>()
+                val cards = answer.cards.filter {
+                    it.videoId.isNotBlank() && it.videoId != clip && seen.add(it.videoId)
+                }.take(TUBE_NEXT_TILES)
+                if (cards.isEmpty()) {
+                    Log.i(TAG, "tube-next: 0 tile(s) under the film (" +
+                        answer.error.ifBlank { "YouTube named none" } + ")")
+                    return@runOnUiThread
+                }
+                buildTubeNextRail(cards)
+                Log.i(TAG, "tube-next: ${cards.size} tile(s) under the film, " +
+                    "first=${cards.first().videoId}")
+            }
+        }, "scenix-tube-up-next").apply { isDaemon = true }.start()
+    }
+
+    /**
+     * Paint the strip: one band with a quiet head and the shared shelf rail under it, appended inside the
+     * chrome's own scrim so it fades and auto-hides exactly with the transport bar above it.
+     */
+    private fun buildTubeNextRail(cards: List<YtCard>) {
+        if (tubeNextRail != null) return
+        if (!::transport.isInitialized || transport.view.parent == null) return
+        val wrap = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            clipChildren = false
+            clipToPadding = false
+        }
+        val head = Views.text(app, "li", 19f, playerInk2, "Up next", bold = true, maxLines = 1)
+        // The band already sits inside the chrome's own gutter; the head and rail align with the
+        // transport row above them rather than stepping in a second time.
+        head.setPadding(0, 0, 0, theme.px(4f))
+        wrap.addView(head, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ))
+        val rail = RecyclerView(this).apply {
+            layoutManager = LinearLayoutManager(this@PlayerActivity, RecyclerView.HORIZONTAL, false)
+            itemAnimator = null
+            isNestedScrollingEnabled = false
+            setHasFixedSize(true)
+            // The lifted tile's glow rides outside its art and outside this rail's bounds; the bar's own
+            // bottom padding plus these clips keep the ring from being cut off by the band that holds it.
+            clipChildren = false
+            clipToPadding = false
+            setPadding(0, theme.px(6f), 0, theme.px(6f))
+            id = View.generateViewId()
+        }
+        val items = cards.map(TubeRows::itemOf)
+        rail.adapter = ShelfAdapter(this, tubeNextHost,
+            BrowseRow(TUBE_NEXT_ROW, "Up next", "channel", items))
+        wrap.addView(rail, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ))
+        // Below the transport row: DOWN walks the ring down into it, UP returns it, and it fades with the
+        // rest of the chrome because it is a child of the same overlay.
+        transport.addBelow(wrap)
+        tubeNextRailWrap = wrap
+        tubeNextRail = rail
+        tubeNextAdapter = rail.adapter as? ShelfAdapter
+    }
+
+    /** Forget the strip: a different clip owns a different set of suggestions. */
+    private fun resetTubeNextRail() {
+        tubeNextGen++
+        tubeNextLoading = false
+        tubeNextLoaded = false
+        tubeNextReturn = null
+        tubeNextPosition = RecyclerView.NO_POSITION
+        tubeNextAdapter = null
+        tubeNextRail = null
+        tubeNextRailWrap?.let { w -> if (::transport.isInitialized) transport.removeBelow(w) }
+        tubeNextRailWrap = null
+    }
+
+    // Keep ownership while RecyclerView lays out the next holder. Android can temporarily move
+    // focus to the seek bar during that layout, and those keys still belong to the strip.
+    private fun tubeNextHasFocus(): Boolean =
+        tubeNextPosition != RecyclerView.NO_POSITION && tubeNextRailReady() &&
+            panel == null && !errorShowing && !nextShowing && !undoShowing
+
+    /** The strip is on screen, holds tiles, and belongs to the clip that is playing. */
+    private fun tubeNextRailReady(): Boolean =
+        tubeVideoId.isNotBlank() && controlsVisible() &&
+            tubeNextRail != null && (tubeNextAdapter?.itemCount ?: 0) > 0
+
+    /**
+     * DOWN from the transport row: the ring walks into the strip's first tile. A RecyclerView builds its
+     * tiles as they come into view, so the holder may not exist at the instant of the press; the rail is
+     * scrolled to its head and asked again a frame later.
+     */
+    private fun enterTubeNextRail(): Boolean {
+        if (!tubeNextRailReady()) return false
+        tubeNextReturn = currentFocus
+        tubeNextPosition = 0
+        cancelHide()
+        focusTubeNextTile()
+        return true
+    }
+
+    private fun focusTubeNextTile() {
+        val rail = tubeNextRail ?: return
+        val position = tubeNextPosition
+        fun focusWhenReady(remaining: Int) {
+            if (rail !== tubeNextRail || tubeNextPosition != position || !tubeNextHasFocus()) return
+            if (rail.findViewHolderForAdapterPosition(position)?.itemView?.requestFocus() == true) return
+            if (remaining > 0) rail.postOnAnimation { focusWhenReady(remaining - 1) }
+        }
+        if (rail.findViewHolderForAdapterPosition(position) == null) rail.scrollToPosition(position)
+        focusWhenReady(8)
+    }
+
+    private fun moveTubeNextTile(delta: Int) {
+        val last = (tubeNextAdapter?.itemCount ?: 0) - 1
+        if (last < 0) return
+        tubeNextPosition = (tubeNextPosition + delta).coerceIn(0, last)
+        focusTubeNextTile()
+    }
+
+    /** UP/BACK restores the control the viewer left. */
+    private fun leaveTubeNextRail() {
+        val target = tubeNextReturn?.takeIf { it.isAttachedToWindow && it.visibility == View.VISIBLE }
+            ?: playButton
+        tubeNextReturn = null
+        tubeNextPosition = RecyclerView.NO_POSITION
+        target.requestFocus()
+        armHide()
+    }
+
+    /**
+     * A suggestion pressed with OK plays IN PLACE: the same screen, the same chrome, the same failover
+     * ladder, no second activity and no stack growth. The outgoing clip's playhead is banked under its own
+     * id before the identity moves, exactly as the Next chip does.
+     */
+    private fun openTubeNextInPlace(item: Item) {
+        val id = item.identity.trim()
+        if (id.isBlank() || id == tubeVideoId) return
+        saveProgress(force = true)
+        Log.i(TAG, "tube-next: tile $id opened in place")
+        tubeVideoId = id
+        tubeAlternateVideoIds = item.tubeAlternateVideoIds
+        open(PlaySpec(id, "video", 0, 0, item.title), 0L)
+    }
+
+    /**
+     * The shared card's routes, pointed at this screen. Every hub-only gesture steps aside: there is no
+     * Home row to hide, no see-all list behind a suggestion, and no detail page to open — a tile on this
+     * strip means "play that clip here".
+     */
+    private inner class TubeNextShelfHost : ShelfHost {
+        override fun app(): AppContext = this@PlayerActivity.app
+        override fun api(): BrowseApi = this@PlayerActivity.api
+        override fun profileId(): String = this@PlayerActivity.profileId
+        override fun heroPos(): Int = -1
+        override fun navAnchorId(): Int = View.NO_ID
+        override fun onCardFocused(card: View, item: Item) {}
+        override fun onSlideFocused(position: Int) {}
+        override fun focusFeatured(position: Int) {}
+        override fun openDetail(item: Item) = openTubeNextInPlace(item)
+        override fun openLive(item: Item) = openTubeNextInPlace(item)
+        override fun openRowFull(row: BrowseRow) {}
+        override fun managesRows(): Boolean = false
+    }
+
+    /**
+     * Attach one copy to the player. A ScenixTube answer whose sound arrives as its own leg (Innertube's
+     * adaptive copies always split picture and sound) is merged back together here, at the same playhead:
+     * a picture without its soundtrack is not a playable copy. Every other copy takes the one-line route
+     * this screen has always taken.
+     */
+    private fun attachItem(p: ExoPlayer, item: MediaItem, reply: JSONObject, startMs: Long) {
+        val audioUrl = str(reply, "audioUrl")
+        val factory = tubeMediaFactory
+        if (tubeVideoId.isNotBlank() && audioUrl.isNotBlank() && factory != null) {
+            val video = ProgressiveMediaSource.Factory(factory).createMediaSource(item)
+            val sound = ProgressiveMediaSource.Factory(factory)
+                .createMediaSource(MediaItem.fromUri(Uri.parse(audioUrl)))
+            Log.i(TAG, "tube: merging the picture and sound legs of this copy")
+            p.setMediaSource(MergingMediaSource(video, sound), startMs)
+            return
+        }
+        p.setMediaItem(item, startMs)
+    }
+
+    /**
+     * One factory for every ScenixTube byte: the windowed HTTP source for the signed addresses, the plain
+     * source for this clip's local WebVTT sidecars. Chosen per request because a factory that only speaks
+     * HTTP cannot open a `file://` caption, and putting the captions through a second player is the second
+     * player the owner ruled out.
+     */
+    private class TubeRouteDataSourceFactory(
+        private val http: DataSource.Factory,
+        private val local: DataSource.Factory,
+    ) : DataSource.Factory {
+        override fun createDataSource(): DataSource = object : DataSource {
+            private var open: DataSource? = null
+            private val listeners = ArrayList<TransferListener>()
+
+            override fun open(dataSpec: DataSpec): Long {
+                val source = if (dataSpec.uri.scheme.equals("file", true))
+                    local.createDataSource() else http.createDataSource()
+                for (l in listeners) source.addTransferListener(l)
+                open = source
+                return source.open(dataSpec)
+            }
+
+            override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+                val source = open ?: return -1
+                return source.read(buffer, offset, length)
+            }
+
+            override fun addTransferListener(transferListener: TransferListener) {
+                listeners.add(transferListener)
+            }
+
+            override fun getUri(): Uri? = open?.uri
+            override fun getResponseHeaders(): Map<String, List<String>> =
+                open?.responseHeaders ?: emptyMap()
+            override fun close() {
+                open?.close()
+                open = null
+            }
+        }
+    }
+
+    /**
+     * When this panel last asked for a copy — the first press of a title, or a failover ask. Paired with the
+     * PICTURE line in the state listener, this is how time-to-picture gets measured on a real panel instead of
+     * inferred from a hub's walk log: the two clocks are one process, so the number needs no correction, and a
+     * launch gate that promises a moving image in half a minute has to be able to say when one appeared.
+     */
+    @Volatile private var pictureAskedAt = 0L
+
+    /**
+     * Which press produced the current request generation: `play`, `audio`, `source`, `live`.
+     *
+     * Two different presses can emit byte-identical ask spans -- the language press and the subtitle
+     * press both reach the re-ask path, and both re-arm [requestGen] -- so a log line alone cannot
+     * say which action a given preparation belongs to. That is what makes "this press prepared
+     * nothing" unprovable from the outside: the silence and the extra prepare look the same. Naming
+     * the cause turns an inference into an attribution, and it is carried through the warming retry
+     * exactly like [pictureAskedAt] is, because a retry is the same press asking again.
+     */
+    @Volatile private var pictureAskedCause = ""
+
+    /**
+     * The cause of the press whose SOURCE IS ATTACHED to the player, captured at the moment of the
+     * attach rather than read at the moment of the first frame.
+     *
+     * The two differ, and the difference is the whole point. If the viewer picks a language while the
+     * first Play press is still waiting, the language press becomes the current request -- but the
+     * picture on the wall is still the one the first press asked for. Reading the ask-time field at
+     * frame time would label that picture `cause=audio`, which is a false claim about a frame that the
+     * audio press never caused. The attach is the moment the copy is chosen, so the cause is recorded
+     * there and the frame inherits it.
+     */
+    @Volatile private var pictureShownCause = ""
+
+    /** The request generation whose picture has already been timed, so the line prints once per copy. */
+    private var pictureTimedGen = -1
+
+    /** Free space this panel could write a torrent into, in megabytes, as last measured off the UI thread. */
+    @Volatile private var engineFreeMB = -1L
+
+    /** True while the device engine is resolving a handed-off copy, for Back and status lines. */
+    @Volatile private var engineWait = false
+
+    /**
+     * Measure the room the P2P engine has, away from the interface: StatFs plus a walk of the cached torrents
+     * costs a few milliseconds of file listing that has no business inside a 16 ms frame on the panels this
+     * ships to, where Home alone runs 72.7 % janky.
+     */
+    private fun refreshEngineRoom() {
+        Thread({
+            engineFreeMB = TorrentEngine.freeBytes(this)
+                .coerceAtMost(64L * 1024L * 1024L) / (1024L * 1024L)
+            Log.i("ScenixPlayer", "engine room on this panel: ${engineFreeMB} MB free")
+        }, "scenix-engine-room").apply { isDaemon = true; start() }
+    }
+
+    /**
+     * Take a copy the hub handed to this device's own peer-to-peer engine: resolve the magnet, put its opening
+     * bytes on disk, then point ExoPlayer at the loopback address that serves them with Range support — the
+     * route standalone already uses, so seeking works and there is one engine path, not two.
+     *
+     * Everything slow happens on one worker thread. libtorrent needs tens of seconds for the metadata of a
+     * swarm this TV has never met, and nothing about that belongs on the UI thread; what comes back to the
+     * interface is the progress line, which is the difference between a cold first press and a hang. A second
+     * Play press or Back moves [requestGen], and every step below checks it before feeding the player, so the
+     * abandoned copy cannot arrive late and replace the one the viewer asked for instead.
+     */
+    private fun takeClientTorrent(reply: JSONObject, positionMs: Long, gen: Int) {
+        val wanted = spec ?: return
+        val label = str(reply, "label").ifBlank { "this copy" }
+        engineWait = true
+        refreshEngineRoom()
+        showCenter("Starting $label from its peers…", true)
+        Thread({
+            val free = TorrentEngine.freeBytes(this).coerceAtMost(64L * 1024L * 1024L)
+            val offer = TorrentHandoff.accept(
+                mode = TorrentHandoff.MODE,
+                url = str(reply, "url"),
+                sizeBytes = reply.optLong("sizeBytes", 0L),
+                freeBytes = free,
+                evictableBytes = TorrentEngine.evictableBytes(this),
+                engineReady = TorrentEngine.hasSession(),
+            )
+            var outcome: TorrentHandoff.Outcome? = null
+            when (offer) {
+                is TorrentHandoff.Offer.Take -> outcome = TorrentHandoff.open(
+                    this, offer.magnet,
+                    if (wanted.season > 0) wanted.season else 0,
+                    if (wanted.episode > 0) wanted.episode else 0,
+                    TorrentEngine.METADATA_WAIT_MS,
+                    TorrentEngine.CHUNK_WAIT_MS,
+                ) { p ->
+                    if (gen == requestGen && !isFinishing) {
+                        handler.post {
+                            if (gen == requestGen && !isFinishing) showCenter(progressText(label, p), true)
+                        }
+                    }
+                }
+                else -> Unit
+            }
+            val finished = outcome
+            handler.post {
+                if (gen != requestGen || isFinishing || isDestroyed) return@post
+                engineWait = false
+                if (finished is TorrentHandoff.Outcome.Playing) {
+                    val port = runCatching { LocalServer.portFor(this) }.getOrNull()
+                    if (port == null) {
+                        showError("This TV's own player could not open its loopback address for this copy.")
+                        return@post
+                    }
+                    // The player is handed ordinary seekable HTTP from this television: the magnet never reaches
+                    // ExoPlayer and nothing turns the answer into a hub proxy it cannot seek.
+                    reply.put("url", "http://127.0.0.1:$port${TorrentHandoff.pathFor(finished.prepared)}")
+                    reply.put("mode", "gateway")
+                    reply.put("kind", "http")
+                    reply.put("proxied", true)
+                    reply.put("sizeBytes", finished.prepared.size)
+                    val torrent = reply.optJSONObject("torrent") ?: JSONObject()
+                    torrent.put("hash", finished.prepared.hash)
+                    torrent.put("fileId", finished.prepared.fileId)
+                    torrent.put("fileName", finished.prepared.name)
+                    torrent.put("fileSize", finished.prepared.size)
+                    reply.put("torrent", torrent)
+                    Log.i(
+                        "ScenixPlayer",
+                        "client torrent playing hash=${finished.prepared.hash.take(12)} " +
+                            "file=${finished.prepared.fileId} warmed=${finished.warmedBytes}B",
+                    )
+                    hideCenter()
+                    start(reply, positionMs, playWhenReady = true)
+                } else {
+                    // Say which copy this device already fetched itself, so the next ask names a different swarm
+                    // instead of handing back the one that just failed here.
+                    val failed = str(reply.optJSONObject("picked"), "id")
+                        .ifBlank { str(reply, "id") }.ifBlank { label }
+                    if (failed.isNotBlank()) tried.add(failed)
+                    val why = when {
+                        offer is TorrentHandoff.Offer.NoEngine ->
+                            "This title's copies are peer-to-peer, and the P2P engine on this TV did not start."
+                        offer is TorrentHandoff.Offer.NoRoom ->
+                            "$label needs ${(offer.sizeBytes / (1024L * 1024L))} MB and this TV has " +
+                                "${(offer.freeBytes / (1024L * 1024L))} MB free, even after dropping older cached copies."
+                        finished is TorrentHandoff.Outcome.Waiting -> "$label — ${finished.reason}"
+                        finished is TorrentHandoff.Outcome.Failed -> "$label — ${finished.reason}"
+                        else -> "$label could not be fetched by this TV"
+                    }
+                    Log.i("ScenixPlayer", "client torrent hand-off ended: $why")
+                    if (!failOverToAlternative(reply, positionMs)) {
+                        showError(why, title = "This copy cannot be fetched here")
+                    }
+                }
+            }
+        }, "scenix-client-torrent").apply { isDaemon = true; start() }
+    }
+
+    /** What the engine knows right now, in one line a viewer can read from the couch. */
+    private fun progressText(label: String, p: TorrentHandoff.Progress): String {
+        val swarm = if (p.peers == 1) "1 peer" else "${p.peers} peers"
+        return if (p.stage == "metadata") {
+            "Finding $label among its peers…" + if (p.peers > 0) " ($swarm)" else ""
+        } else {
+            val got = p.doneBytes / (1024L * 1024L)
+            val want = p.wantBytes / (1024L * 1024L)
+            "Buffering $label" +
+                (if (want > 0) " — $got of $want MB" else "") +
+                " · $swarm · ${p.bps / 1024} kB/s"
         }
     }
 
@@ -1041,6 +2325,13 @@ class PlayerActivity : Activity() {
         lastLiveCushionMs = -1L
         lastLiveFallingTicks = 0
         handler.removeCallbacks(stallCheck)
+        handler.removeCallbacks(deadCopyCheck)
+        sourceStartedAt = System.currentTimeMillis()
+        readyForThisSource = false
+        firstByteNeedMbps = com.scenix.tv.core.StallBudget.needOf(str(reply, "url"))
+            ?: reply.optJSONObject("prebuffer")?.optDouble("neededMbps")?.takeIf { it > 0.0 }
+        firstByteDeadlineMs = com.scenix.tv.core.StallBudget.firstByteMs(firstByteNeedMbps)
+        if (tubeRescue != null) firstByteDeadlineMs = minOf(firstByteDeadlineMs, TUBE_QUALITY_START_MS)
         // A hub answer must belong to the title this screen opened. If a provider or a stale route
         // answers another identity, refuse it instead of putting a different film on screen.
         val expected = spec
@@ -1057,13 +2348,13 @@ class PlayerActivity : Activity() {
             return
         }
         // Control and delivery origins are distinct: fixture/standalone answer control calls through
-        // loopback but can return direct public HLS. Only a verified same-origin local ladder may use
-        // the optimistic 9 Mbps initial estimate or the temporary 720p start-rung override.
+        // loopback but can return direct public HLS. The controlled startup applies only to a
+        // verified same-origin Hub ladder.
         val useLocalLadderSeed = PlaybackOriginPolicy.usesLocalLadderSeed(
             controlOrigin = HubEndpoint.base(this),
             mediaUrl = str(reply, "url"),
             kind = str(reply, "kind"),
-            hasLadder = reply.optJSONObject("ladder") != null,
+            hasLadder = reply.optJSONObject("ladder") != null || reply.optJSONObject("adaptive") != null,
         )
         ensurePlayer(useLocalLadderSeed)
         clearError()
@@ -1076,6 +2367,11 @@ class PlayerActivity : Activity() {
         durationMs = reply.optLong("durationMs", 0L)
         displayTitle = str(reply, "title").ifBlank { spec?.title.orEmpty() }
         nextEpisode = reply.optJSONObject("nextEpisode")
+        // SponsorBlock: look up sponsor segments for this video so viewers can skip ads.
+        if (!live) {
+            val identity = str(reply, "identity")
+            if (identity.isNotBlank()) fetchSponsorSegments(identity)
+        }
         alternatives = reply.optJSONArray("alternatives") ?: JSONArray()
         audioTracks = reply.optJSONArray("audioTracks") ?: JSONArray()
         // Reset only when the title/episode changes; a source or rung switch keeps the same book.
@@ -1091,6 +2387,17 @@ class PlayerActivity : Activity() {
             audioTrackSwitches = 0
         }
         mergeAudioOptions(reply.optJSONArray("audioOptions") ?: JSONArray())
+        // Which language this copy should play is decided here, before the item is prepared, against the
+        // rows the hub recorded for THIS file — matched by the language written on each row, never by its
+        // position. Position belongs to one container: the same title one Quality step away is a different
+        // file with its streams in a different order, and an index carried across it selects a silent wrong
+        // language, which is the mistake `findGroup` documents.
+        val audioRows = recordedAudioRows(audioTracks)
+        val audioOrder = askOrder()
+        val wantedAudioLang = AudioPreference.wanted(audioOrder, audioRows, app.prefs.audioBlockedCodecs())
+        // Nothing in this copy speaks the language asked for. That is a fact the viewer is owed, not a detail
+        // to absorb: the copy still plays on its own default, and the screen says what is missing from it.
+        audioUnmetLang = if (wantedAudioLang == null && audioOrder.isNotEmpty()) audioOrder[0] else ""
         introStartMs = reply.optLong("introStartMs", 0L)
         introEndMs = reply.optLong("introEndMs", 0L)
         if (introEndMs <= 0L) skipChip?.visibility = View.GONE
@@ -1103,6 +2410,7 @@ class PlayerActivity : Activity() {
             ).coerceAtLeast(0L)
         startRungPending = useLocalLadderSeed
         startRungLocked = false
+        adaptiveStartup.reset()
         forcedRungHeight = 0
         val mix = reply.optJSONObject("audioMix")
         if (mix != null) {
@@ -1111,7 +2419,7 @@ class PlayerActivity : Activity() {
                 val lang = str(mix, "languageName").ifBlank { langName(str(mix, "language")) }
                 val donor = str(mix, "source")
                 if (lang.isNotBlank()) {
-                    setStatus(lang + " audio" + if (donor.isNotBlank()) " · " + donor else "")
+                    announce(lang + " audio" + if (donor.isNotBlank()) " · " + donor else "")
                 }
             }
         }
@@ -1119,9 +2427,49 @@ class PlayerActivity : Activity() {
         // Say it instead of letting the packager's default pass for the viewer's choice; the Audio
         // menu names every language the title can offer, and Quality lists the other copies.
         val missingAudio = str(reply, "audioMissing")
-        if (mix == null && missingAudio.isNotBlank()) {
-            val name = str(reply, "audioMissingName").ifBlank { langName(missingAudio) }
-            setStatus("No $name audio in this copy — Audio lists other languages, Quality other copies", "warn")
+        // A fallback that only names what is missing reads like a glitch. The honest sentence pairs the ask
+        // with the language this copy is actually going to play, and takes it from the rows the source
+        // reported: the row the answer flags as selected, since that is the one media3 will follow when the
+        // ordered list finds nothing here. Nothing in this line is guessed at from a language constant.
+        val gotAudioLang = AudioPreference.normalize(
+            str(reply, "selectedAudio").takeIf { id -> id.isNotBlank() }
+                ?.let { id -> audioRows.firstOrNull { it.id == id }?.language }
+                ?: ""
+        )
+        val unmetAudioAsk = if (mix == null && missingAudio.isNotBlank()) {
+            str(reply, "audioMissingName").ifBlank { langName(missingAudio) }
+        } else if (mix == null && audioUnmetLang.isNotBlank()) langName(audioUnmetLang) else ""
+        if (unmetAudioAsk.isNotBlank()) {
+            val got = if (gotAudioLang.isNotBlank()) langName(gotAudioLang) else ""
+            // "This copy has no Hindi" and "only one level was ever on offer for this title" read the same to
+            // a viewer, and only the answer's own quality state tells them apart: quality.auto === false with
+            // quality.current naming the band this title is pinned to is the hub's contract (core/quality.js,
+            // asserted in hub/test/quality-tier-press.mjs). The words come from that answer — no band list is
+            // repeated here, since two mouths naming the same ladder drift.
+            val quality = reply.optJSONObject("quality")
+            val pinnedTier = if (quality != null && !quality.optBoolean("auto", true))
+                quality.optString("current").takeIf { it.isNotBlank() } else null
+            // Why the pairing failed is the hub's to say, in a machine-readable id, and each id blames a
+            // different party: this box's tools, our own engine holding the bytes, an unproven claim in a
+            // filename, or a shelf with nothing on it. No id means no sentence — the generic tail below
+            // still covers a backend that never grew the field.
+            val mixBlockedId = str(quality, "mixBlocked")
+            val whyRefused = AudioPreference.refusalNote(mixBlockedId, pinnedTier.orEmpty())
+            // Recorded so a run can show which reason reached the player instead of leaving the reader to
+            // infer it from the sentence on screen — and so an id with no sentence here is visible as one.
+            if (mixBlockedId.isNotBlank()) Log.i(TAG, "AUDIO MIX REFUSE id=$mixBlockedId " +
+                "level=${pinnedTier ?: "-"} sentence=${if (whyRefused == null) "none" else "rendered"}")
+            announce(
+                "No $unmetAudioAsk audio in this copy" +
+                    (if (got.isBlank()) "" else " — playing $got instead") +
+                    // Joined with its own sentence break: the reason is a full clause of its own, and two
+                    // clauses butted together ("…Tamil insteadNo copy of this title…") is how it read on
+                    // device at 06:07 before this was noticed.
+                    (whyRefused?.let { ". $it" } ?: (pinnedTier?.let {
+                        ". Quality is set to $it for this title; other levels are in Quality, Audio lists languages"
+                    } ?: ". Audio lists other languages, Quality other copies")),
+                "warn",
+            )
         }
         embeddedSubs = reply.optJSONArray("subtitleTracks") ?: JSONArray()
         val torrent = reply.optJSONObject("torrent")
@@ -1146,14 +2494,45 @@ class PlayerActivity : Activity() {
         for (i in 0 until alternatives.length()) rememberSource(alternatives.optJSONObject(i))
         // A source switch must not silently undo the viewer's explicit audio/subtitle choice. The hub's
         // recommendation is only the starting point; once a person has chosen, that choice survives a
-        // new copy (matched by stream index/id, and left alone if the new copy cannot honour it).
+        // new copy — but as a LANGUAGE, resolved against the rows this copy carries. A row id names a
+        // stream of one file, and the next Quality step is another file whose streams are numbered in
+        // another order, so an id carried across selects whichever track happens to share the number.
         val answerAudio = str(reply, "selectedAudio").takeIf { it.isNotBlank() }
         val answerSub = str(reply, "selectedSub").takeIf { it.isNotBlank() }
         // A panel that already refused a codec must not be handed the same track again: the hub's
         // pick is only a starting point, and a file with an AAC track next to the AC3 one can play
         // without the viewer touching the Audio menu.
-        if (!audioChosen) selectedAudioId = decodableAudioId(answerAudio)
-        if (!subChosen) selectedSubId = answerSub
+        if (!audioChosen) {
+            // Stated preference first, by the language written on the row; the hub's pick rules only when
+            // nobody stated an order or this copy cannot satisfy it.
+            selectedAudioId = wantedAudioLang?.let {
+                AudioPreference.rowFor(audioRows, it, app.prefs.audioBlockedCodecs())?.id
+            } ?: decodableAudioId(answerAudio)
+        } else {
+            selectedAudioId = carriedRow(audioRows)?.id ?: decodableAudioId(answerAudio)
+        }
+        // The same ordered list settles what the viewer reads. Their subtitle list if they wrote one, their
+        // audio list if they did not — the preference was stated once, for sound and text together — and the
+        // copy's own flagged default only wins where no rung of that list exists in this file. A subtitle the
+        // viewer pressed is carried by language for the same reason audio is: the next copy numbers its
+        // streams in its own order. Pressing Off is a choice too, and a new copy must not argue with it.
+        val subRows = recordedSubRows(embeddedSubs)
+        val wantedSubLang = if (subChosen) chosenSubLang else AudioPreference.wanted(askSubOrder(), subRows)
+        val pressedSub = selectedSubId
+        selectedSubId = when {
+            // A ScenixTube caption belongs to the CLIP, not to one of its copies: a rung change re-prepares
+            // the same video, so the track the viewer pressed must survive it by the id [loadTubeCaptions]
+            // gave it. Every other pick keeps the language rule below.
+            subChosen && tubeVideoId.isNotBlank() && pressedSub != null && pressedSub.startsWith("hub:") ->
+                pressedSub
+            subChosen && chosenSubLang.isNotBlank() -> carriedSubRow(subRows)?.id ?: answerSub
+            // Pressing Off is a choice about this title, and the next copy does not get to argue with it.
+            subChosen && pressedSub == null -> null
+            // A pick this copy cannot express by language (an external file, a late hub caption) belonged to
+            // the copy that offered it; take what THIS one calls default rather than guessing at a number.
+            subChosen -> answerSub
+            else -> wantedSubLang?.let { AudioPreference.rowFor(subRows, it)?.id } ?: answerSub
+        }
 
         // Baseline UA first, then the answer's own headers on top: setDefaultRequestProperties REPLACES
         // the map, so a hub answer that carries only Referer must not also erase our fallback UA.
@@ -1175,6 +2554,11 @@ class PlayerActivity : Activity() {
             maxPosition = 0L
             lastSavedPosition = -1L
             nextProgressAt = 0L
+            // A new ScenixTube clip brings its own shelf state with it: the Save chip must not keep showing
+            // the previous clip's bookmark.
+            if (tubeVideoId.isNotBlank()) {
+                tubeSaveButton?.marked = TubeLibrary.isSaved(applicationContext, profileId, tubeVideoId)
+            }
         }
         loadedSpec = current
         loadedTitle = displayTitle
@@ -1200,7 +2584,26 @@ class PlayerActivity : Activity() {
                 .build()
             p.trackSelectionParameters = params
         }
-        p.setMediaItem(item, mediaStart)
+        // The ordered language list goes into the selection parameters BEFORE the item is prepared, because
+        // preparing is when media3 ranks audio. A preference applied only after the first frame still lands —
+        // in place, without a restart — but the viewer hears whoever packaged the file for a moment first,
+        // and that moment is the whole complaint this answers.
+        val preferredAudio = applyAudioRanking(p, audioRows)
+        Log.i(TAG, "AUDIO PREF src=$prefAudioSource order=" + audioOrder.joinToString(",") +
+            " copy=" + audioRows.joinToString(",") { it.language.ifBlank { "und" } } +
+            " want=" + (preferredAudio ?: "copy-default") + " row=" + (selectedAudioId ?: "-") +
+            " missing=" + audioUnmetLang.ifBlank { "-" } + " pos=" + mediaStart)
+        // Text goes in on the same rule and at the same moment: preparing is when media3 ranks tracks, so a
+        // reading preference applied after the first frame is a subtitle that flickers on a moment late.
+        applyTextRanking(p, subRows)
+        Log.i(TAG, "SUB PREF src=$prefSubSource order=" + askSubOrder().joinToString(",") +
+            " copy=" + subRows.joinToString(",") { it.language.ifBlank { "und" } } +
+            " want=" + (wantedSubLang ?: "copy-default") + " row=" + (selectedSubId ?: "-"))
+        tubeRendered = null
+        tubeRenderedHeight = 0
+        attachItem(p, item, reply, mediaStart)
+        // The copy is attached now, so this is the press the first frame will belong to.
+        pictureShownCause = pictureAskedCause
         // A source switch, an episode roll and a failover all reuse the same ExoPlayer; re-asserting
         // the session's trim here keeps a viewer's volume through every one of those paths.
         p.volume = if (muted || volume <= 0.001f) 0f else volume
@@ -1219,24 +2622,52 @@ class PlayerActivity : Activity() {
         updateHeader()
         paintChips()
         hideNextCard()
+        // A clean status line must not cost the viewer a word this answer owed them: the reset below wipes
+        // the line, so anything announced while the answer was being read is parked and re-applied after it.
+        val owed = pendingAnnouncement
+        pendingAnnouncement = null
         setStatus("")
+        if (owed != null) setStatus(owed.first, owed.second)
         updatePosition()
         updatePlayLabel()
         if (!controlsVisible() || currentFocus == null) showChrome(focus = true) else armHide()
+        // Binge prefetch: once this episode is playing, ask the hub for the next episode's stream
+        // in the background so "Play next" starts instantly with no extra round-trip.
+        val next = nextEpisode
+        if (!live && next != null && next.optInt("season", 0) > 0 &&
+            next.optInt("episode", 0) > 0) {
+            prefetchNextEpisode()
+        }
     }
 
     private fun buildItem(reply: JSONObject): MediaItem {
         val url = str(reply, "url")
         val builder = MediaItem.Builder().setUri(url)
+        var live = false
         when (str(reply, "kind").lowercase()) {
-            "hls" -> builder.setMimeType(MimeTypes.APPLICATION_M3U8)
-            "dash" -> builder.setMimeType(MimeTypes.APPLICATION_MPD)
+            "hls" -> { builder.setMimeType(MimeTypes.APPLICATION_M3U8); live = true }
+            "dash" -> { builder.setMimeType(MimeTypes.APPLICATION_MPD); live = true }
             else -> {
                 val bare = url.substringBefore('?').lowercase()
-                if (bare.endsWith(".m3u8")) builder.setMimeType(MimeTypes.APPLICATION_M3U8)
-                else if (bare.endsWith(".mpd")) builder.setMimeType(MimeTypes.APPLICATION_MPD)
+                if (bare.endsWith(".m3u8")) { builder.setMimeType(MimeTypes.APPLICATION_M3U8); live = true }
+                else if (bare.endsWith(".mpd")) { builder.setMimeType(MimeTypes.APPLICATION_MPD); live = true }
             }
         }
+        // A stream that turns out to be live carries its own configuration: media3's default target is
+        // 30 s behind the edge and the third-party CDNs these channels serve from drift more than
+        // that, so the playlist 404s, the video track re-prepares, and the picture freezes over
+        // running audio. Sitting 60 s back with room to 90 s, and letting the speed control gently
+        // catch up (never below 0.97×, never audibly fast), rides the drift instead. On a VOD file
+        // the configuration is ignored, so it is safe to attach whenever the URL shape says streams.
+        if (live) builder.setLiveConfiguration(
+            MediaItem.LiveConfiguration.Builder()
+                .setTargetOffsetMs(theme.playerLiveTargetMs.toLong())
+                .setMinOffsetMs((theme.playerLiveTargetMs * 0.6).toLong())
+                .setMaxOffsetMs(theme.playerLiveMaxOffsetMs.toLong())
+                .setMinPlaybackSpeed(0.97f)
+                .setMaxPlaybackSpeed(theme.playerLiveMaxSpeed.toFloat())
+                .build()
+        )
         val configs = ArrayList<MediaItem.SubtitleConfiguration>()
         // An offset ladder's media timeline starts at the resume point, while an external subtitle
         // file is timed from the beginning of the film. Loading it unchanged would show every line
@@ -1282,53 +2713,52 @@ class PlayerActivity : Activity() {
         return port(uri) == port(hub)
     }
 
-    /**
-     * A ladder's first chunk is chosen before adaptive selection has measured anything, and media3
-     * starts that first selection at the lowest variant. Pinning the 720 rung for the first frame
-     * turns "480p for four seconds, then 720p" into "720p immediately"; [releaseStartRung] hands the
-     * decision back to the adaptive selector before the second segment. A 1080/2160 rung is left to
-     * that selector, because starting there before measuring a weak link is how a startup stalls.
-     */
-    private fun startOnHighRung(tracks: Tracks) {
+    private fun startOnLightRung(tracks: Tracks) {
         if (!startRungPending) return
         val p = player ?: return
         var group: Tracks.Group? = null
         var index = -1
-        var height = -1
+        var height = Int.MAX_VALUE
+        var bitrate = Int.MAX_VALUE
         for (g in tracks.groups) {
-            if (g.type != C.TRACK_TYPE_VIDEO) continue
+            if (g.type != C.TRACK_TYPE_VIDEO || !g.isAdaptiveSupported) continue
             for (i in 0 until g.length) {
                 if (!g.isTrackSupported(i)) continue
-                val h = g.getTrackFormat(i).height
-                if (h in 1..720 && h > height) {
+                val format = g.getTrackFormat(i)
+                val h = format.height
+                val rate = format.bitrate.takeIf { it > 0 } ?: Int.MAX_VALUE
+                if (h > 0 && (h < height || (h == height && rate < bitrate))) {
                     group = g
                     index = i
                     height = h
+                    bitrate = rate
                 }
             }
         }
-        if (group == null || index < 0) {
-            startRungPending = false
-            return
-        }
+        // A new MediaItem clears the old tracks before its master has been parsed.
+        if (group == null || index < 0) return
         val params = p.trackSelectionParameters.buildUpon()
             .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, listOf(index)))
             .build()
-        p.trackSelectionParameters = params
         startRungPending = false
         startRungLocked = true
+        adaptiveStartup.reset(bitrate.takeIf { it != Int.MAX_VALUE } ?: 0)
+        p.trackSelectionParameters = params
         Log.i(TAG, "starting ladder on ${height}p")
     }
 
-    private fun releaseStartRung() {
+    private fun maybeReleaseStartRung() {
         if (!startRungLocked) return
-        startRungLocked = false
         val p = player ?: return
+        if (!p.isPlaying || !adaptiveStartup.canRelease(p.totalBufferedDuration)) return
+        startRungLocked = false
         p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
             .clearOverridesOfType(C.TRACK_TYPE_VIDEO)
             .build()
-        Log.i(TAG, "start rung released to adaptive selection, bandwidth "
-            + ((bandwidthMeter?.bitrateEstimate ?: 0L) / 1000) + " kbps")
+        // This is the meter's standing estimate, not a sample taken here, so the line states which it
+        // is rather than printing a bare rate that reads as freshly observed.
+        val held = BandwidthHonesty.of(bandwidthMeter?.bitrateEstimate ?: 0L, 0L, 0)
+        Log.i(TAG, "start rung released to adaptive selection, bandwidth ${held.kbps} kbps (${held.kind})")
     }
 
     /** A hub-relative subtitle path becomes an address the decoder can open. */
@@ -1348,6 +2778,9 @@ class PlayerActivity : Activity() {
     private fun applyPendingTracks() {
         val p = player ?: return
         if (!audioApplied) audioApplied = applyChoice(C.TRACK_TYPE_AUDIO, p, pendingAudio)
+        // The proof of an audio choice is what the player has selected, not what the panel has marked; a
+        // device-side log of the live track is what a proof reads back after a press or a Quality change.
+        logActiveAudio(p)
         if (!subApplied) {
             subApplied = applyChoice(C.TRACK_TYPE_TEXT, p, pendingSub)
             val textGroups = p.currentTracks.groups.filter { it.type == C.TRACK_TYPE_TEXT }
@@ -1360,6 +2793,7 @@ class PlayerActivity : Activity() {
             }
             Log.i(TAG, "subtitles pending=" + pendingSub + " applied=" + subApplied
                 + " groups=" + textGroups.size + " " + detail)
+            logActiveText(p)
         }
         paintChips()
     }
@@ -1429,6 +2863,11 @@ class PlayerActivity : Activity() {
         val row = ordered?.optJSONObject(position.takeIf { it >= 0 } ?: -1)
         val rowLabel = row?.optString("label").orEmpty().ifBlank { row?.optString("name").orEmpty() }
         val rowLang = row?.optString("lang").orEmpty().ifBlank { row?.optString("language").orEmpty() }
+        fun carriesLanguage(group: Tracks.Group): Boolean = (0 until group.length).any { index ->
+            val language = group.getTrackFormat(index).language.orEmpty()
+            AudioPreference.matches(language, rowLang) ||
+                (language.isBlank() && rowLang == "und")
+        }
         if (rowLabel.isNotBlank()) {
             groups.firstOrNull { g -> (0 until g.length).any { i -> g.getTrackFormat(i).label == rowLabel } }
                 ?.let { return it }
@@ -1439,10 +2878,7 @@ class PlayerActivity : Activity() {
         // language-only search always collapsed onto the first — the one this panel had refused.
         if (preferPosition && position >= 0) {
             val byPos = groups.getOrNull(position)
-            val langOk = byPos != null && (rowLang.isBlank() || (0 until byPos.length).any { i ->
-                val f = byPos.getTrackFormat(i)
-                f.language == rowLang || (f.language.isNullOrBlank() && rowLang == "und")
-            })
+            val langOk = byPos != null && (rowLang.isBlank() || carriesLanguage(byPos))
             if (byPos != null && langOk) return byPos
         }
         if (position >= 0 && rowLang.isBlank() && rowLabel.isBlank()) {
@@ -1450,12 +2886,10 @@ class PlayerActivity : Activity() {
         } else if (position >= 0 && rowLang.isNotBlank()) {
             // Language known: only trust the position if that group actually carries the language —
             // otherwise find the group that does, and use the position only as the last resort.
-            groups.firstOrNull { g ->
-                (0 until g.length).any { i ->
-                    val f = g.getTrackFormat(i)
-                    f.language == rowLang || (f.language.isNullOrBlank() && rowLang == "und")
-                }
-            }?.let { return it }
+            groups.firstOrNull { carriesLanguage(it) }?.let { return it }
+            if (preferPosition && groups.any { group -> (0 until group.length).any { index ->
+                AudioPreference.normalize(group.getTrackFormat(index).language).isNotBlank()
+            } }) return null
             groups.getOrNull(position)?.let { return it }
         } else if (position >= 0) {
             groups.getOrNull(position)?.let { return it }
@@ -1495,11 +2929,52 @@ class PlayerActivity : Activity() {
             reloadAudio(mix = true, language = id.removePrefix("mix:"))
             return
         }
+        val rows = recordedAudioRows(audioTracks)
+        val row = id?.let { want -> rows.firstOrNull { it.id == want } }
+        if (id != null && row == null) {
+            // This row belongs to another copy. The Audio panel lists the languages the TITLE offers, and
+            // this file has no stream speaking the one pressed, so it is a request the current copy cannot
+            // satisfy — hand it to the hub, which says out loud what it is going to do, rather than making
+            // an override land silently on whichever stream happens to share the number.
+            var asked = ""
+            for (i in 0 until audioOptions.length()) {
+                val o = audioOptions.optJSONObject(i) ?: continue
+                if (str(o, "id") == id) {
+                    asked = AudioPreference.normalize(str(o, "language").ifBlank { str(o, "lang") })
+                    break
+                }
+            }
+            if (asked.isNotBlank()) {
+                requestedAudioLang = asked
+                Log.i(TAG, "AUDIO PICK id=$id lang=$asked restart=true reason=not-in-this-copy")
+                reloadAudio(mix = true, language = asked)
+                return
+            }
+        }
+        val activeMode = str(answer, "mode")
+        val activeAudioGroups = player?.currentTracks?.groups.orEmpty().filter { it.type == C.TRACK_TYPE_AUDIO }
+        if (id != null && row != null && row.language.isNotBlank() && activeAudioGroups.isNotEmpty() &&
+            ((activeMode == "hls-source" && findGroup(activeAudioGroups, id, audioTracks, preferPosition = true) == null) ||
+                (activeMode == "hls-remux" && id != str(answer, "selectedAudio")))
+        ) {
+            reloadAudio(mix = true, language = row.language)
+            return
+        }
+        // Inside the copy already playing, an audio change is a selection change: media3 swaps what feeds
+        // the decoder while the stream runs on. Nothing here re-asks the hub or re-prepares the item, so
+        // pressing Hindi in the middle of a scene does not send the film back to where this copy started.
         audioChosen = id != null
         selectedAudioId = id
+        chosenAudioLang = row?.language.orEmpty()
+        chosenAudioCodec = row?.codec.orEmpty()
+        // A named row records the viewer's ask for the rest of this title, which is what lets it survive a
+        // Quality change by language. Auto forgets the ask and hands the title back to the household's list.
+        requestedAudioLang = if (id == null) "" else chosenAudioLang.ifBlank { requestedAudioLang }
         pendingAudio = id
         audioApplied = false
         applyPendingTracks()
+        Log.i(TAG, "AUDIO PICK id=" + (id ?: "auto") + " lang=" + chosenAudioLang.ifBlank { "-" } +
+            " codec=" + chosenAudioCodec.ifBlank { "-" } + " restart=false")
         paintChips()
         closeMenu()
     }
@@ -1507,13 +2982,20 @@ class PlayerActivity : Activity() {
     private fun chooseSub(id: String?, keepOpen: Boolean = false) {
         subChosen = true
         selectedSubId = id
+        // What was pressed is remembered as a LANGUAGE, not as the row number it happens to have in this
+        // file: the next copy of the same title numbers its streams in its own order, which is how a Quality
+        // change used to change what a viewer was reading without anyone asking. Pressing Off clears it, and
+        // Off carries too — a choice about this title, not a default the next copy may overrule.
+        chosenSubLang = if (id == null) "" else recordedSubRows(embeddedSubs)
+            .firstOrNull { it.id == id }?.language.orEmpty()
+        Log.i(TAG, "SUB PICK id=" + (id ?: "off") + " lang=" + chosenSubLang.ifBlank { "-" } + " restart=false")
         if (id != null && id.startsWith("hub:")) {
             val index = id.removePrefix("hub:").toIntOrNull()
             if (index != null && index >= subsInItem) {
                 // This subtitle file arrived after the picture started. Adding it to a prepared item
                 // is not possible in media3, so reload the same copy at the same playhead once.
                 reloadWithSubs(id)
-                if (keepOpen) rebuildMenu(MenuKind.SUBTITLES) else closeMenu()
+                if (keepOpen) rebuildMenu(SheetKind.SUBTITLES) else closeMenu()
                 return
             }
         }
@@ -1521,7 +3003,7 @@ class PlayerActivity : Activity() {
         subApplied = false
         applyPendingTracks()
         paintChips()
-        if (keepOpen) rebuildMenu(MenuKind.SUBTITLES) else closeMenu()
+        if (keepOpen) rebuildMenu(SheetKind.SUBTITLES) else closeMenu()
     }
 
     private fun reloadWithSubs(subId: String) {
@@ -1534,7 +3016,7 @@ class PlayerActivity : Activity() {
         audioApplied = false
         subApplied = false
         subsInItem = hubSubs.length()
-        p.setMediaItem(buildItem(reply), mediaPosition(pos))
+        attachItem(p, buildItem(reply), reply, mediaPosition(pos))
         p.prepare()
         p.playWhenReady = playing
         showCenter("Loading subtitles…", true)
@@ -1571,7 +3053,7 @@ class PlayerActivity : Activity() {
         // A menu that is open when the container is parsed (a slow source, a switch) is repainted in
         // place, so the viewer never reads a stale list.
         val kind = panelKind ?: return
-        if (kind == MenuKind.AUDIO || kind == MenuKind.SUBTITLES) rebuildMenu(kind)
+        if (kind == SheetKind.AUDIO || kind == SheetKind.SUBTITLES) rebuildMenu(kind)
     }
 
     // =========================================================================================
@@ -1590,6 +3072,7 @@ class PlayerActivity : Activity() {
     }
 
     private fun handlePlaybackError(error: PlaybackException) {
+        if (tubeUploadResolving) return
         if (isFinishing || isDestroyed) return
         val name = error.errorCodeName
         Log.w(TAG, "playback error " + name + " / " + error.errorCode + " / " + error.message)
@@ -1677,7 +3160,7 @@ class PlayerActivity : Activity() {
         val waiting = name.contains("TIMEOUT") || name.contains("IO_NETWORK") ||
             name.contains("IO_UNSPECIFIED") || name.contains("BEHIND_LIVE_WINDOW")
         val pos = player?.let { filmPosition(it) } ?: 0L
-        if (waiting && sameCopyRetries < 2) {
+        if (waiting && sameCopyRetries < 2 && tubeRescue == null) {
             // A cold copy is not a broken file. Two silent reloads at the same playhead, with a little
             // more room each time, are cheaper than throwing away a copy that is still filling.
             sameCopyRetries++
@@ -1691,9 +3174,20 @@ class PlayerActivity : Activity() {
             }, wait)
             return
         }
+        // A ScenixTube clip has no hub to ask for another copy: the ladder this screen already holds IS
+        // the failover list, walked at the same playhead. Only when it is empty does the card below speak.
+        if (tubeVideoId.isNotBlank()) {
+            quietOrCenter("This copy stopped — trying another…")
+            if (openNextTubeCopy(pos, "copy failed ($name)")) return
+            showError(
+                "ScenixTube gave this clip no copy that would play here. Try again, or pick another level in Quality.",
+                "This clip won't play",
+            )
+            return
+        }
         answer?.optJSONObject("picked")?.let {
-            str(it, "id").takeIf { v -> v.isNotBlank() }?.let { v -> tried.add(v) }
-            str(it, "label").takeIf { v -> v.isNotBlank() }?.let { v -> tried.add(v) }
+            val key = playbackSourceKey(it)
+            if (key.isNotBlank()) tried.add(key)
         }
         // A copy the viewer picked by hand is never replaced behind their back — not even after a
         // network error. The strict card below is the honest "this copy cannot" branch; its Next
@@ -1720,7 +3214,7 @@ class PlayerActivity : Activity() {
         quietOrCenter("This copy stopped — trying another…")
         val lower = lowerAlternative()
         if (preferLowerSource(lower, spec, pos)) return
-        askSwitch(body, pos, playWhenReady = true, warmTries = 10, automatic = true)
+        askSwitch(body, pos, playWhenReady = true, warmTries = 10, automatic = true, cause = "source")
     }
 
     /**
@@ -1739,10 +3233,7 @@ class PlayerActivity : Activity() {
         var pick: JSONObject? = null
         for (i in 0 until alternatives.length()) {
             val cand = alternatives.optJSONObject(i) ?: continue
-            val id = str(cand, "id")
-            val label = str(cand, "label")
-            if (id.isNotBlank() && tried.contains(id)) continue
-            if (label.isNotBlank() && tried.contains(label)) continue
+            if (playbackSourceKey(cand) in tried) continue
             pick = cand
             break
         }
@@ -1750,17 +3241,17 @@ class PlayerActivity : Activity() {
         val spec = spec ?: return false
         // Remember what was refused, then the copy about to be asked for, so a second failure walks
         // forward through the shelf instead of asking the hub for the same pick again.
-        val refused = reply?.optJSONObject("picked")
-        str(refused, "id").takeIf { it.isNotBlank() }?.let { tried.add(it) }
-        str(refused, "label").takeIf { it.isNotBlank() }?.let { tried.add(it) }
-        str(chosen, "id").takeIf { it.isNotBlank() }?.let { tried.add(it) }
-        str(chosen, "label").takeIf { it.isNotBlank() }?.let { tried.add(it) }
+        val refused = playbackSourceKey(reply?.optJSONObject("picked"))
+        if (refused.isNotBlank()) tried.add(refused)
+        val next = playbackSourceKey(chosen)
+        val exclude = tried.toMutableSet()
+        if (next.isNotBlank()) tried.add(next)
         failovers++
         clearError()
         quietOrCenter("Trying another copy…")
         val pos = if (positionMs > 0L) positionMs else player?.let { filmPosition(it) } ?: 0L
-        askSwitch(bodyFor(spec, pos, chosen, tried.toMutableSet()), pos,
-            playWhenReady = true, warmTries = 4, automatic = true)
+        askSwitch(bodyFor(spec, pos, chosen, exclude), pos,
+            playWhenReady = true, warmTries = 4, automatic = true, cause = "source")
         return true
     }
 
@@ -1771,6 +3262,20 @@ class PlayerActivity : Activity() {
     }
 
     private fun failoverToNext(preferLower: Boolean = false) {
+        // Every no-picture path (the stall clock, the dead-copy clock, a shrinking cushion, the card's
+        // "Next copy") ends here. A ScenixTube clip must never spend that press on the hub: its next copy
+        // is the next entry of the ladder this screen resolved, at the playhead the viewer is on.
+        if (tubeVideoId.isNotBlank()) {
+            val pos = player?.let { filmPosition(it) } ?: 0L
+            if (openNextTubeCopy(pos, if (preferLower) "this copy is falling behind" else "this copy failed")) {
+                return
+            }
+            showError(
+                "ScenixTube has no other copy of this clip to try. Try again, or pick another level in Quality.",
+                "Nothing left to try",
+            )
+            return
+        }
         val spec = spec ?: return
         // A copy the viewer picked by hand is never replaced behind their back. The card below is
         // the honest "it cannot" branch; its Next copy button deliberately clears the strict flag.
@@ -1786,8 +3291,8 @@ class PlayerActivity : Activity() {
         // the switch below asks the hub for the same top-ranked copy, stalls again, and the cycle
         // spends the whole episode — this path never consulted MAX_FAILOVERS at all.
         answer?.optJSONObject("picked")?.let {
-            str(it, "id").takeIf { v -> v.isNotBlank() }?.let { v -> tried.add(v) }
-            str(it, "label").takeIf { v -> v.isNotBlank() }?.let { v -> tried.add(v) }
+            val key = playbackSourceKey(it)
+            if (key.isNotBlank()) tried.add(key)
         }
         if (failovers >= MAX_FAILOVERS) {
             if (live) markChannelDead()
@@ -1803,8 +3308,11 @@ class PlayerActivity : Activity() {
         }
         val exclude = tried.toMutableSet()
         quietOrCenter("Trying another copy…")
-        askSwitch(bodyFor(spec, pos, null, exclude), pos, playWhenReady = true, warmTries = 10, automatic = true)
+        askSwitch(bodyFor(spec, pos, null, exclude), pos, playWhenReady = true, warmTries = 10, automatic = true, cause = "source")
     }
+
+    private fun playbackSourceKey(source: JSONObject?): String =
+        str(source, "id").ifBlank { str(source, "label") }
 
     /** The best untried copy that is lighter than the one we are on, or null. */
     private fun lowerAlternative(): JSONObject? {
@@ -1815,9 +3323,8 @@ class PlayerActivity : Activity() {
         var bestScore = -1
         for (i in 0 until alternatives.length()) {
             val alt = alternatives.optJSONObject(i) ?: continue
-            val id = str(alt, "id")
             val label = str(alt, "label")
-            if ((id.isNotBlank() && tried.contains(id)) || (label.isNotBlank() && tried.contains(label))) continue
+            if (playbackSourceKey(alt) in tried) continue
             val score = qualityScore(label)
             if (score > 0 && score < currentScore && score > bestScore) {
                 best = alt
@@ -1835,7 +3342,7 @@ class PlayerActivity : Activity() {
             .put("provider", str(source, "provider"))
         quietOrCenter("Trying a lighter copy…")
         askSwitch(bodyFor(spec, pos, picked, tried.toMutableSet()), pos,
-            playWhenReady = true, warmTries = 8, automatic = true)
+            playWhenReady = true, warmTries = 8, automatic = true, cause = "source")
         return true
     }
 
@@ -1857,11 +3364,20 @@ class PlayerActivity : Activity() {
         warmTries: Int,
         automatic: Boolean,
         quiet: Boolean = false,
+        cause: String = "source",
     ) {
         val gen = ++requestGen
+        pictureAskedAt = System.currentTimeMillis()
+        pictureAskedCause = cause
         api.switchSource(body) { reply, status, transport ->
             if (gen != requestGen || isFinishing || isDestroyed) return@switchSource
             val url = str(reply, "url")
+            // Same mode branch as the first press: a hand-off on the second ask runs the engine here rather
+            // than being read as a malformed address and reported as "that copy would not open".
+            if (status in 200..299 && TorrentHandoff.MODE.equals(str(reply, "mode"), ignoreCase = true)) {
+                takeClientTorrent(reply!!, positionMs, gen)
+                return@switchSource
+            }
             // Same rule as the first press: only a reply that says it is warming is worth another
             // ask. A terminal no-source answer must not masquerade as progress.
             val cooldown = hubCooldownMs(reply)
@@ -1869,12 +3385,12 @@ class PlayerActivity : Activity() {
             if ((url.isBlank() || !isPlayable(url)) && warming && warmTries > 0) {
                 warmingPending = true
                 val wait = maxOf(
-                    (reply?.optLong("retryAfterMs", 1500L) ?: 1500L).coerceIn(900L, 4000L),
+                    (reply?.optLong("retryAfterMs", 1500L) ?: 1500L).coerceIn(500L, 4000L),
                     cooldown,
                 )
                 handler.postDelayed({
                     if (gen == requestGen && !isFinishing) {
-                        askSwitch(body, positionMs, playWhenReady, warmTries - 1, automatic, quiet)
+                        askSwitch(body, positionMs, playWhenReady, warmTries - 1, automatic, quiet, cause = cause)
                     }
                 }, wait)
                 return@switchSource
@@ -1960,9 +3476,14 @@ class PlayerActivity : Activity() {
     private fun buildViews() {
         root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
 
-        // SurfaceView (the default surface) sits behind the window, so the overlay draws over the
-        // picture without the texture/compositing cost a transparent WebView carried.
-        playerView = PlayerView(this).apply {
+        // The picture is a TextureView, and that is declared in XML because media3 1.4.1 reads surface_type
+        // only at inflate time (no runtime setter). Measured on this set: with the default SurfaceView the
+        // avc decoder ran, the player reported a 1280x720 picture, and the panel stayed pure black — which
+        // is exactly what a ScenixTube clip looked like in this screen while its audio played fine. The same
+        // fix was already carried by the tube page's own player (p31); this is the same layout, so the two
+        // screens cannot disagree about how a picture reaches a Realtek panel again.
+        val inflater = android.view.LayoutInflater.from(this)
+        playerView = (inflater.inflate(R.layout.scenix_tube_player_view, root, false) as PlayerView).apply {
             useController = false
             controllerAutoShow = false
             // PlayerView is a focusable FrameLayout. With the controller off it draws nothing when it
@@ -2240,16 +3761,20 @@ class PlayerActivity : Activity() {
         })
     }
 
+    /**
+     * The chrome's transport, mounted from the one component.
+     *
+     * The activity supplies what each control currently says and what pressing it does; the bar, the
+     * timeline, the chip row's focus contract and the in-place sheets belong to [TubeTransport]. The row
+     * below is declared once, in the order the eye reads it — the same list is the remote's route.
+     *
+     * The mounted order comes from [TransportRows]: a ScenixTube clip mounts its tube-only chips
+     * (Next clip, Save), household media keeps exactly the chips it had. The 10-control vocabulary lives
+     * in the component (play, previous, −10, +10, next, speed, quality, subtitles, audio, save); a surface
+     * mounts the subset it can drive, which is why household never shows Save and the tube row never
+     * shows Episodes.
+     */
     private fun buildBottomBar() {
-        bottomBar = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(theme.gutter, theme.px(64f), theme.gutter, theme.px(28f))
-            background = GradientDrawable(
-                GradientDrawable.Orientation.BOTTOM_TOP,
-                intArrayOf(Color.argb(0xF5, 0, 0, 0), Color.argb(0xC4, 0, 0, 0), Color.TRANSPARENT),
-            )
-        }
-
         // One line of identity above the timeline: title, a live badge, the episode/meta note and
         // the resolution that is actually on screen. The running-quality pill is Scenix-specific;
         // everything else is the standard cinema layout the remote expects.
@@ -2280,119 +3805,96 @@ class PlayerActivity : Activity() {
             0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f
         ).apply { marginStart = theme.px(14f) })
         titleRow.addView(qualityBadge, wrap().withStart(theme.px(14f)))
-        bottomBar.addView(titleRow, LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-        ))
 
-        seekLine = SeekLine(this)
-        seekLine.isFocusable = true
-        seekLine.isClickable = true
-        seekLine.setOnClickListener { togglePlay() }
-        // A ring around a full-width timeline reads as a giant empty capsule. The timeline shows
-        // focus through its knob glow instead, so no outline view is attached here.
-        Focus.attach(seekLine, null, app, theme.radius("button", 6f), scale = false, elevate = false,
-            onFocus = { focused -> showControlHint(if (focused) "Timeline · LEFT / RIGHT to seek" else null) })
-        bottomBar.addView(seekLine, LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, theme.px(54f)
-        ).apply { topMargin = theme.px(6f) })
-
-        buttonRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, theme.px(4f), 0, 0)
-        }
-        playButton = icon(GLYPH_PLAY, "Play", flat = true) { togglePlay() }
-        rewindButton = icon(GLYPH_REWIND, "Back ${seekBackMs / 1000} seconds", flat = true, seconds = 10) {
-            seekBy(-seekBackMs)
-        }
-        nextButton = icon(GLYPH_NEXT, "Next episode", flat = true) { playNext() }.apply {
-            visibility = View.GONE
-        }
-        audioButton = icon(GLYPH_AUDIO, "Audio", flat = true) { openMenu(MenuKind.AUDIO, audioButton) }
-        subButton = icon(GLYPH_SUBS, "Subtitles", flat = true) { openMenu(MenuKind.SUBTITLES, subButton) }
-        speedButton = icon(GLYPH_SPEED, "Speed", flat = true) { openMenu(MenuKind.SPEED, speedButton) }
-        qualityButton = icon(GLYPH_QUALITY, "Quality", flat = true) { openMenu(MenuKind.QUALITY, qualityButton) }
-        aspectButton = icon(GLYPH_EXPAND, "Picture size", flat = true) { cycleAspect() }
-        if (intent?.getStringExtra(EXTRA_TYPE).orEmpty() == "series") {
-            episodesButton = icon(GLYPH_EPISODES, "Episodes", flat = true) {
-                episodesButton?.let { openMenu(MenuKind.EPISODES, it) }
-            }
-        }
-
-        elapsed = Views.text(app, "meta", 18f, Color.WHITE, "0:00", maxLines = 1)
-        remaining = Views.text(app, "meta", 18f, Color.argb(0xA6, 255, 255, 255), " / 0:00", maxLines = 1)
-
-        buttonRow.addView(playButton, wrap().withStart(theme.px(2f)))
-        buttonRow.addView(rewindButton, wrap().withStart(theme.px(6f)))
-        buttonRow.addView(divider(), dividerParams(theme.px(14f)))
-        buttonRow.addView(subButton, wrap().withStart(theme.px(10f)))
-        buttonRow.addView(audioButton, wrap().withStart(theme.px(4f)))
-        buttonRow.addView(speedButton, wrap().withStart(theme.px(4f)))
-        buttonRow.addView(qualityButton, wrap().withStart(theme.px(4f)))
-        buttonRow.addView(aspectButton, wrap().withStart(theme.px(4f)))
-        buttonRow.addView(divider(), dividerParams(theme.px(14f)))
-        nextButton?.let { buttonRow.addView(it, wrap().withStart(theme.px(10f))) }
-        episodesButton?.let { buttonRow.addView(it, wrap().withStart(theme.px(4f))) }
-        buttonRow.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
-        buttonRow.addView(elapsed, wrap())
-        buttonRow.addView(remaining, wrap())
-
-        bottomBar.addView(buttonRow, LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-        ).apply { topMargin = theme.px(2f) })
-
-        overlay.addView(bottomBar, FrameLayout.LayoutParams(
+        transport = TubeTransport(this, overlay, object : TubeTransport.Host {
+            override fun onSeekPressed() = togglePlay()
+            override fun onHint(text: String?) = showControlHint(text)
+            // The up-next strip below the row is the surface's; the transport only asks before it walks.
+            override fun onBelow(): Boolean = enterTubeNextRail()
+            override fun onDismiss() = hideChrome(explicit = true)
+            override fun onSheetOpened(kind: SheetKind) = cancelHide()
+            override fun onSheetClosed(kind: SheetKind?) = armHide()
+        })
+        transport.mount(titleRow, transportRow())
+        overlay.addView(transport.view, FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
         ).apply { gravity = Gravity.BOTTOM })
-
-        barFocusable = listOf(
-            playButton, rewindButton, audioButton, subButton, speedButton, qualityButton, aspectButton,
-        ) + listOfNotNull(nextButton, episodesButton) + listOf(seekLine)
-        wireChromeFocus()
+        // The Save bookmark starts on whatever the household's shelf already says about this clip.
+        transport.chip("tube-save")?.marked =
+            tubeVideoId.isNotBlank() && TubeLibrary.isSaved(applicationContext, profileId, tubeVideoId)
     }
 
-    /** The hairline group break used between transport and the track/settings cluster. */
-    private fun divider(): View {
-        val v = View(this)
-        v.setBackgroundColor(Color.argb(0x4D, 255, 255, 255))
-        return v
-    }
-
-    /**
-     * A plain View measures AT_MOST as "fill the parent", so a divider added with wrap_content
-     * became a full-height white slab and stretched the transport to the whole screen. State the
-     * hairline's size.
-     */
-    private fun dividerParams(start: Int) = LinearLayout.LayoutParams(
-        theme.px(1f), theme.px(26f)
-    ).apply { marginStart = start }
-
-    /**
-     * The transport is one line; geometric focus search is unreliable across a flexible spacer, so
-     * the remote's LEFT/RIGHT route is stated explicitly. Hidden controls are omitted every time
-     * transport state changes.
-     */
-    private fun wireChromeFocus() {
-        // Visual order, left to right: the remote's RIGHT must visit the same icons the eye does.
-        val controls = listOfNotNull(
-            playButton,
-            rewindButton.takeIf { it.visibility == View.VISIBLE },
-            subButton,
-            audioButton,
-            speedButton.takeIf { it.visibility == View.VISIBLE },
-            qualityButton,
-            aspectButton,
-            nextButton?.takeIf { it.visibility == View.VISIBLE },
-            episodesButton,
-        )
-        if (controls.isEmpty()) return
-        controls.forEach { if (it.id == View.NO_ID) it.id = View.generateViewId() }
-        controls.forEachIndexed { index, control ->
-            control.nextFocusLeftId = controls[(index - 1).coerceAtLeast(0)].id
-            control.nextFocusRightId = controls[(index + 1).coerceAtMost(controls.lastIndex)].id
+    /** The chips this surface can drive, keyed by the component's vocabulary. */
+    private fun chipSpecs(): Map<Control, TubeTransport.ChipSpec> {
+        val specs = LinkedHashMap<Control, TubeTransport.ChipSpec>()
+        specs[Control.PLAY] = TubeTransport.ChipSpec(
+            "play", Control.PLAY, TubeGlyph.PLAY, "Play",
+        ) { togglePlay() }
+        specs[Control.BACK_10] = TubeTransport.ChipSpec(
+            "rewind", Control.BACK_10, TubeGlyph.REWIND, "Back ${seekBackMs / 1000} seconds", seconds = 10,
+        ) { seekBy(-seekBackMs) }
+        specs[Control.SUBTITLES] = TubeTransport.ChipSpec(
+            "subs", Control.SUBTITLES, TubeGlyph.SUBS, "Subtitles",
+        ) { transport.chip("subs")?.let { openMenu(SheetKind.SUBTITLES, it) } }
+        specs[Control.AUDIO] = TubeTransport.ChipSpec(
+            "audio", Control.AUDIO, TubeGlyph.AUDIO, "Audio",
+        ) { transport.chip("audio")?.let { openMenu(SheetKind.AUDIO, it) } }
+        specs[Control.SPEED] = TubeTransport.ChipSpec(
+            "speed", Control.SPEED, TubeGlyph.SPEED, "Speed",
+        ) { transport.chip("speed")?.let { openMenu(SheetKind.SPEED, it) } }
+        specs[Control.QUALITY] = TubeTransport.ChipSpec(
+            "quality", Control.QUALITY, TubeGlyph.QUALITY, "Quality",
+        ) { transport.chip("quality")?.let { openMenu(SheetKind.QUALITY, it) } }
+        specs[Control.PICTURE_SIZE] = TubeTransport.ChipSpec(
+            "aspect", Control.PICTURE_SIZE, TubeGlyph.EXPAND, "Picture size",
+        ) { cycleAspect() }
+        // The ScenixTube-only half of the transport: what comes after this clip, and whether it is on the
+        // household's own shelf. The description of Next is deliberately about the CLIP, not the episode
+        // the same glyph names on a series, because on this screen there is no episode list to move through.
+        if (tubeVideoId.isNotBlank()) {
+            specs[Control.NEXT] = TubeTransport.ChipSpec(
+                "tube-next", Control.NEXT, TubeGlyph.NEXT, "Next clip",
+            ) { tubeNextPress() }
+            specs[Control.SAVE] = TubeTransport.ChipSpec(
+                "tube-save", Control.SAVE, TubeGlyph.BOOKMARK, "Save to Watch later",
+            ) { tubeSavePress() }
+        } else {
+            specs[Control.NEXT] = TubeTransport.ChipSpec(
+                "next", Control.NEXT, TubeGlyph.NEXT, "Next episode", visible = false,
+            ) { playNext() }
         }
-        if (seekLine.id == View.NO_ID) seekLine.id = View.generateViewId()
-        seekLine.nextFocusDownId = controls.first().id
+        if (intent?.getStringExtra(EXTRA_TYPE).orEmpty() == "series") {
+            specs[Control.EPISODES] = TubeTransport.ChipSpec(
+                "episodes", Control.EPISODES, TubeGlyph.EPISODES, "Episodes",
+            ) { transport.chip("episodes")?.let { openMenu(SheetKind.EPISODES, it) } }
+        }
+        return specs
+    }
+
+    /**
+     * The visual row: the declared control order, with the same group breaks the approved chrome has.
+     * A divider sits before Subtitles, before Next, and after the tube-only pair (never between the chips
+     * and the clock on household media, exactly as before).
+     */
+    private fun transportRow(): List<TubeTransport.RowEntry> {
+        val controls = if (tubeVideoId.isNotBlank()) TransportRows.tube else TransportRows.household
+        val specs = chipSpecs()
+        val row = ArrayList<TubeTransport.RowEntry>()
+        for ((index, control) in controls.withIndex()) {
+            val spec = specs[control] ?: continue
+            if (control in TransportRows.householdDividers) {
+                row += TubeTransport.RowEntry.divider(theme.px(14f))
+            }
+            val start = when (control) {
+                Control.PLAY -> theme.px(2f)
+                Control.BACK_10 -> theme.px(6f)
+                Control.SUBTITLES, Control.NEXT -> theme.px(10f)
+                else -> if (index == 0) theme.px(2f) else theme.px(4f)
+            }
+            row += TubeTransport.RowEntry.chip(spec, start)
+            if (control == Control.SAVE) row += TubeTransport.RowEntry.divider(theme.px(14f))
+        }
+        return row
     }
 
     private fun buildCenter() {
@@ -2415,32 +3917,9 @@ class PlayerActivity : Activity() {
         ).apply { gravity = Gravity.CENTER })
     }
 
-    /**
-     * A flat icon button for the transport row. Icons are drawn (not font glyphs and not labels):
-     * on a television the row is read at three metres, and a 20 px word is harder to hit than a
-     * 24 px play/pause mark. The value a control currently holds lives in its menu and in its
-     * content description.
-     */
-    private fun icon(glyph: Int, desc: String, flat: Boolean = false, hint: Boolean = true, seconds: Int = 0, action: () -> Unit): GlyphView {
-        val v = GlyphView(this, glyph, seconds)
-        v.contentDescription = desc
-        if (!flat) {
-            // Standalone transport buttons are soft pills; the menu group shares one wider pill.
-            v.background = Views.rounded(Color.argb(0x1A, 255, 255, 255), theme.px(23f))
-        }
-        v.minimumWidth = theme.px(if (flat) 64f else 60f)
-        v.minimumHeight = theme.px(56f)
-        Focus.attach(
-            v, null, app, theme.px(20f),
-            scale = false, elevate = false, onClick = action,
-            // The player's focus is an underline and a soft plate, not the app's blue capsule.
-            onFocus = { focused ->
-                v.focused = focused
-                if (hint) showControlHint(if (focused) v.contentDescription?.toString() else null)
-            },
-        )
-        return v
-    }
+    /** The transport's chip by id. A missing chip is a mount bug, never a runtime state to tolerate. */
+    private fun chip(id: String): TubeGlyphView =
+        transport.chip(id) ?: error("the transport has no '$id' chip")
 
     /** One quiet line above the transport naming the focused control; null keeps it hidden. */
     private fun showControlHint(text: String?) {
@@ -2494,9 +3973,7 @@ class PlayerActivity : Activity() {
     // menus
     // =========================================================================================
 
-    private enum class MenuKind { AUDIO, SUBTITLES, SPEED, QUALITY, EPISODES }
-
-    private fun openMenu(kind: MenuKind, anchor: View) {
+    private fun openMenu(kind: SheetKind, anchor: View) {
         // A failure card owns the screen until the viewer answers it. Opening a menu behind — or on
         // top of — that card leaves two panels stacked, which is what the last screenshot showed.
         if (errorShowing) return
@@ -2504,106 +3981,84 @@ class PlayerActivity : Activity() {
             closeMenu()
             return
         }
-        closeMenu(restore = false)
-        panelKind = kind
-        panelAnchor = anchor
-        cancelHide()
-        panelRows = emptyList()
-        rebuildMenu(kind, keepFocus = false)
-        markBarFocusable(false)
-    }
-
-    private fun rebuildMenu(kind: MenuKind, keepFocus: Boolean = true) {
-        val focused = if (keepFocus) currentFocus else null
-        panel?.let { overlay.removeView(it) }  // replaced by the fresh sheet on the same frame
-        panel = null
-        panelRows = emptyList()
-        if (kind == MenuKind.SUBTITLES) {
-            buildSubtitleSheet(keepFocus, focused)
+        if (kind == SheetKind.SUBTITLES) {
+            buildSubtitleSheet(keepFocus = false)
             return
         }
+        transport.openSheet(sheetSpec(kind, anchor))
+    }
 
-        val box = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(theme.px(34f), theme.px(28f), theme.px(34f), theme.px(26f))
-            background = Views.rounded(
-                Color.argb(0xFF, 16, 17, 24), theme.px(18f), theme.px(1f),
-                Color.argb(0x33, 255, 255, 255),
-            )
-            elevation = theme.px(16f).toFloat()
-        }
-        val heading = when (kind) {
-            MenuKind.AUDIO -> "Audio"
-            MenuKind.SUBTITLES -> "Subtitles"
-            MenuKind.SPEED -> "Speed"
-            MenuKind.QUALITY -> "Quality" + qualityWord(currentSourceLabel).let { if (it.isBlank()) "" else " · $it" }
-            MenuKind.EPISODES -> "Episodes"
-        }
-        box.addView(Views.text(app, "panelTitle", 28f, playerInk, heading, bold = true),
-            LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = theme.px(12f) })
-
-        val rows = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        when (kind) {
-            MenuKind.AUDIO -> audioRows(rows)
-            MenuKind.SUBTITLES -> subtitleRows(rows)
-            MenuKind.SPEED -> speedRows(rows)
-            MenuKind.QUALITY -> qualityRows(rows)
-            MenuKind.EPISODES -> episodesRows(rows)
-        }
-        if (rows.childCount > 8) {
-            val scroll = ScrollView(this).apply {
-                isVerticalScrollBarEnabled = false
-                isFocusable = false
-                isFocusableInTouchMode = false
+    /**
+     * Repaint the open sheet from current state — an answer arrived, a season changed, a caption style
+     * was cycled. The frame and the focus trap are the component's; the rows are rebuilt here.
+     */
+    private fun rebuildMenu(kind: SheetKind, keepFocus: Boolean = true) {
+        if (kind == SheetKind.SUBTITLES) {
+            if (panelKind == SheetKind.SUBTITLES) {
+                buildSubtitleSheet(keepFocus)
+            } else {
+                transport.chip("subs")?.let { openMenu(SheetKind.SUBTITLES, it) }
             }
-            scroll.addView(rows)
-            box.addView(scroll, LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                theme.px(if (kind == MenuKind.EPISODES) 620f else 560f)
-            ))
-        } else {
-            box.addView(rows, LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-            ))
+            return
         }
-
-        // The player's sheets are centered cinema panels, not a corner popup: the same language
-        // the subtitle sheet speaks, so every option in the player feels like one system.
-        val width = theme.px(when (kind) {
-            MenuKind.AUDIO -> 760f
-            MenuKind.SPEED -> 440f
-            MenuKind.QUALITY -> 820f
-            MenuKind.EPISODES -> 900f
-            else -> 620f
-        })
-        val container = FrameLayout(this)
-        container.addView(box, FrameLayout.LayoutParams(width, ViewGroup.LayoutParams.WRAP_CONTENT))
-        overlay.addView(container, FrameLayout.LayoutParams(
-            width, ViewGroup.LayoutParams.WRAP_CONTENT
-        ).apply { gravity = Gravity.CENTER })
-        panel = container
-        Motion.sheetIn(container, theme)
-
-        trapFocus()
-        val preservedEpisode = if (kind == MenuKind.EPISODES) pendingEpisodeFocus else null
-        val target = when {
-            keepFocus && focused != null && panelRows.contains(focused) -> focused
-            preservedEpisode != null -> nearestEpisodeRow(preservedEpisode)
-            else -> panelRows.getOrNull(selectedRowIndex(kind)) ?: panelRows.firstOrNull()
+        if (panelKind != kind) {
+            transport.chip(sheetChipId(kind))?.let { openMenu(kind, it) }
+            return
         }
-        if (kind == MenuKind.EPISODES) pendingEpisodeFocus = null
-        target?.post { focusMenuTarget(target, container) }
+        transport.refreshSheet(keepFocus)
     }
 
-    /** First/last rows point at themselves so the ring cannot fall out of an open menu. */
-    private fun trapFocus() {
-        if (panelRows.isEmpty()) return
-        for (r in panelRows) r.id = View.generateViewId()
-        panelRows.first().nextFocusUpId = panelRows.first().id
-        panelRows.last().nextFocusDownId = panelRows.last().id
+    /** Which chip owns a sheet's way back, so a rebuild opened from anywhere lands on the same control. */
+    private fun sheetChipId(kind: SheetKind): String = when (kind) {
+        SheetKind.AUDIO -> "audio"
+        SheetKind.SUBTITLES -> "subs"
+        SheetKind.SPEED -> "speed"
+        SheetKind.QUALITY -> "quality"
+        SheetKind.EPISODES -> "episodes"
     }
+
+    private fun sheetHeading(kind: SheetKind): String = when (kind) {
+        SheetKind.AUDIO -> "Audio"
+        SheetKind.SUBTITLES -> "Subtitles"
+        SheetKind.SPEED -> "Speed"
+        SheetKind.QUALITY -> "Quality" + qualityWord(currentSourceLabel).let { if (it.isBlank()) "" else " · $it" }
+        SheetKind.EPISODES -> "Episodes"
+    }
+
+    private fun sheetWidthDp(kind: SheetKind): Float = when (kind) {
+        SheetKind.AUDIO -> 760f
+        SheetKind.SPEED -> 440f
+        SheetKind.QUALITY -> 820f
+        SheetKind.EPISODES -> 900f
+        else -> 620f
+    }
+
+    /** The content of one sheet, as the component's frame needs it: heading, size, default row, rows. */
+    private fun sheetSpec(kind: SheetKind, anchor: View): TubeTransport.SheetSpec =
+        TubeTransport.SheetSpec(
+            kind = kind,
+            anchor = anchor,
+            title = { sheetHeading(kind) },
+            widthPx = theme.px(sheetWidthDp(kind)),
+            scrollHeightPx = theme.px(if (kind == SheetKind.EPISODES) 620f else 560f),
+            selectedRow = { selectedRowIndex(kind) },
+            preferred = { _ ->
+                // A season switch rebuilds the sheet; keep the ring on the episode the viewer was on.
+                pendingEpisodeFocus?.let { key ->
+                    pendingEpisodeFocus = null
+                    nearestEpisodeRow(key)
+                }
+            },
+            build = { rows ->
+                when (kind) {
+                    SheetKind.AUDIO -> audioRows(rows)
+                    SheetKind.SPEED -> speedRows(rows)
+                    SheetKind.QUALITY -> qualityRows(rows)
+                    SheetKind.EPISODES -> episodesRows(rows)
+                    SheetKind.SUBTITLES -> subtitleRows(rows)
+                }
+            },
+        )
 
     private fun sourceKey(o: JSONObject): String =
         str(o, "label").ifBlank { str(o, "id") }.ifBlank { str(o, "provider") }
@@ -2653,17 +4108,6 @@ class PlayerActivity : Activity() {
             (if (str(o, "source").isNotBlank()) 1 else 0)
 
 
-    /**
-     * A panel is attached after its rows are built. Requesting focus one frame too early makes
-     * Android focus the first season chip instead of the episode row; retry the exact target until
-     * the sheet owns it, while ignoring an older sheet that has already been replaced.
-     */
-    private fun focusMenuTarget(target: View, owner: View, tries: Int = 0) {
-        if (panel !== owner) return
-        if (target.isShown && target.requestFocus()) return
-        if (tries < 8) target.postDelayed({ focusMenuTarget(target, owner, tries + 1) }, 80L)
-    }
-
     /** The language Auto resolves to right now, for the Auto row's note. Blank when nothing chosen. */
     private fun autoLanguageNote(): String {
         val id = selectedAudioId ?: return ""
@@ -2678,6 +4122,19 @@ class PlayerActivity : Activity() {
     }
 
     private fun audioRows(parent: LinearLayout) {
+        if (tubeVideoId.isNotBlank()) {
+            val actual = actualTracks(C.TRACK_TYPE_AUDIO, "a")
+            when (actual.size) {
+                0 -> parent.addView(noteRow("Audio tracks will appear when the video loads."))
+                1 -> parent.addView(menuRow(actual[0].label.ifBlank { "Original audio" }, "", true) {
+                    closeMenu()
+                })
+                else -> actual.forEach { track ->
+                    parent.addView(menuRow(track.label, "", track.selected) { chooseAudio(track.id) })
+                }
+            }
+            return
+        }
         if (audioOptions.length() > 0) {
             // "Default" told the viewer nothing. When the hub has replaced the picture's audio, the
             // way back is the explicit "Original audio" row below; otherwise Auto is the honest name
@@ -2709,11 +4166,11 @@ class PlayerActivity : Activity() {
                 }
                 parent.addView(menuRow(
                     name,
-                    if (mixed) {
-                        (if (confirmed) "mixed from " else "from ") +
-                            source.ifBlank { "another copy" } +
-                            if (confirmed) "" else " · verify before mixing"
-                    } else audioTrackNote(o),
+                    if (mixed) AudioPreference.donorRowNote(
+                        // The hub measured which level this donor sits at; where it did not say, the row
+                        // says so rather than drawing a blank next to a label the viewer cannot place.
+                        str(o, "source"), str(o, "band"), confirmed,
+                    ) else audioTrackNote(o),
                     selected,
                 ) {
                     if (mixed) reloadAudio(mix = true, language = lang, from = source)
@@ -2748,7 +4205,7 @@ class PlayerActivity : Activity() {
             // A mixed row is named by its language alone; its donor's label is the note, not a second
             // copy of the same words ("Hindi · Test Hindi audio · Hindi" truncated at 560 px).
             val label = if (mixed) langName(str(t, "language")) else trackWords(t)
-            val note = if (mixed) "mixed from " + str(answer?.optJSONObject("audioMix"), "source") else ""
+            val note = if (mixed) AudioPreference.pairingNote(mixFacts(answer)) else ""
             parent.addView(menuRow(label, note, audioChosen && selectedAudioId == id) { chooseAudio(id) })
         }
         addMixToggle(parent)
@@ -2759,12 +4216,39 @@ class PlayerActivity : Activity() {
      * the original needs a way back, and a viewer who turned it off needs a way in again; both are the
      * same round-trip to /play with `audioMix` on or off at the current playhead.
      */
+    /**
+     * The borrowed-sound facts, taken only from what this answer reported. A hub that paired the sound
+     * writes them on `quality.mixedFrom` — the band the donor came from, its label, and whether the
+     * language was measured in the file or read off its name. A standalone backend answers with no quality
+     * object at all, and an older hub carries only `audioMix`, so every field here can be absent and each
+     * absence must say so in words: a blank reads as a broken panel, and a guess reads as the hub lying.
+     */
+    private fun mixFacts(answer: JSONObject?): AudioPreference.MixFacts {
+        val q = answer?.optJSONObject("quality")
+        val mixed = q?.optJSONObject("mixedFrom")
+        val mix = answer?.optJSONObject("audioMix")
+        // The level the viewer pinned and still has. `auto === false` with a named current is the hub's
+        // contract for "this title is held at one level", asserted hub-side rather than assumed here.
+        // Read through `str`, which answers a JSON null with blank: the standalone backend sends explicit
+        // nulls rather than absent keys, and org.json turns an absent-safe optString on a null into the four
+        // letters n-u-l-l, which would otherwise appear on screen as a copy called "null".
+        val pinned = if (q != null && !q.optBoolean("auto", true)) str(q, "current") else ""
+        val label = listOfNotNull(str(mixed, "label"), str(mix, "source"), str(mix, "provider"))
+            .firstOrNull { it.isNotBlank() }.orEmpty()
+        return AudioPreference.MixFacts(
+            pinnedBand = pinned,
+            donorBand = str(mixed, "band"),
+            donorLabel = label,
+            confirmed = (mixed ?: mix)?.optBoolean("confirmed", false) ?: false,
+        )
+    }
+
     private fun addMixToggle(parent: LinearLayout) {
         val mix = mixHint ?: return
         val name = str(mix, "languageName").ifBlank { langName(str(mix, "language")) }
         if (mixDisabled) {
             parent.addView(menuRow(
-                "$name audio", "mixed from " + str(mix, "source"), false,
+                "$name audio", AudioPreference.donorRowNote(str(mix, "source"), "", mix.optBoolean("confirmed")), false,
             ) { reloadAudio(mix = true) })
         } else {
             parent.addView(menuRow(
@@ -2781,6 +4265,10 @@ class PlayerActivity : Activity() {
         selectedAudioId = null
         pendingAudio = null
         audioApplied = false
+        // The language pressed becomes the viewer's ask for this title, so the copy this re-resolve lands
+        // on is measured against it: if that copy cannot carry it, the answer says so instead of letting a
+        // default pass for the choice, and a later Quality change still knows what was asked for.
+        if (mix && !language.isNullOrBlank()) requestedAudioLang = AudioPreference.normalize(language)
         closeMenu()
         showCenter(
             if (mix) "Loading " + (language?.let { langName(it) } ?: "mixed") + " audio…"
@@ -2815,7 +4303,9 @@ class PlayerActivity : Activity() {
         } else {
             extra.put("audioMix", JSONObject().put("enabled", false))
         }
-        resolvePlay(spec, pos, WARM_TRIES, source, extra)
+        Log.i(TAG, "AUDIO MIX lang=" + (language ?: "-") + " donor=" + (from ?: "-") +
+            " keepPicture=" + (source != null) + " re-resolve=true announced=true pos=" + pos)
+        resolvePlay(spec, pos, WARM_TRIES, source, extra, cause = "audio")
     }
 
     // ---- subtitle sheet: languages · files · style ----------------------------------------
@@ -2866,180 +4356,183 @@ class PlayerActivity : Activity() {
     private fun selectedSubLang(choices: List<SubChoice>): String =
         choices.firstOrNull { it.id == selectedSubId }?.lang.orEmpty()
 
-    private fun buildSubtitleSheet(keepFocus: Boolean, focused: View?) {
+    /**
+     * The subtitle sheet is the transport's only three-column panel, so its content is laid out here and
+     * handed to the component's frame: the styled box, the placement, the motion, the generic trap and
+     * the restore-to-anchor are the component's; the language/file/option columns are this screen's.
+     */
+    private fun buildSubtitleSheet(keepFocus: Boolean) {
         if (timelineOffsetMs > 0L) {
             // A resume ladder's media timeline starts at the resume point; an external subtitle is
             // timed from the film's beginning. Offering files here would show every line early.
-            val box = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                setPadding(theme.px(34f), theme.px(28f), theme.px(34f), theme.px(26f))
-                background = Views.rounded(
-                    Color.argb(0xFF, 16, 17, 24), theme.px(18f), theme.px(1f),
-                    Color.argb(0x33, 255, 255, 255),
-                )
-            }
-            box.addView(Views.text(app, "panelTitle", 30f, playerInk, "Subtitles", bold = true),
-                LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-                ).apply { bottomMargin = theme.px(12f) })
-            box.addView(noteRow("Subtitles are off on a resumed ladder"))
-            val back = menuRow("Back", "", true) { closeMenu() }
-            box.addView(back)
-            val container = FrameLayout(this)
-            container.addView(box, FrameLayout.LayoutParams(
-                theme.px(620f), ViewGroup.LayoutParams.WRAP_CONTENT
-            ))
-            overlay.addView(container, FrameLayout.LayoutParams(
-                theme.px(620f), ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { gravity = Gravity.CENTER })
-            panel = container
-            Motion.sheetIn(container, theme)
-            trapFocus()
-            back.post { focusMenuTarget(back, container) }
+            transport.openSheetFrame(
+                kind = SheetKind.SUBTITLES,
+                anchor = transport.chip("subs") ?: seekLine,
+                widthPx = theme.px(620f),
+                keepFocus = keepFocus,
+                elevated = false,
+                selectedRow = { 0 },
+                build = { box ->
+                    box.addView(Views.text(app, "panelTitle", 30f, playerInk, "Subtitles", bold = true),
+                        LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                        ).apply { bottomMargin = theme.px(12f) })
+                    box.addView(noteRow("Subtitles are off on a resumed ladder"))
+                    box.addView(menuRow("Back", "", true) { closeMenu() })
+                },
+            )
             return
         }
         val choices = subChoices()
+        // Which languages to show first is the household's ordered list, not a table of favourites written
+        // into the menu: the same list that picked their audio picks what they read, and a language nobody
+        // in this house asked for sits behind it in name order rather than in second place by decree.
+        val textOrder = askSubOrder()
         val langs = choices.map { it.lang }.distinct().sortedWith(
-            compareBy({ when (it) { "eng" -> 0; "hin" -> 1; else -> 2 } }, { langName(it) })
+            compareBy({ lang -> textOrder.indexOfFirst { AudioPreference.matches(it, lang) }.let { r -> if (r < 0) textOrder.size else r } },
+                { langName(it) })
         )
         if (subLangFilter.isBlank() || langs.none { it == subLangFilter }) {
             subLangFilter = selectedSubLang(choices).ifBlank { langs.firstOrNull().orEmpty() }
         }
         val files = choices.filter { it.lang == subLangFilter }
 
-        val box = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(theme.px(34f), theme.px(28f), theme.px(34f), theme.px(26f))
-            background = Views.rounded(
-                Color.argb(0xFF, 16, 17, 24), theme.px(18f), theme.px(1f),
-                Color.argb(0x33, 255, 255, 255),
-            )
-            elevation = theme.px(16f).toFloat()
-        }
-        box.addView(Views.text(app, "panelTitle", 30f, playerInk, "Subtitles", bold = true),
-            LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = theme.px(16f) })
-
-        val columns = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.TOP
-        }
-        val (langCol, langRowsBox) = subtitleColumn("Language", theme.px(270f), null)
-        val (fileCol, fileRowsBox) = subtitleColumn("Subtitle", 0, 1f)
-        val (optCol, optRowsBox) = subtitleColumn("Options", theme.px(330f), null)
-        columns.addView(langCol)
-        columns.addView(fileCol, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-            .apply { marginStart = theme.px(26f) })
-        columns.addView(optCol, LinearLayout.LayoutParams(theme.px(330f), ViewGroup.LayoutParams.WRAP_CONTENT)
-            .apply { marginStart = theme.px(26f) })
-        box.addView(columns)
-
         val langRows = ArrayList<View>()
-        var selectedLangRow: View? = null
-        for (lang in langs) {
-            val count = choices.count { it.lang == lang }
-            val row = menuRow(
-                langName(lang),
-                if (count == 1) "1 file" else "$count files",
-                lang == subLangFilter,
-            ) {
-                subLangFilter = lang
-                rebuildMenu(MenuKind.SUBTITLES, keepFocus = false)
-            }
-            langRows.add(row)
-            if (lang == subLangFilter) selectedLangRow = row
-            langRowsBox.addView(row)
-        }
-        if (langs.isEmpty()) langRowsBox.addView(noteRow("No subtitle languages"))
-
         val fileRows = ArrayList<View>()
-        var selectedFileRow: View? = null
-        val off = menuRow("Off", "no subtitles", selectedSubId == null) {
-            chooseSub(null, keepOpen = true)
-        }
-        fileRows.add(off)
-        if (selectedSubId == null) selectedFileRow = off
-        fileRowsBox.addView(off)
-        val perLang = HashMap<String, Int>()
-        for (f in files) {
-            val n = (perLang[f.lang] ?: 0) + 1
-            perLang[f.lang] = n
-            val repeats = files.count { it.lang == f.lang } > 1
-            val label = if (repeats) "${f.label} $n" else f.label
-            val row = menuRow(label, f.note, selectedSubId == f.id) {
-                chooseSub(f.id, keepOpen = true)
-            }
-            fileRows.add(row)
-            if (selectedSubId == f.id) selectedFileRow = row
-            fileRowsBox.addView(row)
-        }
-        if (files.isEmpty()) fileRowsBox.addView(noteRow("No files in this language"))
-
         val optRows = ArrayList<View>()
-        optRows.add(styleRow("Text size", captionSizeName()) {
-            app.prefs.setCaptionSize((app.prefs.captionSize() + 1) % 3)
-            applySubtitleStyle()
-            captionSizeName()
-        })
-        optRows.add(styleRow("Colour", captionColourName()) {
-            app.prefs.setCaptionColour(if (app.prefs.captionColour() == "yellow") "white" else "yellow")
-            applySubtitleStyle()
-            captionColourName()
-        })
-        optRows.add(styleRow("Background", captionBackgroundName()) {
-            app.prefs.setCaptionBackground(
-                when (app.prefs.captionBackground()) {
-                    "dim" -> "black"
-                    "black" -> "none"
-                    else -> "dim"
+        var selectedLangRow: View? = null
+        var selectedFileRow: View? = null
+
+        transport.openSheetFrame(
+            kind = SheetKind.SUBTITLES,
+            anchor = transport.chip("subs") ?: seekLine,
+            widthPx = theme.px(1240f),
+            keepFocus = keepFocus,
+            // The ring lands in the file column: "Off", or the subtitle already playing.
+            preferred = { _ -> selectedFileRow ?: langRows.firstOrNull() },
+            afterTrap = {
+                val langAnchor = selectedLangRow ?: langRows.firstOrNull()
+                val fileAnchor = selectedFileRow ?: fileRows.firstOrNull()
+                val optAnchor = optRows.firstOrNull()
+                for (r in langRows) r.nextFocusRightId = (fileAnchor ?: r).id
+                for (r in fileRows) {
+                    r.nextFocusLeftId = (langAnchor ?: r).id
+                    r.nextFocusRightId = (optAnchor ?: r).id
                 }
-            )
-            applySubtitleStyle()
-            captionBackgroundName()
-        })
-        optRows.add(styleRow("Vertical offset", captionOffsetName()) {
-            app.prefs.setCaptionOffset((app.prefs.captionOffset() + 1) % 3)
-            applySubtitleStyle()
-            captionOffsetName()
-        })
-        for (r in optRows) optRowsBox.addView(r)
-        optRowsBox.addView(noteRow("Saved on this TV"))
+                for (r in optRows) r.nextFocusLeftId = (fileAnchor ?: r).id
+                // Each column traps its own ends so DOWN cannot fall out of the sheet.
+                for (col in listOf(langRows, fileRows, optRows)) {
+                    if (col.isEmpty()) continue
+                    col.first().nextFocusUpId = col.first().id
+                    col.last().nextFocusDownId = col.last().id
+                }
+            },
+            build = { box ->
+                // A refresh (a track list arriving, a language chosen) re-runs this builder; start the three
+                // columns empty so the trap and the anchors below only ever point at THIS sheet's rows.
+                langRows.clear()
+                fileRows.clear()
+                optRows.clear()
+                selectedLangRow = null
+                selectedFileRow = null
+                box.addView(Views.text(app, "panelTitle", 30f, playerInk, "Subtitles", bold = true),
+                    LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                    ).apply { bottomMargin = theme.px(16f) })
+                // Where the list came from, said once, and what an EMPTY list means said rather than left to
+                // two "no files" notes: a keyless answer genuinely carries no track for many videos, and a
+                // viewer is owed that fact instead of a panel that looks broken.
+                if (tubeVideoId.isNotBlank()) {
+                    box.addView(noteRow(when {
+                        !tubeCaptionsReady -> "Asking ScenixTube for this clip's subtitle tracks…"
+                        tubeCaptions.isEmpty() ->
+                            "ScenixTube gave this clip no subtitle tracks — keyless answers carry none for many videos"
+                        else -> "From ScenixTube · ${tubeCaptions.size} track(s)" +
+                            if (tubeCaptions.any { it.autoGenerated }) ", some auto-generated by YouTube" else ""
+                    }))
+                }
 
-        val container = FrameLayout(this)
-        container.addView(box, FrameLayout.LayoutParams(
-            theme.px(1240f), ViewGroup.LayoutParams.WRAP_CONTENT
-        ))
-        overlay.addView(container, FrameLayout.LayoutParams(
-            theme.px(1240f), ViewGroup.LayoutParams.WRAP_CONTENT
-        ).apply { gravity = Gravity.CENTER })
-        panel = container
-        Motion.sheetIn(container, theme)
+                val columns = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.TOP
+                }
+                val (langCol, langRowsBox) = subtitleColumn("Language", theme.px(270f), null)
+                val (fileCol, fileRowsBox) = subtitleColumn("Subtitle", 0, 1f)
+                val (optCol, optRowsBox) = subtitleColumn("Options", theme.px(330f), null)
+                columns.addView(langCol)
+                columns.addView(fileCol, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                    .apply { marginStart = theme.px(26f) })
+                columns.addView(optCol, LinearLayout.LayoutParams(theme.px(330f), ViewGroup.LayoutParams.WRAP_CONTENT)
+                    .apply { marginStart = theme.px(26f) })
+                box.addView(columns)
 
-        trapFocus()
-        val langAnchor = selectedLangRow ?: langRows.firstOrNull()
-        val fileAnchor = selectedFileRow ?: fileRows.firstOrNull()
-        val optAnchor = optRows.firstOrNull()
-        for (r in langRows) r.nextFocusRightId = (fileAnchor ?: r).id
-        for (r in fileRows) {
-            r.nextFocusLeftId = (langAnchor ?: r).id
-            r.nextFocusRightId = (optAnchor ?: r).id
-        }
-        for (r in optRows) r.nextFocusLeftId = (fileAnchor ?: r).id
-        // Each column traps its own ends so DOWN cannot fall out of the sheet.
-        for (col in listOf(langRows, fileRows, optRows)) {
-            if (col.isEmpty()) continue
-            col.first().nextFocusUpId = col.first().id
-            col.last().nextFocusDownId = col.last().id
-        }
+                for (lang in langs) {
+                    val count = choices.count { it.lang == lang }
+                    val row = menuRow(
+                        langName(lang),
+                        if (count == 1) "1 file" else "$count files",
+                        lang == subLangFilter,
+                    ) {
+                        subLangFilter = lang
+                        rebuildMenu(SheetKind.SUBTITLES, keepFocus = false)
+                    }
+                    langRows.add(row)
+                    if (lang == subLangFilter) selectedLangRow = row
+                    langRowsBox.addView(row)
+                }
+                if (langs.isEmpty()) langRowsBox.addView(noteRow("No subtitle languages"))
 
-        val target = when {
-            keepFocus && focused != null && panelRows.contains(focused) -> focused
-            fileAnchor != null -> fileAnchor
-            langAnchor != null -> langAnchor
-            else -> panelRows.firstOrNull()
-        }
-        target?.post { focusMenuTarget(target, container) }
+                val off = menuRow("Off", "no subtitles", selectedSubId == null) {
+                    chooseSub(null, keepOpen = true)
+                }
+                fileRows.add(off)
+                if (selectedSubId == null) selectedFileRow = off
+                fileRowsBox.addView(off)
+                val perLang = HashMap<String, Int>()
+                for (f in files) {
+                    val n = (perLang[f.lang] ?: 0) + 1
+                    perLang[f.lang] = n
+                    val repeats = files.count { it.lang == f.lang } > 1
+                    val label = if (repeats) "${f.label} $n" else f.label
+                    val row = menuRow(label, f.note, selectedSubId == f.id) {
+                        chooseSub(f.id, keepOpen = true)
+                    }
+                    fileRows.add(row)
+                    if (selectedSubId == f.id) selectedFileRow = row
+                    fileRowsBox.addView(row)
+                }
+                if (files.isEmpty()) fileRowsBox.addView(noteRow("No files in this language"))
+
+                optRows.add(styleRow("Text size", captionSizeName()) {
+                    app.prefs.setCaptionSize((app.prefs.captionSize() + 1) % 3)
+                    applySubtitleStyle()
+                    captionSizeName()
+                })
+                optRows.add(styleRow("Colour", captionColourName()) {
+                    app.prefs.setCaptionColour(if (app.prefs.captionColour() == "yellow") "white" else "yellow")
+                    applySubtitleStyle()
+                    captionColourName()
+                })
+                optRows.add(styleRow("Background", captionBackgroundName()) {
+                    app.prefs.setCaptionBackground(
+                        when (app.prefs.captionBackground()) {
+                            "dim" -> "black"
+                            "black" -> "none"
+                            else -> "dim"
+                        }
+                    )
+                    applySubtitleStyle()
+                    captionBackgroundName()
+                })
+                optRows.add(styleRow("Vertical offset", captionOffsetName()) {
+                    app.prefs.setCaptionOffset((app.prefs.captionOffset() + 1) % 3)
+                    applySubtitleStyle()
+                    captionOffsetName()
+                })
+                for (r in optRows) optRowsBox.addView(r)
+                optRowsBox.addView(noteRow("Saved on this TV"))
+            },
+        )
     }
 
     private fun subtitleColumn(
@@ -3172,7 +4665,7 @@ class PlayerActivity : Activity() {
         row.layoutParams = LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, theme.px(68f)
         ).apply { topMargin = theme.space("panelRowGap", 10f) }
-        panelRows = panelRows + row
+        transport.registerRow(row)
         return row
     }
 
@@ -3285,6 +4778,12 @@ class PlayerActivity : Activity() {
     }
 
     private fun qualityRows(parent: LinearLayout) {
+        // A ScenixTube clip has no hub ladder and no "other copies": its honest list is the plug-in's rungs,
+        // each already labelled with what the free byte allowance says about it (see [qualityChoices]).
+        if (tubeVideoId.isNotBlank()) {
+            tubeQualityRows(parent)
+            return
+        }
         // A real ladder is one copy with several rungs. Choosing a rung must not ask the hub for
         // another copy: that is how a "quality" change lands on a different cut. When the answer is
         // a ladder, the top rows are its own rungs and the copy list moves below a heading.
@@ -3339,7 +4838,8 @@ class PlayerActivity : Activity() {
 
     /** The rungs the hub says this ladder has, highest first, as pixels. */
     private fun ladderRungs(): List<Int> {
-        val arr = answer?.optJSONObject("ladder")?.optJSONArray("variants") ?: return emptyList()
+        val adaptive = answer?.optJSONObject("ladder") ?: answer?.optJSONObject("adaptive")
+        val arr = adaptive?.optJSONArray("variants") ?: return emptyList()
         val out = ArrayList<Int>(arr.length())
         for (i in 0 until arr.length()) {
             val m = Regex("(\\d{3,4})").find(arr.optString(i)) ?: continue
@@ -3459,13 +4959,13 @@ class PlayerActivity : Activity() {
 
     /** Rebuild the sheet for [season] and retain the viewer's episode position when possible. */
     private fun showEpisodeSeason(season: Int, preferredEpisode: Int? = focusedEpisodeRow()?.episode) {
-        if (epSeason == season || panelKind != MenuKind.EPISODES) return
+        if (epSeason == season || panelKind != SheetKind.EPISODES) return
         pendingEpisodeFocus = EpisodeRowKey(
             season,
             preferredEpisode ?: spec?.episode?.takeIf { it > 0 } ?: 1,
         )
         epSeason = season
-        rebuildMenu(MenuKind.EPISODES, keepFocus = false)
+        rebuildMenu(SheetKind.EPISODES, keepFocus = false)
     }
 
     /**
@@ -3474,7 +4974,7 @@ class PlayerActivity : Activity() {
      * impossible to use from a remote. Cycling also makes both ends of the rail useful on a TV.
      */
     private fun moveEpisodeSeason(delta: Int): Boolean {
-        if (panelKind != MenuKind.EPISODES) return false
+        if (panelKind != SheetKind.EPISODES) return false
         val seasons = episodeSeasons()
         if (seasons.size < 2) return false
         val playingIndex = seasons.indexOf(spec?.season ?: 0)
@@ -3507,7 +5007,7 @@ class PlayerActivity : Activity() {
                     // A cold hub can time out on a big series record (eight seasons of Game of
                     // Thrones is a heavy read). Caching that miss as "no episodes" would strand the
                     // menu on an empty list forever — leave it unset so the next open asks again.
-                    if (panelKind == MenuKind.EPISODES) rebuildMenu(MenuKind.EPISODES)
+                    if (panelKind == SheetKind.EPISODES) rebuildMenu(SheetKind.EPISODES)
                 }
             }
             return
@@ -3635,17 +5135,17 @@ class PlayerActivity : Activity() {
         row.layoutParams = LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, theme.px(106f)
         ).apply { topMargin = theme.space("panelRowGap", 10f) }
-        panelRows = panelRows + row
+        transport.registerRow(row)
         return row
     }
 
-    private fun selectedRowIndex(kind: MenuKind): Int = when (kind) {
-        MenuKind.AUDIO -> when {
+    private fun selectedRowIndex(kind: SheetKind): Int = when (kind) {
+        SheetKind.AUDIO -> when {
             selectedAudioId == null -> 0
             audioTracks.length() == 0 -> 1 + trackOrdinal(selectedAudioId)
             else -> 1 + indexOfTrack(audioTracks, selectedAudioId)
         }
-        MenuKind.SUBTITLES -> when {
+        SheetKind.SUBTITLES -> when {
             selectedSubId == null -> 3
             embeddedSubs.length() == 0 && hubSubs.length() == 0 -> 3 + 1 + trackOrdinal(selectedSubId)
             else -> {
@@ -3654,9 +5154,9 @@ class PlayerActivity : Activity() {
                 else 3 + 1 + embeddedSubs.length() + subsIndex(selectedSubId)
             }
         }
-        MenuKind.SPEED -> SPEEDS.indexOfFirst { kotlin.math.abs(speed - it) < 0.01f }.coerceAtLeast(0)
-        MenuKind.QUALITY -> 0
-        MenuKind.EPISODES -> {
+        SheetKind.SPEED -> SPEEDS.indexOfFirst { kotlin.math.abs(speed - it) < 0.01f }.coerceAtLeast(0)
+        SheetKind.QUALITY -> 0
+        SheetKind.EPISODES -> {
             val s = spec
             val eps = episodesForSeason()
             if (s == null) 0 else eps.indexOfFirst {
@@ -3724,7 +5224,7 @@ class PlayerActivity : Activity() {
             ViewGroup.LayoutParams.MATCH_PARENT, theme.px(68f)
         ).apply { topMargin = theme.space("panelRowGap", 10f) }
         row.layoutParams = lp
-        panelRows = panelRows + row
+        transport.registerRow(row)
         return row
     }
 
@@ -3734,35 +5234,11 @@ class PlayerActivity : Activity() {
         return v
     }
 
-    private fun closeMenu(restore: Boolean = true) {
-        val had = panel != null
-        panel?.let { p ->
-            // A menu leaves the way chrome does: a quick fade, never a hard pop.
-            Motion.outAlpha(p, theme,
-                (theme.token("anim", "cardFadeInMs", 220.0).toLong() * 2 / 3).coerceIn(60L, 400L)) {
-                if (p.parent === overlay) overlay.removeView(p)
-            }
-        }
-        panel = null
-        panelKind = null
-        panelRows = emptyList()
-        markBarFocusable(true)
-        if (had && restore) {
-            val a = panelAnchor
-            panelAnchor = null
-            a?.post { if (a.isShown) a.requestFocus() }
-        }
-        panelAnchor = null
-        if (had) armHide()
-    }
+    /** The sheet's frame, trap and restore-to-anchor belong to the transport component. */
+    private fun closeMenu(restore: Boolean = true) = transport.closeSheet(restore)
 
-    private fun markBarFocusable(on: Boolean) {
-        for (v in barFocusable) {
-            if (v === seekLine && live) continue
-            v.isFocusable = on
-            if (!on) v.clearFocus()
-        }
-    }
+    /** The transport is unfocusable while a sheet or a card owns the screen. */
+    private fun markBarFocusable(on: Boolean) = transport.markFocusable(on)
 
     /** Fit / Fill / Zoom for a film whose aspect does not match the panel. */
     private fun cycleAspect() {
@@ -3821,7 +5297,7 @@ class PlayerActivity : Activity() {
         if (!quiet) showCenter(if (manualPick) "Switching copy…" else "Letting the hub choose…", true)
         askSwitch(
             bodyFor(spec, pos, source, exclude), pos,
-            playWhenReady = playing, warmTries = 5, automatic = !manualPick, quiet = quiet,
+            playWhenReady = playing, warmTries = 5, automatic = !manualPick, quiet = quiet, cause = "source",
         )
     }
 
@@ -3924,7 +5400,7 @@ class PlayerActivity : Activity() {
         volumeShowing = false
         volumePanel?.visibility = View.GONE
         if (restoreFocus) {
-            volumeButton.post { if (volumeButton.isShown) volumeButton.requestFocus() }
+            transport.chip("volume")?.let { pill -> pill.post { if (pill.isShown) pill.requestFocus() } }
         }
         armHide()
     }
@@ -3960,9 +5436,9 @@ class PlayerActivity : Activity() {
         player?.volume = if (muted || volume <= 0.001f) 0f else volume
         val words = volumeWords()
         val isMute = muted || volume <= 0.001f
-        if (::volumeButton.isInitialized) {
-            volumeButton.muted = isMute
-            volumeButton.contentDescription = words
+        transport.chip("volume")?.let { pill ->
+            pill.muted = isMute
+            pill.contentDescription = words
         }
         volumeSlider?.apply {
             level = volume
@@ -4070,6 +5546,15 @@ class PlayerActivity : Activity() {
             remaining.text = " / " + clock(dur)
         }
         seekLine.invalidate()
+        // SponsorBlock: track sponsor segments as the playhead moves.
+        updateSponsorChip(pos)
+        // Autoplay next: if the episode is within one countdown of ending and a next episode
+        // exists, show the UP NEXT card early so the viewer can read it before the end.
+        val ne = nextEpisode
+        if (!live && ne != null && nextCard == null && autoplayMs > 0) {
+            val remaining = dur - pos
+            if (remaining > 0 && remaining <= autoplayMs) showNextCard(ne)
+        }
     }
 
     private fun updatePlayLabel() {
@@ -4130,19 +5615,40 @@ class PlayerActivity : Activity() {
     )
 
     private fun paintChips() {
-        audioButton.contentDescription = "Audio · " + audioValue()
-        subButton.contentDescription = "Subtitles · " + subValue()
+        // A ScenixTube clip names its single track and its absent captions here too, so the chip is honest
+        // before the sheet is ever opened.
+        audioButton.contentDescription = if (tubeVideoId.isNotBlank()) {
+            val tracks = actualTracks(C.TRACK_TYPE_AUDIO, "a")
+            "Audio · " + when (tracks.size) {
+                0 -> "checking"
+                1 -> "one track"
+                else -> "${tracks.size} tracks"
+            }
+        } else "Audio · " + audioValue()
+        subButton.contentDescription = when {
+            tubeVideoId.isBlank() -> "Subtitles · " + subValue()
+            !tubeCaptionsReady -> "Subtitles · checking"
+            tubeCaptions.isEmpty() -> "Subtitles · none offered"
+            else -> "Subtitles · " + subValue()
+        }
         speedButton.contentDescription = "Speed · " + formatSpeed(speed)
-        val ladder = answer?.optJSONObject("ladder")
+        val adaptive = answer?.optJSONObject("ladder") != null || answer?.optJSONObject("adaptive") != null
+        val tubeQuality = if (tubeVideoId.isNotBlank() && tubeRenderedHeight > 0) "${tubeRenderedHeight}p" else ""
         val qualityValue = when {
+            tubeVideoId.isNotBlank() -> when {
+                tubeQuality.isBlank() -> "Checking"
+                tube.preferredQuality.isNullOrBlank() -> "Auto · $tubeQuality"
+                else -> tubeQuality
+            }
             forcedRungHeight > 0 -> "${forcedRungHeight}p"
-            ladder != null -> selectedVideoHeight().let { if (it > 0) "${it}p · Auto" else "Auto" }
+            adaptive -> selectedVideoHeight().let { if (it > 0) "${it}p · Auto" else "Auto" }
             else -> currentSourceLabel.ifBlank { "Auto" }
         }
         qualityButton.contentDescription = "Quality · " + qualityValue
-        // The badge is the decoder's own answer, so the menu can never leave a 1080p checkmark over
-        // a 360p picture. Before tracks arrive it falls back to the copy's stated quality.
-        val running = runningQuality()
+        qualityButton.qualityLabel = tubeQuality
+        if (qualityButton.isFocused) transport.setHint(qualityButton.contentDescription.toString())
+        // Do not label a candidate as playing before its first frame.
+        val running = if (tubeVideoId.isNotBlank()) tubeQuality else runningQuality()
         val peers = if (!live && peerCount >= 0) {
             " · $peerCount " + (if (peerCount == 1) "peer" else "peers")
         } else ""
@@ -4152,7 +5658,7 @@ class PlayerActivity : Activity() {
         val nextVisible = nextEpisode != null && !live
         if (nextButton?.visibility != (if (nextVisible) View.VISIBLE else View.GONE)) {
             nextButton?.visibility = if (nextVisible) View.VISIBLE else View.GONE
-            wireChromeFocus()
+            transport.rewire()
         }
         // A tiny dot is the only "current value" a flat icon can carry without becoming a label:
         // audio when a specific track is chosen, CC when subtitles are on, speed when it is not 1×.
@@ -4178,13 +5684,7 @@ class PlayerActivity : Activity() {
 
     /** A live feed has no position and no rate; a film gets the line and the transport back. */
     private fun paintTransport(ready: Boolean) {
-        val show = ready && !live
-        seekLine.visibility = if (show) View.VISIBLE else View.GONE
-        elapsed.visibility = if (show) View.VISIBLE else View.GONE
-        remaining.visibility = if (show) View.VISIBLE else View.GONE
-        speedButton.visibility = if (show) View.VISIBLE else View.GONE
-        rewindButton.visibility = if (show) View.VISIBLE else View.GONE
-        if (::qualityButton.isInitialized) wireChromeFocus()
+        transport.setPlayheadVisible(ready && !live)
     }
 
     private fun audioValue(): String {
@@ -4223,6 +5723,12 @@ class PlayerActivity : Activity() {
             applySubtitleStyle()
         }
         overlay.visibility = View.VISIBLE
+        // The one place the chrome becomes visible, and therefore the one place the tube's up-next strip
+        // is first built: same trigger as the chips it sits under, invisible to household playback.
+        if (tubeVideoId.isNotBlank()) ensureTubeNextRail()
+        // One line per chrome show, from the component: chips mounted, chips the remote can reach, rows,
+        // and whether the row fitted on one line. "chips=10 focusable=2" was the focus bug a human found.
+        transport.logChromeShown(rows = 1)
         Motion.inAlpha(overlay, theme,
             theme.token("anim", "navFadeMs", 180.0).toLong().coerceIn(60L, 400L))
     }
@@ -4230,7 +5736,7 @@ class PlayerActivity : Activity() {
     private fun showChrome(focus: Boolean) {
         revealChrome()
         armHide()
-        if (!focus) return
+        if (!focus || tubeNextHasFocus()) return
         val target = when {
             errorShowing -> errorRetry
             nextShowing -> nextPlayButton
@@ -4267,24 +5773,25 @@ class PlayerActivity : Activity() {
      * error card and the next-episode countdown all pin it; the plain transport bar fades once the
      * film is playing, and the ring is moved out first so nothing is hidden while focused.
      */
-    private fun hideChrome() {
-        if (panel != null || errorShowing || nextShowing || undoShowing || volumeShowing) {
+    private fun hideChrome(explicit: Boolean = false) {
+        if (panel != null || errorShowing || nextShowing || undoShowing || volumeShowing || tubeNextHasFocus()) {
+            if (!explicit && !tubeNextHasFocus()) armHide()
+            return
+        }
+        if (!explicit && player?.isPlaying != true) {
             armHide()
             return
         }
-        val p = player
-        if (p == null || !p.isPlaying) {
-            armHide()
-            return
-        }
+        cancelHide()
         if (chromeUp) {
             chromeUp = false
             applySubtitleStyle()
         }
+        if (explicit) Log.i(TAG, "tube-ctl: chrome dismissed from timeline")
         currentFocus?.clearFocus()
         Motion.outAlpha(overlay, theme,
             (theme.token("anim", "navFadeMs", 180.0).toLong() * 2 / 3).coerceIn(60L, 400L)) {
-            if (overlay.alpha < 0.05f) overlay.visibility = View.INVISIBLE
+            if (!chromeUp) overlay.visibility = View.INVISIBLE
         }
     }
 
@@ -4312,6 +5819,18 @@ class PlayerActivity : Activity() {
 
     private fun hideCenter() {
         centerBox.visibility = View.GONE
+    }
+
+    /**
+     * A word this answer owes the viewer that must outlive the status reset at the end of reading an
+     * answer — "this copy has no Hindi", or "the audio you asked for is being brought in from another
+     * copy". Announcing is separate from showing so the two cannot cancel each other out.
+     */
+    private var pendingAnnouncement: Pair<String, String>? = null
+
+    private fun announce(text: String, tone: String = "") {
+        pendingAnnouncement = text to tone
+        setStatus(text, tone)
     }
 
     private fun setStatus(text: String, tone: String = "") {
@@ -4459,7 +5978,7 @@ class PlayerActivity : Activity() {
         }
         val quality = if (live) null else chip("Quality") {
             clearError()
-            if (::qualityButton.isInitialized) openMenu(MenuKind.QUALITY, qualityButton)
+            transport.chip("quality")?.let { openMenu(SheetKind.QUALITY, it) }
         }
         val back = chip("Back") { finishToDetail() }
         row.addView(retry, wrap())
@@ -4553,7 +6072,7 @@ class PlayerActivity : Activity() {
                 .put("label", str(it, "label"))
                 .put("provider", str(it, "provider"))
         }
-        resolvePlay(spec, pos, WARM_TRIES, source)
+        resolvePlay(spec, pos, WARM_TRIES, source, cause = "source")
     }
 
     private fun clearError() {
@@ -4702,12 +6221,179 @@ class PlayerActivity : Activity() {
         undoSpec = old
         undoPositionMs = maxPosition
         hideNextCard()
+        // Use the prefetched play reply if we have one — zero extra hub round-trip, instant start.
+        if (prefetchedNextReply != null) {
+            val nextSpec = PlaySpec(old.identity, old.type, season, episode, old.title)
+            this.spec = nextSpec
+            start(prefetchedNextReply!!, 0L, playWhenReady = true)
+            prefetchedNextReply = null
+            prefetchInFlight = false
+            showUndo()
+            return
+        }
         // The spec's title is the SERIES title: the hub answers a show with the show's name, and the
         // old guard compared that to the episode name and refused every next episode. The episode's
         // own name belongs in the meta line, which the answer's `episode` already fills.
         open(PlaySpec(old.identity, old.type, season, episode, old.title), 0L)
         showUndo()
     }
+
+    /**
+     * Prefetch the next episode's stream URL in the background so "Play next" starts instantly.
+     * Called once the current episode is playing; fires a single /app/v1/play ask for the next
+     * episode and caches the reply. No UI impact if it fails — the normal open() path is the fallback.
+     */
+    private fun prefetchNextEpisode() {
+        if (prefetchInFlight || prefetchedNextReply != null) return
+        val next = nextEpisode ?: return
+        val season = next.optInt("season", 0)
+        val episode = next.optInt("episode", 0)
+        if (season <= 0 || episode <= 0) return
+        val current = spec ?: return
+        // Don't prefetch the same episode we're already playing.
+        if (current.season == season && current.episode == episode) return
+        prefetchInFlight = true
+        val nextSpec = PlaySpec(current.identity, current.type, season, episode, current.title)
+        val body = bodyFor(nextSpec, 0L, null, emptySet())
+        api.play(body) { reply, status, error ->
+            prefetchInFlight = false
+            if (status in 200..299) {
+                val url = str(reply, "url")
+                if (url.isNotBlank() && isPlayable(url)) {
+                    prefetchedNextReply = reply
+                    // The stream URL carries the hub's token in its query; printing it whole puts a
+                    // working playback grant into every bug report. The episode numbers are the fact.
+                    Log.i("ScenixBinge", "prefetched S${season}E${episode}: ${url.substringBefore('?')}")
+                }
+            }
+        }
+    }
+
+    /**
+     * SponsorBlock: fetch sponsor segments for the current video from sponsor.ajay.app.
+     * The service returns a JSON array of {start, end, category} segments in seconds.
+     * Only "sponsor" category segments are surfaced as skippable.
+     */
+    private fun fetchSponsorSegments(identity: String) {
+        if (sponsorLookupInFlight || identity.isBlank()) return
+        sponsorLookupInFlight = true
+        val url = "https://sponsor.ajay.app/api/skipSegments?videoID=" + java.net.URLEncoder.encode(identity, "UTF-8")
+        val thread = Thread {
+            try {
+                val conn = java.net.URL(url).openConnection() as java.net.HttpURLConnection
+                conn.requestMethod = "GET"
+                conn.connectTimeout = 8_000
+                conn.readTimeout = 8_000
+                conn.setRequestProperty("User-Agent", "Scenix/0.1")
+                val code = conn.responseCode
+                val segments = if (code == 200) {
+                    val body = conn.inputStream.bufferedReader().readText()
+                    parseSponsorSegments(body)
+                } else {
+                    conn.errorStream?.bufferedReader()?.readText()?.let { Log.w("ScenixSponsor", "HTTP $code: $it") }
+                    emptyList<Pair<Long, Long>>()
+                }
+                handler.post {
+                    sponsorLookupInFlight = false
+                    sponsorSegments = segments
+                    Log.i("ScenixSponsor", "found ${segments.size} sponsor segments for $identity")
+                    if (segments.isNotEmpty()) showSponsorChip()
+                }
+            } catch (e: Exception) {
+                handler.post {
+                    sponsorLookupInFlight = false
+                    Log.w("ScenixSponsor", "sponsor lookup failed for $identity", e)
+                }
+            }
+        }
+        thread.isDaemon = true
+        thread.start()
+    }
+
+    private fun parseSponsorSegments(body: String): List<Pair<Long, Long>> {
+        val out = mutableListOf<Pair<Long, Long>>()
+        try {
+            val arr = org.json.JSONArray(body)
+            for (i in 0 until arr.length()) {
+                val seg = arr.optJSONObject(i) ?: continue
+                val cat = str(seg, "category")
+                if (!cat.equals("sponsor", ignoreCase = true)) continue
+                val startMs = (seg.optDouble("start", 0.0) * 1000).toLong()
+                val endMs = (seg.optDouble("end", 0.0) * 1000).toLong()
+                if (endMs > startMs) out.add(startMs to endMs)
+            }
+        } catch (e: Exception) {
+            Log.w("ScenixSponsor", "failed to parse sponsor response", e)
+        }
+        return out
+    }
+
+    /** Show a "Skip ad" chip when the viewer is inside or about to enter a sponsor segment. */
+    private fun showSponsorChip() {
+        if (sponsorSegments.isEmpty() || skipAdChip != null) return
+        val chip = chip("Skip ad", compact = true) { skipAd() }
+        skipAdChip = chip
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        row.addView(chip, wrap())
+        val card = cardBox()
+        card.addView(row, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { topMargin = theme.px(16f) })
+        val width = theme.px(420f)
+        overlay.addView(card, FrameLayout.LayoutParams(
+            width, ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.END
+            rightMargin = theme.gutter
+            topMargin = theme.px(90f) // below the header
+        })
+        skipAdCard = card
+        chip.post { chip.requestFocus() }
+        // Auto-hide after 10 seconds if not clicked
+        val r = Runnable { hideSponsorChip() }
+        sponsorChipHide = r
+        handler.postDelayed(r, 10_000L)
+    }
+
+    private fun skipAd() {
+        val now = mediaPosition(player?.currentPosition ?: 0L)
+        val segment = sponsorSegments.firstOrNull { (start, end) -> now >= start && now <= end }
+            ?: sponsorSegments.firstOrNull { (start, end) -> start > now && start - now <= 5_000 }
+        if (segment == null) {
+            hideSponsorChip()
+            return
+        }
+        currentSponsorSegment = segment
+        player?.seekTo(mediaPosition(segment.second))
+        hideSponsorChip()
+        updatePosition()
+        announce("Skipped ad (${((segment.second - segment.first) / 1000).toInt()}s)")
+    }
+
+    private fun hideSponsorChip() {
+        sponsorChipHide?.let { handler.removeCallbacks(it) }
+        sponsorChipHide = null
+        skipAdCard?.let { overlay.removeView(it) }
+        skipAdCard = null
+        skipAdChip = null
+    }
+
+    /** Check whether the current playhead is inside a sponsor segment and refresh the chip. */
+    private fun updateSponsorChip(nowMs: Long) {
+        if (sponsorSegments.isEmpty()) return
+        val segment = sponsorSegments.firstOrNull { (start, end) ->
+            nowMs >= start - 5_000 && nowMs <= end
+        }
+        currentSponsorSegment = segment
+        if (segment != null && skipAdCard == null) showSponsorChip()
+        else if (segment == null && skipAdCard != null) hideSponsorChip()
+    }
+
+    private var skipAdCard: LinearLayout? = null
+    private var sponsorChipHide: Runnable? = null
 
     private fun showUndo() {
         hideUndo()
@@ -4929,7 +6615,7 @@ class PlayerActivity : Activity() {
         showChrome(focus = true)
         showCenter("Tuning…", true)
         requestSubs(spec)
-        resolvePlay(spec, 0L, WARM_TRIES, null)
+        resolvePlay(spec, 0L, WARM_TRIES, null, cause = "live")
     }
 
     private fun showZapBadge(item: Item, at: Int = -1) {
@@ -4953,6 +6639,7 @@ class PlayerActivity : Activity() {
         updatePosition()
         updateSkip()
         val p = player ?: return
+        maybeReleaseStartRung()
         watchCushion(p)
         if (p.isPlaying) {
             val now = SystemClock.elapsedRealtime()
@@ -4979,7 +6666,7 @@ class PlayerActivity : Activity() {
      * lighter copy instead of watching a loading card.
      */
     private fun watchCushion(p: ExoPlayer) {
-        if (live || recoveryScheduled || failovers >= MAX_FAILOVERS
+        if (live || playerUsesLocalLadderSeed || recoveryScheduled || failovers >= MAX_FAILOVERS
             || cushionSwitches >= CUSHION_SWITCHES_MAX
         ) {
             return
@@ -5068,6 +6755,9 @@ class PlayerActivity : Activity() {
     }
 
     private fun saveProgress(force: Boolean) {
+        // A ScenixTube clip's playhead belongs to the tube library on this television, not to the hub's
+        // Continue row: posting a YouTube id to /progress would file a film the hub has never heard of.
+        if (tubeVideoId.isNotBlank()) { saveTubeProgress(force); return }
         // Bank watch time under WHATEVER is loaded now, before any identity churn below can route a
         // flush to the wrong channel.
         if (live || loadedAnswer?.optBoolean("live", false) == true) flushLiveWatch()
@@ -5093,8 +6783,13 @@ class PlayerActivity : Activity() {
         }
         val p = player ?: return
         val pos = filmPosition(p)
-        if (pos <= 0L) return
-        if (!force && pos == lastSavedPosition) return
+        if (pos <= 0L) {
+            // The first ready callback can land at 0:00. Sample again on the next tick so a short
+            // watch gets into the profile as soon as the playhead actually begins moving.
+            nextProgressAt = 0L
+            return
+        }
+        if (pos == lastSavedPosition) return
         val dur = fullDuration(p)
         maxPosition = maxOf(maxPosition, pos)
         lastSavedPosition = pos
@@ -5115,13 +6810,15 @@ class PlayerActivity : Activity() {
         loadedAnswer?.optJSONObject("torrent")?.optString("hash")
             ?.takeIf { it.isNotBlank() }?.let { body.put("hash", it) }
         if (spec.season > 0 && spec.episode > 0) {
-            body.put("season", spec.season).put("episode", spec.episode)
-            body.put("episode", JSONObject()
+            body.put("season", spec.season).put("episode", JSONObject()
                 .put("season", spec.season)
                 .put("episode", spec.episode)
                 .put("title", loadedAnswer?.optJSONObject("episode")?.let { str(it, "title") }.orEmpty()))
         }
-        api.progress(body) { answer, _ ->
+        api.progress(body) { answer, error ->
+            if (error != null && loadedSpec == spec && lastSavedPosition == pos) {
+                lastSavedPosition = -1L
+            }
             val peers = answer?.optInt("peers", -1) ?: -1
             if (peers >= 0 && peers != peerCount) {
                 peerCount = peers
@@ -5150,6 +6847,20 @@ class PlayerActivity : Activity() {
     private fun finishToDetail() {
         saveProgress(force = true)
         player?.pause()
+        if (tubeVideoId.isNotBlank()) {
+            val home = if (app.theme.homeLayout.hero == HomeLayoutSpec.Hero.FOCUSED_HUB) {
+                Intent(this, ShelfActivity::class.java)
+                    .putExtra(ShelfActivity.EXTRA_PROFILE, profileId)
+                    .putExtra(ShelfActivity.EXTRA_ZONE, ShelfActivity.ZONE_TUBE)
+                    .putExtra(ShelfActivity.EXTRA_TUBE_HOME, true)
+            } else {
+                Intent(this, YouTubeActivity::class.java)
+                    .putExtra(YouTubeActivity.EXTRA_PROFILE, profileId)
+                    .putExtra(YouTubeActivity.EXTRA_TUBE_HOME, true)
+            }
+            home.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            startActivity(home)
+        }
         finish()
     }
 
@@ -5170,6 +6881,19 @@ class PlayerActivity : Activity() {
             if (panel != null) {
                 closeMenu()
                 return true
+            }
+            // BACK out of the up-next strip is one step, not an exit: the ring goes back to the transport
+            // and the film stays. Only a press from the transport itself leaves the player.
+            if (tubeNextHasFocus()) {
+                leaveTubeNextRail()
+                return true
+            }
+            if (engineWait) {
+                // Back out of a copy still being fetched from its peers. The generation guard is what keeps
+                // those bytes from starting playback behind the viewer's back a few seconds later; without it
+                // the detail screen ends up with a player that began on its own.
+                Log.i("ScenixPlayer", "left a copy mid-fetch from its peers")
+                requestGen++
             }
             finishToDetail()
             return true
@@ -5197,12 +6921,33 @@ class PlayerActivity : Activity() {
             }
         }
 
+        if (tubeNextHasFocus()) {
+            when (code) {
+                KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                    if (down) moveTubeNextTile(if (code == KeyEvent.KEYCODE_DPAD_LEFT) -1 else 1)
+                    return true
+                }
+                KeyEvent.KEYCODE_DPAD_UP -> {
+                    if (down) leaveTubeNextRail()
+                    return true
+                }
+                KeyEvent.KEYCODE_DPAD_DOWN -> return true
+                KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER,
+                KeyEvent.KEYCODE_NUMPAD_ENTER, KeyEvent.KEYCODE_SPACE -> {
+                    if (!down) tubeNextRail?.findViewHolderForAdapterPosition(tubeNextPosition)
+                        ?.itemView?.performClick()
+                    return true
+                }
+            }
+        }
+
         // Any input wakes the chrome. A direction/OK pressed while it is hidden is consumed so it does
         // not also land on a control that was not on screen when the viewer pressed it; a media key or
         // channel key still acts at once, because that is what those keys are for.
-        val wasHidden = !controlsVisible()
+        val wasHidden = !controlsVisible() || (tubeVideoId.isNotBlank() && !chromeUp)
+        if (down && code == KeyEvent.KEYCODE_DPAD_UP && event.repeatCount > 0 &&
+            tubeVideoId.isNotBlank() && (wasHidden || currentFocus === seekLine)) return true
         if (down && wasHidden) {
-            val seeking = code == KeyEvent.KEYCODE_DPAD_LEFT || code == KeyEvent.KEYCODE_DPAD_RIGHT
             val ok = code == KeyEvent.KEYCODE_DPAD_CENTER || code == KeyEvent.KEYCODE_ENTER ||
                 code == KeyEvent.KEYCODE_NUMPAD_ENTER || code == KeyEvent.KEYCODE_SPACE
             // An intro prompt with the ring on it owns OK; this is a skip, not a pause.
@@ -5210,15 +6955,23 @@ class PlayerActivity : Activity() {
                 skipIntro()
                 return true
             }
-            showChrome(focus = !seeking)
-            if (seeking) focusSoon(if (live) playButton else seekLine)
+            val direction = code == KeyEvent.KEYCODE_DPAD_LEFT || code == KeyEvent.KEYCODE_DPAD_RIGHT ||
+                code == KeyEvent.KEYCODE_DPAD_UP || code == KeyEvent.KEYCODE_DPAD_DOWN
+            showChrome(focus = false)
+            // The transport's contract: a direction press on a clean picture reveals the chrome and puts
+            // the ring on the timeline (a live channel has none, so there it lands on Play).
+            if (direction) {
+                val target = if (live) playButton else seekLine
+                if (!target.requestFocus()) focusSoon(target)
+                return true
+            }
             // On a television, OK while the picture is clean means "pause", not "show me the chrome
             // so I can press OK again". The chrome comes up with the ring already on Pause.
             if (ok) {
                 togglePlay()
                 return true
             }
-            if (!seeking && !isMediaKey(code)) return true
+            if (!isMediaKey(code)) return true
         } else if (down) {
             armHide()
         }
@@ -5249,7 +7002,7 @@ class PlayerActivity : Activity() {
                     return true
                 }
                 KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT -> {
-                    if (panelKind == MenuKind.EPISODES) {
+                    if (panelKind == SheetKind.EPISODES) {
                         val delta = if (code == KeyEvent.KEYCODE_DPAD_LEFT) -1 else 1
                         if (moveEpisodeSeason(delta)) return true
                     }
@@ -5269,11 +7022,14 @@ class PlayerActivity : Activity() {
                     }
                 }
                 KeyEvent.KEYCODE_DPAD_DOWN -> {
-                    // Down from a settled film opens the full settings sheet, like the web player.
-                    if (panel == null && !wasHidden && currentFocus === seekLine) {
-                        openMenu(MenuKind.AUDIO, audioButton)
-                        return true
+                    if (panel == null && !wasHidden) {
+                        if (transport.handleKey(code, down, chromeVisible = true)) return true
                     }
+                }
+                KeyEvent.KEYCODE_DPAD_UP -> {
+                    if (panel == null && transport.handleKey(
+                            code, down, chromeVisible = !wasHidden, dismissAtTop = tubeVideoId.isNotBlank(),
+                        )) return true
                 }
             }
         }
@@ -5295,255 +7051,8 @@ class PlayerActivity : Activity() {
 
 
     // =========================================================================================
-    // flat transport icons
+    // drawing / formatting
     // =========================================================================================
-
-    private class GlyphView(context: android.content.Context, val glyph: Int, val seconds: Int = 0) : View(context) {
-        private val app2 = (context.applicationContext as ScenixApp).ctx
-        private val theme2 get() = app2.theme
-        var playing = false
-            set(value) {
-                if (field != value) { field = value; invalidate() }
-            }
-        var badge = false
-            set(value) {
-                if (field != value) { field = value; invalidate() }
-            }
-        /** The speaker glyph is crossed out while the in-app volume is muted. */
-        var muted = false
-            set(value) {
-                if (field != value) { field = value; invalidate() }
-            }
-
-        private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-            strokeCap = Paint.Cap.ROUND
-            strokeJoin = Paint.Join.ROUND
-            color = Color.WHITE
-        }
-        private val solid = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.FILL
-            color = Color.WHITE
-        }
-        private val letters = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.WHITE
-            textAlign = Paint.Align.CENTER
-            typeface = Typeface.DEFAULT_BOLD
-        }
-        var focused = false
-            set(value) {
-                if (field != value) { field = value; invalidate() }
-            }
-        private val focusPlate = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(0x22, 255, 255, 255)
-        }
-        // Transport glyphs redraw with playback/focus state. Reuse their tiny geometry and paints so
-        // a stationary player bar does not produce per-frame garbage on lower-memory TV hardware.
-        private val focusAccent = Paint(Paint.ANTI_ALIAS_FLAG)
-        private val glyphPath = Path()
-        private val glyphBounds = RectF()
-        private val waveformHeights = floatArrayOf(5f, 10f, 16f, 21f, 15f, 9f, 4f)
-        private val speedTickDegrees = intArrayOf(210, 240, 270, 300, 330)
-        private val arrowWingDeltas = doubleArrayOf(2.7, -2.7)
-        private val secondsText = seconds.coerceAtLeast(1).toString()
-
-        // A plain View measures AT_MOST as "fill the parent"; without this a wrap_content icon
-        // button became the whole bottom bar. The glyph box is the suggested minimum.
-        override fun onMeasure(widthSpec: Int, heightSpec: Int) {
-            setMeasuredDimension(
-                resolveSize(minimumWidth, widthSpec),
-                resolveSize(minimumHeight, heightSpec),
-            )
-        }
-
-        override fun onDraw(canvas: Canvas) {
-            val cx = width / 2f
-            val cy = height / 2f
-            val u = minOf(width, height).toFloat() / 38f
-            stroke.strokeWidth = theme2.px(2.4f) * (u.coerceAtMost(1.3f))
-            if (focused) {
-                canvas.drawRoundRect(cx - 19 * u, cy - 15 * u, cx + 19 * u, cy + 15 * u,
-                    12 * u, 12 * u, focusPlate)
-                focusAccent.color = (context.applicationContext as ScenixApp).ctx.let {
-                    val explicit = it.theme.colorOr("playerAccent", -1)
-                    if (explicit != -1) explicit else {
-                        val b = it.theme.color("brand", "#2D8CFF")
-                        val lum = (0.299f * Color.red(b) + 0.587f * Color.green(b)
-                            + 0.114f * Color.blue(b)) / 255f
-                        if (lum < 0.18f) it.theme.color("kids", "#FFD60A") else b
-                    }
-                }
-                canvas.drawRoundRect(cx - 13 * u, cy + 17 * u, cx + 13 * u, cy + 19.5f * u,
-                    1.5f * u, 1.5f * u, focusAccent)
-            }
-            when (glyph) {
-                GLYPH_PLAY -> if (playing) {
-                    val w = 3.4f * u
-                    val h = 10.5f * u
-                    canvas.drawRoundRect(cx - 8 * u, cy - h, cx - 8 * u + w, cy + h, 1.2f * u, 1.2f * u, solid)
-                    canvas.drawRoundRect(cx + 4.6f * u, cy - h, cx + 4.6f * u + w, cy + h, 1.2f * u, 1.2f * u, solid)
-                } else {
-                    glyphPath.reset()
-                    glyphPath.moveTo(cx - 6.5f * u, cy - 10.5f * u)
-                    glyphPath.lineTo(cx + 10 * u, cy)
-                    glyphPath.lineTo(cx - 6.5f * u, cy + 10.5f * u)
-                    glyphPath.close()
-                    canvas.drawPath(glyphPath, solid)
-                }
-                GLYPH_REWIND -> {
-                    // A bar and two left chevrons: the same rewind mark the reference row uses.
-                    // The number lived inside a circular arrow before and read as "replay".
-                    val y = 9 * u
-                    canvas.drawLine(cx - 11 * u, cy - y, cx - 11 * u, cy + y, stroke)
-                    for (k in 0..1) {
-                        val x = cx - 5 * u + k * 7.5f * u
-                        glyphPath.reset()
-                        glyphPath.moveTo(x + 6 * u, cy - y)
-                        glyphPath.lineTo(x - 1 * u, cy)
-                        glyphPath.lineTo(x + 6 * u, cy + y)
-                        canvas.drawPath(glyphPath, stroke)
-                    }
-                }
-                GLYPH_FORWARD -> seekIcon(canvas, cx, cy, u, back = false)
-                GLYPH_BACK -> {
-                    glyphPath.reset()
-                    glyphPath.moveTo(cx + 3.5f * u, cy - 8 * u)
-                    glyphPath.lineTo(cx - 4 * u, cy)
-                    glyphPath.lineTo(cx + 3.5f * u, cy + 8 * u)
-                    canvas.drawPath(glyphPath, stroke)
-                }
-                GLYPH_VOLUME -> {
-                    // A speaker with waves, crossed out when muted: this is the player's own trim,
-                    // distinct from the Audio pill, which picks a language track.
-                    glyphPath.reset()
-                    glyphPath.moveTo(cx - 12 * u, cy - 4.5f * u)
-                    glyphPath.lineTo(cx - 6.5f * u, cy - 4.5f * u)
-                    glyphPath.lineTo(cx - 1 * u, cy - 10 * u)
-                    glyphPath.lineTo(cx - 1 * u, cy + 10 * u)
-                    glyphPath.lineTo(cx - 6.5f * u, cy + 4.5f * u)
-                    glyphPath.lineTo(cx - 12 * u, cy + 4.5f * u)
-                    glyphPath.close()
-                    canvas.drawPath(glyphPath, solid)
-                    if (muted) {
-                        canvas.drawLine(cx + 2 * u, cy - 4.5f * u, cx + 12 * u, cy + 4.5f * u, stroke)
-                        canvas.drawLine(cx + 12 * u, cy - 4.5f * u, cx + 2 * u, cy + 4.5f * u, stroke)
-                    } else {
-                        glyphBounds.set(cx + 1 * u, cy - 6 * u, cx + 9 * u, cy + 6 * u)
-                        canvas.drawArc(glyphBounds, -62f, 124f, false, stroke)
-                        glyphBounds.set(cx + 1 * u, cy - 10 * u, cx + 15 * u, cy + 10 * u)
-                        canvas.drawArc(glyphBounds, -55f, 110f, false, stroke)
-                    }
-                }
-                GLYPH_AUDIO -> {
-                    // A waveform, not a speaker: the control picks a language track, and the bars read
-                    // as "sound" at a glance without implying a volume slider.
-                    for (i in waveformHeights.indices) {
-                        val x = cx + (i - 3) * 3.6f * u
-                        val h = waveformHeights[i] * u
-                        canvas.drawLine(x, cy - h / 2f, x, cy + h / 2f, stroke)
-                    }
-                }
-                GLYPH_SUBS -> {
-                    // A speech bubble with two cue lines and a tail, matching the reference's subtitle
-                    // affordance; "CC" in a box read as a broadcast caption service.
-                    glyphBounds.set(cx - 12 * u, cy - 10 * u, cx + 12 * u, cy + 6 * u)
-                    canvas.drawRoundRect(glyphBounds, 3.2f * u, 3.2f * u, stroke)
-                    canvas.drawLine(cx - 7 * u, cy - 3.4f * u, cx + 7 * u, cy - 3.4f * u, stroke)
-                    canvas.drawLine(cx - 7 * u, cy + 1.4f * u, cx + 2 * u, cy + 1.4f * u, stroke)
-                    glyphPath.reset()
-                    glyphPath.moveTo(cx - 5 * u, cy + 6 * u)
-                    glyphPath.lineTo(cx - 7.5f * u, cy + 12 * u)
-                    glyphPath.lineTo(cx - 1 * u, cy + 6 * u)
-                    canvas.drawPath(glyphPath, stroke)
-                }
-                GLYPH_SPEED -> {
-                    // A dial with ticks and a needle: the same speedometer language as the reference.
-                    val r = 10 * u
-                    canvas.drawCircle(cx, cy, r, stroke)
-                    for (deg in speedTickDegrees) {
-                        val a = Math.toRadians(deg.toDouble())
-                        canvas.drawCircle(
-                            cx + (r - 2.8f * u) * Math.cos(a).toFloat(),
-                            cy + (r - 2.8f * u) * Math.sin(a).toFloat(),
-                            0.9f * u, solid,
-                        )
-                    }
-                    val a = Math.toRadians(300.0)
-                    canvas.drawLine(cx, cy, cx + (6.8 * u * Math.cos(a)).toFloat(), cy + (6.8 * u * Math.sin(a)).toFloat(), stroke)
-                    canvas.drawCircle(cx, cy, 1.5f * u, solid)
-                }
-                GLYPH_QUALITY -> {
-                    // A display: the quality/source sheet is about what the panel is receiving.
-                    glyphBounds.set(cx - 12 * u, cy - 10 * u, cx + 12 * u, cy + 5 * u)
-                    canvas.drawRoundRect(glyphBounds, 2.4f * u, 2.4f * u, stroke)
-                    canvas.drawLine(cx, cy + 5 * u, cx, cy + 9.5f * u, stroke)
-                    canvas.drawLine(cx - 5 * u, cy + 9.5f * u, cx + 5 * u, cy + 9.5f * u, stroke)
-                }
-                GLYPH_EXPAND -> {
-                    // Two diagonal arrows, the standard "picture size" mark: top-right and
-                    // bottom-left point out from the frame.
-                    val d = 8.2f * u
-                    canvas.drawLine(cx - 1 * u, cy - 1 * u, cx - 1 * u + d, cy - 1 * u - d, stroke)
-                    canvas.drawLine(cx - 1 * u + d, cy - 1 * u - d, cx - 1 * u + d - 5 * u, cy - 1 * u - d, stroke)
-                    canvas.drawLine(cx - 1 * u + d, cy - 1 * u - d, cx - 1 * u + d, cy - 1 * u - d + 5 * u, stroke)
-                    canvas.drawLine(cx + 1 * u, cy + 1 * u, cx + 1 * u - d, cy + 1 * u + d, stroke)
-                    canvas.drawLine(cx + 1 * u - d, cy + 1 * u + d, cx + 1 * u - d + 5 * u, cy + 1 * u + d, stroke)
-                    canvas.drawLine(cx + 1 * u - d, cy + 1 * u + d, cx + 1 * u - d, cy + 1 * u + d - 5 * u, stroke)
-                }
-                GLYPH_NEXT -> {
-                    // skip-forward: a solid triangle against a bar
-                    glyphPath.reset()
-                    glyphPath.moveTo(cx - 9 * u, cy - 9 * u)
-                    glyphPath.lineTo(cx + 5 * u, cy)
-                    glyphPath.lineTo(cx - 9 * u, cy + 9 * u)
-                    glyphPath.close()
-                    canvas.drawPath(glyphPath, solid)
-                    canvas.drawRoundRect(cx + 7 * u, cy - 9 * u, cx + 11 * u, cy + 9 * u,
-                        1.2f * u, 1.2f * u, solid)
-                }
-                GLYPH_EPISODES -> {
-                    // A stacked episode list: three still-thumb blocks with a title line beside each,
-                    // the same language the episode rows themselves use.
-                    for (i in 0..2) {
-                        val y = cy + (i - 1) * 7.4f * u
-                        glyphBounds.set(cx - 12 * u, y - 3.2f * u, cx - 4.2f * u, y + 3.2f * u)
-                        canvas.drawRoundRect(glyphBounds, 1f * u, 1f * u, stroke)
-                        canvas.drawLine(cx - 1 * u, y, cx + 12 * u, y, stroke)
-                    }
-                }
-            }
-            if (badge) {
-                canvas.drawCircle(width - 11 * theme2.scale, 11 * theme2.scale, 3.4f * theme2.scale, solid)
-            }
-        }
-
-        /** A circular arrow with the seconds inside it — the television convention for "jump". */
-        private fun seekIcon(canvas: Canvas, cx: Float, cy: Float, u: Float, back: Boolean) {
-            val r = 10.5f * u
-            glyphBounds.set(cx - r, cy - r, cx + r, cy + r)
-            val start = if (back) 240f else 300f
-            val sweep = if (back) -300f else 300f
-            canvas.drawArc(glyphBounds, start, sweep, false, stroke)
-            val end = Math.toRadians((start + sweep).toDouble())
-            val ex = cx + (r * Math.cos(end)).toFloat()
-            val ey = cy + (r * Math.sin(end)).toFloat()
-            // Tangent at the arc's end, in the direction the viewer reads as "back"/"forward".
-            val tx = if (back) Math.sin(end) else -Math.sin(end)
-            val ty = if (back) -Math.cos(end) else Math.cos(end)
-            val tip = Math.atan2(ty, tx)
-            for (delta in arrowWingDeltas) {
-                val a = tip + delta
-                canvas.drawLine(
-                    ex, ey,
-                    ex + (4.6f * u * Math.cos(a)).toFloat(),
-                    ey + (4.6f * u * Math.sin(a)).toFloat(),
-                    stroke,
-                )
-            }
-            letters.textSize = 9.4f * u
-            canvas.drawText(secondsText, cx, cy + 3.5f * u, letters)
-        }
-    }
 
     /** The thin line under the title mark that fills while a copy is prepared. */
     private inner class PreloadLine(context: android.content.Context) : View(context) {
@@ -5565,93 +7074,6 @@ class PlayerActivity : Activity() {
             canvas.drawRoundRect(0f, 0f, w, h, r, r, track)
             val fw = (w * progress).coerceAtLeast(if (progress > 0f) h else 0f)
             if (fw > 0f) canvas.drawRoundRect(0f, 0f, fw, h, r, r, fill)
-        }
-    }
-
-    private inner class SeekLine(context: android.content.Context) : View(context) {
-        var fraction = 0f
-        var buffered = 0f
-        /** Film time being sought to; -1 hides the bubble. Set by showScrubTarget(). */
-        var targetMs = -1L
-        var targetFraction = 0f
-        private val track = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(0x4D, 255, 255, 255) }
-        private val buf = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(0x99, 255, 255, 255) }
-        private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = playerAccent }
-        private val knob = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = playerAccent }
-        private val bubbleBg = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = theme.color("panelScrim", "#E6000000")
-        }
-        private val bubbleText = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = playerInk
-            textAlign = Paint.Align.CENTER
-            typeface = Typeface.DEFAULT_BOLD
-        }
-        private val knobGlow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(0x55, 140, 123, 255)
-        }
-        private val knobCradle = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(0xCC, 0, 0, 0)
-        }
-        private val targetBounds = RectF()
-
-        override fun onFocusChanged(gainFocus: Boolean, direction: Int, previouslyFocusedRect: android.graphics.Rect?) {
-            super.onFocusChanged(gainFocus, direction, previouslyFocusedRect)
-            invalidate()
-        }
-
-        override fun onDraw(canvas: Canvas) {
-            val h = height.toFloat()
-            val w = width.toFloat()
-            val focused = isFocused
-            val bar = theme.px(if (focused) 6f else 4f).toFloat()
-            // The bar sits low in the view: the extra height above it is the seek bubble's room,
-            // so the row can keep a 54 px touch/focus box without moving the bottom bar.
-            val cy = (h - theme.px(18f)).coerceAtLeast(bar)
-            // The timeline grows under the ring: on a 10-foot screen a 6 px bar is a hairline, and
-            // the focused state is where a viewer actually reads it. Buffered and played ranges keep
-            // their own colours so the three depths stay distinguishable at TV distance.
-            val r = bar / 2f
-            canvas.drawRoundRect(0f, cy - bar / 2f, w, cy + bar / 2f, r, r, track)
-            if (buffered > 0f) {
-                canvas.drawRoundRect(0f, cy - bar / 2f, w * buffered, cy + bar / 2f, r, r, buf)
-            }
-            if (fraction > 0f) {
-                canvas.drawRoundRect(0f, cy - bar / 2f, w * fraction, cy + bar / 2f, r, r, fill)
-            }
-            val knobR = theme.px(if (focused) 12f else 8f).toFloat()
-            if (w > knobR * 2f) {
-                val kx = (w * fraction).coerceIn(knobR, w - knobR)
-                if (focused) {
-                    // The knob is the only focus decoration a full-width timeline needs.
-                    canvas.drawCircle(kx, cy, knobR + theme.px(9f), knobGlow)
-                }
-                // A dark cradle under the knob keeps it legible over the light played range.
-                canvas.drawCircle(kx, cy, knobR + theme.px(3f), knobCradle)
-                canvas.drawCircle(kx, cy, knobR, knob)
-            }
-            if (targetMs >= 0L) drawTarget(canvas, w, cy, bar / 2f)
-        }
-
-        /**
-         * The target time in a bubble over the playhead, clamped to the view so a seek at either end
-         * never draws a clipped pill. The played, buffered and knob layers underneath are untouched:
-         * the bubble is feedback about the press, not a second playhead.
-         */
-        private fun drawTarget(canvas: Canvas, w: Float, barCy: Float, barHalf: Float) {
-            val label = clock(targetMs)
-            val pad = theme.px(12f).toFloat()
-            bubbleText.textSize = theme.px(16f).toFloat()
-            val textW = bubbleText.measureText(label)
-            val bubbleH = theme.px(24f).toFloat()
-            val bubbleW = (textW + pad * 2).coerceAtMost(w)
-            val center = (w * targetFraction).coerceIn(0f, w)
-            val left = (center - bubbleW / 2f).coerceIn(0f, (w - bubbleW).coerceAtLeast(0f))
-            val bottom = (barCy - barHalf - theme.px(4f)).coerceAtLeast(bubbleH)
-            val top = bottom - bubbleH
-            targetBounds.set(left, top, left + bubbleW, bottom)
-            canvas.drawRoundRect(targetBounds, bubbleH / 2f, bubbleH / 2f, bubbleBg)
-            canvas.drawText(label, left + bubbleW / 2f,
-                top + bubbleH / 2f + bubbleText.textSize * 0.35f, bubbleText)
         }
     }
 
@@ -5692,15 +7114,8 @@ class PlayerActivity : Activity() {
         }
     }
 
-    private fun clock(ms: Long): String {
-        val total = (ms / 1000L).coerceAtLeast(0L)
-        val h = total / 3600L
-        val m = (total % 3600L) / 60L
-        val s = total % 60L
-        // The cinema bar prints 00:43 / 01:48:39, not 0:43 / 1:48:39: two-digit fields keep the
-        // elapsed/total pair from shifting as the hour rolls over.
-        return if (h > 0) "%02d:%02d:%02d".format(h, m, s) else "%02d:%02d".format(m, s)
-    }
+    /** One clock for the bar and the seek bubble: the component owns the format. */
+    private fun clock(ms: Long): String = TubeTransport.clockText(ms)
 
     private fun formatSpeed(v: Float): String =
         if (kotlin.math.abs(v - 1f) < 0.01f) "1×"
@@ -5727,7 +7142,8 @@ class PlayerActivity : Activity() {
         if (src == null) return "Auto"
         val label = str(src, "label")
         val provider = str(src, "provider")
-        val resolution = listOf(str(src, "resolution"), qualityWord(str(src, "quality")), qualityWord(label))
+        val resolution = listOf(str(src, "resolution"), qualityWord(str(src, "playlistQuality")),
+            qualityWord(str(src, "quality")), qualityWord(label))
             .firstOrNull { Regex("(?i)^\\d{3,4}p$").matches(it) }
             ?.uppercase(java.util.Locale.US)
             .orEmpty()
@@ -5735,8 +7151,17 @@ class PlayerActivity : Activity() {
         // YouTube copy). Never print the same word twice on one row.
         // The label often opens with the same resolution ("480p · 155 MB"). Strip that prefix so the
         // row reads "480P · 155 MB", not "480P · 480p · 155 MB"; the initials stay uppercase.
-        val name = label
-            .replaceFirst(Regex("(?i)^\\d{3,4}p\\s*[·|/\\-:]?\\s*"), "")
+        // A scraped copy carries two names for itself: the band the ladder filed it under, and the release
+        // name the playlist was read from. The band is what a viewer compares ("1080P"); the release name is
+        // the part that says *which* 1080p this is, and it now arrives in its own field (`playlistQuality`)
+        // instead of being inferred from a filename we were treating as a label. `label` then `provider` stay
+        // behind it, because a backend that never grew the new key must not end up with a blank row.
+        val scraped = str(src, "playlistQuality")
+        // The label or release name often opens with the same resolution ("480p · 155 MB", "720p_WEB_DL").
+        // Strip that prefix — dots and underscores included, since release names are written with them — so
+        // the row reads "1080P · BluRay" rather than "1080P · 1080p BluRay"; the initials stay uppercase.
+        val name = listOf(scraped, label).firstOrNull { it.isNotBlank() }.orEmpty()
+            .replaceFirst(Regex("(?i)^\\d{3,4}p\\s*[·|/\\-:.]?\\s*"), "")
             .ifBlank { label }
             .ifBlank { provider }
             .ifBlank { "" }
@@ -5808,6 +7233,21 @@ class PlayerActivity : Activity() {
     // =========================================================================================
 
     companion object {
+        internal fun tubeIntent(ctx: Context, profileId: String, item: Item, resume: Boolean = false): Intent {
+            val startAt = if (resume) TubeLibrary.positionFor(ctx, profileId, item.identity)?.positionMs else null
+            return Intent(ctx, PlayerActivity::class.java)
+                .putExtra(EXTRA_PROFILE, profileId)
+                .putExtra(EXTRA_IDENTITY, item.identity)
+                .putExtra(EXTRA_TYPE, "video")
+                .putExtra(EXTRA_TITLE, item.title)
+                .putExtra(EXTRA_POSTER, item.poster)
+                .putExtra(EXTRA_BACKDROP, item.backdrop)
+                .putExtra(EXTRA_TUBE, true)
+                .putExtra(EXTRA_TUBE_PROFILE, profileId)
+                .putStringArrayListExtra(EXTRA_TUBE_ALTERNATES, ArrayList(item.tubeAlternateVideoIds))
+                .putExtra(EXTRA_POSITION_MS, startAt?.takeIf { it > 5_000L } ?: 0L)
+        }
+
         const val EXTRA_PROFILE = "profile"
         const val EXTRA_IDENTITY = "identity"
         const val EXTRA_TYPE = "type"
@@ -5823,8 +7263,45 @@ class PlayerActivity : Activity() {
         const val EXTRA_PREVIEW = "preview"
         const val EXTRA_PREVIEW_STATE = "previewState"
         const val EXTRA_THEME = "theme"
+        /**
+         * Set when the title being opened belongs to ScenixTube rather than the household's library. The
+         * play answer for a YouTube clip is not the hub's to give: it comes from the tube plug-in, with the
+         * television envelope and a signed URL that only honours bounded ranges. Everything else about this
+         * screen — the scrubber, the chips, the resume, the failover, the auto-hide — is the same screen.
+         *
+         * Owner ruling 2026-11-22: one player, not two. A second inline player in the tube page is how the
+         * same feature set drifted apart in the first place.
+         */
+        const val EXTRA_TUBE = "tube"
+        const val EXTRA_TUBE_ALTERNATES = "tubeAlternates"
+        const val EXTRA_TUBE_PROFILE = "tubeProfile"
+        /** Copies the tube resolve may hand this screen before it gives up, same budget as the tube page. */
+        private const val TUBE_TRIES = 5
+        private const val TUBE_QUALITY_START_MS = 4_000L
+        /**
+         * How many of YouTube's own suggestions the strip under the transport asks for. One screenful of
+         * tiles at the pack's own count; more would only make the band longer than a remote can love.
+         */
+        private const val TUBE_NEXT_TILES = 12
+        /** See ensureTubeNextRail: the suggestions shelf is gated off while the transport is being proven. */
+        private const val TUBE_NEXT_RAIL_ENABLED = true
+        /** The strip's row id, so a card can say which shelf it belongs to. */
+        private const val TUBE_NEXT_ROW = "tube-next"
+        /** The television envelope, exactly as the tube page sends it for a media byte. */
+        private const val TUBE_UA =
+            "Mozilla/5.0 (Linux; Android 9; AFTMM Build/PS7233) AppleWebKit/537.36 (KHTML, like Gecko) " +
+                "Chrome/79.0.3945.93 Safari/537.36 Cobalt/20.lts.0"
 
         private const val TAG = "ScenixPlayer"
+        /**
+         * The ordered audio preference per profile, held for this process. An episode roll or a Quality
+         * switch is the same household with the same tastes, and making them wait on a network round trip
+         * before the first frame is a worse film for it; the setting is still re-read on every open, so a
+         * change made under Settings lands the next time Play is pressed.
+         */
+        private val audioPrefCache = HashMap<String, List<String>>()
+        /** The same for subtitles: one household, two track types, and neither should wait on a round trip. */
+        private val subPrefCache = HashMap<String, List<String>>()
         private const val STALL_AFTER_MS = 12_000L
         /**
          * The cushion the drain watchdog acts under: picture the player holds, in ms, below which the
@@ -5837,18 +7314,6 @@ class PlayerActivity : Activity() {
         private const val CUSHION_FALL_TICKS = 8
         /** A viewer may be moved down twice for a shrinking cushion; after that the menu is theirs. */
         private const val CUSHION_SWITCHES_MAX = 2
-        private const val GLYPH_PLAY = 0
-        private const val GLYPH_REWIND = 1
-        private const val GLYPH_FORWARD = 2
-        private const val GLYPH_AUDIO = 3
-        private const val GLYPH_SUBS = 4
-        private const val GLYPH_SPEED = 5
-        private const val GLYPH_QUALITY = 6
-        private const val GLYPH_BACK = 7
-        private const val GLYPH_EPISODES = 8
-        private const val GLYPH_NEXT = 9
-        private const val GLYPH_VOLUME = 10
-        private const val GLYPH_EXPAND = 11
         /**
          * How many times a warming answer is asked again. A cold torrent's file list comes from the
          * swarm and a hub that is already streaming may take half a minute to produce it; measured on

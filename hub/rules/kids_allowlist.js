@@ -17,7 +17,7 @@
  *
  * HOW THE AGE DECIDES (profile.age, or rules['kids-allowlist'].maxAge to override it):
  *   - age ≤ 12  strict: only a stated rating inside {G, PG, U, U/A 7+, TV-Y, TV-Y7, TV-Y7-FV, TV-G,
- *             TV-PG}, or a kids genre.
+ *             TV-PG}, or explicit Family/Kids/Children metadata.
  *   - age 13-17 teen: the strict list plus the 13+ band {PG-13, UA, U/A, U/A 13+, 12A, 12, 13+, TV-14,
  *                   15, 15A, M} — which is exactly what "a thirteen-year-old may watch UA/13+ content" means, spelled as
  *                   data. `M` is Australia's mature-15+, not an adult mark.
@@ -28,12 +28,13 @@
  * One honest limitation, written down rather than hidden: the metadata addons in this household
  * (cinemeta) state **no rating at all** — `maturity` is null on every one of their movie/series tiles.
  * So the rating ceiling can only reject a rating that exists; what actually keeps an adult film off the
- * shelf when the rating is missing is the genre wall below (ADULT_GENRES, plus a required kids genre for
- * the strict band). A household that wants a stronger bar sets "allowTitles" or adds a rated addon.
+ * shelf when the rating is missing is positive Family/Kids/Children metadata without adult genre hints.
  *
  * Per profile, profiles.json may narrow it further:
  *   "rules": { "kids-allowlist": { "allowAddons": ["live-tv"], "maxAge": 11, "requireSources": true } }
  */
+const { YOUNG_GENRES, ADULT_HINT_GENRES } = require('../core/ratings');
+
 const KIDS_GROUPS = ['Kids', 'Education', 'Animation', 'Children'];
 const KIDS_BLOCK = (process.env.KIDS_BLOCK || 'Animax,MediBizTV,BVG,Vyas,DD Kisan,Unique TV')
   .split(',').map((s) => s.trim()).filter(Boolean);
@@ -63,15 +64,6 @@ function ageCertAllowed(rated, age) {
   return n >= 3 && n <= 18 && n <= age;
 }
 
-// A genre that is never a child's film, whatever the missing rating would have said.
-const ADULT_GENRES = ['Horror', 'Crime', 'Thriller', 'War', 'Mystery'];
-// Genres that, on their own, are evidence enough that a young child may watch this. Deliberately short:
-// with no rating stated anywhere, "Adventure" or "Fantasy" is not evidence of anything (a Game of
-// Thrones is Fantasy and Drama), so only the genres that exist *for children* let a title through the
-// strict band. The teen band does not need them, and the kids rows ask for more genres than this allows,
-// which is the point: the row proposes, this rule decides per child.
-const YOUNG_GENRES = ['Animation', 'Family', 'Kids', 'Children'];
-
 function ageOf(profile, cfg) {
   const raw = Number.isFinite(cfg.maxAge) ? cfg.maxAge : Number(profile.age);
   return Number.isFinite(raw) && raw > 0 && raw < 18 ? Math.floor(raw) : null;
@@ -100,7 +92,25 @@ module.exports = {
     const maturity = maturityFor(age);
 
     // 4. a torrent is never offered to a kid, whatever the type.
-    const sources = (item.sources || []).filter((s) => s.kind !== 'torrent');
+    const all = item.sources || [];
+    const sources = all.filter((s) => s.kind !== 'torrent');
+    const removedTorrents = all.length - sources.length;
+
+    // A rule that removes copies has to say so, or the play path cannot tell "this profile is not
+    // allowed these copies" from "the add-on that carries them is down" -- and the two need opposite
+    // advice. Measured live: the TV sat on a kids profile, every torrent copy had been removed here,
+    // the only copies left were service pages the player cannot open, and the screen blamed the copy.
+    // The truth was that this profile is not allowed the copies that exist, and waiting changes nothing.
+    // The same marker shape as the language rule's `_langDroppedBecause`: a rule leaves the reason on
+    // the item it changed, so whoever answers next can tell the truth.
+    if (removedTorrents > 0) {
+      item._copiesRemovedByRule = {
+        rule: 'kids-allowlist',
+        removed: removedTorrents,
+        kind: 'torrent',
+        reason: 'this profile is not offered torrent copies',
+      };
+    }
 
     if (item.type === 'channel') {
       const groups = item.genres || [];
@@ -126,8 +136,8 @@ module.exports = {
         if (!maturity.allowed.includes(rated) && !ageCertAllowed(rated, age)) return null;
       } else {
         // No rating stated: the genres are the only evidence, so they carry the whole decision.
-        if (genres.some((g) => ADULT_GENRES.includes(g))) return null;
-        if (maturity.band === 'strict' && !genres.some((g) => YOUNG_GENRES.includes(g))) return null;
+        if (genres.some((g) => ADULT_HINT_GENRES.includes(g))) return null;
+        if (!genres.some((g) => YOUNG_GENRES.includes(g))) return null;
       }
       // A tile whose only copies are torrents stays on the shelf and answers "no sources" when it is
       // played (this rule runs again at play time). That is deliberate: an empty shelf is invisible,

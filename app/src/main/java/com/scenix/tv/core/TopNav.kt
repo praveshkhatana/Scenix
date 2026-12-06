@@ -29,6 +29,8 @@ internal class TopNav(
         fun goTab(route: String)
         fun onGames()
         fun onLive()
+        /** The built-in YouTube section. Not an add-on, so no capability gates it. */
+        fun onYouTube()
         fun onSearch()
         fun onSettings()
         fun onProfile()
@@ -72,10 +74,16 @@ internal class TopNav(
     val settings = navButton("Settings", theme.px(28f)) {
         callbacks.onSettings()
     }
+    // What a bar LOOKS like belongs to the pack; what it OFFERS belongs to the app. Forcing one
+    // branch for every pack (the `if (true)` patch) bought content parity by destroying the
+    // difference the owner asked to keep — Dark and Ember suddenly wore Scene's centred pill. So
+    // the pack picks the grammar again, and BOTH grammars below carry the same nine doors:
+    // profile, Home, Movies, Series, YouTube, Games, Live TV, Search, Settings. A pack that names
+    // another style (ps5, kids) draws its own in-page controls and gets the same set from LeftRail.
     if ((navStyle ?: theme.navStyle) == "pill") {
         // Apple-style packs float one centred pill over the stage; the wordmark stays at the edge.
         // The pill carries the household and the sections this app can play, in the order the web
-        // bar teaches: face, Home, Movies, Series, Games, Live TV, then the actions.
+        // bar teaches: face, Home, Movies, Series, YouTube, Games, Live TV, then the actions.
         val bar = FrameLayout(activity)
         bar.setBackgroundColor(if (transparent) Color.TRANSPARENT else theme.bg)
         bar.addView(brand, FrameLayout.LayoutParams(
@@ -91,6 +99,10 @@ internal class TopNav(
             background = Views.rounded(theme.surface2, theme.px(999f), theme.px(1f), theme.line)
         }
         val pillProfile = profileView.apply { id = View.generateViewId() }
+        // The face is an image with no text of its own, so in this grammar the household stop was the
+        // only one a screen reader stayed silent on — Dark says "Profile", Kids says "Profiles", Game
+        // says "Switch profile". Same door, same name.
+        if (pillProfile.contentDescription.isNullOrBlank()) pillProfile.contentDescription = "Profile"
         pill.addView(pillProfile)
         val homeTab = navTab("Home", active = section.isBlank()) { callbacks.goTab("") }.apply {
             id = View.generateViewId()
@@ -104,6 +116,13 @@ internal class TopNav(
         pill.addView(homeTab)
         pill.addView(moviesTab)
         pill.addView(seriesTab)
+        // YouTube is a section the app itself draws — the ad-free browse/search grid — not a door
+        // to an installed add-on, so nothing gates it. It opens its own screen instead of a tab, so
+        // like Games it never paints an active face.
+        val youtube = navTab("ScenixTube", active = false) {
+            callbacks.onYouTube()
+        }.apply { id = View.generateViewId() }
+        pill.addView(youtube)
         // Games is its own mode, not another catalogue tab: the hub answers a games shelf set
         // that has nothing in common with movie rows, so the tab opens its own screen. It is a
         // door to an add-on, so a household without the games add-on gets no tab.
@@ -152,6 +171,7 @@ internal class TopNav(
             add(homeTab)
             add(moviesTab)
             add(seriesTab)
+            add(youtube)
             add(gamesTab)
             add(live)
             add(searchIcon)
@@ -188,6 +208,11 @@ internal class TopNav(
         onFocus = { if (it) callbacks.onChromeFocused() })
     val movies = navButton("Movies") { callbacks.goTab("movies") }.apply { id = View.generateViewId() }
     val series = navButton("Series") { callbacks.goTab("series") }.apply { id = View.generateViewId() }
+    // YouTube is built into the app, not an add-on, so it belongs in this bar too: the SmartTube-
+    // style section had a door only in the console rail, and a Dark or Ember household could not
+    // reach it without hunting through the left overlay. A compact bar that runs out of room
+    // truncates a label — it never drops a door, because every door stays on this D-pad path.
+    val youtube = navButton("ScenixTube") { callbacks.onYouTube() }.apply { id = View.generateViewId() }
     // Games is a mode, not a catalogue tab, in this bar too: without it the only way to the
     // games screens from the Netflix and Classic packs was the settings page. It is a door to
     // an add-on, so it exists only when the household installed the games add-on.
@@ -222,6 +247,10 @@ internal class TopNav(
         LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
             marginStart = theme.px(18f)
         })
+    bar.addView(youtube,
+        LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            marginStart = theme.px(18f)
+        })
     bar.addView(games,
         LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
             marginStart = theme.px(18f)
@@ -243,7 +272,7 @@ internal class TopNav(
     // bar, and on TV that made the Home/Play boundary impossible to traverse reliably.
     anchor = homeBrand
     group = bar
-    stops = listOf(homeBrand, movies, series, games, live, profile, search, settings)
+    stops = listOf(homeBrand, movies, series, youtube, games, live, profile, search, settings)
     wireFocus()
     for (i in 0 until bar.childCount) bar.getChildAt(i).nextFocusDownId = shelfListId
     return bar

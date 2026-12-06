@@ -41,7 +41,7 @@ const DEFAULTS = {
   hubName: 'Scenix Hub',
   // The visual theme selected for the browser/native chrome. The token files live in web/assets and
   // are the same shape as the Android assets; an unknown id falls back to the shipped default pack.
-  theme: 'scenix-apple',
+  theme: 'scenix-ps5',
   // ISO-639-2/T codes, the form the hub's own rules and profiles work in (hin, eng, pan).
   // Empty means: no language filter at all — every copy the addons return is allowed.
   languages: [],
@@ -53,7 +53,7 @@ const DEFAULTS = {
   // ship empty, so a fresh hub shows the playlist as published and the owner edits from the UI.
   live: { playlist: '', xmltv: '', hidden: [], groupsHidden: [], order: [] },
   // How the addon host behaves. These were env-var constants; they are the owner's to set now.
-  addons: { maxSources: 12, minSizeMB: 100, sizeFilter: '200MB-1.5GB,1.5GB-8GB' },
+  addons: { maxSources: 36, minSizeMB: 100, sizeFilter: '200MB-1.5GB,1.5GB-8GB' },
   // Owner-defined source packs. Both are descriptors, not code: a native addon reads them by id and
   // builds URLs from the templates the owner wrote. `igc` supplies video/stream sources; `audio`
   // supplies audio-only sources that can be muxed with a higher-quality picture. Empty means off.

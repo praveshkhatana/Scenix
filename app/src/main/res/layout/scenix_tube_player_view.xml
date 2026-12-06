@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The tube player's picture is drawn into the view hierarchy as a TextureView. The surface type is
+  declared here because media3 1.4.1's PlayerView reads surface_type only at inflate time — there is
+  no public runtime setter (checked with javap on media3-ui 1.4.1: no setSurfaceType/setUseTextureView).
+  Measured on the set (p31): with the default SurfaceView the avc decoder ran and the player reported
+  a 1280x720 picture, yet the panel stayed pure black. A TextureView composites as an ordinary view
+  inside this window, so the theme background and the chrome above it no longer compete with a
+  behind-window surface hole.
+-->
+<androidx.media3.ui.PlayerView xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/tubePlayerView"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    app:surface_type="texture_view" />

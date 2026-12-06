@@ -15,6 +15,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const { pathToFileURL } = require('url');
 
 const PROVIDER_ID = 'local-files';
 const MEDIA_DIR = path.resolve(process.env.MEDIA_DIR || path.join(__dirname, '..', 'media'));
@@ -180,7 +181,7 @@ module.exports = {
     const f = find(identity);
     if (!f) return null;
     return {
-      url: '/app/v1/proxy?u=' + encodeURIComponent('file://' + f.abs),
+      url: '/app/v1/proxy?u=' + encodeURIComponent(pathToFileURL(f.abs).href),
       headers: {},
       kind: 'file',
       expiresAt: null,

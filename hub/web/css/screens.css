@@ -114,6 +114,26 @@
 .bb-btns { margin-top: calc(26px * var(--s)); }
 .bb-btns .btn.ghost { border: calc(1px * var(--s)) solid rgba(255, 255, 255, .22); }
 
+/* Like and dislike on the hero, in the same round family as the info button and inside the same walked
+   band. A press leaves the button filled, because a reaction the viewer cannot see is a reaction they
+   will press twice. */
+.bb-btns .rate { display: inline-flex; gap: calc(10px * var(--s)); align-items: center; }
+.bb-btns .rate .r {
+  width: calc(52px * var(--s)); height: calc(52px * var(--s)); border-radius: 50%;
+  border: calc(2px * var(--s)) solid rgba(255, 255, 255, .3); background: rgba(0, 0, 0, .35); color: #fff;
+  display: grid; place-content: center; cursor: pointer;
+  transition: transform var(--focus-ms) ease-out, background var(--focus-ms) ease-out;
+}
+.bb-btns .rate .r .ico { width: calc(26px * var(--s)); height: calc(26px * var(--s)); }
+.bb-btns .rate .r.foc { transform: scale(1.08); box-shadow: 0 0 0 var(--ring-w) var(--focus-ring); }
+.bb-btns .rate .r[aria-pressed="true"] { background: var(--brand); border-color: transparent; color: #fff; }
+
+/* Who is in the title, one quiet line under the words. It is the same record the title page turns into a
+   grid of faces; on the hero it is a sentence, because the hero has seconds. */
+.bb-cast { font-size: var(--t-meta); color: var(--ink2); margin-top: calc(8px * var(--s)); }
+.bb-cast .lbl { color: var(--ink3); margin-right: calc(6px * var(--s)); }
+.bb-cast b { color: var(--ink1); font-weight: 600; }
+
 /* ==========================================================================
    Detail — the hero carries the lettering, the hub's line and the actions;
    the seasons and the episode strip sit under it; the columns carry the story,
@@ -121,6 +141,60 @@
    ========================================================================== */
 
 .detail-hero { height: calc(760px * var(--s)); }
+.detail-hero .scrim { z-index: 2; pointer-events: none; }
+
+/* Keep the reading area after the trailer and artwork in the paint order. The fade follows the
+   actual copy block, so wrapped copy and the phone layout keep the same contrast floor. */
+.detail-hero.has-art .dh,
+.detail-hero .preview.on ~ .dh {
+  --detail-copy-fade: clamp(48px, 8vw, 110px);
+  --detail-copy-tint: color-mix(in srgb, var(--bg) 14%, black);
+  --detail-copy-wash: color-mix(in srgb, var(--detail-copy-tint) 78%, transparent);
+  --detail-copy-ink: color-mix(in srgb, var(--ink) 16%, white);
+  --detail-copy-secondary: color-mix(in srgb, var(--ink2) 18%, white);
+  color: var(--detail-copy-ink);
+}
+
+:root[data-home-layout="kids"] .detail-hero .dh {
+  --detail-copy-wash: color-mix(in srgb, var(--bg) 94%, transparent);
+  --detail-copy-ink: var(--ink);
+  --detail-copy-secondary: var(--ink2);
+}
+
+.detail-hero.has-art .dh::before,
+.detail-hero .preview.on ~ .dh::before {
+  content: "";
+  position: absolute;
+  inset: calc(-1 * var(--detail-copy-fade)) calc(-1 * var(--gutter)) calc(-64px * var(--s));
+  background: linear-gradient(180deg, transparent, var(--detail-copy-wash) var(--detail-copy-fade));
+  z-index: -1;
+  pointer-events: none;
+}
+
+/* The poster and the console action plate have their own surfaces. */
+.detail[data-detail-layout="split"] .detail-hero.has-poster .dh::before {
+  inset-inline-start: calc(-1 * min(var(--gutter), 16px));
+  mask-image: linear-gradient(90deg, transparent, black min(var(--gutter), 16px));
+}
+
+.detail[data-detail-layout="console"] .detail-hero .dh::before {
+  inset-inline-end: calc(-1 * var(--gutter));
+  mask-image: linear-gradient(90deg, black calc(100% - var(--gutter)), transparent);
+}
+
+:root[data-home-layout="kids"] .detail-hero .dh h1 { text-shadow: none; }
+
+.detail-hero .dh :is(.kicker, .trend, .mat, .detail-facts dt, .dh-rating small) {
+  color: var(--detail-copy-secondary, var(--ink1));
+}
+
+.detail-hero .dh :is(.kicker b, .trend b) {
+  color: color-mix(in srgb, var(--brand) 45%, var(--detail-copy-ink, var(--ink)));
+}
+
+.detail-hero .dh :is(.detail-facts dd, .dh-rating, .hdbadge, .btn.ghost) {
+  color: var(--detail-copy-ink, var(--ink));
+}
 
 /* The words move onto the backdrop, so the typography app.css scopes to `.detail-body` has to be stated
    for the hero as well. Same values, different parent — deliberate duplication over a selector that would
@@ -160,6 +234,26 @@
 
 /* The actions are on the backdrop now, so the body starts under the hero instead of cutting into it. */
 .detail-actions { margin-bottom: 0; }
+
+/* Like and dislike on the title page: the same round family as "What this hub knows", because a verb that
+   looks like a different species of control reads as decoration. Pressed is filled — an unseen reaction is
+   a reaction the viewer presses twice. */
+.detail-actions .rate { display: inline-flex; gap: calc(10px * var(--s)); align-items: center; }
+.detail-actions .rate .r {
+  width: calc(56px * var(--s)); height: calc(56px * var(--s)); border-radius: 50%;
+  border: calc(2px * var(--s)) solid rgba(255, 255, 255, .3); background: rgba(0, 0, 0, .35); color: #fff;
+  display: grid; place-content: center; cursor: pointer;
+  transition: transform var(--focus-ms) ease-out, background var(--focus-ms) ease-out;
+}
+.detail-actions .rate .r .ico { width: calc(28px * var(--s)); height: calc(28px * var(--s)); }
+.detail-actions .rate .r.foc { transform: scale(1.06); box-shadow: 0 0 0 var(--ring-w) var(--focus-ring); }
+.detail-actions .rate .r[aria-pressed="true"] { background: var(--brand); border-color: transparent; color: #fff; }
+
+/* The hub's score, in the line a viewer actually reads. The number is the thing; the source stays small
+   enough that it can be doubted. */
+.dh-rating { display: inline-flex; align-items: baseline; gap: calc(7px * var(--s)); color: var(--ink); font-weight: 800; }
+.dh-rating b { font-size: calc(20px * var(--s)); }
+.dh-rating small { font-size: var(--t-meta); color: var(--ink3); font-weight: 400; }
 .detail-body { margin-top: calc(40px * var(--s)); }
 
 /* Chips inside the body would otherwise be padded to the gutter twice over. */
@@ -411,35 +505,38 @@
   transform: translateY(calc(16px * var(--s))); opacity: 0;
   transition: transform 220ms cubic-bezier(0.25, 0.1, 0.25, 1), opacity 220ms ease;
 }
+.ply-bottom .ply-menu { bottom: calc(100% + var(--gap)); right: var(--gutter); }
+.ply-menu h4 { justify-content: flex-start; }
+.ply-menu .ply-menu-back { flex: none; margin-inline-start: auto; }
 .ply-bottom .panel.open { transform: none; opacity: 1; }
 
 /* The sheet is read by walking it with a remote, so every row must show its current value and answer
    the ring. app.css gives `.prow` no focus treatment at all — without this the ring on the player's
    sheet is invisible, which is the difference between "reachable" and "usable". */
-.ply-bottom .panel .prow {
+.player .ply-menu .prow {
   position: relative;
   transition: background-color var(--focus-ms) ease-out, box-shadow var(--focus-ms) ease-out;
 }
-.ply-bottom .panel .prow.foc {
+.player .ply-menu .prow.foc {
   background: rgba(255, 255, 255, .16);
   box-shadow: 0 0 0 var(--ring-w) var(--focus-ring);
   background-clip: padding-box;
 }
 /* The row that answers what is playing now: the fill app.css gave it, plus a brand edge so the current
    choice is findable by colour from across the room, not only by reading. */
-.ply-bottom .panel .prow.on::before {
+.player .ply-menu .prow.on::before {
   content: ''; position: absolute; left: calc(-10px * var(--s)); top: 20%; bottom: 20%;
   width: calc(5px * var(--s)); border-radius: 999px; background: var(--brand);
 }
-.ply-bottom .panel .prow.on { background: rgba(255, 255, 255, .14); }
-.ply-bottom .panel .prow.on.foc { background: rgba(255, 255, 255, .2); }
-.ply-bottom .panel .prow .val.tick { display: flex; color: var(--brand); }
-.ply-bottom .panel .prow .val.tick .ico { width: calc(26px * var(--s)); height: calc(26px * var(--s)); }
+.player .ply-menu .prow.on { background: rgba(255, 255, 255, .14); }
+.player .ply-menu .prow.on.foc { background: rgba(255, 255, 255, .2); }
+.player .ply-menu .prow .val.tick { display: flex; color: var(--brand); }
+.player .ply-menu .prow .val.tick .ico { width: calc(26px * var(--s)); height: calc(26px * var(--s)); }
 /* A sheet row that opens a submenu says so with a chevron — on a remote, "this row presses into
    something" is information, and it is the only hint a row gives about what OK will do. */
-.ply-bottom .panel .prow .chev { flex: none; display: flex; color: var(--ink3); }
-.ply-bottom .panel .prow .chev .ico { width: calc(24px * var(--s)); height: calc(24px * var(--s)); }
-.ply-bottom .panel .prow.foc .chev { color: var(--ink); }
+.player .ply-menu .prow .chev { flex: none; display: flex; color: var(--ink3); }
+.player .ply-menu .prow .chev .ico { width: calc(24px * var(--s)); height: calc(24px * var(--s)); }
+.player .ply-menu .prow.foc .chev { color: var(--ink); }
 
 /* The channel badge a zap leaves behind: number, name, gone in two and a half seconds. It sits below the
    top row so it never covers the way out, and it slides in from the left the way a tuner's dial would. */
@@ -706,20 +803,62 @@ body.booted .prows .mrow { animation: fadeIn 380ms ease backwards; animation-del
 .cat-foot { display: flex; align-items: center; gap: calc(18px * var(--s)); margin-top: calc(22px * var(--s)); }
 .cat-foot .note { color: var(--ink3); font-size: var(--t-meta); }
 
-/* ==========================================================================
-   Settings — a rail of sections on the left, one section at a time on the right
-
-   The remote cannot afford a long scrolling page: reaching the one group it came
-   for should be a walk down a short list, not a walk past every control above it.
-   So the screen fills the canvas exactly — the menu bar allowance holds the head,
-   the two panes share what is left, and only the right pane scrolls. The rail is
-   the thing that never moves: it is the map of the page, and a map that scrolls
-   away is no map. Everything here is scoped under `.screen.settings` because the
-   row, chip and switch shapes belong to the shared language in app.css; these
-   rules only re-cut them for full-width settings rows.
-   ========================================================================== */
-.screen.settings { display: flex; flex-direction: column; overflow: hidden; }
-.settings-shell { display: grid; grid-template-columns: calc(430px * var(--s)) minmax(0, 1fr); gap: calc(34px * var(--s)); flex: 1 1 auto; min-height: 0; }
+/* Settings uses the native category strip with a responsive scrollable pane. */
+.screen.settings {
+  --settings-tab-fill: var(--theme-color-chip-bg, transparent);
+  --chrome-top: var(--safe-top);
+  --settings-tab-active: var(--brand);
+  --settings-tab-active-ink: var(--on-brand);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.settings-head {
+  display: flex;
+  align-items: center;
+  gap: var(--theme-space-list-gap, calc(12px * var(--s)));
+  padding-top: calc(var(--safe-top) + var(--theme-space-settings-tab-inset, calc(14px * var(--s))));
+  padding-bottom: var(--theme-space-list-gap, calc(12px * var(--s)));
+}
+.settings-back {
+  flex: none;
+  width: max(44px, calc(48px * var(--s)));
+  aspect-ratio: 1;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--theme-color-list-stroke, transparent);
+  border-radius: var(--theme-radius-chip, var(--r-chip));
+  background: var(--settings-tab-fill);
+  color: var(--ink);
+  cursor: pointer;
+}
+.settings-back .ico { width: var(--t-h3); height: var(--t-h3); }
+.settings-back.foc { box-shadow: 0 0 0 var(--ring-w) var(--focus-color); }
+.screen.settings[data-settings-family="ps5"] {
+  --settings-tab-active: var(--theme-color-chip-bg, var(--surface2));
+  --settings-tab-active-ink: var(--theme-color-ink1, var(--ink1));
+  background: linear-gradient(var(--surface), var(--bg));
+}
+.screen.settings[data-settings-family="apple"] {
+  --settings-tab-active: var(--theme-color-ink1, var(--ink1));
+  --settings-tab-active-ink: var(--bg);
+}
+.screen.settings[data-settings-family="kids"] {
+  --settings-tab-active: var(--theme-color-pill, var(--brand));
+  --settings-tab-active-ink: var(--theme-color-stage-sheet, var(--bg));
+  background: linear-gradient(var(--theme-color-stage-yellow, var(--bg)), var(--theme-color-stage-deep, var(--bg)));
+}
+.screen.settings[data-settings-family="glass"] {
+  --settings-tab-active: var(--theme-color-pill-active, var(--surface2));
+  --settings-tab-active-ink: var(--theme-color-seg-ink, var(--ink1));
+}
+.settings-shell {
+  display: grid;
+  grid-template-columns: minmax(0, min(30%, var(--theme-space-settings-rail-width, calc(396px * var(--s))))) minmax(0, 1fr);
+  gap: var(--theme-space-settings-column-gap, calc(24px * var(--s)));
+  flex: 1 1 auto;
+  min-height: 0;
+}
 .settings-rail {
   min-width: 0; overflow-y: auto; scrollbar-width: none;
   display: flex; flex-direction: column; gap: calc(8px * var(--s));
@@ -742,15 +881,62 @@ body.booted .prows .mrow { animation: fadeIn 380ms ease backwards; animation-del
   color: var(--ink2); font: inherit; font-size: var(--t-li); font-weight: 600; text-align: left;
   transition: background var(--focus-ms) ease-out, color var(--focus-ms) ease-out;
 }
-.sitem .ico { flex: none; width: calc(30px * var(--s)); height: calc(30px * var(--s)); color: var(--ink3); }
-.sitem.on { background: var(--brand); color: var(--on-brand); font-weight: 700; }
-.sitem.on .ico { color: var(--on-brand); }
-.sitem.foc { background: var(--theme-color-list-fill-focused, var(--surface3)); color: var(--ink); box-shadow: 0 0 0 var(--ring-w) var(--focus-ring); }
-.sitem.on.foc { background: var(--brand); color: var(--on-brand); }
+.settings-rail .sitem .ico { flex: none; width: calc(30px * var(--s)); height: calc(30px * var(--s)); }
+.settings-rail .sitem.on {
+  background: var(--settings-tab-active);
+  color: var(--settings-tab-active-ink);
+  font-weight: 700;
+}
+.settings-rail .sitem.foc { box-shadow: 0 0 0 var(--ring-w) var(--focus-color); }
+.screen.settings[data-settings-layout="tabs"] .pane-head { display: none; }
+
+@media (min-width: 761px) {
+  .screen.settings[data-settings-layout="tabs"] .settings-shell {
+    display: flex;
+    flex-direction: column;
+    gap: 0;
+  }
+  .screen.settings[data-settings-layout="tabs"] .settings-rail {
+    flex: none;
+    flex-direction: row;
+    gap: var(--theme-space-chip-gap, calc(10px * var(--s)));
+    overflow-x: auto;
+    overflow-y: hidden;
+    border: 0;
+    padding: max(var(--ring-w), 3px) var(--gutter) calc(14px * var(--s));
+  }
+  .screen.settings[data-settings-layout="tabs"] .settings-rail .sitem {
+    flex: none;
+    width: auto;
+    min-height: 44px;
+    padding: var(--theme-space-settings-tab-inset, calc(10px * var(--s)))
+      var(--theme-space-settings-tab-padding, calc(22px * var(--s)));
+    background: var(--settings-tab-fill);
+    white-space: nowrap;
+  }
+  .screen.settings[data-settings-layout="tabs"] .settings-rail .sitem.on {
+    background: var(--settings-tab-active);
+  }
+  .screen.settings[data-settings-layout="tabs"] .settings-pane {
+    padding: var(--theme-space-list-gap, calc(12px * var(--s))) var(--gutter) calc(60px * var(--s));
+    scroll-padding: var(--theme-space-list-gap, calc(12px * var(--s)));
+  }
+  .screen.settings[data-settings-family="apple"] .settings-rail,
+  .screen.settings[data-settings-family="glass"] .settings-rail {
+    gap: calc(6px * var(--s));
+  }
+  .screen.settings[data-settings-family="apple"] .settings-section,
+  .screen.settings[data-settings-family="glass"] .settings-section {
+    max-width: min(100%, calc(1080px * var(--s)));
+  }
+}
 
 /* Switching sections is the page's one transition, and it is the one the eye has
    to read as "this pane replaced that one": transform and opacity only. */
-.settings-section { animation: settingsPaneIn 220ms ease-out both; }
+.settings-section { animation: settingsPaneIn var(--screen-ms, 180ms) ease-out both; }
+@media (prefers-reduced-motion: reduce) {
+  .settings-section { animation: none; }
+}
 @keyframes settingsPaneIn {
   from { opacity: 0; transform: translateX(calc(26px * var(--s))); }
   to { opacity: 1; transform: translateX(0); }
@@ -765,20 +951,25 @@ body.booted .prows .mrow { animation: fadeIn 380ms ease backwards; animation-del
   border: 1px solid var(--theme-color-list-stroke, transparent);
   border-radius: var(--theme-radius-list-item, var(--r-panel));
   margin-bottom: var(--theme-space-list-gap, calc(10px * var(--s)));
-  padding: calc(20px * var(--s)) calc(22px * var(--s));
+  padding-block: var(--theme-space-list-padding-vertical, calc(16px * var(--s)));
+  padding-inline: var(--theme-space-list-padding-start, calc(24px * var(--s))) var(--theme-space-list-padding-end, calc(22px * var(--s)));
   transition: background var(--focus-ms) ease-out, box-shadow var(--focus-ms) ease-out;
 }
 .settings-pane .li.foc, .channel-manager .li.foc, .psheet .li.foc, .padd .li.foc {
   background: var(--theme-color-list-fill-focused, var(--surface3));
-  box-shadow: 0 0 0 var(--ring-w) var(--focus-ring);
+  box-shadow: 0 0 0 var(--ring-w) var(--focus-color, var(--focus-ring));
 }
-.settings-pane .li .lname, .channel-manager .li .lname, .psheet .li .lname, .padd .li .lname { font-size: calc(26px * var(--s)); font-weight: 700; color: var(--ink); }
+.settings-pane .li.act { width: 100%; flex-wrap: nowrap; }
+.settings-pane .li.act > .ltext { flex: 1 1 0; }
+.settings-pane .li .ltext { min-width: 0; }
+.settings-pane .li .lname, .channel-manager .li .lname, .psheet .li .lname, .padd .li .lname { font-size: var(--t-li); font-weight: 700; color: var(--ink); }
 .settings-pane .li .note, .channel-manager .li .note, .psheet .li .note, .padd .li .note {
   max-width: calc(640px * var(--s)); color: var(--ink3);
   display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden;
 }
+.settings-pane .li .note { color: var(--ink3); }
 .settings-pane .li .lv, .channel-manager .li .lv, .psheet .li .lv, .padd .li .lv {
-  display: inline-block; color: var(--ink); font-weight: 700; font-size: calc(24px * var(--s));
+  display: inline-block; color: var(--ink2); font-weight: 600; font-size: var(--t-li-meta);
 }
 .lv.bump { animation: lvBump 280ms ease-out; }
 @keyframes lvBump { 0% { transform: scale(1); } 35% { transform: scale(1.14); } 100% { transform: scale(1); } }
@@ -792,47 +983,16 @@ body.booted .prows .mrow { animation: fadeIn 380ms ease backwards; animation-del
 .pane-head .ico { flex: none; width: calc(34px * var(--s)); height: calc(34px * var(--s)); color: var(--brand); }
 .pane-head h2 { font-size: calc(34px * var(--s)); font-weight: 800; letter-spacing: -0.01em; }
 
-/* The compact control header: which area you are in, what it currently holds,
-   and the trust state of the household. It is the one-line map the television
-   paints above its rail chips; here it sits above the rail and the pane, and
-   carries no control of its own so the remote never has to land on it. */
-.context-strip {
-  display: flex; align-items: center; gap: calc(16px * var(--s));
-  margin: calc(2px * var(--s)) var(--gutter) calc(18px * var(--s));
-  min-height: calc(54px * var(--s));
-  padding: calc(9px * var(--s)) calc(20px * var(--s)) calc(9px * var(--s)) calc(16px * var(--s));
-  background: var(--theme-color-list-fill, var(--surface));
-  border: 1px solid var(--theme-color-list-stroke, var(--border));
-  border-radius: var(--theme-radius-list-item, var(--r-panel));
-}
-.ctx-scope {
-  flex: none; font-size: var(--t-meta); font-weight: 700; letter-spacing: .12em; text-transform: uppercase;
-  color: var(--theme-color-panel-value, var(--brand));
-}
-.ctx-summary {
-  flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  font-size: var(--t-li-meta); color: var(--ink);
-}
-.ctx-state { flex: none; margin-left: auto; font-size: var(--t-meta); font-weight: 700; color: var(--ink2); }
-
-/* Staggered arrival: JS parks each mover at its own delay, so rows rise one after
-   another like the shelves do instead of the whole list appearing at once. */
-.settings-section .rise { animation: riseIn 240ms cubic-bezier(0.22, 0.9, 0.28, 1) both; }
-@keyframes riseIn {
-  from { opacity: 0; transform: translateY(calc(16px * var(--s))); }
-  to { opacity: 1; transform: none; }
-}
-
 /* Group labels are small caps markers between blocks of rows, not competing
    headlines — the rows carry the page, and the prose under a label is kept to
    what fits without turning the menu into a document. */
 .settings-pane .sgroup { margin-bottom: calc(44px * var(--s)); }
 .settings-pane .sgroup > h3 {
   font-size: calc(19px * var(--s)); font-weight: 700; letter-spacing: 0.16em;
-  text-transform: uppercase; color: var(--theme-color-wall-ink2, var(--ink3)); margin-bottom: calc(6px * var(--s));
+  text-transform: uppercase; color: var(--theme-color-wall-ink2, var(--ink2)); margin-bottom: calc(6px * var(--s));
 }
 .settings-pane .sgroup > p.note {
-  color: var(--ink3); font-size: calc(18px * var(--s)); margin-bottom: calc(14px * var(--s));
+  color: var(--theme-color-ink2, var(--ink2)); font-size: calc(18px * var(--s)); margin-bottom: calc(14px * var(--s));
   max-width: calc(780px * var(--s));
   display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
 }
@@ -902,7 +1062,37 @@ body.booted .prows .mrow { animation: fadeIn 380ms ease backwards; animation-del
 
 /* The action list: one verb per full-width row. */
 .alist { display: flex; flex-direction: column; margin: calc(18px * var(--s)) 0 calc(6px * var(--s)); }
+.mbox.theme-picker { width: min(92vw, var(--modal-w)); }
+.theme-picker .alist { max-height: 58dvh; overflow-y: auto; padding: var(--ring-w); }
+.theme-picker .li { min-height: var(--touch-min, 44px); }
 .mbox.actions .mfoot, .mbox.check .mfoot { margin-top: calc(18px * var(--s)); }
+.mbox.card-action-dialog { width: min(92vw, var(--modal-w)); }
+.card-action-dialog .li, .card-action-dialog .cancel { min-height: max(44px, calc(56px * var(--s))); }
+.card-options {
+  position: absolute;
+  z-index: 4;
+  inset-inline-end: calc(8px * var(--s));
+  top: 50%;
+  transform: translateY(-50%);
+  display: grid;
+  place-items: center;
+  width: max(44px, calc(52px * var(--s)));
+  height: max(44px, calc(52px * var(--s)));
+  background: color-mix(in srgb, var(--surface) 94%, transparent);
+  color: var(--ink);
+  border: 1px solid var(--border);
+  border-radius: var(--r-button, var(--r-chip));
+}
+.card-options .ico { width: max(18px, calc(24px * var(--s))); height: auto; }
+.card-options:focus-visible { outline: var(--ring-w) solid var(--focus-ring); }
+.feature-art .card-options { pointer-events: auto; top: calc(8px * var(--s)); transform: none; }
+.card:has(.card-options), .feature-card:has(.card-options), .bb-thumb {
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+.search-history-head { display: flex; align-items: center; justify-content: space-between; gap: var(--gap); }
+.search-clear-history { min-height: 44px; font-size: max(13px, var(--t-meta)); }
 
 /* ----------------------------------------------------- reviewed source directory
    This is a directory, not another generic settings list: its cards make the origin, capability
@@ -1062,7 +1252,6 @@ body.booted .prows .mrow { animation: fadeIn 380ms ease backwards; animation-del
 /* The rail is the way out of the pane, so at laptop widths the two panes stay two
    panes rather than collapsing into the long page the rail replaced. */
 @media (max-width: 1100px) {
-  .settings-shell { grid-template-columns: calc(300px * var(--s)) minmax(0, 1fr); }
   .source-detail-facts { grid-template-columns: 1fr; }
 }
 @media (max-width: 680px) {
@@ -1079,57 +1268,130 @@ body.booted .prows .mrow { animation: fadeIn 380ms ease backwards; animation-del
      The screen itself is the scroller now, while the rail stays sticky at the nav edge. */
   .screen.settings {
     display: block;
+    scroll-padding-top: calc(var(--chrome-top) + var(--touch-min, 44px) + var(--theme-space-list-gap, 12px));
     overflow-x: hidden;
     overflow-y: auto;
     -webkit-overflow-scrolling: touch;
     overscroll-behavior-y: contain;
-    touch-action: pan-y;
+    touch-action: auto;
   }
-  .screen.settings .context-strip { display: none; }
   .settings-shell { display: block; }
+  .settings-section { animation: none; }
   .settings-rail {
-    position: sticky; top: var(--nav-h); z-index: 20;
+    position: sticky; top: calc(var(--chrome-top) + calc(2px * var(--s))); z-index: 20;
     flex-direction: row; flex-wrap: nowrap; align-items: center;
     overflow-x: auto; overflow-y: hidden; -webkit-overflow-scrolling: touch;
-    gap: calc(8px * var(--s));
+    overscroll-behavior-x: contain; scroll-snap-type: x proximity;
+    touch-action: pan-x;
+    gap: var(--theme-space-chip-gap, calc(8px * var(--s)));
+    /* Run-off at the end of the strip: seven sections fit three on a phone, and the last one has to be
+       scrollable whole rather than coming to rest under the edge. */
     padding: calc(8px * var(--s)) var(--gutter);
+    padding-right: calc(var(--gutter) + 20px * var(--s));
     margin: 0 0 calc(6px * var(--s));
-    background: linear-gradient(180deg, rgba(10, 10, 12, .96), rgba(10, 10, 12, .88));
+    /* This strip used to be painted with literal `rgba(10, 10, 12, .96)` and a literal `--border`, so every
+       pack got the same black band whatever its theme was — scenix-kids' yellow page had a grey bar laid
+       over it, and the console rail's navy band was an accident of the shell rather than its own scrim.
+       The band now comes from the pack's own tokens, and packs.css restates it where a pack's bar grammar
+       differs from this default. */
+    background: linear-gradient(180deg,
+      color-mix(in srgb, var(--theme-color-scrim-ink, var(--surface)) 96%, transparent),
+      color-mix(in srgb, var(--theme-color-scrim-ink, var(--surface)) 88%, transparent));
     backdrop-filter: blur(14px);
     -webkit-backdrop-filter: blur(14px);
-    border-bottom: 1px solid var(--border);
+    border-bottom: 1px solid var(--theme-color-list-stroke, var(--border));
     scrollbar-width: none;
+    /* Same affordance the top bar uses, and the same rule: js/strips.js tells the strip where it is, so an
+       edge only fades when a pill is actually clipped behind it. */
+    --strip-feather: 34px;
+    -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - var(--strip-feather)), rgba(0, 0, 0, 0));
+            mask-image: linear-gradient(90deg, #000 calc(100% - var(--strip-feather)), rgba(0, 0, 0, 0));
+  }
+  .settings-rail[data-strip="mid"] {
+    -webkit-mask-image: linear-gradient(90deg, rgba(0, 0, 0, 0), #000 var(--strip-feather),
+      #000 calc(100% - var(--strip-feather)), rgba(0, 0, 0, 0));
+            mask-image: linear-gradient(90deg, rgba(0, 0, 0, 0), #000 var(--strip-feather),
+      #000 calc(100% - var(--strip-feather)), rgba(0, 0, 0, 0));
+  }
+  .settings-rail[data-strip="end"] {
+    -webkit-mask-image: linear-gradient(90deg, rgba(0, 0, 0, 0), #000 var(--strip-feather));
+            mask-image: linear-gradient(90deg, rgba(0, 0, 0, 0), #000 var(--strip-feather));
+  }
+  .settings-rail[data-strip="only"] {
+    -webkit-mask-image: none;
+            mask-image: none;
   }
   .settings-rail::-webkit-scrollbar { display: none; }
   .settings-rail .sitem {
-    width: auto; flex: none; white-space: nowrap;
+    width: auto; flex: none; white-space: nowrap; scroll-snap-align: center;
+    min-height: var(--touch-min, 44px);
     gap: calc(8px * var(--s));
     padding: calc(9px * var(--s)) calc(14px * var(--s));
-    border: 1px solid var(--border); border-radius: 999px;
+    border: 1px solid transparent;
+    border-radius: var(--theme-radius-chip, 999px);
     font-size: calc(15px * var(--s));
+    /* The idle pill takes the pack's own chip fill rather than a shell default, and packs.css restates the
+       selected state in each pack's bar grammar (the console rail's lit plate is not the scene capsule's). */
+    background: var(--settings-tab-fill);
   }
   .settings-rail .sitem .ico { width: calc(20px * var(--s)); height: calc(20px * var(--s)); }
   .settings-pane {
     overflow: visible;
     padding: calc(14px * var(--s)) var(--gutter) calc(80px * var(--s));
   }
-  .settings-pane .pane-head { margin-bottom: calc(12px * var(--s)); }
+  /* The section name repeats the lit pill, so on a phone it is a line, not a title block. */
+  .settings-pane .pane-head {
+    gap: calc(10px * var(--s));
+    margin: 0 0 calc(10px * var(--s));
+  }
+  .settings-pane .pane-head .ico { width: calc(22px * var(--s)); height: calc(22px * var(--s)); }
+  .settings-pane .pane-head h2 { font-size: calc(21px * var(--s)); }
   .settings-pane .sgroup { margin-bottom: calc(26px * var(--s)); }
   .settings-pane .sgroup > h3 { font-size: calc(16px * var(--s)); }
-  .settings-pane .li { min-height: calc(54px * var(--s)); padding: calc(10px * var(--s)) calc(12px * var(--s)); }
-  .settings-pane .li .lname { font-size: calc(17px * var(--s)); }
+  .settings-pane .li {
+    min-height: max(var(--touch-min, 44px), calc(54px * var(--s)));
+    padding: calc(10px * var(--s)) calc(12px * var(--s));
+  }
+  .settings-pane .li .lname { font-size: max(15px, calc(18px * var(--s))); overflow-wrap: anywhere; }
   .settings-pane .li .note {
-    font-size: calc(13px * var(--s)); line-height: 1.35;
+    font-size: max(13px, calc(15px * var(--s))); line-height: 1.35;
     /* On a phone a one-line clamp turns every explanation into an ellipsis. Two lines is enough for
        the sentence a row carries, and the row grows instead of hiding the reason. */
     -webkit-line-clamp: 2;
   }
-  .settings-pane .li .lv { font-size: calc(13px * var(--s)); }
+  .settings-pane .li .lv {
+    font-size: max(13px, calc(15px * var(--s)));
+    max-width: min(40%, var(--theme-space-list-value-width, calc(300px * var(--s))));
+    overflow-wrap: anywhere;
+  }
   .settings-pane .li .chev .ico { width: calc(18px * var(--s)); height: calc(18px * var(--s)); }
   /* The wheel and checklist modals are authored for a 1920 canvas; on a phone they must fit the
      viewport instead of hanging off its edges. */
   .mbox.wheel, .mbox.check, .mbox.pin { width: min(92vw, calc(720px * var(--s))); max-height: 90vh; }
   .p9 .key { font-size: calc(26px * var(--s)); }
+}
+
+@media (max-width: 760px) {
+  .page-head.settings-head {
+    padding-top: calc(var(--chrome-top) + calc(8px * var(--s)));
+    padding-bottom: var(--theme-space-list-gap, calc(12px * var(--s)));
+  }
+  .page-head.settings-head h1 { font-size: max(22px, var(--t-h2)); }
+}
+
+/* Under 480 px a settings row is read as one line, not as a stack.
+   · `.li` is a wrapping flex row at every width (app.css), and at 390 px the value dropped off the end of it
+     onto a line of its own: one setting read as three lines — label, grey sentence, then the answer alone in
+     the bottom-right corner of the card. The row becomes a two-column grid so the fact and its value share
+     one line: label left, value right, both centred against the same baseline of the card.
+   */
+@media (max-width: 480px) {
+  .settings-pane .li:not(.act) {
+    display: grid; grid-template-columns: minmax(0, 1fr) fit-content(40%);
+    align-items: center; column-gap: calc(14px * var(--s));
+  }
+  .settings-pane .li:not(.act) > div { min-width: 0; }
+  .settings-pane .li:not(.act) .lv { max-width: none; margin-left: 0; justify-self: end; text-align: right; }
 }
 
 /* ==========================================================================

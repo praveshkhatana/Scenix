@@ -35,7 +35,7 @@ module.exports = {
   id: 'genres',
   title: 'Browse by category',
   card: 'genre',
-  order: 55,
+  order: 22,
   scope: 'all',
   max: 30,
 

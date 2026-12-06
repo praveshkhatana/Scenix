@@ -21,6 +21,6 @@ module.exports = {
   max: 30,
 
   build(ctx) {
-    return shelves.genreTitles(ctx, 'Family', { limit: 30 });
+    return shelves.genreTitles(ctx, 'Family', { limit: 60 });
   },
 };

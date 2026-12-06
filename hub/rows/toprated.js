@@ -14,14 +14,13 @@ module.exports = {
   card: 'poster',
   order: 26,
   scope: 'all',
-  max: 18,
+  max: 30,
 
   async build(ctx) {
     const items = await ctx.library();
     return (items || [])
       .filter((it) => it && (it.type === 'movie' || it.type === 'series'))
       .filter((it) => it.rating && Number(it.rating.value) >= 7.5)
-      .sort((a, b) => Number(b.rating.value) - Number(a.rating.value))
-      .slice(0, 40);
+      .sort((a, b) => Number(b.rating.value) - Number(a.rating.value));
   },
 };

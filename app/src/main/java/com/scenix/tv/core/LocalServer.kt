@@ -2,8 +2,11 @@ package com.scenix.tv.core
 
 import android.content.Context
 import android.content.res.AssetManager
+import android.util.Log
 import org.json.JSONArray
 import org.json.JSONObject
+import java.net.URLDecoder
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * The HTTP half of standalone mode. The native client speaks the `/app/v1` contract over HTTP exactly
@@ -17,6 +20,7 @@ import org.json.JSONObject
 class LocalServer private constructor(
     private val hub: LocalHub,
     assets: AssetManager,
+    private val context: android.content.Context,
 ) : LoopbackServer(
     assets,
     // Every interface, on a fixed port: a standalone TV is a hub for this house too, and typing
@@ -31,6 +35,18 @@ class LocalServer private constructor(
         val path = target.substringBefore('?')
         val query = queryOf(target)
 
+        // The media machinery runs before any other consideration: a request from another machine
+        // must not start this TV's playback, serve its files or feed its transcoder, and must not
+        // be forwarded to the paired hub with an attacker-chosen target either. The pairing surface
+        // the phone uses (web pages, the remote channel, the send-to-TV stream question, the
+        // Settings reads and PIN-gated writes) is unaffected — see core/LocalServerAccess.
+        if (LocalServerAccess.gate(res.fromLoopback, method, path) == LocalServerAccess.Verdict.DEVICE_ONLY) {
+            res.json(403, JSONObject()
+                .put("error", "this route runs this TV's own playback machinery and answers this TV only")
+                .put("deviceOnly", true))
+            return
+        }
+
         // A TV paired to a hub keeps the page and hands the data questions to that hub, so
         // `http://<this TV>:8787` and `http://<the hub>:8788` open the same household. The person on the
         // sofa has one address in their phone, not two, and whichever one they typed has to work.
@@ -39,6 +55,12 @@ class LocalServer private constructor(
             res.send(302, "text/html; charset=utf-8", ByteArray(0), mapOf("Location" to upstream + target))
             return
         }
+
+        val profileId = query["profile"] ?: query["profileId"]
+        val readsContent = path in PROFILE_CONTENT_ROUTES ||
+            path.startsWith("/app/v1/row/") || path.startsWith("/app/v1/meta/") ||
+            path.startsWith("/app/v1/stream/")
+        if (readsContent && !checkContentProfile(profileId, res)) return
 
         when {
             path == "/" || path == "/index.html" || path == "/remote" || path == "/remote/" ||
@@ -131,12 +153,12 @@ class LocalServer private constructor(
                 else res.json(200, JSONObject().put("ok", true).put("removed", out.opt("removed")))
             }
 
-            path == "/app/v1/home" -> res.json(200, hub.homeJson(query["profile"]))
+            path == "/app/v1/home" -> res.json(200, hub.homeJson(profileId))
 
             path.startsWith("/app/v1/row/") -> {
                 // Unwrapped, exactly as a hub answers one row: `{id, title, card, items}`.
                 val rowId = decode(path.removePrefix("/app/v1/row/"))
-                val row = hub.rowJson(rowId, query["profile"])
+                val row = hub.rowJson(rowId, profileId)
                 if (row == null) res.json(404, JSONObject().put("error", "no such row").put("rowId", rowId))
                 else res.json(200, row)
             }
@@ -145,7 +167,7 @@ class LocalServer private constructor(
                 // A hub answers a search with a flat list of items; this backend also has the shelf it
                 // grouped them into. Both are sent, so the same page reads either.
                 val term = query["q"] ?: ""
-                val found = hub.searchJson(term, query["profile"])
+                val found = hub.searchJson(term, profileId)
                 val flat = JSONArray()
                 found.optJSONArray("rows")?.let { rows ->
                     for (i in 0 until rows.length()) {
@@ -160,10 +182,67 @@ class LocalServer private constructor(
                 res.json(200, found.put("q", term).put("items", flat))
             }
 
+            // The surfaces a hub answers that this backend used to leave unrouted, so every screen that
+            // reaches them drew an error plate on a standalone TV. Each keeps the hub's response shape —
+            // the same page reads either backend — and where this TV holds no such data at all it answers
+            // honestly empty instead of failing.
+            path == "/app/v1/genre" && method == "GET" -> {
+                val genre = (query["name"] ?: query["genre"] ?: "").trim()
+                if (genre.isEmpty()) res.json(400, JSONObject().put("error", "genre name required"))
+                else res.json(200, hub.genreJson(genre, profileId))
+            }
+
+            path == "/app/v1/addon-catalog" && method == "GET" -> {
+                val shelf = hub.addonCatalogJson(
+                    query["addon"] ?: "", query["catalog"] ?: "", profileId,
+                )
+                if (shelf == null) res.json(404, JSONObject().put("error", "no such addon catalog"))
+                else res.json(200, shelf)
+            }
+
+            path == "/app/v1/live/channels" && method == "GET" ->
+                res.json(200, hub.liveChannelsJson(profileId, query["manage"] == "1"))
+
+            path == "/app/v1/community-addon-directory" && method == "GET" ->
+                res.json(200, hub.communityDirectoryJson(query["type"], query["q"]))
+
+            path.startsWith("/app/v1/community-addon-directory/") && method == "GET" ->
+                // The directory above holds no entries on this TV, so there is no opaque entry id to open;
+                // the hub's own words for that case answer here.
+                res.json(
+                    404,
+                    JSONObject()
+                        .put("error", "no such community source")
+                        .put("id", decode(path.removePrefix("/app/v1/community-addon-directory/"))),
+                )
+
+            path.startsWith("/app/v1/source-setups/") && method == "GET" ->
+                // A setup code is a session minted by a community install, which a standalone TV does not
+                // run; the hub's answer for a code it does not hold is the honest one here.
+                res.json(404, JSONObject().put("error", "setup code is unavailable or expired"))
+
             path.startsWith("/app/v1/meta/") -> {
-                val item = hub.metaJson(decode(path.removePrefix("/app/v1/meta/")), query["type"])
+                val item = hub.metaJson(decode(path.removePrefix("/app/v1/meta/")), query["type"], profileId)
                 if (item == null) res.json(404, JSONObject().put("error", "unknown title"))
                 else res.json(200, JSONObject().put("item", item))
+            }
+
+            path.startsWith("/app/v1/stream/") && method == "GET" -> {
+                // A browser or pairing client asks what a title can be watched from, without the TV's
+                // player session. This TV already owns that resolver — it is the one that found the seats
+                // this household played — so the answer comes from here rather than sending the caller to a
+                // hub that says it only exposes the local API. It runs `play` and nothing else, because a
+                // second stream lookup would mean a second decision about what this TV can play.
+                val wanted = decode(path.removePrefix("/app/v1/stream/"))
+                if (wanted.isBlank()) res.json(400, JSONObject().put("error", "identity required"))
+                else servePlayAnswer(
+                    res,
+                    hub.streamJson(
+                        wanted, query["type"], profileId,
+                        query["season"]?.toIntOrNull() ?: 0, query["episode"]?.toIntOrNull() ?: 0,
+                    ),
+                    wanted,
+                )
             }
 
             path == "/app/v1/play" || path == "/app/v1/switch" -> {
@@ -172,21 +251,8 @@ class LocalServer private constructor(
                 // addons again and answers in the same shape.
                 val o = parse(body)
                 if (o == null) res.json(400, JSONObject().put("error", "body must be JSON"))
-                else {
-                    val answered = hub.playJson(o)
-                    if (!answered.has("identity")) answered.put("identity", o.optString("identity", ""))
-                    // A local torrent answer is a path this server owns. Make it absolute for the page
-                    // and the native player, which do not share this server's base URL otherwise.
-                    val u = answered.optString("url", "")
-                    if (u.startsWith("/app/v1/torrent/") || u.startsWith("/app/v1/local/")) {
-                        answered.put("url", "http://127.0.0.1:$port$u")
-                    }
-                    val code = when {
-                        !answered.has("error") -> 200
-                        answered.optBoolean("warming") -> 503
-                        else -> 409
-                    }
-                    res.json(code, answered)
+                else if (checkContentProfile(o.optString("profile").ifBlank { o.optString("profileId") }, res)) {
+                    servePlayAnswer(res, hub.playJson(o), o.optString("identity", ""))
                 }
             }
 
@@ -216,19 +282,34 @@ class LocalServer private constructor(
                 } else res.json(200, hub.listJson(query["profile"] ?: query["profileId"]))
             }
 
+            path == "/app/v1/reaction" -> {
+                val o = parse(body)
+                if (o == null) res.json(400, JSONObject().put("error", "body must be JSON"))
+                else res.json(200, hub.reactionJson(o))
+            }
+
+            path == "/app/v1/seen" -> {
+                val o = parse(body)
+                if (o == null) res.json(400, JSONObject().put("error", "body must be JSON"))
+                else res.json(200, hub.seenJson(o))
+            }
+
             path == "/app/v1/prefs" -> {
                 val o = parse(body)
                 when {
-                    method == "POST" && o != null -> res.json(
-                        200,
-                        hub.setPrefsJson(o, query["profile"] ?: o.optString("profile", "").ifBlank { null }),
-                    )
+                    method == "POST" && o != null -> {
+                        val id = profileId ?: o.optString("profile").ifBlank { o.optString("profileId") }
+                            .takeIf { it.isNotBlank() }
+                        if (checkContentProfile(id, res)) res.json(200, hub.setPrefsJson(o, id))
+                    }
                     method == "POST" -> res.json(400, JSONObject().put("error", "body must be JSON"))
-                    else -> res.json(200, hub.prefsJson(query["profile"]))
+                    else -> res.json(200, hub.prefsJson(profileId))
                 }
             }
 
-            path == "/app/v1/theme" -> res.json(200, hub.themeJson())
+            path == "/app/v1/theme" -> {
+                if (checkContentProfile(profileId, res)) res.json(200, hub.themeJson(profileId))
+            }
 
             path == "/app/v1/settings/unlock" && method == "POST" -> {
                 val bodyObject = parse(body)
@@ -320,6 +401,59 @@ class LocalServer private constructor(
                 }
             }
 
+            // The four add-on control shapes a hub serves, over loopback: what one source's configuration
+            // is, what setting it would do, what the installed sources can discover, and how each source is
+            // behaving right now. Same paths, same keys, same honest refusals — the phone front end runs
+            // unchanged against either backend.
+            path == "/app/v1/addons/shelf" && method == "GET" ->
+                res.json(200, JSONObject().put("shelf", hub.shelfJson()))
+
+            path == "/app/v1/addons/discover" && method == "GET" ->
+                res.json(
+                    200,
+                    JSONObject()
+                        .put("addons", hub.discoverAddonsJson(
+                            query["q"] ?: "",
+                            (query["limit"]?.toIntOrNull() ?: 12).coerceIn(1, 50),
+                        ))
+                        .put("curated", false),
+                )
+
+            path.startsWith("/app/v1/addons/") && path.endsWith("/configure") && method == "GET" -> {
+                val which = decode(path.removePrefix("/app/v1/addons/").removeSuffix("/configure"))
+                val reveal = query["reveal"] == "1" || query["reveal"].orEmpty().equals("true", ignoreCase = true)
+                val info = hub.addonConfigureJson(which, reveal)
+                if (info == null) res.json(404, JSONObject().put("error", "no such addon").put("id", which))
+                else res.json(200, JSONObject().put("addon", info))
+            }
+
+            path.startsWith("/app/v1/addons/") && path.endsWith("/configure") && method == "POST" -> {
+                if (!requireAdminSession(res)) return
+                val which = decode(path.removePrefix("/app/v1/addons/").removeSuffix("/configure"))
+                val o = parse(body)
+                // `options` is what the configure page sends; `config` is the older spelling the hub also
+                // accepts. An explicit empty string means "take the options off", so absence is the only 400.
+                val given = when {
+                    o == null -> null
+                    o.has("options") -> o.opt("options")
+                    o.has("config") -> o.opt("config")
+                    else -> null
+                }
+                if (given == null) {
+                    res.json(400, JSONObject()
+                        .put("error", "send the options to set, or an empty string to clear them"))
+                    return
+                }
+                val out = hub.setAddonConfig(which, given.toString())
+                if (!out.optBoolean("ok", false)) {
+                    res.json(out.optInt("status", 500), out.put("id", which))
+                } else {
+                    // setAddonConfig already re-mounted the source; a hub invalidates its row caches at the
+                    // same moment, and this backend has none — its cache is the on-device add-on answers.
+                    res.json(200, out)
+                }
+            }
+
             path.startsWith("/app/v1/addons/") && method == "POST" -> {
                 if (!requireAdminSession(res)) return
                 val rest = path.removePrefix("/app/v1/addons/")
@@ -401,11 +535,40 @@ class LocalServer private constructor(
 
             path.startsWith("/app/v1/torrent/") -> torrent(res, method, path)
 
+            path.startsWith("/app/v1/transcode/") -> {
+                // Standalone-mode HEVC→H.264 transcoding: the answer carries a /app/v1/transcode/<url-encoded>
+                // address when the screen cannot decode the copy's native codec. ffmpeg re-encodes video to
+                // H.264 in fragmented MP4 and pipes it out; audio is copied when MP4 can carry it.
+                if (method != "GET") {
+                    res.json(405, JSONObject().put("error", "method not allowed"))
+                    return
+                }
+                val encoded = path.removePrefix("/app/v1/transcode/")
+                val sourceUrl = java.net.URLDecoder.decode(encoded, "UTF-8")
+                // The route runs on this TV only (the gate above); this wall is the second one, for the
+                // copy the play resolver chose: a public source or a file this TV minted, never the
+                // household's own network probed through ffmpeg. Self-minted relative paths come back
+                // as their loopback address, which is also what lets a torrent-prepared HEVC copy be
+                // transcoded at all — the old http(s) prefix check refused it and answered 400.
+                val resolved = TranscodeAllowlist.check(sourceUrl, port)
+                if (resolved == null) {
+                    res.json(403, JSONObject().put("error", TranscodeAllowlist.refusal()))
+                    return
+                }
+                transcodeStream(res, resolved)
+            }
+
             else -> notFound(res, path)
         }
     }
 
-    /** Mirror the Hub's lock gate without turning an unlocked standalone TV into a new setup step. */
+    private fun checkContentProfile(id: String?, res: Res): Boolean {
+        if (id.isNullOrEmpty() || hub.hasProfileId(id)) return true
+        res.json(404, JSONObject().put("error", "Choose a profile to continue").put("code", "profile-not-found"))
+        return false
+    }
+
+    /** Mirror the Hub's household lock on standalone. */
     private fun requireAdminSession(res: Res): Boolean {
         if (!hub.settingsLockActive() || hub.hasAdminSession(res.headers)) return true
         res.json(403, JSONObject()
@@ -413,6 +576,28 @@ class LocalServer private constructor(
             .put("gate", "settings-lock")
             .put("sessionRequired", true))
         return false
+    }
+
+    /**
+     * How this server answers a stream resolution — the player's POST and the browser-facing GET share it,
+     * including which status code each outcome carries. `identity` is only a backfill for the cases where the
+     * resolver bailed out before it stamped one on the answer.
+     */
+    private fun servePlayAnswer(res: Res, answered: JSONObject, identity: String = "") {
+        if (!answered.has("identity") && identity.isNotBlank()) answered.put("identity", identity)
+        // A local torrent answer is a path this server owns. Make it absolute for the page
+        // and the native player, which do not share this server's base URL otherwise.
+        val u = answered.optString("url", "")
+        if (u.startsWith("/app/v1/torrent/") || u.startsWith("/app/v1/local/")) {
+            answered.put("url", "http://127.0.0.1:$port$u")
+        }
+        val code = when {
+            !answered.has("error") -> 200
+            answered.optBoolean("droppedByRule") -> 403
+            answered.optBoolean("warming") -> 503
+            else -> 409
+        }
+        res.json(code, answered)
     }
 
     /**
@@ -486,8 +671,19 @@ class LocalServer private constructor(
         if (hash.isBlank() || fileId == null) {
             return res.json(400, JSONObject().put("error", "torrent and file are required"))
         }
-        val opened = TorrentEngine.find(hash, fileId)
-            ?: return res.json(404, JSONObject().put("error", "torrent not prepared").put("hash", hash))
+        var opened = TorrentEngine.find(hash, fileId)
+        if (opened == null) {
+            // This address outlives the process that minted it: the player keeps the URL across a pause, a
+            // crash, an app update and a resume tomorrow. The in-memory registry does not, while the swarm
+            // and most of the cached pieces do. Answering 404 at an address the screen is still holding is
+            // what made a resumed film look broken, so re-resolve the magnet remembered for this hash —
+            // normally instant, because the pieces are already on disk.
+            opened = TorrentEngine.reopen(hash)?.let { TorrentEngine.find(it.hash, it.fileId) }
+                ?: return res.json(404, JSONObject()
+                    .put("error", "torrent not prepared")
+                    .put("hash", hash)
+                    .put("detail", "this TV no longer has this copy open, and the swarm could not be found again"))
+        }
         val size = opened.prepared.size
         var start = 0L
         var end = size - 1
@@ -534,6 +730,40 @@ class LocalServer private constructor(
         res.end()
     }
 
+    /**
+     * Standalone-mode transcoding: ffmpeg re-encodes `sourceUrl` to H.264 fragmented MP4 and pipes
+     * it to this HTTP response. Mirrors `hub/core/remux.js` `tc=1`. The client sees an ordinary
+     * seekable HTTP address; ffmpeg dies when the connection closes.
+     */
+    private fun transcodeStream(res: Res, sourceUrl: String) {
+        // Write the HTTP head first with no Content-Length (stream length is unknown — the
+        // connection close signals end of body, same as a hub's progressive MP4 answer).
+        res.begin(200, "video/mp4", -1, extra = mapOf("X-Transcoded" to "h264"))
+
+        // Block this route handler until the client disconnects or ffmpeg finishes. The socket
+        // stays open for the duration of the transcode; LoopbackServer closes it when route()
+        // returns. This ties up one pool thread per transcode — acceptable for single-playback TV.
+        val latch = java.util.concurrent.CountDownLatch(1)
+        val cancel = AtomicBoolean(false)
+        val sessionId = VideoTranscoder.get(context).transcode(
+            sourceUrl, res.output(), cancel,
+            onWriteFailed = { cancel.set(true); latch.countDown() },
+            onComplete = { latch.countDown() }
+        )
+        res.onClose {
+            cancel.set(true)
+            latch.countDown()
+        }
+
+        try { latch.await() } catch (_: InterruptedException) {}
+        cancel.set(true)
+
+        // Redacted, not raw: a copy's address may carry a debrid token in its path, and this line
+        // lands in a logcat any other app on the TV can read. The session id stays, so a stuck
+        // transcode can still be matched to the press that asked for it.
+        Log.i("ScenixLocalServer", "transcode session=$sessionId source=${AddonConfig.redactUrl(sourceUrl)} done")
+    }
+
     private fun Long?.orZero(): Long = this ?: 0L
 
     private fun addonErrorCode(error: String): Int = when (error) {
@@ -544,6 +774,10 @@ class LocalServer private constructor(
 
 
     companion object {
+        private val PROFILE_CONTENT_ROUTES = setOf(
+            "/app/v1/home", "/app/v1/search", "/app/v1/genre", "/app/v1/addon-catalog",
+            "/app/v1/live/channels", "/app/v1/prefs",
+        )
         private const val TORRENT_CHUNK = 256 * 1024
         private const val LOCAL_CHUNK = 128 * 1024
 
@@ -566,7 +800,7 @@ class LocalServer private constructor(
             synchronized(this) {
                 instance?.let { return it.port }
                 val s = try {
-                    LocalServer(LocalHub.get(context), context.assets)
+                    LocalServer(LocalHub.get(context), context.assets, context)
                 } catch (t: Throwable) {
                     // The screens fall back to the paired hub when this answers 0; leave a record of
                     // why the TV's own server did not start, or the fallback looks like a config bug.

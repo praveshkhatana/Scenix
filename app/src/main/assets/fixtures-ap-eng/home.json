@@ -1,0 +1,477 @@
+{
+  "_note": [
+    "Audio-preference proof data, not a demo library. Three copies of one invented title whose audio",
+    "streams disagree with each other: Hindi is the second stream in the 720p file, the first in the",
+    "1080p file, and absent from the Tamil file. A Quality press between them therefore catches any",
+    "player that carries a row id (or a position) across copies, because the same language lives under",
+    "different numbers in each. The clip URLs name the device's own loopback address:",
+    "scripts/audio-pref-proof.mjs forwards that port to a clip server on this host (`adb reverse`, which some emulator images also need for the loopback form to leave the device at all),",
+    "so no single machine's address is baked into what ships."
+  ],
+  "rows": [
+    {
+      "id": "audio-pref-proof",
+      "title": "Audio preference proof",
+      "card": "poster",
+      "items": [
+        {
+          "identity": "ap-copy-720",
+          "title": "Two Languages (720p copy)",
+          "type": "movie",
+          "year": 2026,
+          "languages": [
+            "hin",
+            "eng"
+          ]
+        },
+        {
+          "identity": "ap-copy-1080",
+          "title": "Two Languages (1080p copy)",
+          "type": "movie",
+          "year": 2026,
+          "languages": [
+            "hin",
+            "eng"
+          ]
+        },
+        {
+          "identity": "ap-copy-tamil",
+          "title": "One Language (Tamil only)",
+          "type": "movie",
+          "year": 2026,
+          "languages": [
+            "tam"
+          ]
+        }
+      ]
+    }
+  ],
+  "play": {
+    "ap-copy-720": {
+      "url": "http://127.0.0.1:8123/ap-720.mkv",
+      "kind": "",
+      "title": "Two Languages (720p copy)",
+      "durationMs": 45000,
+      "why": [
+        "the 720p file calls its English stream default and carries Hindi second"
+      ],
+      "picked": {
+        "id": "ap-720",
+        "label": "720p · English flagged default, Hindi second",
+        "provider": "fixture",
+        "band": "720p",
+        "grade": "web",
+        "gradeName": "WEB",
+        "gradeRank": 5,
+        "resolution": "1280x720",
+        "sizeBytes": 1877812,
+        "seeders": 420,
+        "peers": 420,
+        "why": "Fixture copy · English flagged default, Hindi second"
+      },
+      "alternatives": [
+        {
+          "id": "ap-1080",
+          "label": "1080p · Hindi first, English flagged default",
+          "provider": "fixture",
+          "band": "1080p",
+          "grade": "bluray",
+          "gradeName": "BLURAY",
+          "gradeRank": 6,
+          "resolution": "1920x1080",
+          "peers": 380,
+          "seeders": 380,
+          "sizeBytes": 2397859,
+          "why": "Fixture copy · Hindi first, English flagged default"
+        },
+        {
+          "id": "ap-tamil",
+          "label": "1080p · Tamil only",
+          "provider": "fixture",
+          "band": "1080p",
+          "grade": "web",
+          "gradeName": "WEB",
+          "gradeRank": 5,
+          "resolution": "1920x1080",
+          "peers": 110,
+          "seeders": 110,
+          "sizeBytes": 1841132,
+          "why": "Fixture copy · Tamil only"
+        }
+      ],
+      "audioTracks": [
+        {
+          "id": "a:1",
+          "language": "eng",
+          "codec": "aac",
+          "label": "ENGLISH_TONE",
+          "default": true
+        },
+        {
+          "id": "a:2",
+          "language": "hin",
+          "codec": "aac",
+          "label": "HINDI_TONE"
+        }
+      ],
+      "selectedAudio": "a:1",
+      "audioOptions": [
+        {
+          "kind": "track",
+          "id": "a:1",
+          "language": "eng",
+          "name": "English",
+          "codec": "aac"
+        },
+        {
+          "kind": "track",
+          "id": "a:2",
+          "language": "hin",
+          "name": "Hindi",
+          "codec": "aac"
+        }
+      ],
+      "quality": {
+        "current": null,
+        "auto": true,
+        "asked": "auto",
+        "unavailable": false,
+        "offered": [
+          {
+            "band": "1080p",
+            "name": "1080p",
+            "count": 2
+          },
+          {
+            "band": "720p",
+            "name": "720p",
+            "count": 1
+          }
+        ],
+        "copies": 3
+      },
+      "subtitleTracks": [
+        {
+          "id": "s:1",
+          "language": "eng",
+          "title": "ENGLISH_SUB",
+          "default": true
+        },
+        {
+          "id": "s:2",
+          "language": "hin",
+          "title": "HINDI_SUB",
+          "default": false
+        }
+      ],
+      "selectedSub": "s:1"
+    },
+    "ap-720": {
+      "$ref": "ap-copy-720",
+      "quality": {
+        "current": null,
+        "auto": true,
+        "asked": "auto",
+        "unavailable": false,
+        "offered": [
+          {
+            "band": "1080p",
+            "name": "1080p",
+            "count": 2
+          },
+          {
+            "band": "720p",
+            "name": "720p",
+            "count": 1
+          }
+        ],
+        "copies": 1
+      },
+      "subtitleTracks": [
+        {
+          "id": "s:1",
+          "language": "eng",
+          "title": "ENGLISH_SUB",
+          "default": true
+        },
+        {
+          "id": "s:2",
+          "language": "hin",
+          "title": "HINDI_SUB",
+          "default": false
+        }
+      ],
+      "selectedSub": "s:1"
+    },
+    "ap-copy-1080": {
+      "url": "http://127.0.0.1:8123/ap-1080.mkv",
+      "kind": "",
+      "title": "Two Languages (1080p copy)",
+      "durationMs": 45000,
+      "why": [
+        "the same title one Quality step away, with the streams numbered the other way round"
+      ],
+      "picked": {
+        "id": "ap-1080",
+        "label": "1080p · Hindi first, English flagged default",
+        "provider": "fixture",
+        "band": "1080p",
+        "grade": "bluray",
+        "gradeName": "BLURAY",
+        "gradeRank": 6,
+        "resolution": "1920x1080",
+        "sizeBytes": 2397859,
+        "seeders": 380,
+        "peers": 380,
+        "why": "Fixture copy · Hindi first, English flagged default"
+      },
+      "alternatives": [
+        {
+          "id": "ap-720",
+          "label": "720p · English flagged default, Hindi second",
+          "provider": "fixture",
+          "band": "720p",
+          "grade": "web",
+          "gradeName": "WEB",
+          "gradeRank": 5,
+          "resolution": "1280x720",
+          "peers": 420,
+          "seeders": 420,
+          "sizeBytes": 1877812,
+          "why": "Fixture copy · English flagged default, Hindi second"
+        },
+        {
+          "id": "ap-tamil",
+          "label": "1080p · Tamil only",
+          "provider": "fixture",
+          "band": "1080p",
+          "grade": "web",
+          "gradeName": "WEB",
+          "gradeRank": 5,
+          "resolution": "1920x1080",
+          "peers": 110,
+          "seeders": 110,
+          "sizeBytes": 1841132,
+          "why": "Fixture copy · Tamil only"
+        }
+      ],
+      "audioTracks": [
+        {
+          "id": "a:1",
+          "language": "hin",
+          "codec": "aac",
+          "label": "HINDI_TONE"
+        },
+        {
+          "id": "a:2",
+          "language": "eng",
+          "codec": "aac",
+          "label": "ENGLISH_TONE",
+          "default": true
+        }
+      ],
+      "selectedAudio": "a:2",
+      "audioOptions": [
+        {
+          "kind": "track",
+          "id": "a:1",
+          "language": "hin",
+          "name": "Hindi",
+          "codec": "aac"
+        },
+        {
+          "kind": "track",
+          "id": "a:2",
+          "language": "eng",
+          "name": "English",
+          "codec": "aac"
+        }
+      ],
+      "quality": {
+        "current": null,
+        "auto": true,
+        "asked": "auto",
+        "unavailable": false,
+        "offered": [
+          {
+            "band": "1080p",
+            "name": "1080p",
+            "count": 2
+          },
+          {
+            "band": "720p",
+            "name": "720p",
+            "count": 1
+          }
+        ],
+        "copies": 3
+      },
+      "subtitleTracks": [
+        {
+          "id": "s:1",
+          "language": "hin",
+          "title": "HINDI_SUB",
+          "default": false
+        },
+        {
+          "id": "s:2",
+          "language": "eng",
+          "title": "ENGLISH_SUB",
+          "default": true
+        }
+      ],
+      "selectedSub": "s:2"
+    },
+    "ap-1080": {
+      "$ref": "ap-copy-1080",
+      "quality": {
+        "current": null,
+        "auto": true,
+        "asked": "auto",
+        "unavailable": false,
+        "offered": [
+          {
+            "band": "1080p",
+            "name": "1080p",
+            "count": 2
+          },
+          {
+            "band": "720p",
+            "name": "720p",
+            "count": 1
+          }
+        ],
+        "copies": 1
+      },
+      "subtitleTracks": [
+        {
+          "id": "s:1",
+          "language": "hin",
+          "title": "HINDI_SUB",
+          "default": false
+        },
+        {
+          "id": "s:2",
+          "language": "eng",
+          "title": "ENGLISH_SUB",
+          "default": true
+        }
+      ],
+      "selectedSub": "s:2"
+    },
+    "ap-copy-tamil": {
+      "url": "http://127.0.0.1:8123/ap-tamil.mkv",
+      "kind": "",
+      "title": "One Language (Tamil only)",
+      "durationMs": 45000,
+      "why": [
+        "no copy of this invented title speaks Hindi or English"
+      ],
+      "picked": {
+        "id": "ap-tamil",
+        "label": "1080p · Tamil only",
+        "provider": "fixture",
+        "band": "1080p",
+        "grade": "web",
+        "gradeName": "WEB",
+        "gradeRank": 5,
+        "resolution": "1920x1080",
+        "sizeBytes": 1841132,
+        "seeders": 110,
+        "peers": 110,
+        "why": "Fixture copy · Tamil only"
+      },
+      "alternatives": [
+        {
+          "id": "ap-720",
+          "label": "720p · English flagged default, Hindi second",
+          "provider": "fixture",
+          "band": "720p",
+          "grade": "web",
+          "gradeName": "WEB",
+          "gradeRank": 5,
+          "resolution": "1280x720",
+          "peers": 420,
+          "seeders": 420,
+          "sizeBytes": 1877812,
+          "why": "Fixture copy · English flagged default, Hindi second"
+        },
+        {
+          "id": "ap-1080",
+          "label": "1080p · Hindi first, English flagged default",
+          "provider": "fixture",
+          "band": "1080p",
+          "grade": "bluray",
+          "gradeName": "BLURAY",
+          "gradeRank": 6,
+          "resolution": "1920x1080",
+          "peers": 380,
+          "seeders": 380,
+          "sizeBytes": 2397859,
+          "why": "Fixture copy · Hindi first, English flagged default"
+        }
+      ],
+      "audioTracks": [
+        {
+          "id": "a:1",
+          "language": "tam",
+          "codec": "aac",
+          "label": "TAMIL_TONE",
+          "default": true
+        }
+      ],
+      "selectedAudio": "a:1",
+      "audioOptions": [
+        {
+          "kind": "track",
+          "id": "a:1",
+          "language": "tam",
+          "name": "Tamil",
+          "codec": "aac"
+        }
+      ],
+      "quality": {
+        "current": null,
+        "auto": true,
+        "asked": "auto",
+        "unavailable": false,
+        "offered": [
+          {
+            "band": "1080p",
+            "name": "1080p",
+            "count": 2
+          },
+          {
+            "band": "720p",
+            "name": "720p",
+            "count": 1
+          }
+        ],
+        "copies": 3
+      }
+    },
+    "ap-tamil": {
+      "$ref": "ap-copy-tamil",
+      "quality": {
+        "current": null,
+        "auto": true,
+        "asked": "auto",
+        "unavailable": false,
+        "offered": [
+          {
+            "band": "1080p",
+            "name": "1080p",
+            "count": 2
+          },
+          {
+            "band": "720p",
+            "name": "720p",
+            "count": 1
+          }
+        ],
+        "copies": 1
+      }
+    }
+  },
+  "subs": {}
+}

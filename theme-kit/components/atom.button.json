@@ -17,7 +17,7 @@
     "icon": {
       "type": "enum",
       "default": "none",
-      "enum": ["none", "play", "plus", "check", "close", "settings", "chevron"]
+      "enum": ["none", "play", "plus", "check", "close", "settings", "chevron", "back", "refresh", "film"]
     },
     "wide": {
       "type": "boolean",

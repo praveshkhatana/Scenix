@@ -26,7 +26,7 @@
  * A certificate is a FACT; what to do when there is none is a POLICY. So a record stores only facts
  * (the boards, the genres, the adult flag) plus the tier they score to, and `know()` applies the policy
  * at read time: the strictest board wins when a board answered, otherwise the inferred tier from cheap
- * signals (which row the title came from, its genres, its runtime), otherwise UNRATED. `defaulted: true`
+ * signals (its genres and runtime), otherwise UNRATED. `defaulted: true`
  * says out loud that the number is a policy default and not something a board said.
  */
 const fs = require('fs');
@@ -135,11 +135,8 @@ const PRIVATE_DIR = /^(private|adult|xxx|18\+|explicit)\b/i; // a media/ folder 
  * the cheap signals that carry no network cost, and the same genre words rules/kids_allowlist.js uses,
  * so the two rules cannot disagree about what "children's content" means.
  */
-const YOUNG_GENRES = ['Animation', 'Family', 'Kids', 'Children', 'Cartoon'];
+const YOUNG_GENRES = ['Family', 'Kids', 'Children'];
 const ADULT_HINT_GENRES = ['Horror', 'Crime', 'Thriller', 'War', 'Mystery'];
-// rows/kids_*.js stamp their own id into _addons (the one field merge.dedupe carries across sources),
-// which is how a rule can tell "this came from the shelf a parent curated" from "this came from search".
-const KIDS_CATALOG_MARK = /^catalog:/;
 
 /* ------------------------------------------------------------------ plumbing */
 const TIMEOUT_MS = Number(process.env.RATINGS_TIMEOUT_MS || 6000);
@@ -818,51 +815,25 @@ function heuristic(item, opts = {}) {
 }
 
 /**
- * The tier for a title NO board rated, from signals the hub already has. This is deliberately a separate
- * concept from UNRATED: "no board spoke" is not the same as "this is adult".
- *
- *   - an item that arrived through a shelf curated for children (the row stamped `catalog:<id>`) is not
- *     hidden from the child the shelf was built for; a young genre on it makes it tier 0, anything else
- *     still keeps a teen floor;
- *   - a children's genre anywhere (Animation/Family/Kids) with no adult genre on it is children's
- *     content, with a soft floor that a long feature raises a little;
- *   - an adult genre and no children's genre keeps the conservative adult default — visible to the
- *     adults, invisible to the kids, exactly as before;
- *   - anything else has no opinion, and UNRATED still applies.
- *
- * Never returns tier 3, so an inference can never hide a title from an adult.
+ * Infer an age floor when an unrated title is explicitly filed for families or children.
+ * A general Animation/Cartoon genre or placement on an automatically built shelf cannot
+ * establish who a title was made for, and an adult genre rules out inference.
  */
-function inferTier(item, opts = {}) {
-  if (!item) return null;
-  if (item.type !== 'movie' && item.type !== 'series') return null; // a channel or a file has no rating to infer
-  const genres = (Array.isArray(item.genres) ? item.genres : []).map((g) => String(g));
+function inferTier(item) {
+  if (!item || (item.type !== 'movie' && item.type !== 'series')) return null;
+  const genres = Array.isArray(item.genres) ? item.genres : [];
+  if (genres.some((g) => ADULT_HINT_GENRES.includes(g))) return null;
   const young = genres.filter((g) => YOUNG_GENRES.includes(g));
-  const hard = genres.filter((g) => ADULT_HINT_GENRES.includes(g));
-  const from = Array.isArray(item._addons) ? item._addons : [];
-  const curatedForKids = from.some((id) => KIDS_CATALOG_MARK.test(String(id)));
-  const runtimeMin = Number.isFinite(item.durationMs) && item.durationMs > 0 ? item.durationMs / 60000 : null;
+  if (!young.length) return null;
 
-  if (hard.length && !young.length) {
-    return { tier: UNRATED.tier, minAge: UNRATED.minAge, inferred: true, because: `inferred: no board, and it is filed as ${hard[0]}` };
-  }
-  if (young.length && hard.length) {
-    return { tier: 1, minAge: 13, inferred: true, because: `inferred: ${young[0]} but also ${hard[0]}, and no board rated it` };
-  }
-  if (curatedForKids) {
-    return young.length
-      ? { tier: 0, minAge: 0, inferred: true, because: `inferred: it is on the kids shelf and filed as ${young[0]}` }
-      : { tier: 1, minAge: 13, inferred: true, because: 'inferred: it is on a kids shelf, but nothing says it is for young children' };
-  }
-  if (young.length) {
-    const long = runtimeMin != null && runtimeMin > 150;
-    return {
-      tier: 0,
-      minAge: long ? 12 : 7,
-      inferred: true,
-      because: `inferred: filed as ${young.join('/')}, no board rated it${long ? ' and it runs long' : ''}`,
-    };
-  }
-  return null; // no cheap signal speaks: UNRATED applies
+  const clearlyForKids = young.some((g) => g === 'Kids' || g === 'Children');
+  const long = Number.isFinite(item.durationMs) && item.durationMs > 150 * 60000;
+  return {
+    tier: 0,
+    minAge: clearlyForKids ? 0 : (long ? 12 : 7),
+    inferred: true,
+    because: `inferred: filed as ${young.join('/')}, no board rated it`,
+  };
 }
 
 /**
@@ -884,7 +855,7 @@ function know(identity, item, opts = {}) {
   }
   const h = heuristic(item, opts);
   if (h) return { tier: h.tier, minAge: h.minAge, maturity: (facts && facts.maturity) || null, from: h.because, defaulted: false, record: rec };
-  const inf = inferTier(item, opts);
+  const inf = inferTier(item);
   if (inf) {
     return {
       tier: inf.tier, minAge: inf.minAge,

@@ -15,7 +15,7 @@
 
 import { el, clear } from '/ui/js/dom.js';
 import * as focus from '/ui/js/focus.js';
-import { api } from '/ui/js/api.js';
+import { api, apiBase } from '/ui/js/api.js';
 import { returnMemoryFor } from '/ui/js/state.js';
 import { cardFor } from '/ui/js/plugins.js';
 import { setTypingTarget, pushHandler, popHandler } from '/ui/js/input.js';
@@ -24,19 +24,19 @@ import { entryField } from '/ui/js/keyboard.js';
 const DEBOUNCE_MS = 280;
 const RECENT_KEY = 'scenix.search.recent';
 
-function recent() {
+function recent(key) {
   try {
-    const raw = localStorage.getItem(RECENT_KEY);
+    const raw = localStorage.getItem(key);
     const list = raw ? JSON.parse(raw) : [];
     return Array.isArray(list) ? list.filter((x) => typeof x === 'string' && x.trim()).slice(0, 6) : [];
   } catch (e) { return []; }
 }
-function remember(q) {
+function remember(key, q) {
   const word = String(q || '').trim();
   if (!word) return;
   try {
-    const list = [word, ...recent().filter((x) => x.toLowerCase() !== word.toLowerCase())].slice(0, 6);
-    localStorage.setItem(RECENT_KEY, JSON.stringify(list));
+    const list = [word, ...recent(key).filter((x) => x.toLowerCase() !== word.toLowerCase())].slice(0, 6);
+    localStorage.setItem(key, JSON.stringify(list));
   } catch (e) { /* private mode */ }
 }
 
@@ -44,6 +44,7 @@ export function screen(ctx, arg) {
   const tv = !!window.Scenix;
   const root = el('div', { class: 'screen search' });
   const profile = ctx.profile || {};
+  const historyKey = `${RECENT_KEY}.${encodeURIComponent(apiBase())}.${encodeURIComponent(profile.id || 'default')}`;
   const rowId = typeof arg === 'string' && arg.startsWith('row:') ? arg.slice(4) : null;
 
   const rail = el('div', { class: 'search-rail' });
@@ -74,9 +75,9 @@ export function screen(ctx, arg) {
 
   const empty = el('div', { class: 'search-empty' },
     el('div', { class: 'big', text: 'Find something to watch' }),
-    el('p', { text: 'Type a title, an actor, a language or a mood. Search reads this hub only.' }));
+    el('p', { text: 'Search by title, actor, language or mood.' }));
   if (!tv) rail.appendChild(suggestions);
-  else empty.appendChild(suggestions);
+  else results.appendChild(suggestions);
   results.appendChild(empty);
   const grid = el('div', { class: 'grid' });
   results.appendChild(grid);
@@ -89,18 +90,33 @@ export function screen(ctx, arg) {
 
   function paintSuggestions() {
     clear(suggestions);
-    const words = recent();
-    if (!words.length) {
-      suggestions.appendChild(el('p', { class: 'note',
-        text: 'Search reads this hub only — nothing leaves your network.' }));
-      return;
-    }
-    suggestions.appendChild(el('p', { class: 'note', text: 'Recent' }));
+    const words = recent(historyKey);
+    if (!words.length) return;
+    const clearHistory = el('button', {
+      class: 'btn line search-clear-history', type: 'button', tabindex: '0',
+      text: 'Clear history', 'aria-label': 'Clear search history',
+      onclick: () => {
+        try {
+          localStorage.removeItem(historyKey);
+        } catch (e) {
+          ctx.toast('Search history could not be cleared.');
+          return;
+        }
+        if (timers) { clearTimeout(timers); timers = null; }
+        const wasFocused = focus.getFocus() === clearHistory;
+        paintSuggestions();
+        if (wasFocused) focus.focusDefault(tv ? entry.firstKey() : entry.input);
+        ctx.toast('Search history cleared');
+      },
+    });
+    focus.focusable(clearHistory);
+    suggestions.appendChild(el('div', { class: 'search-history-head' },
+      el('p', { class: 'note', text: 'Recent searches' }), clearHistory));
     const list = el('div', { class: 'sug' });
     for (const word of words) {
       const b = el('button', { class: 'sugbtn', type: 'button', text: word });
       focus.focusable(b);
-      b.onclick = () => { entry.set(word); runSearch(); };
+      b.onclick = () => setQuery(word);
       list.appendChild(b);
     }
     suggestions.appendChild(list);
@@ -113,9 +129,11 @@ export function screen(ctx, arg) {
     for (let i = 0; i < items.length; i++) {
       const node = render(items[i], {
         index: i,
+        row: { id: itemRowId || 'search', items },
         play: (it, opts) => ctx.play(it, opts),
         open: (it) => ctx.open(it),
-        list: (it) => ctx.list(it),
+        list: ctx.list,
+        cardActions: ctx.cardActions,
         explore: null,
       });
       node.style.setProperty('--i', String(i));
@@ -133,16 +151,18 @@ export function screen(ctx, arg) {
     }
   }
 
-  async function runSearch() {
+  let itemRowId = null;
+  async function runSearch(save = true) {
     const mine = ++seq;
     const q = String(entry.value || '').trim();
     if (!q) {
       items = [];
       paint();
-      status.textContent = rowId ? shelfLabel : 'Search this hub. Nothing leaves your network.';
+      status.textContent = rowId ? shelfLabel : '';
       return;
     }
-    remember(q);
+    itemRowId = null;
+    if (save) remember(historyKey, q);
     paintSuggestions();
     status.textContent = `Asking the hub about “${q}”…`;
     try {
@@ -161,6 +181,15 @@ export function screen(ctx, arg) {
         : 'The hub did not answer. It is still reachable from this page.';
     }
     paint();
+  }
+
+  function setQuery(word, save = true) {
+    ready = false;
+    if (timers) clearTimeout(timers);
+    timers = null;
+    entry.set(word);
+    ready = true;
+    return runSearch(save);
   }
 
   ready = true;
@@ -201,6 +230,7 @@ export function screen(ctx, arg) {
     try {
       const r = await api.row(rowId, profile.id || '');
       const row = (r && r.row) || r || {};
+      itemRowId = rowId;
       items = Array.isArray(row.items) ? row.items : [];
       cardStyle = row.card || 'poster';
       shelfLabel = `${row.title || 'This shelf'} — ${items.length} title${items.length === 1 ? '' : 's'}.`;
@@ -226,10 +256,9 @@ export function screen(ctx, arg) {
     // Coming back to search means coming back to the word: it is retyped, the hub is asked again, and
     // when the answers land the ring returns to the card it stood on. Leaving with an empty field (the
     // two-BACK exit) remembers nothing of the sort, so the next visit starts at the pad.
-    entry.set(mem.q);
-    runSearch().then(() => ctx.restoreRing());
+    setQuery(mem.q, false).then(() => ctx.restoreRing());
   }
-  else if (typeof arg === 'string' && arg && !arg.startsWith('row:')) { entry.set(arg); runSearch(); }
+  else if (typeof arg === 'string' && arg && !arg.startsWith('row:')) setQuery(arg);
   else runSearch();
 
   root.__captureReturn = () => ({ q: String(entry.value || '') });

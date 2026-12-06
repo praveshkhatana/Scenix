@@ -53,6 +53,22 @@ function resolveFile(urlPath) {
 }
 
 /**
+ * The real file inside the real web root, symlinks resolved: `resolveFile` compares the requested
+ * path before the OS does, so a symlink planted inside web/ pointing elsewhere (or a web root that
+ * is itself reached through a link) would slip past the prefix check above. Resolving both sides
+ * keeps the promise "only files of this interface are served".
+ */
+function realFile(abs) {
+  try {
+    const root = fs.realpathSync(ROOT);
+    const real = fs.realpathSync(abs);
+    return real === root || real.startsWith(root + path.sep) ? real : null;
+  } catch (e) {
+    return null;
+  }
+}
+
+/**
  * Serve `path` if it belongs to the interface. Returns true when a response was written, so the router
  * can fall through to the API for anything else.
  */
@@ -61,17 +77,19 @@ function serve(req, res, urlPath) {
   if (!(urlPath === '/' || urlPath === '/remote' || urlPath === '/remote/' || urlPath.startsWith('/ui/'))) return false;
   const file = resolveFile(urlPath);
   if (!file) return false;
+  const real = realFile(file);
+  if (!real) return false;
   let stat;
   try {
-    stat = fs.statSync(file);
+    stat = fs.statSync(real);
   } catch (e) {
     return false; // not our file: let the router answer 404 in its own shape
   }
   if (!stat.isFile() || stat.size > MAX_BYTES) return false;
 
-  const ext = path.extname(file).toLowerCase();
+  const ext = path.extname(real).toLowerCase();
   const type = TYPES[ext] || 'application/octet-stream';
-  let body = fs.readFileSync(file);
+  let body = fs.readFileSync(real);
   const etag = '"sha1-' + crypto.createHash('sha1').update(body).digest('hex').slice(0, 20) + '"';
   if (req.headers['if-none-match'] === etag) {
     res.writeHead(304, { ETag: etag });
@@ -85,6 +103,15 @@ function serve(req, res, urlPath) {
     'Access-Control-Allow-Origin': '*',
     'X-Content-Type-Options': 'nosniff',
   };
+  // A hub page is never somebody's widget: the remote and the UI must not be framed into a lookalike
+  // site that fakes the pairing code or the token prompt. `frame-ancestors` needs to ride the header
+  // (a meta tag is ignored by modern browsers), and X-Frame-Options stays as the backstop for
+  // browsers that predate CSP2. `script-src 'self'` is deliberately NOT set: web/remote.html carries
+  // an inline <script> (no build step by design), so a self-only policy would break the remote page.
+  if (ext === '.html') {
+    headers['X-Frame-Options'] = 'DENY';
+    headers['Content-Security-Policy'] = "frame-ancestors 'none'";
+  }
   if (TEXTUAL.has(ext) && /gzip/i.test(String(req.headers['accept-encoding'] || ''))) {
     body = zlib.gzipSync(body);
     headers['Content-Encoding'] = 'gzip';

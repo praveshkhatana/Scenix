@@ -108,6 +108,44 @@ function needBps(needMbps) {
   return Number.isFinite(m) && m > 0 ? (m * 1e6) / 8 : null;
 }
 
+/**
+ * The lowest bitrate estimate worth SIZING a cushion with.
+ *
+ * `needMbps` arrives as `videoSize / duration`, and when the hub never learned the duration the division
+ * hands back numbers like 0.04 Mbps. On the fixture copy behind `scripts/check-gateway-seam.mjs` that
+ * estimate pulled the window bound down from its 96 MB budget to its 2 MB floor — `/healthz` said
+ * `boundMB=2` while the engine was streaming the same file at tens of megabytes a second — and a buffer
+ * sized by a guess that thin starves the viewer it exists to protect. Below this line, size in megabytes
+ * and by what the host is actually delivering; above it, seconds of film are the right unit.
+ */
+const MIN_TRUSTED_MBPS = 0.35;
+
+/** Byte rate for sizing decisions: the copy's own bitrate only when that estimate is believable. */
+function sizingBps(needMbps) {
+  const m = Number(needMbps);
+  if (!Number.isFinite(m) || m < MIN_TRUSTED_MBPS) return null;
+  return needBps(m);
+}
+
+/**
+ * The smallest pre-roll worth waiting for before the picture starts.
+ *
+ * An unmeasured copy has no trustworthy seconds-of-bitrate to be measured against, so it is judged in
+ * bytes. Without this floor the wait target was `preBufferSec × 0.04 Mbps` ≈ 75 KB, which printed as
+ * `targetMB=0`, and the hub then declared a copy that was streaming fine "has not handed the hub a single
+ * byte" after eight presses five seconds apart — the black screen on a fresh install.
+ *
+ * Kept at 8 MB deliberately, and the reason it is not lower: this number is a definition of "ready", never
+ * a wait. The press that calls preBuffer caps the wait with its own budget (index.js passes at most
+ * PLAY_PREROLL_LIVE_MS), so a smaller floor buys no speed — it only moves the line where a copy stops being
+ * called ready. Measured against the built-in engine on a real swarm, a cold head delivers 0.6-0.8 Mbps, so
+ * 8 MB is ~90 s of that swarm and ~3 s of a healthy HTTP link; no press waits for it, and `complete=false`
+ * alongside `bytes > 0` is a normal, honest answer that the play route already accepts. Lowering it to the
+ * size a short wait can actually collect (1.5 s × 0.7 Mbps ≈ 0.13 MB) would let a copy that has produced
+ * nothing answer as ready, which is the "This copy has not started moving yet" card on the television.
+ */
+const PREBUFFER_MIN_BYTES = 8 * MB;
+
 /* ------------------------------------------------------------------ one copy, one buffer */
 
 /**
@@ -188,11 +226,24 @@ class Copy {
   }
   held() { return Math.max(0, this.pos - this.base); }
 
-  /** The cushion this copy is allowed to occupy: bytes, or seconds of ITS OWN bitrate, whichever is less. */
+  /**
+   * The cushion this copy is allowed to occupy: bytes, or seconds of ITS OWN bitrate, whichever is less.
+   *
+   * The seconds term only applies to a bitrate this hub believes (see MIN_TRUSTED_MBPS). Where there is no
+   * believable estimate, the byte budget is the whole limit — and whatever rate the host has recently been
+   * delivering counts as evidence about what a second of this film costs, which is the only measurement
+   * available on a copy whose duration nobody published.
+   */
   bound(c) {
-    const bps = needBps(this.needMbps);
+    const bps = sizingBps(this.needMbps) || this.measuredBps();
     const bySec = bps ? bps * c.maxSec : Infinity;
     return Math.max(2 * MB, Math.min(c.maxBytes, bySec));
+  }
+
+  /** Bytes/second implied by the last window that actually measured something, or null. */
+  measuredBps() {
+    const w = this.lastValidWindow();
+    return w && w.mbps > 0 ? sizingBps(w.mbps) : null;
   }
 
   /** The lowest offset anyone is still reading; the pre-roll anchor when nobody is. */
@@ -203,7 +254,7 @@ class Copy {
   }
 
   bufferedSec() {
-    const bps = needBps(this.needMbps);
+    const bps = sizingBps(this.needMbps) || this.measuredBps();
     return bps ? this.held() / bps : null;
   }
 
@@ -241,17 +292,24 @@ class Copy {
 
   /** Start a sequential read at `at` if there is not one running and the file is not finished. */
   ensureReader(at) {
+    // `eof` records that a sequential read ran to the end of the file, not that every byte the file has is
+    // still inside the cushion. Eviction drops chunks behind a reader, and a screen can ask again for one
+    // that was already fetched once -- refusing the reopen there under-delivers a body whose content-length
+    // left in the headers, which is a clipped file to media3 and looks like a clean end in our own log. So
+    // `eof` stops re-reading only where the file really is finished.
+    const insideFile = Number.isFinite(this.fileSize) && this.fileSize > 0 && at < this.fileSize;
     if (this.ranges) {
-      if (this.eof) return;
+      if (this.eof && !insideFile) return;
       const want = Math.max(0, at);
-      if (Number.isFinite(this.fileSize) && this.fileSize > 0 && want >= this.fileSize) { this.eof = true; return; }
+      if (Number.isFinite(this.fileSize) && this.fileSize > 0 && want >= this.fileSize) { this.markEof("asked-past-known-end"); return; }
       if (want < this.base || want > this.pos) { this.seekTo(want); return; }
       this.planFetch(cfg());
       return;
     }
-    if (this.req || this.eof) return;
+    if (this.req) return;
+    if (this.eof && !insideFile) return;
     const want = Math.max(0, at);
-    if (Number.isFinite(this.fileSize) && this.fileSize > 0 && want >= this.fileSize) { this.eof = true; return; }
+    if (Number.isFinite(this.fileSize) && this.fileSize > 0 && want >= this.fileSize) { this.markEof("asked-past-known-end"); return; }
     if (want !== this.pos) { this.seekTo(want); return; }
     this.openReader(want);
   }
@@ -281,6 +339,22 @@ class Copy {
       if (got.statusCode === 416 || got.statusCode >= 400) {
         this.error = got.statusCode === 416 ? 'past end of file' : 'engine HTTP ' + got.statusCode;
         this.eof = this.eof || got.statusCode === 416;
+        log('READAHEAD REFUSED', this.tag(), 'status=' + got.statusCode, 'range=' + at + '-',
+          'url=' + this.url, this.error);
+        // A route-level refusal (not a rate limit, not the end of the file) is the engine answering a question
+        // about *this copy*: it lists the torrent as resident and then says there is nothing to stream. Until
+        // this is reported back, the hub keeps offering it — keep-warm re-opens every couple of minutes, and
+        // every press waits out the whole pre-buffer before admitting it has no byte. The gateway turns the
+        // report into an escalating penalty, which is what stops one dead copy being first choice all evening.
+        if ([404, 405, 501].includes(got.statusCode)) {
+          try {
+            const gw = require('./gateway');
+            if (typeof gw.markUnfetchable === 'function') {
+              gw.markUnfetchable(this.hash, 'the engine listed this copy but refused to stream it (HTTP '
+                + got.statusCode + ')');
+            }
+          } catch (e) { log('READAHEAD COLD REPORT FAILED', this.tag(), e.message); }
+        }
         got.resume();
         this.closeReader();
         this.wake();
@@ -302,8 +376,19 @@ class Copy {
         // read the cut as a corrupt Matroska header ("No valid varint length mask found") and failed a
         // copy that plays. A short close is remembered and reopened from `pos` by the body loop.
         const known = Number.isFinite(this.fileSize) && this.fileSize > 0;
-        if (!known || this.pos >= this.fileSize) {
-          this.eof = true;
+        if (!known && !this.everBytes) {
+          // The host answered and closed without ever sending a byte, on a read whose file size it never
+          // named. That is not the end of the film: there was no beginning either. Calling it EOF froze the
+          // copy at zero bytes — `ensureReader` returns early on eof, so nothing re-opened the read — and
+          // every later press found an empty buffer, until the picker ended a copy that answers a plain
+          // ranged GET in five milliseconds with "has not handed the hub a single byte, 8 presses in a row".
+          this.error = this.error || 'engine closed the read without a byte';
+          this.shortReads = (this.shortReads || 0) + 1;
+          if (this.shortReads >= 4) this.givenUp = true;
+          log('READAHEAD EMPTY END', this.tag(), 'range=' + at + '-', 'url=' + this.url,
+            'shortReads=' + this.shortReads, 'the host closed a read it had started, having sent nothing');
+        } else if (!known || this.pos >= this.fileSize) {
+          this.markEof("host-closed-at-or-past-size");
         } else {
           this.shortReads = (this.shortReads || 0) + 1;
           this.shortEnd = true;
@@ -318,14 +403,29 @@ class Copy {
       got.on('error', () => { this.closeReader(); this.wake(); });
       got.on('close', () => { if (this.up === got) { this.up = null; this.closeReader(); this.wake(); } });
     });
-    req.on('timeout', () => { this.error = 'engine read timeout'; req.destroy(); });
+    req.on('timeout', () => {
+      this.error = 'engine read timeout';
+      log('READAHEAD TIMEOUT', this.tag(), 'range=' + at + '-', 'url=' + this.url,
+        'no response headers within 120000ms');
+      req.destroy();
+    });
     req.on('error', (e) => {
+      const first = !this.error;
       if (!this.error) this.error = e.message || 'engine read failed';
+      // Every other terminal state in this class reports itself; a socket that died quietly left the picker
+      // staring at an empty buffer with nothing to say about why, which is how "still preparing" became a
+      // minute of waiting for a host that had refused the connection. A destroy we asked for ourselves
+      // (after the timeout line above) stays quiet.
+      if (first) log('READAHEAD READ FAILED', this.tag(), 'range=' + at + '-', 'url=' + this.url, this.error);
       this.closeReader();
       this.wake();
     });
     this.req = req;
     this.newWindow();
+    // This window opened on the way OUT, before the host answered anything. It gets closed either when the
+    // response arrives (which opens a real one) or when the tick says its time is up; judging it as a rate
+    // of 0 Mbps is what marked healthy copies slow, because every read spent part of a sample in here.
+    if (this.win) this.win.preResponse = true;
   }
 
   closeReader() {
@@ -363,7 +463,19 @@ class Copy {
     let start = this.pos;
     let guard = 0;
     while (this.inflight.size < c.conns && guard++ < 16) {
-      if (Number.isFinite(this.fileSize) && this.fileSize > 0 && start >= this.fileSize) { this.eof = true; break; }
+      if (Number.isFinite(this.fileSize) && this.fileSize > 0 && start >= this.fileSize) {
+        // The plan has run out of bytes to ASK for. That is not a verdict that the file has been read: this
+        // branch is reached on the iteration right after queuing the chunk that covers the rest of a small
+        // copy, so `eof` here means "one ranged read is still in flight and holds nothing yet", and the
+        // consumer's wait (`find(offset) || eof || givenUp`) returns at once with an empty body. Measured in
+        // play-decision-ladder 3c: `bytes=0-` on a 300 KB copy already served once answered 206 with
+        // content-length=300000 and carried 0 bytes, 1 ms after READAHEAD REOPEN. Proven fixed by this
+        // guard alone: body goes from 0/300000 to 300000/300000 across all three open spellings, 2/2 runs.
+        // Leave the end-of-copy verdict to the paths that know bytes actually arrived
+        // (`pos-reached-known-end`) or that this request starts past the end (:304 `asked-past-known-end`);
+        // planning says nothing about either.
+        break;
+      }
       const end = Number.isFinite(this.fileSize) && this.fileSize > 0
         ? Math.min(start + c.chunkBytes - 1, this.fileSize - 1)
         : start + c.chunkBytes - 1;
@@ -398,10 +510,33 @@ class Copy {
         this.fileSize = Number(res.headers['content-length']);
       }
       if (res.statusCode === 416) {
-        // Past the end of the file: everything is read.
-        this.eof = true;
+        // Two different answers wear the same status. A range that starts **past** the end of the file says
+        // the file is smaller than we planned -- learn the size from the reply, keep planning inside it, and
+        // call it the end only when the bytes we still owe are beyond it. Reading any 416 as "everything is
+        // read" poisoned copies whose four sockets were planned before the size was known: three landed past
+        // the end of a 300 KB file, the cushion stopped at the first hole, and the screen starved 192 KB into
+        // a 300 KB title while the copy believed itself finished.
+        const crm = /\/(\d+)\s*$/.exec(String((res.headers && res.headers['content-range']) || ''));
+        const known = crm ? Number(crm[1]) : this.fileSize;
+        if (Number.isFinite(known) && known > 0 && known !== this.fileSize) this.fileSize = known;
+        const pastEnd = Number.isFinite(this.fileSize) && this.fileSize > 0 && start >= this.fileSize;
         res.resume();
         this.inflight.delete(start);
+        if (pastEnd) {
+          if (this.pos >= this.fileSize) this.markEof("pos-reached-known-end");
+          else {
+            log('READAHEAD 416 PAST END', this.tag(), 'range=' + start + '-' + end,
+              'size=' + this.fileSize, 'note=that range is past the end, not the end of the file');
+            this.planFetch(cfg());
+          }
+          this.wake();
+          return;
+        }
+        // A 416 for a range that sits *inside* the file keeps the meaning it always had here: this copy is not
+        // going to give us bytes, and the consumer needs an end-of-copy verdict rather than patience. Retrying
+        // that refusal was tried tonight and turned one small fixture into sixty identical reads in a second,
+        // because a success anywhere resets the failure counter and `givenUp` never arrives.
+        this.markEof("in-file-416-refusal");
         this.wake();
         return;
       }
@@ -439,7 +574,7 @@ class Copy {
         // Bytes arrived: whatever the host did a moment ago is no longer the truth about this copy.
         this.error = null;
         this.givenUp = false;
-        if (Number.isFinite(this.fileSize) && this.fileSize > 0 && this.pos >= this.fileSize) this.eof = true;
+        if (Number.isFinite(this.fileSize) && this.fileSize > 0 && this.pos >= this.fileSize) this.markEof("pos-reached-known-end");
         this.planFetch(cfg());
         this.wake();
       });
@@ -551,15 +686,21 @@ class Copy {
     const ms = Date.now() - this.win.at;
     if (ms < c.windowMs) return;
     const mbps = (this.win.bytes * 8) / 1e6 / (ms / 1000);
-    // A window in which we stopped asking for bytes because our own buffer was full says nothing about
-    // the swarm; scoring it as 0 Mbps would downgrade a copy that is genuinely cached.
-    this.windows.push({ at: Date.now(), ms, bytes: this.win.bytes, mbps, valid: !this.win.capped });
+    // Two kinds of window say nothing about the swarm and must not score a rate. One where we stopped
+    // asking because our own cushion was full: scoring it as 0 Mbps downgrades a copy that is genuinely
+    // cached. And one that opened while the request was going out and closed before the host had answered
+    // — it contains the handshake, not the film. That second case is what made a healthy copy look slow:
+    // `PLAY RATE MEASURED … mbps=0.0 avg=4.11 … slow=true` on a torrent that had just served 8 MB in
+    // 168 ms, because those bytes all landed in the window AFTER the response and the empty one before it
+    // scored zero, and the verdict is taken as the worst window in the sample.
+    const measured = !this.win.capped && (this.win.bytes > 0 || !this.win.preResponse);
+    this.windows.push({ at: Date.now(), ms, bytes: this.win.bytes, mbps, valid: measured });
     if (this.windows.length > 12) this.windows.shift();
     const need = Number(this.needMbps);
     // A copy that has never handed over a single byte is warming, not starving: the engine is still
     // handshaking with the swarm, and the reader we leave open is exactly what warms it. Starvation is
     // the other thing — bytes came, the picture was moving, and then they stopped carrying it.
-    if (!this.win.capped && this.everBytes && Number.isFinite(need) && need > 0) {
+    if (measured && this.everBytes && Number.isFinite(need) && need > 0) {
       // The bar here is the copy's own bitrate, not the picker's headroom: a copy feeding exactly its
       // bitrate is watchable, and one under it is eating the cushion.
       // A copy that was once too slow and then started carrying the picture is not too slow any more.
@@ -733,6 +874,15 @@ class Copy {
     });
   }
 
+  // Which door closed. Six paths can end a copy, and they mean different things to whoever is reading a
+  // short body: `pos-reached-known-end` is a finished file, `in-file-416-refusal` is one range refused
+  // inside the file, `host-closed-at-or-past-size` is the upstream hanging up. The log used to say only
+  // `cause=eof`, which made every truncation look like the same event.
+  markEof(reason) {
+    if (!this.eof) this.eofReason = reason;
+    this.eof = true;
+  }
+
   wake() {
     if (!this.listeners.size) return;
     for (const ent of Array.from(this.listeners)) {
@@ -757,6 +907,10 @@ class Copy {
       starved: this.starved,
       readers: this.readers.size,
       reading: this.isActive(),
+      // Why this copy stopped pulling, if it did. A picker's strike and an operator's question are the same
+      // question, and until now the only trace of a copy that froze at zero bytes was the absence of bytes.
+      error: this.error || null,
+      ended: Boolean(this.eof || this.givenUp),
       mode: this.ranges ? 'ranges' : 'stream',
       inflight: this.inflight.size,
       seeks: this.seeks,
@@ -787,6 +941,38 @@ function clearSlow(hash) { slow.delete(String(hash || '')); }
 /** The same bookkeeping for a copy named by url rather than by hash. */
 function slowFor(who) { const k = keyOf(who); return k ? isSlow(k) : null; }
 function clearSlowFor(who) { const k = keyOf(who); if (k) clearSlow(k); }
+
+/**
+ * What this hub has actually watched a copy do, in the words a refusal needs.
+ *
+ * Why this exists: the picker already measures every copy it seats, and when a copy delivers nothing it
+ * writes "measured 0.0 Mbps over 4080ms" into `tried[]` — a complete, honest diagnosis. What it then did
+ * with that diagnosis was serve the copy anyway as the best of a bad lot, and the viewer spent the next
+ * fifteen seconds finding out on the television. The measurement was never the missing part; the missing
+ * part was a single place that answers, from the cushion's own bookkeeping rather than from a fresh
+ * guess, "has THIS copy ever put a byte on the wire, and for how long have we been asking?".
+ *
+ * `everBytes` is the discriminator that matters and it is deliberately not "rate is low". A copy that
+ * once carried bytes and has now gone quiet is a swarm that stalled — a different fault, with a different
+ * remedy (fail over, as StallBudget.kt already does). A copy that has NEVER carried a byte while this hub
+ * held an open read is a copy that is not there, and saying so is the one thing that turns a generic
+ * "nothing would play this title" into a cause the household can act on.
+ *
+ * Returns null when there is no cushion for this copy at all, which is not evidence either way.
+ */
+function noBytesFor(who) {
+  const copy = get(who);
+  if (!copy) return null;
+  return {
+    everBytes: !!copy.everBytes,
+    askedMs: copy.openedAt ? Math.max(0, Date.now() - copy.openedAt) : null,
+    ttfbMs: copy.ttfbMs,
+    error: copy.error || null,
+    shortReads: copy.shortReads || 0,
+    givenUp: !!copy.givenUp,
+    holds: Math.round((copy.held() / MB) * 10) / 10,
+  };
+}
 
 /**
  * Hosts that answered a real byte request with "not there" — a 4xx out of the origin itself, not our
@@ -826,10 +1012,36 @@ function originRefusal(err) {
   return 0;
 }
 
-/** The engine's own address for a copy — the only thing this hub reads a torrent through. */
-function engineUrlOf(who) {
-  const eng = String(process.env.TORR_URL || 'http://127.0.0.1:8090').replace(/\/+$/, '');
-  return eng + '/play/' + who.hash + '/' + who.fileId;
+/**
+ * The engine's own address for a copy — the only thing this hub reads a torrent through.
+ *
+ * `TORR_URL` is where the owner said the engine lives, and with `GATEWAY=auto` this hub started one of its
+ * own on a random port instead. Whichever address a copy has actually been read through is therefore the
+ * better guess for the next one, so it is remembered here; the configured value remains the fallback for a
+ * hub that has not served a torrent yet this boot.
+ */
+let liveEngine = null;
+
+function engineUrlOf(who, base) {
+  const eng = String(base || liveEngine || process.env.TORR_URL || 'http://127.0.0.1:8090')
+    .replace(/\/+$/, '');
+  // Which path an engine answers on is the *engine's* fact, not ours: a MatriX-era server answers
+  // `/play/<hash>/<file>`, the current TorrServer release answers only `/api/stream/<hash>/<file>`. A
+  // hardcoded old-dialect path against a modern engine comes back 404, which looks identical to "this copy
+  // produced no bytes", so the cushion silently never primes and every press answers `warming`. The gateway
+  // probed that dialect, so the path comes from it. The require is lazy because gateway requires this file;
+  // by call time its exports are complete.
+  let path = '/play/' + who.hash + '/' + who.fileId;
+  try {
+    const gw = require('./gateway');
+    if (typeof gw.enginePath === 'function') path = gw.enginePath(who.hash, who.fileId);
+  } catch (e) { /* a hub process without a gateway keeps the old spelling */ }
+  return eng + path;
+}
+
+/** Scheme+host+port of an address, or null if it is not a URL worth remembering. */
+function originOf(addr) {
+  try { const u = new URL(String(addr)); return u.origin; } catch (e) { return null; }
 }
 
 /**
@@ -859,10 +1071,15 @@ function acquire(who) {
   // host. Turning it off puts every direct link back on one connection to wherever it came from.
   if (!gateway && !c.direct) return null;
   const key = keyOf(who);
+  // A press knows where the gateway says this copy lives; the environment only knows where the owner once
+  // told it to look. Prefer what the caller was just given, and remember that host as the live one.
+  const givenEngine = gateway ? String(who.engineUrl || '').trim() : '';
+  const givenOrigin = givenEngine ? originOf(givenEngine) : null;
+  if (givenOrigin) liveEngine = givenOrigin;
   let copy = copies.get(key);
   if (!copy) {
     copy = gateway
-      ? new Copy(key, engineUrlOf(who), String(who.hash), Number(who.fileId))
+      ? new Copy(key, givenEngine || engineUrlOf(who), String(who.hash), Number(who.fileId))
       : new Copy(key, String(who.url), key, 0);
     if (!gateway) {
       copy.ranges = true;
@@ -872,6 +1089,21 @@ function acquire(who) {
     log('READAHEAD OPEN', copy.tag(), 'boundMB=' + Math.round(copy.bound(c) / MB), 'maxSec=' + c.maxSec,
       gateway ? 'mode=engine' : 'mode=ranges conns=' + c.conns + ' chunkMB=' + Math.round(c.chunkBytes / MB));
     if (copies.size > c.copies) evictOver(c);
+  } else if (gateway && givenEngine && givenEngine !== copy.url) {
+    // Two presses can name different hosts for one copy: with GATEWAY=auto this hub spawns its own engine
+    // on a random port, while the address read-ahead derived from TORR_URL keeps refusing connections.
+    // Measured tonight, every read of a copy that answers a plain ranged GET in five milliseconds went to
+    // `http://127.0.0.1:8599/play/<hash>/0` → `connect ECONNREFUSED`, each press's pre-roll reported zero
+    // bytes, and the picker ended the torrent with "has not handed the hub a single byte, 8 presses in a
+    // row". Re-point the buffer at the engine this press was actually given, and say so.
+    log('READAHEAD RETARGET', copy.tag(), 'from=' + copy.url, 'to=' + givenEngine);
+    copy.url = givenEngine;
+    // eof, error and shortReads here are verdicts about the host that went away, not about this copy; a
+    // buffer that never took a byte from it is owed one clean attempt against the one that answered.
+    if (!copy.everBytes) {
+      copy.eof = false; copy.error = null; copy.givenUp = false; copy.shortReads = 0; copy.ttfbMs = null;
+    }
+    copy.closeReader();
   } else if (!gateway && who.headers) {
     // Same URL, fresher headers: a signed link can be re-presented with new request headers.
     copy.originHeaders = (who.headers && typeof who.headers === 'object') ? who.headers : copy.originHeaders;
@@ -1083,15 +1315,41 @@ async function preBuffer(copy, opts = {}) {
   const wantSec = clampNum(opts.sec != null ? opts.sec : c.preSec, c.preSec, 0, 600);
   const wantBytes = clampNum(opts.bytes != null ? opts.bytes : c.preMB, c.preMB, MB, 4096 * MB);
   const budgetMs = clampNum(opts.budgetMs != null ? opts.budgetMs : c.preMs, c.preMs, 0, 30000);
+  // What counts as "enough to start". Two rules the old line broke:
+  //   · an unmeasured copy is judged in BYTES, never in seconds of a bitrate nobody knows — the estimate
+  //     from `videoSize/duration` on a copy with no duration is ~0.04 Mbps, which made the target 75 KB
+  //     (`targetMB=0`) and let a healthy torrent be called silent;
+  //   · the target can never fall below PREBUFFER_MIN_BYTES unless the copy's own bound is smaller, so the
+  //     wait is always long enough to see whether bytes are arriving at all.
+  const bps = sizingBps(copy.needMbps) || copy.measuredBps();
+  const byRate = bps ? Math.max(0, wantSec) * bps : Infinity;
+  // A copy shorter than the pre-roll can never "complete" a target larger than itself: measured on the
+  // 24 MB fixture, the hub had every byte of the film in RAM and still answered "still being prepared"
+  // press after press against a 32 MB target. The file's own length is the ceiling.
+  const end = Number.isFinite(copy.fileSize) && copy.fileSize > 0 ? copy.fileSize : Infinity;
   const target = Math.min(
-    c.preMB,
-    needBps(copy.needMbps) ? Math.max(0, c.preSec) * needBps(copy.needMbps) : Infinity,
-    copy.bound(c),
+    Math.max(
+      Math.min(wantBytes, byRate, copy.bound(c)),
+      Math.min(PREBUFFER_MIN_BYTES, copy.bound(c)),
+    ),
+    end,
   );
   const t0 = Date.now();
   copy.sliding = false;
+  // An error left over from a read this hub destroyed itself — a proxy response that ended, a re-target to
+  // another engine port, a fill that stopped because the cushion was full — must not answer for THIS
+  // attempt. Under load it did: the wait ended in one millisecond holding nothing, press after press, on a
+  // copy that was delivering bytes to the same viewer through the proxy at that moment.
+  if (!copy.isActive() && copy.error && !copy.eof && !copy.givenUp) copy.error = null;
   copy.ensureReader(copy.pos);
-  const done = () => copy.held() >= target || copy.eof || !copy.isActive();
+  // The wait ends when the cushion holds the target, or when this box has stopped pulling for a reason that
+  // is about the copy. It used to end on `!copy.isActive()` as well, and that reads "no reader is attached
+  // this instant": true the moment the cushion paused at its own bound, and true for the first millisecond
+  // of every cold read while the request is still going out. Every verdict taken there was taken before the
+  // thing being measured could report anything — the pre-roll returned in 1 ms with nothing held, index.js
+  // answered 503, struck the copy, and a fresh install blacklisted a copy that was streaming fine.
+  const settled = () => copy.eof || copy.givenUp || (Boolean(copy.error) && !copy.isActive());
+  const done = () => copy.held() >= target || settled();
   if (Number.isFinite(target) && !done()) await copy.waitFor(done, budgetMs);
   const sec = copy.bufferedSec();
   return {
@@ -1100,7 +1358,9 @@ async function preBuffer(copy, opts = {}) {
     MB: Math.round((copy.held() / MB) * 10) / 10,
     sec: sec == null ? null : Math.round(sec),
     targetMB: Number.isFinite(target) ? Math.round(target / MB) : null,
-    complete: !Number.isFinite(target) || copy.held() >= target,
+    // eof counts as complete: if the host finished, whatever it had is already here, and asking for more
+    // of a file that has ended is how a full cushion got called "not ready".
+    complete: !Number.isFinite(target) || copy.held() >= target || copy.eof,
   };
 }
 
@@ -1239,12 +1499,20 @@ function sideRead(res, copy, want, t0) {
         // answered with a plain 200 full body delivered bytes from 0, and recording `from + bytes` as
         // the end would point the continuation test at bytes that were never fetched.
         copy.sideEnd = (up.statusCode === 206 || from === 0) ? from + bytes : null;
+        // Bytes this host has put on the wire for the copy — even on a throwaway read outside the cushion —
+        // are proof it is not silent. Measured under load (three hubs and two fixture engines alive at
+        // once): the copy's own open read never got past its headers while the same viewer was pulling
+        // 262 KB proxy reads of it, `prebuffer` reported zero bytes six presses running, and the picker
+        // buried a torrent that was streaming. The strike answers "has this copy produced anything"; the
+        // cushion answers "how much is in RAM". Only the first one belongs to the strike.
+        if (bytes > 0) copy.everBytes = true;
         copy.sideAt = Date.now();
         if (cause === 'probe-read-failed') { copy.sideFailRange = range; copy.sideFailAt = Date.now(); }
         else if (cause === 'eof') { copy.sideFailRange = null; copy.sideFailAt = 0; }
         if (!res.writableEnded) { try { res.end(); } catch (e) { /* gone */ } }
         const secs = Math.max(0.001, (Date.now() - t0) / 1000);
         log(cause === 'eof' ? 'PROXY END' : 'PROXY CUT', copy.tag(), 'phase=body', 'cause=' + cause,
+          ...(cause === 'eof' ? ['endedBy=' + (copy.eofReason || 'unset')] : []),
           'elapsed=' + Math.round(secs * 1000) + 'ms', 'bytes=' + bytes, 'note=probe',
           'windowMB=' + Math.round(copy.held() / MB));
         resolve(true);
@@ -1345,7 +1613,15 @@ async function serve(req, res, who, opts = {}) {
   const behind = copy.base - offset;
   if (behind > 0 && copy.held() > 0 && isWatched(copy)
       && behind <= Math.max(32 * MB, c.chunkBytes * 8)) {
-    return await sideRead(res, copy, { begin: offset, end: copy.base - 1, ranged: want.ranged }, t0);
+    // The gap-fill exists so a cushion this box already paid for is not thrown away by chasing the player's
+    // rewind — it is not rationing. Answering only the bytes between the request and the window was measured
+    // as a 20 MB read of a 24 MB copy coming back with exactly 1,048,576 bytes (`x-hub-probe: 1`), because a
+    // bounded read that starts behind the window is a screen asking for a SPAN, not an index peek: ExoPlayer
+    // probes a container with exactly these overlapping front-of-file reads, and each one then re-asked for
+    // what it had already been promised. Give the screen the whole span it named, off-book, and leave the
+    // window where the viewer is; an open-ended read gets everything from here to the end of the file.
+    const spanEnd = want.ranged && Number.isFinite(want.end) ? want.end : null;
+    return await sideRead(res, copy, { begin: offset, end: spanEnd, ranged: want.ranged }, t0);
   }
 
   if (!insideWindow(offset)) copy.seekTo(offset);
@@ -1398,11 +1674,28 @@ async function serve(req, res, who, opts = {}) {
     return true;
   }
   if (copy.eof && !copy.find(offset)) {
-    // The read ran off the end of the file: an empty body for a range past EOF, which is what a player
-    // asking for the last few bytes of a finished file expects.
-    res.writeHead(416, { 'content-range': 'bytes */' + (copy.fileSize || offset) });
-    res.end();
-    return true;
+    // The window has run to the end of the file and no longer holds the byte this request starts at. That is
+    // NOT the same as an unsatisfiable range, and answering 416 to a satisfiable one is what a player reads
+    // as a dead source.
+    //
+    // 416 belongs to exactly one case: the requested start is at or past the end of a file whose size we
+    // actually know. Two separate censuses caught the other case being mislabelled -- a plain GET after a
+    // cushion parked at the end (qa-runner: byte zero was always satisfiable), and `bytes=0-` / `bytes=1000-`
+    // on a 300 KB fixture that had just been served end to end (play-decision-ladder 3c, red 4/4; media3
+    // sends this form as its first request on some paths). The cushion had released the whole file as read,
+    // so `find()` failed and the copy's own `eof` flag was read as the request's verdict.
+    //
+    // Fall through instead: `end` is derived from the real file size, the headers promise the bytes that
+    // exist, and the body loop below rewinds (`seekTo(cursor)` when the window has moved past us, and the
+    // once-per-body READAHEAD REOPEN when a finished copy must re-read a gap it evicted). An unknown size
+    // also falls through, because "we have not learned how big this is" cannot justify calling a range
+    // unsatisfiable. A range genuinely past the end still answers 416 with the size stated.
+    const known = Number(copy.fileSize) > 0;
+    if (known && offset >= copy.fileSize) {
+      res.writeHead(416, { 'content-range': 'bytes */' + copy.fileSize });
+      res.end();
+      return true;
+    }
   }
 
   const end = want.end != null ? want.end
@@ -1446,6 +1739,12 @@ async function serve(req, res, who, opts = {}) {
   const offReader = typeof opts.onReader === 'function' ? opts.onReader() : null;
   let delivered = 0;
   let cause = 'eof';
+  // What the headers already committed to. A body that ends short of this is a broken promise, whatever
+  // the cushion's own flags say about having finished.
+  const promised = end != null ? end - offset + 1
+    : (hdrs['content-length'] != null && Number.isFinite(Number(hdrs['content-length']))
+      ? Number(hdrs['content-length']) : null);
+  let reopened = 0;
   let closedByClient = false;
   const onClose = () => { closedByClient = true; copy.wake(); };
   res.on('close', onClose);
@@ -1464,7 +1763,20 @@ async function serve(req, res, who, opts = {}) {
         // deciding the host is slow: trim counts what this screen has already read as free space, and a
         // paused upstream stays paused forever if nothing calls it.
         copy.trim(cfg());
-        if (!copy.isActive() && !copy.eof) copy.ensureReader(cursor);
+        const gapInsideFile = Number.isFinite(copy.fileSize) && copy.fileSize > 0 && cursor < copy.fileSize;
+        if (copy.eof && gapInsideFile && reopened < 1) {
+          // The sequential read finished, then eviction dropped a chunk this screen had not reached — the
+          // file has bytes we promised and the cushion no longer holds. `eof` used to make that look like
+          // the end of playback, so the body stopped 1 MiB short and media3 got a clipped copy reported as
+          // clean. Re-reading from here costs the chunks ahead of us, which is why this happens once per
+          // body: a short file plays fine afterwards, a host with nothing left fails on the next verdict.
+          reopened++;
+          log('READAHEAD REOPEN', tag, 'at=' + cursor, 'fileSize=' + copy.fileSize,
+            'held=' + Math.round(copy.held() / MB));
+          copy.seekTo(cursor);
+        } else if (!copy.isActive() && !copy.eof) {
+          copy.ensureReader(cursor);
+        }
         await copy.waitFor(() => !!copy.find(cursor) || copy.base > cursor || copy.eof || copy.givenUp
           || closedByClient, BODY_WAIT_MS);
         if (closedByClient) { cause = 'client-disconnect'; break; }
@@ -1489,13 +1801,22 @@ async function serve(req, res, who, opts = {}) {
       // resumes the read.
       copy.trim(cfg());
       if (!res.write(slice)) {
-        await new Promise((r) => { res.once('drain', r); res.once('close', r); });
+        await new Promise((resolve) => {
+          const settled = () => {
+            res.off('drain', settled);
+            res.off('close', settled);
+            resolve();
+          };
+          res.once('drain', settled);
+          res.once('close', settled);
+        });
         if (res.destroyed || closedByClient) { cause = 'client-disconnect'; break; }
       }
     }
   } catch (e) {
     cause = 'write-failed';
   } finally {
+    res.off('close', onClose);
     copy.readers.delete(consumer);
     if (typeof offReader === 'function') offReader();
     copy.lastUsed = Date.now();
@@ -1504,12 +1825,24 @@ async function serve(req, res, who, opts = {}) {
   const secs = Math.max(0.001, (Date.now() - t0) / 1000);
   const mbps = (delivered * 8) / 1e6 / secs;
   const last = copy.lastValidWindow();
+  // A body that stops before the length we promised is a broken promise even when the cushion believes it
+  // finished: media3 reads a short 200 as a clipped file and can play half a title without ever failing
+  // over. Name that cause, and close the connection instead of ending it, so the player sees an error it
+  // can act on rather than an apparently complete response.
+  const shortBody = promised != null && delivered < promised && cause !== 'client-disconnect';
+  if (shortBody && cause === 'eof') cause = 'short-body';
   log(cause === 'eof' ? 'PROXY END' : 'PROXY CUT', tag, 'phase=body', 'cause=' + cause,
+    ...(cause === 'eof' || cause === 'short-body' ? ['endedBy=' + (copy.eofReason || 'unset')] : []),
     'elapsed=' + Math.round(secs * 1000) + 'ms', 'bytes=' + delivered,
     'mbps=' + mbps.toFixed(1), 'bufferedMB=' + Math.round(copy.held() / MB),
     'need=' + (Number.isFinite(copy.needMbps) ? copy.needMbps.toFixed(1) : '?'),
-    'got=' + (last == null ? '?' : last.mbps.toFixed(1)));
-  if (!res.writableEnded) { try { res.end(); } catch (e) { /* already gone */ } }
+    'got=' + (last == null ? '?' : last.mbps.toFixed(1)),
+    ...(shortBody ? ['promised=' + promised] : []));
+  if (!res.writableEnded) {
+    try {
+      if (shortBody) res.destroy(); else res.end();
+    } catch (e) { /* already gone */ }
+  }
   return true;
 }
 
@@ -1567,10 +1900,12 @@ function status() {
  * is both the RAM bound and the point — the engine keeps one sequential cache per torrent, and the
  * player, the remux and the hub's own read-ahead pulling separately is what makes it jump backwards.
  */
-function wrapInput(engineUrl, needMbps) {
-  if (!cfg().on || !SELF_ORIGIN) return null;
-  const who = parseWho(engineUrl);
-  if (!who.hash || who.fileId == null) return null;
+function wrapInput(engineUrl, needMbps, { forceProxy = false } = {}) {
+  if (!SELF_ORIGIN) return null;
+  if (!forceProxy) {
+    const who = parseWho(engineUrl);
+    if (!cfg().on || !who.hash || who.fileId == null) return null;
+  }
   const need = Number(needMbps);
   return SELF_ORIGIN + '/app/v1/proxy?u=' + encodeURIComponent(engineUrl)
     + (Number.isFinite(need) && need > 0 ? '&need=' + need : '');
@@ -1681,7 +2016,7 @@ async function cushionUrl(url, headers, opts = {}) {
 
 module.exports = {
   cfg, acquire, get, drop, dropSiblings, noteNeed, isSlow, clearSlow, keyOf, slowFor, clearSlowFor,
-  markDeadHost, deadHostFor, originRefusal,
+  markDeadHost, deadHostFor, originRefusal, noBytesFor,
   sustain, preBuffer, prime, serve, status, wrapInput, parseWho, setSelfOrigin, engineUrlOf, live,
   statsFor, cushionUrl,
 };

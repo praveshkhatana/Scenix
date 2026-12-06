@@ -31,8 +31,8 @@ public final class PlaybackOriginPolicyTest {
     @Test
     public void localSameOriginHlsLadderGetsTheLanSeed() {
         assertTrue(PlaybackOriginPolicy.usesLocalLadderSeed(
-            "http://192.168.0.24:8788",
-            "http://192.168.0.24:8788/app/v1/ladder/abc/master.m3u8",
+            "http://172.16.0.10:8788",
+            "http://172.16.0.10:8788/app/v1/ladder/abc/master.m3u8",
             "hls",
             true
         ));
@@ -41,8 +41,8 @@ public final class PlaybackOriginPolicyTest {
     @Test
     public void directOrRemoteLaddersNeverGetTheLanSeed() {
         assertFalse(PlaybackOriginPolicy.usesLocalLadderSeed(
-            "http://192.168.0.24:8788",
-            "http://192.168.0.24:8788/app/v1/ladder/abc/master.m3u8",
+            "http://172.16.0.10:8788",
+            "http://172.16.0.10:8788/app/v1/ladder/abc/master.m3u8",
             "hls",
             false
         ));

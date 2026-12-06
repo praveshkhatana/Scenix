@@ -5,6 +5,7 @@ import android.graphics.BitmapFactory
 import android.os.Handler
 import android.os.Looper
 import android.util.LruCache
+import android.util.Log
 import android.widget.ImageView
 import java.net.HttpURLConnection
 import java.net.URL
@@ -27,6 +28,13 @@ import java.util.concurrent.TimeUnit
  *    fast scroll used to leave a tail of stale downloads running in front of what was on screen.
  */
 object BrowseImages {
+
+    private const val TAG = "ScenixImg"
+    /** How many poster outcomes one run names in the log: enough to see the shape of a cold shelf, few
+     *  enough that scrolling a hundred tiles cannot flood logcat. */
+    private const val LOG_LIMIT = 240
+    @Volatile private var logged = 0
+    @Volatile private var suppressed = 0
 
     private val cache = object : LruCache<String, Bitmap>(48 * 1024 * 1024) {
         override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount
@@ -76,6 +84,9 @@ object BrowseImages {
         if (view.tag == requestKey && view.drawable != null) { onResult?.invoke(true); return }
         view.tag = requestKey
         if (clean.isEmpty()) {
+            // The other half of a blank tile: nothing to fetch in the first place. Named here so an empty
+            // card and a refused download are never confused for each other on the sofa.
+            note("(none)", "this card carried no picture address at all")
             view.setImageDrawable(null)
             onResult?.invoke(false)
             return
@@ -271,44 +282,66 @@ object BrowseImages {
             val conn = try {
                 URL(current).openConnection() as HttpURLConnection
             } catch (t: Throwable) {
+                note(current, "address rejected (${t.javaClass.simpleName})")
                 return null
             }
             try {
                 conn.connectTimeout = 10000
                 conn.readTimeout = 15000
                 conn.instanceFollowRedirects = false
-                // Wikimedia's robot policy 429s a bare client UA; a declared purpose + contact URL
-                // is what their image hosts accept. Other CDNs ignore it.
+                // Wikimedia's robot policy 429s a bare client UA; a declared purpose is what their image
+                // hosts accept. Other CDNs ignore it. No contact URL here on purpose: a shipped product
+                // must not advertise the author's personal repository from every poster fetch, and an
+                // installer who wants one publishes their own (same rule as the hub's avatar fetcher).
                 conn.setRequestProperty(
                     "User-Agent",
-                    "Scenix/0.2 (self-hosted media hub; https://github.com/praveshkhatana/Scenix)",
+                    "Scenix/" + BuildConfig.VERSION_NAME + " (self-hosted media hub)",
                 )
                 val code = conn.responseCode
                 if (code in 300..399) {
                     val loc = conn.headerFields["Location"]?.firstOrNull()
                         ?: conn.getHeaderField("Location")
-                    if (loc.isNullOrBlank()) return null
-                    current = try { URL(URL(current), loc).toString() } catch (t: Throwable) { return null }
-                    if (!current.startsWith("http")) return null
+                    if (loc.isNullOrBlank()) {
+                        note(current, "HTTP $code with no Location to follow")
+                        return null
+                    }
+                    current = try { URL(URL(current), loc).toString() } catch (t: Throwable) {
+                        note(current, "HTTP $code with an unreadable Location")
+                        return null
+                    }
+                    if (!current.startsWith("http")) {
+                        note(current, "redirect left http (${conn.headerFields["Location"]?.firstOrNull()})")
+                        return null
+                    }
                     continue
                 }
-                if (code !in 200..299) return null
+                if (code !in 200..299) {
+                    note(current, "answered $code")
+                    return null
+                }
                 // One download, two decodes: bounds first, then the sampled bitmap. Opening the URL
                 // twice doubled the network cost of every card on a cold shelf.
-                return conn.inputStream.use { it.readBytes() }
+                val bytes = conn.inputStream.use { it.readBytes() }
+                note(current, "answered $code in ${bytes.size} B")
+                return bytes
             } catch (t: Throwable) {
+                note(current, "${t.javaClass.simpleName} after ${conn.responseCode}")
                 return null
             } finally {
                 conn.disconnect()
             }
         }
+        note(current, "gave up after ${hop - 1} redirect hops")
         return null
     }
 
     private fun decode(url: String, targetWidthPx: Int): Bitmap? {
         return try {
             val bytes = fetchBytes(url) ?: return null
-            if (bytes.size > 12 * 1024 * 1024) null else {
+            if (bytes.size > 12 * 1024 * 1024) {
+                note(url, "answered ${bytes.size} B, over the 12 MB decode ceiling")
+                null
+            } else {
                 val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                 BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
                 var sample = 1
@@ -317,11 +350,39 @@ object BrowseImages {
                     inSampleSize = sample
                     inPreferredConfig = Bitmap.Config.RGB_565
                 }
-                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decode)
+                val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decode)
+                if (bitmap == null) note(url, "answered ${bytes.size} B but would not decode " +
+                    "(${opts.outWidth}x${opts.outHeight})")
+                bitmap
             }
         } catch (t: Throwable) {
+            note(url, "decode threw ${t.javaClass.simpleName}")
             null
         }
+    }
+
+    /**
+     * Poster outcomes, named instead of assumed. A blank card is the one defect a viewer can point at on the
+     * sofa and the one nobody could quote a number for: until now a refused, truncated or undecodable picture
+     * returned null in perfect silence, so "the row is half empty" had no evidence attached to it. The first
+     * handful of loads per run say what was fetched from which host and why it did not become a bitmap; past
+     * that it stays quiet, because a shelf is dozens of tiles and the useful part is the pattern, not the
+     * volume.
+     */
+    private fun note(url: String, outcome: String) {
+        if (logged >= LOG_LIMIT) {
+            // Silence after a cap looks like a page with nothing wrong on it, so every sixtieth suppressed
+            // outcome says so out loud. The first cap of 24 swallowed the tube's own poster evidence behind
+            // the hub artwork that painted earlier on the same screen.
+            suppressed += 1
+            if (suppressed % 60 == 0) {
+                Log.i(TAG, "poster: $suppressed further outcomes after the first $LOG_LIMIT were not logged")
+            }
+            return
+        }
+        logged += 1
+        val host = try { URL(url).host } catch (t: Throwable) { "?" }
+        Log.i(TAG, "poster: $host — $outcome")
     }
 }
 

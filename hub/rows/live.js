@@ -54,6 +54,17 @@ async function channelItems(ctx) {
   return merge.dedupe(all, ctx.priorities || {});
 }
 
+function visibleChannel(item, profile, manage = false) {
+  const shared = settings.get().live || {};
+  const local = profile?.prefs?.live || {};
+  const groups = item.genres || [];
+  const has = (keys) => Array.isArray(keys) && (keys.includes(item.identity) || keys.includes(item.live?.channel));
+  if (has(shared.hidden) || groups.some((group) => shared.groupsHidden?.includes(group))) return false;
+  if (manage) return true;
+  if (has(local.hidden) || groups.some((group) => local.groupsHidden?.includes(group))) return false;
+  return !Array.isArray(local.only) || !local.only.length || has(local.only);
+}
+
 module.exports = {
   id: 'live',
   title: 'Live TV',
@@ -71,22 +82,15 @@ module.exports = {
    * offers channels the zap ring does not know is how "channel 214" becomes untunable.
    */
   channelItems,
+  visibleChannel,
 
   async build(ctx) {
     const found = await channelItems(ctx);
     const local = (ctx.profile && ctx.profile.prefs && ctx.profile.prefs.live) || {};
-    const hidden = new Set([
-      ...(((settings.get().live || {}).hidden) || []),
-      ...(Array.isArray(local.hidden) ? local.hidden : []),
-    ]);
-    let channels = found.filter((it) => !hidden.has(it.identity));
+    const channels = found.filter((item) => visibleChannel(item, ctx.profile));
     // A profile's lineup: when `only` has entries the wall is those channels, in that order. Empty means
     // every channel the rules allow, which is the old behaviour and the sensible default for a new profile.
     const only = Array.isArray(local.only) ? local.only : [];
-    if (only.length) {
-      const set = new Set(only);
-      channels = channels.filter((it) => set.has(it.identity));
-    }
     // The profile's order, then its lineup order, then the household's; anything unmentioned keeps the
     // health-then-number order. This is the zap order the remote walks.
     const localOrder = Array.isArray(local.order) ? local.order : [];

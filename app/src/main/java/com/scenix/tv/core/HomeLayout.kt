@@ -1,5 +1,6 @@
 package com.scenix.tv.core
 
+import com.scenix.tv.sdk.ThemeScreenContract
 import org.json.JSONObject
 import java.util.Locale
 
@@ -92,77 +93,39 @@ data class HomeLayoutSpec(
         get() = family != Family.LEGACY && family != Family.APPLE_SCENE
 
     companion object {
+        private val presentation get() = ThemeScreenContract.home.presentation
+        private val families = mapOf(
+            "legacy" to Family.LEGACY, "apple" to Family.APPLE_SCENE,
+            "netflix" to Family.NETFLIX_CINEMA, "ps5" to Family.PS5_HUB, "roku" to Family.ROKU_GRID,
+            "clean" to Family.CLEAN, "kids" to Family.KIDS, "magnifier" to Family.MAGNIFIER,
+            "glass" to Family.GLASS,
+        )
+
         fun from(pack: JSONObject): HomeLayoutSpec {
-            val family = family(pack.optString("homeLayout", "legacy"))
+            val familyOptions = presentation.getJSONObject("families")
+            val value = normalized(pack.optString("homeLayout"))
+            val key = familyOptions.keys().asSequence().firstOrNull {
+                familyOptions.getJSONObject(it).getJSONArray("aliases").includes(value)
+            } ?: "legacy"
+            val defaults = familyOptions.getJSONObject(key)
+            fun resolve(name: String, field: String, fallback: String): String {
+                val options = presentation.getJSONObject(name)
+                val input = normalized(pack.optString(field, defaults.getString(name)))
+                return options.keys().asSequence().firstOrNull {
+                    options.getJSONArray(it).includes(input)
+                } ?: fallback
+            }
             return HomeLayoutSpec(
-                family = family,
-                navigation = navigation(pack.optString("homeNavigation", defaultNavigation(family))),
-                hero = hero(pack.optString("homeHero", defaultHero(family))),
-                rails = rails(pack.optString("homeRails", defaultRails(family))),
+                family = families.getValue(key),
+                navigation = Navigation.valueOf(enumName(resolve("navigation", "homeNavigation", "pack"))),
+                hero = Hero.valueOf(enumName(resolve("hero", "homeHero", "shared-slider"))),
+                rails = Rails.valueOf(enumName(resolve("rails", "homeRails", "stacked"))),
             )
         }
 
         private fun normalized(value: String) = value.trim().lowercase(Locale.US)
-
-        private fun family(value: String) = when (normalized(value)) {
-            "apple", "apple-scene", "scene" -> Family.APPLE_SCENE
-            "netflix", "netflix-cinema", "cinema" -> Family.NETFLIX_CINEMA
-            "ps5", "ps5-hub", "console", "console-hub" -> Family.PS5_HUB
-            "roku", "roku-grid", "grid" -> Family.ROKU_GRID
-            "clean", "minimal" -> Family.CLEAN
-            "glass", "liquid-glass" -> Family.GLASS
-            "kids" -> Family.KIDS
-            "magnifier", "accessible", "large" -> Family.MAGNIFIER
-            else -> Family.LEGACY
-        }
-
-        private fun navigation(value: String) = when (normalized(value)) {
-            "top", "top-bar", "classic" -> Navigation.TOP_BAR
-            "utility", "ps5-utility", "minimal-utility" -> Navigation.UTILITY
-            "none", "owned" -> Navigation.NONE
-            else -> Navigation.PACK
-        }
-
-        private fun hero(value: String) = when (normalized(value)) {
-            "cinema", "cinema-billboard", "billboard" -> Hero.CINEMA_BILLBOARD
-            "hub", "focused-hub", "focus-hub" -> Hero.FOCUSED_HUB
-            "dual", "dual-cards", "clean-cards" -> Hero.DUAL_CARDS
-            "glass", "glass-cards", "liquid-glass" -> Hero.GLASS_CARDS
-            "kids", "kids-stage" -> Hero.KIDS_STAGE
-            "none", "off", "grid" -> Hero.NONE
-            else -> Hero.SHARED_SLIDER
-        }
-
-        private fun rails(value: String) = when (normalized(value)) {
-            "hub", "integrated", "focus-hub" -> Rails.HUB
-            "grid", "grid-first" -> Rails.GRID
-            "large", "magnifier", "accessible" -> Rails.LARGE
-            else -> Rails.STACKED
-        }
-
-        private fun defaultNavigation(family: Family) = when (family) {
-            Family.NETFLIX_CINEMA -> "top-bar"
-            Family.PS5_HUB -> "utility"
-            Family.ROKU_GRID -> "top-bar"
-            Family.CLEAN, Family.KIDS, Family.MAGNIFIER, Family.GLASS -> "none"
-            else -> "pack"
-        }
-
-        private fun defaultHero(family: Family) = when (family) {
-            Family.NETFLIX_CINEMA -> "cinema-billboard"
-            Family.PS5_HUB -> "focused-hub"
-            Family.CLEAN -> "dual-cards"
-            Family.GLASS -> "glass-cards"
-            Family.KIDS -> "kids-stage"
-            Family.ROKU_GRID -> "none"
-            else -> "shared-slider"
-        }
-
-        private fun defaultRails(family: Family) = when (family) {
-            Family.PS5_HUB -> "hub"
-            Family.ROKU_GRID -> "grid"
-            Family.MAGNIFIER -> "large"
-            else -> "stacked"
-        }
+        private fun enumName(value: String) = value.replace('-', '_').uppercase(Locale.US)
+        private fun org.json.JSONArray.includes(value: String) =
+            (0 until length()).any { optString(it) == value }
     }
 }

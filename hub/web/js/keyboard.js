@@ -42,6 +42,9 @@ const ROWS = [
  * @param opts.onChange     called with the value after every edit
  * @param opts.onCommit     called with the value by Enter or a Done key
  * @param opts.actions      extra wide keys appended to the last row: [{ label, fn }]
+ * @param opts.inputType    native path only: `search` (default) or `text`, so a name field does not ask the
+ *                          phone for a search key
+ * @param opts.autocapitalize / opts.label  native path only: keyboard behaviour and the field's accessible name
  * @returns nodes to place, plus the buffer's API
  */
 export function entryField(opts = {}) {
@@ -56,9 +59,9 @@ export function entryField(opts = {}) {
      native field is the same visual box, with a real <input> inside it; the TV path below is unchanged. */
   if (native) {
     const input = el('input', {
-      class: 'field-input', type: 'search', placeholder,
-      value: text, autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false',
-      'aria-label': placeholder || 'Search',
+      class: 'field-input', type: opts.inputType || 'search', placeholder,
+      value: text, autocomplete: 'off', autocapitalize: opts.autocapitalize || 'off', spellcheck: 'false',
+      'aria-label': opts.label || placeholder || 'Search',
     });
     const field = el('div', { class: 'field native' },
       el('span', { class: 'ico' }, icon(opts.glyph || 'search')), input);

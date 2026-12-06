@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Plain HTTP stays permitted for every address of this app, and that is a measured tradeoff,
+  not an oversight. The household's own infrastructure is addressed over plain HTTP: a paired
+  hub is http://<lan-ip>:8788, a standalone TV is its own hub on loopback, and a
+  network-security-config can only permit cleartext per NAME — a domain-config holds hostnames,
+  not ranges, so "any private address" cannot be written down. Scoping this file to the hub's
+  hostname would cut every TV in the house off from its hub, and listing addresses would break
+  the next DHCP change.
+
+  The rule is therefore enforced in code instead, at the fetch sites whose peer is the
+  household's own infrastructure (the hub client, the hub probe, the hub update call, the Immich
+  server, the update feed): core/CleartextPolicy permits plain HTTP only to loopback,
+  private-range, link-local or reserved-LAN spellings, and refuses the public internet. Player
+  URLs and add-on copies stay outside the rule on purpose — third-party sources hand them over
+  in whatever scheme they serve, and refusing a copy's own scheme would break playback; see
+  CleartextPolicy's header for that boundary.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>

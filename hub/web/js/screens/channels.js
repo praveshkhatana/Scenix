@@ -1,5 +1,5 @@
 /**
- * js/screens/channels.js — the owner's control over Live TV.
+ * js/screens/channels.js — the viewer's Live TV lineup.
  *
  * The playlist is a published list of hundreds of feeds. A household does not want all of them: it
  * wants the dozen it actually watches, in its own order, and it wants to be able to take a dead or
@@ -10,16 +10,14 @@
  *   · a channel is on or off inside a group it has not switched off;
  *   · the order the remote zaps through is this list's order.
  *
- * Nothing is named in code: the groups and channels come from `/app/v1/settings` → `live`, which the
- * hub builds from the playlist it actually fetched. A playlist with different groups shows different
- * chips the next time this screen opens.
+ * The Hub publishes only the channels this profile may manage. Each change belongs to that profile.
  */
 
 import { el, clear, toast } from '/ui/js/dom.js';
 import * as focus from '/ui/js/focus.js';
 import { api } from '/ui/js/api.js';
 import { makeRows } from '/ui/js/rows.js';
-import { withSettingsAdmin } from '/ui/js/adminlock.js';
+import { session } from '/ui/js/state.js';
 
 const PAGE = 60;
 
@@ -27,7 +25,7 @@ export function screen(ctx) {
   const root = el('div', { class: 'screen channel-manager' });
   const head = el('div', { class: 'page-head' },
     el('h1', { text: 'Live TV' }),
-    el('p', { class: 'sub', text: 'Choose the channels this house keeps, and the order the remote zaps through them. A hidden channel is not probed, searched or played.' }));
+    el('p', { class: 'sub', text: 'Choose which channels appear for this profile and the order the remote walks through them.' }));
   root.appendChild(head);
 
   const bar = el('div', { class: 'chbar' });
@@ -42,10 +40,12 @@ export function screen(ctx) {
   let hidden = new Set();
   let groupsHidden = new Set();
   let order = [];
+  let only = [];
   let activeGroup = '';
   let shown = PAGE;
   let busy = false;
   const rows = makeRows(ctx);
+  const profileId = session.profile?.id;
 
   function ordered() {
     const rank = new Map(order.map((id, i) => [id, i]));
@@ -62,56 +62,52 @@ export function screen(ctx) {
     return list;
   }
 
-  /** The one shape the Hub persists for the shared live lineup. */
   function liveSnapshot() {
     return {
       hidden: [...hidden],
       groupsHidden: [...groupsHidden],
       order: order.slice(),
+      only: only.slice(),
     };
   }
 
   /** Apply only a Hub-confirmed lineup. No action mutates these values before its write succeeds. */
-  function applyLive(reply, includePublished = false, fallback = null) {
-    const setting = (reply && reply.settings) || reply || {};
-    const live = (setting.live && typeof setting.live === 'object') ? setting.live : (fallback || {});
+  function applyLive(reply, includePublished = false) {
+    const live = reply.lineup || reply.prefs?.live || {};
     hidden = new Set(Array.isArray(live.hidden) ? live.hidden : []);
     groupsHidden = new Set(Array.isArray(live.groupsHidden) ? live.groupsHidden : []);
     order = Array.isArray(live.order) ? live.order.slice() : [];
+    only = Array.isArray(live.only) ? live.only.slice() : [];
     if (includePublished) {
-      const published = (reply && reply.live) || {};
-      if (Array.isArray(published.channels)) {
-        channels = published.channels.map((channel) => Object.assign({}, channel));
+      const available = reply.editable || reply.channels;
+      if (Array.isArray(available)) {
+        channels = available.map((channel) => ({ ...channel }));
       }
-      if (Array.isArray(published.groups)) groups = published.groups.slice();
+      if (Array.isArray(reply.groups)) groups = reply.groups.slice();
     }
     if (activeGroup && !groups.includes(activeGroup)) activeGroup = '';
     syncEnabled();
   }
 
   /**
-   * A cancelled PIN pad is not an optimistic write. Re-read after every refused/error path so a
-   * concurrent change on another screen wins too; if that read is unavailable, the values already
-   * on screen remain the last Hub-confirmed values because no mutation happened locally.
+   * Re-read after a refused write so a concurrent change on another screen is reflected here.
    */
   async function restoreAuthoritative() {
     try {
-      const current = await api.settings();
+      const current = await api.liveChannels(profileId, true);
       if (root.isConnected) applyLive(current, true);
     } catch (e) { /* Keep the last confirmed lineup; the write error was already explained. */ }
   }
 
   /** Persist a proposed lineup, then replace local state with the Hub's acknowledgement. */
   async function saveLive(next, note) {
-    if (busy) return false;
+    if (busy || !profileId) return false;
     busy = true;
     let saved = false;
     try {
-      const out = await withSettingsAdmin(ctx, () => api.saveSettings({ live: next }));
-      if (out !== null) {
-        // The server's redacted settings response is the authority. A legacy answer without the
-        // block still follows a successful write, so the proposed (not optimistic) value is safe.
-        applyLive(out, false, next);
+      const out = await api.savePrefs(profileId, { live: next });
+      if (out?.prefs?.live) {
+        applyLive(out);
         saved = true;
         if (note) toast(note);
       } else {
@@ -165,6 +161,7 @@ export function screen(ctx) {
   function syncEnabled() {
     for (const c of channels) {
       c.enabled = !hidden.has(c.identity) && !(c.groups || []).some((g) => groupsHidden.has(g));
+      if (only.length && !only.includes(c.identity)) c.enabled = false;
     }
   }
 
@@ -196,10 +193,19 @@ export function screen(ctx) {
           const live = c.enabled !== false;
           const backToRow = () => ringOnChannel(c.identity);
           return [
+            ...(live ? [{ label: 'Watch', run: () => ctx.play({ identity: c.identity,
+              type: 'channel', title: c.name, poster: c.logo, live: true }) }] : []),
             { label: live ? 'Hide this channel' : 'Show this channel', run: async () => {
                 const next = liveSnapshot();
                 if (live) next.hidden = next.hidden.concat([c.identity]);
-                else next.hidden = next.hidden.filter((id) => String(id) !== String(c.identity));
+                else {
+                  if ((c.groups || []).some((group) => groupsHidden.has(group))) {
+                    toast('Show the group first');
+                    return;
+                  }
+                  next.hidden = next.hidden.filter((id) => String(id) !== String(c.identity));
+                  if (next.only.length && !next.only.includes(c.identity)) next.only.push(c.identity);
+                }
                 await saveLive(next, `${c.name} ${live ? 'hidden' : 'shown'}`);
                 if (!root.isConnected) return;
                 paint();
@@ -243,11 +249,12 @@ export function screen(ctx) {
 
   (async () => {
     try {
-      const s = await api.settings();
+      if (!profileId) return;
+      const s = await api.liveChannels(profileId, true);
       applyLive(s, true);
       if (!channels.length) {
         head.appendChild(el('p', { class: 'note',
-          text: 'This hub has not published a live playlist yet. Add one under Settings → This hub, then come back.' }));
+          text: 'There are no Live TV channels available for this profile.' }));
       }
       paint();
       // The playlist arrives late, so the ring's way home can only be taken after it does: back to the

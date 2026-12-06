@@ -87,8 +87,19 @@ class FixtureServer private constructor(
                 val asked = parse(body)
                 val identity = asked?.optString("identity", "") ?: ""
                 val source = asked?.optString("source", "") ?: ""
-                val answer = root().optJSONObject("play")?.let { play ->
-                    play.optJSONObject(identity) ?: play.optJSONObject(source)
+                // A copy switch names the copy as an object ({id, label, provider}); `optString` flattens it
+                // to JSON text, which is a key no fixture carries. Read the id a hub would read, so pressing
+                // another copy in the Quality menu answers the same way against fixtures as against a hub.
+                val sourceId = asked?.optJSONObject("source")?.let { s ->
+                    str(s, "id").ifBlank { str(s, "label") }
+                }.orEmpty()
+                val play = root().optJSONObject("play")
+                // A press that NAMES a copy is asking for that copy: `source` is the handle, while
+                // `identity` only says which title is on screen. Reading identity first answered every
+                // Quality press with the copy already playing — measured on emulator-5556 on 2026-11-16,
+                // where the sheet row said 1080P and the next prepare logged the 720P copy again.
+                val answer = listOf(sourceId, source, identity).firstNotNullOfOrNull { key ->
+                    key.takeIf { it.isNotBlank() }?.let { follow(play?.optJSONObject(it)) }
                 }
                 if (answer == null) {
                     res.json(409, JSONObject().put("error", "the bundled fixtures have no copy of this title")
@@ -101,8 +112,21 @@ class FixtureServer private constructor(
             path == "/app/v1/progress" -> res.json(200, JSONObject().put("ok", true))
 
             path == "/app/v1/prefs" -> {
-                val prefs = sibling("prefs.json").optJSONObject("prefs")
-                    ?: sibling("prefs.json")
+                val file = sibling("prefs.json")
+                val prefs = file.optJSONObject("prefs") ?: file
+                // `_delayMs` reproduces the cold start a real household eventually hits: the title is already
+                // preparing while the profile's answer is still in flight, which is the only way a fixture can
+                // show whether a preference arriving LATE still governs what plays. An instantly-answered
+                // profile hides that forever — measured on emulator-5556 at 05:17 IST, where a late order was
+                // applied and then undone by the row prepare had picked. Capped so no run can hang on it.
+                val delay = file.optLong("_delayMs", 0L).coerceIn(0L, 5_000L)
+                if (delay > 0) {
+                    try {
+                        Thread.sleep(delay)
+                    } catch (_: InterruptedException) {
+                        Thread.currentThread().interrupt()
+                    }
+                }
                 res.json(
                     200,
                     JSONObject().put("profile", query["profile"] ?: prefs.optString("profile"))
@@ -161,6 +185,18 @@ class FixtureServer private constructor(
         cached = o
         return o
     }
+
+    /**
+     * One answer, several names: a copy may be reached by its title identity or by the id the Quality
+     * menu carries, so the second key points at the first instead of the file repeating itself.
+     */
+    private fun follow(answer: JSONObject?): JSONObject? {
+        val ref = answer?.optString("\$ref").orEmpty()
+        if (ref.isBlank()) return answer
+        return root().optJSONObject("play")?.optJSONObject(ref)
+    }
+
+    private fun str(o: JSONObject, key: String): String = o.optString(key, "")
 
     private fun sibling(name: String): JSONObject = try {
         val path = if (dir.isEmpty()) name else "$dir/$name"

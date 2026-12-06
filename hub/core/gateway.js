@@ -26,23 +26,56 @@
 
 const http = require('http');
 const https = require('https');
+const path = require('path');
+const fs = require('fs');
+const { spawn } = require('child_process');
 const { URL } = require('url');
 // One-way dependency: the engine knows which file a torrent is, and only that makes it worth asking the
 // file what languages it carries. core/media.js never asks about the engine.
 const media = require('./media');
 const readahead = require('./readahead');
 
-const MODE = String(process.env.GATEWAY || 'off').toLowerCase();
-const ENGINE = String(process.env.TORR_URL || 'http://127.0.0.1:8090').replace(/\/+$/, '');
+/*
+ * `GATEWAY` chooses where the swarm lives, not whether torrents exist:
+ *   off   - no P2P here; torrent copies are handed to the client as links (the old default)
+ *   http  - an external engine must already be answering at TORR_URL (the TorrServer habit)
+ *   auto  - ask TORR_URL first; if nothing there answers *as this API*, run this hub's own engine
+ *           (`hub/engines/builtin/server.js`) as a supervised child process on loopback
+ * The default is auto because a household that installs the hub must get playable torrents without
+ * installing a second program, and an operator who already runs an engine keeps theirs: the probe runs
+ * before anything is spawned. Probing for the *API* rather than for an open port matters more than it
+ * sounds — the current TorrServer release moved its routes (`/torrents` → `/api/torrents`), so a live
+ * port can still be an engine that will never answer a file list, and the built-in engine is what saves
+ * that installation instead of inheriting it.
+ */
+const REQUESTED_MODE = String(process.env.GATEWAY || 'auto').toLowerCase();
+// Every caller downstream speaks in terms of "may I use an engine", so `auto` resolves into `http` here and
+// the distinction survives only as ENGINE_KIND, which is what /healthz shows an operator.
+const MODE = (REQUESTED_MODE === 'http' || REQUESTED_MODE === 'auto') ? 'http' : REQUESTED_MODE;
+const ENGINE_MODE = MODE === 'http';
+const EXTERNAL_ENGINE = String(process.env.TORR_URL || 'http://127.0.0.1:8090').replace(/\/+$/, '');
+let ENGINE = EXTERNAL_ENGINE;
 // Pick the client from the engine's own scheme. An https TORR_URL through http.get does not fail
 // politely — it throws ERR_INVALID_PROTOCOL and, with no supervisor, takes the hub down. readahead.js
 // already learned this lesson the hard way (prod outage, 2026-11-01); the engine URL is configurable,
 // so this file must not assume the habit of a plain http localhost default.
-const ELIB = /^https:/i.test(ENGINE) ? https : http;
+let ELIB = /^https:/i.test(ENGINE) ? https : http;
+/** Whose engine is live: the operator's, ours, or nobody's. */
+let ENGINE_KIND = ENGINE_MODE ? 'external' : null;
 /** Same format as the hub's own lines, so `grep 'PROXY TTFB' hub.log` reads across both files. */
 const log = (...a) => console.log(new Date().toISOString(), ...a);
 // Only needed when the engine is reached through something other than its own address.
 const PUBLIC_ENGINE = process.env.TORR_PUBLIC_URL ? String(process.env.TORR_PUBLIC_URL).replace(/\/+$/, '') : '';
+
+// The built-in engine runs as a separate process on purpose: its buffers stay out of the hub's heap, it can
+// be restarted without dropping a viewer's session, and it keeps the seam identical to an external engine —
+// the same four routes, the same tests, the same failure modes. A machine that cannot run it behaves exactly
+// like `GATEWAY=off` did: an honest refusal instead of a magnet pretending to be a stream.
+const BUILTIN_ENTRY = process.env.BUILTIN_ENGINE || path.join(__dirname, '..', 'engines', 'builtin', 'server.js');
+const BUILTIN_CACHE = process.env.BUILTIN_CACHE_DIR ||
+  path.join(process.env.DATA_DIR || path.join(__dirname, '..', 'data'), 'engine-cache');
+const SPAWN_WAIT_MS = Number(process.env.GATEWAY_SPAWN_MS || 6000);
+const SPAWN_TRIES = Number(process.env.GATEWAY_SPAWN_TRIES || 3);
 
 // Metadata resolution is a round trip through the swarm; measured at ~3 s for a torrent this engine
 // has seen before and longer for one it has not. The Play button can afford seconds — a film that
@@ -74,6 +107,39 @@ const CHECK_TTL_MS = 30e3;
 
 /** infoHash -> { fileId, fileName, fileSize, seeders, at } — what the engine told us about it. */
 const prepared = new Map();
+// How many times this process has moved to a different engine. A measurement made against one engine is not
+// an answer about the next one: the new engine may not even hold the torrent, and its swarm ramps from zero.
+// Anything that remembers throughput per copy keys its entry to this number so a switch invalidates it.
+let engineEpoch = 0;
+// When a copy last became known to the current engine. A rate measured before that moment was taken through
+// a cold path and must not outlive the preparation it led to.
+const preparedAtOf = (hash) => {
+  const h = String(hash || '').toLowerCase();
+  if (!h) return 0;
+  let best = 0;
+  for (const [k, v] of prepared) if (k === h || k.startsWith(h + ':')) best = Math.max(best, Number(v && v.at) || 0);
+  return best;
+};
+// Drop what this process believes about one copy: its file list (every season/episode variant) and any
+// failure verdict. Nothing in the play path calls this today -- the shipped invalidations are the engine
+// epoch above and the six-hour file-list TTL -- but a caller that needs the ordering case where a
+// preparation happens *after* a throughput measurement has already been taken (the offline suite, an
+// operator asking "what would this look like fresh") has to be able to ask for it without restarting the
+// engine, because a restart moves `engineGeneration()` and then the memo expires by the epoch rule instead
+// of the ordering rule. Returns how many entries were dropped, so a caller can assert it did something.
+const forgetCopy = (hash) => {
+  const h = String(hash || '').toLowerCase();
+  if (!h) return 0;
+  let n = 0;
+  for (const k of [...prepared.keys()]) {
+    if (k === h || k.startsWith(h + ':') || k === 'miss:' + h || k.startsWith('miss:' + h + ':')) {
+      prepared.delete(k); n++;
+    }
+  }
+  if (n) log('GATEWAY FORGET', 'hash=' + h.slice(0, 12), 'entries=' + n,
+    'note=next press re-converses with the engine about this copy');
+  return n;
+};
 /** Engine reachability, refreshed on a delay rather than per request. */
 let engineSeen = { ok: false, at: 0, note: 'not checked' };
 
@@ -95,6 +161,70 @@ function hashOf(source) {
   if (/^[a-fA-F0-9]{40}$/.test(direct)) return direct.toLowerCase();
   const h = raw.match(/\b([a-fA-F0-9]{40})\b/);
   return h ? h[1].toLowerCase() : null;
+}
+
+/*
+ * Two dialects of the same engine family, and a buyer's engine picks one of them for us.
+ *
+ * MatriX-era TorrServer took every instruction as an action on `POST /torrents` and streamed at
+ * `/play/<hash>/<fileId>`. The current release put the API under `/api/`, speaks it as REST
+ * (`POST /api/torrents {"link":…}`, `GET /api/torrents/<hash>`, `DELETE /api/torrents/<hash>`) and streams
+ * at `/api/stream/<hash>/<fileId>`. Measured against the current release rather than assumed: its
+ * `/torrents` answers 404 while `/api/torrents` answers a list; `/play/<hash>/0` answers 404 while
+ * `/api/stream/<unknown-hash>/0` answers 500 from the handler that is trying to resolve it; and the file
+ * list it returns kept the old field names (`file_stats[].id/path/length`), which is why adapting the
+ * routes is enough and nothing downstream has to change. A hub that speaks only the old dialect calls a
+ * perfectly healthy modern engine "no engine here" — that single mismatch is worth more playback than most
+ * buffering work, because it fails every torrent on the shelf, not a slow one.
+ *
+ * The dialect is chosen by what the address actually answers. Never by a version banner: this engine's
+ * `/version` route does not exist, and its UI reports a name in a `<title>` tag.
+ */
+let DIALECT = 'matrix';
+const engineStreamPath = (hash, fileId) =>
+  (DIALECT === 'modern' ? '/api/stream/' : '/play/') + hash + '/' + fileId;
+function engineAdd(link, timeoutMs) {
+  return DIALECT === 'modern'
+    ? enginePost('/api/torrents', { link }, timeoutMs)
+    : enginePost('/torrents', { action: 'add', link, save_to_db: true }, timeoutMs);
+}
+function engineStatus(hash, timeoutMs) {
+  return DIALECT === 'modern'
+    ? engineGet('/api/torrents/' + encodeURIComponent(hash), timeoutMs)
+    : enginePost('/torrents', { action: 'get', hash }, timeoutMs);
+}
+
+/**
+ * What this engine already holds, in one shape regardless of dialect.
+ *
+ * The add-on ranking cannot see it: a torrent sitting warm in the engine, with peers and metadata, is an
+ * instant play, while six fresh candidates from the shelf all start from zero. Stremio never asks its
+ * engine this question. Measured here: the hub queued nine dead copies of a title (peers=0, metadata never
+ * arriving) while the very same TorrServer held another release of it at 409 peers, because nothing in the
+ * play path consulted the engine about what it already knew. Exposed as `resident()` for the walk to rank
+ * against; the hub decides, this only reports.
+ */
+async function resident(timeoutMs, episode) {
+  if (!ENGINE) return [];
+  const r = DIALECT === 'modern'
+    ? await engineGet('/api/torrents', timeoutMs || PROBE_TIMEOUT_MS)
+    : await enginePost('/torrents', { action: 'list' }, timeoutMs || PROBE_TIMEOUT_MS);
+  const arr = (r && r.json && Array.isArray(r.json.torrents)) ? r.json.torrents
+    : (Array.isArray(r.json) ? r.json : []);
+  return arr.map((t) => {
+    const files = filesOf(t);
+    const exactFile = episode ? pickFile(files, episode, true) : null;
+    return {
+      hash: String(t.hash || t.infoHash || '').toLowerCase(),
+      name: String(t.name || ''),
+      size: Number(t.torrent_size) || 0,
+      peers: Number(t.total_peers) || 0,
+      files: files.length,
+      status: String(t.stat_string || ''),
+      hasEpisode: !!exactFile,
+      episodeHeadBytes: Number(exactFile?.scenix_head_bytes) || 0,
+    };
+  }).filter((t) => /^[0-9a-f]{40}$/.test(t.hash));
 }
 
 /** One GET against the engine. Never throws: a dead engine is a fact, not an exception. */
@@ -140,7 +270,7 @@ function filesOf(record) {
  * which episode was requested, the file whose name says that episode wins outright; only a pack with no
  * readable episode names falls back to size.
  */
-function pickFile(files, want) {
+function pickFile(files, want, requireExact = false) {
   const sizeOf = (f) => Number(f && (f.size !== undefined ? f.size : f.length)) || 0;
   const usable = (files || []).filter((f) => f && sizeOf(f) > 10e6 && f.id !== undefined);
   if (!usable.length) return null;
@@ -148,11 +278,9 @@ function pickFile(files, want) {
   const pool = videos.length ? videos : usable;
   const s = Number(want && want.season); const e = Number(want && want.episode);
   if (s > 0 && e > 0) {
-    const exact = pool.filter((f) => {
-      const q = episodeOfPath(f.path);
-      return q && q.season === s && q.episode === e;
-    });
+    const exact = (requireExact ? videos : pool).filter((f) => matchesEpisodeFile(f.path, want));
     if (exact.length) return exact.sort((a, b) => sizeOf(b) - sizeOf(a))[0];
+    if (requireExact || pool.some(f => episodeOfPath(f.path)?.season > 0)) return null;
   }
   return pool.sort((a, b) => sizeOf(b) - sizeOf(a))[0];
 }
@@ -160,12 +288,18 @@ function pickFile(files, want) {
 /** Read the episode number out of a filename: S01E04, s1e4, 1x04, x01x04, "Episode 4" as a last resort. */
 function episodeOfPath(path) {
   const p = String(path || '').toLowerCase();
-  let m = /s(\d{1,2})[\s._-]*e(?:p)?(\d{1,3})/.exec(p);
+  let m = /s(\d{1,2})[\s._-]*e(?:p)?[\s._-]*(\d{1,3})/.exec(p);
   if (!m) m = /(\d{1,2})x(\d{1,3})/.exec(p);
   if (!m) m = /x(\d{1,2})x(\d{1,3})/.exec(p);
+  if (!m) m = /^(\d{1,2})\.(\d{2,3})\.\s+/.exec(p.split(/[\\/]/).pop());
   if (!m) m = /(?:^|[^\d])(?:episode|ep|cap)[ ._-]?(\d{1,3})(?:$|[^\d])/.exec(p);
   if (!m) return null;
   return m.length === 3 ? { season: Number(m[1]), episode: Number(m[2]) } : { season: 0, episode: Number(m[1]) };
+}
+
+function matchesEpisodeFile(filename, want) {
+  const episode = episodeOfPath(filename);
+  return !!episode && episode.season === Number(want?.season) && episode.episode === Number(want?.episode);
 }
 
 /** One POST against the engine. Never throws: a dead engine is a fact, not an exception. */
@@ -209,7 +343,7 @@ const WARM_INTERVAL_MS = Math.max(15e3, Number(process.env.GATEWAY_KEEPWARM_INTE
 // The real read that keeps a reader warm. Small enough to be free on a slow swarm, big enough that the
 // engine's own cache window (PreloadCache/ReaderReadAHead) has something in it to serve the next seek.
 const TOUCH_BYTES = Math.max(1, Number(process.env.GATEWAY_TOUCH_BYTES || 262144));
-const TOUCH_TIMEOUT_MS = Math.max(2000, Number(process.env.GATEWAY_TOUCH_TIMEOUT_MS || 25000));
+const TOUCH_TIMEOUT_MS = Math.max(2000, Number(process.env.GATEWAY_TOUCH_TIMEOUT_MS || 8000));
 function keepWarm(hash, link, fileId) {
   if (!hash || !link) return;
   warm.set(hash, { link, fileId, until: Date.now() + WARM_KEEP_MS });
@@ -260,8 +394,23 @@ function touchPlay(hash, fileId, bytes) {
   const want = Math.max(1, Number(bytes) || TOUCH_BYTES);
   const t0 = Date.now();
   try {
-    const req = ELIB.get(ENGINE + '/play/' + hash + '/' + fileId,
+    const req = ELIB.get(ENGINE + engineStreamPath(hash, fileId),
       { timeout: TOUCH_TIMEOUT_MS, headers: { Range: 'bytes=0-' + (want - 1) } }, (res) => {
+        // A torrent in the engine's own listing is not a promise that its read route works. An engine left
+        // running for days can still name a copy as resident and refuse the stream for it — an older build
+        // whose path spelling moved, or one that quietly dropped the torrent while keeping its metadata.
+        // Read as "still warm", that made this hub re-open a route that answers nothing once per interval,
+        // each attempt holding a socket for the full touch timeout, while the viewer was told the copy was
+        // ready. A refused read is evidence about this torrent, so it goes cold and says why; a timeout is
+        // treated the same way below.
+        if (res.statusCode < 200 || res.statusCode >= 300) {
+          res.resume();
+          noteCold(hash, Date.now() - t0,
+            'the engine lists this copy but refuses to stream it (HTTP ' + res.statusCode + ')');
+          log('PROXY FAIL', 'phase=headers', 'cause=keepwarm-refused', 'status=' + res.statusCode,
+            'elapsed=' + (Date.now() - t0) + 'ms', 'hash=' + String(hash).slice(0, 12));
+          return;
+        }
         let got = 0;
         res.on('data', (c) => {
           got += c.length;
@@ -279,7 +428,8 @@ function touchPlay(hash, fileId, bytes) {
       req.destroy();
       log('PROXY FAIL', 'phase=headers', 'cause=keepwarm-timeout',
         'elapsed=' + (Date.now() - t0) + 'ms', 'hash=' + String(hash).slice(0, 12));
-      noteCold(hash, Date.now() - t0);
+      noteCold(hash, Date.now() - t0, 'the engine opened no stream for this copy within '
+        + TOUCH_TIMEOUT_MS + 'ms');
     });
   } catch (e) { /* engine down; the next resolve() reports it properly */ }
 }
@@ -317,6 +467,15 @@ function noteCold(hash, waitedMs, reason) {
 function clearCold(hash) {
   if (hash) cold.delete(String(hash));
 }
+/**
+ * Somebody outside this file — normally the read-ahead buffer, which is the component that actually touches
+ * the engine's bytes — has proof that this copy cannot be streamed right now. Same escalating penalty a
+ * timeout gets, with the reporter's reason attached so the viewer's answer can quote it instead of saying
+ * "warming" forever.
+ */
+function markUnfetchable(hash, reason) {
+  noteCold(hash, 0, reason || 'a reader was refused for this copy');
+}
 function isCold(hash) {
   if (!hash) return null;
   const c = cold.get(String(hash));
@@ -338,13 +497,13 @@ setInterval(() => {
   for (const [h, c] of cold) if (c.until < now) cold.delete(h);
   for (const [hash, w] of warm) {
     if (w.until < now) { warm.delete(hash); continue; }
-    enginePost('/torrents', { action: 'add', link: w.link, save_to_db: true }, 3000);
+    engineAdd(w.link, 3000);
     // A viewer mid-film already has a reader on this torrent, and a second reader at offset 0 makes the
     // engine's sequential cache jump backwards — the player then starves at a point it had already
     // passed. Their own connection is the heartbeat, so `add` alone is enough while they watch.
     // Nobody watching is the case that used to break: the engine closed the torrent 600 s after the
     // last reader, and the next press paid a cold reopen measured at 19-108 s. That one gets a real read.
-    if (!isReading(hash)) touchPlay(hash, w.fileId, TOUCH_BYTES);
+    if (!isReading(hash) && !isCold(hash)) touchPlay(hash, w.fileId, TOUCH_BYTES);
   }
 }, WARM_INTERVAL_MS).unref();
 
@@ -363,7 +522,7 @@ function pump(hash, fileId, fileSize) {
   const target = Math.min(PUMP_BYTES, Number(fileSize) > 0 ? Number(fileSize) : PUMP_BYTES);
   if (target < 1048576) return;
   try {
-    const req = ELIB.get(ENGINE + '/play/' + hash + '/' + fileId,
+    const req = ELIB.get(ENGINE + engineStreamPath(hash, fileId),
       { timeout: 60e3, headers: { Range: 'bytes=0-' + (target - 1) } }, (res) => {
         let got = 0;
         res.on('data', (c) => { got += c.length; if (got >= target) { res.destroy(); } });
@@ -393,7 +552,7 @@ function pump(hash, fileId, fileSize) {
  * was six concurrent adds for the same torrent, each with a three-second patience of its own, and
  * every one of them timed out and blacklisted a copy the engine was still reading.
  */
-const preparing = new Map(); // ckey -> promise of the engine conversation
+const preparing = new Map(); // ckey -> engine conversation and recent peer evidence
 /** How many different torrents may be `add`ed to the engine at once. */
 const ADD_CONCURRENCY = Math.max(1, Number(process.env.GATEWAY_ADD_CONCURRENCY || 2));
 let addBusy = 0;
@@ -420,7 +579,8 @@ async function prepare(source, budgetMs, want) {
   // The chosen file inside a season pack depends on which episode was asked for, so the cache entry is
   // keyed by that too — otherwise E04 plays whatever file E01 cached.
   const ws = Number(want && want.season); const we = Number(want && want.episode);
-  const ckey = ws > 0 && we > 0 ? hash + ':' + ws + ':' + we : hash;
+  const exact = !!source._exactEpisode && ws > 0 && we > 0;
+  const ckey = ws > 0 && we > 0 ? hash + ':' + ws + ':' + we + (exact ? ':exact' : '') : hash;
   const hit = prepared.get(ckey);
   if (hit && Date.now() - hit.at < 6 * 3600e3) {
     // The file list stays valid for hours, the engine's *open torrent* does not: it closes 600 s after
@@ -439,11 +599,13 @@ async function prepare(source, budgetMs, want) {
   if (failed && Date.now() - failed.at < (failed.ttl || MISS_DEAD_MS)) return null;
 
   // One conversation with the engine per torrent, whatever number of callers want it.
-  let job = preparing.get(ckey);
-  if (!job) {
-    job = prepareTorrent(source, hash, ckey, want);
-    preparing.set(ckey, job);
-    job.finally(() => { if (preparing.get(ckey) === job) preparing.delete(ckey); });
+  if (budgetMs === 0) return { hash, error: 'metadata still arriving', kind: 'waiting' };
+  let pending = preparing.get(ckey);
+  if (!pending) {
+    pending = { startedAt: Date.now(), connectingAt: 0 };
+    pending.promise = prepareTorrent(source, hash, ckey, want, exact, pending);
+    preparing.set(ckey, pending);
+    pending.promise.finally(() => { if (preparing.get(ckey) === pending) preparing.delete(ckey); });
   }
   // Each caller waits only as long as it is allowed to. The conversation carries on either way, so a
   // press that ran out of time is not a verdict on the torrent: the next one — the viewer's own retry,
@@ -451,7 +613,7 @@ async function prepare(source, budgetMs, want) {
   // the engine had already failed. That mislabel was costing a whole extra press per cold copy.
   const mine = Math.max(300, budgetMs || PREPARE_BUDGET_MS);
   const settled = await Promise.race([
-    job.then((v) => ({ done: true, v })).catch(() => ({ done: true, v: null })),
+    pending.promise.then((v) => ({ done: true, v })).catch(() => ({ done: true, v: null })),
     new Promise((res) => {
       const t = setTimeout(() => res({ done: false }), mine);
       if (t.unref) t.unref();
@@ -468,7 +630,7 @@ async function prepare(source, budgetMs, want) {
  * Add this torrent to the engine and wait for it to name the files inside, then record what the
  * engine said — the good answer in `prepared`, the bad one in the miss blacklist, once per torrent.
  */
-async function prepareTorrent(source, hash, ckey, want) {
+async function prepareTorrent(source, hash, ckey, want, exact, pending) {
   // Prefer the magnet when the addon gave us one (it carries trackers), and fall back to the bare
   // hash, which the engine resolves over the DHT — slower, but it works.
   const link = String(source.url || source.link || source.magnet || '').trim() || hash;
@@ -488,7 +650,7 @@ async function prepareTorrent(source, hash, ckey, want) {
     (async () => {
       const releaseAdd = await addSlot();
       try {
-        await enginePost('/torrents', { action: 'add', link, save_to_db: true }, ADD_WAIT_MS);
+        await engineAdd(link, ADD_WAIT_MS);
       } catch (e) {
         log('GATEWAY ADD FAIL', 'hash=' + String(hash).slice(0, 12), e.message);
       } finally {
@@ -500,21 +662,49 @@ async function prepareTorrent(source, hash, ckey, want) {
 
   // The engine's clock, not the press's: this is where the metadata actually lands, and a Play press
   // that gave up two seconds ago should find the answer here rather than start a third add.
-  const deadline = Date.now() + WARM_BUDGET_MS;
+  const startedAt = Date.now();
+  let deadline = startedAt + WARM_BUDGET_MS;
+  // One extension of the clock, granted only on evidence that this swarm is arriving. Measured after the
+  // BEP 3 fixes: on a healthy swarm the first peer bitfield lands 12-14 s after the add and 8 MB of verified
+  // bytes exist by 12-20 s, while this budget expired at 15 s -- so the press answered "still warming", the
+  // panel retried, and the retry paid the whole ramp again (six refused seats is where a 57 s cold press
+  // comes from). A copy whose peers are handing over pieces gets one more window; a dead one still fails
+  // fast enough that the walk can move on to another source.
+  const WARM_EXTEND_MS = Number(process.env.GATEWAY_WARM_EXTEND_MS || 10000);
+  let extendedBy = 0;
+  let extended = false;
   let lastError = 'metadata not resolved';
   let sawFiles = 0;        // did the engine ever show us the contents of this torrent
   let answered = false;    // did the engine reply to any question about this torrent at all
+  // What the engine says about its own swarm while it works (`scenix.swarm`, stable across both API
+  // dialects in this repo's engine). Without it, "the copy never played" has two completely different
+  // causes — the engine never looked, or trackers answered and nobody holds the pieces — and the R18
+  // post-mortem had to guess between them from a log line that said `0 files`.
+  let swarm = null;
   let engineFailed = false; // did the engine itself stop answering mid-prepare
   do {
     // An entry in `prepared` can outlive what the engine remembers (a restart between two presses).
     // If the first polls show it has no file list, ask it to add the torrent after all — once.
-    if (!addFired && !sawFiles && Date.now() > deadline - WARM_BUDGET_MS + 1500) fireAdd();
-    const r = await enginePost('/torrents', { action: 'get', hash }, GET_POLL_MS);
+    if (!addFired && !sawFiles && Date.now() > startedAt + 1500) fireAdd();
+    const r = await engineStatus(hash, GET_POLL_MS);
     if (r.json) {
       answered = true;
+      if (r.json.scenix && r.json.scenix.swarm) swarm = r.json.scenix.swarm;
       const files = filesOf(r.json);
+      if (exact && !files.length && (Number(r.json.total_peers) > 0 || Number(swarm?.peers) > 0)) {
+        pending.connectingAt = Date.now();
+      }
       sawFiles = Math.max(sawFiles, files.length);
-      const chosen = pickFile(files, want);
+      if (!extended && WARM_EXTEND_MS > 0 && swarm && deadline - Date.now() < 3000
+          && ((swarm.pieceIn || 0) > 0 || (swarm.unchoked || 0) > 0 || (swarm.reqOut || 0) > 0)) {
+        extended = true;
+        extendedBy = WARM_EXTEND_MS;
+        deadline += extendedBy;
+        log('GATEWAY WARM EXTEND', 'hash=' + String(hash).slice(0, 12), 'by=' + extendedBy,
+          'peers=' + (swarm.peers || 0), 'unchoked=' + (swarm.unchoked || 0),
+          'pieces=' + (swarm.pieceIn || 0), 'metadata=' + (sawFiles ? 'landed' : 'pending'));
+      }
+      const chosen = pickFile(files, want, exact);
       if (chosen) {
         const sizeOf = (f) => Number(f.size !== undefined ? f.size : f.length) || 0;
         const out = {
@@ -535,6 +725,9 @@ async function prepareTorrent(source, hash, ckey, want) {
         keepWarm(hash, link, chosen.id);
         return out;
       }
+      if (files.length && (exact || (want && files.some(f => episodeOfPath(f.path)?.season > 0)))) {
+        return { hash, error: 'requested episode is absent from this torrent', kind: 'episode-missing' };
+      }
       lastError = (r.json.stat_string || 'unknown') + ', ' + files.length + ' files';
     } else {
       lastError = r.error || 'engine said nothing';
@@ -554,10 +747,19 @@ async function prepareTorrent(source, hash, ckey, want) {
   // the engine was on its way to answering.
   if (!answered && !engineFailed) {
     log('GATEWAY SILENT', 'hash=' + String(hash).slice(0, 12),
-      'asked for ' + WARM_BUDGET_MS + 'ms and the engine said nothing', lastError);
+      'asked for ' + (WARM_BUDGET_MS + extendedBy) + 'ms and the engine said nothing', lastError);
     return { hash, error: 'the engine is busy and said nothing about this copy', kind: 'busy' };
   }
   // Classify before caching, because the cache entry decides whether the next press even tries.
+  // Attribution rather than a verdict: peers found, handshakes completed, requests sent, pieces received.
+  // A copy that ends here with peers=0 has a supply problem; one with peers=40 and `requests` climbing while
+  // `pieces` stays at zero has a wire problem. Those need different fixes and used to look identical here.
+  if (swarm && !sawFiles) {
+    log('GATEWAY NO PEERS', 'hash=' + String(hash).slice(0, 12),
+      'peers=' + (swarm.peers || 0), 'handshakes=' + (swarm.handshakeOk || 0),
+      'requests=' + (swarm.reqOut || 0), 'pieces=' + (swarm.pieceIn || 0),
+      'rejected=' + (swarm.rejected || 0), 'candidates=' + (swarm.candidates || 0));
+  }
   const kind = engineFailed ? 'engine' : (sawFiles === 0 ? 'waiting' : 'dead');
   if (kind === 'waiting') {
     // The engine answered, it simply has not read the file list out of the swarm yet. That is the
@@ -582,36 +784,75 @@ async function prepareTorrent(source, hash, ckey, want) {
  * sources when a title page opens, and the swarm needs a few seconds that the Play button does not
  * have. Fire and forget; results land in the same cache prepare() reads.
  */
-function prewarm(sources, want) {
-  if (MODE !== 'http') return;
+function prewarm(sources, want, { estimateNeed, openingHashes } = {}) {
+  if (!ENGINE_MODE) return;
   let primed = false;
-  for (const s of (sources || []).slice(0, 4)) {
-    if (s && s.kind === 'torrent') {
-      // `want` is the season/episode the viewer is actually looking at. Without it a season pack resolves
-      // to whichever file the engine happens to list first — measured on a 7-season pack where the title
-      // page probed file 72 and Play then chose file 1, so every language fact the hub had learned
-      // belonged to a different episode than the one being offered.
+  // Metadata is the slow stage for the built-in engine, and it is a per-torrent conversation: peers have to
+  // be reached, BEP 9 has to complete, and the box shares one routing table that was itself cold when this
+  // started. Fanning out four conversations at once does not warm four copies in parallel -- measured on a
+  // real title against the built-in engine, all four sat at "Torrent getting info, 0 files" for the whole
+  // budget while the viewer's first two presses came back 503, and only the third press found a file list
+  // with bytes in it. So the queue holds its slots: the copies the ranking put first learn their file lists
+  // first, and the rest wait their turn instead of each being a little bit incomplete. The width itself is a
+  // knob (`GATEWAY_PREWARM_MAX`) because I have not yet priced which width is right.
+  // Default keeps today's fan-out width exactly, so nothing here is shipped on my one inconclusive A/B: both
+  // widths returned 503 on every press within the window I could give them, because each arm spent its presses
+  // inside a cold engine's metadata wait (`meta=` was 2.7-6.1 s of a 2.7-6.1 s press, `tries=6`). Lowering it
+  // to 1 or 2 is the experiment worth running against a *warm* engine -- see the note above about why four
+  // simultaneous BEP 9 conversations on one cold routing table looked like the thing to question.
+  const slots = Math.max(1, Number(process.env.GATEWAY_PREWARM_MAX || 4));
+  const ready = [];
+  const seen = new Set();
+  const incoming = sources || [];
+  const matched = new Set();
+  const confirmedEpisodes = want ? incoming.filter((source) => {
+    const hash = source?._exactEpisode && hashOf(source);
+    if (!hash || isCold(hash) || matched.has(hash)) return false;
+    matched.add(hash);
+    return true;
+  }).slice(0, 2) : [];
+  const ordered = openingHashes?.length
+    ? openingHashes.map(hash => incoming.find(source => source?._exactEpisode && hashOf(source) === hash)).filter(Boolean)
+    : [...confirmedEpisodes, ...incoming];
+  for (const s of ordered) {
+    if (s?.kind !== 'torrent') continue;
+    const hash = hashOf(s);
+    if (!hash || seen.has(hash)) continue;
+    seen.add(hash);
+    ready.push(s);
+    if (ready.length === 4) break;
+  }
+  let running = 0;
+  const pump = () => {
+    while (running < slots && ready.length) {
+      const s = ready.shift();
+      running++;
       prepare(s, WARM_BUDGET_MS, want)
-        // Learning which file is the episode costs seconds the Play button does not have; asking the file
-        // what languages it carries costs more still (core/media.js). Both are background work off the
-        // title page, and the track probe is only worth starting once the file inside is known.
         .then((r) => {
           if (r && r.hash && r.fileId !== undefined) {
+            // Warm two independently matched episode copies, or one ordinary opening for other titles.
+            // The remaining candidates only need metadata. Start the byte reader before ffprobe.
+            if (openingHashes?.includes(r.hash) || confirmedEpisodes.includes(s) || (!confirmedEpisodes.length && !primed)) {
+              primed = true;
+              readahead.prime({ hash: r.hash, fileId: r.fileId }, { needMbps: estimateNeed?.(s, r) });
+            }
             media.prewarm([{ hash: r.hash, fileId: r.fileId, url: enginePlayUrl(r.hash, r.fileId) }]);
-            // Only the first candidate gets a byte cushion. The rest are metadata-warm, which is enough
-            // for a failover; pulling 24 MB for each of four candidates would spend the box's RAM on
-            // films nobody pressed Play on.
-            if (!primed) { primed = true; readahead.prime({ hash: r.hash, fileId: r.fileId }); }
           }
         })
-        .catch(() => {});
+        .catch(() => {})
+        .finally(() => { running--; pump(); });
     }
+  };
+  if (ready.length > slots) {
+    log('GATEWAY PREWARM QUEUE', 'copies=' + ready.length, 'slots=' + slots,
+      'note=metadata conversations are served in ranked order, not all at once');
   }
+  pump();
 }
 
 /** The engine's own address for a copy: loopback, for processes running on this box (ffprobe, ffmpeg). */
 function enginePlayUrl(hash, fileId) {
-  return ENGINE + '/play/' + hash + '/' + fileId;
+  return ENGINE + engineStreamPath(hash, fileId);
 }
 
 /** The two numbers a `/play/<hash>/<fileId>` URL carries, or nulls when it is some other URL. */
@@ -629,7 +870,7 @@ function parsePlayUrl(u) {
  * question the picker needs before it decides whether to wait for an addon round trip.
  */
 function holds(source) {
-  if (MODE !== 'http' || !source) return false;
+  if (!ENGINE_MODE || !source) return false;
   const hash = hashOf(source);
   if (!hash) return false;
   if (prepared.has(hash)) return true;
@@ -638,13 +879,14 @@ function holds(source) {
 }
 
 /** The prepared answer for a source, from the cache only: never asks the engine, never waits. */
-function peekPrepared(source, want) {  if (MODE !== 'http' || !source) return null;
+function peekPrepared(source, want) {  if (!ENGINE_MODE || !source) return null;
   const hash = hashOf(source);
   if (!hash) return null;
   const ws = Number(want && want.season);
   const we = Number(want && want.episode);
-  const ckey = ws > 0 && we > 0 ? hash + ':' + ws + ':' + we : hash;
-  let hit = prepared.get(ckey) || prepared.get(hash);
+  const exact = !!source._exactEpisode && ws > 0 && we > 0;
+  const ckey = ws > 0 && we > 0 ? hash + ':' + ws + ':' + we + (exact ? ':exact' : '') : hash;
+  let hit = prepared.get(ckey) || (!exact && prepared.get(hash));
   if (!hit && !(ws > 0 && we > 0)) {
     // A season pack is keyed by the episode it was resolved for (`hash:1:4`), and a title page asks
     // about the show. Any file inside that torrent answers "which copy is this", which is all the
@@ -654,6 +896,15 @@ function peekPrepared(source, want) {  if (MODE !== 'http' || !source) return nu
     }
   }
   return hit && hit.fileId !== undefined && Date.now() - hit.at < 6 * 3600e3 ? hit : null;
+}
+
+function episodeConnecting(source, want) {
+  if (!ENGINE_MODE || !source?._exactEpisode || !want) return false;
+  const hash = hashOf(source);
+  if (!hash || isCold(hash)) return false;
+  const active = preparing.get(hash + ':' + want.season + ':' + want.episode + ':exact');
+  const now = Date.now();
+  return !!active && now - active.connectingAt < 3000 && now - active.startedAt < WARM_BUDGET_MS;
 }
 
 /**
@@ -700,8 +951,8 @@ function clientBaseUrl(clientOrigin) {
  * put bytes on the wire before a viewer finds out.
  */
 async function resolve(source, opts = {}) {
-  if (MODE === 'off') return { url: null, reason: 'gateway off' };
-  if (MODE !== 'http') return { url: null, reason: 'unknown GATEWAY value "' + MODE + '": expected off or http' };
+  if (REQUESTED_MODE === 'off') return { url: null, reason: 'gateway off' };
+  if (!ENGINE_MODE) return { url: null, reason: 'unknown GATEWAY value "' + REQUESTED_MODE + '": expected off, http or auto' };
   if (!source) return { url: null, reason: 'no source' };
   if (source.kind !== 'torrent') return { url: null, reason: 'not a P2P source' };
   if (!hashOf(source)) return { url: null, reason: 'addon gave no magnet or info hash' };
@@ -725,10 +976,15 @@ async function resolve(source, opts = {}) {
     };
   }
   if (info.error || info.fileId === undefined) {
+    if (info.kind === 'episode-missing') return { url: null, reason: info.error, code: info.kind };
     return { url: null, reason: 'engine has not read this copy (' + (info.error || 'no file list') + ')' };
   }
   return {
-    url: clientBaseUrl(opts.clientOrigin) + '/play/' + info.hash + '/' + info.fileId,
+    // The path is part of the address we hand out, and it belongs to the engine's dialect. A hardcoded
+    // `/play/…` here was a 404 for anyone running a current-release TorrServer: the hub pre-buffered the
+    // copy fine (it reads through its own dialect-aware path) while the URL it gave the player pointed at a
+    // route that engine does not serve, which is exactly "the hub says it is ready, the screen shows black".
+    url: clientBaseUrl(opts.clientOrigin) + engineStreamPath(info.hash, info.fileId),
     hash: info.hash,
     fileId: info.fileId,
     fileName: info.fileName,
@@ -743,12 +999,16 @@ async function gatewayUrl(source, opts = {}) {
 }
 
 function statusNote() {
-  if (MODE === 'off') return 'gateway off: P2P copies are handed to the client as links';
-  if (MODE === 'http') {
-    return engineSeen.ok ? 'P2P copies served as seekable HTTP by the engine'
-      : 'gateway on, engine not answering at ' + ENGINE + (engineSeen.note ? ' (' + engineSeen.note + ')' : '');
+  if (REQUESTED_MODE === 'off') return 'gateway off: P2P copies are handed to the client as links';
+  if (ENGINE_MODE) {
+    if (engineSeen.ok) {
+      return ENGINE_KIND === 'builtin'
+        ? 'P2P copies served as seekable HTTP by this hub\'s own engine at ' + ENGINE
+        : 'P2P copies served as seekable HTTP by the engine at ' + ENGINE;
+    }
+    return 'no engine answering' + (engineSeen.note ? ' (' + engineSeen.note + ')' : '');
   }
-  return 'unknown GATEWAY value "' + MODE + '": expected off or http';
+  return 'unknown GATEWAY value "' + REQUESTED_MODE + '": expected off, http or auto';
 }
 
 /** Facts for /healthz, so an operator sees a dead engine instead of guessing. */
@@ -757,9 +1017,21 @@ function status() {
   let coldCount = 0;
   for (const [, c] of cold) if (c.until > now) coldCount++;
   return {
-    mode: MODE,
-    enabled: MODE === 'http',
-    engine: MODE === 'http' ? ENGINE : null,
+    mode: REQUESTED_MODE,
+    enabled: ENGINE_MODE,
+    engine: ENGINE_MODE ? ENGINE : null,
+    // Which engine a viewer's bytes are actually going through — theirs or ours — and where ours keeps its
+    // pieces, because "the hub is streaming slowly" is answered by different commands in each case.
+    engineKind: ENGINE_MODE ? ENGINE_KIND : null,
+    // Which of the two engine APIs the bytes are actually flowing through. An operator running the current
+    // TorrServer release needs to see this, because "port 8090 is open" no longer means anything.
+    api: ENGINE_MODE && ENGINE_KIND ? DIALECT : null,
+    builtinCache: BUILTIN_CACHE,
+    builtinTries,
+    // How many probes in a row our own engine has missed without being called lost, and when we last spent
+    // the budget to start it. Without these two the log shows `exited with 0` and nothing about why.
+    builtinMisses,
+    builtinGaveUpAt: builtinGaveUpAt ? new Date(builtinGaveUpAt).toISOString() : null,
     reachable: Date.now() - engineSeen.at < CHECK_TTL_MS ? engineSeen.ok : null,
     note: statusNote(),
     prepared: prepared.size,
@@ -774,12 +1046,264 @@ function status() {
   };
 }
 
+/**
+ * Is this address an engine in the shape this file speaks?
+ *
+ * A listening port is not enough. The current TorrServer release answers `/` with a redirect to its own
+ * web UI and moved the torrent API under `/api/`, so "something is on 8090" is true of an engine that can
+ * never return a file list — and a hub that trusts that answer hands viewers a copy that fails after the
+ * first byte. Asking for a file list of a hash we do not care about costs one round trip and answers the
+ * only question that matters: will this engine talk to us.
+ */
+async function probeAt(base, timeoutMs) {
+  const none = { ok: false, note: 'no address', dialect: 'matrix' };
+  if (!base) return none;
+  const to = timeoutMs || PROBE_TIMEOUT_MS;
+  const lib = /^https:/i.test(base) ? https : http;
+  const hello = await new Promise((resolve) => {
+    const req = lib.get(base + '/', { timeout: to }, (res) => {
+      res.resume();
+      resolve(res.statusCode >= 400 ? 'HTTP ' + res.statusCode : 'ok');
+    });
+    req.on('timeout', () => { req.destroy(); resolve('timeout'); });
+    req.on('error', (e) => resolve(e.code || e.message));
+  });
+  if (hello !== 'ok') return { ok: false, note: hello, dialect: 'matrix' };
+  // Does it speak the action-style API this file was written against?
+  const matrix = await new Promise((resolve) => {
+    const payload = Buffer.from(JSON.stringify({ action: 'get', hash: '0'.repeat(40) }));
+    const req = lib.request(base + '/torrents', {
+      method: 'POST', timeout: to,
+      headers: { 'content-type': 'application/json', 'content-length': payload.length },
+    }, (res) => {
+      const chunks = [];
+      res.on('data', (c) => chunks.push(c));
+      res.on('end', () => {
+        if (res.statusCode >= 400) return resolve(false);
+        try { JSON.parse(Buffer.concat(chunks).toString('utf8')); resolve(true); }
+        catch (e) { resolve(false); }
+      });
+    });
+    req.on('timeout', () => { req.destroy(); resolve(false); });
+    req.on('error', () => resolve(false));
+    req.end(payload);
+  });
+  if (matrix) return { ok: true, note: '', dialect: 'matrix' };
+  // Or the REST API of the current release? One GET of the torrent list answers that, and answering it is
+  // what makes the difference between "engine not answering" for every title on the shelf and a working hub.
+  const modern = await new Promise((resolve) => {
+    const req = lib.get(base + '/api/torrents', { timeout: to }, (res) => {
+      const chunks = [];
+      res.on('data', (c) => chunks.push(c));
+      res.on('end', () => {
+        if (res.statusCode >= 400) return resolve(false);
+        try { JSON.parse(Buffer.concat(chunks).toString('utf8')); resolve(true); }
+        catch (e) { resolve(false); }
+      });
+    });
+    req.on('timeout', () => { req.destroy(); resolve(false); });
+    req.on('error', () => resolve(false));
+  });
+  if (modern) return { ok: true, note: '', dialect: 'modern' };
+  return { ok: false, note: 'answered on the port but not as a torrent engine in either API', dialect: 'matrix' };
+}
+
+let builtinProc = null;
+let builtinUrl = '';
+let builtinTries = 0;
+let builtinNote = '';
+let builtinStarting = null;
+// Consecutive probes a live built-in engine may fail before we call it lost, and when we are allowed to try
+// starting one again after giving up. Both exist for the same reason: an engine under load can miss a probe
+// it would otherwise answer, and a supervisor that treats one miss as death sends SIGTERM to a process that
+// is still serving bytes, then spends its spawn budget on a resurrection it will refuse to attempt again for
+// the rest of the hub's life. Measured on a forced-builtin run: misses arrived every ~30 s (the probe
+// interval), each producing `exited with 0` -- our own signal -- and every later press answered 503.
+const MISSES_BEFORE_LOST = Number(process.env.GATEWAY_BUILTIN_MISSES || 2);
+const SPAWN_RETRY_AFTER_MS = Number(process.env.GATEWAY_SPAWN_RETRY_MS || 120e3);
+let builtinMisses = 0;
+let builtinGaveUpAt = 0;
+// How long our own engine has to have been running for its death to count as an accident rather than a fact
+// about this machine. The old rule required five minutes, which meant a supervisor that had killed a busy but
+// healthy engine on one missed probe had no budget left to bring it back for the rest of the evening.
+const BUILTIN_EARNED_RETRY_MS = Number(process.env.GATEWAY_BUILTIN_EARNED_MS || 60e3);
+
+function adoptEngine(url, kind, dialect) {
+  const next = String(url || '').replace(/\/+$/, '');
+  const nextDialect = dialect === 'modern' ? 'modern' : 'matrix';
+  const changed = next !== ENGINE || kind !== ENGINE_KIND || nextDialect !== DIALECT;
+  ENGINE = next;
+  DIALECT = kind ? nextDialect : 'matrix';
+  ELIB = /^https:/i.test(ENGINE) ? https : http;
+  ENGINE_KIND = kind;
+  // A copy prepared against the old address cannot be played by the new one: the metadata the engine loaded
+  // and the `/play/{hash}/{fileId}` URL both live in that process. Without this, the first press after a
+  // switch reuses a prepared entry pointing at an engine that is gone, every read returns zero bytes, and
+  // the viewer is told — truthfully but uselessly — that the copy "has not handed the hub a single byte".
+  if (changed && (prepared.size || warm.size)) {
+    log('GATEWAY SWITCH', 'engine=' + (ENGINE || 'none'), 'kind=' + (ENGINE_KIND || 'none'),
+      'api=' + (ENGINE_KIND ? DIALECT : 'none'),
+      'dropping prepared=' + prepared.size + ' warm=' + warm.size + ' from the previous engine');
+    prepared.clear();
+    engineEpoch++;
+    warm.clear();
+  }
+}
+
+/** Remember why our engine stopped, and whether starting it again is worth the attempt. */
+function noteBuiltinExit(code, signal) {
+  const proc = builtinProc;
+  const ran = proc && proc.startedAt ? Date.now() - proc.startedAt : 0;
+  // An engine that ran a while and then died is worth another try; one that dies on startup is a fact
+  // about this machine, and hammering it every 30 s would put noise in the log forever.
+  if (ran > BUILTIN_EARNED_RETRY_MS) { builtinTries = 0; builtinGaveUpAt = 0; }
+  builtinNote = 'the built-in engine exited with ' + (signal || code);
+  ENGINE_KIND = null;
+  // A viewer pressing Play two seconds after a crash must not be told the engine is fine because the last
+  // probe said so a minute ago.
+  engineSeen = { ok: false, at: Date.now(), note: builtinNote };
+}
+
+function killBuiltin() {
+  const proc = builtinProc;
+  if (!proc) return;
+  try { proc.kill('SIGTERM'); } catch (e) { /* already gone */ }
+}
+
+process.on('exit', () => { try { builtinProc && builtinProc.kill('SIGTERM'); } catch (e) { /* dying anyway */ } });
+
+/** Start our own engine and wait until it reports a port. Concurrent callers share one attempt. */
+function startBuiltin() {
+  if (builtinStarting) return builtinStarting;
+  if (builtinTries >= SPAWN_TRIES) {
+    // The budget exists so a machine with no working engine is not hammered every 30 s forever. It must not
+    // become a life sentence: an engine that came up, served for a while, and died should be started again
+    // after a pause, or one bad half-hour leaves every later press answering 503 until somebody restarts
+    // the hub.
+    if (builtinGaveUpAt && Date.now() - builtinGaveUpAt > SPAWN_RETRY_AFTER_MS) {
+      log('GATEWAY BUILTIN RETRY', 'budget reopened after ' + Math.round((Date.now() - builtinGaveUpAt) / 1000) + 's',
+        'last=' + (builtinNote || 'unknown'));
+      builtinTries = 0; builtinGaveUpAt = 0; builtinNote = '';
+    } else {
+      if (!builtinNote) builtinNote = 'built-in engine failed to start ' + builtinTries + ' times already';
+      if (!builtinGaveUpAt) builtinGaveUpAt = Date.now();
+      return Promise.resolve(false);
+    }
+  }
+  if (!fs.existsSync(BUILTIN_ENTRY)) {
+    builtinNote = 'this hub has no built-in engine at ' + BUILTIN_ENTRY;
+    builtinTries = SPAWN_TRIES;
+    return Promise.resolve(false);
+  }
+  builtinTries++;
+  builtinStarting = new Promise((resolve) => {
+    let proc;
+    try {
+      fs.mkdirSync(BUILTIN_CACHE, { recursive: true });
+      proc = spawn(process.execPath, [BUILTIN_ENTRY, '--port', '0', '--cache', BUILTIN_CACHE],
+        { stdio: ['ignore', 'pipe', 'pipe'] });
+    } catch (e) {
+      builtinNote = 'could not start the built-in engine: ' + e.message;
+      builtinStarting = null;
+      return resolve(false);
+    }
+    proc.startedAt = Date.now();
+    builtinProc = proc;
+    let settled = false;
+    const finish = (ok, note) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      builtinStarting = null;
+      if (!ok) { builtinNote = note || builtinNote; killBuiltin(); }
+      resolve(Boolean(ok));
+    };
+    const timer = setTimeout(() => finish(false, 'the built-in engine did not report a port within '
+      + SPAWN_WAIT_MS + 'ms'), SPAWN_WAIT_MS);
+    let buffered = '';
+    let announced = false;   // the readiness line is matched once, not on every chunk after it
+    proc.stdout.on('data', (d) => {
+      buffered += d;
+      if (announced) return;
+      const m = /BUILTIN ENGINE LISTENING (https?:\/\/\S+)/.exec(buffered);
+      if (m) {
+        announced = true;
+        buffered = '';
+        builtinUrl = m[1].replace(/\/+$/, '');
+        adoptEngine(builtinUrl, 'builtin', 'matrix');
+        log('GATEWAY BUILTIN UP', 'engine=' + builtinUrl, 'cache=' + BUILTIN_CACHE,
+          'try=' + builtinTries + '/' + SPAWN_TRIES);
+        finish(true);
+      }
+    });
+    proc.stderr.on('data', (d) => {
+      const text = String(d).trim();
+      if (text) log('BUILTIN ENGINE', text.slice(0, 300));
+    });
+    proc.on('error', (e) => finish(false, 'the built-in engine could not start: ' + (e.code || e.message)));
+    proc.on('exit', (code, signal) => {
+      if (builtinProc === proc) { builtinProc = null; builtinUrl = ''; }
+      noteBuiltinExit(code, signal);
+      finish(false, builtinNote);
+    });
+  });
+  return builtinStarting;
+}
+
 /** Refresh engine reachability in the background; callers read the cache, never block on it. */
 async function checkEngine() {
-  if (MODE !== 'http') { engineSeen = { ok: false, at: Date.now(), note: 'off' }; return false; }
-  const r = await engineGet('/', PROBE_TIMEOUT_MS);
-  engineSeen = { ok: !r.error, at: Date.now(), note: r.error || '' };
-  return engineSeen.ok;
+  if (!ENGINE_MODE) { engineSeen = { ok: false, at: Date.now(), note: 'off' }; return false; }
+  if (REQUESTED_MODE !== 'auto') {
+    // `GATEWAY=http` is an explicit promise from the operator that TORR_URL is their engine, so it keeps
+    // its old meaning: no process management, no second guessing about whether to start ours. It still has
+    // to learn which API that engine speaks, because "their engine" is now just as likely to be the REST
+    // release as the action-style one, and a single `GET /` cannot tell those apart from a mail server.
+    const p = await probeAt(EXTERNAL_ENGINE);
+    adoptEngine(EXTERNAL_ENGINE, p.ok ? 'external' : null, p.dialect);
+    engineSeen = { ok: p.ok, at: Date.now(), note: p.note };
+    return p.ok;
+  }
+  // auto: somebody else's engine first, ours second, nothing third.
+  const external = await probeAt(EXTERNAL_ENGINE);
+  if (external.ok) {
+    if (ENGINE_KIND !== 'external') log('GATEWAY ENGINE FOUND', 'using TORR_URL ' + EXTERNAL_ENGINE, 'api=' + external.dialect);
+    adoptEngine(EXTERNAL_ENGINE, 'external', external.dialect);
+    engineSeen = { ok: true, at: Date.now(), note: '' };
+    return true;
+  }
+  if (builtinProc && builtinUrl) {
+    const mine = await probeAt(builtinUrl);
+    if (mine.ok) {
+      builtinMisses = 0;
+      engineSeen = { ok: true, at: Date.now(), note: '' };
+      return true;
+    }
+    // One missed probe is not evidence of death. The engine answers on the same event loop that is busy
+    // fetching pieces, so a probe can time out while the process is healthy and still serving a viewer.
+    // Killing it there sends SIGTERM to something that works -- which reads in the log as `exited with 0`,
+    // our own signal, and looks exactly like an engine crash to whoever is chasing a playback failure.
+    if (++builtinMisses < MISSES_BEFORE_LOST) {
+      log('GATEWAY BUILTIN UNANSWERED', builtinUrl, mine.note,
+        'miss=' + builtinMisses + '/' + MISSES_BEFORE_LOST, 'process alive, not stopping it');
+      engineSeen = { ok: true, at: Date.now(), note: '' };
+      return true;
+    }
+    log('GATEWAY BUILTIN LOST', builtinUrl, mine.note, 'misses=' + builtinMisses);
+    builtinMisses = 0;
+    killBuiltin();
+    builtinProc = null; builtinUrl = '';
+  }
+  const started = await startBuiltin();
+  if (started) {
+    const mine = await probeAt(builtinUrl, PROBE_TIMEOUT_MS * 2);
+    if (mine.ok) { adoptEngine(builtinUrl, 'builtin', mine.dialect); engineSeen = { ok: true, at: Date.now(), note: '' }; return true; }
+    builtinNote = 'the built-in engine answered on ' + builtinUrl + ' but not as an engine: ' + mine.note;
+  }
+  engineSeen = { ok: false, at: Date.now(), note: 'no engine here — TORR_URL ' + EXTERNAL_ENGINE + ': ' + external.note +
+    (builtinNote ? '; ' + builtinNote : '') };
+  // Nothing is serving bytes; say so instead of leaving "external" printed beside `reachable:false`.
+  adoptEngine(EXTERNAL_ENGINE, null);
+  return false;
 }
 
 /**
@@ -791,7 +1315,7 @@ async function checkEngine() {
  * offer someone a film can afford the one round trip it takes to know.
  */
 async function ready() {
-  if (MODE !== 'http') return false;
+  if (!ENGINE_MODE) return false;
   if (!engineSeen.ok && Date.now() - engineSeen.at > CHECK_TTL_MS) await checkEngine().catch(() => {});
   return engineSeen.ok === true;
 }
@@ -803,26 +1327,43 @@ async function ready() {
  */
 async function peers(hash) {
   const h = String(hash || '').trim();
-  if (!h || MODE !== 'http') return null;
-  const r = await enginePost('/torrents', { action: 'get', hash: h }, 900);
+  if (!h || !ENGINE_MODE) return null;
+  const r = await engineStatus(h, 900);
   if (!r || !r.json) return null;
   const n = Number(r.json.total_peers);
   return Number.isFinite(n) ? n : null;
 }
 
 /** Whether the ranking rules may treat torrents as play-ready HTTP. Cheaper, cached, never throws. */
+let inFlight = null;
+// One probe at a time. Without this, every caller that finds the cache stale starts its own sweep of
+// TORR_URL and the built-in engine, and a busy hub asks the same question a dozen times per press.
+function ensureCheck() {
+  if (!inFlight) inFlight = Promise.resolve().then(() => checkEngine()).finally(() => { inFlight = null; });
+  return inFlight;
+}
 function available() {
-  if (MODE !== 'http') return false;
-  if (Date.now() - engineSeen.at > CHECK_TTL_MS) checkEngine().catch(() => {});
+  if (!ENGINE_MODE) return false;
+  if (Date.now() - engineSeen.at > CHECK_TTL_MS) ensureCheck().catch(() => {});
+  // `null` while the first probe is still running is the honest answer: we do not know yet. A caller who
+  // cannot wait should say "still checking" rather than "no engine here" — see R19.
+  if (engineSeen.at === 0 && inFlight) return null;
   return engineSeen.ok !== false;
 }
 
-const timer = setInterval(() => { checkEngine().catch(() => {}); }, CHECK_TTL_MS);
+const timer = setInterval(() => { ensureCheck().catch(() => {}); }, CHECK_TTL_MS);
 if (timer.unref) timer.unref();
-checkEngine().catch(() => {}); // warm the answer before the first Play press needs it
+ensureCheck().catch(() => {}); // warm the answer before the first Play press needs it
 
 module.exports = {
   MODE,
+  engineGeneration: () => engineEpoch,
+  preparedAt: preparedAtOf,
+  forgetCopy,
+  engineKind: () => ENGINE_KIND,
+  probeAt,
+  checking: () => Boolean(inFlight),
+  resident,
   status,
   available,
   ready,
@@ -832,8 +1373,14 @@ module.exports = {
   pump,
   resolve,
   gatewayUrl,
+  // The stream path for this engine's dialect, so other cores do not hardcode the MatriX-era spelling.
+  // A hardcoded `/play/<hash>/<id>` against a current-release TorrServer is an HTTP 404 that reads exactly
+  // like a dead copy — "no byte of it arrived" — and buries a torrent that streams fine.
+  enginePath: engineStreamPath,
   hashOf,
   pickFile,
+  matchesEpisodeFile,
+  episodeConnecting,
   checkEngine,
   enginePlayUrl,
   parsePlayUrl,
@@ -844,6 +1391,7 @@ module.exports = {
   isReading,
   noteCold, clearCold,
   isCold,
+  markUnfetchable,
   ENGINE,
   notEnabledError() { return { error: 'gateway not enabled', gateway: status() }; },
 };

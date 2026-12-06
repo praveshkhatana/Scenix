@@ -12,7 +12,7 @@
     "variant": {
       "type": "enum",
       "default": "backdrop",
-      "enum": ["backdrop", "split", "stage"],
+      "enum": ["backdrop", "split", "console"],
       "description": "Glass paints a backdrop; Kids splits the yellow wall with a tall art panel."
     },
     "art": {
@@ -57,6 +57,13 @@
       "type": "boolean",
       "default": true
     }
+  },
+  "presentation": {
+    "consoleHero": "focused-hub",
+    "splitFamily": "kids",
+    "glassHero": "glass-cards",
+    "primaryActions": ["play", "restart", "list"],
+    "secondaryActions": ["trailer", "reaction", "info"]
   },
   "states": ["default", "focus", "loading", "empty", "error"],
   "events": ["press", "open", "play", "select", "focus", "close"],

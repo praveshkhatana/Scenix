@@ -72,6 +72,19 @@ export function currentTypingTarget() { return typingTarget; }
 export function typingActive() { return !!typingTarget; }
 
 export function initInput({ onBack, onLetterSearch } = {}) {
+  let cardPress = null;
+  const cancelCardPress = () => {
+    if (cardPress) clearTimeout(cardPress.timer);
+    cardPress = null;
+  };
+  window.addEventListener('blur', cancelCardPress);
+  document.addEventListener('keyup', (event) => {
+    if (!cardPress || normalize(event) !== cardPress.key) return;
+    const { node, held } = cardPress;
+    cancelCardPress();
+    event.preventDefault();
+    if (!held && node.isConnected && focus.getFocus() === node) node.click();
+  }, true);
   document.addEventListener('keydown', (e) => {
     // A real form field owns its own keys. The old capture handler treated Backspace as "go back" even
     // while an <input> was focused, so a desktop or phone user could not delete a character: the page
@@ -80,6 +93,31 @@ export function initInput({ onBack, onLetterSearch } = {}) {
     if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) return;
     const key = normalize(e);
     if (!key) return;
+
+    if (cardPress && key === cardPress.key) { e.preventDefault(); return; }
+    if (cardPress) cancelCardPress();
+    const enter = key === 'Enter' || key === 'NumpadEnter';
+    if (target?.matches?.('.card-options, .card-action-dialog button, .search-clear-history')
+        && (enter || key === ' ')) {
+      e.preventDefault();
+      if (!e.repeat) target.click();
+      return;
+    }
+    const node = focus.getFocus();
+    if (node?.__openCardOptions && (key === 'ContextMenu' || (e.shiftKey && key === 'F10'))) {
+      e.preventDefault();
+      if (!e.repeat) node.__openCardOptions();
+      return;
+    }
+    if (node?.__openCardOptions && enter && !e.repeat) {
+      e.preventDefault();
+      cardPress = { node, key, held: false, timer: setTimeout(() => {
+        if (!cardPress || focus.getFocus() !== node || !node.isConnected) return;
+        cardPress.held = true;
+        node.__openCardOptions();
+      }, 520) };
+      return;
+    }
 
     const printable = key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey;
     const isTyping = !!typingTarget && (printable || key === 'Backspace');

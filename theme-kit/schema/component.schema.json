@@ -45,6 +45,10 @@
       "description": "Named public inputs. Map keys are the prop names.",
       "additionalProperties": { "$ref": "#/$defs/prop" }
     },
+    "presentation": {
+      "type": "object",
+      "description": "Renderer-neutral layout and order. Both targets consume this data."
+    },
     "states": {
       "type": "array",
       "minItems": 1,

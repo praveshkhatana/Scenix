@@ -17,8 +17,8 @@ public final class PhonePairingTest {
 
     @Test
     public void hubModeEncodesHubOrigin() {
-        assertEquals("http://192.168.0.177:8791",
-            PhonePairing.pairingUrl(false, "http://192.168.0.177:8791/", "192.168.0.42", 8787));
+        assertEquals("http://192.0.2.10:8791",
+            PhonePairing.pairingUrl(false, "http://192.0.2.10:8791/", "192.168.0.42", 8787));
     }
 
     @Test
@@ -39,9 +39,9 @@ public final class PhonePairingTest {
 
     @Test
     public void fallbackTextIsTheQrUrl() {
-        String url = PhonePairing.pairingUrl(false, "http://192.168.0.177:8791", null, 8787);
+        String url = PhonePairing.pairingUrl(false, "http://192.0.2.10:8791", null, 8787);
         assertNotNull(url);
-        assertEquals("http://192.168.0.177:8791", PhonePairing.fallbackText(url));
+        assertEquals("http://192.0.2.10:8791", PhonePairing.fallbackText(url));
     }
 
     /**
@@ -51,8 +51,8 @@ public final class PhonePairingTest {
      */
     @Test
     public void qrLinkCarriesTheSettingsRoute() {
-        assertEquals("http://192.168.0.24:8788/#/settings",
-            PhonePairing.settingsUrl("http://192.168.0.24:8788"));
+        assertEquals("http://192.0.2.10:8788/#/settings",
+            PhonePairing.settingsUrl("http://192.0.2.10:8788"));
         assertEquals("http://192.168.0.42:8787/#/settings",
             PhonePairing.settingsUrl(PhonePairing.standaloneUrl("192.168.0.42", 8787)));
         // Idempotent: a link that already chose a screen is left alone.

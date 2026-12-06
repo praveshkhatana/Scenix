@@ -66,16 +66,18 @@ function top(map) {
 
 /**
  * How strongly one watch counts. A live channel opened for three seconds is not taste; a film watched
- * to the credits is. `positionMs / watchedMs` is the completion ratio the player already reports, and a
- * title with no duration yet (a live stream) falls back to a small, fixed signal.
+ * to the credits is. When the duration is known, use completion. Older clients report watched time,
+ * so use a conservative time-based signal for their records.
  */
 function watchWeight(entry, now) {
   const at = Number(entry && entry.updatedAt) || now;
   const ageDays = Math.max(0, (now - at) / DAY);
   const recency = Math.pow(0.5, ageDays / HALF_LIFE_DAYS);
   const pos = Math.max(0, Number(entry && entry.positionMs) || 0);
-  const total = Math.max(0, Number(entry && entry.watchedMs) || 0);
-  const completion = total > 0 ? clamp01(pos / total) : 0.1;
+  const watched = Math.max(0, Number(entry && entry.watchedMs) || 0);
+  if (!pos && !watched) return 0;
+  const duration = Math.max(0, Number(entry && entry.durationMs) || 0);
+  const completion = duration > 0 ? clamp01(pos / duration) : clamp01(Math.max(pos, watched) / (30 * 60e3));
   return recency * (0.25 + 0.75 * completion);
 }
 
@@ -174,19 +176,39 @@ function signals(ctx, byId) {
   return fp;
 }
 
-/** The fingerprint for a ctx, loading the library once. Used by the mood-board row. */
-async function fingerprintFor(ctx) {
+const fingerprints = new WeakMap();
+
+/** A request's personal rows share the current evidence. */
+function fingerprintFor(ctx) {
+  if (!fingerprints.has(ctx)) {
+    fingerprints.set(ctx, tasteItems(ctx).then((items) => signals(ctx, items)));
+  }
+  return fingerprints.get(ctx);
+}
+
+async function tasteItems(ctx, items = []) {
   const byId = new Map();
   try {
-    const library = await ctx.library();
-    for (const it of library) if (it && it.identity) byId.set(String(it.identity), it);
-  } catch (e) { /* an empty library has no fingerprint */ }
-  return signals(ctx, byId);
+    for (const it of await ctx.library()) if (it && it.identity) byId.set(String(it.identity), it);
+  } catch (e) { /* recent titles can still be resolved independently */ }
+  for (const it of items) if (it && it.identity && !byId.has(String(it.identity))) byId.set(String(it.identity), it);
+  if (typeof ctx.metaOnly !== 'function') return byId;
+
+  const recent = historyFor(ctx.store, ctx.profile?.id, Number(ctx.now) || Date.now())
+    .map((entry) => entry.identity);
+  const reacted = Object.keys(ctx.store?.reactionsFor?.(ctx.profile?.id) || {});
+  const missing = [...new Set([...recent, ...reacted])]
+    .filter((id) => !byId.has(id) && !id.startsWith('norm:')).slice(0, 8);
+  await Promise.all(missing.map(async (id) => {
+    const item = await ctx.metaOnly(id, null, 180).catch(() => null);
+    if (item) byId.set(id, item);
+  }));
+  return byId;
 }
 
 /**
  * A shelf built from what this person liked and watched: the highest-affinity titles they have not
- * seen, with a per-genre cap so it does not become fourteen copies of the same blockbuster. This is
+ * seen, with genre variety first and deeper matches behind them on a focused profile. This is
  * the row the hub can offer without a recommendation service — every input is already on this box.
  */
 async function moodBoard(ctx, items, limit = 18) {
@@ -198,18 +220,23 @@ async function moodBoard(ctx, items, limit = 18) {
     .filter((it) => it.type === 'movie' || it.type === 'series' || it.type === 'video')
     .filter((it) => (ctx.store && ctx.store.reactionFor ? ctx.store.reactionFor(ctx.profile && ctx.profile.id, it.identity) !== 'dislike' : true))
     .map((it) => ({ it, score: affinity(it, fp) }))
+    .filter(({ score }) => score > 0)
     .sort((a, b) => b.score - a.score);
   const out = [];
+  const overflow = [];
   const byGenre = new Map();
   for (const { it } of scored) {
     const band = (it.genres && String(it.genres[0] || '').toLowerCase()) || it.type || 'other';
     const n = byGenre.get(band) || 0;
-    if (n >= 4) continue;
+    if (n >= 4) {
+      overflow.push(it);
+      continue;
+    }
     byGenre.set(band, n + 1);
     out.push(it);
     if (out.length >= limit) break;
   }
-  return out;
+  return out.concat(overflow).slice(0, limit);
 }
 
 /** How much a title shares with the fingerprint, 0–1 before it is turned into a percentage. */
@@ -257,25 +284,13 @@ function isNew(item, now) {
 /**
  * Stamp `match` and `isNew` on a batch of items for the ctx's profile.
  *
- * The library is asked for once per request (it is already memoised by the ctx); history identities
- * that are no longer in any catalogue are simply not used, because guessing their genres would be
- * inventing taste. Mutates the items in place, as rows hand them to arrangeHome afterwards.
+ * Use the catalogue once per request and resolve a few recent titles that are missing from it.
+ * Mutates the items in place, as rows hand them to arrangeHome afterwards.
  */
 async function decorate(ctx, items) {
   if (!Array.isArray(items) || !items.length) return items;
   const now = Number(ctx.now) || Date.now();
-  let byId = null;
-  try {
-    const library = await ctx.library();
-    byId = new Map();
-    for (const it of library) if (it && it.identity) byId.set(String(it.identity), it);
-    // The item being scored can be fresher than the catalogue snapshot (a detail page, search hit).
-    for (const it of items) if (it && it.identity && !byId.has(String(it.identity))) byId.set(String(it.identity), it);
-  } catch (e) {
-    byId = new Map();
-    for (const it of items) if (it && it.identity) byId.set(String(it.identity), it);
-  }
-  const fp = signals(ctx, byId);
+  const fp = signals(ctx, await tasteItems(ctx, items));
   for (const it of items) {
     if (!it) continue;
     // A live channel is not a title to recommend: "you watched BBC News for four minutes" is not a

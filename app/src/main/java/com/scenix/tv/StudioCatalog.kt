@@ -124,7 +124,7 @@ internal object StudioCatalog {
             setPadding(theme.px(6f), theme.px(6f), theme.px(6f), theme.px(6f))
             id = View.generateViewId()
         }
-        val stops = listOf("Home", "Movies", "Series", "Games", "Live")
+        val stops = listOf("Home", "Movies", "Series", "ScenixTube", "Games", "Live")
         val views = ArrayList<View>()
         stops.forEachIndexed { index, label ->
             val stop = GlassKit.segment(context, app, label, active = state == "active" && index == 0) {}
@@ -201,6 +201,7 @@ internal object StudioCatalog {
                 override fun goTab(route: String) {}
                 override fun onGames() {}
                 override fun onLive() {}
+                override fun onYouTube() {}
                 override fun onSearch() {}
                 override fun onSettings() {}
                 override fun onProfile() {}
@@ -309,16 +310,12 @@ internal object StudioCatalog {
     // ---- overlays / screens handled by the activity -------------------------------------
 
     /** The real left rail, with the host's destinations and icons. Routes are inert in the Studio. */
-    fun leftRail(activity: Activity, app: AppContext): LeftRail = LeftRail(activity, app, listOf(
-        LeftRail.Entry("Switch profile", R.drawable.ic_rail_profile, "profile") {},
-        LeftRail.Entry("Search", R.drawable.ic_nav_search, "search") {},
-        LeftRail.Entry("Home", R.drawable.ic_rail_home, "home") {},
-        LeftRail.Entry("Movies", R.drawable.ic_rail_movies, "movies") {},
-        LeftRail.Entry("Series", R.drawable.ic_rail_series, "series") {},
-        LeftRail.Entry("Games", R.drawable.ic_rail_games, "games") {},
-        LeftRail.Entry("Live TV", R.drawable.ic_rail_live, "live") {},
-        LeftRail.Entry("Settings", R.drawable.ic_nav_settings, "settings") {},
-    ))
+    fun leftRail(activity: Activity, app: AppContext): LeftRail = LeftRail(activity, app,
+        // The same door list every real page draws — a hand-copied preview list is exactly how the
+        // packs drifted apart, one surface showing a destination another had never heard of.
+        LeftRail.doors(showsGames = true, showsLive = true).map { door ->
+            LeftRail.Entry(door.label, door.iconRes, door.route) {}
+        })
 
     fun openHoldSheet(activity: Activity, app: AppContext) {
         com.scenix.tv.core.CardActionSheet.open(activity, app, "Breaking Bad", listOf(

@@ -1,0 +1,25 @@
+{
+  "id": "com.example.anime",
+  "name": "Example Anime",
+  "version": "1.0.0",
+  "description": "Example add-on SDK skeleton for Scenix TV",
+  "types": ["series"],
+  "idPrefixes": ["anime-"],
+  "resources": [
+    { "name": "catalog", "types": ["series"] },
+    { "name": "meta", "types": ["series"] },
+    { "name": "stream", "types": ["series"] },
+    { "name": "subtitles", "types": ["series"] }
+  ],
+  "catalogs": [
+    { "type": "series", "id": "top", "name": "Top Series" },
+    { "type": "series", "id": "search", "name": "Search", "extraSupported": ["search"] }
+  ],
+  "behaviorHints": {
+    "configurable": false,
+    "configurationRequired": false,
+    "adult": false,
+    "peerToPeer": false,
+    "epgProvider": false
+  }
+}

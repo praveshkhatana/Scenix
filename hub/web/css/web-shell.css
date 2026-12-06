@@ -10,8 +10,8 @@
 @media (min-width: 768px) and (hover: hover) and (pointer: fine) {
   :root {
     --web-page-gutter: clamp(24px, 4vw, 76px);
-    --web-settings-rail: clamp(214px, 20vw, 292px);
-    --web-settings-gap: clamp(20px, 3vw, 48px);
+    --web-settings-rail: clamp(214px, var(--theme-space-settings-rail-width, 20vw), 292px);
+    --web-settings-gap: clamp(20px, var(--theme-space-settings-column-gap, 3vw), 48px);
     --web-focus-outline: max(2px, var(--ring-w));
   }
 
@@ -170,5 +170,933 @@
   .settings-pane .source-directory-card,
   .source-detail-ack {
     transition-duration: 1ms;
+  }
+}
+
+/* ==========================================================================
+   A mouse is not a remote, and a finger is not a mouse.
+
+   The layer above adapts the shell to a fine pointer on a wide screen, which left two whole classes of
+   device with nothing: a laptop user who never touches a D-pad (no hover state on the content itself),
+   and every phone and tablet (no cursor, no hover, TV-sized targets scaled down again by `--s`).
+   These blocks are additive state layers and hit-target sizes only. They never change what a theme
+   composes, and the sizing block is width-gated so a TV browser that reports a coarse pointer still
+   gets the authored 10-foot geometry.
+   ========================================================================== */
+
+/* Hover reveals the decisions a tile carries, for the one input that can hover without pressing.
+   Nothing moves: the strip appears inside the tile's own edges, so a sweeping mouse cannot reflow a row. */
+@media (hover: hover) {
+  .card:hover .cap,
+  .card:hover .exp { opacity: 1; transition-delay: 0ms; }
+  .bb-thumb:hover { opacity: 1; }
+  .bb-dot:hover { background: var(--ink2); }
+}
+
+/* A touchscreen laptop is a fine-pointer machine that also gets tapped: it keeps discoverable scrollbars
+   wherever it has them, independent of which input the media query happens to call "primary". */
+@media (any-pointer: fine) {
+  .screen, .settings-rail, .settings-pane, .mbox.source-detail, .wlist {
+    scrollbar-width: thin;
+    scrollbar-color: var(--line) transparent;
+  }
+}
+
+/* Finger ergonomics. Measured reason this exists: at 390x844 the scale floor puts `--s` at 0.72, so a
+   control authored at 42 TV pixels arrives at 30 px, and the browser had no rule anywhere that said
+   "a thumb needs 44". These are minimums, not new proportions — the theme still decides what a button
+   looks like. The width ceiling keeps a 10-foot canvas on the authored remote geometry; a television
+   browser is also the one device class that reports an emulated fine pointer rather than a coarse one, so
+   in practice this layer reaches phones and tablets and stops there. */
+@media (pointer: coarse) and (max-width: 1440px) {
+  :root { --touch-min: 44px; }
+
+  /* No double-tap zoom on every press, and no grey flash over a poster the theme just drew. */
+  button, a, input, select, textarea, [role="button"], [data-f] {
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  /* `min-*` rather than `width/height`: a pack may size a control for its own composition, and the thumb
+     minimum is a floor under that, not a replacement for it. */
+  .nav-item { min-height: var(--touch-min); display: inline-flex; align-items: center; }
+  .nav-icon, .nav .avatar-chip, .avatar-chip { min-width: var(--touch-min); min-height: var(--touch-min); }
+  /* The glass/kids header sizes its own profile pill, so the floor has to out-specify that pack rule to
+     be a floor at all — same for the brand button, which is the shortest thing in the bar. */
+  .screen.home .home-owned-nav .home-owned-profile.avatar-chip { min-width: var(--touch-min); height: auto; }
+  .avatar .pedit { min-width: 40px; min-height: 40px; }
+
+  /* A strip of six round buttons inside a 150 px tile has to stop shrinking to fit, or the target the
+     finger aims at is 24 px wide no matter what the rule says. */
+  .exp .exp-acts { flex-wrap: wrap; }
+  .exp .exp-acts > * { flex: none; }
+  .exp .r { min-width: var(--touch-min); min-height: var(--touch-min); }
+  .exp .r .ico { width: 22px; height: 22px; }
+
+  .bb-btns .btn { min-height: var(--touch-min); }
+  .bb-btns .round, .bb-btns .rate .r { min-width: var(--touch-min); min-height: var(--touch-min); }
+  .bb-btns .rate .r .ico { width: 24px; height: 24px; }
+
+  .detail-actions .btn, .detail-actions .round { min-height: var(--touch-min); min-width: var(--touch-min); }
+  .detail-actions .rate .r { min-width: var(--touch-min); min-height: var(--touch-min); }
+
+  /* A shelf's own verbs are text buttons, and text buttons are where a small screen forgets a finger. */
+  .explore, .row-head button, .sect-title button { min-height: var(--touch-min); display: inline-flex; align-items: center; }
+  .feature-card .feature-acts .r { min-width: var(--touch-min); min-height: var(--touch-min); }
+  .brand { min-height: var(--touch-min); min-width: var(--touch-min); }
+  .nav-item { min-width: var(--touch-min); }
+  /* The hero's pager is a row of 8px marks on a phone. They stay marks — the button around each one grows
+     to a thumb and paints its own dot, so nothing about the layout moves and every dot is still tappable.
+     A finger should not have to aim at a dot smaller than a fingernail. */
+  .bb-dots { gap: 0; }
+  .bb-dot {
+    width: var(--touch-min); height: var(--touch-min); min-width: var(--touch-min); min-height: var(--touch-min);
+    display: inline-flex; align-items: center; justify-content: center;
+    background: none; border: 0; border-radius: 0; transform: none;
+  }
+  .bb-dot::after {
+    content: ""; display: block; width: calc(11px * var(--s)); height: calc(11px * var(--s));
+    border-radius: 999px; background: rgba(255, 255, 255, .22); border: 1px solid rgba(255, 255, 255, .28);
+  }
+  .bb-dot.on::after { background: var(--brand); border-color: transparent; transform: scaleX(2.4); }
+
+  /* Settings is where a finger spends the most time: rows are the target, so rows get the height. */
+  .sitem { min-height: var(--touch-min); }
+  .settings-pane .li { min-height: calc(var(--touch-min) + 12px); }
+  .settings-pane .chip { min-height: 40px; }
+  .keys .key, .p9 .key { min-height: var(--touch-min); }
+  /* Measured at 390x844 on the live hub: the viewer's whole control row — Resume, Skip intro, episode
+     next, audio and subtitle picks — is `.ply-chip`, whose TV padding lands at 36 px tall, the shortest
+     targets anywhere in the app. The "more" toggle under a collapsed page subtitle is 34 px wide. Both are
+     floors only: the pack still draws the chip, its colour and its radius. */
+  .ply-chip { min-height: var(--touch-min); display: inline-flex; align-items: center; justify-content: center; }
+  .sub-more { min-width: var(--touch-min); min-height: var(--touch-min); }
+  /* Measured at 390x844: the transport row is six fixed-diameter circles inside a flex line, and the line was
+     narrower than their authored total, so every button shrank on the main axis only — Play came out
+     30 x 56 and Rewind / Forward 24 x 48, tall ellipses with clipped icons. `flex: none` returns each one to
+     the diameter its pack authored; wrapping keeps the row on screen when a pack authors a wide set. */
+  .ply-bar .pbtns { flex-wrap: wrap; }
+  .pbtn { flex: none; }
+  /* The menu chips ride in the same flex line as the transport circles, and that line is wider than a phone:
+     measured at 390x844 the Subtitles / Audio / Speed group ran off the right edge, so the last control a
+     viewer wants mid-film was not on screen. The chip group takes the next row, wraps inside it, and the
+     hairline divider stops dividing two things that are no longer side by side. */
+  .ply-bar .ply-right { flex: 1 1 100%; min-width: 0; flex-wrap: wrap; }
+  .ply-bar .ply-div { display: none; }
+  .screen.player .pbtn, .ply-menu .prow, .ply-menu .seg {
+    min-inline-size: var(--touch-min);
+    min-block-size: var(--touch-min);
+  }
+  .ply-bar .trk {
+    height: var(--touch-min);
+    border-block: calc((var(--touch-min) - 6px) / 2) solid transparent;
+    background-clip: padding-box;
+  }
+
+  /* A scroll region with no visible bar reads as a page that does not scroll. */
+  .screen, .settings-rail, .settings-pane, .wlist { scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
+}
+
+/* The intro holds for `boot.minMs` while the landing screen mounts underneath it. Once it is lifting it
+   must be out of the pointer path entirely, not merely transparent — an invisible full-screen layer is
+   exactly what a phone tap lands on. */
+.boot.gone { visibility: hidden; pointer-events: none; }
+
+/* ==========================================================================
+   Phones and small tablets — the tier that measures itself against the viewport
+
+   Every rule above this point sizes the interface in TV pixels multiplied by `--s`, and `--s` bottoms out
+   at 0.72 on a phone (js/theme.js `computeScale`: base = min(w/1920, h/1080), floored for portrait). That
+   is the whole mobile problem: nothing is wrong with the TV geometry, it is simply being asked to describe a
+   390 px screen. Measured on the live hub at 390x844 under the shipped scenix-ps5 pack, before this block:
+
+     - the billboard was 562 px of an 844 px viewport — 67% of the screen before any catalogue appeared;
+     - a poster tile came out 346 px wide, so every shelf showed 1.06 cards and 17 shelves ran 7070 px deep;
+     - no shelf had a snap point (`scroll-snap-type: none` everywhere in the codebase), so a flick settled
+       with half a tile under the thumb;
+     - a card's title exists only while the card is focused or hovered (`.card .ctitle { opacity: 0 }`,
+       revealed by `.card.foc` / `:hover`) and a touchscreen does either, so shelves were unnamed art;
+     - badges rendered at 8.64 px and secondary text at 10.8 px;
+     - the search field's text measured 15.84 px inside a 21 px-tall box, and Safari zooms the whole page
+       when a focused field is set smaller than 16 px;
+     - the modal box is `var(--modal-w)` = 780 canvas px = 561 px, wider than the viewport, centred by a
+       `place-content: center` grid, so a PIN pad lost its left and right edges;
+     - nothing overflowed horizontally only because `.screen` sets `overflow-x: hidden` — the page was
+       masking the problem, not laying itself out to fit.
+
+   Two tiers, both width-gated so a television (>=1280) and a desktop window keep what the packs author:
+
+     <=900px  compact chrome, type floors, viewport-derived cards, snap shelves, phone-keyboard forms
+     <=620px  one-hand: two tiles across a shelf, hero capped to the real viewport
+
+   `!important` is used only where js/theme.js writes the same custom property as an inline style on <html>
+   — the same reason app.css's own phone gutter carries it — and on the two heights a pack authors from its
+   own tokens. Nothing here hides a control to make a layout fit.
+   ========================================================================== */
+
+@media (max-width: 900px) {
+  /* ---- scale: the numbers a hand at arm's length can read and press ---- */
+  :root {
+    /* index.html asks for `viewport-fit=cover`, so y=0 is under the status bar. Every screen reserves room
+       for the bar through `--nav-h`; putting the inset in the token moves the whole page with it instead of
+       shifting the bar alone out of step with the content under it. */
+    --gutter: clamp(14px, 4vw, var(--theme-space-gutter, calc(34px * var(--s)))) !important;
+    --row-gap: clamp(18px, 5vw, var(--theme-space-row-gap, calc(44px * var(--s)))) !important;
+    --nav-h: calc(clamp(52px, 14vw, var(--theme-space-nav-height, calc(62px * var(--s)))) + env(safe-area-inset-top, 0px)) !important;
+    --touch-min: 44px;
+    --modal-w: min(92vw, var(--theme-type-modal-width, calc(780px * var(--s)))) !important;
+
+    /* Display type shrinks with the viewport but never below what a phone can read; body text gets a floor
+       only, so a theme that ships larger type keeps it. The measure is the pack's own token — `--theme-*`,
+       written by js/theme.js from the same theme file the television renders — and the literal in each
+       fallback is app.css's authored default, used only when a pack says nothing about that measure. A
+       literal here instead of the token is how a narrow window stopped being this household's theme: every
+       pack got one shared size scale (the Kids pack's 24 px captions drawn at 19, the Game pack's 84 px
+       display allowed to run past its own ceiling) while the television kept its numbers. */
+    --t-brand: max(20px, var(--theme-type-brand, calc(34px * var(--s)))) !important;
+    --t-nav: max(14px, var(--theme-type-nav, calc(22px * var(--s)))) !important;
+    --t-mark: min(max(26px, 7vw), var(--theme-type-nmark, calc(40px * var(--s)))) !important;
+    --t-h1: min(max(30px, 8.5vw), var(--theme-type-h1, calc(104px * var(--s)))) !important;
+    --t-h2: min(max(22px, 6vw), var(--theme-type-h2, calc(56px * var(--s)))) !important;
+    --t-h3: min(max(18px, 4.6vw), var(--theme-type-h3, calc(34px * var(--s)))) !important;
+    --t-sub: max(14.5px, var(--theme-type-sub, calc(24px * var(--s)))) !important;
+    --t-mat: max(13px, var(--theme-type-mat-line, calc(26px * var(--s)))) !important;
+    --t-button: max(15.5px, var(--theme-type-button, calc(26px * var(--s)))) !important;
+    --t-chip: max(13.5px, var(--theme-type-chip, calc(20px * var(--s)))) !important;
+    --t-row-title: min(max(17px, 4.4vw), var(--theme-type-row-title, calc(32px * var(--s)))) !important;
+    --t-explore: max(13.5px, var(--theme-type-explore, calc(18px * var(--s)))) !important;
+    --t-caption: max(13.5px, var(--theme-type-caption, calc(19px * var(--s)))) !important;
+    --t-meta: max(12.5px, var(--theme-type-meta, calc(17px * var(--s)))) !important;
+    --t-badge: max(12px, var(--theme-type-badge, calc(15px * var(--s)))) !important;
+    --t-li: max(15.5px, var(--theme-type-li, calc(22px * var(--s)))) !important;
+    --t-li-meta: max(13px, var(--theme-type-li-meta, calc(20px * var(--s)))) !important;
+    --t-readout: max(14px, var(--theme-type-readout, calc(20px * var(--s)))) !important;
+    /* A field under 16 px makes iOS focus the control and zoom the page, which then stays zoomed. */
+    --t-field: max(16px, var(--theme-type-search-field, calc(22px * var(--s)))) !important;
+    --t-profile: max(18px, var(--theme-type-profile-name, calc(32px * var(--s)))) !important;
+    --t-key: max(22px, var(--theme-type-key, calc(48px * var(--s)))) !important;
+    --t-panel-title: max(17px, var(--theme-type-panel-title, calc(26px * var(--s)))) !important;
+    --t-panel-row: max(15px, var(--theme-type-panel-row, calc(23px * var(--s)))) !important;
+    --t-panel-note: max(13px, var(--theme-type-panel-note, calc(18px * var(--s)))) !important;
+
+    /* One column count drives every rail, grid and wall at this width, so a card can never be wider than
+       the screen that is showing it. `--m-w` is the resulting tile width. */
+    --m-cols: 3;
+    --m-gap: clamp(9px, 2.6vw, 15px);
+    --m-available: calc(100vw - 2 * var(--gutter));
+    --m-w: min(var(--m-available), calc((var(--m-available) - (var(--m-cols) - 1) * var(--m-gap)) / var(--m-cols) * var(--ui-zoom, 1)));
+  }
+
+  /* ---- shelves: sized from the viewport, ratio kept from the theme ----
+     A pack's height token is paired with its own width token, so dividing one by the other gives the ratio
+     the theme authored (a kids poster stays tall, a ps5 landscape row stays wide) while the width comes from
+     the screen. Without that pair the tile would inherit the TV's pixel height and stretch. */
+  .cards.poster, .cards.rank {
+    --gap: var(--m-gap) !important;
+    --card-w: var(--m-w) !important;
+    --card-h: calc(var(--m-w) * var(--card-poster-aspect, 1.5)) !important;
+  }
+  .cards.landscape {
+    --gap: var(--m-gap) !important;
+    --card-w: var(--m-w) !important;
+    --card-h: calc(var(--m-w) * var(--card-cont-aspect, .5625)) !important;
+  }
+  .cards.channel {
+    --gap: var(--m-gap) !important;
+    --card-w: var(--m-w) !important;
+    --card-h: calc(var(--m-w) * var(--card-chan-aspect, .5625)) !important;
+  }
+  /* `.cards.game` is the one row family app.css sizes with literal pixels rather than a card block. */
+  .cards.game {
+    --gap: var(--m-gap) !important;
+    --card-w: var(--m-w) !important;
+    --card-h: calc(var(--m-w) * 9 / 16) !important;
+  }
+
+  /* The rail's vertical padding is the room a focused card scales into on a television. On a phone the same
+     40 + 76 canvas px was costing ~85 px of every shelf, seventeen shelves deep. The bottom still has to
+     clear a caption sitting under the art, so it keeps a real floor.
+     `min-height` on an empty rail is documented in app.css as having to stay in step with this padding. */
+  .cards {
+    padding: calc(10px * var(--s)) var(--gutter) clamp(44px, 12vw, 60px);
+    /* A flick should end on a tile, not across two. Proximity rather than mandatory: a shelf that ends
+       mid-card because there is nothing left to snap to must stay that way. */
+    scroll-snap-type: x proximity;
+    scroll-padding-inline: var(--gutter);
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+  }
+  .cards > .card, .episodes > .ep, .home-chips > .home-chip { scroll-snap-align: start; }
+  .episodes, .home-chips { scroll-snap-type: x proximity; scroll-padding-inline: var(--gutter); }
+  .cards:empty { min-height: calc(var(--card-h, 0px) + 10px * var(--s) + clamp(44px, 12vw, 60px)); }
+  .row > h3 { margin-bottom: calc(10px * var(--s)); }
+  .rows { padding-bottom: calc(24px * var(--s)); }
+
+  /* Grid walls (search results, browse, category lists) take the same measure. app.css's own narrow rule
+     set these cards to a literal 150 canvas px, which at --s 0.72 is a 108 px thumbnail. */
+  .grid { gap: var(--m-gap); }
+  .grid .card { width: var(--m-w); }
+  .grid .card .art {
+    height: calc(var(--m-w) * var(--card-poster-aspect, 1.5));
+  }
+
+  .tube .tube-grid .card .art { height: auto; }
+
+  /* ---- the bar ---- */
+  .nav { gap: calc(4px * var(--s)); padding-left: calc(var(--gutter) * .55); padding-right: calc(var(--gutter) * .55); }
+  /* app.css squeezes the eight destinations into whatever the bar is wide instead of letting the strip
+     scroll: the items shrink to 44 px each while their labels refuse to wrap, so a phone reads
+     "MoviesSeries GamesLive TVMy list" — nine words printed over each other. A touch strip keeps its own
+     widths, breathes between them, and scrolls. The home bar's section chips had the same squeeze. */
+  .nav-items { gap: calc(6px * var(--s)); }
+  .nav-items > .nav-item { flex: 0 0 auto; scroll-snap-align: center; }
+  .screen.home .home-owned-nav .home-owned-sections { gap: calc(6px * var(--s)); }
+  .screen.home .home-owned-nav .home-owned-sections > * { flex: 0 0 auto; }
+  .nav-items {
+    scrollbar-width: none; -webkit-overflow-scrolling: touch;
+    overscroll-behavior-x: contain;
+    /* A flick has to settle on whole tabs and not somewhere mid-glyph: without a snap point the strip stops
+       wherever momentum happened to leave it, which is how one label reads whole and the next reads cut in
+       the same bar. The lit tab is centred by js/strips.js, because an unreadable active tab is the worst
+       possible thing to clip. */
+    scroll-snap-type: x proximity;
+    scroll-padding-inline: calc(12px * var(--s));
+    /* Run-off at the end of the strip, so the last destination can be brought fully into view instead of
+       coming to rest under the edge of the screen. */
+    padding-right: calc(20px * var(--s));
+    /* The bar holds eight destinations and a phone fits five; a tab that fades at the edge reads as
+       "there is more here" where a hard cut reads as "the page is broken". js/strips.js reports whether
+       this strip overflows at all and where its end is, so an edge only fades when there is something
+       clipped behind it — a fade painted over content that already fits is just a tab that got quietly eaten. */
+    --strip-feather: 34px;
+    -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - var(--strip-feather)), rgba(0, 0, 0, 0));
+            mask-image: linear-gradient(90deg, #000 calc(100% - var(--strip-feather)), rgba(0, 0, 0, 0));
+  }
+  .nav-items[data-strip="mid"] {
+    -webkit-mask-image: linear-gradient(90deg, rgba(0, 0, 0, 0), #000 var(--strip-feather),
+      #000 calc(100% - var(--strip-feather)), rgba(0, 0, 0, 0));
+            mask-image: linear-gradient(90deg, rgba(0, 0, 0, 0), #000 var(--strip-feather),
+      #000 calc(100% - var(--strip-feather)), rgba(0, 0, 0, 0));
+  }
+  .nav-items[data-strip="end"] {
+    -webkit-mask-image: linear-gradient(90deg, rgba(0, 0, 0, 0), #000 var(--strip-feather));
+            mask-image: linear-gradient(90deg, rgba(0, 0, 0, 0), #000 var(--strip-feather));
+  }
+  .nav-items[data-strip="only"] {
+    -webkit-mask-image: none;
+            mask-image: none;
+  }
+  .nav-item {
+    font-size: max(13.5px, calc(15px * var(--s)));
+    padding: calc(7px * var(--s)) clamp(8px, 2.4vw, 14px);
+    border-radius: 999px;
+  }
+
+  /* ---- heroes ---- */
+  /* A billboard authored as 790 canvas px of a 1080 canvas leaves a phone less than half its screen for the
+     catalogue. `svh` is the height the browser actually has once its own chrome is counted. The pack's own
+     height token still wins where it is smaller than the cap. */
+  .billboard, .screen.home[data-home-hero] .home-billboard {
+    height: clamp(200px, 46svh, calc(var(--billboard-h) + 158px * var(--s))) !important;
+  }
+  .detail-hero { height: clamp(200px, 44svh, calc(760px * var(--s))); }
+  /* The hero's words hang off the bottom of a box the packs size in canvas pixels — ps5 anchors them
+     `calc(150px + …)` above the base of a 790 px billboard. When the box is capped to the phone viewport the
+     text block does not shrink with it: measured at 390x844 the stack is 593 px tall inside a 388 px hero, so
+     its first 241 px sat above the top of the artwork, on top of the brand wordmark and the utility bar.
+     The block is pinned inside the box instead, with a height budget that leaves the bar clear. */
+  /* A phone hero puts its words on top of whatever the artwork is doing at the top of the frame, which on a
+     bright sky or a white title card leaves the bar's chips unreadable. One gradient band, the same depth as
+     the bar, is what a television gets from its own 790 px of darkened artwork. */
+  .billboard::before, .home-billboard::before {
+    content: ''; position: absolute; left: 0; right: 0; top: 0; z-index: 3; pointer-events: none;
+    height: var(--hero-clear);
+    background: linear-gradient(180deg, rgba(0, 0, 0, .58) 0%, rgba(0, 0, 0, .18) 60%, rgba(0, 0, 0, 0) 100%);
+  }
+  :root { --hero-clear: calc(var(--nav-h) + 30px); }
+  .bb {
+    left: var(--gutter); right: var(--gutter); width: auto;
+    top: auto; bottom: clamp(12px, 4svh, 40px) !important;
+    max-height: calc(100% - var(--hero-clear) - clamp(12px, 4svh, 40px));
+  }
+  .bb .logo { width: auto; max-width: min(62vw, 320px); max-height: clamp(44px, 12svh, 86px); }
+  .bb .sub { margin-top: calc(8px * var(--s)); max-width: none; }
+  .bb .bb-cast { margin-top: calc(6px * var(--s)); }
+  /* Three full-width stacked buttons measured 252 px of the hero on a phone. They become one wrapping row,
+     which is what a thumb reaches for: Play first, then the rest. */
+  .bb-btns { display: flex; flex-wrap: wrap; align-items: center; gap: calc(8px * var(--s)); margin-top: calc(10px * var(--s)); }
+  .bb-btns .btn { flex: 1 1 96px; min-width: 0; padding: calc(12px * var(--s)) calc(14px * var(--s)); }
+  /* Home carries its own bar inside the page on the packs that own their navigation, and at television sizes
+     that bar is two bands tall — the wordmark on one line, the section chips and quick actions under it. Over a
+     phone hero those 121 px of chrome sit on top of the title artwork: "ALL MOVIES SERIES LIVE" was being read
+     through the WILDWOOD logotype. The duplicate wordmark goes, for the same reason app.css hides `.brand`
+     below 760 px, and what is left becomes one scrolling line that the hero's own clearance already accounts
+     for. */
+  .screen.home .home-owned-nav.nav {
+    display: flex; flex-wrap: nowrap; align-items: center; justify-content: space-between;
+    gap: calc(8px * var(--s)); height: var(--nav-h);
+  }
+  .screen.home .home-owned-nav .home-owned-sections { order: 1; }
+  .screen.home .home-owned-nav .home-owned-utilities { order: 2; }
+  .screen.home .home-owned-nav .home-owned-brand { display: none; }
+  .screen.home .home-owned-nav .home-owned-sections { flex: 1 1 auto; min-width: 0; }
+  .screen.home .home-owned-nav .home-owned-utilities { flex: none; }
+  /* Measured at 390x844 under the shipped scenix-ps5 pack: the utility group (profile, list, settings — each
+     already at the 44 px thumb floor) takes 191 px of the bar, which leaves the section strip 162 px for a
+     251 px list. "Series" ends half behind the profile avatar and nothing says the row continues, so four of
+     the six destinations read as missing. A fade on the strip's trailing edge is the whole fix: no pixels are
+     taken from either group, the geometry is unchanged, and the cut now reads as "swipe". */
+  .screen.home .home-owned-nav .home-owned-sections {
+    -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 26px), rgba(0, 0, 0, 0));
+    mask-image: linear-gradient(90deg, #000 calc(100% - 26px), rgba(0, 0, 0, 0));
+  }
+
+  /* The first shelf slides up under the billboard so its heading reads as part of the artwork. That needs the
+     artwork to have room to give: ps5 pulls 36 canvas px, the base sheet 60. Against a capped hero the shelf
+     landed on the hero's own credit line, which is why "Continue watching" printed straight through
+     "Oct 2026 · Animation · 2h 12m". On a phone the shelves simply start below the hero. */
+  :root { --hero-pull: 0px !important; }
+  .rows.pulled { margin-top: 0 !important; }
+
+  /* Split detail packs start their words at 420 canvas px to clear an editorial poster; at --s 0.72 that is
+     a 302 px left margin on a 390 px screen, leaving one word per line. The poster stays, sized to the
+     viewport, and the words move beside it instead of behind it. */
+  .detail-hero .dh, :root[data-detail="split"] .detail-hero .dh {
+    left: var(--gutter); right: var(--gutter); bottom: calc(16px * var(--s));
+  }
+  :root[data-detail="split"] .detail-hero .dh-poster {
+    width: clamp(84px, 22vw, 150px); height: auto; aspect-ratio: 2 / 3;
+    bottom: calc(16px * var(--s));
+  }
+  :root[data-detail="split"] .detail-hero .dh {
+    padding-left: calc(clamp(84px, 22vw, 150px) + 14px);
+  }
+
+  /* ---- forms, which are typed into with a software keyboard ---- */
+  .field.native { min-height: 48px; align-items: center; }
+  .field-input { min-height: var(--touch-min); font-size: max(16px, var(--t-field)); }
+  .chip, .seg button, .iconbtn { min-height: var(--touch-min); }
+  .search-shell .field { width: 100%; }
+
+  /* ---- dialogs ---- */
+  .mbox { max-height: min(86svh, calc(100svh - 24px)); overflow-y: auto; }
+  .mbox.wheel, .mbox.check, .mbox.actions, .mbox.pin, .mbox.source-detail {
+    width: min(92vw, var(--modal-w));
+  }
+  .mfoot { padding-bottom: env(safe-area-inset-bottom, 0px); }
+
+  /* The last shelf, the settings pane and the profile grid all end at hardware they cannot scroll past. */
+  .rows, .settings-pane, .pwrap { padding-bottom: env(safe-area-inset-bottom, 0px); }
+}
+
+@media (max-width: 620px) {
+  :root { --m-cols: 2; }
+  /* Below two hands' width the hero keeps what a viewer decides with: artwork, title, rating, one line of
+     synopsis, the actions. The recommendation kicker and the cast credit line are the first things a phone
+    viewer stops reading, and they were costing three lines of an already full hero. */
+  .bb .kicker, .bb-cast, .bb-meta { display: none; }
+  .bb .logo { max-height: clamp(40px, 10svh, 64px); }
+  .bb-btns .btn { min-height: var(--touch-min); padding: calc(9px * var(--s)) calc(12px * var(--s)); }
+  .bb .sub { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+  /* One-handed: the shelf title and its "Explore all" verb share a line that was measured for a remote. */
+  .row > h3 { font-size: max(16px, var(--t-row-title)); gap: calc(8px * var(--s)); }
+  .bb-btns { gap: calc(8px * var(--s)); }
+}
+
+/* A touchscreen neither hovers nor holds a focus ring on the tile a viewer is looking at, so the reveal
+   that carries a card's name on a television never fires here. The name becomes part of the tile instead —
+   the same treatment `card: below` packs already give their cards, applied to the packs that gate it. */
+@media (hover: none) and (pointer: coarse) {
+  .card .ctitle { opacity: 1; transform: none; }
+  .card .art.has-logo .clogo, .card .art .clogo { opacity: 1; transform: none; }
+  /* app.css hides a written title when the artwork carries the logo, but only through
+     `.art.has-logo + .ctitle`, which is not how js/plugins.js nests them: the logo is a child of the art and
+     the written title follows it inside the same box. On a touchscreen both were revealed at once, so every
+     branded card read its own name twice, in two typefaces, on top of itself. The artwork wins. */
+  .card:has(.art.has-logo) .ctitle { display: none; }
+  /* A card with no title in the art keeps the caption under it visible rather than invisible. */
+  .card:not(:has(.ctitle)):not(:has(.cname)) .cap { opacity: 1; transform: none; }
+  /* "95m left" is pinned to the bottom edge of the card because on a television nothing else is ever painted
+     there. Here it landed exactly on the title band, so it moves under the art, into the rail's own padding. */
+  .card:not(:has(.cap)) .now { top: 100%; bottom: auto; margin-top: calc(4px * var(--s)); }
+  /* A focused television card grows a panel over its own top edge — cast line, synopsis, three round action
+     buttons — because a viewer standing on a card cannot otherwise read it. On a touchscreen that ring is placed
+     by the app the moment results appear: nobody is standing anywhere, and the panel lands on the heading and the
+     row above, hiding content nobody asked to hide. Tapping the card opens all of it as a screen. */
+  .card .exp { display: none; }
+
+  /* Each portrait carries its own Edit control, and on a television it exists only while that face holds
+     focus: `opacity: 0; pointer-events: none` otherwise. On a touchscreen nothing ever holds focus, so the
+     control was permanently invisible and permanently un-tappable — a phone viewer could not reach profile
+     settings, lock a kids profile or delete one at all. It is given a home on the face instead of floating
+     below it, where it would have needed the row's full gap to stay on screen. */
+  .avatar .pedit {
+    opacity: 1; pointer-events: auto;
+    transform: translateX(-50%);
+    top: calc(8px * var(--s)); bottom: auto;
+    min-height: var(--touch-min); padding: calc(8px * var(--s)) calc(14px * var(--s));
+  }
+  .avatar .pedit.foc { transform: translateX(-50%); }
+  /* The same corner was already spoken for: `.pini` prints a profile's initials in the top-left of every face,
+     sized for a row read from three metres away, and the centred Edit pill walked straight over it ("A" under
+     "Edit", "K1" under "Edit"). On a phone the name beneath the face already says who this is; the badge is the
+     redundant half, and the control is the one that has to stay tappable. */
+  .avatar .pini { display: none; }
+}
+
+/* The gate the household meets first. `.pfs` is a single row of 280-canvas-px portraits with 72 px of air
+   between them, and js/screens/profiles.js slides that row to bring the focused face to the centre. At 390 px
+   two faces plus their gap measure 455 px, so the row is wider than the screen before it moves and every
+   face but one is cut in half — the first thing a phone viewer sees is a page that looks broken. Faces are
+   measured against the viewport here too, the row is allowed to wrap, and the wordmark clears the safe area. */
+@media (max-width: 900px) {
+  .pwrap { --avatar: min(calc(38vw), calc(280px * var(--s))); }
+  .pfs {
+    flex-wrap: wrap; justify-content: center; gap: clamp(10px, 3.2vw, 24px);
+    /* A grid item sizes to its own max-content width, which is why `flex-wrap` alone never wrapped this row:
+       the row stayed 462 px wide on a 360 px screen. Give it the screen and it wraps on its own. */
+    width: calc(100vw - 2 * var(--gutter)); max-width: 660px;
+  }
+  /* js/screens/profiles.js keeps the focused face centred by writing an inline `translateX` onto the row.
+     On a television that is how a five-metre viewer tracks which face is selected; here it wrote
+     `translateX(120px)` onto a row that already fits the screen, which pushed a whole column of faces past
+     the right edge. The row is already centred, so on a phone it stays where it is laid out. */
+  .pfs { transform: none !important; }
+  .avatar.keep { transform: none; }
+  .avatar .pc, .avatar .pini { min-width: 24px; min-height: 24px; }
+  /* A kid portrait carries its rating cap as a second pill ("Kids" "15"). That row reuses the generic `.chips`
+     class, which is a page-level row: it brings `padding: 0 var(--gutter)` and `margin-bottom: calc(30px *
+     var(--s))`. On a portrait both are nonsense — 16 px of gutter falls on each side of an 87 px box, so the row
+     wraps and "15" lands on top of the profile's name, and the 21 px margin lifts the whole row up into the name
+     lane even when it does not wrap. A portrait's chip row has no gutter, no margin, and nothing to wrap onto;
+     the name is lifted clear of it so the two get lanes at the bottom of the face. */
+  .avatar .chips { padding: 0; margin: 0; flex-wrap: nowrap; gap: calc(4px * var(--s)); left: calc(8px * var(--s)); right: calc(8px * var(--s)); bottom: calc(6px * var(--s)); }
+  .avatar .pc { min-height: 0; padding: calc(2px * var(--s)) calc(7px * var(--s)); font-size: max(10.5px, calc(13px * var(--s))); white-space: nowrap; }
+  /* And the two lanes of a portrait's furniture have to be lanes: the name and the rating pills share the
+     bottom of the face, so the name is lifted clear of the pill row instead of being printed through it. */
+  .avatar .nm { bottom: calc(42px * var(--s)); }
+  /* A profile being made carries three pills — "Kids", its age ceiling, and "PIN" — which is more row than a
+     phone portrait is wide, and a row that cannot wrap spills off the face. The third pill tightens the row. */
+  .avatar .chips:has(.pc:nth-child(3)) { gap: calc(3px * var(--s)); }
+  .avatar .chips:has(.pc:nth-child(3)) .pc { padding: calc(2px * var(--s)) calc(5px * var(--s)); font-size: max(10px, calc(12px * var(--s))); }
+  .avatar .a { border-radius: clamp(10px, 3vw, 18px); }
+  .pbrand { top: calc(env(safe-area-inset-top, 0px) + 16px); }
+}
+
+  /* Both the add-profile form and the search screen type through an on-screen remote keyboard whose rows are
+     counted out in canvas pixels: ten 72 px columns plus gaps is 780 px against a 390 px phone, so every row
+     lost its last five keys off the right edge with nothing to scroll them back — a phone viewer could type
+     some names but never the letters that lived past column 7. The rows now divide the width the phone has
+     and each key keeps a thumb-sized height. */
+  /* Add-a-profile is two columns on a television: the face being built on the left, the keypad and the
+     questions on the right. That left column is 400 canvas px wide, which on a phone leaves roughly thirty
+     pixels for everything else — the instructions came out one word per line and the keyboard fell off the
+     right edge. On a phone it is one column, in reading order: the face, then what it asks, then the keys
+     that answer. */
+  .padd-top { flex-direction: column; align-items: stretch; gap: calc(20px * var(--s)); }
+  .padd-left { width: 100%; }
+  .padd-tile { align-self: center; }
+
+  .kbd { gap: calc(5px * var(--s)); }
+  /* Dividing the row into equal fractions is what fits, but a row of twenty letters then hands each key
+     16 px — narrower than a thumb. Keys keep a floor wide enough to press and wrap onto another line when a
+     row genuinely cannot fit. */
+  .kbd .kr {
+    display: flex; flex-wrap: wrap; justify-content: center; align-items: center;
+    width: 100%; max-width: 560px; justify-self: center; gap: calc(5px * var(--s));
+  }
+  .kbd .key {
+    flex: 0 1 auto; width: clamp(29px, 7.7vw, 52px); height: clamp(44px, 8svh, 56px);
+    font-size: max(15px, calc(20px * var(--s)));
+  }
+  .kbd .key.wide { width: clamp(66px, 17vw, 108px); }
+  .search .kbd .key { height: clamp(44px, 7svh, 50px); }
+  /* A `big` action button is sized by its padding, which shrinks with the canvas: at a tablet width the same
+     button measured 160 x 36. Every action keeps a thumb-height here; televisions keep what they had. */
+  .btn, .btn.big { min-height: var(--touch-min); }
+  .sugbtn { min-height: var(--touch-min); padding: calc(9px * var(--s)) calc(13px * var(--s)); }
+
+/* ---- text floors: every rule this app sets with bare canvas pixels -------------------------------
+   Most type in this stylesheet family is sized from a `--t-*` token and is floored above. Not all of it is:
+   80 rules across app.css, screens.css, hero.css and packs.css write `font-size: calc(Npx * var(--s))`
+   directly. Those are the sizes that measured 7.5 px and 9 px on a tablet-sized window (768x1024 gives
+   --s 0.5, because scale is min(w/1920, h/1080) with no floor above 760 px wide), including card names,
+   settings notes, episode numbers, PIN keys and the search keyboard. Each rule below mirrors the original
+   selector exactly — so it wins only by cascade order, never by a specificity fight — and keeps the
+   theme's own size wherever it is already big enough. Badge glyphs inside fixed circles keep a lower floor
+   so they cannot burst their box.
+   ----------------------------------------------------------------------------------------------- */
+@media (max-width: 900px) {
+  .ply-ghost { font-size: max(14px, calc(30px * var(--s))); }
+  .ply-title .pt { font-size: max(14px, calc(30px * var(--s))); }
+  .ply-top, .ply-bottom { padding-inline: var(--gutter); }
+  .ply-top { padding-top: max(var(--gutter), env(safe-area-inset-top, 0px)); }
+  .ply-bottom { padding-bottom: max(var(--gutter), env(safe-area-inset-bottom, 0px)); }
+  .ply-hud { inset-inline: var(--gutter); }
+  .ply-bar .pbtns, .ply-bar .ply-right { flex-wrap: wrap; }
+  .ply-bar .ply-right { flex: 1 0 100%; order: 1; justify-content: flex-start; }
+  .ply-bar .ply-div { display: none; }
+  .ply-bar .ptimes { margin-inline-start: auto; }
+  .ply-bottom .ply-menu {
+    inset-inline: var(--gutter);
+    width: auto;
+    max-height: min(54dvh, calc(100dvh - 100% - var(--gap) - env(safe-area-inset-top, 0px)));
+  }
+  .ply-menu .prow .lbl { min-width: 0; overflow-wrap: anywhere; }
+  .ply-center { padding-inline: var(--gutter); }
+  /* A wrapped transport bar can reach the center of a short phone viewport. */
+  .ply-center:has(> .ply-panel) { z-index: 10; pointer-events: none; }
+  .ply-center > .ply-panel { pointer-events: auto; }
+  body.kids .row > h3 { font-size: max(14px, var(--t-row-title), calc(30px * var(--s))); }
+  .episodes.h .ep .epn { font-size: max(14px, calc(26px * var(--s))); }
+  .p9 .key { font-size: max(14px, calc(26px * var(--s))); }
+  .padd-fact > h3 { font-size: max(14px, calc(26px * var(--s))); }
+  .padd-langs > h3 { font-size: max(14px, calc(26px * var(--s))); }
+  .settings-pane .li .lname , .channel-manager .li .lname , .psheet .li .lname , .padd .li .lname { font-size: max(14px, calc(26px * var(--s))); }
+  .source-directory-card-name { font-size: max(13px, calc(25px * var(--s))); }
+  .card.seeall .seeall-t { font-size: max(13px, calc(24px * var(--s))); }
+  .detail .seasonpick .lname { font-size: max(13px, calc(24px * var(--s))); }
+  .episodes.v .en { font-size: max(13px, calc(24px * var(--s))); }
+  .kbd .key { font-size: max(13px, calc(24px * var(--s))); }
+  .ply-zap .nm { font-size: max(13px, calc(24px * var(--s))); }
+  .settings-pane .li .lv , .channel-manager .li .lv , .psheet .li .lv , .padd .li .lv { font-size: max(13px, calc(24px * var(--s))); }
+  .detail-body .blurb { font-size: max(13px, calc(23px * var(--s))); }
+  .avpick .who { font-size: max(13px, calc(22px * var(--s))); }
+  .detail .seasonpick .lv { font-size: max(13px, calc(22px * var(--s))); }
+  .episodes.h .ep .nostill { font-size: max(13px, calc(22px * var(--s))); }
+  .episodes.v .epart.nostill { font-size: max(13px, calc(22px * var(--s))); }
+  .manage { font-size: max(13px, calc(22px * var(--s))); }
+  .mclose { font-size: max(13px, calc(22px * var(--s))); }
+  .firstrun .fr-step i { font-size: max(13px, calc(21px * var(--s))); }
+  .iconbtn { font-size: max(13px, calc(21px * var(--s))); }
+  .ply-chip { font-size: max(13px, calc(21px * var(--s))); }
+  .ply-panel .small { font-size: max(13px, calc(21px * var(--s))); }
+  .detail .sect-empty p { font-size: max(13px, calc(20px * var(--s))); }
+  .detail-body .trend , .bb .trend { font-size: max(13px, calc(20px * var(--s))); }
+  .detail-hero .trend { font-size: max(13px, calc(20px * var(--s))); }
+  .dh-rating b { font-size: max(13px, calc(20px * var(--s))); }
+  .kbd .key.wide { font-size: max(13px, calc(20px * var(--s))); }
+  .mbox p { font-size: max(13px, calc(20px * var(--s))); }
+  .p9 .key.sm { font-size: max(13px, calc(20px * var(--s))); }
+  .ply-hud .ps { font-size: max(13px, calc(20px * var(--s))); }
+  .ply-status { font-size: max(13px, calc(20px * var(--s))); }
+  .search .kbd .key { font-size: max(13px, calc(20px * var(--s))); }
+  .avatar .nm { font-size: max(13px, calc(19px * var(--s))); }
+  .avatar .pini { font-size: max(13px, calc(19px * var(--s))); }
+  .card .ctitle { font-size: max(13px, calc(19px * var(--s))); }
+  .episodes.v .esy { font-size: max(13px, calc(19px * var(--s))); }
+  .firstrun .kicker { font-size: max(13px, calc(19px * var(--s))); }
+  .matbox { font-size: max(13px, calc(19px * var(--s))); }
+  .mbox .err { font-size: max(13px, calc(19px * var(--s))); }
+  .mbox .wnote { font-size: max(13px, calc(19px * var(--s))); }
+  .nextup .nx { font-size: max(13px, calc(19px * var(--s))); }
+  .ply-title .ps { font-size: max(13px, calc(19px * var(--s))); }
+  .psheet .li .btn { font-size: max(13px, calc(19px * var(--s))); }
+  .rate { font-size: max(13px, calc(19px * var(--s))); }
+  .settings-pane .sgroup > h3 { font-size: max(13px, calc(19px * var(--s))); }
+  .times { font-size: max(13px, calc(19px * var(--s))); }
+  .avatar .pedit { font-size: max(13px, calc(18px * var(--s))); }
+  .avhint { font-size: max(13px, calc(18px * var(--s))); }
+  .detail-body .kicker , .bb .kicker { font-size: max(13px, calc(18px * var(--s))); }
+  .detail-hero .kicker , .detail-hero .trend { font-size: max(13px, calc(18px * var(--s))); }
+  .detail-loading .dl-text { font-size: max(13px, calc(18px * var(--s))); }
+  .firstrun .fr-step span { font-size: max(13px, calc(18px * var(--s))); }
+  .genre-art .gcount { font-size: max(13px, calc(18px * var(--s))); }
+  .mbox.pin .key.sm { font-size: max(13px, calc(18px * var(--s))); }
+  .ply-loadtext { font-size: max(13px, calc(18px * var(--s))); }
+  .settings-pane .sgroup > p.note { font-size: max(13px, calc(18px * var(--s))); }
+  .whint { font-size: max(13px, calc(18px * var(--s))); }
+  .bb .why { font-size: max(13px, calc(17px * var(--s))); }
+  .pmark span { font-size: max(13px, calc(17px * var(--s))); }
+  .settings-pane .li .lname { font-size: clamp(15px, var(--t-li), 22px); }
+  .avatar .pc { font-size: max(12.5px, calc(16px * var(--s))); }
+  .avmore { font-size: max(12.5px, calc(16px * var(--s))); }
+  .card.seeall .seeall-n { font-size: max(12.5px, calc(16px * var(--s))); }
+  .avatar-chip .a .ini { font-size: max(12.5px, calc(15px * var(--s))); }
+  .avcred { font-size: max(12.5px, calc(15px * var(--s))); }
+  .avface span { font-size: max(12.5px, calc(15px * var(--s))); }
+  .avlabel { font-size: max(12.5px, calc(15px * var(--s))); }
+  .cast .role { font-size: max(12.5px, calc(15px * var(--s))); }
+  .mrow .pc { font-size: max(12.5px, calc(15px * var(--s))); }
+  .pcadv { font-size: max(12.5px, calc(15px * var(--s))); }
+  .pccert { font-size: max(12.5px, calc(15px * var(--s))); }
+  .search .kbd .key.wide { font-size: max(12.5px, calc(15px * var(--s))); }
+  .settings-rail .sitem { font-size: max(12.5px, calc(15px * var(--s))); }
+  .plive { font-size: max(11.5px, calc(13px * var(--s))); }
+  .settings-pane .li .lv { font-size: clamp(13px, var(--t-li-meta), 19px); }
+  .settings-pane .li .note { font-size: clamp(13px, var(--t-meta), 19px); }
+}
+
+/* ── text entry on a touchscreen ────────────────────────────────────────────────────────────────────────
+
+   js/keyboard.js draws a real `<input>` when the pointer is coarse and nothing hovers, because that is the only
+   way a phone or a tablet brings up its own keyboard — a `<div>` cannot receive it and cannot be pasted into.
+   iOS refuses to focus a field whose text is smaller than 16 px without zooming the whole page, and every length
+   in this interface is a canvas pixel times --s, which falls under 16 px on a tablet (at 768×1024, --s is 0.5).
+   The floor is keyed to the same pointer test the script asks, so a desktop browser or a television, which keep
+   the drawn keypad, are untouched by it. */
+
+@media (hover: none) and (pointer: coarse) {
+  .field.native { align-items: center; }
+  .field-input { min-height: 44px; font-size: max(16px, var(--t-field)); }
+}
+
+/* Owned navigation and the focused catalogue keep their structure on a phone. */
+@media (max-width: 760px) {
+  :root[data-nav="kids"] #stage > .nav > .avatar-chip {
+    position: relative;
+    inset: auto;
+    margin-inline-start: auto;
+    margin-inline-end: calc(var(--gutter) * .45);
+  }
+
+  .screen.home[data-home-navigation="utility"] .home-owned-nav.nav,
+  .screen.home[data-home-navigation="none"] .home-owned-nav.nav {
+    position: relative;
+    inset: auto;
+    display: grid;
+    grid-template: "brand utilities" auto "sections sections" auto / minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 7px 12px;
+    height: auto;
+    min-height: 0;
+    padding: calc(4px + env(safe-area-inset-top, 0px)) var(--gutter) 10px;
+  }
+
+  .screen.home .home-owned-nav .home-owned-brand {
+    position: static;
+    grid-area: brand;
+    display: grid;
+    place-items: center start;
+    transform: none;
+    min-height: 44px;
+  }
+
+  .screen.home .home-owned-nav .home-owned-brand .brand-mark {
+    width: clamp(48px, 16vw, 84px);
+  }
+
+  .screen.home .home-owned-nav .home-owned-utilities {
+    grid-area: utilities;
+    justify-self: end;
+    gap: 2px;
+  }
+
+  .screen.home .home-owned-nav .home-owned-utilities .home-owned-profile {
+    position: static;
+    transform: none;
+    width: var(--touch-min);
+    height: var(--touch-min);
+    min-width: var(--touch-min);
+    justify-content: center;
+  }
+
+  .screen.home .home-owned-nav .home-owned-sections {
+    position: static;
+    grid-area: sections;
+    width: 100%;
+    min-width: 0;
+    max-width: none;
+    margin: 0;
+    justify-content: start;
+    transform: none;
+    overflow-x: auto;
+  }
+
+  .screen.home .home-owned-nav .home-owned-sections[data-strip="only"] {
+    -webkit-mask-image: none;
+    mask-image: none;
+  }
+
+  .screen.home .home-owned-nav .home-owned-sections[data-strip="mid"] {
+    -webkit-mask-image: linear-gradient(90deg, transparent, #000 18px, #000 calc(100% - 18px), transparent);
+    mask-image: linear-gradient(90deg, transparent, #000 18px, #000 calc(100% - 18px), transparent);
+  }
+
+  .screen.home .home-owned-nav .home-owned-sections[data-strip="end"] {
+    -webkit-mask-image: linear-gradient(90deg, transparent, #000 18px);
+    mask-image: linear-gradient(90deg, transparent, #000 18px);
+  }
+
+  .screen.home[data-home-navigation="utility"] .firstrun {
+    padding-top: calc(32px * var(--s));
+  }
+
+  .screen.home[data-home-navigation="none"] .feature-hero {
+    margin-top: 0;
+  }
+
+  .screen.home[data-home-hero="focused-hub"] .home-billboard {
+    height: auto !important;
+    overflow: visible;
+    padding-block: clamp(70px, 23vw, 150px) 10px;
+    isolation: isolate;
+  }
+
+  .screen.home[data-home-hero="focused-hub"] .home-billboard::before {
+    display: none;
+  }
+
+  .screen.home[data-home-hero="focused-hub"] .home-billboard .bb-arts {
+    inset: 0 0 auto;
+    height: min(75vw, 390px);
+    overflow: hidden;
+  }
+
+  .screen.home[data-home-hero="focused-hub"] .bb-art > .scrim {
+    background: linear-gradient(180deg, transparent 10%, color-mix(in srgb, var(--bg) 64%, transparent) 56%, var(--bg));
+  }
+
+  .screen.home[data-home-hero="focused-hub"] .home-billboard .bb {
+    position: relative;
+    inset: auto !important;
+    width: auto;
+    max-height: none;
+    padding-inline: var(--gutter);
+  }
+
+  .screen.home[data-home-hero="focused-hub"] .bb .sub {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+  }
+
+  .screen.home[data-home-hero="focused-hub"] .bb .bb-btns > .btn[data-act="play"] {
+    flex: 1 1 auto;
+  }
+
+  .screen.home[data-home-hero="focused-hub"] .home-billboard .bb-thumbs {
+    position: static;
+    display: flex;
+    gap: var(--m-gap);
+    width: 100%;
+    overflow-x: auto;
+    scrollbar-width: none;
+    padding: 5px 4px 10px;
+    scroll-snap-type: x proximity;
+  }
+
+  .screen.home[data-home-hero="focused-hub"] .home-billboard .bb-thumb {
+    flex: 0 0 clamp(calc(56px * var(--ui-zoom, 1)), calc(var(--pack-ps5-tile-width, 100px) / 1.6), calc(90px * var(--ui-zoom, 1)));
+    width: auto;
+    height: auto;
+    aspect-ratio: 2 / 3;
+    min-height: var(--touch-min);
+    scroll-snap-align: start;
+  }
+
+  :root[data-rows="landscape"] .screen.home .cards.poster {
+    --card-w: min(var(--m-available), calc((var(--m-available) - var(--m-gap)) / 2.18 * var(--ui-zoom, 1))) !important;
+    --card-h: calc(var(--card-w) * 9 / 16) !important;
+  }
+
+  .screen.home[data-home-hero="focused-hub"] .bb-thumb:not(:has(img))::after {
+    content: attr(aria-label);
+    display: -webkit-box;
+    margin: auto 5px;
+    color: var(--ink);
+    font-size: var(--t-meta);
+    -webkit-line-clamp: 3;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+
+  .screen.home:is([data-home-hero="shared-slider"], [data-home-hero="classic-billboard"]) .home-billboard {
+    height: auto !important;
+    isolation: isolate;
+    padding-block: calc(var(--hero-clear) + 18px) 10px;
+  }
+
+  .screen.home:is([data-home-hero="shared-slider"], [data-home-hero="classic-billboard"]) .home-billboard .bb {
+    position: relative;
+    inset: auto !important;
+    width: auto;
+    max-height: none;
+    margin-inline: var(--gutter);
+    padding: 0 clamp(12px, 5vw, 30px);
+  }
+
+  .screen.home:is([data-home-hero="shared-slider"], [data-home-hero="classic-billboard"]) .bb .bb-thumbs {
+    position: static;
+    display: flex;
+    width: 100%;
+    overflow-x: auto;
+    scrollbar-width: none;
+    padding: 5px 4px 10px;
+  }
+
+  .screen.home:is([data-home-hero="shared-slider"], [data-home-hero="classic-billboard"]) .bb .bb-thumb {
+    flex: 0 0 calc(min(29vw, 170px) * var(--ui-zoom, 1));
+    width: auto;
+    height: auto;
+    aspect-ratio: 16 / 9;
+    min-height: var(--touch-min);
+  }
+
+  .screen.home:is([data-home-hero="shared-slider"], [data-home-hero="classic-billboard"]) .home-billboard > .bb-dots {
+    display: none;
+  }
+
+  .screen.home[data-home-hero="kids-stage"] .feature-hero {
+    height: auto !important;
+    gap: clamp(12px, 4vw, 24px);
+  }
+
+  .screen.home[data-home-hero="kids-stage"] .feature-card {
+    display: grid;
+    justify-items: start;
+    gap: 12px;
+    padding: clamp(16px, 5vw, 28px);
+  }
+
+  .screen.home[data-home-hero="kids-stage"] .feature-card .feature-copy,
+  .screen.home[data-home-hero="kids-stage"] .feature-card .feature-play {
+    position: relative;
+    inset: auto;
+  }
+
+  .screen.home[data-home-hero="kids-stage"] .feature-card:first-child .feature-copy {
+    color: var(--theme-color-key-ink, #fff);
+  }
+
+  .screen.home[data-home-hero="kids-stage"] .feature-card:first-child .feature-wash {
+    background: linear-gradient(90deg, color-mix(in srgb, var(--theme-color-pill, #000) 90%, transparent), transparent);
+  }
+
+  .screen.home[data-home-layout="kids"] .home-owned-nav .home-owned-search {
+    color: var(--theme-color-plate-ink, var(--ink));
+    background: var(--theme-color-accent-yellow, var(--kids));
+    border-radius: 50%;
+  }
+
+  :root[data-home-layout="kids"] :is(.screen.home, .screen.search) .card .badge {
+    color: var(--theme-color-key-ink, #fff);
+  }
+
+  .search-rail .search-status:empty {
+    display: none;
+  }
+
+  .search .search-suggest:empty {
+    display: none;
+  }
+
+  .search .grid .card .ctitle {
+    opacity: 1;
+    transform: none;
+  }
+
+  :root[data-card="below"] .search .grid {
+    row-gap: calc(var(--m-gap) + 40px);
+    padding-bottom: 40px;
+  }
+
+  :root[data-card="below"] .search .grid .card .art.has-logo + .ctitle {
+    display: block;
+  }
+
+  .search .search-results .search-empty .big {
+    color: var(--ink);
   }
 }

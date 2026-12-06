@@ -1,0 +1,23 @@
+{
+  "_note": [
+    "Household user data for the audio-preference proof: this profile asked for Hindi first, English",
+    "second. It is the same ordered list a person sets on the TV under Settings > Audio language, and",
+    "the player reads it from /app/v1/prefs rather than knowing any language by heart. The sibling",
+    "directory fixtures-ap-eng holds the SAME title for a household that left the list the other way",
+    "round; the two runs prove which side of the line decides what plays.",
+    "The reading list is spelled out here — the same rule the hub applies (`subtitleLanguages || audioLanguages`),",
+    "so a proof can tell a written subtitle order apart from one inherited from what they want to hear."
+  ],
+  "profile": "ap",
+  "prefs": {
+    "audioLanguages": [
+      "hin",
+      "eng"
+    ],
+    "subtitleLanguages": [
+      "hin",
+      "eng"
+    ],
+    "qualityCap": "1080p"
+  }
+}

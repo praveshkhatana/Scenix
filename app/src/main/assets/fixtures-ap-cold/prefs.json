@@ -1,0 +1,21 @@
+{
+  "_note": [
+    "Same household as fixtures-ap/, same ordered lists, same media byte for byte — the only difference is",
+    "that this hub waits before answering /app/v1/prefs, so the title is already preparing when their order",
+    "arrives. That is the cold start a real profile hits whenever the profile request loses the race against",
+    "prepare, and it is the only fixture arm in which a late order can be shown to still govern what plays."
+  ],
+  "profile": "ap",
+  "prefs": {
+    "audioLanguages": [
+      "hin",
+      "eng"
+    ],
+    "subtitleLanguages": [
+      "hin",
+      "eng"
+    ],
+    "qualityCap": "1080p"
+  },
+  "_delayMs": 2500
+}

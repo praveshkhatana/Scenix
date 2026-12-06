@@ -7,43 +7,20 @@
  */
 
 import { api, getTrailer } from '/ui/js/api.js';
-import { el, clear, posterImg, toast } from '/ui/js/dom.js';
+import { el, clear, imageUrl, posterImg, toast } from '/ui/js/dom.js';
 import * as focus from '/ui/js/focus.js';
 import { icon } from '/ui/js/icons.js';
-import { token } from '/ui/js/theme.js';
-import { billboard, rowFor, cardFor, lazyMount, dropMountedRows } from '/ui/js/plugins.js';
+import { token, tokens } from '/ui/js/theme.js';
+import { billboard, rowFor, cardFor, lazyMount, dropMountedRows, reactionControl, castNames, wireCardOptions,
+  ratingOf, openTrailer } from '/ui/js/plugins.js';
+import { feature } from '/ui/js/features.js';
 import { startPreview, stopPreview } from '/ui/js/video.js';
-import { session, rememberFocus } from '/ui/js/state.js';
+import { session, rememberFocus, focusMemoryFor } from '/ui/js/state.js';
 import { paintAvatar } from '/ui/js/avatars.js';
 import { initials } from '/ui/js/format.js';
-
-/*
- * A home pack is a structural contract, not a theme-name switch.  theme.js publishes these
- * values on <html>, but Home owns the DOM it describes: keeping the normalisation here means a
- * future authored pack can select a known composition without adding a new `theme.id` branch.
- * Unknown values deliberately fall back to the durable billboard + stacked shelves rather than
- * claiming a composition this renderer does not understand.
- */
-const KNOWN_HOME_HEROES = new Set([
-  'shared-slider', 'cinema-billboard', 'focused-hub', 'glass-cards', 'kids-stage',
-]);
-const KNOWN_HOME_RAILS = new Set(['stacked', 'hub']);
-const KNOWN_HOME_NAVIGATION = new Set(['pack', 'top-bar', 'utility', 'none']);
-
-function homeSurfaceContract() {
-  const raw = (name, fallback) => String(token('pack', name, fallback) || '').trim();
-  const hero = raw('homeHero', '');
-  const rails = raw('homeRails', '');
-  const navigation = raw('homeNavigation', '');
-  return {
-    // `homeLayout` is still useful as a descriptive hook for older authored packs; it never decides
-    // which renderer is mounted.  The three explicit contracts above are the behavioural boundary.
-    layout: raw('homeLayout', 'classic') || 'classic',
-    hero: KNOWN_HOME_HEROES.has(hero) ? hero : 'classic-billboard',
-    rails: KNOWN_HOME_RAILS.has(rails) ? rails : 'stacked',
-    navigation: KNOWN_HOME_NAVIGATION.has(navigation) ? navigation : 'top-bar',
-  };
-}
+import { wireStrip } from '/ui/js/strips.js';
+import { homeLayout, themeScreen, themeSlot } from '/ui/js/components/screen.js';
+import { themeTemplates } from '/ui/js/components/screen-contract.js';
 
 export function screen(ctx) {
   // On the television this page is the profile gate and the rest of the flow; Home itself is native.
@@ -55,17 +32,16 @@ export function screen(ctx) {
     }
   } catch (e) { /* an older shell keeps the web home */ }
 
-  const homeContract = homeSurfaceContract();
-  const root = el('div', { class: 'screen home' });
-  root.dataset.homeLayout = homeContract.layout;
-  root.dataset.homeHero = homeContract.hero;
-  root.dataset.homeRails = homeContract.rails;
-  root.dataset.homeNavigation = homeContract.navigation;
+  const homeContract = homeLayout(tokens().pack);
+  const root = themeScreen('home', 'screen home', {
+    homeLayout: homeContract.layout, homeHero: homeContract.hero,
+    homeRails: homeContract.rails, homeNavigation: homeContract.navigation,
+  });
   const shelves = el('div', {
     class: `rows pulled home-rails home-rails--${homeContract.rails}`,
     dataset: { homeRails: homeContract.rails },
   });
-  root.appendChild(shelves);
+  root.appendChild(themeSlot(root, 'rails', shelves));
 
   /* ---- the Apple stage -------------------------------------------------- */
   // One backdrop behind the shelves, crossfading to the tile under the ring and blurring while the
@@ -84,7 +60,7 @@ export function screen(ctx) {
       homeStage.appendChild(stageFront);
       homeStage.appendChild(stageBack);
       homeStage.appendChild(el('div', { class: 'veil' }));
-      host.insertBefore(homeStage, host.firstChild);
+      host.insertBefore(themeSlot(root, 'wall', homeStage), host.firstChild);
     }
   }
 
@@ -123,6 +99,7 @@ export function screen(ctx) {
   let previewFor = null;
   let dead = false;
   let ownedNavigation = null;
+  let ownedSections = null;
 
   // Theme packs explicitly choose whether moving-preview decode is part of their experience.  The
   // default stays on for legacy packs, but a zero is a hard budget boundary rather than a hint: the
@@ -162,16 +139,21 @@ export function screen(ctx) {
     const caps = session.caps;
     // A just-loaded live shelf is stronger evidence than a stale capability cache. This mirrors
     // the host bar's OR rule so owned navigation cannot hide a route the current Home already fills.
-    const hasLive = (caps ? !!caps.live : false) || hasRow('live');
+    const liveOnHome = rows.some(row => row?.id === 'live' && row.items?.length);
+    const hasLive = liveOnHome || (session.profile?.kind !== 'kids' && Boolean(caps?.live));
     const hasGames = caps ? caps.games !== false : true;
+    const hasGallery = (caps?.immichGallery ?? manifest.capabilities?.immichGallery) === true
+      && session.profile?.kind === 'adult';
     const isUtility = homeContract.navigation === 'utility';
-    const entries = [{
-      id: 'home', label: isUtility ? 'All' : 'Home', route: 'home', active: true,
+    const entries = isUtility ? [] : [{
+      id: 'home', label: 'Home', route: 'home', active: true,
     }];
     if (hasRow('movies')) entries.push({ id: 'movies', label: 'Movies', route: 'browse', arg: 'movies' });
     if (hasRow('series')) entries.push({ id: 'series', label: 'Series', route: 'browse', arg: 'series' });
+    if (hasRow('scenix-tube-home')) entries.push({ id: 'tube', label: 'ScenixTube', route: 'tube' });
     if (hasGames) entries.push({ id: 'games', label: 'Games', route: 'games' });
     if (hasLive) entries.push({ id: 'live', label: 'Live', route: 'channels' });
+    if (hasGallery) entries.push({ id: 'gallery', label: 'Gallery', route: 'gallery' });
     return entries;
   }
 
@@ -218,7 +200,7 @@ export function screen(ctx) {
     const mode = homeContract.navigation;
     if (mode !== 'utility' && mode !== 'none') return null;
 
-    const nav = el('header', {
+    const nav = el('nav', {
       class: `nav home-owned-nav home-owned-nav--${mode}`,
       dataset: { homeNavigation: mode },
       // A single-row owned header is a horizontal band. The two-row utility grammar deliberately
@@ -239,7 +221,10 @@ export function screen(ctx) {
     for (const entry of homeSections(home)) sections.appendChild(navButton(entry));
     // The owned glass/kids grammar keeps search at the end of its central capsule.  The console
     // grammar keeps it beside the profile and settings actions, as one compact system strip.
-    if (mode === 'none') sections.appendChild(homeUtility('Search', 'search', 'search', 'home-owned-search'));
+    if (mode === 'none') {
+      const search = homeUtility('Search', 'search', 'search', 'home-owned-search');
+      sections.insertBefore(search, sections.children[1] || null);
+    }
 
     const utilities = el('div', { class: 'home-owned-utilities', 'aria-label': 'Household controls' });
     utilities.appendChild(homeProfile());
@@ -255,10 +240,14 @@ export function screen(ctx) {
     const current = focus.getFocus();
     const restore = ownedNavigation && current && ownedNavigation.contains(current)
       ? current.dataset.homeControl : '';
+    ownedSections?.dispose();
     if (ownedNavigation) { ownedNavigation.remove(); ownedNavigation = null; }
     ownedNavigation = makeOwnedNavigation(home);
     if (!ownedNavigation) return;
-    root.insertBefore(ownedNavigation, shelves);
+    root.insertBefore(themeSlot(root, 'nav', ownedNavigation), shelves);
+    const strip = ownedNavigation.querySelector('.home-owned-sections');
+    ownedSections = wireStrip(strip);
+    strip.addEventListener('focusin', (event) => ownedSections?.reveal(event.target));
     // A late capability answer may add/remove one optional door. Preserve a viewer's place in
     // the header if it remains, otherwise land them on Home rather than leaving focus detached.
     if (restore) {
@@ -295,8 +284,13 @@ export function screen(ctx) {
     });
     items.forEach((item, index) => {
       const title = String(item.title || 'Selected title');
-      const plate = el('button', {
-        class: 'feature-card', type: 'button',
+      /* The plate used to be one <button>, which left no legal place for anything else a featured title can
+         do — so Glass and Kids pages showed a title, a year and Play, and every other pack's hero carried
+         the trailer, the score and the names. It is a role="button" surface now: the plate still plays on a
+         click or an OK (the focus engine activates whatever the ring stands on with .click()), and the
+         trailer and reaction controls are real buttons inside it that stop the press from reaching the play. */
+      const plate = el('div', {
+        class: 'feature-card', role: 'button',
         dataset: { identity: item.identity || '', i: String(index) },
         'aria-label': `Play ${title}`,
         onclick: () => ctx.play(item),
@@ -307,17 +301,39 @@ export function screen(ctx) {
       if (item.match) facts.push(`${item.match}% match`);
       if (item.year) facts.push(String(item.year));
       if (item.maturity) facts.push(String(item.maturity));
+      /* The same registry the billboard consults: a pack that never mentions these gets them anyway, and a
+         pack that says off is the only thing that removes one (js/features.js). */
+      const rating = feature('heroRating') ? ratingOf(item) : null;
+      const cast = feature('heroCast') ? castNames(item, 3) : [];
+      const acts = [];
+      if (!item.live && feature('heroTrailer')) {
+        acts.push(el('button', {
+          class: 'r trailer', type: 'button', dataset: { act: 'trailer' },
+          title: 'Play trailer', 'aria-label': `Play the trailer for ${title}`,
+          onclick: (e) => { e.stopPropagation(); openTrailer(item, ctx); },
+        }, icon('film')));
+      }
+      if (feature('heroRate')) acts.push(reactionControl(item, { label: title }));
       plate.append(
         art,
         el('span', { class: 'feature-wash', 'aria-hidden': 'true' }),
         el('span', { class: 'feature-copy' },
           el('span', { class: 'feature-title', text: title }),
-          facts.length ? el('span', { class: 'feature-meta', text: facts.join(' · ') }) : null),
+          facts.length ? el('span', { class: 'feature-meta', text: facts.join(' · ') }) : null,
+          rating ? el('span', { class: 'feature-rating rate-readout' },
+            el('b', { text: `★ ${rating.value.toFixed(1)}` }), el('small', { text: rating.source })) : null,
+          cast.length ? el('span', { class: 'feature-cast bb-cast' },
+            el('span', { class: 'lbl', text: 'With' }), el('b', { text: cast.join(', ') })) : null,
+          acts.length ? el('span', { class: 'feature-acts exp-acts' }, ...acts) : null),
         el('span', { class: 'feature-play', 'aria-hidden': 'true' },
           el('span', { class: 'feature-play-disc' }, icon('play', { solid: true })),
           el('span', { text: 'Play' })));
       plate.addEventListener('focus', () => prewarm(item));
+      wireCardOptions(plate, art, item, ctx);
       focus.focusable(plate);
+      // The verbs are stops in the same band the plate belongs to, so a remote reaches them without
+      // leaving the hero; a pointer reaches them without any walk at all.
+      for (const b of plate.querySelectorAll('.feature-acts button')) focus.focusable(b);
       host.appendChild(plate);
     });
     host.__items = items;
@@ -358,18 +374,142 @@ export function screen(ctx) {
    * viewer who is moving between its explicit hero tiles, while a cinema or shared-slider surface
    * keeps the existing bounded cross-fade cadence.
    */
+  // The console composition uses one shelf at a time. Changing shelf or tile changes the stage.
+  function mountFocusedHub(ordered) {
+    const { itemsPerShelf, itemsFromEachInAll } = themeTemplates.home.presentation.focusedHub;
+    const available = ordered.filter(row => row.card !== 'genre');
+    if (!available.length) return false;
+    const all = new Map();
+    for (const row of available) {
+      for (const item of row.items.slice(0, itemsFromEachInAll)) {
+        if (item.identity && !all.has(item.identity)) all.set(item.identity, item);
+      }
+    }
+    const rows = [{ id: 'all', title: 'All', card: 'poster', items: [...all.values()] }, ...available];
+    const route = ctx.route();
+    const tileWidth = Number(token('pack', 'gameTileWidth', 192));
+    const tileHeight = Number(token('pack', 'gameTileHeight', 256));
+    root.style.setProperty('--focused-home-card-ratio', String(tileWidth / tileHeight || 0.75));
+    const tabs = el('div', { class: 'focused-home-tabs', role: 'tablist',
+      'aria-label': 'Home shelves', 'aria-orientation': 'horizontal', 'data-nav': 'h' });
+    const backdrop = el('img', { class: 'focused-home-art', alt: '', decoding: 'async' });
+    const title = el('h1');
+    const stage = themeSlot(root, 'hero', el('div', { class: 'focused-home-stage' },
+      backdrop, el('div', { class: 'focused-home-shade' }), title));
+    root.insertBefore(themeSlot(root, 'chips', tabs), shelves);
+    root.insertBefore(stage, shelves);
+    const tabStrip = wireStrip(tabs);
+    let railStrip = null;
+    let items = [];
+    let activeArt = '';
+    let current = -1;
+    let selected = -1;
+    let list;
+    let raf = 0;
+
+    function show(index) {
+      if (index === selected || !items[index]) return;
+      selected = index;
+      const item = items[index];
+      title.textContent = item.title || '';
+      const url = imageUrl(item.backdrop || item.poster || '');
+      if (url !== activeArt) {
+        activeArt = url;
+        if (url) backdrop.src = url;
+        else backdrop.removeAttribute('src');
+      }
+      if (list) for (const tile of list.children) {
+        tile.classList.toggle('is-selected', Number(tile.dataset.i) === index);
+      }
+    }
+
+    function choose(next, wanted = '') {
+      if (current === next) return;
+      const row = rows[next];
+      current = next;
+      if (route) route.homeShelf = row.id;
+      selected = -1;
+      if (raf) cancelAnimationFrame(raf);
+      railStrip?.dispose();
+      items = row.id === 'all' ? row.items : row.items.slice(0, itemsPerShelf);
+      const render = cardFor(row);
+      list = el('div', { class: 'cards focused-home-cards poster', role: 'tabpanel',
+        id: 'focused-home-rail', 'aria-labelledby': tabs.children[next].id, 'data-nav': 'h' });
+      for (const [index, item] of items.entries()) list.appendChild(render(item, {
+        index, row, usePosterArt: true, cardActions: ctx.cardActions,
+        open: (card) => {
+          rememberFocus('home', card.identity);
+          if (card.live || card.type === 'channel') ctx.play(card);
+          else ctx.open(card);
+        },
+        play: (card) => ctx.play(card), list: ctx.list,
+        explore: (group) => ctx.navigate('search', `row:${group.id}`),
+        search: (query) => ctx.navigate('search', query),
+      }));
+      shelves.replaceChildren(list);
+      for (const [index, tab] of [...tabs.children].entries()) {
+        const active = index === next;
+        tab.setAttribute('aria-selected', String(active));
+        tab.tabIndex = active ? 0 : -1;
+      }
+      tabStrip.reveal(tabs.children[next]);
+      railStrip = wireStrip(list);
+      const initial = Math.max(0, items.findIndex(item => item.identity === wanted));
+      show(initial);
+      const first = list.children[initial];
+      if (initial && first) railStrip.reveal(first);
+      const thisRail = list;
+      thisRail.addEventListener('scroll', () => {
+        if (raf || matchMedia('(hover: hover)').matches) return;
+        raf = requestAnimationFrame(() => {
+          raf = 0;
+          if (thisRail !== list || focus.getFocus()?.closest('.focused-home-cards') === list) return;
+          const left = list.getBoundingClientRect().left;
+          const tile = [...list.children].find(el => el.getBoundingClientRect().left >= left - 3);
+          if (tile) show(Number(tile.dataset.i));
+        });
+      }, { passive: true });
+    }
+
+    for (const [index, row] of rows.entries()) {
+      tabs.appendChild(focus.focusable(el('button', {
+        type: 'button', class: 'chip focused-home-tab', role: 'tab',
+        id: `focused-home-tab-${index}`, 'aria-controls': 'focused-home-rail',
+        text: row.title, onclick: () => choose(index),
+      })));
+    }
+    tabs.addEventListener('focusin', ({ target }) => {
+      if (target.parentElement === tabs && target !== focus.getFocus()) focus.setFocus(target, { scroll: false });
+    });
+    disposers.push(focus.onFocus((node, source) => {
+      const card = node?.closest('.focused-home-cards .card');
+      if (card) show(Number(card.dataset.i));
+      if (source === 'key' && tabs.contains(node)) choose([...tabs.children].indexOf(node));
+    }));
+    disposers.push(() => {
+      if (raf) cancelAnimationFrame(raf);
+      tabStrip.dispose();
+      railStrip?.dispose();
+    });
+    const remembered = focusMemoryFor('home');
+    const lastRow = rows.findIndex(row => row.id === route?.homeShelf);
+    choose(Math.max(0, lastRow), remembered);
+    requestAnimationFrame(() => { if (root.isConnected && !dead) ctx.restoreRing(); });
+    return true;
+  }
+
   function mountHomeSurface(hero, rest) {
-    if (!hero || !(hero.items || []).length) return;
-    const dualFeature = homeContract.hero === 'glass-cards' || homeContract.hero === 'kids-stage';
+    if (homeContract.hero === 'none' || !hero || !(hero.items || []).length) return;
+    const dualFeature = ['glass-cards', 'kids-stage', 'dual-cards'].includes(homeContract.hero);
     if (dualFeature) {
       bb = featureHero(hero, homeContract.hero);
       bb.classList.add('home-surface', `home-surface--${homeContract.hero}`);
       bb.dataset.homeHero = homeContract.hero;
-      root.insertBefore(bb, shelves);
+      root.insertBefore(themeSlot(root, 'hero', bb), shelves);
       const shortcuts = featureChips(rest);
       if (shortcuts) {
         shortcuts.classList.add('home-surface-shortcuts');
-        root.insertBefore(shortcuts, shelves);
+        root.insertBefore(themeSlot(root, 'chips', shortcuts), shelves);
       }
       for (const item of hero.items.slice(0, 2)) prewarm(item);
       return;
@@ -378,12 +518,14 @@ export function screen(ctx) {
     bb = billboard(hero, {
       play: (item) => ctx.play(item),
       open: (item) => ctx.open(item),
-      list: (item) => ctx.list(item),
+      list: ctx.list,
+      cardActions: ctx.cardActions,
+      fixedFeaturedOrder: homeContract.hero === 'focused-hub',
     });
     bb.classList.add('home-surface', 'home-billboard', `home-billboard--${homeContract.hero}`);
     bb.dataset.homeHero = homeContract.hero;
     bb.dataset.homeRails = homeContract.rails;
-    root.insertBefore(bb, shelves);
+    root.insertBefore(themeSlot(root, 'hero', bb), shelves);
     prewarm(hero.items[0]);
 
     // The focused-hub queue is an explicit selection strip, not a rotating billboard.  Let a
@@ -415,8 +557,10 @@ export function screen(ctx) {
     }, ms);
   }
 
-  async function previewBillboard(slot) {
-    if (!previewsAreEnabled()) return;
+  async function previewBillboard(slot, { force = false } = {}) {
+    // `preview.enabled` decides whether a clip starts on its own while the ring walks past. Pressing
+    // Trailer is a request, not an autoplay, so it is not governed by that flag.
+    if (!force && !previewsAreEnabled()) return;
     const item = slot.__items[slot.__index()];
     if (!item || dead) return;
     const trailer = await getTrailer(item.identity, session.profile && session.profile.id);
@@ -440,7 +584,8 @@ export function screen(ctx) {
       index,
       play: (item) => ctx.play(item),
       open: (item) => { rememberFocus('home', item.identity); ctx.open(item); },
-      list: (item) => ctx.list(item),
+      list: ctx.list,
+      cardActions: ctx.cardActions,
       explore: (r) => ctx.navigate('search', `row:${r.id}`),
       search: (q) => ctx.navigate('search', q),
     });
@@ -610,6 +755,8 @@ export function screen(ctx) {
     // No rows at all means a hub with nothing installed, not a screen that failed to paint.
     if (!ordered.length) { shelves.appendChild(firstRun()); return; }
 
+    if (homeContract.hero === 'focused-hub' && homeContract.rails === 'hub' && mountFocusedHub(ordered)) return;
+
     const hero = ordered.find((r) => r.card === 'hero');
     const rest = ordered.filter((r) => r !== hero);
     const firstStage = (hero && (hero.items || [])[0])
@@ -638,6 +785,7 @@ export function screen(ctx) {
   }
 
   const onDwell = focus.onFocus((node, source) => {
+    if (node?.closest('.focused-home-cards')) return;
     if (dwell) { clearTimeout(dwell); dwell = null; }
     if (expand) { clearTimeout(expand); expand = null; }
     const hostCard = node && node.closest ? node.closest('.card') : null;
@@ -652,7 +800,7 @@ export function screen(ctx) {
     // does not dwell — it sweeps. Growing one card to 460 px while thirty neighbours reflow around it is
     // exactly what reads as "the items are different widths" and "hovering scrolled the row". Pointer
     // focus keeps the light state: scale-up and ring only.
-    if (source === 'pointer') return;
+    if (source === 'pointer' || (source === 'screen' && matchMedia('(pointer: coarse) and (hover: none)').matches)) return;
     const card = hostCard;
     const inBillboard = node.closest && node.closest('.billboard');
     const delay = token('preview', 'delayMs', 1000);
@@ -701,6 +849,7 @@ export function screen(ctx) {
 
   root.__dispose = () => {
     dead = true;
+    ownedSections?.dispose();
     if (rotate) clearInterval(rotate);
     if (dwell) clearTimeout(dwell);
     if (expand) clearTimeout(expand);

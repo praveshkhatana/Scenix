@@ -16,20 +16,27 @@
  */
 
 const { execFile } = require('child_process');
+const { check } = require('../core/probe');
+const { binary: YT_BIN, node: YT_JS } = require('../core/youtube-runtime');
 
 const PROVIDER_ID = 'kids-yt';
 const YT_CATALOG_ID = 'yt_kids';
 const YT_PREFIX = 'ytv___';
-const YT_BIN = process.env.YT_BIN || 'yt-dlp';
-const YT_JS = process.env.YT_JS || 'node';
 const YT_CLIENT = process.env.YT_CLIENT || 'android';
-const YT_MAX_PER_CHANNEL = Number(process.env.YT_MAX || 10);
+const YT_MAX_PER_CHANNEL = Math.max(1, Math.min(50, Math.trunc(Number(process.env.YT_MAX)) || 10));
+// Channel IDs stay with the approved creator even when a public handle is renamed or reused.
+const DEFAULT_CHANNEL_IDS = [
+  'UCbCmjCuTUZos6Inko4u57UQ', // Cocomelon
+  'UCBnZ16ahKA2DZ_T5W0FPUXg', // ChuChu TV
+  'UCLsooMJoIpl_7ux2jvdPB-Q', // Super Simple Songs
+  'UCcdwLMPsaU2ezNSJU1nFoBQ', // Pinkfong
+  'UC1ciY6kR3yj3kaKZ6R7ewAg', // Infobells Hindi
+  'UCiBigY9XM-HaOxUc269ympg', // Green Gold TV, Chhota Bheem's official publisher
+  'UC8kK71g3QnsV1bEZOYQTTwg', // Punjabi Toons
+];
 const YT_CHANNELS = (process.env.YT_CHANNELS === undefined
-  ? 'https://www.youtube.com/@Cocomelon/videos,https://www.youtube.com/@ChuChuTV/videos,' +
-    'https://www.youtube.com/@SuperSimpleSongs/videos,https://www.youtube.com/@Pinkfong/videos,' +
-    'https://www.youtube.com/@InfobellsHindi/videos,https://www.youtube.com/@ChhotaBheem/videos,' +
-    'https://www.youtube.com/@funtoons/videos,https://www.youtube.com/@PunjabiToons/videos'
-  : process.env.YT_CHANNELS).split(',').map((s) => s.trim()).filter(Boolean);
+  ? DEFAULT_CHANNEL_IDS.map((id) => `https://www.youtube.com/channel/${id}/videos`)
+  : process.env.YT_CHANNELS.split(',').map((s) => s.trim()).filter(Boolean));
 const REFRESH_MS = 6 * 60 * 60 * 1000;
 const UA = 'Mozilla/5.0 (Linux; Android 11) AppleWebKit/537.36 ScenixHub/1.0';
 // The ladder the old addon offered on the legacy surface: 720p then 480p, both mp4.
@@ -37,47 +44,83 @@ const LADDER = [['720p', 'b[ext=mp4][height<=720]/b[ext=mp4]/b'], ['480p', 'b[ex
 
 let ytVideos = []; // {vid, title, channel, poster}
 let ytError = null;
+const VIDEO_ID = /^[A-Za-z0-9_-]{11}$/;
+const CHANNEL_ID = /^UC[A-Za-z0-9_-]{22}$/;
+const PROGRESSIVE_TTL_MS = 4 * 60 * 1000;
+const progressiveStreams = new Map();
 
 function ytExec(args, timeoutMs) {
   return new Promise((resolve, reject) => {
-    execFile(YT_BIN, args, { timeout: timeoutMs || 90000, maxBuffer: 32 * 1024 * 1024 }, (err, stdout) => {
+    execFile(YT_BIN, args, { timeout: timeoutMs || 90000, maxBuffer: 32 * 1024 * 1024 }, (err, stdout, stderr) => {
+      if (err && !err.code && stderr) err.message = stderr.trim().split('\n').at(-1) || err.message;
       if (err) return reject(err);
       resolve(stdout);
     });
   });
 }
 
-// One channel at a time so a slow one cannot stall the whole refresh.
+async function refreshChannel(url) {
+  const handle = (url.match(/@([^/]+)/) || [])[1] || '';
+  const answer = JSON.parse(await ytExec(
+    ['--flat-playlist', '--playlist-end', String(YT_MAX_PER_CHANNEL), '-J', '--', url], 30000));
+  const channelId = CHANNEL_ID.test(answer.channel_id) ? answer.channel_id : '';
+  const expected = /\/channel\/(UC[A-Za-z0-9_-]{22})(?:\/|$)/.exec(url)?.[1];
+  if (expected && channelId !== expected) throw new Error('the video feed names a different channel');
+  const channel = answer.channel || answer.uploader || handle;
+  return (answer.entries || []).filter((entry) => entry && VIDEO_ID.test(entry.id)
+    && entry.is_live !== true && entry.live_status !== 'is_upcoming' &&
+    !['private', 'needs_auth', 'subscriber_only', 'premium_only', 'unlisted'].includes(entry.availability))
+    .map((entry) => ({
+      vid: entry.id,
+      title: entry.title || entry.id,
+      channel: channel || entry.channel || entry.uploader || '',
+      channelId,
+      poster: 'https://i.ytimg.com/vi/' + entry.id + '/hqdefault.jpg',
+      durationMs: Number(entry.duration) > 0 ? Math.round(entry.duration * 1000) : null,
+    }));
+}
+
+let catalogRefresh = null;
+let channelVideos = new Map();
+
 async function refreshYouTube() {
   if (!YT_CHANNELS.length) return;
-  const out = [];
-  for (const url of YT_CHANNELS) {
-    const handle = (url.match(/@([^/]+)/) || [])[1] || '';
-    try {
-      const j = JSON.parse(await ytExec(
-        ['--flat-playlist', '--playlist-end', String(YT_MAX_PER_CHANNEL), '-J', url], 60000));
-      const entries = (j.entries || []).filter((e) => e && e.id);
-      for (const e of entries) {
-        const th = (e.thumbnails || [])[0] || {};
-        out.push({
-          vid: e.id,
-          title: e.title || e.id,
-          channel: e.channel || e.uploader || handle,
-          poster: th.url || 'https://i.ytimg.com/vi/' + e.id + '/hqdefault.jpg',
-        });
+  if (catalogRefresh) return catalogRefresh;
+  catalogRefresh = (async () => {
+    let failures = 0;
+    const update = new Map(channelVideos);
+    const width = 3;
+    for (let start = 0; start < YT_CHANNELS.length; start += width) {
+      const batch = YT_CHANNELS.slice(start, start + width);
+      const answers = await Promise.allSettled(batch.map(refreshChannel));
+      for (const [index, answer] of answers.entries()) {
+        if (answer.status === 'fulfilled') update.set(batch[index], answer.value);
+        else {
+          failures++;
+          const reason = answer.reason.code === 'ENOENT' ? 'yt-dlp is missing' :
+            (answer.reason.killed ? 'channel timed out' : 'channel lookup failed');
+          console.error(new Date().toISOString(), 'youtube', batch[index], 'failed:', reason);
+        }
       }
-    } catch (e) {
-      console.error(new Date().toISOString(), 'youtube', url, 'failed:', String(e.message).slice(0, 90));
+      const seen = new Set();
+      const grouped = YT_CHANNELS.map((url) => update.get(url) || []);
+      const videos = [];
+      for (let position = 0; position < YT_MAX_PER_CHANNEL; position++) {
+        for (const channel of grouped) {
+          const video = channel[position];
+          if (!video || seen.has(video.vid)) continue;
+          seen.add(video.vid);
+          videos.push(video);
+        }
+      }
+      ytVideos = videos;
     }
-  }
-  if (out.length) {
-    ytVideos = out;
-    ytError = null;
-  } else {
-    ytError = 'no channel could be fetched (yt-dlp blocked?)';
-  }
-  console.log(new Date().toISOString(), 'youtube catalog:', ytVideos.length, 'videos from',
-    YT_CHANNELS.length, 'channels', ytError ? '- ' + ytError : '');
+    channelVideos = update;
+    ytError = failures ? `${failures} channel lookup(s) failed` : null;
+    console.log(new Date().toISOString(), 'youtube catalog:', ytVideos.length, 'videos from',
+      YT_CHANNELS.length, 'configured channels', ytError ? '- ' + ytError : '');
+  })().finally(() => { catalogRefresh = null; });
+  return catalogRefresh;
 }
 
 function findVideo(remoteId) {
@@ -109,7 +152,7 @@ function hubItems(list) {
     logo: null,
     match: null,
     maturity: null,
-    durationMs: null,
+    durationMs: v.durationMs,
     languages: null, // yt-dlp flat-playlist gives no language: unknown, so the language rule keeps it
     genres: ['Kids'],
     addedAt: null,
@@ -117,15 +160,17 @@ function hubItems(list) {
     inCinemas: false,
     live: null,
     progress: null,
-    sources: LADDER.map(([label]) => ({
+    tubeChannel: v.channelId && v.channel ? { id: v.channelId, name: v.channel } : null,
+    sources: [{
       provider: 'youtube', // what the client renders: a transport word, not our plugin name
       _addon: PROVIDER_ID,
-      label,
+      _noCushion: true,
+      label: 'YouTube',
       kind: 'http',
-      quality: label,
+      quality: null,
       sizeBytes: null,
       risk: null,
-    })),
+    }],
   }));
 }
 
@@ -137,12 +182,34 @@ async function resolveStream(vid, fmt, timeoutMs = 90000) {
   return url;
 }
 
+async function progressiveStream(vid, maxHeight) {
+  const format = `b[ext=mp4][vcodec^=avc1][acodec^=mp4a][height<=${maxHeight}]`;
+  const watch = 'https://www.youtube.com/watch?v=' + vid;
+  const item = JSON.parse(await ytExec(['--js-runtimes', 'node:' + YT_JS, '--extractor-args',
+    'youtube:player_client=' + YT_CLIENT, '--no-playlist', '-f', format, '-J', '--', watch], 5500));
+  const url = new URL(item.url);
+  if (url.protocol !== 'https:' || !url.hostname.endsWith('.googlevideo.com') ||
+      item.ext !== 'mp4' || !String(item.vcodec).startsWith('avc1') || !String(item.acodec).startsWith('mp4a')) {
+    throw new Error('no browser-compatible progressive stream');
+  }
+  const declaredExpiry = Number(url.searchParams.get('expire')) * 1000;
+  const expiresAt = declaredExpiry > Date.now() ? Math.min(declaredExpiry, Date.now() + PROGRESSIVE_TTL_MS)
+    : Date.now() + PROGRESSIVE_TTL_MS;
+  const headers = { Referer: 'https://www.youtube.com/', 'User-Agent': UA };
+  const probe = await check(url.href, headers, { timeoutMs: 2200, maxBytes: 2048 });
+  if (!probe.ok) throw new Error(probe.reason || 'YouTube media did not respond');
+  return { url: url.href, headers, kind: 'http', expiresAt, probe, progressiveMp4: true,
+    videoCodec: 'h264', heightPx: Number(item.height) || null,
+    durationMs: Math.round((Number(item.duration) || 0) * 1000) || null };
+}
+
 module.exports = {
   id: PROVIDER_ID,
   name: 'Curated kids YouTube',
   native: true,
   kind: 'video',
   priority: 20,
+  namespaces: ['yt:'],
 
   // Same warmup schedule as the old addon: first sweep 5 s after boot, then every 6 h.
   start() {
@@ -174,26 +241,25 @@ module.exports = {
   },
 
   /** Resolve a signed googlevideo URL now — they expire within hours. */
-  async play(identity, source) {
+  async play(identity, _source, opts = {}) {
     const vid = String(identity || '').replace(/^yt:/, '');
-    if (!vid) return null;
-    const want = source && source.quality;
-    const rungs = want ? LADDER.filter(([label]) => label === want) : LADDER;
-    for (const [label, fmt] of rungs.length ? rungs : LADDER) {
-      try {
-        const url = await resolveStream(vid, fmt);
-        return {
-          url,
-          headers: { Referer: 'https://www.youtube.com/', 'User-Agent': UA },
-          kind: 'http',
-          expiresAt: Date.now() + 2 * 60 * 60 * 1000, // signed URLs live ~6 h; re-resolve after 2
-        };
-      } catch (e) {
-        console.error(new Date().toISOString(), 'yt play', vid, label, 'failed:',
-          String(e.message).slice(0, 90));
-      }
-    }
-    return null;
+    if (!VIDEO_ID.test(vid) || !findVideo(YT_PREFIX + vid)) return null;
+    const maxHeight = Math.max(144, Math.min(720, Number(opts.maxHeight) || 720));
+    const key = `${vid}:${maxHeight}`;
+    const previous = progressiveStreams.get(key);
+    if (!opts.reprobe && previous?.expiresAt > Date.now() + 3000) return { ...previous.stream };
+    if (previous?.pending) return previous.pending.then((result) => result && { ...result });
+    const pending = progressiveStream(vid, maxHeight).then((stream) => {
+      progressiveStreams.set(key, { stream, expiresAt: stream.expiresAt });
+      return stream;
+    }, () => {
+      progressiveStreams.delete(key);
+      return null;
+    });
+    progressiveStreams.set(key, { pending });
+    if (progressiveStreams.size > 256) progressiveStreams.delete(progressiveStreams.keys().next().value);
+    const stream = await pending;
+    return stream && { ...stream };
   },
 
   stats() {
@@ -238,6 +304,7 @@ module.exports = {
     },
     async stream(remoteId) {
       const v = findVideo(remoteId);
+      if (!v) return { status: 200, body: { streams: [] } };
       const vid = remoteId.slice(YT_PREFIX.length);
       const resolved = await Promise.all(LADDER.map(async ([label, fmt]) => {
         try {

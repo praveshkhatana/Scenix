@@ -2,6 +2,7 @@ package com.scenix.tv.core
 
 import android.content.Context
 import android.util.Log
+import com.scenix.tv.R
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedInputStream
@@ -34,13 +35,17 @@ data class AddonSpec(
     val manifestUrl: String,
     val enabled: Boolean = true,
 ) {
+    private companion object {
+        const val TAG = "ScenixAddon"
+    }
+
     /** Everything but `/manifest.json`: the base every catalog/meta/stream path hangs off. */
     fun base(): String {
         // Use the same normalized public address the client validates before every request. A
         // legacy malformed entry therefore cannot turn a later `/catalog` interpolation into a
         // request to a different authority.
         val manifest = AddonClient.canonicalManifestUrl(manifestUrl) ?: return ""
-        val uri = try { URI(manifest) } catch (_: Throwable) { return "" }
+        val uri = try { URI(manifest) } catch (t: Throwable) { Log.w(TAG, "addon base: malformed manifest URL", t); return "" }
         val manifestPath = uri.rawPath.orEmpty().trimEnd('/')
         val basePath = if (manifestPath.endsWith("/manifest.json", true)) {
             manifestPath.dropLast("/manifest.json".length).trimEnd('/')
@@ -57,7 +62,7 @@ data class AddonSpec(
      */
     fun endpoint(route: String): String {
         val manifest = AddonClient.canonicalManifestUrl(manifestUrl) ?: return ""
-        val uri = try { URI(manifest) } catch (_: Throwable) { return "" }
+        val uri = try { URI(manifest) } catch (t: Throwable) { Log.w(TAG, "addon endpoint: malformed manifest URL", t); return "" }
         val manifestPath = uri.rawPath.orEmpty().trimEnd('/')
         val basePath = if (manifestPath.endsWith("/manifest.json", true)) {
             manifestPath.dropLast("/manifest.json".length).trimEnd('/')
@@ -136,12 +141,56 @@ class AddonManifest(val spec: AddonSpec, val body: JSONObject) {
  * Cache lives under `filesDir`, so it survives a restart, costs nothing to clear, and never touches
  * another app's storage. One file per URL: `{ at, url, body }`.
  */
-class AddonClient(context: Context) {
+class AddonClient(appContext: Context) {
+
+    /**
+     * The application context, kept for the life of this client. A constructor parameter is visible only
+     * while the object is being built, so anything that asks a question later — which Hub address this
+     * household paired with, which strings this build ships — needs this holder. It is the application
+     * context rather than whatever screen created the client, so no Activity can be held past its own life.
+     */
+    private val context = appContext.applicationContext
 
     private val dir = File(context.filesDir, "scenix/addon-cache").apply { mkdirs() }
-    private val pool = java.util.concurrent.Executors.newFixedThreadPool(2, ThreadFactory { r ->
+
+    /**
+     * Background refreshes run here while the page the viewer is looking at keeps its answer. Two
+     * threads were enough when a household had three sources; with a dozen installed, one slow host
+     * holding a thread means the rails behind it wait for a queue instead of fetching in parallel.
+     */
+    private val pool = java.util.concurrent.Executors.newFixedThreadPool(4, ThreadFactory { r ->
         Thread(r, "scenix-addon").apply { isDaemon = true }
     })
+
+    /** When each source last told this TV to stop asking, and when it last failed to answer at all. */
+    private val refusedUntil = HashMap<String, Long>()
+    private val silentUntil = HashMap<String, Long>()
+
+    /**
+     * The Hub origins this television is configured to talk to, as `host:port`.
+     *
+     * A Hub is itself an add-on — it answers `/manifest.json`, `/catalog/…` and `/meta/…` on its own
+     * address — so the sources a household installed on the Hub can be installed here by pointing at
+     * the Hub. Those addresses are LAN, which [publicEndpoint] refuses by design, so a paired Hub gets
+     * exactly one exception: an endpoint whose authority is the same host AND port the app already
+     * treats as its Hub (the selected address, or when nothing is selected the last one that answered
+     * plus the ones the LAN announced — the same list `HubWatch`/`HubEndpoint` probe; the build ships
+     * no default addresses). It is keyed on the authority, never on the address class: `192.168.0.99`
+     * stays blocked while this TV's Hub is the household box, and a loopback Hub origin is dropped here
+     * because that would mean the television fetching from itself.
+     */
+    private fun hubAuthorities(): Set<String> = try {
+        val prefs = Prefs(context)
+        prefs.hubUrlCandidates(context.getString(R.string.hub_urls))
+            .mapNotNull { canonicalHttpUri(it.trim()) }
+            .filter { !isLoopbackHost(it.host.orEmpty()) }
+            .map { authorityOf(it) }
+            .filter { it.isNotBlank() }
+            .toSet()
+    } catch (t: Throwable) {
+        Log.w(TAG, "hub authority list unavailable", t)
+        emptySet()
+    }
 
     /** Fetch a manifest. `wait` = block this thread for the answer; otherwise cache-only. */
     fun manifest(spec: AddonSpec, wait: Boolean, ttlMs: Long): AddonManifest? {
@@ -178,15 +227,38 @@ class AddonClient(context: Context) {
 
     private fun fileFor(url: String): File = File(dir, sha1(url) + ".json")
 
+    /** A cache entry as held in memory: the file it came from, and what that file said. */
+    private data class Cached(val stamp: String, val at: Long, val body: JSONObject?)
+
+    /**
+     * The parsed form of the entries a page is reading right now, smallest first out. One home build
+     * asks for the same catalog files over and over — once per shelf, then again for every Continue or
+     * My-list tile it can fill from what this TV already met — and each ask used to be a file read plus
+     * a JSON parse of up to two megabytes, with every other thread waiting on this lock while it
+     * happened. An entry leaves the memo when its file changes or goes away, so a refresh is still seen
+     * by the next ask; the memo itself is deliberately short, because this is a television's memory.
+     */
+    private val memo = object : LinkedHashMap<String, Cached>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: Map.Entry<String, Cached>): Boolean = size > MEMO_ENTRIES
+    }
+
     @Synchronized
     private fun readCache(url: String): Pair<Long, JSONObject?>? {
         val f = fileFor(url)
-        if (!f.isFile) return null
+        if (!f.isFile) {
+            memo.remove(url)
+            return null
+        }
+        val stamp = f.length().toString() + "@" + f.lastModified()
+        memo[url]?.let { if (it.stamp == stamp) return it.at to it.body }
         return try {
             val o = JSONObject(f.readText(Charsets.UTF_8))
-            o.optLong("at", 0L) to o.optJSONObject("body")
+            val entry = Cached(stamp, o.optLong("at", 0L), o.optJSONObject("body"))
+            memo[url] = entry
+            entry.at to entry.body
         } catch (t: Throwable) {
             f.delete()
+            memo.remove(url)
             null
         }
     }
@@ -198,11 +270,67 @@ class AddonClient(context: Context) {
             tmp.writeText(JSONObject().put("at", System.currentTimeMillis()).put("url", url).put("body", body).toString())
             val target = fileFor(url)
             if (!tmp.renameTo(target)) { target.delete(); tmp.renameTo(target) }
+            memo.remove(url)   // the next read reparses what was just written
         } catch (t: Throwable) {
             // A configured manifest path may contain source-specific configuration; it is never a
             // useful diagnostic to print it to a shared device log.
             Log.w(TAG, "add-on cache write failed", t)
         }
+        pruneIfNeeded()
+    }
+
+    /**
+     * One file per URL is a simple rule, and without any limit at all it slowly fills the flash of a TV
+     * that also stores its own library — a full disk is felt as an app that cannot remember anything
+     * between launches. Oldest entries go first, off the request thread, with room left so a normal
+     * browse never spends its time pruning.
+     */
+    private fun pruneIfNeeded() {
+        val files = try {
+            dir.listFiles()?.filter { it.isFile && it.name.endsWith(".json") } ?: return
+        } catch (t: Throwable) {
+            return
+        }
+        if (files.size <= MAX_CACHE_FILES) return
+        val oldest = files.sortedBy { it.lastModified() }.take(files.size - KEEP_CACHE_FILES)
+        try {
+            pool.execute {
+                var freed = 0L
+                var dropped = 0
+                for (f in oldest) {
+                    try {
+                        val url = urlOf(f)
+                        if (f.delete()) {
+                            freed += f.length()
+                            dropped++
+                            memo.remove(url)
+                        }
+                    } catch (t: Throwable) {
+                        // A file another thread is mid-rewriting is not worth a warning; the next ask re-reads it.
+                    }
+                }
+                Log.i(
+                    TAG, "shelf-perf: addon-cache pruned files=" + oldest.size +
+                        " kept=" + KEEP_CACHE_FILES + " freedKb=" + (freed / 1024L)
+                )
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "add-on cache prune rejected", t)
+        }
+    }
+
+    /** The URL a cache file was written for, read from its own header without parsing the whole body. */
+    private fun urlOf(f: File): String = try {
+        val head = f.readText(Charsets.UTF_8).take(4096)
+        val key = "\"url\":\""
+        val from = head.indexOf(key)
+        if (from < 0) "" else {
+            val start = from + key.length
+            val end = head.indexOf('"', start)
+            if (end < 0) "" else head.substring(start, end)
+        }
+    } catch (t: Throwable) {
+        ""
     }
 
     /**
@@ -212,20 +340,30 @@ class AddonClient(context: Context) {
     private fun json(url: String, wait: Boolean, ttlMs: Long): JSONObject? {
         // A persisted cache is not a trust exception. Validate before reading it so an old or
         // hand-edited settings file cannot make the app reuse data for a loopback/LAN endpoint.
-        val safeUrl = publicEndpoint(url)?.uri?.toString() ?: run {
-            Log.w(TAG, "blocked non-public add-on endpoint")
-            return null
-        }
+        val safeUrl = publicEndpointFor(url, hubAuthorities())?.uri?.toString() ?: return null
         val hit = readCache(safeUrl)
         if (hit != null) {
-            val fresh = System.currentTimeMillis() - hit.first < ttlMs
+            val age = System.currentTimeMillis() - hit.first
+            val fresh = age < ttlMs
             if (fresh || !wait) {
-                if (!fresh) refresh(safeUrl)   // answer now, be right next time
+                if (!fresh) {
+                    // The page shows what this source said earlier tonight while the new answer is
+                    // fetched; `shelf-perf:` records that choice so a slow upstream is visible as a
+                    // served-but-older rail rather than a missing one.
+                    Log.i(TAG, "shelf-perf: addon served remembered host=${hostLabel(safeUrl)} ageMs=$age")
+                    refresh(safeUrl)   // answer now, be right next time
+                }
                 return hit.second
             }
         }
         if (!wait) { refresh(safeUrl); return null }
+        val started = System.currentTimeMillis()
         val body = fetchBounded(safeUrl)
+        Log.i(
+            TAG, "shelf-perf: addon waited host=${hostLabel(safeUrl)} ms=" +
+                (System.currentTimeMillis() - started) + " answered=" + (body != null) +
+                " kept=" + (body == null && hit != null)
+        )
         if (body != null) writeCache(safeUrl, body)
         return body ?: hit?.second
     }
@@ -267,7 +405,7 @@ class AddonClient(context: Context) {
      * SNI and certificate verification while its TCP socket remains pinned to that checked address.
      */
     private fun fetch(rawUrl: String): JSONObject? {
-        var endpoint = publicEndpoint(rawUrl) ?: return null
+        var endpoint = publicEndpointFor(rawUrl, hubAuthorities()) ?: return null
         val deadline = System.currentTimeMillis() + ADDON_WAIT_MS
         for (hop in 0..MAX_REDIRECTS) {
             val response = fetchPinned(endpoint, deadline) ?: return null
@@ -277,8 +415,8 @@ class AddonClient(context: Context) {
                     return null
                 }
                 val next = try { response.headers["location"]?.let { endpoint.uri.resolve(it) } }
-                    catch (_: Throwable) { null }
-                endpoint = next?.let { publicEndpoint(it.toString()) } ?: run {
+                    catch (t: Throwable) { Log.w(TAG, "add-on redirect location could not be resolved", t); null }
+                endpoint = next?.let { publicEndpointFor(it.toString(), hubAuthorities()) } ?: run {
                     Log.w(TAG, "add-on redirect was not a public HTTP(S) endpoint")
                     return null
                 }
@@ -286,12 +424,18 @@ class AddonClient(context: Context) {
             }
             if (response.status !in 200..299) {
                 Log.w(TAG, "add-on returned HTTP ${response.status}")
+                // A source that answers 401/403/429 is telling us to stop asking, not that it is down.
+                // The hub keeps the same ledger (hub/core/addons.js `rateLimited`) and shows it on its
+                // shelf; this TV records its own so the shelf can say "refusing" rather than guess.
+                if (response.status == 429 || response.status == 401 || response.status == 403) {
+                    noteRefused(endpoint.uri.host.orEmpty(), System.currentTimeMillis() + REFUSAL_BACKOFF_MS)
+                }
                 return null
             }
             return try {
                 JSONObject(String(response.body, Charsets.UTF_8))
-            } catch (_: Throwable) {
-                Log.w(TAG, "add-on did not return JSON")
+            } catch (t: Throwable) {
+                Log.w(TAG, "add-on did not return JSON", t)
                 null
             }
         }
@@ -310,6 +454,7 @@ class AddonClient(context: Context) {
             val response = fetchPinnedAddress(endpoint.uri, address, timeout)
             if (response != null) return response
         }
+        noteSilent(endpoint.uri.host.orEmpty(), System.currentTimeMillis() + SILENCE_BACKOFF_MS)
         Log.w(TAG, "add-on request failed")
         return null
     }
@@ -338,7 +483,8 @@ class AddonClient(context: Context) {
                         val params = tlsSocket.sslParameters
                         params.serverNames = listOf(SNIHostName(host))
                         tlsSocket.sslParameters = params
-                    } catch (_: Throwable) {
+                    } catch (t: Throwable) {
+                        Log.w(TAG, "add-on TLS SNI parameter set failed", t)
                         // The factory still received `host`; an older provider may set SNI there.
                     }
                 }
@@ -364,7 +510,8 @@ class AddonClient(context: Context) {
                 flush()
             }
             return readHttpResponse(BufferedInputStream(transport.getInputStream()))
-        } catch (_: Throwable) {
+        } catch (t: Throwable) {
+            Log.w(TAG, "add-on pinned request failed", t)
             return null
         } finally {
             try { transport.close() } catch (_: Throwable) { }
@@ -503,6 +650,77 @@ class AddonClient(context: Context) {
         return cleared
     }
 
+    /**
+     * One row per answer this box is holding — whose address it is and when it arrived. The shelf report
+     * counts these per source so a viewer can see what the TV already knows before pressing Play, the same
+     * `cachedAnswers` / `cachedStreamAnswers` numbers a hub reports about its own memory. Only the head of
+     * each file is read: a stream answer for a popular title is hundreds of kilobytes and the two fields
+     * this needs are written first by [writeCache].
+     */
+    data class CacheRow(val url: String, val at: Long)
+
+    @Synchronized
+    fun cacheRows(): List<CacheRow> {
+        val out = ArrayList<CacheRow>()
+        try {
+            for (f in dir.listFiles() ?: return out) {
+                if (!f.isFile || !f.name.endsWith(".json")) continue
+                val head = try {
+                    // `readNBytes` is API 33; this box runs on older TVs, so read the cap by hand.
+                    f.inputStream().use { ins ->
+                        val buf = ByteArray(512)
+                        var got = 0
+                        while (got < buf.size) {
+                            val n = ins.read(buf, got, buf.size - got)
+                            if (n <= 0) break
+                            got += n
+                        }
+                        String(buf, 0, got, Charsets.UTF_8)
+                    }
+                } catch (t: Throwable) { "" }
+                val url = URL_FIELD.find(head)?.groupValues?.get(1) ?: continue
+                val at = AT_FIELD.find(head)?.groupValues?.get(1)?.toLongOrNull() ?: f.lastModified()
+                out += CacheRow(url, at)
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "add-on cache scan failed", t)
+        }
+        return out
+    }
+
+    /**
+     * Which sources last answered badly, and until when. This is the TV's equivalent of the hub's
+     * `rateLimited` / `failing` ledgers: 401/403/429 means the host asked us to back off, a connect that
+     * never completed means it is not there right now. The shelf report turns those into `refusing` /
+     * `unreachable` with the remaining wait in `quietMs`, so "this source is quiet" is a measured statement
+     * on both backends rather than a guess made from an empty screen.
+     */
+    @Synchronized
+    internal fun noteRefused(host: String, untilMs: Long) {
+        if (host.isEmpty()) return
+        refusedUntil[host] = maxOf(refusedUntil[host] ?: 0L, untilMs)
+    }
+
+    @Synchronized
+    internal fun noteSilent(host: String, untilMs: Long) {
+        if (host.isEmpty()) return
+        silentUntil[host] = maxOf(silentUntil[host] ?: 0L, untilMs)
+    }
+
+    /** host → (refuseUntil, silenceUntil), for the shelf report. */
+    @Synchronized
+    fun hostOutcomes(): Map<String, Pair<Long, Long>> {
+        val keys = HashSet<String>().apply { addAll(refusedUntil.keys); addAll(silentUntil.keys) }
+        return keys.associateWith { (refusedUntil[it] ?: 0L) to (silentUntil[it] ?: 0L) }
+    }
+
+    /** The source a cache line is about, with no path and none of the configuration a path may carry. */
+    private fun hostLabel(url: String): String = try {
+        java.net.URI(url).host ?: "?"
+    } catch (t: Throwable) {
+        "?"
+    }
+
     private fun sha1(s: String): String = try {
         MessageDigest.getInstance("SHA-1").digest(s.toByteArray(Charsets.UTF_8))
             .joinToString("") { "%02x".format(it) }
@@ -519,6 +737,18 @@ class AddonClient(context: Context) {
         private const val MAX_REDIRECTS = 3
         private const val MAX_RESPONSE_BYTES = 2L * 1024L * 1024L
         private const val MAX_HEADER_BYTES = 16 * 1024
+        /** How long a source that refused us stays marked as refusing, and one that never answered. */
+        private const val REFUSAL_BACKOFF_MS = 60_000L
+        private const val SILENCE_BACKOFF_MS = 30_000L
+
+        /** Parsed cache entries kept in memory while a page reads them. Short on purpose — this is a TV. */
+        private const val MEMO_ENTRIES = 12
+
+        /** Cache files on flash before pruning starts, and how many are left standing afterwards. */
+        private const val MAX_CACHE_FILES = 400
+        private const val KEEP_CACHE_FILES = 300
+        private val URL_FIELD = Regex("\"url\"\\s*:\\s*\"([^\"]+)\"")
+        private val AT_FIELD = Regex("\"at\"\\s*:\\s*(\\d+)")
 
         /** A URI plus the exact public DNS answers this request is allowed to connect to. */
         private data class PublicEndpoint(val uri: URI, val addresses: List<InetAddress>)
@@ -539,11 +769,53 @@ class AddonClient(context: Context) {
             return rebuildUri(uri.scheme, uri.host, uri.port, path, uri.rawQuery)?.toString()
         }
 
-        /** A configuration candidate that currently resolves only to public addresses. */
+        /** A configuration candidate whose address is usable: public, or public-shaped and unverifiable. */
         fun publicManifestUrl(raw: String): String? {
             val normalized = canonicalManifestUrl(raw) ?: return null
-            return publicEndpoint(normalized)?.uri?.toString()
+            // Resolving first, because a name that answers publicly is settled and needs no caveats.
+            publicEndpoint(normalized)?.uri?.toString()?.let { return it }
+            return normalized.takeIf { manifestAddressVerdict(it) == AddressVerdict.UNRESOLVED }
         }
+
+        /**
+         * Why one add-on address was accepted or refused, said apart from the DNS step.
+         *
+         * A name this television cannot resolve at this moment is a network condition, not a malformed
+         * source. The old single answer conflated the two, so one failed lookup on the couch — wifi asleep,
+         * resolver cold, a route missing for a second — told the owner "source must use a public HTTP(S)
+         * address" about an address that was perfectly fine, and torrentio never installed on a standalone
+         * panel. Resolution also used to happen inside this check, which meant it happened on the main
+         * thread at startup. Nothing here connects to a network: names are judged by shape and reserved
+         * suffixes, numeric hosts by their literal bytes. The first real request still resolves and
+         * re-checks every IP before it opens a socket ([publicEndpoint]), so accepting an unverified name
+         * cannot smuggle a loopback host past the wall — and a rebinding host that answers privately fails
+         * there rather than being trusted once.
+         */
+        enum class AddressVerdict { PUBLIC, UNRESOLVED, NOT_PUBLIC, MALFORMED }
+
+        /** @JvmStatic so the launcher's own parsing can be asserted without a device or a resolver. */
+        @JvmStatic
+        fun manifestAddressVerdict(raw: String): AddressVerdict {
+            val normalized = canonicalManifestUrl(raw) ?: return AddressVerdict.MALFORMED
+            val uri = canonicalHttpUri(normalized) ?: return AddressVerdict.MALFORMED
+            val host = uri.host?.trim()?.removePrefix("[")?.removeSuffix("]")?.trimEnd('.')?.lowercase().orEmpty()
+            if (host.isBlank()) return AddressVerdict.MALFORMED
+            if (host == "localhost" || RESERVED_SUFFIXES.any { host.endsWith(it) }) return AddressVerdict.NOT_PUBLIC
+            // A written-out address can be judged exactly, with no lookup at all.
+            if (isIpLiteral(host)) {
+                val parsed = try { InetAddress.getByName(host) } catch (t: Throwable) { Log.w(TAG, "add-on address $host could not be parsed", t); null }
+                    ?: return AddressVerdict.MALFORMED
+                return if (isPublicAddress(parsed)) AddressVerdict.PUBLIC else AddressVerdict.NOT_PUBLIC
+            }
+            return AddressVerdict.UNRESOLVED
+        }
+
+        /** The accepted form of an add-on address, or null when the address itself is unusable. */
+        @JvmStatic
+        fun manifestAddress(raw: String): String? =
+            canonicalManifestUrl(raw)?.let { if (manifestAddressVerdict(it) == AddressVerdict.MALFORMED) null else it }
+
+        private val RESERVED_SUFFIXES = listOf(".localhost", ".local", ".internal", ".home", ".lan")
 
         /** A request endpoint must be HTTP(S), credential-free, and connected only to checked IPs. */
         private fun publicEndpoint(raw: String): PublicEndpoint? {
@@ -552,9 +824,66 @@ class AddonClient(context: Context) {
             return PublicEndpoint(uri, addresses)
         }
 
+        /**
+         * [publicEndpoint] with this television's Hub origin allowed as one narrow exception, and a log
+         * line that names the reason an endpoint was refused.
+         *
+         * The public rule is tried first and untouched: a name that answers publicly needs no exception.
+         * Only when it refuses is the Hub considered, and only for an endpoint whose host AND port are
+         * identical to the Hub's — never for the LAN as a class. The answer list is still read in full
+         * and every address in it is what [fetchPinned] connects to, so a Hub origin that rebinds to
+         * loopback, or that mixes public with private answers, is refused exactly like any other source.
+         */
+        private fun publicEndpointFor(raw: String, hubAuthorities: Set<String>): PublicEndpoint? {
+            val uri = canonicalHttpUri(raw) ?: return null
+            val addresses = resolvePublicAddresses(uri)
+            if (addresses != null) return PublicEndpoint(uri, addresses)
+            val host = uri.host?.trim()?.lowercase().orEmpty()
+            val answers = try { InetAddress.getAllByName(host) } catch (t: Throwable) { Log.w(TAG, "add-on host $host lookup failed", t); null }
+            if (answers == null || answers.isEmpty()) {
+                // One lookup failure used to be reported as "non-public", which told the owner their
+                // address was wrong when the resolver simply had nothing to say. torrentio.strem.io is
+                // exactly that case on this household's network: no A record at all.
+                Log.w(TAG, "add-on host $host could not be resolved by this TV")
+                return null
+            }
+            if (!hubAuthorities.contains(authorityOf(uri))) {
+                Log.w(TAG, "blocked non-public add-on endpoint ($host)")
+                return null
+            }
+            val usable = answers.filter { a ->
+                !a.isLoopbackAddress && !a.isAnyLocalAddress && !a.isLinkLocalAddress && !a.isMulticastAddress
+            }
+            if (usable.size != answers.size) {
+                Log.w(TAG, "add-on host $host is this TV's Hub origin but resolves to a loopback address")
+                return null
+            }
+            return PublicEndpoint(uri, answers.toList())
+        }
+
+        /** `host:port` with the scheme default written out, so two origins compare exactly. */
+        private fun authorityOf(uri: URI): String {
+            val host = uri.host?.trim()?.lowercase().orEmpty()
+            if (host.isBlank()) return ""
+            val bracketed = if (host.contains(':')) "[$host]" else host
+            val port = if (uri.port >= 0) uri.port else if (uri.scheme.equals("https", true)) 443 else 80
+            return "$bracketed:$port"
+        }
+
+        /** Loopback by name or by literal bytes. A Hub origin that is loopback never earns the exception. */
+        private fun isLoopbackHost(host: String): Boolean {
+            val h = host.trim().removePrefix("[").removeSuffix("]").lowercase()
+            if (h.isBlank() || h == "localhost" || h.endsWith(".localhost")) return true
+            if (!isIpLiteral(h)) return false
+            val parsed = try { InetAddress.getByName(h) } catch (t: Throwable) { Log.w(TAG, "loopback check: $h could not be parsed", t); return true }
+            return parsed.isLoopbackAddress || parsed.isAnyLocalAddress
+        }
+
         /** Normalize without following input fragments or allowing opaque/credential-bearing URLs. */
         private fun canonicalHttpUri(raw: String): URI? {
-            val parsed = try { URI(raw.trim()) } catch (_: Throwable) { return null }
+            // Redacted, not raw: a community address often carries its configuration — sometimes a
+            // credential — in the path, and this line lands in logcat any other app can read.
+            val parsed = try { URI(raw.trim()) } catch (t: Throwable) { Log.w(TAG, "add-on URL could not be parsed: ${AddonConfig.redactUrl(raw)}", t); return null }
             val scheme = parsed.scheme?.lowercase() ?: return null
             if (scheme != "http" && scheme != "https") return null
             if (parsed.isOpaque || parsed.userInfo != null || parsed.port !in -1..65535) return null
@@ -575,7 +904,8 @@ class AddonClient(context: Context) {
             val suffix = query?.let { "?$it" } ?: ""
             return try {
                 URI("$safeScheme://$authorityHost$authorityPort$path$suffix")
-            } catch (_: Throwable) {
+            } catch (t: Throwable) {
+                Log.w(TAG, "add-on URL could not be rebuilt", t)
                 null
             }
         }
@@ -588,7 +918,7 @@ class AddonClient(context: Context) {
                 host.endsWith(".localhost") || host.endsWith(".local") ||
                 host.endsWith(".internal") || host.endsWith(".home") || host.endsWith(".lan")
             ) return null
-            val answers = try { InetAddress.getAllByName(host) } catch (_: Throwable) { return null }
+            val answers = try { InetAddress.getAllByName(host) } catch (t: Throwable) { Log.w(TAG, "add-on host $host could not be resolved", t); return null }
             return answers.takeIf { it.isNotEmpty() && it.all(::isPublicAddress) }?.toList()
         }
 

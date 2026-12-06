@@ -35,6 +35,7 @@ const liveHealth = require('../core/live-health');
 const probe = require('../core/probe');
 const readahead = require('../core/readahead');
 const settings = require('../core/settings');
+const qual = require('../core/quality');
 
 /** Weights live here, in one block, so "make quality matter more" is a two-character change. */
 /** Below this many peers a torrent cannot deliver a film in real time; see `starvedSwarm` in the table. */
@@ -85,6 +86,18 @@ const W = {
   probeDead: -1400, // hard: measured and unreachable, or a 200 that turned out to be a web page
   probeSeekable: 40, // byte ranges: the player can recover from a stall instead of restarting
   probeSlowStart: -60, // took over a second just to answer
+  // The manual switch this household asked for: "when I feel that there is more buffering then allow me
+  // to change video resolution from 'auto' to my choice for that particular title". When a level is
+  // picked for a title it outranks every preference in this table — including `audioFirst`, because being
+  // quietly moved off the level they chose is exactly what made the owner ask for the control. It does NOT
+  // outrank the two weights that disqualify a copy outright (deadSwarm, starvedSwarm): inside the chosen
+  // level, a copy the swarm can feed still beats one it cannot.
+  tierPick: 2000,
+  tierAway: -600, // another level of the same title: still listed, ranked below the choice, never hidden
+  // CAM and BluRay at 1080p are not the same picture. Low grades go last and say why, but they stay on the
+  // sheet — the owner's words were "all source must be there", and only a stated grade is penalised, never
+  // an unknown one. Positive: subtracted per step below the best print this title has on offer.
+  gradeStep: 35,
 };
 
 // How far above the bitrate a file needs a link must deliver before it counts as fast. A source that
@@ -93,11 +106,16 @@ const HEADROOM = 1.25;
 // A file that states neither size nor bitrate still needs *something*; 3 Mbps is roughly 1080p.
 const UNKNOWN_NEED_MBPS = 3;
 
-const QUALITY_RANK = { '2160p': 5, '1080p': 4, '720p': 3, '480p': 2, '360p': 1 };
+// The ladder comes from core/quality.js: one table for the addon shelf, this rule, the TV app and the web.
+// A private copy here is how `1440p` scored 0 (filed with the unlabelled rows) while a viewer could see it
+// on the sheet, and how the app's own `qualityScore(label)` disagreed with all of it.
+const QUALITY_RANK = Object.fromEntries(qual.BANDS.map((b) => [b.band, b.rank]));
 // What each ceiling the profile can ask for is called, so `why[]` can name the level that was missed.
-const LEVEL_NAME = { 5: '4K', 4: '1080p', 3: '720p', 2: '480p' };
+const LEVEL_NAME = { 5: '4K', 4.5: '1440p', 4: '1080p', 3: '720p', 2: '480p' };
 // Measured-ish averages for these codecs, used when a source states no size or bitrate.
-const QUALITY_MBPS = { '2160p': 15, '1080p': 8, '720p': 5, '480p': 2.5, '360p': 1.2 };
+const QUALITY_MBPS = {
+  '2160p': 15, '1440p': 12, '1080p': 8, '720p': 5, '576p': 2, '480p': 2.5, '360p': 1.2,
+};
 const LANG_NAMES = {
   hin: 'Hindi', eng: 'English', pan: 'Punjabi', tam: 'Tamil', tel: 'Telugu', mal: 'Malayalam',
   kan: 'Kannada', ben: 'Bengali', mar: 'Marathi', urd: 'Urdu', guj: 'Gujarati',
@@ -188,7 +206,10 @@ function estimateMbps(source, item) {
   if (Number.isFinite(source.sizeBytes) && Number.isFinite(item.durationMs) && item.durationMs > 0) {
     return (source.sizeBytes * 8) / 1e6 / (item.durationMs / 1000);
   }
-  return QUALITY_RANK[source.quality] ? QUALITY_MBPS[source.quality] : null;
+  // The band, not the addon's quality string: a row whose name said 2160p while its field stayed empty
+  // needs 15 Mbps of headroom, and was being priced against nothing at all.
+  const band = source.band || source.quality;
+  return QUALITY_RANK[band] ? QUALITY_MBPS[band] : null;
 }
 
 /**
@@ -320,6 +341,9 @@ module.exports = {
   id: 'source-ranking',
   order: 40, // after the item rules, so it sorts what actually survived them
   weights: W,
+  // The one grade/band parser, re-exported so a client or a screen that needs the words ("CAM", "WEB",
+  // "BLURAY") imports them from the rule that ranks on them instead of writing its own regex.
+  quality: qual,
   // Shared with the play picker: what a given copy needs to sustain playback, and how much margin to
   // demand before promising it. One place for this arithmetic, so the shelf and the picker can never
   // disagree about whether a link is fast enough.
@@ -342,7 +366,12 @@ module.exports = {
     // fits its size cap. The second is what lets a fallback say *why* it fell back instead of guessing.
     const asked = Number.isFinite(prefs.qualityRank) ? prefs.qualityRank : 4;
     const bestUnderCap = item.sources.reduce(
-      (m, s) => (fitsCap(s, capBytes) && (QUALITY_RANK[s.quality] || 0) > m ? QUALITY_RANK[s.quality] : m), 0);
+      (m, s) => (fitsCap(s, capBytes) && qual.rankOf(s.band || s.quality) > m
+        ? qual.rankOf(s.band || s.quality) : m), 0);
+    // The best grade this title has on offer. Grades are penalised relative to it, so a shelf of nothing
+    // but CAM prints is not told it is holding BluRays badly — and an unstated grade is never penalised
+    // at all, because "the name says nothing" is not evidence of a bad copy.
+    const bestGrade = item.sources.reduce((m, s) => (s.gradeRank > m ? s.gradeRank : m), 0);
 
     const scored = item.sources.map((s) => {
       let score = 0;
@@ -424,28 +453,56 @@ module.exports = {
       }
 
       // 5. quality: the level this profile asked for first, then down the ladder when it is not there.
-      const rank = QUALITY_RANK[s.quality] || 0;
-      if (prefs.quality === 'lowest') {
+      // When the viewer has picked a level for THIS title (`ctx.qualityTier`, from the sheet: "auto" or an
+      // explicit band the copies actually offer), that choice replaces the profile ceiling here, so the
+      // picker, this rule and both clients keep reading one notion of fit rather than three.
+      const band = s.band || s.quality;
+      const rank = qual.rankOf(band);
+      const chosen = ctx.qualityTier && ctx.qualityTier !== 'auto' ? ctx.qualityTier : null;
+      const asked = chosen ? qual.rankOf(chosen)
+        : (Number.isFinite(prefs.qualityRank) ? prefs.qualityRank : 4);
+      // Every message names the band this row actually is, not the addon's `quality` string: a row whose
+      // size came from its release name has no `quality` field at all, and used to explain nothing.
+      const said = band || (s.quality ? String(s.quality) : '');
+      if (chosen) {
+        if (rank === asked) {
+          score += W.tierPick;
+          why.push(said + ' — the level you chose for this title');
+        } else if (rank > 0) {
+          score += W.tierAway;
+          why.push(said + ' — not the ' + chosen + ' you chose (shown so you can switch back to it)');
+        }
+      } else if (prefs.quality === 'lowest') {
         score += (6 - rank) * W.qualityStep;
-        if (s.quality) why.push(s.quality + ' (lowest first)');
+        if (said) why.push(said + ' (lowest first)');
       } else if (asked >= 99) {
         score += rank * W.qualityStep; // "auto": the sharpest thing that exists
-        if (s.quality) why.push(s.quality + ' (sharpest available)');
+        if (said) why.push(said + ' (sharpest available)');
       } else if (rank === asked) {
         score += W.qualityMatch;
-        if (s.quality) why.push(s.quality + ' (profile quality)');
+        if (said) why.push(said + ' (profile quality)');
       } else if (rank > asked) {
         // Sharper than asked for: allowed — the size cap decides whether it fits — but it is not the
         // level the cap was sized around, so it does not win the picker on picture alone.
         score += W.qualityMatch - (rank - asked) * W.qualityOverAsk;
-        if (s.quality) why.push(s.quality + ' above your ' + (LEVEL_NAME[asked] || asked) + ' request');
+        if (said) why.push(said + ' above your ' + (LEVEL_NAME[asked] || asked) + ' request');
       } else {
         score += W.qualityMatch - (asked - rank) * W.qualityStep;
-        if (s.quality) {
+        if (said) {
           why.push(bestUnderCap >= asked
-            ? s.quality + ' — a step below your ' + (LEVEL_NAME[asked] || asked) + ' request'
-            : s.quality + ' — no ' + (LEVEL_NAME[asked] || asked) + ' source above the size cap');
+            ? said + ' — a step below your ' + (LEVEL_NAME[asked] || asked) + ' request'
+            : said + ' — no ' + (LEVEL_NAME[asked] || asked) + ' source above the size cap');
         }
+      }
+
+      // 5b. how the picture was MADE, which is a different fact from how big it is. The owner named it:
+      // "in some cases media also marked as SDRip, DVD, CAM, etc. it defines the video quality". A 1080p
+      // CAM is an interpolated camcorder print and a 720p BluRay rip is a better picture, so a low grade
+      // goes last on the sheet — labelled, never hidden, and never penalised when the name says nothing.
+      if (s.gradeRank) {
+        score -= (bestGrade - s.gradeRank) * W.gradeStep;
+        why.push(s.gradeName + ' source' + (bestGrade > s.gradeRank
+          ? ', ranked under the better prints this title has' : ''));
       }
 
       // 6. transport: a ladder the player can buffer and seek beats a swarm it must wait for,
@@ -601,7 +658,11 @@ module.exports = {
       return s;
     });
 
+    // Score first; then, among copies of one picture level, the owner's own order: smaller file first,
+    // then the healthier swarm. Both unknown-last (core/quality.js `withinTierCompare`), so an uncounted
+    // peer number never wins a tie it did not earn.
     scored.sort((a, b) => b.score - a.score
+      || ((a.band || a.quality) === (b.band || b.quality) ? qual.withinTierCompare(a, b) : 0)
       || String(a.risk || '9.9x').localeCompare(String(b.risk || '9.9x')));
     item.sources = scored;
     return item;

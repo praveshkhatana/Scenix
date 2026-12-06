@@ -1,7 +1,7 @@
 {
   "id": "scenix-kids",
   "brandMark": "S",
-  "_read": "Kids stage FULL-BLEED flat sheet (owner's corrected reference, 2026-11-01, and the contract in design-contracts/kids.md): the whole screen is one flat #FBD364 yellow page; black brand disc + black tab capsule with a yellow search knob at its end at left; household avatar disc + black name pill + settings gear at right; two oversized feature cards \u2014 full-art with printed title, and a deep\u2192bright gradient plate with key art bleeding from the outer edge; uniform black chip capsules with white icon+label; square #F9C406 captioned tiles 270 with gap 62. Focus is the reference's own language: solid #FDDB6F bands out to 40 with a soft skirt, closed by a 4px warm-dark keyline #A88200, and tiles scale to 1.11. No marks or characters copied from any reference.",
+  "_read": "Kids stage FULL-BLEED flat sheet (owner's corrected reference, 2026-11-01, and the contract in design-contracts/kids.md): the whole screen is one flat #FBD364 yellow page; black brand disc + black tab capsule with a yellow search knob at its end at left; household avatar disc + black name pill + settings gear at right; two oversized feature cards — full-art with printed title, and a deep→bright gradient plate with key art bleeding from the outer edge; uniform black chip capsules with white icon+label; square #F9C406 captioned tiles 270 with gap 62. Focus is the reference's own language: solid #FDDB6F bands out to 40 with a soft skirt, closed by a 4px warm-dark keyline #A88200, and tiles scale to 1.11. No marks or characters copied from any reference.",
   "canvas": {
     "width": 1920,
     "height": 1080
@@ -235,7 +235,13 @@
     "numeralStrokePx": 8,
     "numeralTextPx": 208,
     "numeralOverlapPx": 96,
-    "numeralRed": 0
+    "numeralRed": 0,
+    "tube": {
+      "across": 5,
+      "aspect": 0.5625,
+      "caption": "below",
+      "fullBleed": false
+    }
   },
   "rows": {
     "exploreThreshold": 6,

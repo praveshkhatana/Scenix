@@ -48,6 +48,12 @@ const crypto = require('crypto');
 // The hub's read-ahead cushion. A remux reads the same torrent bytes through this hub's own proxy, so one
 // sequential read of a swarm feeds every screen at once instead of ffmpeg opening a competing read.
 const readahead = require('./readahead');
+const gateway = require('./gateway');
+const hlsSource = require('./hls-source');
+// The addons public-address transport. An ffmpeg input URL is an arbitrary socket dial executed by
+// another process, so before any URL reaches spawnFfmpeg it is proved to be public (resolved and
+// pinned the same way the addon fetches are) or to be this hub's own engine.
+const transport = require('./addons').util;
 
 const ROOT = path.join(__dirname, '..');
 const DATA_DIR = process.env.DATA_DIR || path.join(ROOT, 'data');
@@ -71,6 +77,13 @@ const HLS_IDLE_MS = Number(process.env.REMUX_HLS_IDLE_MS || 90000);
 
 /** Codecs an MP4 container may carry that a browser will also decode without complaint. */
 const MP4_AUDIO = new Set(['aac', 'mp3']);
+const LOCAL_VIDEO_FORMATS = new Map([
+  ['.mp4', 'mov'], ['.m4v', 'mov'], ['.mov', 'mov'],
+  ['.mkv', 'matroska'], ['.webm', 'matroska'],
+  ['.ts', 'mpegts'], ['.m2ts', 'mpegts'], ['.avi', 'avi'], ['.wmv', 'asf'],
+]);
+const PROGRESSIVE_FORMATS = 'mov,matroska,webm,mpegts,mpeg,avi,asf,mp3,aac,flac,ogg,wav,ac3,eac3';
+function localVideoFormat(real) { return LOCAL_VIDEO_FORMATS.get(path.extname(real).toLowerCase()); }
 /** Text subtitles we can convert; bitmap tracks (PGS/VobSub/DVB) cannot become WebVTT or mov_text. */
 const TEXT_SUBS = { subrip: 'srt', srt: 'srt', ass: 'ass', ssa: 'ass', webvtt: 'vtt', mov_text: 'vtt', text: 'vtt' };
 
@@ -130,8 +143,74 @@ function sendJson(res, cors, code, body, extraHeaders) {
 
 /** `/play/<hash>/<fileId>` back into the two things that name a copy. */
 function parseEngineUrl(u) {
-  const m = /\/play\/([0-9a-fA-F]{40})\/(\d+)/.exec(String(u || ''));
-  return m ? { hash: m[1].toLowerCase(), fileId: Number(m[2]) } : { hash: null, fileId: null };
+  let m;
+  try { m = ENGINE_PATH_RE.exec(new URL(String(u)).pathname); } catch (e) { /* not a URL */ }
+  if (!m || m[2] === undefined) return { hash: null, fileId: null };
+  return { hash: m[1].toLowerCase(), fileId: Number(m[2]) };
+}
+
+// Which http(s) URLs this hub's OWN engine may answer — the same rule /app/v1/proxy applies (index.js):
+// the engine's stream path in either dialect, on a loopback host or the configured TORR_URL origin.
+// Everything else must be public. An engine URL minted by the built-in engine is recognised live, so an
+// engine adopted onto a fresh ephemeral port after boot still passes.
+const TORR_ENGINE_ORIGIN = (() => {
+  try { return new URL(String(process.env.TORR_URL || 'http://127.0.0.1:8090').replace(/\/+$/, '')).origin; }
+  catch (e) { return null; }
+})();
+const ENGINE_PATH_RE = /^\/(?:play|api\/stream)\/([0-9a-fA-F]{40})(?:\/(\d+))?$/;
+function isEngineTarget(target) {
+  try {
+    const parsed = new URL(String(target));
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
+    if (!ENGINE_PATH_RE.test(parsed.pathname)) return false;
+    const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+    if (host === 'localhost' || host === '::1' || /^127\.\d+\.\d+\.\d+$/.test(host) || host === '0.0.0.0') return true;
+    if (TORR_ENGINE_ORIGIN && parsed.origin === TORR_ENGINE_ORIGIN) return true;
+    return false;
+  } catch (e) {
+    return false;
+  }
+}
+
+/**
+ * Prove every ffmpeg input URL is either the hub's engine or a public host, before a socket is opened
+ * anywhere — the audio donor (`au`) included. Resolves when all inputs are allowed; rejects with the
+ * transport's ADDON_URL_BLOCKED error when one is not. The check runs once per request, before the
+ * first spawn; the retry walk replans codecs, not URLs.
+ */
+async function checkRemuxInputs(targets) {
+  const checks = [];
+  for (const t of targets) {
+    if (!t || !/^https?:\/\//i.test(t) || isEngineTarget(t)) continue;
+    checks.push(transport.resolvePublicAddresses(t, 8000).catch((e) => { throw e; }));
+  }
+  await Promise.all(checks);
+}
+
+function addHttpInput(args, target, headers, streamOpening = false) {
+  let engineProxy = null;
+  if (isEngineTarget(target)) {
+    const url = new URL(target);
+    let activeOrigin = null;
+    try { activeOrigin = new URL(gateway.enginePlayUrl('0'.repeat(40), 0)).origin; } catch (e) { /* engine unconfigured */ }
+    if (!url.username && !url.password && (url.origin === activeOrigin || url.origin === TORR_ENGINE_ORIGIN)) {
+      engineProxy = readahead.wrapInput(target, 0, { forceProxy: true });
+    }
+  }
+  if (engineProxy) {
+    const input = new URL(engineProxy);
+    const protocols = input.protocol === 'https:' ? 'https,tls,tcp' : 'http,tcp';
+    if (headers && Object.keys(headers).length) {
+      input.searchParams.set('h', Object.entries(headers).map(([name, value]) => name + ':' + value).join('||'));
+    }
+    // Only the Hub's byte proxy gets TCP/TLS. A network playlist or concatenation manifest embedded
+    // in the source must not turn the child into a second network client.
+    if (streamOpening) args.push('-seekable', '0');
+    args.push('-protocol_whitelist', protocols, '-format_whitelist', PROGRESSIVE_FORMATS, '-i', input.href);
+    return;
+  }
+  if (headers && Object.keys(headers).length) args.push('-headers', headerLine(headers));
+  args.push('-protocol_whitelist', 'http,https', '-i', target);
 }
 
 /** `a:1`, `1`, or a media.js track id -> the container stream index, or null. */
@@ -166,18 +245,26 @@ function planFor(tracks, audioIdx) {
 function baseArgs(p, plan, format) {
   const args = ['-hide_banner', '-loglevel', 'error'];
   const startMs = Math.max(0, Number(p.startMs) || 0);
-  if (startMs > 0) args.push('-ss', (startMs / 1000).toFixed(3)); // input seek: the engine serves the right offset
+  if (startMs > 0) args.push('-ss', (startMs / 1000).toFixed(3));
   // The cushion sits in front of ffmpeg too: the bytes this hub already pulled for the Play press and for
   // the first frame are the bytes ffmpeg reads next, and a swarm gets one sequential reader instead of two
   // competing ones pushing each other's cache out. Off, or for a non-torrent input, this is what it was.
-  if (p.headers && Object.keys(p.headers).length) args.push('-headers', headerLine(p.headers));
-  args.push('-i', readahead.wrapInput(p.url) || p.url);
+  if (p.hlsInput) {
+    const protocols = p.url.startsWith('https:') ? 'https,tls,tcp' : 'http,tcp';
+    args.push('-protocol_whitelist', protocols, '-format_whitelist', 'hls,mpegts,mov',
+      '-allowed_extensions', 'm3u8,ts,mp4,m4s', '-f', 'hls', '-i', p.url);
+  } else if (p.localFormat) {
+    // Both the file path and its container are verified before spawn. A playlist or an auto-detected
+    // demuxer must never turn a library file into a request for another file.
+    args.push('-protocol_whitelist', 'file', '-format_whitelist', p.localFormat, '-f', p.localFormat, '-i', p.url);
+  } else {
+    addHttpInput(args, p.url, p.headers, p.streamOpening);
+  }
   if (p.audioUrl) {
     // A second input is the donor copy for a language the picture itself does not carry. The same time
     // offset is applied to both inputs, so a seek lands the picture and the donor audio on the same cut.
-    if (p.audioHeaders && Object.keys(p.audioHeaders).length) args.push('-headers', headerLine(p.audioHeaders));
     if (startMs > 0) args.push('-ss', (startMs / 1000).toFixed(3));
-    args.push('-i', p.audioUrl);
+    addHttpInput(args, p.audioUrl, p.audioHeaders);
   }
   // One picture stream: `0:v` maps *every* video track (cover art, a second angle), and a file with
   // two made the mixed MP4 expose an HEVC cover before the film on a panel that could not decode it.
@@ -190,20 +277,28 @@ function baseArgs(p, plan, format) {
     // on a video copy used as an audio donor).
     args.push('-map', p.audioUrl
       ? (p.audioOrd == null ? '1:a:0' : '1:' + p.audioOrd)
-      : (p.audioIdx != null ? '0:' + p.audioIdx : '0:a:0'));
+      : (p.audioIdx != null ? '0:' + p.audioIdx : '0:a:0?'));
   }
   if (p.subIdx != null) args.push('-map', '0:' + p.subIdx);
+  // HEVC→H.264 transcoding: when this screen cannot decode the copy's video codec, re-encode it instead
+  // of refusing. `-c:v libx264 -crf 20 -preset fast` keeps the first frame under ~2 s on a cold copy
+  // while every container keeps its own audio/subtitle rules. A screen that *can* decode the codec
+  // still gets `-c:v copy` — no re-encode, no quality loss.
+  const videoCodec = p.transcode
+    ? ['-c:v', 'libx264', '-crf', '20', '-preset', 'fast', '-pix_fmt', 'yuv420p',
+      '-force_key_frames', 'expr:gte(t,n_forced*2)']
+    : ['-c:v', 'copy'];
   if (format === 'mp4') {
     const durMs = Math.max(0, Number(p.durMs) || 0);
     if (durMs > 0) args.push('-t', (durMs / 1000).toFixed(3));
-    args.push('-c:v', 'copy');
+    args.push(...videoCodec);
     if (plan === 'copy') args.push('-c:a', 'copy');
     else if (plan === 'aac') args.push('-c:a', 'aac', '-b:a', AUDIO_KBPS);
     else args.push('-an');
     if (p.subIdx != null) args.push('-c:s', 'mov_text');
     args.push('-movflags', 'frag_keyframe+empty_moov+default_base_moof', '-f', 'mp4', 'pipe:1');
   } else {
-    args.push('-c:v', 'copy');
+    args.push(...videoCodec);
     if (plan === 'copy') args.push('-c:a', 'copy');
     else if (plan === 'aac') args.push('-c:a', 'aac', '-b:a', AUDIO_KBPS);
     else args.push('-an');
@@ -262,12 +357,50 @@ function parseRange(header) {
   return { from, to, limit: to == null ? 0 : to - from + 1 };
 }
 
-function serve(req, res, u, cors, tracksLookup) {
+const invalidOpenings = new Map();
+const INVALID_OPENING_MS = 90 * 1000;
+const invalidEngineHeader = /invalid as first byte of an EBML|EBML header parsing failed|invalid data found when processing input/i;
+
+function engineFileKey(hash, fileId) {
+  return gateway.engineGeneration() + ':' + hash + ':' + fileId;
+}
+
+function openingFailed(who) {
+  const key = engineFileKey(who.hash, who.fileId);
+  const until = invalidOpenings.get(key);
+  if (until > Date.now()) return true;
+  invalidOpenings.delete(key);
+  // A sparse hole starts with zeros, never the EBML header of a Matroska or WebM file.
+  if (!/\.(mkv|webm)$/i.test(String(who.fileName || ''))) return false;
+  const prefix = readahead.get(who)?.find(0)?.buf;
+  return !!prefix && prefix.length >= 4 && prefix.readUInt32BE(0) === 0;
+}
+
+function rememberOpeningFailure(key) {
+  invalidOpenings.delete(key);
+  invalidOpenings.set(key, Date.now() + INVALID_OPENING_MS);
+  if (invalidOpenings.size > 256) invalidOpenings.delete(invalidOpenings.keys().next().value);
+}
+
+async function serve(req, res, u, cors, tracksLookup, resolveLocalMedia, localOrigin) {
   const target = u.searchParams.get('u') || '';
+  const hlsInput = localOrigin && hlsSource.isLocalManifest(target, localOrigin);
   const kind = String(u.searchParams.get('v') || 'mp4').toLowerCase();
-  if (!/^https?:\/\//i.test(target)) {
+  const local = /^file:\/\//i.test(target);
+  if (!/^https?:\/\//i.test(target) && !(local && resolveLocalMedia)) {
     rejected++;
     return sendJson(res, cors, 400, { error: 'remux needs an absolute http url in u' });
+  }
+  let localInput = null;
+  let localFormat = null;
+  if (local) {
+    const { real, status, error } = await resolveLocalMedia(target);
+    localFormat = real && localVideoFormat(real);
+    if (error || !localFormat) {
+      rejected++;
+      return sendJson(res, cors, status || 415, { error: error || 'unsupported local video container' });
+    }
+    localInput = real;
   }
   if (kind !== 'mp4') {
     rejected++;
@@ -281,6 +414,16 @@ function serve(req, res, u, cors, tracksLookup) {
     rejected++;
     return sendJson(res, cors, 400, { error: 'remux audio donor needs an absolute http url in au' });
   }
+  // The inputs are about to be dialled by a child process, not by this one — no transport wall of ours
+  // sits between ffmpeg and the address unless we prove it here. Engine URLs this hub minted pass;
+  // anything else must resolve public before the first spawn. (The caller gets the same answer shape
+  // /app/v1/proxy gives for a refused pass-through.)
+  try {
+    await checkRemuxInputs([hlsInput ? null : target, audioUrl]);
+  } catch (e) {
+    rejected++;
+    return sendJson(res, cors, 403, { error: 'remux target refused', detail: 'address is not a public endpoint' });
+  }
   // An absent `ao` is not index 0: it means the hub did not measure the donor, and 0 on a video copy
   // is its picture. Keep it absent so baseArgs maps the donor's first *audio* stream.
   const aoParam = u.searchParams.get('ao');
@@ -289,6 +432,7 @@ function serve(req, res, u, cors, tracksLookup) {
   const audioPlan = ['copy', 'aac', 'none'].includes(requestedPlan)
     ? requestedPlan
     : (audioUrl ? 'aac' : '');
+  const transcode = String(u.searchParams.get('tc') || '0') === '1';
   const headers = headersFromParam(u.searchParams.get('h'));
   const audioHeaders = headersFromParam(u.searchParams.get('ah'));
   const startMs = Math.max(0, Number(u.searchParams.get('start')) || 0);
@@ -300,7 +444,7 @@ function serve(req, res, u, cors, tracksLookup) {
   // failed `copy` to `aac` and leaves `none` alone.
   const plans = audioUrl
     ? (audioPlan === 'copy' ? ['copy', 'aac'] : [audioPlan || 'aac'])
-    : audioPlans(tracks, audioIdx);
+    : audioPlan ? [audioPlan] : audioPlans(tracks, audioIdx);
   if (subIdx != null) {
     const t = tracks && (tracks.subtitleTracks || []).find((x) => x.id === 's:' + subIdx);
     if (tracks && !t) {
@@ -324,6 +468,11 @@ function serve(req, res, u, cors, tracksLookup) {
   // served by asking ffmpeg to start at a *time*, which is a guess about where the bytes are: the guess is
   // made only when this file's own size and duration are known, and it is reported in the response.
   const range = parseRange(req.headers.range);
+  const engine = gateway.enginePlayUrl(who.hash, who.fileId);
+  const fromCurrentEngine = who.hash && isEngineTarget(target) && engine
+    && new URL(target).origin === new URL(engine).origin;
+  const openingKey = fromCurrentEngine && !startMs && (!range || range.from === 0) && !audioUrl
+    ? engineFileKey(who.hash, who.fileId) : null;
   let seekMs = startMs;
   let seekApprox = false;
   if (range && range.from > 0) {
@@ -336,7 +485,12 @@ function serve(req, res, u, cors, tracksLookup) {
       seekApprox = true;
     }
   }
-  const p = { url: target, audioIdx, subIdx, startMs: seekMs, durMs, audioUrl, audioOrd, audioPlan, headers, audioHeaders };
+  // Matroska frames can be decoded from the head. A first byte request need not wait on a
+  // torrent's seek index at the tail. Later position and byte-range seeks still use the index.
+  const streamOpening = fromCurrentEngine && transcode && !seekMs && (!range || range.from === 0)
+    && u.searchParams.get('linear') === '1';
+  const p = { url: localInput || target, localFormat, hlsInput, audioIdx, subIdx, startMs: seekMs, durMs,
+    audioUrl, audioOrd, audioPlan, headers, audioHeaders, transcode, streamOpening };
   const id = crypto.randomBytes(5).toString('hex');
   const t0 = Date.now();
   let attempt = 0;
@@ -348,6 +502,10 @@ function serve(req, res, u, cors, tracksLookup) {
   const finish = (cause, detail) => {
     if (settled) return;
     settled = true;
+    if (openingKey && cause === 'failed' && bytes === 0 && invalidEngineHeader.test(detail || '')) {
+      rememberOpeningFailure(openingKey);
+    }
+    if (openingKey && bytes > 0) invalidOpenings.delete(openingKey);
     if (child) children.delete(id);
     log('REMUX END', 'id=' + id, 'phase=body', 'cause=' + cause, 'elapsed=' + (Date.now() - t0) + 'ms',
       'bytes=' + bytes, 'hash=' + (who.hash || '-').slice(0, 12), 'audio=' + (p.audioIdx == null ? 'first' : p.audioIdx),
@@ -440,7 +598,7 @@ function serve(req, res, u, cors, tracksLookup) {
       const head = {
         'Content-Type': 'video/mp4',
         'Cache-Control': 'no-store',
-        'X-Remux': 'fmp4 audio=' + plan + ' video=copy' + (p.audioUrl ? ' mix=1' : ''),
+        'X-Remux': 'fmp4 audio=' + plan + ' video=' + (p.transcode ? 'libx264' : 'copy') + (p.audioUrl ? ' mix=1' : ''),
       };
       // Only a bounded range is a genuine partial response. An open-ended one - `Range: bytes=0-`, the probe
       // every browser sends first - gets the whole stream under a plain 200, because a 206 has to name the
@@ -554,11 +712,14 @@ function mp4Url(p) {
   // a time. Carry its size and duration on the URL instead; without them every seek restarted at 0.
   if (p.sizeBytes) q.set('size', String(Math.round(p.sizeBytes)));
   if (p.durationMs) q.set('dur', String(Math.round(p.durationMs)));
+  // HEVC→H.264 transcoding: `tc=1` tells serve() to re-encode video instead of copying packets.
+  if (p.transcode) q.set('tc', '1');
+  if (p.streamOpening) q.set('linear', '1');
   if (p.audioUrl) {
     q.set('au', p.audioUrl);
     if (p.audioOrd != null) q.set('ao', String(p.audioOrd));
-    if (p.audioPlan) q.set('ap', String(p.audioPlan));
   }
+  if (p.audioPlan) q.set('ap', String(p.audioPlan));
   const h = headerLine(p.headers || {});
   if (h) q.set('h', h);
   const ah = headerLine(p.audioHeaders || {});
@@ -574,11 +735,17 @@ function mp4Url(p) {
  * inside Matroska is neither. So the hub extracts the track and converts it, and caches the text in
  * memory — the cost is one ffmpeg per copy per subtitle, not per play.
  */
-function subtitle(req, res, u, cors, tracksLookup) {
+async function subtitle(req, res, u, cors, tracksLookup) {
   const target = u.searchParams.get('u') || '';
   const idx = streamIndex(u.searchParams.get('i'), 's');
   if (!/^https?:\/\//i.test(target) || idx == null) {
     return sendJson(res, cors, 400, { error: 'subtitle needs u and a numeric i' });
+  }
+  // Same wall as the remux stream: ffmpeg is about to open this URL itself.
+  try {
+    await checkRemuxInputs([target]);
+  } catch (e) {
+    return sendJson(res, cors, 403, { error: 'remux target refused', detail: 'address is not a public endpoint' });
   }
   const who = parseEngineUrl(target);
   if (tracksLookup && who.hash) {
@@ -672,6 +839,7 @@ function hlsUrl(p) {
       audioPlan: p.audioUrl ? (p.audioPlan || 'aac') : '',
       headers: p.headers || {},
       audioHeaders: p.audioHeaders || {},
+      transcode: p.transcode === true,
     },
     plan: p.plan || p.audioPlan || (p.audioUrl ? 'aac' : planFor(p.tracks, streamIndex(p.audio, 'a'))),
     child: null, lastSeen: Date.now(), dir, started: 0,
@@ -679,11 +847,18 @@ function hlsUrl(p) {
   return '/app/v1/hls/' + id + '/index.m3u8';
 }
 
-function hlsServe(req, res, u, cors, jobId, file) {
+async function hlsServe(req, res, u, cors, jobId, file) {
   const job = hlsJobs.get(jobId);
   if (!job) return sendJson(res, cors, 404, { error: 'no such hls job', id: jobId });
   job.lastSeen = Date.now();
   if (!job.child) {
+    // The spawn gate, same as the mp4 path: hlsUrl registered the job at play time, but the ffmpeg
+    // only exists once the playlist is first asked for, so the input URLs are proven here, at spawn.
+    try {
+      await checkRemuxInputs([job.params.url, job.params.audioUrl]);
+    } catch (e) {
+      return sendJson(res, cors, 403, { error: 'remux target refused', detail: 'address is not a public endpoint' });
+    }
     const args = baseArgs(job.params, job.plan, 'hls');
     const child = spawnFfmpeg(args, jobId);
     job.child = child;
@@ -780,8 +955,13 @@ function status() {
 checkBin();
 
 module.exports = {
-  serve, subtitle, hlsUrl, hlsServe, mp4Url, status, checkBin,
-  parseEngineUrl, streamIndex, planFor,
+  serve, subtitle, hlsUrl, hlsServe, mp4Url, status, checkBin, localVideoFormat,
+  parseEngineUrl, streamIndex, planFor, openingFailed,
+  // The ffmpeg argument list, exposed so a gate can assert what a donor mix actually asks for — one video
+  // stream from the picture, audio from the second input, nothing that would pull a second picture. The
+  // owner's ruling behind task-22 is a bandwidth claim; this is the only place it can be proven without
+  // spawning ffmpeg.
+  baseArgs,
   // `FIRST_BYTE_MS` travels in the manifest: a client that decides whether a silent
   // stream is still warming or already dead should ask the hub how long it waits, not guess.
   limits: { MAX_CHILDREN, STALL_MS, AUDIO_KBPS, FIRST_BYTE_MS },

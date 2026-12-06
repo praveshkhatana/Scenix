@@ -26,6 +26,13 @@ object HubProbe {
     fun healthy(base: String, timeoutMs: Int = 5_000): Boolean {
         val root = base.trim().trimEnd('/')
         if (root.isBlank()) return false
+        // The probe is the trust decision: whatever answers here becomes "the hub" and is handed
+        // the household's questions. Plain HTTP to a host outside the house is refused outright —
+        // an impostor on the far side of a router answers just as a hub would.
+        if (!CleartextPolicy.allowsCleartext("$root/healthz")) {
+            Log.w(TAG, "hub probe refused: ${CleartextPolicy.refusal(root)}")
+            return false
+        }
         var conn: HttpURLConnection? = null
         return try {
             conn = URL("$root/healthz").openConnection() as HttpURLConnection

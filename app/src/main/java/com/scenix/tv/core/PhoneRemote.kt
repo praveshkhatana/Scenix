@@ -34,6 +34,22 @@ class PhoneRemote(context: Context, private val app: AppContext) {
         fun onRemoteText(text: String): Boolean
     }
 
+    companion object {
+        /**
+         * A screen drawn inside an Activity — a plugin page, a sheet — has the same problem a text
+         * target has: the field the person is looking at belongs to it, not to the Activity holding
+         * focus. It registers a sink here while it is on screen, so typed runs reach the field in front
+         * of them instead of being read as a search phrase. Weak keys: a plugin page comes and goes, and
+         * nothing else keeps hold of it.
+         */
+        private val textSinks = java.util.Collections.synchronizedMap(
+            java.util.WeakHashMap<Activity, (String) -> Boolean>())
+
+        fun setScreenTextSink(activity: Activity, sink: ((String) -> Boolean)?) {
+            if (sink == null) textSinks.remove(activity) else textSinks[activity] = sink
+        }
+    }
+
     /** Everything a pairing rail paints from. The rail never owns the session itself. */
     data class Pairing(
         val origin: String,
@@ -142,7 +158,8 @@ class PhoneRemote(context: Context, private val app: AppContext) {
             PhonePairing.normaliseOrigin(HubEndpoint.base(host))
                 ?: PhonePairing.normaliseOrigin(app.prefs.hubUrl(host.getString(com.scenix.tv.R.string.hub_url)))
         }
-    } catch (_: Throwable) {
+    } catch (t: Throwable) {
+        android.util.Log.w("ScenixRemote", "phone pairing origin unavailable", t)
         null
     }
 
@@ -249,6 +266,9 @@ class PhoneRemote(context: Context, private val app: AppContext) {
             focus.text.replace(start, start, text)
             return
         }
+        // No field of this Activity holds focus — a keypad sheet or a plugin page owns the screen. Ask
+        // that surface whose value the letters are, before deciding the person meant a search.
+        textSinks[activity]?.invoke(text)?.let { if (it) return }
         val profile = profileOf(activity)
         if (profile.isBlank()) return
         // Nothing on screen is waiting for letters, so the phrase is a search — the same thing a

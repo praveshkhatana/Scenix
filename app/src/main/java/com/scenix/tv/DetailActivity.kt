@@ -3,7 +3,11 @@ package com.scenix.tv
 import android.app.Activity
 import android.content.Intent
 import android.net.Uri
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.Shader
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.view.Gravity
@@ -17,6 +21,7 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import androidx.core.graphics.ColorUtils
 import com.scenix.tv.core.AppContext
 import com.scenix.tv.core.Motion
 import com.scenix.tv.core.Focus
@@ -37,10 +42,8 @@ import org.json.JSONObject
 class DetailActivity : Activity() {
 
     private lateinit var app: AppContext
-    // Detail borrows the home pack's control material only on the Glass pack; every other
-    // pack keeps its solid brand buttons.
-    private val isGlassPack get() =
-        app.theme.homeLayout.hero == com.scenix.tv.core.HomeLayoutSpec.Hero.GLASS_CARDS
+    private val detailLayout get() = com.scenix.tv.sdk.ThemeDetail.layout(app.theme)
+    private val isGlassPack get() = detailLayout.glass
 
     /**
      * Ink for copy that stands BELOW the backdrop, directly on the pack's wall: a light pack
@@ -226,8 +229,8 @@ class DetailActivity : Activity() {
         // A console pack does not get its hero page restyled — it gets the game page itself:
         // art pushed to the right behind a left-to-right wash, an eyebrow and a giant title on
         // calm surface, fact columns beneath, and the PLAY STATUS plate anchored bottom-right.
-        if (theme.homeLayout.hero == com.scenix.tv.core.HomeLayoutSpec.Hero.FOCUSED_HUB &&
-            app.theme.homeLayout.family != com.scenix.tv.core.HomeLayoutSpec.Family.KIDS) {
+        val layout = detailLayout
+        if (layout.console) {
             paintConsole(record)
             return
         }
@@ -235,17 +238,28 @@ class DetailActivity : Activity() {
         // The Kids stage is a wall page, not a dark cinema sheet. Its reference detail puts the
         // words on the yellow wall at the left and the art as a tall panel at the right — the
         // backdrop layout painted dark meta text over a bright poster and was unreadable.
-        val kids = app.theme.homeLayout.family == com.scenix.tv.core.HomeLayoutSpec.Family.KIDS
-        val split = app.theme.detailStyle == "split" || kids
+        val kids = layout.kids
+        val split = layout.split
+        val hasArt = backdrop.isNotBlank()
         // A wall pack with a BACKDROP hero (Clean, Glass) prints its copy over dark art while its
         // normal ink is tuned for the light wall; the hero therefore takes the wall's light ink.
         // The Kids split keeps its dark ink because its words stand on the yellow wall, not on art.
         val copyOnArt = !split && Screens.wall(app) != null
-        val heroInk = if (copyOnArt) theme.color("inkOnWall", "#FFFFFF") else theme.ink
-        val heroInk2 = if (copyOnArt) theme.color("inkOnWallMuted", "rgba(255,255,255,0.82)")
-            else theme.ink2
-        val heroInk3 = if (copyOnArt) theme.color("inkOnWallMuted", "rgba(255,255,255,0.72)")
-            else theme.ink3
+        val artTint = ColorUtils.blendARGB(Color.BLACK, theme.colorOr("heroScrim", theme.bg), 0.26f)
+        val artShade = ColorUtils.setAlphaComponent(artTint, 232)
+        val brightestShade = ColorUtils.compositeColors(artShade, Color.WHITE)
+        fun readableInk(preferred: Int): Int {
+            if (kids || !hasArt) return preferred
+            val opaque = ColorUtils.compositeColors(preferred, brightestShade)
+            if (ColorUtils.calculateContrast(opaque, brightestShade) >= 4.5) return opaque
+            val lifted = ColorUtils.blendARGB(opaque, Color.WHITE, 0.6f)
+            return if (ColorUtils.calculateContrast(lifted, brightestShade) >= 4.5) lifted else Color.WHITE
+        }
+        val heroInk = readableInk(if (copyOnArt) theme.color("inkOnWall", "#FFFFFF") else theme.ink)
+        val heroInk2 = readableInk(if (copyOnArt)
+            theme.color("inkOnWallMuted", "rgba(255,255,255,0.82)") else theme.ink2)
+        val heroInk3 = readableInk(if (copyOnArt)
+            theme.color("inkOnWallMuted", "rgba(255,255,255,0.72)") else theme.ink3)
         // Apple/PS5 heroes were forced to 600 px while their packs ask for 720/780; the reaction
         // row (the last thing in the words column) was clipped off those two themes. Use the pack's
         // own hero height with a 600 px floor, and give the Kids split room for the same row.
@@ -265,11 +279,36 @@ class DetailActivity : Activity() {
             if (kids) gravity = Gravity.END
         })
         BrowseImages.load(art, backdrop.ifBlank { poster }, theme.px(1300f))
-        // The art melts into the page with the pack's scrim, not a solid page-colour block:
-        // on a wall background a flat fade bar reads as a stripe across the gradient.
-        if (!kids) hero.addView(View(this).apply {
-            background = GradientDrawable(GradientDrawable.Orientation.BOTTOM_TOP,
-                intArrayOf(theme.color("heroScrim", "rgba(6,16,30,0.50)"), Color.TRANSPARENT))
+        var firstFact: View? = null
+        // Protect the title column and the full-width facts independently. The second fade starts
+        // above the actual fact row, so a wrapped title or absent metadata cannot expose small copy.
+        if (!kids && hasArt) hero.addView(object : View(this) {
+            private val paint = Paint()
+            private val clearShade = ColorUtils.setAlphaComponent(artShade, 0)
+            private lateinit var titleShade: LinearGradient
+            private var factShade: LinearGradient? = null
+            private var shadedFrom = -1
+
+            override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+                val titleEnd = (theme.gutter + theme.px(if (split) 1440f else 1100f))
+                    .toFloat().coerceAtMost(w * 0.88f)
+                titleShade = LinearGradient(titleEnd, 0f, w.toFloat().coerceAtLeast(titleEnd + 1), 0f,
+                    artShade, clearShade, Shader.TileMode.CLAMP)
+                shadedFrom = -1
+            }
+
+            override fun onDraw(canvas: Canvas) {
+                val top = (firstFact?.top ?: (height * 0.62f).toInt()).coerceAtLeast(1)
+                if (top != shadedFrom) {
+                    factShade = LinearGradient(0f, (top - theme.px(130f)).coerceAtLeast(0).toFloat(),
+                        0f, top.toFloat(), clearShade, artShade, Shader.TileMode.CLAMP)
+                    shadedFrom = top
+                }
+                paint.shader = titleShade
+                canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), paint)
+                paint.shader = factShade
+                canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), paint)
+            }
         }, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         if (!kids && Screens.wall(app) != null) {
             // The hero plate's bottom edge is still a hard rectangle where the art ends and the
@@ -291,6 +330,8 @@ class DetailActivity : Activity() {
 
         val back = Views.text(app, "li", 28f, heroInk, "‹", bold = true, gravity = Gravity.CENTER)
         back.setPadding(theme.px(16f), theme.px(6f), theme.px(16f), theme.px(6f))
+        if (!kids && hasArt) back.background = Views.rounded(artShade, theme.radius("button", 6f))
+        back.contentDescription = "Back"
         back.isFocusable = true
         back.isClickable = true
         back.setOnClickListener { finish() }
@@ -360,6 +401,10 @@ class DetailActivity : Activity() {
         if (year > 0) meta.add(year.toString())
         if (maturity.isNotBlank() && !maturity.equals("null", true)) meta.add(maturity)
         if (duration > 0) meta.add(runtime(duration))
+        val ratingVal = record.optDouble("rating", 0.0)
+        if (ratingVal > 0) meta.add("%.1f ★".format(ratingVal))
+        val director = s(record, "director", "").trim()
+        if (director.isNotBlank() && !director.equals("null", true)) meta.add("Dir: $director")
         val tagline = s(record, "tagline", "").trim()
         if (tagline.isNotBlank() && !tagline.equals("null", true)) meta.add(tagline)
         val genres = record.optJSONArray("genres")
@@ -370,7 +415,9 @@ class DetailActivity : Activity() {
             if (names.isNotEmpty()) meta.add(names.joinToString(", "))
         }
         if (meta.isNotEmpty()) {
-            words.addView(Views.text(app, "sub", 22f, heroInk2, meta.joinToString(" · "), maxLines = 2),
+            val facts = Views.text(app, "sub", 22f, heroInk2, meta.joinToString(" · "), maxLines = 2)
+            firstFact = facts
+            words.addView(facts,
                 LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                     topMargin = theme.px(12f)
                 })
@@ -381,19 +428,24 @@ class DetailActivity : Activity() {
                 .map { sa(advisories, it, "") }
                 .filter { it.isNotBlank() && !it.equals("null", true) }
                 .joinToString(" · ")
-            words.addView(Views.text(app, "sub", 19f, heroInk3, text, maxLines = 2),
+            val guidance = Views.text(app, "sub", 19f, heroInk3, text, maxLines = 2)
+            if (firstFact == null) firstFact = guidance
+            words.addView(guidance,
                 LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                     topMargin = theme.px(8f)
                 })
         }
         val overview = s(record, "overview", "")
         if (overview.isNotBlank() && !overview.equals("null", true)) {
-            words.addView(Views.text(app, "sub", 21f, heroInk2, overview, maxLines = 4),
+            val synopsis = Views.text(app, "sub", 21f, heroInk2, overview, maxLines = 4)
+            if (firstFact == null) firstFact = synopsis
+            words.addView(synopsis,
                 LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                     topMargin = theme.px(18f)
                 })
         }
         val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        val titleActions = mutableMapOf<String, Pair<View, LinearLayout.LayoutParams>>()
         val progress = record.optJSONObject("progress")
         val progressEpisode = progress?.optJSONObject("episode")
         val resumeSeason = progressEpisode?.optInt("season", 0) ?: 0
@@ -404,21 +456,11 @@ class DetailActivity : Activity() {
         val playEpisode = if (resumeEpisode > 0) resumeEpisode else first?.optInt("episode", 0) ?: 0
         val posMs = progress?.optLong("positionMs", 0L) ?: 0L
         val playText = if (posMs > 0L) "Resume" else "Play"
-        val play = Views.text(app, "button", 23f,
-            if (isGlassPack) theme.color("ink1", "#FFFFFF") else theme.onBrand,
-            playText, bold = true, gravity = Gravity.CENTER)
-        play.setPadding(theme.px(38f), theme.px(16f), theme.px(38f), theme.px(16f))
-        // The Glass pack has no solid brand button: Play is a lit translucent chip with the
-        // pack's rim — the same control material the home hero and category chips use.
-        play.background = if (isGlassPack)
-            Views.rounded(theme.color("chipFillActive", "rgba(255,255,255,0.16)"),
-                theme.radius("button", 6f), theme.px(1f), theme.color("glassRim", "rgba(255,255,255,0.30)"))
-        else Views.rounded(theme.brand, theme.radius("button", 6f))
-        play.isFocusable = true
-        play.isClickable = true
-        play.setOnClickListener { startPlay(playSeason, playEpisode) }
-        Focus.attach(play, play, app, theme.radius("button", 6f), scale = false, elevate = false)
-        actions.addView(play, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        val play = com.scenix.tv.sdk.ThemeButton.primary(app, playText, glass = layout.glass) {
+            startPlay(playSeason, playEpisode)
+        }
+        titleActions["play"] = play to LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         // A title already started gets the honest second choice: Resume keeps the playhead, Start
         // over rewinds the hub's record and opens at zero. Visible, not buried under a long-press —
         // "watch from the beginning" is what people ask for mid-film.
@@ -442,9 +484,10 @@ class DetailActivity : Activity() {
                 startPlay(playSeason, playEpisode, fromStart = true)
             }
             Focus.attach(restart, restart, app, theme.radius("button", 6f), scale = false, elevate = false)
-            actions.addView(restart, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            titleActions["restart"] = restart to LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                 marginStart = theme.px(16f)
-            })
+            }
         }
         // My List lives on the hub (data/list.json), so the living room's shelf IS the bedroom's
         // and the browser's. The hub already stamped this title's truth into record.inList; the
@@ -475,9 +518,13 @@ class DetailActivity : Activity() {
             }
         }
         Focus.attach(listBtn, listBtn, app, theme.radius("button", 6f), scale = false, elevate = false)
-        actions.addView(listBtn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+        titleActions["list"] = listBtn to LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
             marginStart = theme.px(16f)
-        })
+        }
+        for (action in com.scenix.tv.sdk.ThemeDetail.primaryActions) {
+            titleActions[action]?.let { (view, params) -> actions.addView(view, params) }
+        }
         words.addView(actions, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
             topMargin = theme.px(24f)
         })
@@ -830,6 +877,8 @@ class DetailActivity : Activity() {
             theme.px(2f),
             if (focused) Color.WHITE else c.lineStrong,
         )
+        // Every plate on this page, so the page below can be handed focus from any of them.
+        val plateBoxes = ArrayList<View>()
         fun actionBox(label: String, click: () -> Unit): TextView {
             val box = Views.text(app, "li", 19f, c.ink, label, bold = true, gravity = Gravity.CENTER_VERTICAL).apply {
                 letterSpacing = 0.06f
@@ -841,6 +890,7 @@ class DetailActivity : Activity() {
                 setOnClickListener { click() }
                 setOnFocusChangeListener { v, focused -> v.background = consolePlate(focused) }
             }
+            plateBoxes.add(box)
             return box
         }
         val rail = LinearLayout(this).apply {
@@ -954,19 +1004,273 @@ class DetailActivity : Activity() {
             bottomMargin = theme.px(34f)
         })
 
-        setContentView(root)
+        // The console stage is exactly one screen tall, and until now it was also the whole page: a
+        // Game-theme series header could honestly print "SEASONS 8 · EPISODES 73" while no season
+        // strip and no episode existed anywhere beneath it. The stage keeps its one-screen height —
+        // the reference composition asks for that — and the picker hangs below it, built by the same
+        // episodeList every other pack builds with, wearing this pack's section-head grammar.
+        val page = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        page.addView(root, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, resources.displayMetrics.heightPixels,
+        ))
+        var enterBand: (() -> Boolean)? = null
+        if (episodes != null && episodes.length() > 0) {
+            val band = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                clipChildren = false
+                clipToPadding = false
+                setPadding(theme.gutter, theme.px(46f), theme.gutter, theme.px(40f))
+            }
+            page.addView(band, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+            ))
+            enterBand = episodeList(band, episodes, theme, resumeSeason,
+                head = { row ->
+                    row.addView(Views.text(app, "meta", 13f, c.ink2, "EPISODES", bold = true).apply {
+                        letterSpacing = 0.16f
+                    })
+                    row.addView(View(this).apply {
+                        setBackgroundColor(Color.argb(46, 255, 255, 255))
+                    }, LinearLayout.LayoutParams(0, theme.px(1f), 1f).apply {
+                        marginStart = theme.px(24f)
+                        marginEnd = theme.px(24f)
+                    })
+                },
+                // Up out of the season strip goes back to the plate it came from, not to whatever
+                // the geometric search happens to find above a viewport edge.
+                onTabUp = { playBox.requestFocus() == true },
+            )
+        }
+        // These plates draw their own keyline instead of using Focus.attach, so their downward route
+        // into the picker is stated here rather than left to a geometric guess across the fold.
+        for (box in plateBoxes) box.setOnKeyListener { _, code, event ->
+            if (event.action != KeyEvent.ACTION_DOWN || code != KeyEvent.KEYCODE_DPAD_DOWN) false
+            else enterBand?.invoke() ?: false
+        }
+        val stageScroll = ScrollView(this).apply {
+            isFocusable = false
+            isFocusableInTouchMode = false
+            descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
+            overScrollMode = View.OVER_SCROLL_NEVER
+            addView(page, ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+            ))
+        }
+        val shell = FrameLayout(this).apply { setBackgroundColor(Color.parseColor("#0B0D11")) }
+        shell.addView(stageScroll, full())
+        consoleShell = shell
+        setContentView(shell)
         Motion.enter(theme, root)
         playBox.post { playBox.requestFocus() }
     }
 
+    private var consoleShell: FrameLayout? = null
+    private var titleOptions: View? = null
+    private var titleOptionsOpener: View? = null
+
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
-        if (keyCode == KeyEvent.KEYCODE_MENU &&
-            app.theme.homeLayout.hero == com.scenix.tv.core.HomeLayoutSpec.Hero.FOCUSED_HUB) {
-            startActivity(Intent(this, SettingsActivity::class.java)
-                .putExtra(SettingsActivity.EXTRA_PROFILE, profileId))
+        if (keyCode == KeyEvent.KEYCODE_MENU) {
+            // The console page's legend reads "≡ OPTIONS" and for three builds ≡ opened Settings
+            // instead - a key that promises one door and walks you through another. Shelf Activity
+            // already settled that argument for its own "≡ SECTIONS" legend: the key opens what the
+            // legend names, and Settings stays as a door inside the panel it opens. Every pack gets
+            // the same answer here, because on the packs that paint no legend the actions behind
+            // this key are still the title's own - and on Kids, where the page shows only Resume and
+            // My List, they had no row at all.
+            if (titleOptions != null) closeTitleOptions() else openTitleOptions()
+            return true
+        }
+        if (keyCode == KeyEvent.KEYCODE_BACK && titleOptions != null) {
+            closeTitleOptions()
             return true
         }
         return super.onKeyDown(keyCode, event)
+    }
+
+    /**
+     * The title's own options, one press from anywhere on its page: Mark as seen, Like, Love,
+     * Dislike, Trailer, and Settings as a door inside. On the console stage these actions had no
+     * row and no key at all; on the wall packs they exist inline and this is the shortcut. The panel
+     * paints itself from the pack's own tokens - surface, line, focus ring - so its copy reads the
+     * same way on every theme, and the console pack keeps its two-pixel plate grammar.
+     */
+    private fun openTitleOptions() {
+        val shell = consoleShell ?: window.decorView.findViewById<ViewGroup>(android.R.id.content)
+            as? FrameLayout ?: return
+        val record = item ?: return
+        if (titleOptions != null) return
+        val theme = app.theme
+        val c = com.scenix.tv.core.Console
+        val consolePack = detailLayout.console
+        var seen = record.optBoolean("seen", false)
+        var reaction = record.optString("reaction")
+            .takeIf { it == "like" || it == "love" || it == "dislike" }
+        // The console stage labels its plates in caps; every other pack keeps its own voice, so the
+        // same row reads "Trailer" on Scene and "TRAILER" on the console page.
+        fun word(text: String) =
+            if (consolePack) text.uppercase() else text.replaceFirstChar { it.uppercase() }
+
+        // Console plate grammar - the two-pixel keyline the action boxes on that page wear. Every
+        // other pack gets its own surface, radius and focus ring from its tokens, so the panel's
+        // copy is as readable on a bright wall as on the dark stage.
+        fun plate(focused: Boolean, on: Boolean) = if (consolePack) Views.rounded(
+            if (focused || on) Color.argb(28, 255, 255, 255) else Color.TRANSPARENT,
+            theme.px(2f), theme.px(2f),
+            if (focused) Color.WHITE else if (on) c.lineStrong else c.line,
+        ) else Views.rounded(
+            if (on) theme.surface2 else Color.TRANSPARENT,
+            theme.radius("listItem", 6f),
+            if (focused) theme.focusRingPx else 0,
+            if (focused) theme.focusRingColor else Color.TRANSPARENT,
+        )
+        val scrim = FrameLayout(this).apply {
+            setBackgroundColor(Color.argb(150, 4, 6, 10))
+            descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
+        }
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = Views.rounded(
+                if (consolePack) c.surface else theme.surface,
+                if (consolePack) theme.px(2f) else theme.radius("card", 10f),
+                theme.px(1f), if (consolePack) c.line else theme.line,
+            )
+        }
+        // Caption rule and hard hairline, lifted from the PLAY STATUS plate above it.
+        val head = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(theme.px(20f), theme.px(18f), theme.px(20f), 0)
+        }
+        head.addView(Views.text(app, "meta", 11f,
+            if (consolePack) c.ink2 else theme.ink2, word("options"), bold = true).apply {
+            letterSpacing = if (consolePack) 0.16f else 0.10f
+        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        head.addView(Views.text(app, "meta", 11f,
+            if (consolePack) c.ink3 else theme.ink3, s(record, "title", ""), bold = true,
+            maxLines = 1, gravity = Gravity.END))
+        panel.addView(head, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+        ))
+        panel.addView(View(this).apply {
+            background = Views.rounded(if (consolePack) c.ink else theme.brand, theme.px(2f))
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, theme.px(4f)).apply {
+            topMargin = theme.px(9f)
+        })
+
+        val rows = ArrayList<TextView>()
+        fun optionRow(label: () -> String, on: () -> Boolean, click: (() -> Unit) -> Unit): TextView {
+            lateinit var row: TextView
+            val repaint = {
+                row.text = label()
+                row.contentDescription = label()
+                row.background = plate(row.isFocused, on())
+            }
+            row = Views.text(app, "li", if (consolePack) 18f else 20f,
+                if (consolePack) c.ink else theme.ink, label(), bold = true,
+                gravity = Gravity.CENTER_VERTICAL).apply {
+                letterSpacing = if (consolePack) 0.06f else 0f
+                isFocusable = true
+                isClickable = true
+                contentDescription = label()
+                setPadding(theme.px(20f), theme.px(6f), theme.px(20f), theme.px(6f))
+                background = plate(false, on())
+                setOnFocusChangeListener { _, _ -> repaint() }
+                setOnClickListener { click(repaint) }
+            }
+            rows.add(row)
+            panel.addView(row, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, theme.px(64f),
+            ).apply { topMargin = theme.px(10f) })
+            return row
+        }
+        fun mark(on: Boolean, text: String) = if (on) "✓ ${word(text)}" else word(text)
+
+        optionRow({ mark(seen, if (seen) "seen" else "mark as seen") }, { seen }) { repaint ->
+            // Optimistic mark, hub confirms, a refusal repaints the row - the same contract as the
+            // pills on every other pack's title page.
+            seen = !seen
+            runCatching { record.put("seen", seen) }
+            repaint()
+            api.setSeen(profileId, identity, seen) { confirmed ->
+                if (confirmed != seen) runOnUiThread {
+                    seen = confirmed
+                    runCatching { record.put("seen", confirmed) }
+                    repaint()
+                }
+            }
+        }
+        for (tag in listOf("like", "love", "dislike")) {
+            optionRow({ mark(reaction == tag, tag) }, { reaction == tag }) { repaint ->
+                reaction = if (reaction == tag) null else tag
+                api.react(profileId, identity, reaction ?: "none") { confirmed ->
+                    runOnUiThread {
+                        reaction = confirmed?.takeIf { it != "none" }
+                        repaint()
+                    }
+                }
+            }
+        }
+        optionRow({ word("trailer") }, { false }) {
+            api.trailer(identity) { url, error ->
+                runOnUiThread {
+                    if (url.isNullOrBlank()) {
+                        android.widget.Toast.makeText(this, error ?: "No trailer for this title",
+                            android.widget.Toast.LENGTH_SHORT).show()
+                    } else {
+                        startActivity(
+                            Intent(this, TrailerActivity::class.java)
+                                .putExtra(TrailerActivity.EXTRA_URL, url)
+                                .putExtra(TrailerActivity.EXTRA_TITLE, s(record, "title", ""))
+                        )
+                    }
+                }
+            }
+        }
+        optionRow({ word("settings") }, { false }) {
+            startActivity(Intent(this, SettingsActivity::class.java)
+                .putExtra(SettingsActivity.EXTRA_PROFILE, profileId))
+        }
+        // The panel owns the D-pad while it is up: every stop routes to its neighbour, so a press
+        // cannot walk focus behind the scrim and into the page underneath.
+        for ((index, row) in rows.withIndex()) {
+            row.setOnKeyListener { _, code, event ->
+                if (event.action != KeyEvent.ACTION_DOWN) return@setOnKeyListener false
+                when (code) {
+                    KeyEvent.KEYCODE_DPAD_UP ->
+                        (rows.getOrNull(index - 1)?.requestFocus() == true) || index == 0
+                    KeyEvent.KEYCODE_DPAD_DOWN ->
+                        (rows.getOrNull(index + 1)?.requestFocus() == true) || index == rows.lastIndex
+                    KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT -> true
+                    else -> false
+                }
+            }
+        }
+        val panelW = minOf(theme.px(430f), resources.displayMetrics.widthPixels - 2 * theme.gutter)
+        scrim.addView(panel, FrameLayout.LayoutParams(
+            panelW, ViewGroup.LayoutParams.WRAP_CONTENT,
+        ).apply {
+            gravity = Gravity.END or Gravity.CENTER_VERTICAL
+            rightMargin = theme.gutter
+        })
+        titleOptionsOpener = currentFocus
+        shell.addView(scrim, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT,
+        ))
+        titleOptions = scrim
+        scrim.post { rows.firstOrNull()?.requestFocus() }
+    }
+
+    private fun closeTitleOptions() {
+        val scrim = titleOptions ?: return
+        // The scrim comes out of whatever host put it up. consoleShell only exists on the console
+        // stage; on every other pack the panel lives in the window's content frame, and removing it
+        // from a null shell left the whole panel attached - so BACK closed nothing and the next MENU
+        // stacked a second copy behind the first (measured on Scene/p8: twelve rows at identical
+        // bounds instead of six).
+        (scrim.parent as? ViewGroup)?.removeView(scrim)
+        titleOptions = null
+        titleOptionsOpener?.requestFocus()
+        titleOptionsOpener = null
     }
 
     override fun onDestroy() {
@@ -1170,12 +1474,21 @@ class DetailActivity : Activity() {
         parent.addView(h, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
     }
 
+    /**
+     * The season strip plus one season's episode rail. Returns a function that puts the remote
+     * inside it, because the page above has to be able to hand focus down deliberately.
+     */
     private fun episodeList(
         parent: LinearLayout,
         episodes: JSONArray,
         theme: com.scenix.tv.core.Theme,
         resumeSeason: Int,
-    ) {
+        // A console title page writes its own section head in the pack's micro-label grammar and
+        // needs a stated route back up out of the season strip into the action plate. Both defaults
+        // leave every other pack painting exactly what it painted before.
+        head: ((LinearLayout) -> Unit)? = null,
+        onTabUp: (() -> Boolean)? = null,
+    ): () -> Boolean {
         // A television title page must answer two questions independently: “which season?” and
         // “which episode?”. The old implementation put every season in one scrolling column, so
         // finding S4 E08 meant passing through all of S1–S3. This is a stable, focused selector
@@ -1186,7 +1499,7 @@ class DetailActivity : Activity() {
         sorted.sortWith(compareBy({ it.optInt("season", 1) }, { it.optInt("episode", 1) }))
         val bySeason = sorted.groupBy { it.optInt("season", 1) }
         val seasons = bySeason.keys.sorted()
-        if (seasons.isEmpty()) return
+        if (seasons.isEmpty()) return { false }
 
         val section = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -1203,8 +1516,12 @@ class DetailActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        heading.addView(Views.text(app, "rowTitle", 27f, wallInk(theme), "Episodes", bold = true),
-            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        if (head != null) {
+            head(heading)
+        } else {
+            heading.addView(Views.text(app, "rowTitle", 27f, wallInk(theme), "Episodes", bold = true),
+                LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        }
         val seasonSummary = Views.text(app, "meta", 18f, wallInk2(theme, theme.ink2), "", gravity = Gravity.END)
         heading.addView(seasonSummary)
         section.addView(heading, LinearLayout.LayoutParams(
@@ -1552,6 +1869,7 @@ class DetailActivity : Activity() {
                         android.view.KeyEvent.KEYCODE_DPAD_RIGHT -> {
                             seasons.getOrNull(index + 1)?.let { focusSeason(it) } ?: true
                         }
+                        android.view.KeyEvent.KEYCODE_DPAD_UP -> onTabUp?.invoke() == true
                         else -> false
                     }
                 })
@@ -1565,6 +1883,9 @@ class DetailActivity : Activity() {
         }
         selectedTab = tabViews[selectedSeason]
         renderSeason(selectedSeason)
+        // Whoever owns the page above gets one call to step inside the selector: the season strip
+        // first, since it is what decides which episodes the rail is showing.
+        return { focusSeason(selectedSeason) }
     }
 
     private fun startPlay(season: Int, episode: Int, fromStart: Boolean = false) {

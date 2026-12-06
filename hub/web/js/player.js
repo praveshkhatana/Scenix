@@ -31,10 +31,8 @@ import { mainSurface } from '/ui/js/video.js';
 
 /*
  * Which video codecs this browser can actually put on screen, asked of the media stack instead of
- * guessed from a user-agent string. The hub never transcodes video, so handing a browser a copy in a
- * codec it cannot decode is not a quality compromise - it is a black screen with working sound. The
- * answer is a name list; an empty one means "never checked", which the hub reads as no constraint so
- * an older client keeps the behaviour it had.
+ * guessed from a user-agent string. This chooses which copies can play directly and which need a
+ * hub conversion. An empty list keeps the existing API's unconstrained selection.
  */
 const CODEC_PROBES = [
   ['h264', 'video/mp4; codecs="avc1.4d0028"'],
@@ -52,8 +50,9 @@ let codecAnswer = null;
 function playableCodecs() {
   if (codecAnswer) return codecAnswer;
   const ok = [];
+  const media = document.createElement('video');
   for (const [name, mime] of CODEC_PROBES) {
-    try { if (window.MediaSource && window.MediaSource.isTypeSupported(mime)) ok.push(name); } catch (e) { /* no answer */ }
+    if (media.canPlayType(mime)) ok.push(name);
   }
   codecAnswer = ok;
   return ok;
@@ -102,6 +101,13 @@ function normAudio(list) {
     default: !!t.default,
     kind: 'embedded',
   }));
+}
+
+function sameAudioLanguage(left, right) {
+  const a = String(left || '').trim().toLowerCase().split(/[-_]/)[0];
+  const b = String(right || '').trim().toLowerCase().split(/[-_]/)[0];
+  if (!a || !b || a === 'und' || b === 'und') return false;
+  return a === b || (a.length === 2 && b.startsWith(a)) || (b.length === 2 && a.startsWith(b));
 }
 
 function normText(list) {
@@ -257,15 +263,21 @@ class VideoBackend {
     this.baseUrl = '';
     this.rewindable = false;
     this.everDecoded = false;
+    this.loadVersion = 0;
+    this.resumeSeek = null;
     this.video.muted = false;
 
     const v = this.video;
     v.addEventListener('waiting', () => emit('buffering', { buffering: true }));
     v.addEventListener('stalled', () => emit('buffering', { buffering: true, stalled: true }));
-    v.addEventListener('canplay', () => emit('buffering', { buffering: false }));
+    v.addEventListener('canplay', () => {
+      if (this.audioSelection) this.selectAudio(this.audioSelection);
+      emit('buffering', { buffering: false });
+    });
     v.addEventListener('playing', () => { this.everDecoded = true; emit('buffering', { buffering: false }); });
-    v.addEventListener('ended', () => emit('ended', { positionMs: v.currentTime * 1000, durationMs: v.duration * 1000 }));
+    v.addEventListener('ended', () => emit('ended', this.state()));
     v.addEventListener('error', () => {
+      if (!this.srcUrl) return;
       const e = v.error || {};
       // A remux answer that died before its first frame is almost always the hub saying it has no video
       // for us yet. The element sees an unusable body either way and cannot read the hub's reason, so that
@@ -291,6 +303,7 @@ class VideoBackend {
     v.addEventListener('loadedmetadata', () => emit('ready', {
       durationMs: (v.duration || 0) * 1000, videoWidth: v.videoWidth, videoHeight: v.videoHeight,
     }));
+    v.addEventListener('resize', () => emit('resize'));
     this.tick = setInterval(() => {
       if (!v.isConnected) return;
       emit('position', this.state());
@@ -299,8 +312,9 @@ class VideoBackend {
   }
 
   get name() { return 'video'; }
-  /** A browser needs what Safari and Chrome can decode, so the hub re-muxes to MP4 for us. */
+  /** Progressive files use MP4. A browser with an HLS decoder can also use a checked playlist. */
   get container() { return 'mp4'; }
+  get nativeHls() { return !!this.video.canPlayType('application/vnd.apple.mpegurl'); }
   /** What this browser can draw, declared so the picker never offers a codec it would only buffer. */
   codecs() { return playableCodecs(); }
 
@@ -316,6 +330,11 @@ class VideoBackend {
     const url = streamUrl(target);
     if (!url) { this.emit('error', { code: 'no-url', message: 'The hub gave no stream address' }); return; }
     const v = this.video;
+    const version = ++this.loadVersion;
+    this.clearResumeSeek();
+    this.everDecoded = false;
+    this.audioSelection = target.remuxed ? null
+      : target.audioTracks?.find((track) => track.id === opts.audio) || null;
     // The hub knows how long the title is; a growing guess from the element is worse than that number.
     this.durationMs = Number(target.durationMs) || 0;
     this.baseMs = 0;
@@ -327,30 +346,19 @@ class VideoBackend {
     if (at > 1500 && this.rewindable) {
       this.srcUrl = this.at(this.baseUrl, at);
       this.baseMs = at;
-    } else if (at > 1) {
-      const seekOnce = () => {
-        try { if (this.localTo(Math.round(at)) != null) v.currentTime = this.localTo(at); } catch (e) { /* before metadata */ }
-        v.removeEventListener('loadedmetadata', seekOnce);
-      };
-      v.addEventListener('loadedmetadata', seekOnce);
-    }
+    } else if (at > 1) this.seekAfterLoad(at);
     v.src = this.srcUrl;
     v.load();
-    const p = v.play();
-    if (p && typeof p.catch === 'function') {
-      p.catch((err) => {
-        // Autoplay with sound is blocked until a real interaction; starting muted is the honest fix.
-        if (err && (err.name === 'NotAllowedError' || /play/i.test(String(err.message || '')))) {
-          v.muted = true;
-          const again = v.play();
-          if (again && again.catch) again.catch(() => this.emit('error', { code: 'autoplay', message: 'Press play to start' }));
-          this.emit('muted-autoplay', {});
-        }
-      });
-    }
+    this.play(version);
   }
 
-  play() { const p = this.video.play(); if (p && p.catch) p.catch(() => {}); }
+  play(version = this.loadVersion) {
+    this.video.play()?.catch((error) => {
+      if (version === this.loadVersion && error?.name === 'NotAllowedError') {
+        this.emit('error', { code: 'autoplay', message: 'Press play to start' });
+      }
+    });
+  }
   pause() { this.video.pause(); }
   /**
    * Ask the same address again. A cold copy is not a broken one: what the hub said was "the swarm has not
@@ -359,15 +367,26 @@ class VideoBackend {
    */
   retry() {
     if (!this.srcUrl) return;
+    const position = this.state().positionMs;
+    this.loadVersion++;
+    this.clearResumeSeek();
     this.everDecoded = false;
     this.srcAt = Date.now();
     const v = this.video;
+    if (this.rewindable) {
+      this.baseMs = position;
+      this.srcUrl = this.at(this.baseUrl, position);
+    } else if (position > 0) this.seekAfterLoad(position);
     try { v.src = this.srcUrl; v.load(); } catch (e) { /* a detached element cannot be reloaded */ }
     const p = v.play();
     if (p && p.catch) p.catch(() => {});
   }
   /** This response's address, with the point inside the title it starts at written onto it. */
-  at(base, ms) { return base + (base.includes('?') ? '&' : '?') + 'start=' + Math.round(ms); }
+  at(base, ms) {
+    const url = new URL(base, window.location.href);
+    url.searchParams.set('start', String(Math.round(ms)));
+    return url.href;
+  }
   /** Where a title position sits inside the response we are currently reading. */
   localTo(ms) { return (ms - this.baseMs) / 1000; }
   /** Is that spot already ours to play without asking the hub again? */
@@ -391,6 +410,9 @@ class VideoBackend {
     if (!this.baseUrl) return;
     // Restart the stream at that point. The picture keeps playing while the hub opens the new one.
     this.baseMs = at;
+    this.loadVersion++;
+    this.clearResumeSeek();
+    this.srcAt = Date.now();
     const wasPlaying = !this.video.paused;
     // The loaded address moves with the offset, so a later retry lands back here instead of at the start.
     this.srcUrl = this.at(this.baseUrl, at);
@@ -400,19 +422,43 @@ class VideoBackend {
   }
   stop() {
     const v = this.video;
+    this.loadVersion++;
+    this.clearResumeSeek();
+    this.srcUrl = '';
     try { v.pause(); } catch (e) { /* ignore */ }
     v.removeAttribute('src');
     try { v.load(); } catch (e) { /* ignore */ }
   }
+  clearResumeSeek() {
+    if (this.resumeSeek) this.video.removeEventListener('loadedmetadata', this.resumeSeek);
+    this.resumeSeek = null;
+  }
+  seekAfterLoad(position) {
+    this.resumeSeek = () => {
+      this.clearResumeSeek();
+      try { this.video.currentTime = this.localTo(position); } catch (e) { /* nonseekable stream */ }
+    };
+    this.video.addEventListener('loadedmetadata', this.resumeSeek);
+  }
   setRate(x) { try { this.video.playbackRate = x; } catch (e) { /* ignore */ } }
-  setAudio(id) {
+  setAudio(id, language) {
+    const selection = { id, language };
+    if (!this.selectAudio(selection)) return false;
+    this.audioSelection = selection;
+    return true;
+  }
+  selectAudio({ id, language }) {
     // Chrome exposes no audioTracks object; the hub does the switching for us instead.
     const list = this.video.audioTracks;
     if (!list || !list.length) return false;
-    for (let i = 0; i < list.length; i++) {
-      if (String(list[i].id) === String(id)) { list[i].enabled = true; return true; }
-    }
-    return false;
+    const tracks = Array.from(list);
+    const hasLanguage = !!language && language !== 'und';
+    const match = tracks.find((track) => String(track.id) === String(id)
+      && (!hasLanguage || sameAudioLanguage(track.language, language)))
+      || (hasLanguage && tracks.find((track) => sameAudioLanguage(track.language, language)));
+    if (!match) return false;
+    for (const track of tracks) track.enabled = track === match;
+    return true;
   }
   setSub(id) {
     const list = this.video.textTracks;
@@ -481,6 +527,17 @@ export function createPlayer() {
    * handed back to the row they came from because a peer went quiet.
    */
   function gate(name, data) {
+    if (disposed) return;
+    // Waiting for a tap is not a stream stall. The watchdog starts again when the viewer presses Play.
+    if (name === 'error' && data?.code === 'autoplay') wanted = false;
+    // Decode or transport failures can be a property of the copy. Try the hub's next copy at the
+    // current playhead before interrupting the viewer with a source picker.
+    if (name === 'error' && !swapping && wanted && backend.name === 'video'
+        && ['2', '3', '4'].includes(data.code) && canSwitchAutomatically()) {
+      automaticSwitches++;
+      void c.giveUpOnCurrent();
+      return;
+    }
     if (name === 'ended' && !swapping && !c.ended) {
       const st = backend.state();
       const dur = Number((data && data.durationMs) || st.durationMs || (c.target && c.target.durationMs) || 0);
@@ -503,11 +560,23 @@ export function createPlayer() {
   // True while the hub is choosing a copy. An "ended" that arrives in this window belongs to the copy we are
   // leaving, not the one arriving, and healing it would reload the wrong thing.
   let swapping = false;
+  let disposed = false;
+  let requestVersion = 0;
+  let automaticSwitches = 0;
   let stall = null;
+  const copyKey = (source) => String(source?.id ?? source?.label ?? '');
+  function canSwitchAutomatically() {
+    if (automaticSwitches >= 6) return false;
+    return [c.target?.nextSource, ...c.sources].some((source) => {
+      const key = copyKey(source);
+      return key && !c.tried.includes(key) && !source.unsupported;
+    });
+  }
 
   const c = {
     backend: backend.name,
     container: backend.container,
+    nativeHls: backend.nativeHls === true,
     target: null,
     audioTracks: [],
     textTracks: [],
@@ -516,6 +585,7 @@ export function createPlayer() {
     audioMix: null,
     rate: 1,
     tried: [],
+    sources: [],
     failed: [],           // copies that stalled on this title, so the quality menu can say so plainly
     session: null,          // {identity, profile, type, season, episode, title}
     ended: false,
@@ -532,6 +602,8 @@ export function createPlayer() {
     async start(spec) {
       c.session = spec;
       c.tried = [];
+      c.failed = [];
+      automaticSwitches = 0;
       c.stream = null;
       return c._negotiate(api.play, spec);
     },
@@ -541,16 +613,21 @@ export function createPlayer() {
      * `source` is the copy from the hub's own list (id + label + provider: the hub matches a copy by its
      * label, so all three go back); `null` means let the hub rank them again.
      */
-    async switchTo({ source = null, exclude = [], reprobe } = {}) {
+    async switchTo({ source = null, exclude = c.tried, reprobe } = {}) {
       if (!c.session) return null;
       return c._negotiate(api.switchSource, Object.assign({}, c.session, {
         source: source ? { id: source.id, label: source.label, provider: source.provider } : null,
-        exclude: exclude.length ? exclude : c.tried,
-        reprobe: reprobe === undefined ? undefined : reprobe,
+        exclude,
+        positionMs: c.target ? c.state().positionMs : c.session.positionMs,
+        audio: null,
+        sub: null,
+        reprobe,
       }));
     },
 
     async _negotiate(fn, spec) {
+      const version = ++requestVersion;
+      const isCurrent = () => !disposed && version === requestVersion;
       const body = {
         identity: spec.identity,
         profile: spec.profile,
@@ -561,13 +638,16 @@ export function createPlayer() {
         source: spec.source ? { id: spec.source.id, label: spec.source.label, provider: spec.source.provider } : spec.source || null,
         // The one field that says which container this client can play.
         container: backend.container,
+        ...(c.nativeHls ? { nativeHls: true } : {}),
         // ...and which codecs inside any container it can decode. A capability, not a preference.
         codecs: typeof backend.codecs === 'function' ? backend.codecs() : [],
-        audio: spec.audio || c.selectedAudio || undefined,
+        audio: spec.audio === undefined ? c.selectedAudio : spec.audio,
         sub: spec.sub !== undefined ? spec.sub : c.selectedSub || undefined,
         // Keep the donor decision across a source switch or a track re-negotiation. Sending the mix
         // object is what makes the hub find the same language again rather than starting from scratch.
         audioMix: spec.audioMix !== undefined ? spec.audioMix : (c.audioMix || undefined),
+        positionMs: spec.positionMs ?? c.state().positionMs,
+        reprobe: spec.reprobe,
       };
       for (const k of ['exclude', 'audio', 'sub', 'type', 'season', 'episode', 'source', 'audioMix']) {
         if (body[k] === undefined || body[k] === null || body[k] === '') delete body[k];
@@ -575,20 +655,25 @@ export function createPlayer() {
       swapping = true;
       bus.emit('negotiating', { identity: spec.identity });
       let target = null;
-      // A cold copy is a copy that has not started, not a copy that failed. The hub now answers 503
-      // `warming` in ~a second and keeps its reader open; asking again is how that copy starts. Three
-      // attempts at the hub's own retryAfterMs turn "nothing plays" into a short, honest wait.
+      // Keep the original Play pending while the hub is warming a source. Its retry hint already
+      // accounts for the reader's progress, so the browser can ask again as soon as it is ready.
       const PREPARE_TRIES = 7;
       for (let attempt = 0; attempt < PREPARE_TRIES; attempt++) {
         try {
           target = await fn(body);
+          if (!isCurrent()) return null;
           break;
         } catch (e) {
-          const waiting = e.status === 503 || !!(e.body && e.body.warming);
+          if (!isCurrent()) return null;
+          const waiting = e.body?.warming === true || (e.status === 503 && e.body?.warming !== false
+            && (!e.body?.error || /prepar|^warming$/i.test(e.body.error)));
           if (waiting && attempt < PREPARE_TRIES - 1) {
-            const wait = Math.max(900, Math.min(4000, Number((e.body && e.body.retryAfterMs) || 1500) + attempt * 400));
+            const hint = Number(e.body?.retryAfterMs);
+            const wait = Number.isFinite(hint) && hint > 0
+              ? Math.max(500, Math.min(4000, hint)) : 1500;
             bus.emit('preparing', { attempt: attempt + 1, retryAfterMs: wait, reason: e.body && e.body.error });
             await new Promise((r) => setTimeout(r, wait));
+            if (!isCurrent()) return null;
             continue;
           }
           swapping = false;
@@ -604,34 +689,34 @@ export function createPlayer() {
           return null;
         }
       }
-      if (!target || !target.url) {
+      if (!target || !target.url || (target.allExcluded && !spec.source)) {
         swapping = false;
         bus.emit('error', {
           code: 'no-source',
-          message: 'Nothing on this hub could be opened for this title',
+          message: spec.exclude?.length ? 'No other playable copy is available'
+            : 'No playable copy is available',
           tried: (target && target.tried) || [],
         });
         return null;
       }
       c.target = target;
-      if (target.picked && target.picked.id) c.tried.push(target.picked.id);
-      if (target.picked && target.picked.label) c.tried.push(target.picked.label);
+      const pickedKey = copyKey(target.picked);
+      if (pickedKey && !c.tried.includes(pickedKey)) c.tried.push(pickedKey);
 
       // The hub echoes the tracks it found in the file. Older builds do not, and then we say so honestly
       // rather than showing an empty menu.
       const a = normAudio(target.audioTracks);
       const t = normText(target.subtitleTracks);
-      if (a.length) c.audioTracks = a;
-      if (t.length) c.textTracks = t;
-      c.selectedAudio = target.selectedAudio || c.selectedAudio;
-      c.selectedSub = target.selectedSub !== undefined ? target.selectedSub : c.selectedSub;
+      c.audioTracks = a;
+      c.textTracks = t;
+      c.selectedAudio = target.selectedAudio || null;
+      c.selectedSub = target.selectedSub || null;
       // A mixed answer has one output audio track (the donor). If this copy has no donor, clear the mix
       // so a later re-negotiation does not ask for the old language.
       c.audioMix = target.audioMix || null;
       bus.emit('tracks', { audio: c.audioTracks, text: c.textTracks, from: 'hub' });
 
-      const pos = spec.positionMs !== undefined ? spec.positionMs
-        : (c.state().positionMs || 0);
+      const pos = body.positionMs || 0;
       const subsForBackend = (c.hubSubs || []).filter((s) => s.src).map((s) => ({
         url: s.src, language: s.language, label: s.label, id: s.id,
       }));
@@ -666,7 +751,7 @@ export function createPlayer() {
     },
     toggle() {
       const st = c.state();
-      if (st.playing) backend.pause(); else backend.play();
+      if (st.playing) c.pause(); else c.play();
       bus.emit('position', st);
     },
     seek(ms) { wanted = true; backend.seek(Math.max(0, ms)); bus.emit('position', Object.assign(c.state(), { positionMs: ms })); },
@@ -677,11 +762,14 @@ export function createPlayer() {
     },
     setSpeed(x) { c.rate = x; backend.setRate(x); bus.emit('speed', x); },
     setAudio(id) {
-      const ok = backend.setAudio(id);
+      const language = c.audioTracks.find((track) => track.id === id)?.language;
+      const ok = backend.setAudio(id, language);
       c.selectedAudio = id;
       if (!ok && backend.name === 'video') {
         // The browser cannot switch this file's audio, so the hub re-opens the copy with the track chosen.
-        return c._negotiate(api.switchSource, Object.assign({}, c.session, { audio: id, positionMs: c.state().positionMs }));
+        return c._negotiate(api.switchSource, Object.assign({}, c.session, {
+          source: c.target?.picked, audio: id, positionMs: c.state().positionMs,
+        }));
       }
       bus.emit('audio', id);
       return Promise.resolve(c.target);
@@ -699,7 +787,7 @@ export function createPlayer() {
     /** 'auto' lets the hub rank every copy again; anything else names one copy from its own list. */
     setQuality(sourceIdOrAuto) {
       if (sourceIdOrAuto === 'auto' || !sourceIdOrAuto) {
-        return c.switchTo({ source: null, exclude: c.tried.filter((x) => x !== (c.target && c.target.picked && c.target.picked.id)) });
+        return c.switchTo({ exclude: c.failed, reprobe: false });
       }
       const src = (c.sources || []).find((s) => String(s.id) === String(sourceIdOrAuto));
       if (!src) return Promise.reject(new Error('unknown source ' + sourceIdOrAuto));
@@ -749,9 +837,8 @@ export function createPlayer() {
     /** The viewer gave up on the current copy. Remember it, then ask for one of the others. */
     giveUpOnCurrent() {
       const p = (c.target && c.target.picked) || {};
-      for (const k of [p.id, p.label]) {
-        if (k != null && !c.failed.includes(k)) c.failed.push(k);
-      }
+      const key = copyKey(p);
+      if (key && !c.failed.includes(key)) c.failed.push(key);
       return c.switchTo({ exclude: c.tried.slice() });
     },
 
@@ -764,15 +851,16 @@ export function createPlayer() {
         }))),
       };
     },
-    sources(list) { c.sources = Array.isArray(list) ? list : []; return c.sources; },
+    setSources(list) { c.sources = Array.isArray(list) ? list : []; },
 
     /** Adaptive-only: cap the shell's ladder. A progressive copy is changed with setQuality(id) instead. */
     capAdaptive(height) { return typeof backend.setQuality === 'function' ? backend.setQuality(height) : false; },
     /** Tell the native caption renderer how tall our control bar currently is. */
     subMargin(px) { return typeof backend.setSubMargin === 'function' ? backend.setSubMargin(px) : false; },
 
-    stop() { c.ended = false; backend.stop(); },
+    stop() { c.ended = false; requestVersion++; backend.stop(); },
     dispose() {
+      disposed = true;
       if (stallWatch) clearInterval(stallWatch);
       stallWatch = null;
       backend.stop();
@@ -878,10 +966,10 @@ export function describePlayback(player, extra = {}) {
   if (t.status === 'slow' || t.status === 'warming') {
     return { tone: 'warn', text: 'The hub is still warming this copy — the first minute may stutter' };
   }
-  if (t.kind === 'hls' && player.backend === 'video') {
-    return { tone: 'warn', text: 'This copy is a live HLS feed: the TV plays it, a plain browser may not' };
+  if (t.kind === 'hls' && player.backend === 'video' && !player.nativeHls) {
+    return { tone: 'warn', text: 'This browser may not support this HLS stream' };
   }
-  if (player.backend === 'video' && t.videoCodec && !canPlayVideo(t.videoCodec)) {
+  if (player.backend === 'video' && !t.remux?.transcode && t.videoCodec && !canPlayVideo(t.videoCodec)) {
     return { tone: 'warn', text: 'This copy is ' + String(codecFamily(t.videoCodec)).toUpperCase()
       + ', which this browser cannot draw — the TV app plays it' };
   }

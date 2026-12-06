@@ -17,16 +17,25 @@
  * list, while `play()` refreshes the stream before handing the URL to a player.
  */
 
-const http = require('http');
-const https = require('https');
 const media = require('../core/media');
+const transport = require('../core/addons').util;
 
 const PROVIDER_ID = 'framextv';
-const BASE = String(process.env.FRAMEXTV_API || 'https://api.framextv.cc').replace(/\/+$/, '');
+const DEFAULT_BASE = 'https://api.framextv.cc';
+const BASE = String(process.env.FRAMEXTV_API || DEFAULT_BASE).replace(/\/+$/, '');
 const UA = process.env.FRAMEXTV_UA || 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Safari/537.36';
 const STREAM_TTL_MS = Number(process.env.FRAMEXTV_STREAM_TTL_MS || 3 * 60 * 1000);
 const CATALOG_TTL_MS = Number(process.env.FRAMEXTV_CATALOG_TTL_MS || 60 * 1000);
 const REQUEST_TIMEOUT_MS = Number(process.env.FRAMEXTV_TIMEOUT_MS || 15000);
+const ALTERNATE_TIMEOUT_MS = 1600;
+const MAX_ALTERNATES = 2;
+const EPISODE_ALTERNATE_TIMEOUT_MS = 3200;
+const MAX_EPISODE_ALTERNATES = 3;
+const EPISODE_STREAM_BUDGET_MS = 5500;
+// This host's IPv4 connect can take more than Node's 250 ms dual-stack switch on a home Hub.
+const CONNECT_ATTEMPT_TIMEOUT_MS = 1000;
+// IDs exposed by the stock service. A primary's reply can temporarily omit a working provider.
+const EPISODE_PROVIDER_POOL = ['musketeer', 'royal_champion', 'balloon', 'executioner'];
 
 const log = (...a) => console.log(new Date().toISOString(), ...a);
 
@@ -42,8 +51,54 @@ const LANG_WORDS = {
 };
 
 const streamCache = new Map(); // identity -> { raw, at }
+const streamRequests = new Map(); // identity -> the current request shared between simultaneous opens
 const catalogCache = new Map(); // catalog id + page/query -> { body, at }
 const titleCache = new Map(); // base identity -> { title, year, type }
+const movieAliases = new Map();
+// Verified by the FrameXTV movie metadata route with both its numeric and IMDb IDs.
+// A cold catalog can use these crosswalks before any title has been opened.
+const knownMovieAliases = new Map([
+  ['framextv:1384514', 'imdb:tt34498564'],
+  ['imdb:tt34498564', 'framextv:1384514'],
+  ['framextv:1827341', 'imdb:tt51201275'],
+  ['imdb:tt51201275', 'framextv:1827341'],
+  ['framextv:1368337', 'imdb:tt33764258'],
+  ['imdb:tt33764258', 'framextv:1368337'],
+  ['framextv:1275779', 'imdb:tt15047880'],
+  ['imdb:tt15047880', 'framextv:1275779'],
+]);
+const knownSeriesAliases = new Map([
+  // The provider's numeric S01E01 response supplies this IMDb ID.
+  ['framextv:1269', 'imdb:tt0083481'],
+  ['imdb:tt0083481', 'framextv:1269'],
+]);
+
+// Generous enough that a household never notices it (a week of browsing is a few hundred identities),
+// but bounded: these maps grow with every tile a search or catalog row touches, and an unbounded one
+// is just a slow leak. Oldest-inserted entries go first, the same rule core/probe.js uses for its cap.
+const CACHE_MAX = Number(process.env.FRAMEXTV_CACHE_MAX || 600);
+function bounded(map) {
+  while (map.size > CACHE_MAX) {
+    const oldest = map.keys().next().value;
+    if (oldest === undefined) break;
+    map.delete(oldest);
+  }
+}
+
+function movieAlias(identity) {
+  return knownMovieAliases.get(identity) || movieAliases.get(identity);
+}
+
+function rememberMovieAlias(numericId, imdbId) {
+  if (!/^\d+$/.test(String(numericId)) || !/^tt\d+$/.test(imdbId)) return;
+  const native = 'framextv:' + numericId;
+  const canonical = 'imdb:' + imdbId;
+  // An exact movie lookup can teach the catalog new aliases. Keep conflicting IDs separate.
+  if (movieAlias(native) || movieAlias(canonical)) return;
+  movieAliases.set(native, canonical);
+  movieAliases.set(canonical, native);
+  bounded(movieAliases);
+}
 
 // The aggregator rate limits. Building a home row fires a background stream ask for every tile it
 // carries; fired all at once, every one comes back HTTP 429 and the tile cache fills with nothing.
@@ -51,58 +106,55 @@ const titleCache = new Map(); // base identity -> { title, year, type }
 // minute — the upstream's own answer to being rushed. Viewer-facing calls (a detail page, a Play)
 // do not queue: they are one round trip per tap, which the API serves happily.
 const BG_GAP_MS = Number(process.env.FRAMEXTV_BG_GAP_MS || 700);
+const BG_QUEUE_MAX = 24;
+const bgQueue = new Map();
 let bgNextAt = 0;
 let bgPauseUntil = 0;
+let bgTimer = null;
+let bgActive = null;
+
 function bgAsk(work, label) {
-  (async () => {
-    const now = Date.now();
-    const start = Math.max(now, bgNextAt, bgPauseUntil);
-    bgNextAt = start + BG_GAP_MS;
-    const wait = start - now;
-    if (wait > 0) await new Promise((r) => { const t = setTimeout(r, wait); if (t.unref) t.unref(); });
+  if (bgActive === label || bgQueue.has(label) || bgQueue.size >= BG_QUEUE_MAX) return;
+  bgQueue.set(label, work);
+  scheduleBackgroundStream();
+}
+
+function scheduleBackgroundStream() {
+  if (bgTimer || bgActive || !bgQueue.size) return;
+  const wait = Math.max(0, Math.max(bgNextAt, bgPauseUntil) - Date.now());
+  bgTimer = setTimeout(runBackgroundStream, wait);
+  if (bgTimer.unref) bgTimer.unref();
+}
+
+async function runBackgroundStream() {
+  bgTimer = null;
+  const [label, work] = bgQueue.entries().next().value;
+  bgQueue.delete(label);
+  bgActive = label;
+  bgNextAt = Date.now() + BG_GAP_MS;
+  try {
     await work();
-  })().catch((e) => {
+  } catch (e) {
     if (/429/.test(String((e && e.message) || ''))) {
       bgPauseUntil = Date.now() + 60000;
       log('FRAMEXTV RATE LIMIT', label, 'background stream traffic paused for 60 s');
-    } else log('FRAMEXTV STREAM MISS', label, e.message);
-  });
+    } else log('FRAMEXTV STREAM MISS', label, e.message || e.code || e.name);
+  } finally {
+    bgActive = null;
+    scheduleBackgroundStream();
+  }
 }
 
-function getJson(url, timeoutMs = REQUEST_TIMEOUT_MS) {
-  return new Promise((resolve, reject) => {
-    const mod = url.startsWith('https:') ? https : http;
-    const req = mod.get(url, {
-      headers: { 'User-Agent': UA, Accept: 'application/json' },
-      timeout: timeoutMs,
-    }, (res) => {
-      if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
-        res.resume();
-        const next = new URL(res.headers.location, url).toString();
-        return resolve(getJson(next, timeoutMs));
-      }
-      let body = '';
-      res.setEncoding('utf8');
-      res.on('data', (c) => { body += c; });
-      res.on('end', () => {
-        if (res.statusCode < 200 || res.statusCode >= 300) {
-          return reject(new Error('HTTP ' + res.statusCode + ' for ' + url));
-        }
-        try { resolve(JSON.parse(body)); }
-        catch (e) { reject(new Error('unreadable answer from ' + url)); }
-      });
-    });
-    req.on('timeout', () => req.destroy(new Error('timeout for ' + url)));
-    req.on('error', reject);
-  });
-}
-
-function api(path, params = {}) {
+async function api(path, params = {}, timeoutMs = REQUEST_TIMEOUT_MS) {
   const u = new URL(BASE + path);
   for (const [k, v] of Object.entries(params)) {
     if (v !== undefined && v !== null && v !== '') u.searchParams.set(k, String(v));
   }
-  return getJson(u.toString());
+  const body = await transport.get(u, timeoutMs, false, {
+    userAgent: UA, autoSelectFamilyAttemptTimeout: CONNECT_ATTEMPT_TIMEOUT_MS,
+  });
+  try { return JSON.parse(body); }
+  catch (error) { throw new Error('unreadable FrameX response', { cause: error }); }
 }
 
 function parseStreamId(streamId) {
@@ -172,8 +224,9 @@ function streamKeyForItem(item) {
   const type = item.type === 'series' ? 'tv' : 'movie';
   const season = p.season == null && type === 'tv' ? 1 : p.season;
   const episode = p.episode == null && type === 'tv' ? 1 : p.episode;
+  const base = type === 'tv' && p.source === 'imdb' ? knownSeriesAliases.get(p.base) || p.base : p.base;
   return {
-    key: p.base + (type === 'tv' ? ':' + season + ':' + episode : ''),
+    key: base + (type === 'tv' ? ':' + season + ':' + episode : ''),
     type, id: p.id, season, episode, base: p.base, source: p.source,
   };
 }
@@ -181,8 +234,10 @@ function streamKeyForItem(item) {
 function mapCatalogItem(v) {
   if (!v || v.id == null) return null;
   const type = v.type === 'tv' ? 'series' : v.type === 'movie' ? 'movie' : 'video';
+  const nativeIdentity = 'framextv:' + v.id;
   return {
-    identity: 'framextv:' + v.id,
+    identity: (type === 'movie' && movieAlias(nativeIdentity))
+      || (type === 'series' && knownSeriesAliases.get(nativeIdentity)) || nativeIdentity,
     type,
     title: String(v.title || '').trim(),
     year: Number(v.year) || null,
@@ -233,9 +288,30 @@ function mapMeta(raw, identity, hint) {
   };
 }
 
-function mapSources(raw, key) {
+function expectedImdbIdentity(key) {
+  const parsed = parseStreamId(key);
+  if (parsed.source === 'imdb') return parsed.base;
+  return parsed.season == null ? movieAlias(parsed.base) : knownSeriesAliases.get(parsed.base);
+}
+
+function reportedImdbIdentity(raw) {
+  const id = String(raw?.imdbId || '');
+  return /^tt\d+$/.test(id) ? 'imdb:' + id : null;
+}
+
+function releaseLabel(source) {
+  return String(source.title || source.name || '').trim();
+}
+
+function renditionKey(source) {
+  return JSON.stringify([source.type, source.quality, source.server, releaseLabel(source)]);
+}
+
+function mapSources(raw, key, selectedProvider = null) {
   const out = [];
   const list = Array.isArray(raw && raw.sources) ? raw.sources : [];
+  const expectedIdentity = expectedImdbIdentity(key);
+  const confirmedIdentity = expectedIdentity && reportedImdbIdentity(raw) === expectedIdentity;
   list.forEach((s, index) => {
     if (!s || !s.url) return;
     const langs = langsFromText(String(s.quality || '') + ' ' + String(s.server || ''));
@@ -258,7 +334,14 @@ function mapSources(raw, key) {
       audioLangs: langs,
       _url: s.url,
       _streamKey: key,
+      _framexGroup: raw.provider || selectedProvider || null,
+      ...(selectedProvider ? { _framexProvider: selectedProvider } : {}),
       _rawIndex: index,
+      _renditionKey: renditionKey(s),
+      // The displayed quality and server name (e.g. "Auto · Executioner I") do not name a release.
+      // IMDb confirms the title, and the provider query addresses the exact season and episode.
+      // The Hub still checks any explicit title or episode in the source's release label.
+      ...(confirmedIdentity ? { _releaseLabel: releaseLabel(s) } : {}),
       audioTracks: [],
     });
   });
@@ -282,12 +365,36 @@ async function findTvId(title, year) {
   return exact[0].id;
 }
 
-async function streamForKey(key, force = false) {
+const streamSlot = (key, provider) => provider ? key + '/' + provider : key;
+
+function cachedStream(key, provider = null) {
+  const hit = streamCache.get(streamSlot(key, provider));
+  return hit && Date.now() - hit.at < STREAM_TTL_MS ? hit.raw : null;
+}
+
+function alternateProviders(raw, key) {
+  const expected = expectedImdbIdentity(key);
+  if (!expected || reportedImdbIdentity(raw) !== expected) return [];
+  const exactEpisode = parseStreamId(key).season != null;
+  const maximum = exactEpisode ? MAX_EPISODE_ALTERNATES : MAX_ALTERNATES;
+  const announced = Array.isArray(raw.alternates) ? raw.alternates : [];
+  const backups = exactEpisode && BASE === DEFAULT_BASE ? EPISODE_PROVIDER_POOL : [];
+  return [...new Set([...announced, ...backups].filter((provider) => typeof provider === 'string'
+    && /^[a-z][a-z0-9_-]{0,29}$/.test(provider) && provider !== raw.provider))].slice(0, maximum);
+}
+
+function cachedSourcesForKey(key) {
+  const primary = cachedStream(key);
+  return [...mapSources(primary, key), ...alternateProviders(primary, key).flatMap((provider) =>
+    mapSources(cachedStream(key, provider), key, provider))];
+}
+
+async function streamForKey(key, force = false, provider = null) {
   const parsed = parseStreamId(key);
   if (!parsed || !parsed.id) return null;
-  const hit = streamCache.get(key);
-  if (!force && hit && Date.now() - hit.at < STREAM_TTL_MS) {
-    return { raw: hit.raw, key, type: parsed.season == null ? 'movie' : 'tv', season: parsed.season, episode: parsed.episode };
+  const hit = cachedStream(key, provider);
+  if (!force && hit) {
+    return { raw: hit, key, type: parsed.season == null ? 'movie' : 'tv', season: parsed.season, episode: parsed.episode };
   }
   const type = parsed.season == null ? 'movie' : 'tv';
   let id = parsed.id;
@@ -299,14 +406,29 @@ async function streamForKey(key, force = false) {
     id = await findTvId(info.title, info.year);
     if (id == null) return null;
   }
-  const params = { type, id };
+  const params = { type, id, provider };
   if (type === 'tv') {
     params.season = season;
     params.episode = episode;
   }
-  const raw = await api('/api/stream', params);
+  const slot = streamSlot(key, provider);
+  let request = streamRequests.get(slot);
+  if (!request) {
+    const timeout = provider
+      ? (type === 'tv' ? EPISODE_ALTERNATE_TIMEOUT_MS : ALTERNATE_TIMEOUT_MS)
+      : undefined;
+    request = api('/api/stream', params, timeout)
+      .finally(() => streamRequests.delete(slot));
+    streamRequests.set(slot, request);
+  }
+  const raw = await request;
+  const expectedIdentity = expectedImdbIdentity(key);
+  const reportedIdentity = reportedImdbIdentity(raw);
+  if (provider ? (!expectedIdentity || reportedIdentity !== expectedIdentity || raw?.provider !== provider)
+    : (expectedIdentity && reportedIdentity && expectedIdentity !== reportedIdentity)) return null;
   if (raw && raw.success !== false) {
-    streamCache.set(key, { raw, at: Date.now() });
+    streamCache.set(slot, { raw, at: Date.now() });
+    bounded(streamCache);
   }
   return { raw, key, type, season, episode };
 }
@@ -316,6 +438,7 @@ async function streamForItem(item) {
   if (!spec) return null;
   if (item.title) {
     titleCache.set(spec.base, { title: item.title, year: item.year, type: item.type });
+    bounded(titleCache);
   }
   return streamForKey(spec.key, false);
 }
@@ -325,27 +448,44 @@ function sourcesForItem(item) {
   if (!spec) return [];
   if (item.title) {
     titleCache.set(spec.base, { title: item.title, year: item.year, type: item.type });
+    bounded(titleCache);
   }
-  const hit = streamCache.get(spec.key);
-  if (hit && Date.now() - hit.at < STREAM_TTL_MS) {
-    return mapSources(hit.raw, spec.key);
-  }
+  const keys = [spec.key, spec.type === 'movie' && movieAlias(spec.key)].filter(Boolean);
+  const sources = keys.flatMap(cachedSourcesForKey);
+  if (sources.length) return sources;
   // `sources()` runs under a small cache budget. Fetch in the background and let the detail route's
   // `fetchStreams()` spend the real round trip.
-  bgAsk(() => streamForItem(item), item.identity);
+  bgAsk(() => streamForItem(item), spec.key);
   return [];
 }
 
-async function fetchForIdentity(streamId) {
+async function fetchForKey(streamId) {
   const parsed = parseStreamId(streamId);
   if (!parsed || !parsed.id) return [];
-  const hit = streamCache.get(streamId);
-  if (hit && Date.now() - hit.at < STREAM_TTL_MS) {
-    return mapSources(hit.raw, streamId);
+  const got = await streamForKey(streamId);
+  await Promise.allSettled(alternateProviders(got?.raw, streamId).map((provider) =>
+    streamForKey(streamId, false, provider)));
+  return cachedSourcesForKey(streamId);
+}
+
+async function fetchForIdentity(streamId) {
+  const episode = parseStreamId(streamId);
+  if (episode.season != null) {
+    return fetchForKey(streamKeyForItem({ identity: streamId, type: 'series' }).key);
   }
-  const got = await streamForKey(streamId, true);
-  if (!got || !got.raw) return [];
-  return mapSources(got.raw, streamId);
+  const alternate = movieAlias(streamId);
+  if (!alternate) return fetchForKey(streamId);
+  // Aliases can publish different playable renditions. Fetch them together and retain whatever
+  // responds within the Hub's budget, including the numeric route when IMDb answers first.
+  const keys = [alternate, streamId];
+  const jobs = keys.map((key) => fetchForKey(key).catch(() => []));
+  let timer;
+  await Promise.race([
+    Promise.all(jobs),
+    new Promise((resolve) => { timer = setTimeout(resolve, 2400); }),
+  ]);
+  clearTimeout(timer);
+  return keys.flatMap(cachedSourcesForKey);
 }
 
 async function metaForFramextv(id, hint) {
@@ -364,6 +504,7 @@ async function metaForFramextv(id, hint) {
   if (!raw || raw.success === false) return null;
   const item = mapMeta(raw, 'framextv:' + id, wantType);
   titleCache.set('framextv:' + id, { title: item.title, year: item.year, type: item.type });
+  bounded(titleCache);
   if (item.type === 'series') {
     const seasonList = Array.isArray(raw.seasons) ? raw.seasons : [];
     const episodes = [];
@@ -396,7 +537,7 @@ async function catalogPage(catalogId, extra = {}) {
   const key = catalogId + ':' + page + ':' + String(extra.search || '');
   const hit = catalogCache.get(key);
   if (hit && Date.now() - hit.at < CATALOG_TTL_MS) {
-    return Number.isFinite(limit) ? hit.body.slice(0, limit) : hit.body;
+    return catalogItems(hit.body, limit);
   }
   let path = '/api/trending';
   if (catalogId === 'framextv-movies') path = '/api/movies';
@@ -411,8 +552,14 @@ async function catalogPage(catalogId, extra = {}) {
   if (catalogId === 'framextv-search' && !String(extra.search || '').trim()) return [];
   const res = await api(path, params);
   if (!res || res.success === false) return [];
-  const items = (Array.isArray(res.results) ? res.results : []).map(mapCatalogItem).filter(Boolean);
-  catalogCache.set(key, { body: items, at: Date.now() });
+  const results = Array.isArray(res.results) ? res.results : [];
+  catalogCache.set(key, { body: results, at: Date.now() });
+  bounded(catalogCache);
+  return catalogItems(results, limit);
+}
+
+function catalogItems(results, limit) {
+  const items = results.map(mapCatalogItem).filter(Boolean);
   return Number.isFinite(limit) ? items.slice(0, limit) : items;
 }
 
@@ -425,19 +572,31 @@ function parseExpiry(url) {
   return Number.isFinite(n) ? (n > 1e12 ? n : n * 1000) : null;
 }
 
-async function play(identity, source) {
+async function play(identity, source, { cached = false } = {}) {
   const streamId = String((source && source._streamKey) || identity || '');
-  const got = await streamForKey(streamId, true);
+  const provider = source?._framexProvider || null;
+  const got = await streamForKey(streamId, !cached, provider);
   if (!got || !got.raw) return null;
   const list = Array.isArray(got.raw.sources) ? got.raw.sources : [];
-  let raw = source && Number.isInteger(source._rawIndex) ? list[source._rawIndex] : null;
-  if (!raw) raw = list.find((s) => s && s.url === source._url) || list[0];
+  let raw = source ? list.find((s) => s && s.url === source._url) : list[0];
+  if (!raw && source?._renditionKey) {
+    const matches = list.filter((s) => s && renditionKey(s) === source._renditionKey);
+    if (matches.length === 1) raw = matches[0];
+  }
+  if (!raw && source && !source._renditionKey && Number.isInteger(source._rawIndex)) raw = list[source._rawIndex];
   if (!raw || !raw.url) return null;
+  if (source && source._releaseLabel !== undefined) {
+    const expectedIdentity = expectedImdbIdentity(streamId);
+    if (!expectedIdentity || reportedImdbIdentity(got.raw) !== expectedIdentity) return null;
+    if (releaseLabel(raw) !== source._releaseLabel) return null;
+  }
+  const expiresAt = parseExpiry(raw.url);
+  if (cached && expiresAt && expiresAt <= Date.now() + 10000) return play(identity, source);
   return {
     url: raw.url,
     headers: {},
     kind: raw.type === 'hls' ? 'hls' : 'http',
-    expiresAt: parseExpiry(raw.url),
+    expiresAt,
   };
 }
 
@@ -520,7 +679,9 @@ module.exports = {
       const raw = await api('/api/movies/' + encodeURIComponent(id));
       if (!raw || raw.success === false) return null;
       const item = mapMeta(raw, 'imdb:' + id, 'movie');
+      if (raw.type === 'movie') rememberMovieAlias(raw.id, id);
       titleCache.set('imdb:' + id, { title: item.title, year: item.year, type: item.type });
+      bounded(titleCache);
       return item;
     }
     return null;
@@ -531,12 +692,16 @@ module.exports = {
     return sourcesForItem(item);
   },
 
+  refreshStreamsOnResolve: true,
+  // An exact TV episode can require the primary lookup followed by announced alternates in parallel.
+  episodeStreamBudgetMs: EPISODE_STREAM_BUDGET_MS,
+
   async fetchStreams(streamId) {
     return fetchForIdentity(streamId);
   },
 
-  async play(identity, source) {
-    return play(identity, source);
+  async play(identity, source, options) {
+    return play(identity, source, options);
   },
 
   async sourceTarget(identity, source) {

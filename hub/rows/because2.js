@@ -20,7 +20,7 @@ module.exports = {
   card: 'poster',
   order: 13,
   scope: 'all',
-  max: 18,
+  max: 26,
 
   async label(ctx) {
     const seeds = await hooks.recentTitles(ctx, 2);

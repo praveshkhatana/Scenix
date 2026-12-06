@@ -36,23 +36,18 @@ import org.json.JSONObject
  *    by pressing LEFT/RIGHT on the one that is highlighted, added from the wall, and taken out again;
  *    one switch decides whether the rest of the wall stays on Live TV or only the lineup does.
  *
- * The list comes from `/app/v1/live/channels` — the same list the player's zap ring walks, so a channel
- * the manager offers is always a channel the remote can reach. The lineup is written to the profile's
- * prefs (`live.only` / `live.order`), never to the household's settings, which is what makes it one
- * person's choice rather than the house's. On a hub too old for that route the screen falls back to
- * `live.channels` in `/app/v1/settings`, which is the household's own playlist selection.
+ * The profile's watchable channels and editable lineup come from `/app/v1/live/channels`.
+ * Personal ordering and visibility use the same profile preference on every screen and in the zap ring.
  */
 class LiveChannelsActivity : Activity() {
 
-    private enum class Mode { WALL, LINEUP }
+    private enum class Mode { WALL, LINEUP, ADD }
 
     private lateinit var app: AppContext
     private lateinit var profileId: String
     private lateinit var grid: RecyclerView
     private lateinit var status: TextView
     private var wall: LiveWall? = null
-    // A hub with no /app/v1/live/channels route: the household playlist's published channels.
-    private var channels: JSONArray? = null
     private var only: MutableList<String> = ArrayList()
     private var order: MutableList<String> = ArrayList()
     private var mode = Mode.WALL
@@ -225,43 +220,19 @@ class LiveChannelsActivity : Activity() {
         paint()
     }
 
-    private fun load() {
+    private fun load(focusId: String? = null) {
         status.text = "Reading channels…"
-        var pending = 2
-        fun done() {
-            pending--
-            if (pending == 0) { status.text = ""; paint() }
-        }
-        // One source for the wall and the player's zap ring. `liveChannels` carries the profile's rules,
-        // lineup, numbers, health and what is on now; an older hub 404s and the settings list is used.
-        api.liveChannels(profileId) { w, error ->
+        api.liveChannels(profileId, manage = true) { next, error ->
             if (isFinishing || isDestroyed) return@liveChannels
-            if (w != null && w.channels.isNotEmpty()) {
-                wall = w
-                only = w.only.toMutableList()
-                order = w.order.toMutableList()
-            } else if (error != null) {
-                status.text = error
+            if (next == null) {
+                status.text = error ?: "The Hub did not send this profile’s Live TV lineup"
+                return@liveChannels
             }
-            done()
+            wall = next
+            only = next.only.toMutableList()
+            order = next.order.toMutableList()
+            paint(focusId = focusId)
         }
-        api.settings { root, error ->
-            if (isFinishing || isDestroyed) return@settings
-            channels = root?.optJSONObject("live")?.optJSONArray("channels")
-            if (channels == null && error != null && wall == null) status.text = error
-            done()
-        }
-        api.prefs(profileId) { p, _ ->
-            if (isFinishing || isDestroyed) return@prefs
-            val live = p?.optJSONObject("live")
-            if (wall == null) {
-                only = ids(live?.optJSONArray("only"))
-                order = ids(live?.optJSONArray("order"))
-            }
-            done()
-        }
-        // Three answers, one repaint; keep the counter honest when the wall route is missing.
-        pending = 3
     }
 
     private fun ids(arr: JSONArray?): MutableList<String> {
@@ -286,34 +257,15 @@ class LiveChannelsActivity : Activity() {
         val now: String,
     )
 
-    /** The channels this screen can show, in the order the hub says the remote walks them. */
+    /** The filtered list is the zap order. The add mode can choose any eligible channel. */
     private fun entries(): List<Entry> {
-        val w = wall
-        if (w != null) {
-            return w.channels.map {
-                Entry(it.identity, it.name, it.group, it.logo, it.number, it.health, it.error, it.now)
-            }
+        val current = wall ?: return emptyList()
+        val source = when (mode) {
+            Mode.WALL -> current.channels
+            Mode.LINEUP -> current.editable
+            Mode.ADD -> current.editable.filterNot { it.identity in order || it.identity in current.hidden }
         }
-        val src = channels ?: return emptyList()
-        val out = ArrayList<Entry>(src.length())
-        for (i in 0 until src.length()) {
-            val ch = src.optJSONObject(i) ?: continue
-            val id = ch.optString("identity")
-            if (id.isBlank() || ch.optBoolean("enabled", true).not()) continue
-            out.add(
-                Entry(
-                    identity = id,
-                    name = ch.optString("name"),
-                    group = ch.optString("group"),
-                    logo = ch.optString("logo"),
-                    number = ch.optInt("number", 0),
-                    health = ch.optString("health", "unknown"),
-                    error = ch.optString("error"),
-                    now = ch.optJSONObject("now")?.optString("title").orEmpty(),
-                )
-            )
-        }
-        return out
+        return source.map { Entry(it.identity, it.name, it.group, it.logo, it.number, it.health, it.error, it.now) }
     }
 
     private fun byId(list: List<Entry>): Map<String, Entry> = list.associateBy { it.identity }
@@ -333,11 +285,11 @@ class LiveChannelsActivity : Activity() {
 
     private fun paint(focusAt: Int = -1, focusId: String? = null) {
         val all = entries()
-        if (all.isEmpty()) {
+        if (all.isEmpty() && mode != Mode.LINEUP) {
             val why = wall?.wallError.orEmpty()
             status.text = when {
                 why.isNotBlank() -> "The hub could not read its channels: $why"
-                channels == null && wall == null -> "The hub sent no channels"
+                mode == Mode.ADD -> "All available channels are already in your lineup"
                 else -> "No channels are available to this profile"
             }
             grid.adapter = null
@@ -350,7 +302,8 @@ class LiveChannelsActivity : Activity() {
         } else {
             grid.layoutManager = GridLayoutManager(this, 6)
             grid.adapter = WallAdapter(filtered(all))
-            paintWallStatus(all)
+            if (mode == Mode.ADD) status.text = "Choose a channel to add to your lineup"
+            else paintWallStatus(all)
         }
         val at = when {
             focusId != null -> {
@@ -414,6 +367,12 @@ class LiveChannelsActivity : Activity() {
     private fun chan(n: Int): String = "$n ${if (n == 1) "channel" else "channels"}"
 
     private fun tune(e: Entry) {
+        if (mode == Mode.ADD) {
+            mode = Mode.LINEUP
+            paintModeChips()
+            addChannel(e.identity)
+            return
+        }
         startActivity(
             Intent(this, PlayerActivity::class.java)
                 .putExtra(PlayerActivity.EXTRA_PROFILE, profileId)
@@ -482,19 +441,12 @@ class LiveChannelsActivity : Activity() {
                 status.text = error
                 return@savePrefs
             }
-            val l = p?.optJSONObject("live")
-            if (wall == null) {
-                only = ids(l?.optJSONArray("only"))
-                order = ids(l?.optJSONArray("order"))
+            val live = p?.optJSONObject("live")
+            if (live != null) {
+                only = ids(live.optJSONArray("only"))
+                order = ids(live.optJSONArray("order"))
             }
-            if (mode == Mode.LINEUP) {
-                // Keep the viewer on the channel they moved: a list that jumps back to the top on every
-                // change cannot be reordered at all.
-                paint(focusId = focusId)
-            } else {
-                paint()
-            }
-            status.postDelayed({ if (!isFinishing) status.text = "" }, 2500)
+            load(focusId)
         }
     }
 
@@ -539,7 +491,7 @@ class LiveChannelsActivity : Activity() {
                 onClick = {
                     when {
                         holder.header == Header.TOGGLE -> setLineupOnly(!lineupOn())
-                        holder.header == Header.ADD -> setMode(Mode.WALL)
+                        holder.header == Header.ADD -> setMode(Mode.ADD)
                         else -> holder.item?.let { tune(it) }
                     }
                 },
@@ -787,6 +739,10 @@ class LiveChannelsActivity : Activity() {
     }
 
     private fun showActions(e: Entry) {
+        if (mode == Mode.ADD) {
+            tune(e)
+            return
+        }
         val inLineup = e.identity in order
         val options = ArrayList<Pair<String, String>>()
         options.add("tune" to "Watch ${e.name}")
@@ -852,6 +808,7 @@ class LiveChannelsActivity : Activity() {
 
     override fun onBackPressed() {
         if (picker != null) { closePicker(); return }
+        if (mode == Mode.ADD) { setMode(Mode.LINEUP); return }
         super.onBackPressed()
     }
 

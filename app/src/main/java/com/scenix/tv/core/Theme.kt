@@ -124,7 +124,24 @@ class Theme private constructor(
     /** The keyline's weight. Packs that measured a heavier reference edge raise it; the rest keep 2. */
     val focusKeylinePx get() = px(focus.optDouble("keylineWidth", 2.0).toFloat())
 
-    /** The shelf tile spec from `cards.poster` (width, height in device px); aspect is height/width. */
+    /** ScenixTube artwork grows with the same canvas scale as every other shelf. */
+    fun tubeTilePx(screenWidthPx: Int, widthLimit: Int = screenWidthPx): Pair<Int, Int> {
+        val card = root.optJSONObject("cards")?.optJSONObject("tube")
+        val across = (card?.optInt("across", 5) ?: 5).coerceIn(3, 8)
+        val gutterToken = spacing.optDouble("gutter", 64.0)
+        val gapToken = spacing.optDouble("tubeCardGap", 24.0)
+        val fallback = (canvasWidth - 2 * gutterToken - across * gapToken) / across
+        val width = (card?.optDouble("width", 0.0) ?: 0.0)
+            .takeIf { it.isFinite() && it > 0.0 } ?: fallback
+        val aspect = (card?.optDouble("aspect", 9.0 / 16.0) ?: 9.0 / 16.0)
+            .takeIf { it.isFinite() && it in 0.25..2.0 } ?: 9.0 / 16.0
+        val rowWidth = (screenWidthPx - 2 * gutter - tubeTileGapPx()).coerceAtLeast(1)
+        return TubeCardLayout.scaledSize(width.coerceAtLeast(160.0), aspect, scale, minOf(widthLimit, rowWidth))
+    }
+
+    fun tubeTileGapPx(): Int = space("tubeCardGap", 24f)
+
+    /** The shelf tile spec from `cards.poster`; aspect is height/width. */
     fun posterTilePx(): Pair<Int, Int> {
         val c = root.optJSONObject("cards")?.optJSONObject("poster")
         val w = (c?.optDouble("width", 280.0) ?: 280.0).toFloat()
@@ -231,6 +248,11 @@ class Theme private constructor(
     val playerForwardBufferMs get() = player.optInt("forwardBufferMs", 120_000)
     val playerMinBufferMs get() = player.optInt("minBufferMs", 15_000)
     val playerPlaybackBufferMs get() = player.optInt("playbackBufferMs", 5_000)
+    // Live-edge cushions: third-party CDN segment writers drift, so the player sits 60 s behind the
+    // live edge and catches up at up to 1.12× instead of starving off a stale playlist.
+    val playerLiveTargetMs get() = player.optInt("liveTargetMs", 60_000)
+    val playerLiveMaxOffsetMs get() = player.optInt("liveMaxOffsetMs", 90_000)
+    val playerLiveMaxSpeed get() = player.optDouble("liveMaxSpeed", 1.12) ?: 1.12
     val playerMinWidth get() = player.optInt("minVideoWidth", 320)
     val playerMinHeight get() = player.optInt("minVideoHeight", 180)
     val seekBackMs get() = player.optInt("seekBackMs", 10_000)
@@ -249,9 +271,9 @@ class Theme private constructor(
         /**
          * The pack a device falls back to when its saved theme is not shipped any more. Packs come
          * and go — a household left holding a retired id must land on a real look, not a half-loaded
-         * one — so one id owns that answer and every fallback reads it.
+         * one — so one id owns that answer and every fallback reads it. PS5 is the default.
          */
-        const val DEFAULT_ID = "scenix-apple"
+        const val DEFAULT_ID = "scenix-ps5"
 
         /**
          * One selectable theme. Curated packs come from assets/themes.json; an INSTALLED pack is a
@@ -301,7 +323,7 @@ class Theme private constructor(
             val all = catalog(assets)
             // The Clean pack was retired in favour of Glass. A device still holding its id lands on
             // the pack that replaced it instead of silently reverting to Apple.
-            if (id == "scenix-clean") all.firstOrNull { it.id == "scenix-glass" }?.let { return it.asset }
+            if (id == "scenix-clean") all.firstOrNull { it.id == "scenix-ps5" }?.let { return it.asset }
             return all.firstOrNull { it.id == id }?.asset
                 ?: all.firstOrNull { it.id == DEFAULT_ID }?.asset
                 ?: ASSET
@@ -338,7 +360,7 @@ class Theme private constructor(
 
         fun assetFor(context: android.content.Context, assets: AssetManager, id: String): String {
             val all = catalog(context, assets)
-            if (id == "scenix-clean") all.firstOrNull { it.id == "scenix-glass" }?.let { return it.asset }
+            if (id == "scenix-clean") all.firstOrNull { it.id == "scenix-ps5" }?.let { return it.asset }
             return all.firstOrNull { it.id == id }?.asset ?: ASSET
         }
 

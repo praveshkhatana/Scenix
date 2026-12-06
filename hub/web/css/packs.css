@@ -65,11 +65,11 @@
    frame    editorial: hard square plate, hairline border, always-on caption bar
    ========================================================================== */
 
-:root[data-card="glass"] .cards .card .art {
+:root[data-card="glass"] :is(.cards, .search .grid) .card .art {
   border-radius: calc(18px * var(--s));
   box-shadow: inset 0 0 0 calc(1px * var(--s)) var(--border);
 }
-:root[data-card="glass"] .cards .card .ctitle {
+:root[data-card="glass"] :is(.cards, .search .grid) .card .ctitle {
   left: calc(8px * var(--s)); right: calc(8px * var(--s)); bottom: calc(8px * var(--s));
   border-radius: calc(10px * var(--s));
   background: rgba(7,11,18,.72);
@@ -79,11 +79,11 @@
   left: calc(20px * var(--s)); right: calc(20px * var(--s)); bottom: calc(18px * var(--s));
 }
 
-:root[data-card="frame"] .cards .card .art {
+:root[data-card="frame"] :is(.cards, .search .grid) .card .art {
   border-radius: 0; background: var(--surface);
   box-shadow: inset 0 0 0 calc(1px * var(--s)) var(--line);
 }
-:root[data-card="frame"] .cards .card .ctitle {
+:root[data-card="frame"] :is(.cards, .search .grid) .card .ctitle {
   left: 0; right: 0; bottom: 0; opacity: 1; transform: none;
   background: var(--surface);
   border-top: calc(1px * var(--s)) solid var(--line);
@@ -179,14 +179,23 @@
 }
 
 /* Apple cards: art as a scene still, name always underneath. */
-:root[data-card="below"] .cards .card .art {
+:root[data-card="below"] :is(.cards, .search .grid) .card .art {
   border-radius: var(--r-card);
   box-shadow: 0 calc(12px * var(--s)) calc(30px * var(--s)) rgba(0,0,0,.5);
 }
-:root[data-card="below"] .cards .card .ctitle {
+:root[data-card="below"] :is(.cards, .search .grid) .card .ctitle {
   top: calc(100% + 9px * var(--s)); bottom: auto;
   opacity: 1; transform: none; background: none; padding: 0 calc(2px * var(--s));
   font-size: var(--t-caption); font-weight: 500; line-height: 1.2;
+}
+:root[data-card="below"] :is(.cards, .search .grid) .card > .ctitle {
+  display: block;
+  top: auto;
+  bottom: auto;
+  margin-top: calc(8px * var(--s));
+  max-height: 2.5em;
+  overflow: hidden;
+  color: var(--ink);
 }
 :root[data-card="below"] .cards .card .art.has-logo + .ctitle { display: block; opacity: 1; }
 :root[data-card="below"] .cards .card.foc .ctitle { font-weight: 600; }
@@ -220,16 +229,36 @@
 
 /* Rail badges in the scene pack are dark glass pills, not slabs of brand: the brand is near-white here,
    so a filled badge over near-white art reads as an empty box. The new flag is amber, the score white,
-   live is the pack's own red — the same three marks the television's rails carry. */
-:root[data-card="below"] .badge {
+   live is the pack's own red — the same three marks the television's rails carry. Every pack carries
+   the same badge pill: dark glass, white-border hairline, ink text, with the per-badge colour
+   applied on top. */
+:root[data-card="below"] .badge,
+:root[data-card="glass"] .badge,
+:root[data-card="frame"] .badge,
+:root[data-card="overlay"] .badge {
   background: rgba(8, 10, 14, .72); border: calc(1px * var(--s)) solid rgba(255, 255, 255, .16);
   color: var(--ink1); font-weight: 600; -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px);
 }
-:root[data-card="below"] .badge.new { color: var(--kids); }
-:root[data-card="below"] .badge.mt { color: var(--match); }
-:root[data-card="below"] .badge.rate { color: var(--ink); }
-:root[data-card="below"] .badge.live { color: var(--live); }
-:root[data-card="below"] .badge.live i { background: currentColor; }
+:root[data-card="below"] .badge.new,
+:root[data-card="glass"] .badge.new,
+:root[data-card="frame"] .badge.new,
+:root[data-card="overlay"] .badge.new { color: var(--kids); }
+:root[data-card="below"] .badge.mt,
+:root[data-card="glass"] .badge.mt,
+:root[data-card="frame"] .badge.mt,
+:root[data-card="overlay"] .badge.mt { color: var(--match); }
+:root[data-card="below"] .badge.rate,
+:root[data-card="glass"] .badge.rate,
+:root[data-card="frame"] .badge.rate,
+:root[data-card="overlay"] .badge.rate { color: var(--ink); }
+:root[data-card="below"] .badge.live,
+:root[data-card="glass"] .badge.live,
+:root[data-card="frame"] .badge.live,
+:root[data-card="overlay"] .badge.live { color: var(--live); }
+:root[data-card="below"] .badge.live i,
+:root[data-card="glass"] .badge.live i,
+:root[data-card="frame"] .badge.live i,
+:root[data-card="overlay"] .badge.live i { background: currentColor; }
 
 /* The rails hold art only; the name arrives with the focus, the way the television's do. */
 :root[data-card="below"] .cards .card .ctitle { opacity: 0; }
@@ -341,6 +370,10 @@
   inset: 0;
   width: 100%;
   height: 100%;
+  /* The still is decoration inside a plate that already answers to a click. It fills the plate and is
+     painted after the copy, so on a phone - where the art covers everything - it swallowed taps aimed at
+     Trailer and the thumbs next to it. The wash beside it is already inert for the same reason. */
+  pointer-events: none;
 }
 :root[data-web-pack="curated"][data-home-layout="glass"] .feature-art img,
 :root[data-web-pack="curated"][data-home-layout="kids"] .feature-art img { object-fit: cover; }
@@ -359,6 +392,14 @@
   max-width: 72%;
   pointer-events: none;
 }
+/* The text column of a plate is inert so the plate itself reads as one target. That also switched off the
+   verbs living inside it: on the glass and kids plates a mouse or a thumb could not press Trailer, like or
+   dislike at all - only the D-pad ring could reach them, because the focus engine presses the element
+   directly. Text stays inert; the controls answer to a pointer again. */
+.feature-copy .feature-acts,
+.feature-copy .feature-acts > *,
+.feature-play,
+.feature-play * { pointer-events: auto; }
 .feature-title {
   font-size: clamp(20px, calc(34px * var(--s)), 38px);
   font-weight: 800;
@@ -372,6 +413,68 @@
   font-weight: 600;
   line-height: 1.25;
 }
+.feature-copy {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+}
+/* A featured plate is a pitch, not just a poster with a name on it: the score, the names and the clip are
+   what decide a watch. They live in the copy block, so a pack that wants them elsewhere moves the copy
+   block and nothing else. */
+.feature-rating {
+  display: inline-flex;
+  align-items: baseline;
+  gap: calc(6px * var(--s));
+  font-weight: 800;
+}
+.feature-rating b { font-size: clamp(14px, calc(19px * var(--s)), 22px); }
+.feature-rating small { font-size: clamp(10px, var(--t-meta), 14px); font-weight: 500; opacity: .7; }
+.feature-cast {
+  max-width: 88%;
+  overflow: hidden;
+  font-size: clamp(11px, calc(15px * var(--s)), 17px);
+  line-height: 1.3;
+  opacity: .85;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.feature-cast .lbl {
+  margin-right: calc(7px * var(--s));
+  font-size: clamp(9px, calc(11px * var(--s)), 12px);
+  letter-spacing: .07em;
+  text-transform: uppercase;
+  opacity: .65;
+}
+.feature-acts {
+  display: flex;
+  gap: calc(10px * var(--s));
+  align-items: center;
+  margin-top: calc(6px * var(--s));
+  z-index: 3;
+}
+/* A plate draws its art and its lettering as siblings of the row that carries the verbs, and whoever is
+   later in the markup wins the hit test. On a phone the poster fills the plate, so a thumb aimed at
+   Trailer was landing on artwork instead. Flex items take a stacking order without being moved, so the
+   interactive rows simply sit above the plate's own layers: a mouse, a finger and the ring now all reach
+   the same control. */
+.feature-copy > .feature-acts, .feature-acts, .bb-btns, .bb-thumbs, .bb-dots { position: relative; z-index: 3; }
+.feature-acts .r {
+  display: grid;
+  width: calc(44px * var(--s));
+  height: calc(44px * var(--s));
+  place-content: center;
+  border: calc(1px * var(--s)) solid currentColor;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, .28);
+  color: inherit;
+  cursor: pointer;
+  transition: transform var(--focus-ms) ease-out;
+}
+.feature-acts .r .ico { width: calc(21px * var(--s)); height: calc(21px * var(--s)); }
+.feature-acts .r.foc { transform: scale(1.08); }
+.feature-acts .r[aria-pressed="true"] { background: var(--brand); border-color: transparent; color: var(--on-brand, #000); }
+.feature-acts .rate { display: inline-flex; gap: calc(8px * var(--s)); }
+
 .feature-play {
   position: absolute;
   z-index: 3;
@@ -811,6 +914,12 @@
   :root[data-web-pack="curated"][data-theme="scenix-kids"] .feature-hero { margin-top: calc(108px * var(--s)); }
   :root[data-web-pack="curated"][data-theme="scenix-glass"] .feature-copy,
   :root[data-web-pack="curated"][data-theme="scenix-kids"] .feature-copy { max-width: 68%; }
+  /* At phone width the glass hero anchors both its verbs and its Play control to the bottom-left of one short
+     band, so the Play disc lands on top of the trailer button and a thumb aiming for a clip starts playback.
+     Play moves to the right-hand corner and the verbs keep a clear line of their own; nothing is hidden, both
+     stay in the tab order and above the touch floor. */
+  :root[data-web-pack="curated"][data-theme="scenix-glass"] .feature-play { left: auto; right: calc(18px * var(--s)); }
+  :root[data-web-pack="curated"][data-theme="scenix-glass"] .feature-acts { padding-right: calc(96px * var(--s)); }
   :root[data-web-pack="curated"][data-theme="scenix-ps5"] .bb-thumbs { display: none; }
   :root[data-web-pack="curated"][data-theme="scenix-ps5"] .billboard .bb { bottom: calc(50px * var(--s)); }
   .screen.home[data-home-hero="focused-hub"] .home-billboard .bb-thumbs { display: none; }
@@ -975,9 +1084,284 @@
   }
   .screen.home[data-home-navigation="none"] .home-owned-brand,
   .screen.home[data-home-navigation="none"] .home-owned-profile-name { display: none; }
-  .screen.home[data-home-navigation="none"] .home-owned-sections { max-width: none; }
+  /* The wordmark is hidden at phone width, which used to slide every item one track left: the section
+     strip took the first column's max-content width and ran underneath the household controls, so "Games"
+     sat behind the profile face and a thumb tapped whichever happened to be on top. With the brand gone
+     there are exactly two columns, and each half of the header is told which one it owns. The strip keeps
+     its own scroll, so a phone can reach every destination without any of them hiding. */
+  .screen.home[data-home-navigation="none"] .home-owned-nav { grid-template-columns: minmax(0, 1fr) auto; }
+  .screen.home[data-home-navigation="none"] .home-owned-sections {
+    grid-column: 1; max-width: none; min-width: 0; overflow-x: auto;
+  }
+  .screen.home[data-home-navigation="none"] .home-owned-utilities { grid-column: 2; }
   .screen.home[data-home-navigation="none"] .home-owned-section { flex: none; }
   .screen.home[data-home-navigation="none"] .feature-hero { margin-top: calc(18px * var(--s)); }
   .screen.home[data-home-navigation="utility"] .home-owned-nav { min-height: calc(122px * var(--s)); }
   .screen.home[data-home-navigation="utility"] .home-owned-section { padding-inline: calc(10px * var(--s)); }
+}
+
+/*
+  Scene's navigation is authored as a TV object: one centred pill, `top: calc(20px * var(--s))`,
+  `white-space: nowrap`, sized by its contents. On a phone the contents are wider than the viewport, so the
+  pill runs off both edges — the last tab sits past the right edge with nothing to scroll it into view — and
+  `top: 20px * var(--s)` puts it under the status bar of a device whose page asks for `viewport-fit=cover`.
+  The pill stays a pill; it stops being wider than the screen and it clears the safe area. Width-gated, so a
+  television keeps the centred geometry the prototype specified.
+*/
+@media (max-width: 900px) {
+  :root[data-web-pack="curated"][data-theme="scenix-scene"] .nav {
+    top: calc(env(safe-area-inset-top, 0px) + 6px);
+    left: var(--gutter); right: var(--gutter);
+    transform: none; width: auto; max-width: none;
+  }
+  /* The pill's own row of tabs becomes the scroller, which is what the shell already does for the bar;
+     without it the tabs past the pill's right edge cannot be reached by thumb. */
+  :root[data-web-pack="curated"][data-theme="scenix-scene"] .nav-items {
+    scrollbar-width: none; -webkit-overflow-scrolling: touch;
+  }
+}
+
+/* ===========================================================================
+   A phone's section rail is a bar, so each pack keeps its own bar grammar on it
+
+   Settings on a phone is one horizontal strip of section pills under the top bar. Before this, that strip
+   was painted by the shell alone: a literal near-black band with hairline pills and a brand-blue plate on
+   the selected one, identically in every pack — which flattened five packs into one look exactly where the
+   owner looks most (his own words: har ek theme ka apna bar/navigation style). The rules below do not invent
+   a new look; they restate, for the rail, the bar grammar each pack already owns above (see each pack's own
+   `.nav` / `.nav-item` rules) and use the same tokens those rules use. scenix-dark and scenix-ember have no
+   bar block of their own — their television chips are a plain brand plate — so they keep the token defaults
+   screens.css gives them and are deliberately left un-overridden here.
+   ========================================================================== */
+@media (pointer: coarse) and (max-width: 760px) {
+  /* Console rail: the bar is a scrim falling away into the page, tabs are flat until lit, and the lit tab
+     takes the pack's chip plate in near-white ink — never a filled brand key. */
+  :root[data-web-pack="curated"][data-theme="scenix-ps5"] .settings-rail {
+    background: linear-gradient(180deg,
+      var(--theme-color-scrim-ink, var(--scrim)) 0%,
+      color-mix(in srgb, var(--theme-color-scrim-mid, var(--scrim)) 92%, transparent) 100%);
+    border-bottom: 1px solid var(--theme-color-list-stroke, transparent);
+  }
+  :root[data-web-pack="curated"][data-theme="scenix-ps5"] .settings-rail .sitem {
+    background: transparent; border-color: transparent;
+    color: var(--theme-color-nav-idle, var(--ink2));
+    border-radius: var(--r-badge);
+  }
+  :root[data-web-pack="curated"][data-theme="scenix-ps5"] .settings-rail .sitem.on {
+    background: var(--theme-color-chip-bg, var(--surface2));
+    color: var(--theme-color-ink1, var(--ink1));
+  }
+
+  /* Kids: the bar is a solid black capsule floating on a yellow sheet, names sit on it in white and the
+     selected one turns the sheet's own yellow. Nothing about that reads as any other pack, so the section
+     strip takes the same plate and the same inversion instead of a tinted band. */
+  :root[data-web-pack="curated"][data-theme="scenix-kids"] .settings-rail {
+    background: var(--theme-color-pill, var(--brand));
+    border-bottom: 1px solid transparent;
+    backdrop-filter: none; -webkit-backdrop-filter: none;
+  }
+  :root[data-web-pack="curated"][data-theme="scenix-kids"] .settings-rail .sitem {
+    background: transparent; border-color: transparent;
+    color: var(--theme-color-key-ink, var(--ink1));
+    font-weight: 700;
+  }
+  :root[data-web-pack="curated"][data-theme="scenix-kids"] .settings-rail .sitem.on {
+    background: transparent;
+    color: var(--theme-color-stage-sheet, var(--bg));
+    font-weight: 800;
+  }
+
+  /* Two packs park their bar lower or taller than --nav-h, so everything that hangs beneath the bar has to be
+     measured from that pack's own bar bottom. js/app.css publishes --chrome-top for the standard bar; these are
+     the same arithmetic with each pack's own numbers (measured at 390 CSS px: kids bar bottom 81, scene 61). */
+  :root[data-web-pack="curated"][data-theme="scenix-kids"] {
+    --chrome-top: calc(24px * var(--s) + var(--theme-space-kids-nav-h, var(--nav-h)) + var(--safe-top));
+  }
+  :root[data-nav="pill"] {
+    --chrome-top: calc(32px * var(--s) + var(--touch-min, var(--nav-h)) + var(--safe-top));
+  }
+
+  /* scenix-dark and scenix-ember have no bar block of their own — their television chips are the pack's brand
+     key with whatever ink js/theme.js picks for it — so the phone keeps that grammar untouched. One exception,
+     and it is ink only: a white label on scenix-ember's amber key measures 2.15:1, and this pack already
+     carries a dark ink meant for light plates (hdInk #140D08), which reads at 7.6:1 on the same key.
+     scenix-dark's red key holds white at 4.79:1 and is left exactly as it was. */
+  :root[data-web-pack="curated"][data-theme="scenix-ember"] .settings-rail .sitem.on {
+    color: var(--theme-color-hd-ink, var(--ink));
+  }
+
+  /* Scene (the centred capsule): a translucent slate plate with names at three-quarters white, and the lit
+     section turns into the pack's single light chip — the same inversion its bar uses. */
+  :root[data-nav="pill"] .settings-rail {
+    background: rgba(40, 44, 52, .78);
+    border-bottom: calc(1px * var(--s)) solid rgba(255, 255, 255, .08);
+  }
+  :root[data-nav="pill"] .settings-rail .sitem {
+    background: transparent; border-color: transparent;
+    color: rgba(255, 255, 255, .72); font-weight: 500;
+  }
+  :root[data-nav="pill"] .settings-rail .sitem.on {
+    background: #f2f3f5; color: #111; font-weight: 600;
+  }
+
+  /* Glass: everything floats on a blurred scrim with a rim of light, so the strip is that scrim and the lit
+     section is the pill-active surface with the glass ink — not a brand key. */
+  :root[data-web-pack="curated"][data-theme="scenix-glass"] .settings-rail {
+    background: color-mix(in srgb, var(--theme-color-scrim, var(--surface)) 82%, transparent);
+    border-bottom: calc(1px * var(--s)) solid var(--theme-color-glass-rim, var(--theme-color-list-stroke, var(--border)));
+    backdrop-filter: blur(24px); -webkit-backdrop-filter: blur(24px);
+  }
+  :root[data-web-pack="curated"][data-theme="scenix-glass"] .settings-rail .sitem {
+    background: var(--theme-color-glass-chip, var(--theme-color-chip-bg, transparent));
+    border-color: var(--theme-color-glass-line, transparent);
+  }
+  :root[data-web-pack="curated"][data-theme="scenix-glass"] .settings-rail .sitem.on {
+    background: var(--theme-color-pill-active, var(--surface2));
+    color: var(--theme-color-seg-ink, var(--ink1));
+  }
+}
+
+/* The focused detail surface uses the console's fact columns and separate action plate. */
+.detail[data-detail-layout="console"] .detail-hero::after {
+  content: "";
+  position: absolute;
+  inset: var(--nav-h) auto 0 58%;
+  width: 1px;
+  background: var(--theme-color-list-stroke, var(--line));
+}
+
+.detail[data-detail-layout="console"] .detail-hero .scrim {
+  background:
+    linear-gradient(90deg, var(--theme-color-scrim-ink, var(--scrim)), var(--theme-color-scrim-mid, var(--scrim)) 51%, transparent 95%),
+    linear-gradient(0deg, var(--bg), transparent 64%);
+}
+
+.detail[data-detail-layout="console"] .detail-hero .dh {
+  right: calc(42% + var(--gutter));
+}
+
+.detail[data-detail-layout="console"] .detail-hero .dh h1 {
+  font-size: clamp(27px, 4vw, var(--t-h1));
+}
+
+.detail-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--gap);
+  margin: 0 0 calc(20px * var(--s));
+}
+
+.detail-facts > div {
+  display: grid;
+  gap: 5px;
+}
+
+.detail-facts dt {
+  color: var(--ink2);
+  font-size: var(--t-meta);
+}
+
+.detail-facts dd {
+  margin: 0;
+  color: var(--ink);
+  font-size: var(--t-button);
+  font-weight: 700;
+}
+
+.detail-command {
+  position: absolute;
+  inset: auto var(--gutter) calc(64px * var(--s)) calc(58% + var(--gutter));
+  z-index: 5;
+  padding: clamp(12px, 2vw, 30px);
+  border: 1px solid var(--theme-color-list-stroke, var(--line));
+  border-radius: var(--r-card);
+  background: color-mix(in srgb, var(--surface) 80%, transparent);
+}
+
+.detail-command .detail-actions {
+  gap: calc(12px * var(--s));
+}
+
+.detail-command .detail-actions .btn {
+  min-width: 0;
+  min-height: var(--touch-min, 44px);
+  border-radius: var(--r-card);
+}
+
+.detail-command .detail-actions [data-act="play"] {
+  flex: 1 0 100%;
+  justify-content: center;
+}
+
+.detail-command .resume-line {
+  margin: 12px 0 0;
+  max-width: none;
+  width: 100%;
+}
+
+@media (max-width: 760px) {
+  .screen.detail:not([data-detail-layout="split"]) .detail-hero {
+    display: grid;
+    height: auto;
+    min-height: clamp(220px, 42svh, 450px);
+    align-content: end;
+    gap: 12px;
+    padding: calc(var(--nav-h) + 16px) var(--gutter) 20px;
+  }
+
+  .screen.detail:not([data-detail-layout="split"]) .detail-hero.has-art {
+    padding-top: max(calc(var(--nav-h) + 28px), 24vw);
+  }
+
+  .screen.detail:not([data-detail-layout="split"]) .detail-hero .dh {
+    position: relative;
+    inset: auto;
+  }
+
+  .screen.detail .detail-hero .dh .logo {
+    max-height: min(126px, 23vw);
+  }
+
+  .screen.detail[data-detail-layout="console"] .detail-hero::after {
+    display: none;
+  }
+
+  .screen.detail[data-detail-layout="console"] .detail-hero .scrim {
+    background: linear-gradient(0deg, var(--bg) 0%, var(--theme-color-scrim-mid, var(--scrim)) 52%, transparent 100%);
+  }
+
+  .screen.detail[data-detail-layout="console"] .detail-command {
+    position: relative;
+    inset: auto;
+  }
+
+  .screen.detail[data-detail-layout="split"] .detail-hero {
+    height: auto;
+    min-height: clamp(230px, 42svh, 400px);
+    display: grid;
+    align-content: end;
+    padding: calc(var(--nav-h) + 20px) var(--gutter) 24px;
+  }
+
+  .screen.detail[data-detail-layout="split"] .detail-hero:not(.has-poster) .dh,
+  .screen.detail[data-detail-layout="split"] .detail-hero.has-poster .dh {
+    position: relative;
+    inset: auto;
+    padding: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .screen.detail[data-detail-layout="split"] .detail-hero.has-poster {
+    grid-template-columns: clamp(74px, 22vw, 166px) minmax(0, 1fr);
+    align-items: start;
+    column-gap: clamp(12px, 4vw, 30px);
+  }
+
+  .screen.detail[data-detail-layout="split"] .detail-hero.has-poster .dh-poster {
+    position: relative;
+    inset: auto;
+    width: 100%;
+    z-index: 5;
+    border-radius: var(--r-card);
+  }
 }

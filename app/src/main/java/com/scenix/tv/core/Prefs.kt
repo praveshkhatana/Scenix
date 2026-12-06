@@ -3,6 +3,7 @@ package com.scenix.tv.core
 import android.content.Context
 import android.content.SharedPreferences
 import android.util.Log
+import org.json.JSONObject
 
 /**
  * Local persistence for the shell: which backend this TV talks to, and the hub addresses it has
@@ -23,16 +24,52 @@ class Prefs(context: Context) {
     @Volatile private var adminSessionOrigin = ""
     @Volatile private var adminSessionExpiresAt = 0L
 
-    /**
-     * The visual theme's id in assets/themes.json. It is device-local; Settings mirrors only a
-     * theme explicitly declared for both TV and web, so a TV-only layout cannot make another
-     * surface silently fall back to a different look.
-     */
-    // Apple is the product's reference TV treatment.  Existing households keep their explicit
-    // choice, while a new television opens directly into the polished remote-first theme instead
-    // of inheriting the legacy dark pack.
-    fun theme(): String = sp.getString(KEY_THEME, "scenix-apple") ?: "scenix-apple"
+    private fun backendScope(): String = if (standalone()) "standalone" else
+        (hubSelected() ?: hubLastWorking()).orEmpty().trimEnd('/').lowercase()
+
+    /** Profile IDs can repeat on two paired Hubs. Never share personal device caches between them. */
+    fun profileScope(profileId: String): String = "${backendScope()}|$profileId"
+
+    internal fun appearanceProfile() = sp.getString("appearance_profile_${backendScope()}", null)
+    private fun appearanceKey(profileId: String, field: String) = "appearance_${profileScope(profileId)}_$field"
+
+    fun theme(profileId: String? = appearanceProfile()): String {
+        if (!profileId.isNullOrBlank()) {
+            for (field in listOf("tv_theme", "shared_theme")) {
+                sp.getString(appearanceKey(profileId, field), null)?.takeIf(String::isNotBlank)?.let { return it }
+            }
+        }
+        return sp.getString(KEY_THEME, Theme.DEFAULT_ID) ?: Theme.DEFAULT_ID
+    }
+
     fun setTheme(id: String) = sp.edit().putString(KEY_THEME, id.trim()).apply()
+
+    fun setTvTheme(profileId: String, id: String?) = sp.edit().apply {
+        val key = appearanceKey(profileId, "tv_theme")
+        if (id.isNullOrBlank()) remove(key) else putString(key, id.trim())
+    }.apply()
+
+    fun selectAppearanceProfile(profileId: String, appearance: JSONObject? = null) {
+        val edit = sp.edit().putString("appearance_profile_${backendScope()}", profileId)
+        if (appearance != null) writeAppearance(edit, profileId, appearance)
+        edit.apply()
+    }
+
+    /** Profile reads and acknowledged writes supply the whole appearance block. */
+    fun cacheAppearance(profileId: String, appearance: JSONObject) {
+        val edit = sp.edit()
+        writeAppearance(edit, profileId, appearance)
+        edit.apply()
+    }
+
+    private fun writeAppearance(edit: SharedPreferences.Editor, profileId: String, appearance: JSONObject) {
+        val themeKey = appearanceKey(profileId, "shared_theme")
+        val theme = appearance.optString("theme").trim()
+        if (theme.isBlank()) edit.remove(themeKey) else edit.putString(themeKey, theme)
+        val zoomKey = appearanceKey(profileId, "text_scale")
+        val zoom = appearance.optDouble("textScale", Double.NaN)
+        if (zoom in 1.0..1.5) edit.putFloat(zoomKey, zoom.toFloat()) else edit.remove(zoomKey)
+    }
 
     fun setAdminSession(token: String, origin: String, expiresAt: Long) {
         val cleanToken = token.trim()
@@ -103,6 +140,14 @@ class Prefs(context: Context) {
     // ---- hub -----------------------------------------------------------------------------
     fun hubUrl(fallback: String): String = sp.getString(KEY_HUB, null)?.takeIf { it.isNotBlank() } ?: fallback
     fun setHubUrl(url: String) = sp.edit().putString(KEY_HUB, url.trim()).apply()
+
+    /**
+     * The address a person actually chose, with no default behind it. [hubUrl] answers a household
+     * default when nothing was chosen, which is right for a request and wrong for a question like "did
+     * this viewer select anything at all" — the difference between following a moved hub and choosing a
+     * stranger's machine.
+     */
+    fun hubSelected(): String? = sp.getString(KEY_HUB, null)?.trim()?.trimEnd('/')?.takeIf { it.isNotEmpty() }
 
     /**
      * Every Hub this TV may probe at startup, in trusted order.
@@ -231,13 +276,32 @@ class Prefs(context: Context) {
         sp.edit().putString("mylist_$profileId", arr.toString()).apply()
     }
 
+    fun recentSearches(profileId: String): List<String> {
+        val raw = sp.getString("recent_searches_$profileId", null) ?: return emptyList()
+        val entries = runCatching { org.json.JSONArray(raw) }.getOrNull() ?: return emptyList()
+        return (0 until entries.length()).mapNotNull { entries.optString(it).takeIf(String::isNotBlank) }
+    }
+
+    fun rememberSearch(profileId: String, query: String) {
+        val text = query.trim()
+        if (profileId.isBlank() || text.length < 2) return
+        val recent = listOf(text) + recentSearches(profileId).filterNot { it.equals(text, ignoreCase = true) }
+        sp.edit().putString("recent_searches_$profileId", org.json.JSONArray(recent.take(5)).toString()).apply()
+    }
+
+    fun clearRecentSearches(profileId: String) {
+        sp.edit().remove("recent_searches_$profileId").apply()
+    }
+
     /**
      * An accessibility zoom for bad eyes and far couches: one multiplier over the whole theme, so
      * text, cards, gaps and the hero all grow together instead of the app just shouting in one
      * place. Applied when the theme is next built — changing it offers an immediate relaunch.
      */
-    fun uiZoom(): Float = sp.getFloat("ui_zoom", 1f)
-    fun setUiZoom(f: Float) = sp.edit().putFloat("ui_zoom", f).apply()
+    fun uiZoom(profileId: String? = appearanceProfile()): Float {
+        val legacy = sp.getFloat("ui_zoom", 1f)
+        return if (profileId.isNullOrBlank()) legacy else sp.getFloat(appearanceKey(profileId, "text_scale"), legacy)
+    }
 
     // ---- subtitles ---------------------------------------------------------------------------
     // A television is watched from a couch: the default caption size is comfortable at 100% but too

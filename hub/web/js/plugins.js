@@ -15,10 +15,12 @@
 import { el, clear, posterImg, imageUrl, prefersReducedMotion } from '/ui/js/dom.js';
 import { api } from '/ui/js/api.js';
 import { icon } from '/ui/js/icons.js';
-import { focusable, getFocus } from '/ui/js/focus.js';
+import { focusable, getFocus, onFocus } from '/ui/js/focus.js';
 import { runtime, timeLeft, episodeLabel, langList, since } from '/ui/js/format.js';
-import { inMyList, isKids, session } from '/ui/js/state.js';
+import { inMyList, isKids, listActionLabel, listName, session } from '/ui/js/state.js';
 import { token } from '/ui/js/theme.js';
+import { feature } from '/ui/js/features.js';
+import { scenixButton } from '/ui/js/components/button.js';
 
 export const CARDS = new Map();
 export const ROWS = new Map();
@@ -58,15 +60,16 @@ function badges(item, art) {
   const right = [];
   if (item.live) left.push(el('span', { class: 'badge live' }, 'Live'));
   else if (isNew(item)) left.push(el('span', { class: 'badge new' }, 'New'));
-  // Which deciding fact rides on the art is a token, not a code path: the Scene pack shows the score the
-  // critics gave it, the classic packs show how much of it this hub can play.
-  const rail = String(token('cards', 'railBadge', 'match')).toLowerCase();
-  const score = item.rating && (item.rating.value != null ? item.rating.value : item.rating);
-  if (rail === 'rating' && Number(score) > 0) {
-    right.push(el('span', { class: 'badge rate' }, `★ ${Number(score).toFixed(1)}`));
-  } else if (item.match) {
-    left.push(el('span', { class: 'badge mt' }, `${item.match}%`));
-  }
+  /* Which deciding facts ride on the art is a token, not a code path — but the token may only narrow what
+     the hub already knows, never decide by silence. The old default was `match`: every pack that never
+     mentioned the key lost the critics' score outright, and asking for `rating` lost the match figure.
+     Both facts help someone decide, so both are shown unless a pack switches one off on purpose. */
+  const rail = String(token('cards', 'railBadge', 'both')).toLowerCase();
+  const rating = ratingOf(item);
+  const wantRating = feature('cardRating') && rail !== 'match';
+  const wantMatch = feature('cardMatch') && rail !== 'rating';
+  if (wantRating && rating) right.push(el('span', { class: 'badge rate' }, `★ ${rating.value.toFixed(1)}`));
+  if (wantMatch && Number(item.match) > 0) left.push(el('span', { class: 'badge mt' }, `${item.match}%`));
   if (isKids(session.profile)) right.push(el('span', { class: 'badge kids' }, 'Kids'));
   if (item.maturity) right.push(el('span', { class: 'badge mat' }, item.maturity));
   const tier = token('cards', 'hdBadge', null);
@@ -87,53 +90,192 @@ function metaLine(item) {
   return el('div', { class: 'meta' }, bits);
 }
 
+/** The people the hub names for a title, in the shape the hub sends them (a plain name, or a record). */
+export function castNames(item, max = 3) {
+  const cast = Array.isArray(item && item.cast) ? item.cast : [];
+  const out = [];
+  for (const c of cast) {
+    const name = typeof c === 'string' ? c : ((c && (c.name || c.person)) || '');
+    if (name) out.push(name);
+    if (out.length >= max) break;
+  }
+  return out;
+}
+
+/**
+ * One like/dislike pair, built here so the billboard, the tile and the title page cannot drift into three
+ * different answers. The hub owns the record (`/app/v1/reaction`, per profile), so pressing it on the
+ * television is standing there when the same title is opened in a browser. Pressing the one already
+ * pressed clears it — a viewer can take a like back without hunting for a way to.
+ */
+export function reactionControl(item, { label = 'this title' } = {}) {
+  const read = () => String((item && item.reaction) || 'none').toLowerCase();
+  const wrap = el('div', { class: 'rate', role: 'group', 'aria-label': `Like or dislike ${label}` });
+  const mk = (act, icon_, word) => el('button', {
+    class: `r ${act}`, type: 'button', dataset: { act }, title: `${word} ${label}`, 'aria-label': `${word} ${label}`,
+    'aria-pressed': 'false',
+    onclick: (e) => {
+      e.stopPropagation();
+      const next = read() === act ? 'none' : act;
+      item.reaction = next;                       // optimistic: the page agrees with the finger
+      paint();
+      api.setReaction(session.profile && session.profile.id, item.identity, next).catch(() => {});
+    },
+  }, icon(icon_));
+  const up = mk('like', 'thumbUp', 'Like');
+  const down = mk('dislike', 'thumbDown', 'Dislike');
+  const paint = () => {
+    const now = read();
+    for (const b of [up, down]) b.setAttribute('aria-pressed', now === b.dataset.act ? 'true' : 'false');
+    wrap.classList.toggle('on', now !== 'none');
+    wrap.classList.toggle('down', now === 'dislike');
+  };
+  wrap.append(up, down);
+  paint();
+  return wrap;
+}
+
+/** The strip of deciding facts a tile carries when it is open: score, and who is in it. */
+function cardFacts(item) {
+  const bits = [];
+  if (feature('cardRating')) {
+    const r = ratingOf(item);
+    if (r) bits.push(el('span', { class: 'star', title: `${r.source} score` }, `★ ${r.value.toFixed(1)}`));
+  }
+  if (feature('cardCast')) {
+    const names = castNames(item, 2);
+    if (names.length) bits.push(el('span', { class: 'with', text: `With ${names.join(', ')}` }));
+  }
+  if (!bits.length) return null;
+  return el('div', { class: 'cmeta' }, bits);
+}
+
 /**
  * The quick-action strip that rides on a focused card. Not focusable on purpose: D-pad order stays
  * card-to-card, matching visual order with no traps (section F), and Enter opens the detail page where
- * every action lives. The mouse gets them directly.
+ * every action lives. A mouse or a finger gets them directly — which is why the actions say what they are
+ * with `data-act`, so CSS and a pointer can find them without depending on their position in the strip.
  */
 function quickActions(item, ctx) {
-  const listOn = inMyList(item.identity);
-  const btn = (name, cls, label, fn) => el('button', {
+  const listOn = ctx.row?.watchLater?.has(item.identity) ?? inMyList(item.identity);
+  const btn = (name, cls, label, fn, act) => el('button', {
     class: `r ${cls || ''}`, type: 'button', title: label, 'aria-label': label,
+    dataset: act ? { act } : null,
     onclick: (e) => { e.stopPropagation(); fn(item, e.currentTarget); },
   }, icon(name, { solid: name === 'play' }));
   const acts = [
-    btn('play', 'w', 'Play', ctx.play),
-    btn(listOn ? 'check' : 'plus', '', listOn ? 'Remove from My list' : 'Add to My list', ctx.list),
-    btn('info', '', 'More info', ctx.open),
+    btn('play', 'w', 'Play', ctx.play, 'play'),
+    btn(listOn ? 'check' : 'plus', '', listActionLabel(item.identity, listOn), ctx.list, 'list'),
+    btn('info', '', 'More info', ctx.open, 'info'),
   ];
-  // Continue watching is the one shelf a viewer is allowed to clean up in place. Dismiss hides the
-  // tile; the position survives, and pressing the title again brings the row back (core/store.js).
-  if (ctx.row && ctx.row.id === 'continue' && item.progress) {
-    acts.push(btn('close', '', 'Remove from Continue watching', (it, b) => {
-      api.dismiss({ profile: session.profile && session.profile.id, identity: it.identity }).catch(() => {});
-      const cardNode = b && b.closest ? b.closest('.card') : null;
-      if (cardNode) {
-        // The remote may be standing on this very card; step it sideways before the tile vanishes,
-        // or the whole page loses focus and the d-pad goes dead.
-        if (cardNode.classList.contains('foc')) {
-          const list = cardNode.parentNode;
-          const next = list && (cardNode.nextElementSibling || cardNode.previousElementSibling);
-          if (next && next.classList) { next.classList.add('foc'); }
-        }
-        cardNode.classList.add('gone');
-        setTimeout(() => {
-          cardNode.remove();
-          const list = cardNode.closest && cardNode.parentNode;
-          const rowNode = list && list.closest ? list.closest('.row') : null;
-          if (list && !list.querySelector('.card') && rowNode) rowNode.remove();
-        }, 180);
-      }
-      // The header and any other surface read the same session state; make them agree now.
-      if (session.home && session.home.rows) {
-        for (const r of session.home.rows) {
-          if (r.id === 'continue') r.items = (r.items || []).filter((x) => x.identity !== it.identity);
-        }
-      }
-    }));
+  const strip = el('div', { class: 'exp' }, el('div', { class: 'exp-acts' }, acts));
+
+  /* What else a tile can do — the score, the names, Trailer, like and dislike — is attached the first time
+     the tile is actually being looked at (hover, focus or touch), not built sixty-at-a-time on mount. A
+     phone browser has the least memory and the slowest raster of anything that loads this page, and every
+     node inside a tile is paid for by every tile on the shelf: the same information stays one interaction
+     away without the whole shelf carrying it. A pack hides one of these by saying so (js/features.js). */
+  let filled = false;
+  strip.__fill = () => {
+    if (filled) return;
+    filled = true;
+    const row = strip.querySelector('.exp-acts');
+    const facts = cardFacts(item);
+    if (facts) strip.insertBefore(facts, row);
+    const anchor = acts[2] || null;
+    if (feature('cardTrailer') && row) {
+      row.insertBefore(btn('film', '', 'Play trailer', (it) => openTrailer(it, ctx), 'trailer'), anchor);
+    }
+    if (feature('cardRate') && row) {
+      row.insertBefore(reactionControl(item, { label: item.title || 'this title' }), anchor);
+    }
+  };
+  return strip;
+}
+
+/* One subscription for every shelf in the app: when the remote's ring or a mouse lands on a tile, that
+   tile gets the rest of its verbs. This is the trigger for both input models — the focus engine never
+   moves DOM focus (it tracks its own), so a per-element `focusin` would only ever fire for a pointer. */
+onFocus((node) => {
+  const tile = node && node.closest ? node.closest('.card') : null;
+  const strip = tile && tile.querySelector ? tile.querySelector('.exp') : null;
+  if (strip && typeof strip.__fill === 'function') strip.__fill();
+});
+
+/**
+ * Play the trailer for a tile from wherever the tile is standing. A surface that can roll a clip inline
+ * (the home billboard, the title page) hands one over as `ctx.trailer`; everything else takes the viewer
+ * to the title page and asks it to roll the clip there, so the verb is never missing because a screen
+ * happened not to implement it.
+ */
+export function openTrailer(item, ctx) {
+  if (ctx && typeof ctx.trailer === 'function') return ctx.trailer(item);
+  if (ctx && typeof ctx.open === 'function') return ctx.open(item, { trailer: true });
+}
+
+const CARD_HOLD_MS = 520;
+
+export function wireCardOptions(card, art, item, ctx) {
+  if (!ctx.cardActions || typeof ctx.list !== 'function' || !item.identity) return;
+  const open = (opener) => ctx.cardActions(item, card, ctx.row, ctx.list, opener);
+  card.__openCardOptions = () => open();
+  if (art) {
+    art.appendChild(el('button', {
+      class: 'card-options', type: 'button', dataset: { act: 'card-options' },
+      'aria-label': `Options for ${item.title || 'this title'}`, 'aria-haspopup': 'dialog',
+      'aria-expanded': 'false',
+      onclick: (event) => { event.stopPropagation(); open(event.currentTarget); },
+    }, icon('more')));
   }
-  return el('div', { class: 'exp' }, acts);
+
+  let press = null;
+  let suppressClick = false;
+  let touchGesture = false;
+  function cancel(event) {
+    if (press && (!event || press.pointerId === event.pointerId)) {
+      clearTimeout(press.timer);
+      press = null;
+    }
+  }
+  card.addEventListener('pointerdown', (event) => {
+    cancel();
+    if (!event.isPrimary) return;
+    suppressClick = false;
+    touchGesture = event.pointerType === 'touch' || event.pointerType === 'pen';
+    const control = event.target.closest('button, a');
+    if (event.button !== 0 || (control && control !== card)) return;
+    const { pointerId, clientX, clientY } = event;
+    press = { pointerId, clientX, clientY, timer: setTimeout(() => {
+      if (!card.isConnected) return;
+      cancel();
+      // The browser can synthesize a click whenever this finger lifts, even seconds later.
+      suppressClick = true;
+      open();
+    }, CARD_HOLD_MS) };
+  });
+  card.addEventListener('pointermove', (event) => {
+    if (press?.pointerId === event.pointerId
+        && Math.hypot(press.clientX - event.clientX, press.clientY - event.clientY) > 10) {
+      suppressClick = true;
+      cancel(event);
+    }
+  });
+  for (const type of ['pointerup', 'pointercancel', 'pointerleave', 'lostpointercapture']) {
+    card.addEventListener(type, cancel);
+  }
+  card.addEventListener('contextmenu', (event) => {
+    event.preventDefault();
+    // The hold timer owns touch; the native callout must not re-open a cancelled drag.
+    if (touchGesture || event.pointerType === 'touch' || event.pointerType === 'pen' || suppressClick) return;
+    cancel();
+    open();
+  });
+  card.addEventListener('click', (event) => {
+    if (!event.detail || !suppressClick) return;
+    suppressClick = false;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }, true);
 }
 
 /**
@@ -154,7 +296,7 @@ function card(item, ctx, { art: artSrc, ratio, rank, progress, extra } = {}) {
   node.style.setProperty('--i', String(ctx.index || 0));
   const a = el('div', { class: 'art' });
   art(a, artSrc, item.title);
-  badges(item, a);
+  if (ctx.row?.id !== 'search' || token('pack', 'searchBadges', 'show') !== 'hide') badges(item, a);
   if (progress && progress.percent > 0) {
     const bar = el('i');
     bar.style.transform = `scaleX(${Math.max(0, Math.min(1, progress.percent))})`;
@@ -172,8 +314,12 @@ function card(item, ctx, { art: artSrc, ratio, rank, progress, extra } = {}) {
     a.classList.add('has-logo');
     a.appendChild(logo);
   }
-  a.appendChild(el('div', { class: 'ctitle', text: item.title || '' }));
+  const title = el('div', { class: 'ctitle', text: item.title || '' });
+  const captionBelow = token('pack', 'card', 'overlay') === 'below';
+  if (!captionBelow) a.appendChild(title);
   node.appendChild(a);
+  wireCardOptions(node, a, item, ctx);
+  if (captionBelow) node.appendChild(title);
   node.setAttribute('aria-label', item.title || '');
   if (extra) node.appendChild(extra);
   node.appendChild(quickActions(item, ctx));
@@ -191,7 +337,7 @@ function card(item, ctx, { art: artSrc, ratio, rank, progress, extra } = {}) {
 /* 16:9 landscape card — Continue Watching and channel-adjacent shelves. 320x180 at 1920 (spec B). */
 registerCard('continue', (item, ctx) => {
   const p = item.progress || {};
-  const total = Number(item.durationMs) || Number(p.durationMs) || 0;
+  const total = Number(p.durationMs) || Number(item.durationMs) || 0;
   const pos = Number(p.positionMs) || 0;
   const ep = p.episode;
   const extra = el('div', { class: 'now' },
@@ -205,7 +351,11 @@ registerCard('continue', (item, ctx) => {
 });
 
 /* 2:3 poster — the default shelf shape, and the fallback for anything the hub invents later. */
-registerCard('poster', (item, ctx) => card(item, ctx, { art: item.poster || item.backdrop }));
+registerCard('poster', (item, ctx) => {
+  const landscape = !ctx.usePosterArt && ctx.row && ctx.row.id !== 'search' &&
+    token('pack', 'rows', 'poster') === 'landscape';
+  return card(item, ctx, { art: (landscape && item.backdrop) || item.poster || item.backdrop });
+});
 
 /* The billboard's own row. If a hub ever renders `hero` as a shelf it reads as a wide still, not a
    broken 1920 px card. */
@@ -429,11 +579,16 @@ const RECYCLE_ROWS_BELOW = 2;
 function laneFor(root) {
   let lane = lanes.get(root);
   if (!lane) {
-    lane = { scroller: root, rows: [], frame: 0, preloadPx: 1200, onScroll: null };
+    lane = { scroller: root, rows: [], frame: 0, preloadPx: 1200, onScroll: null, lastScroll: 0 };
     lanes.set(root, lane);
   }
   return lane;
 }
+
+/* Scroll below this many pixels is ignored — a micro-adjustment does not change which rows are near
+   the viewport, so there is no point forcing a full layout read for it. Keeps the main thread free
+   during fast D-pad walks and touch scrolls. */
+const SCROLL_DELTA_PX = 4;
 
 function rowHoldsFocus(node) {
   const held = getFocus();
@@ -571,7 +726,13 @@ export function lazyMount(rowNode, { root = null, preload = '1200px' } = {}) {
   }
   const lane = laneFor(root);
   if (!lane.onScroll) {
-    lane.onScroll = () => schedule(lane);
+    lane.onScroll = () => {
+      const now = lane.scroller.scrollTop;
+      const delta = Math.abs(now - lane.lastScroll);
+      if (delta < SCROLL_DELTA_PX) return;
+      lane.lastScroll = now;
+      schedule(lane);
+    };
     lane.scroller.addEventListener('scroll', lane.onScroll, { passive: true });
   }
   lane.preloadPx = Math.max(0, parseFloat(preload) || 1200);
@@ -610,7 +771,7 @@ export function dropMountedRows(root = null) {
  * The number the hub gave a tile, in the unit the hub said it in. `rating` is the field rows/hero.js puts
  * on a billboard tile; an object is read as { value, source }, a bare number as the value alone.
  */
-function ratingOf(item) {
+export function ratingOf(item) {
   const r = item.rating;
   if (r === undefined || r === null) return null;
   const value = Number(typeof r === 'object' ? r.value : r);
@@ -644,11 +805,18 @@ export function billboard(row, ctx) {
   const items = (row.items || []).slice(0, max);
   const slot = el('div', { class: 'billboard', dataset: { row: row.id } });
   const arts = el('div', { class: 'bb-arts' });
-  for (const item of items) {
+  items.forEach((item, i) => {
+    /* Only one backdrop is ever on screen; the other four wait their turn. On a phone that is four image
+       fetches and four decodes held until the hero actually turns — the first slide stays eager because it
+       is the largest thing on the page and the one a viewer sees before anything else. */
     arts.appendChild(el('div', { class: 'bb-art' },
-      el('img', { src: imageUrl(item.poster || item.backdrop || ''), alt: '', decoding: 'async' }),
+      el('img', {
+        src: imageUrl((ctx.fixedFeaturedOrder ? item.backdrop : item.poster) || item.poster || item.backdrop || ''),
+        alt: '', decoding: 'async',
+        loading: i === 0 ? 'eager' : 'lazy',
+      }),
       el('div', { class: 'scrim' })));
-  }
+  });
   const preview = el('div', { class: 'preview' }, el('div', { class: 'scrim' }));
   const text = el('div', { class: 'bb' });
   /* Rotation status, not a control: the dots say which of the hub's tiles is up and how many there are.
@@ -673,12 +841,15 @@ export function billboard(row, ctx) {
     for (let k = 0; k < dots.children.length; k++) dots.children[k].classList.toggle('on', k === i);
 
     const on = inMyList(item.identity);
+    const prevQueue = text.querySelector('.bb-thumbs');
+    const prevScroll = prevQueue?.scrollLeft || 0;
+    const heldAt = prevQueue?.contains(document.activeElement) ? document.activeElement.dataset.at : null;
     clear(text);
     // The kicker is the sheet's first line: whose shelf this is, and what kind of thing it is holding.
     const kind = item.type === 'live' ? 'Live TV' : item.type === 'series' ? 'Series' : 'Movie';
     text.appendChild(el('div', { class: 'kicker' }, el('b', { text: 'Scenix' }), el('span', { text: kind })));
     // The title as artwork when the hub has lettering for it, and as heavy type when it does not.
-    if (item.logo) {
+    if (item.logo && !ctx.fixedFeaturedOrder) {
       const logo = el('img', { class: 'logo', src: item.logo, alt: item.title || '' });
       // A logo is a remote picture. When it 404s or the CDN is down, the title has to fall back to type,
       // not disappear: a billboard with no name is a poster, not a product.
@@ -687,7 +858,7 @@ export function billboard(row, ctx) {
     } else text.appendChild(el('h1', { text: item.title || '' }));
 
     const rating = ratingOf(item);
-    if (rating || Number(item.match) > 0) {
+    if (feature('heroRating') && (rating || Number(item.match) > 0)) {
       const line = el('div', { class: 'bb-rating' });
       line.appendChild(el('span', { class: 'rsrc', text: rating ? rating.source : 'Match' }));
       if (rating) {
@@ -711,21 +882,36 @@ export function billboard(row, ctx) {
     }
 
     if (item.overview) text.appendChild(el('div', { class: 'sub', text: item.overview }));
+    /* Who is in it, out of the same record the title page reads. A billboard that says "2026 · Drama" is a
+       poster; the names are what make it a recommendation, and they were missing because nothing asked. */
+    if (feature('heroCast')) {
+      const names = castNames(item, 3);
+      if (names.length) {
+        text.appendChild(el('div', { class: 'bb-cast' },
+          el('span', { class: 'lbl', text: 'With' }), el('b', { text: names.join(', ') })));
+      }
+    }
 
     /* The buttons, the hub's own date line and the queue of the hub's other tiles are one block:
        `.bb-btns` is the band the remote walks inside the billboard, and a focusable control left outside it
        opens a band of its own whose box covers the whole picture. The date and the queue are told to take
        the full width, which puts them on lines under the buttons instead of beside them. */
     const btns = el('div', { class: 'bb-btns' },
+      scenixButton({ sizeClass: 'big', label: 'Play', leading: 'play',
+        dataset: { act: 'play' }, press: () => ctx.play(item) }),
+      feature('heroTrailer') ? scenixButton({ sizeClass: 'big', kind: 'ghost',
+        label: 'Trailer', leading: 'film', dataset: { act: 'trailer' },
+        press: () => openTrailer(item, ctx) }) : null,
+      scenixButton({ sizeClass: 'big', kind: 'ghost', label: on ? `In ${listName(item.identity)}` : listName(item.identity),
+        leading: on ? 'check' : 'plus', dataset: { act: 'list' },
+        press: async () => { await ctx.list(item); setItem(index); } }),
       el('button', {
-        class: 'btn big red', type: 'button', onclick: () => ctx.play(item),
-      }, icon('play', { solid: true }), 'Play'),
-      el('button', {
-        class: 'btn big ghost', type: 'button', onclick: () => { ctx.list(item); setItem(index); },
-      }, icon(on ? 'check' : 'plus'), on ? 'In My List' : 'My List'),
-      el('button', {
-        class: 'round', type: 'button', 'aria-label': 'More info', onclick: () => ctx.open(item),
+        class: 'round', type: 'button', dataset: { act: 'info' }, 'aria-label': 'More info', onclick: () => ctx.open(item),
       }, icon('info')));
+    /* Like and dislike sit in the same band as the other verbs on purpose: a control left outside
+       `.bb-btns` becomes a focus band of its own whose box covers the whole picture (see above), and a
+       mouse or a finger needs them as reachable as Play. */
+    if (feature('heroRate')) btns.appendChild(reactionControl(item, { label: item.title || 'this title' }));
 
     const meta = [];
     meta.push(monthYear(item.releasedAt) || (item.year ? String(item.year) : ''));
@@ -742,23 +928,25 @@ export function billboard(row, ctx) {
        in the brand colour — and the two behind it step down beside it, bottom aligned. `data-nav="h"` makes
        the row its own band, so one step down from the buttons is the next tile and one more step is the
        first shelf, instead of the queue being skipped over. */
-    const held = document.activeElement;
-    const heldAt = held && held.classList && held.classList.contains('bb-thumb') ? held.dataset.at : null;
-    const queue = el('div', { class: 'bb-thumbs', 'data-nav': 'h' });
-    for (let k = 0; k < Math.min(3, items.length); k++) {
-      const at = (i + k) % items.length;
+    const queue = el('div', { class: 'bb-thumbs', 'data-nav': 'h', 'aria-label': 'Featured titles' });
+    const count = ctx.fixedFeaturedOrder ? items.length : Math.min(3, items.length);
+    for (let k = 0; k < count; k++) {
+      const at = ctx.fixedFeaturedOrder ? k : (i + k) % items.length;
+      const selected = at === i;
       const tile = el('button', {
-        class: 'bb-thumb' + (k === 0 ? ' on' : ''), type: 'button',
-        dataset: { at: String(at) }, 'aria-label': items[at].title,
+        class: 'bb-thumb' + (selected ? ' on' : ''), type: 'button',
+        dataset: { at: String(at) }, 'aria-label': items[at].title, 'aria-pressed': String(selected),
         onclick: () => setItem(at),
       });
       // The hub's shared art helper: a tile whose picture is missing stays an empty panel rather than
       // becoming a broken-image icon in the middle of the billboard.
       art(tile, items[at].poster || items[at].backdrop, items[at].title);
+      wireCardOptions(tile, null, items[at], ctx);
       queue.appendChild(tile);
     }
     btns.appendChild(queue);
     text.appendChild(btns);
+    queue.scrollLeft = prevScroll;
 
     for (const b of text.querySelectorAll('.btn, .round, .bb-thumb')) focusable(b);
     // A turn of the billboard carries the ring to the same tile in its new position, so the remote is never

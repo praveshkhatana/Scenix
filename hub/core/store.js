@@ -3,8 +3,9 @@
  * core/store.js — the hub's only memory across restarts. JSON files under hub/data/.
  *
  *   data/library.json    { "<identity>": <addedAt ms> }   first time the hub ever saw that identity
- *   data/progress.json   { "<profile>": { "<identity>": { positionMs, watchedMs, updatedAt, dismissedAt? } } }
- *   data/list.json       { "<profile>": ["<identity>", …] } that profile's My List, newest first
+ *   data/progress.json   { "<profile>": { "<identity>": { positionMs, watchedMs, updatedAt, lastWatchedAt?, dismissedAt? } } }
+ *   data/list.json       { "<profile>": { ids, tubeEdits } } My List and ScenixTube edit timestamps
+ *                        Older profiles may still have a plain array of identities, newest first.
  *   data/reactions.json  { "<profile>": { "<identity>": { reaction?, seenAt? } } } likes/loves/dislikes and seen
  *   data/profiles.json   optional runtime override of hub/profiles.json (merged by profile id)
  *   hub/profiles.json    the household itself - NOT in the repo (real names), so hub/profiles.example.json
@@ -18,6 +19,15 @@ const fs = require('fs');
 const path = require('path');
 
 const FLUSH_MS = 400;
+const TOP_WATCH_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
+const TOP_WATCH_MIN_MS = 60 * 1000;
+
+function lastWatchedAt(entry) {
+  if (entry.lastWatchedAt != null) return Number(entry.lastWatchedAt);
+  // Legacy TV and web clients saved playback position or elapsed time without a separate date.
+  return Math.max(Number(entry.positionMs) || 0, Number(entry.watchedMs) || 0) >= TOP_WATCH_MIN_MS
+    ? Number(entry.updatedAt) || 0 : 0;
+}
 
 function readJson(file, fallback) {
   try {
@@ -33,8 +43,14 @@ function readJson(file, fallback) {
 function writeJsonAtomic(file, value) {
   const tmp = file + '.tmp';
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(tmp, JSON.stringify(value, null, 1));
+  // These files are the household itself: which titles were watched, where, which profiles exist and
+  // what each one prefers. They are read by the same owner process that wrote them, so they get the
+  // same owner-only mode settings.js gives settings.json — rename replaces the inode, and chmod makes
+  // an older 0644 file (written by an earlier build) private again too.
+  fs.writeFileSync(tmp, JSON.stringify(value, null, 1), { mode: 0o600 });
+  try { fs.chmodSync(tmp, 0o600); } catch (e) { /* a filesystem without chmod; write still succeeded */ }
   fs.renameSync(tmp, file);
+  try { fs.chmodSync(file, 0o600); } catch (e) { /* rename already carried the mode */ }
 }
 
 class Store {
@@ -100,8 +116,9 @@ class Store {
   progressFor(profileId, identity) {
     const p = (this.progress[String(profileId)] || {})[String(identity)];
     return p
-      ? { positionMs: p.positionMs || 0, watchedMs: p.watchedMs || 0, episode: p.episode || null }
-      : { positionMs: 0, watchedMs: 0, episode: null };
+      ? { positionMs: p.positionMs || 0, watchedMs: p.watchedMs || 0, durationMs: p.durationMs || 0,
+        episode: p.episode || null }
+      : { positionMs: 0, watchedMs: 0, durationMs: 0, episode: null };
   }
 
   setProgress(profileId, identity, patch) {
@@ -114,22 +131,81 @@ class Store {
     // ADDITIVE delta: a live channel has no playhead to carry, so the only honest record of watching
     // is seconds accumulated between heartbeats. Channels therefore reach Continue Watching and the
     // last-watched channel with the same mechanism as a film, instead of never being recorded at all.
-    const delta = Math.max(0, Math.min(10 * 60e3, Number(patch.watchMs) || 0));
+    const time = (value, fallback) => value != null && Number.isFinite(Number(value))
+      ? Math.max(0, Number(value)) : fallback;
+    const delta = Math.min(10 * 60e3, time(patch.watchMs, 0));
+    const addressed = patch.episode && typeof patch.episode === 'object' ? patch.episode : patch;
+    const season = Number(addressed.season);
+    const episode = Number(addressed.episode);
+    const hasEpisode = Number.isInteger(season) && season > 0 && Number.isInteger(episode) && episode > 0;
+    const changedEpisode = hasEpisode && cur.episode
+      && (season !== cur.episode.season || episode !== cur.episode.episode);
+    const entry = hasEpisode
+      ? { season, episode, title: (addressed !== patch && addressed.title)
+        || (!changedEpisode && cur.episode?.title) || null }
+      : cur.episode || null;
+    const positionMs = time(patch.positionMs, changedEpisode ? 0 : cur.positionMs || 0);
+    const watchedMs = time(patch.watchedMs, changedEpisode ? 0 : cur.watchedMs || 0) + delta;
+    const updatedAt = Date.now();
+    const advanced = delta > 0 || positionMs > (changedEpisode ? 0 : cur.positionMs || 0)
+      || watchedMs > (changedEpisode ? 0 : cur.watchedMs || 0);
     const next = {
-      positionMs: Math.max(0, Number(patch.positionMs) || cur.positionMs || 0),
-      watchedMs: Math.max(0, Number(patch.watchedMs) || cur.watchedMs || 0) + delta,
+      positionMs,
+      watchedMs,
+      durationMs: time(patch.durationMs, 0) || (!changedEpisode && cur.durationMs) || 0,
+      // The picture level picked for this title survives every heartbeat that says nothing about it.
+      // Rebuilding this object without the key would silently return a forced 720p to "auto" the moment
+      // the viewer pressed pause.
+      quality: patch.quality !== undefined
+        ? (patch.quality && patch.quality !== 'auto' ? String(patch.quality) : null)
+        : (cur.quality || null),
       // Which episode of a series this person stopped on, so the next Play press resumes that episode
       // instead of restarting S01E01 three seasons in.
-      episode: patch.episode && Number(patch.episode.season) > 0 && Number(patch.episode.episode) > 0
-        ? { season: Number(patch.episode.season), episode: Number(patch.episode.episode),
-          title: patch.episode.title || null }
-        : cur.episode || null,
-      updatedAt: Date.now(),
+      episode: entry,
+      updatedAt,
+      // A short start of the next episode should not erase a qualifying watch of this series.
+      lastWatchedAt: advanced && Math.max(positionMs, watchedMs) >= TOP_WATCH_MIN_MS
+        ? updatedAt : lastWatchedAt(cur),
     };
+    // A final heartbeat at the same playhead must not undo a dismissal from another screen.
+    if (cur.dismissedAt && !changedEpisode && !(delta > 0 || positionMs > (cur.positionMs || 0))) {
+      next.dismissedAt = cur.dismissedAt;
+    }
     this.progress[pkey][ikey] = next;
     this.touch(ikey);
     this._markDirty('progress');
     return next;
+  }
+
+  /**
+   * The picture level this viewer picked for THIS title, or null for "auto".
+   *
+   * Per title rather than a profile preference because that is how the complaint arrived: "when I feel
+   * that there is more buffering then allow me to change video resolution from 'auto' to my choice for
+   * that particular title". A 4K film they have the bandwidth for and a soap episode they do not are two
+   * different decisions, and a global switch would make one of them wrong tomorrow.
+   */
+  qualityFor(profileId, identity) {
+    const p = (this.progress[String(profileId)] || {})[String(identity)];
+    return p && p.quality ? p.quality : null;
+  }
+
+  setQuality(profileId, identity, tier) {
+    if (!profileId || !identity) return null;
+    const pkey = String(profileId);
+    const ikey = String(identity);
+    this.progress[pkey] = this.progress[pkey] || {};
+    const cur = this.progress[pkey][ikey] || { positionMs: 0, watchedMs: 0 };
+    // "auto" is stored as no choice at all: the record then says what the hub actually means by it,
+    // which is "no override", rather than a string every reader has to remember to special-case.
+    cur.quality = tier && tier !== 'auto' ? String(tier) : null;
+    // Keep the old playback timestamp before a preference write changes updatedAt on older records.
+    cur.lastWatchedAt ??= lastWatchedAt(cur);
+    cur.updatedAt = Date.now();
+    this.progress[pkey][ikey] = cur;
+    this.touch(ikey);
+    this._markDirty('progress');
+    return cur.quality;
   }
 
   /** Identities this profile has started but not finished, most recent first. */
@@ -139,10 +215,66 @@ class Store {
       // A tile the viewer dismissed from Continue watching stays out — but only until they press
       // the title again: setProgress clears dismissedAt, so resuming re-arms the row, position and
       // all. That is the Netflix semantic: "get this off my home", not "erase that I ever watched it".
-      .filter(([, v]) => (v.watchedMs > 0 || v.positionMs > 0) && !v.dismissedAt)
+      .filter(([, v]) => (v.watchedMs > 0 || v.positionMs > 0) && !v.dismissedAt
+        && (v.episode || !v.durationMs || v.positionMs < v.durationMs * 0.97))
       .sort((a, b) => (b[1].updatedAt || 0) - (a[1].updatedAt || 0))
       .slice(0, limit)
       .map(([identity]) => identity);
+  }
+
+  /** ScenixTube History includes finished clips and is independent of Continue Watching dismissal. */
+  tubeHistoryIds(profileId, limit = 100) {
+    const progress = this.progress[String(profileId)] || {};
+    return Object.entries(progress)
+      .filter(([identity, entry]) => identity.startsWith('yt:') && Number(entry?.watchedMs) >= 30000)
+      .sort((a, b) => (b[1].updatedAt || 0) - (a[1].updatedAt || 0))
+      .slice(0, limit)
+      .map(([identity]) => identity);
+  }
+
+  syncTubeHistory(profileId, identity, edit) {
+    const pkey = String(profileId);
+    const entries = Object.hasOwn(this.progress, pkey) ? this.progress[pkey] : (this.progress[pkey] = {});
+    const current = entries[identity] || {};
+    if (edit.at <= (current.updatedAt || 0)) return;
+    const watchedMs = Math.max(current.watchedMs || 0, 30000);
+    entries[identity] = {
+      ...current,
+      positionMs: edit.positionMs,
+      durationMs: edit.durationMs || current.durationMs || 0,
+      watchedMs,
+      updatedAt: edit.at,
+      lastWatchedAt: Math.max(lastWatchedAt(current), Math.max(edit.positionMs, watchedMs) >= TOP_WATCH_MIN_MS ? edit.at : 0),
+    };
+    this.touch(identity);
+    this._markDirty('progress');
+  }
+
+  tubeHistoryEntry(profileId, identity) {
+    const { positionMs, durationMs, updatedAt } = this.progress[String(profileId)]?.[identity] || {};
+    return { positionMs, durationMs, at: updatedAt };
+  }
+
+  /** Rank recent, meaningful playback by distinct household viewers. Return only title identities. */
+  topWatchedIdentities(profileId, now = Date.now(), limit = 30) {
+    const ranked = new Map();
+    for (const profile of this.profiles()) {
+      // A protected profile contributes only while that profile is viewing its own row.
+      if (String(profile.id) !== String(profileId) && profile.pinRequired) continue;
+      for (const [identity, entry] of Object.entries(this.progress[String(profile.id)] || {})) {
+        if (!entry) continue;
+        const at = lastWatchedAt(entry);
+        if (!Number.isFinite(at) || at <= 0 || at < now - TOP_WATCH_WINDOW_MS) continue;
+        const title = ranked.get(identity) || { identity, viewers: 0, latest: 0 };
+        title.viewers++;
+        title.latest = Math.max(title.latest, at);
+        ranked.set(identity, title);
+      }
+    }
+    return [...ranked.values()]
+      .sort((a, b) => b.viewers - a.viewers || b.latest - a.latest || a.identity.localeCompare(b.identity))
+      .slice(0, limit)
+      .map(({ identity }) => identity);
   }
 
   /**
@@ -222,35 +354,58 @@ class Store {
   // person just stocked.
 
   myListIds(profileId, limit = 200) {
-    const ids = Array.isArray(this.list[String(profileId)]) ? this.list[String(profileId)] : [];
-    return ids.slice(0, limit);
+    const entry = this.list[String(profileId)];
+    return (Array.isArray(entry) ? entry : entry?.ids || []).slice(0, limit);
   }
 
   inList(profileId, identity) {
-    const ids = Array.isArray(this.list[String(profileId)]) ? this.list[String(profileId)] : [];
-    return ids.includes(String(identity));
+    return this.myListIds(profileId, 1000).includes(String(identity));
   }
 
   /** Put (or keep) a title in the list. Returns whether this call changed anything. */
   listAdd(profileId, identity) {
-    if (!identity) return false;
-    const pkey = String(profileId); const ikey = String(identity);
-    const ids = Array.isArray(this.list[pkey]) ? this.list[pkey] : (this.list[pkey] = []);
-    if (ids.includes(ikey)) return false;
-    ids.unshift(ikey);
-    if (ids.length > 1000) this.list[String(profileId)] = ids.slice(0, 1000);
-    this._markDirty('list');
-    return true;
+    return this._setList(profileId, identity, true);
   }
 
   listRemove(profileId, identity) {
+    return this._setList(profileId, identity, false);
+  }
+
+  tubeListEditedAt(profileId, identity) {
+    return this.list[String(profileId)]?.tubeEdits?.[identity] || 0;
+  }
+
+  syncTubeList(profileId, identity, edit) {
+    this._setList(profileId, identity, edit.add, edit.at, edit.seed);
+  }
+
+  _setList(profileId, identity, add, at, seed) {
+    if (!identity) return false;
     const pkey = String(profileId);
-    const ids = Array.isArray(this.list[pkey]) ? this.list[pkey] : [];
-    const at = ids.indexOf(String(identity));
-    if (at < 0) return false;
-    ids.splice(at, 1);
+    const ikey = String(identity);
+    const ids = this.myListIds(pkey, 1000);
+    const index = ids.indexOf(ikey);
+    const changed = add !== (index >= 0);
+    const tube = /^yt:[A-Za-z0-9_-]{11}$/.test(ikey);
+    const current = Object.hasOwn(this.list, pkey) ? this.list[pkey] : null;
+    if (tube) {
+      const edits = current?.tubeEdits || {};
+      const previous = edits[ikey] || 0;
+      if (at != null && (at <= previous || (seed && previous > 0))) return false;
+      edits[ikey] = at ?? Math.max(Date.now(), previous + 1);
+      this.list[pkey] = { ids, tubeEdits: edits };
+    } else if (!changed) {
+      return false;
+    }
+    if (changed) {
+      if (add) ids.unshift(ikey);
+      else ids.splice(index, 1);
+    }
+    const edits = this.list[pkey]?.tubeEdits;
+    if (edits) this.list[pkey] = { ids: ids.slice(0, 1000), tubeEdits: edits };
+    else this.list[pkey] = ids.slice(0, 1000);
     this._markDirty('list');
-    return true;
+    return changed;
   }
 
   /**
@@ -305,13 +460,29 @@ class Store {
     const merged = new Map();
     for (const p of list) if (p && p.id) merged.set(String(p.id), p);
     for (const p of olist) if (p && p.id) merged.set(String(p.id), { ...merged.get(String(p.id)), ...p });
-    this._profiles = [...merged.values()];
+    // A record with no name and no band is not a person — it is an id nobody ever named, and painting it
+    // gave the household two "?" avatars it had no way to remove. Keeping it here means a bad write from any
+    // path (a test that shared a store, a hand-edited data file, an older build) degrades to a missing row
+    // rather than a visible defect, and it is named once in the log so the cause is findable.
+    const everyone = [...merged.values()];
+    const real = everyone.filter((p) => p && p.name != null && String(p.name).trim() !== '' && p.kind != null);
+    if (real.length !== everyone.length) {
+      const ghosts = everyone.filter((p) => !real.includes(p)).map((p) => String(p && p.id));
+      if (!this._warnedGhosts) {
+        this._warnedGhosts = true;
+        console.warn('profiles: ignored ' + ghosts.length + ' record(s) with no name and no band: ' + ghosts.join(', '));
+      }
+    }
+    this._profiles = real;
     return this._profiles;
   }
 
+  profileById(id) {
+    return this.profiles().find((p) => String(p.id) === String(id)) || null;
+  }
+
   profile(id) {
-    const list = this.profiles();
-    return list.find((p) => String(p.id) === String(id)) || list[0] || { id: 'default', name: 'Default', kind: 'adult' };
+    return this.profileById(id) || this.profiles()[0] || { id: 'default', name: 'Default', kind: 'adult' };
   }
 
   reloadProfiles() {
@@ -383,15 +554,27 @@ class Store {
    * Write a per-profile patch (prefs, rules, name…) into data/profiles.json, which is merged over
    * hub/profiles.json by id. This is how the app's Settings screen changes the hub's behaviour with
    * no code and no restart.
+   *
+   * An unknown id is refused, not invented. The old fallback here was `|| { id }`, which turned any
+   * id anyone cared to name — a test fixture's id, a stale edit from a reinstall, a typo — into a new
+   * household member written as bare `{id, prefs}` with no name and no band. Two of those stood on the
+   * television's Who's-watching screen as nameless "?" avatars, invented by a test that never meant to
+   * create anybody: `hub/test/_hub.mjs` seeds a temporary store, but the profile *store* still resolved
+   * to the living `hub/data/profiles.json`, so the fixtures touched the real household. A patch is an
+   * edit of a person who already exists; there is a profile editor for adding people, and a store that
+   * invents them from scratch is how the two looked like a bug in the app rather than in the data.
    */
   patchProfile(id, patch) {
     if (!id) return null;
     const slist = this.seedProfiles().list;
     const current = readJson(this.profilesFile, []);
     const clist = Array.isArray(current) ? current : Array.isArray(current.profiles) ? current.profiles : [];
-    const base = slist.find((p) => String(p.id) === String(id)) || clist.find((p) => String(p.id) === String(id)) || { id };
+    const known = slist.find((p) => String(p.id) === String(id)) || clist.find((p) => String(p.id) === String(id));
+    if (!known) {
+      return { error: `no such profile: ${id}` };
+    }
     const entry = clist.find((p) => String(p.id) === String(id)) || {};
-    const next = { ...entry, id: base.id, ...patch };
+    const next = { ...entry, id: known.id, ...patch };
     const out = clist.filter((p) => String(p.id) !== String(id));
     out.push(next);
     try {
@@ -416,7 +599,7 @@ class Store {
   }
 
   flush() {
-    if (!this._dirty.size) return;
+    if (!this._dirty.size) return true;
     const what = new Set(this._dirty);
     this._dirty.clear();
     try {
@@ -425,8 +608,11 @@ class Store {
       if (what.has('list')) writeJsonAtomic(this.listFile, this.list);
       if (what.has('reactions')) writeJsonAtomic(this.reactionsFile, this.reactions);
       this.writes++;
+      return true;
     } catch (e) {
       console.error(new Date().toISOString(), 'store flush failed:', e.message);
+      for (const key of what) this._markDirty(key);
+      return false;
     }
   }
 

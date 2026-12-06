@@ -6,6 +6,7 @@ import android.graphics.Color
 import android.graphics.drawable.ClipDrawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.LayerDrawable
+import android.util.Log
 import android.view.Gravity
 import android.view.View
 import android.view.ViewOutlineProvider
@@ -16,9 +17,13 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.recyclerview.widget.RecyclerView
 import com.scenix.tv.core.AppContext
+import com.scenix.tv.core.PerfProbe
+import com.scenix.tv.core.ShelfShape
 import com.scenix.tv.core.CardActions
 import com.scenix.tv.core.Focus
 import com.scenix.tv.core.Item
+import com.scenix.tv.core.TubeCardLayout
+import com.scenix.tv.core.TubeRows
 import com.scenix.tv.core.Views
 
 /**
@@ -45,26 +50,33 @@ internal interface ShelfHost {
     fun managesRows(): Boolean = false
     /** The shelf is gone from the hub's Home record; the page drops it too. */
     fun onRowHidden(rowId: String) {}
+    fun allowsTubeCardActions(): Boolean = false
+    fun onTubeWatchLaterChanged(position: Int) {}
 }
 
 internal class ShelfAdapter(
     private val activity: Activity,
     private val host: ShelfHost,
-    private val row: BrowseRow,
+    row: BrowseRow,
+    private val tubeWidthLimit: Int = Int.MAX_VALUE,
 ) : RecyclerView.Adapter<ShelfCardHolder>() {
     private val app = host.app()
     private val api = host.api()
     private val profileId = host.profileId()
 
     private val theme = app.theme
-    private val style = row.card
+    // Everything below is derived from the row this rail is showing. A Home page recycles its shelf
+    // rows as the viewer walks them; re-pointing one rail at a new row must not mean throwing away
+    // the rail, its layout and its recycled tiles, so the row-dependent parts live in [bindRow].
+    private var row: BrowseRow = row
+    private var style = row.card
     // The featured tiles are the hero's slide list: focus on one turns the billboard above it.
-    private val featured = row.id == "featured"
+    private var featured = row.id == "featured"
     // The pack owns the rail shape: Midnight turns ordinary poster shelves into wide 16:9 stills,
     // Ember keeps portraits but frames them. Ranked rows keep their numeral geometry.
-    private val landscape = style == "poster" && theme.rowStyle == "landscape"
-    private val poster = if (landscape) false else style == "poster" || style == "rank" || style == "hero"
-    private val ranked = style == "rank"
+    private var landscape = style == "poster" && theme.rowStyle == "landscape"
+    private var poster = if (landscape) false else style == "poster" || style == "rank" || style == "hero"
+    private var ranked = style == "rank"
     private val frame = theme.cardStyle == "frame"
     // The pack's card token picks the tile GEOMETRY (overlay/glass/below/frame); the material
     // is a separate decision. The Glass pack draws below-art captions yet wants its rails to
@@ -73,52 +85,167 @@ internal class ShelfAdapter(
     private val glass = theme.cardStyle == "glass" || theme.packString("tileMaterial", "") == "glass"
     // Apple's scene cards keep the name under the art instead of over it.
     private val below = theme.cardStyle == "below"
-    private val captionH = when {
-        below -> theme.space("captionBlock", 62f)
-        frame -> theme.px(56f)
-        else -> 0
+    private var tubeFacts = false
+    private var captionH = 0
+
+    private fun computeFactBand() {
+        tubeFacts = factsIn(row.items)
+        captionH = if (tubeFacts) TubeCardLayout.captionHeight(theme)
+        else captionBand(below, frame, theme.space("captionBlock", 62f), theme.px(56f))
     }
+
+    init { computeFactBand() }
+
+
     // A pack may resize the poster lockup from its spacing tokens (Glass replicates the
     // reference's 264×373 tiles at 27px gaps); packs that omit the keys keep the classic
     // geometry byte for byte. The Kids contract squares its tiles from `cards.poster` instead.
     private val tileSquare = theme.packInt("tileSquare", 0) == 1
-    private val cardW = if (poster && tileSquare) theme.posterTilePx().first
-        else if (poster) theme.space("posterWidth", if (landscape) 480f else 280f)
-        else theme.px(320f)
-    private val cardH = if (poster && tileSquare) theme.posterTilePx().second
-        else if (poster) theme.space("posterHeight", if (landscape) 270f else 420f)
-        else theme.px(180f)
-    private val radius = if (poster && tileSquare) theme.radius("tile", 24f)
+    private fun tubeCardPx(): Pair<Int, Int> = theme.tubeTilePx(
+        activity.resources.displayMetrics.widthPixels, tubeWidthLimit,
+    )
+
+    private fun cardDimensions(): Pair<Int, Int> = when {
+        tubeFacts -> tubeCardPx()
+        poster && tileSquare -> theme.posterTilePx()
+        poster -> theme.space("posterWidth", 280f) to theme.space("posterHeight", 420f)
+        else -> theme.px(320f) to theme.px(180f)
+    }
+
+    private var cardSize = cardDimensions()
+    private val cardW get() = cardSize.first
+    private val cardH get() = cardSize.second
+    private val radius get() = if (poster && tileSquare) theme.radius("tile", 24f)
         else theme.radius("card", 6f)
+    // A pack whose below-captions name a plate colour (the Kids stage frames every tile in its own yellow)
+    // gets chunky framed tiles: the photo sits INSIDE a rounded plate with a soft glow, as in the reference,
+    // never pasted bare onto the sheet. Both numbers are theme/density constants, so they live with the rest of
+    // the tile geometry rather than inside the builder: the over-art block has to sit inside the same inset.
+    private val tilePlate = if (below) theme.colorOr("cardTint", 0) else 0
+    private val tileInset = if (tilePlate != 0) theme.space("kidsTileInset", 12f) else 0
     // When the shelf is a slice of a bigger list, its end carries one more tile: the full list.
-    private val seeAll = !featured && row.total > row.items.size
+    private var seeAll = !featured && row.total > row.items.size
     // A tile's geometry is part of its identity. The recycled pool hands holders to whoever asks
     // next - a rail rebound to a new row, tiles surviving from the last one - and a ranked tile
     // with numerals or a landscape 16:9 still must not come back as a portrait poster. Encoding
     // the shape in the viewType keeps every tile the pool holds a tile built for this row's
-    // exact shape, which is also what lets the rails keep a deeper pool without visual bugs.
-    private val tileType: Int = (if (poster) 1 else 0) or (if (landscape) 2 else 0) or
-        (if (ranked) 4 else 0) or (if (frame) 8 else 0) or (if (below) 16 else 0) or
-        (if (tileSquare) 32 else 0) or (if (glass) 64 else 0) or (if (featured) 128 else 0) or
-        (if (seeAll) 256 else 0)
+    // exact shape, which is also what lets the rails keep a deeper pool without visual bugs. The fact band
+    // is part of that shape from p42 on: a tube row reserves a caption band under the art that a hub row of
+    // every other property equal does not, so the two must never recycle through one another's holders.
+    private var tileType: Int = ShelfShape.viewType(shape()) or factBit()
+
+    /** Keep different Tube sizes separate when a rail shares its holders with Home. */
+    private fun factBit(): Int = if (tubeFacts) FACTS_BIT or (cardW shl 10) else 0
+
 
     override fun getItemViewType(position: Int): Int = tileType
+
+    /** The tile shape this row needs holders built for, so a pool can be sized for it. */
+    fun tileShape(): Int = tileType
+
+    /** Everything about the current row and pack that decides a holder's shape. See [ShelfShape]. */
+    private fun shape() = ShelfShape.Spec(
+        poster = poster, landscape = landscape, ranked = ranked, frame = frame, below = below,
+        square = tileSquare, glass = glass, featured = featured, seeAll = seeAll,
+    )
     // Continue is the one shelf a viewer can clean up in place: long-press removes the tile and
     // the hub marks the record dismissed (the position survives; pressing the title re-arms it).
     // The mutable copy exists so the removal animates without re-reading Home.
-    private val dismissible = row.id == "continue"
+    private var dismissible = row.id == "continue"
     // My List is the mirror image: a held tile that leaves the list should leave the shelf too.
-    private val myListRow = row.id == "mylist"
-    private val shown: MutableList<Item> = row.items.toMutableList()
+    private var myListRow = row.id == "mylist"
+    private var shown: MutableList<Item> = row.items.toMutableList()
+
+    /** The row this rail is showing, for a caller that wants to know whether a rebind is needed. */
+    fun currentRow(): BrowseRow = row
+
+    // Which overlays THIS row can ever ask for, worked out from the row once instead of per tile as it
+    // slides in. Overlay views are lazy (see [createCard]) because most tiles in the shipped packs show
+    // none of them — but building a chip inside the frame that is already scrolling a rail in just
+    // moves the cost into the scroll, which the panel measured as rail jank going 26% -> 46%. A row that
+    // does use chips pays for them once, when their holder is built; a row that never uses them still
+    // builds nothing.
+    private var planLogo = false
+    private var planBadge = false
+    private var planCorner = false
+    private var planNum = false
+    private var planChevron = false
+    private var planProgress = false
+
+    private fun planOverlays() {
+        val onTileFacts = below && poster && tileSquare
+        val onArt = !below || glass || onTileFacts
+        // Same tests the bind applies, read across the row's items rather than one at a time.
+        planCorner = !tubeFacts && onArt && shown.any { it.rating > 0 || it.maturity.isNotBlank() }
+        planBadge = if (tubeFacts) shown.any { it.cardDuration.isNotBlank() }
+        else (!below || onTileFacts) && shown.any { it.isNew || it.match > 0 } ||
+            (glass && !below && shown.any { it.isNew || it.match >= 90 })
+        planNum = ranked || seeAll || shown.any { it.type == "genre" }
+        planChevron = seeAll
+        planLogo = !tubeFacts && shown.any { !it.logo.isNullOrBlank() }
+        planProgress = shown.any { (it.progress?.watchedMs ?: 0L) > 0L }
+    }
+
+    init { planOverlays() }
+
+    companion object {
+        private const val TAG = "ShelfAdapter"
+
+        /** One bit clear of every [ShelfShape] flag (which uses 1..256): this row's tiles carry facts. */
+        const val FACTS_BIT = 512
+
+        /** The row-level fact policy: a ScenixTube row is one whose items bring their own byline/runtime. */
+        internal fun factsIn(items: List<Item>): Boolean =
+            items.any { it.isTubeVideo || it.cardMeta.isNotBlank() || it.cardDuration.isNotBlank() }
+
+        internal fun captionBand(below: Boolean, frame: Boolean, captionBlockPx: Int, framePx: Int): Int = when {
+            below -> captionBlockPx
+            frame -> framePx
+            else -> 0
+        }
+
+    }
+
+
+    /**
+     * Re-point this rail at another shelf in place. The tiles survive: the pool keeps holders only for
+     * the exact tile shape they were built for ([tileType] is part of the view type), so a rail rebound
+     * to a differently shaped row simply asks for the shapes it needs instead of throwing its whole
+     * layout away the way handing the RecyclerView a brand-new adapter did.
+     */
+    fun bindRow(next: BrowseRow) {
+        if (next === row) return
+        row = next
+        style = row.card
+        featured = row.id == "featured"
+        landscape = style == "poster" && theme.rowStyle == "landscape"
+        poster = if (landscape) false else style == "poster" || style == "rank" || style == "hero"
+        ranked = style == "rank"
+        seeAll = !featured && row.total > row.items.size
+        dismissible = row.id == "continue"
+        myListRow = row.id == "mylist"
+        computeFactBand()
+        cardSize = cardDimensions()
+        tileType = ShelfShape.viewType(shape()) or factBit()
+
+        shown = row.items.toMutableList()
+        planOverlays()
+        notifyDataSetChanged()
+    }
 
     override fun getItemCount(): Int = shown.size + if (seeAll) 1 else 0
 
-    override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): ShelfCardHolder {
+    override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): ShelfCardHolder =
+        PerfProbe.span("card.create ${row.id} style=$style", 0.0) { createCard(parent, viewType) }
+
+    private fun createCard(parent: ViewGroup, viewType: Int): ShelfCardHolder {
+        PerfProbe.marksBegin("tile")
         val card = FrameLayout(activity)
         card.layoutParams = RecyclerView.LayoutParams(cardW, cardH + captionH).apply {
             // Apple's shelves breathe; tiles never touch each other. Glass measures a
             // poster gap, the Kids contract a wider plate gap; both win over the classic 26.
-            marginEnd = if (theme.token("spacing", "posterGap", 0.0) > 0.0)
+            marginEnd = if (tubeFacts) theme.tubeTileGapPx()
+            else if (theme.token("spacing", "posterGap", 0.0) > 0.0)
                 theme.space("posterGap", 26f) else theme.space("cardGap", 26f)
         }
         card.isFocusable = true
@@ -129,6 +256,7 @@ internal class ShelfAdapter(
         // first child so the artwork masks the centre of the halo; adding it last painted the
         // former focus bands over the poster and caption.
         val glowPad = theme.focusGlowInset
+        PerfProbe.marks("tile.ringOn")
         val ringOn = View(activity)
         card.clipChildren = false
         card.addView(ringOn, FrameLayout.LayoutParams(cardW + glowPad * 2, cardH + glowPad * 2).apply {
@@ -139,8 +267,8 @@ internal class ShelfAdapter(
         // A pack whose below-captions name a plate colour (the Kids stage frames every tile in
         // its own yellow) gets chunky framed tiles: the photo sits INSIDE a rounded plate with
         // a soft glow, as in the reference, never pasted bare onto the sheet.
-        val tilePlate = if (below) theme.colorOr("cardTint", 0) else 0
-        val tileInset = if (tilePlate != 0) theme.space("kidsTileInset", 12f) else 0
+        // (Both numbers are row-independent theme constants — see the [tilePlate] property.)
+        PerfProbe.marks("tile.art")
         if (tilePlate != 0) {
             card.addView(View(activity).apply {
                 background = Views.rounded(tilePlate,
@@ -148,8 +276,9 @@ internal class ShelfAdapter(
                 elevation = theme.px(10f).toFloat()
             }, FrameLayout.LayoutParams(cardW, cardH).apply { gravity = Gravity.TOP })
         }
+        PerfProbe.marks("tile.shade")
         val art = ImageView(activity).apply {
-            scaleType = ImageView.ScaleType.CENTER_CROP
+            scaleType = if (tubeFacts) ImageView.ScaleType.FIT_CENTER else ImageView.ScaleType.CENTER_CROP
             setBackgroundColor(theme.surface2)
             clipToOutline = true
             // The plate sits at elevation 10 to cast its glow; the photo must sit above it or
@@ -169,7 +298,8 @@ internal class ShelfAdapter(
             leftMargin = tileInset
             topMargin = tileInset
         })
-        if (!frame && !below) {
+        PerfProbe.marks("tile.plates")
+        if (!tubeFacts && !frame && !below) {
             val shade = View(activity).apply {
                 background = GradientDrawable(
                     GradientDrawable.Orientation.BOTTOM_TOP,
@@ -192,158 +322,54 @@ internal class ShelfAdapter(
             card.addView(View(activity).apply {
                 background = Views.ring(theme.line, radius, theme.px(1f))
             }, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-        } else if (glass && !below) {
-            // A glass tile that OVERLAYS its name gets a darker name strip welded to the art.
-            // A below-caption pack must NOT get one: the strip would paint as a stray grey box
-            // floating on the wall under every poster (owner ruling 2026-11-03 — the reference
-            // rail caption is bare text on the wall; the tile itself is the plate).
+        } else if (glass && !below && !tubeFacts) {
+            // The glass film cards keep their over-art nameplate.
             card.addView(View(activity).apply {
-                // A console pack's glass is cool blue; a cinema pack can keep the neutral
-                // dark plate. The card shape stays shared while colour remains declarative.
                 background = Views.rounded(
                     theme.color("glassSurface", "rgba(8,10,14,0.59)"),
-                    theme.radius("card", 6f),
-                    theme.px(1f),
+                    theme.radius("card", 6f), theme.px(1f),
                     theme.color("glassLine", "rgba(255,255,255,0.35)"),
                 )
             }, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, theme.px(84f)).apply {
                 gravity = Gravity.BOTTOM
-                leftMargin = theme.px(8f); rightMargin = theme.px(8f); bottomMargin = theme.px(8f)
+                leftMargin = theme.px(8f)
+                rightMargin = theme.px(8f)
+                bottomMargin = theme.px(8f)
             })
         }
-        val name = Views.text(app, "caption", if (below) 18f else 19f,
-            theme.colorOr("captionInk", theme.ink), "", bold = true,
-            maxLines = if (below) 1 else 2)
-        if (poster && tileSquare) {
-            // The Kids contract prints captions as letter-spaced capitals.
-            name.isAllCaps = true
-            name.letterSpacing = 0.12f
-        }
-        name.setPadding(theme.px(if (below) 4f else 12f), 0,
-            theme.px(if (below) 4f else 12f), theme.px(if (below) 0f else 10f))
-        card.addView(name, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-            gravity = Gravity.BOTTOM
-            bottomMargin = when {
-                below -> if (poster && tileSquare) theme.space("kidsCaptionGap", 16f)
-                    else theme.space("captionNameBottom", 26f)
-                frame -> theme.px(8f)
-                else -> 0
-            }
-        })
-        val sub = Views.text(app, "meta", 14f, theme.colorOr("captionSub", theme.ink3), "", maxLines = 1)
-        sub.setPadding(theme.px(4f), 0, theme.px(4f), theme.px(4f))
-        sub.visibility = if (below) View.VISIBLE else View.GONE
-        card.addView(sub, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-            gravity = Gravity.BOTTOM
-            bottomMargin = theme.px(6f)
-        })
-        val logo = ImageView(activity).apply {
-            scaleType = ImageView.ScaleType.FIT_CENTER
-            visibility = View.GONE
-        }
-        card.addView(logo, FrameLayout.LayoutParams(cardW - theme.px(28f),
-            if (landscape) theme.px(64f) else theme.px(76f)).apply {
-            gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
-            bottomMargin = when {
-                below -> captionH + theme.px(10f)
-                frame -> theme.px(10f)
-                else -> theme.px(8f)
-            }
-        })
-        val badge = Views.text(app, "meta", 13f,
-            if (glass) theme.color("match", "#EF9F42") else Color.WHITE, "", bold = true, maxLines = 1)
-        badge.setPadding(theme.px(8f), theme.px(3f), theme.px(8f), theme.px(3f))
-        badge.background = if (glass) {
-            // The glass chip: the same deep-glass capsule the PIN keys and nav pill ride,
-            // with the pack's hairline rim — labels sit ON the art, where the eye lands
-            // first (owner ask, 2026-11-03).
-            badge.setPadding(theme.px(12f), theme.px(4f), theme.px(12f), theme.px(4f))
-            Views.rounded(theme.color("gatePlate", "rgba(8,16,28,0.88)"), theme.px(999f),
-                theme.px(1f), theme.color("glassRim", "rgba(255,255,255,0.38)"))
-        } else Views.rounded(Color.argb(185, 8, 8, 8), theme.px(5f))
-        card.addView(badge, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-            gravity = Gravity.TOP or Gravity.START
-            leftMargin = theme.px(10f); topMargin = theme.px(10f)
-        })
-        val num = Views.text(app, "h1", 0f, Color.WHITE, "", bold = true, gravity = Gravity.CENTER)
-        num.visibility = if (ranked) View.VISIBLE else View.GONE
-        card.addView(num, FrameLayout.LayoutParams(theme.px(110f), ViewGroup.LayoutParams.MATCH_PARENT).apply {
-            gravity = Gravity.START
-        })
-        // The See all tile's badge: a feather chevron on a quiet disc, hidden on every other tile.
-        val chevron = ImageView(activity).apply {
-            setImageResource(R.drawable.ic_chevron_right)
-            scaleType = ImageView.ScaleType.CENTER_INSIDE
-            setPadding(theme.px(20f), theme.px(20f), theme.px(20f), theme.px(20f))
-            if (glass) {
-                // On a frosted plate the disc is itself frost, with light ink.
-                setColorFilter(theme.color("inkOnWall", "#FFFFFF"), android.graphics.PorterDuff.Mode.SRC_IN)
-                background = Views.rounded(theme.color("discGlass", "rgba(255,255,255,0.16)"), theme.px(999f))
-            } else {
-                setColorFilter(theme.ink, android.graphics.PorterDuff.Mode.SRC_IN)
-                background = Views.rounded(theme.surface2, theme.px(999f))
-            }
-            visibility = View.GONE
-        }
-        card.addView(chevron, FrameLayout.LayoutParams(theme.px(78f), theme.px(78f)).apply {
-            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-            topMargin = (cardH - theme.px(78f)) / 2 - theme.px(24f)
-        })
-        // IMDb rating and the certificate ride the top-right corner, gold star and plain badge,
-        // exactly as the pack's card design drew them.
-        val imdb = Views.text(app, "meta", 13f, Color.parseColor("#F6C621"), "", bold = true, maxLines = 1)
-        val cert = Views.text(app, "meta", 13f, Color.WHITE, "", bold = true, maxLines = 1)
-        if (glass) {
-            // Same deep-glass capsule as the NEW/HOT chip: the rating rides ON the art,
-            // where the eye lands first (owner ask, 2026-11-03).
-            imdb.setPadding(theme.px(12f), theme.px(4f), theme.px(12f), theme.px(4f))
-            cert.setPadding(theme.px(12f), theme.px(4f), theme.px(12f), theme.px(4f))
-            imdb.background = Views.rounded(theme.color("gatePlate", "rgba(8,16,28,0.88)"),
-                theme.px(999f), theme.px(1f), theme.color("glassRim", "rgba(255,255,255,0.38)"))
-            cert.background = imdb.background
+        PerfProbe.marks("tile.caption")
+        val (name, sub) = if (tubeFacts) TubeCardLayout.caption(card, app, cardH) else filmCaption(card)
+
+        // Everything between here and the featured marker is OPTIONAL: a plain tile in this pack is
+        // art, a name and a subtitle. A franchise logo, a NEW chip, a rank numeral, a See-all chevron,
+        // a rating corner and a resume playhead appear on some tiles and not others — and each one used
+        // to be constructed, measured, laid out and (for the chips) given two drawables on EVERY tile,
+        // which the panel measured as most of a 25-132 ms tile build. They are built the first time a
+        // bind actually asks for them; `abl=eager` and the Kids plate keep the old all-at-once tree so
+        // both paths stay measurable against each other.
+        val holder = ShelfCardHolder(card, art, name, sub)
+        // Hold OK on a card asks first: the hold opens the choice sheet and a second OK on a row is
+        // the confirmation. Acting on the hold itself dropped Continue tiles the instant a viewer
+        // rested a thumb on one (owner report, 2026-11-03). Every theme walks this one adapter, so
+        // the gesture and its wording belong to the app rather than to a pack. The handler is fitted
+        // ONCE per tile instead of allocated on every bind: a recycled tile used to build a fresh
+        // ten-capture closure inside the same frame it was already laying out, and it can read the
+        // item off the holder at the moment the key lands, which is the same item either way.
+        card.setOnLongClickListener { holdSheet(holder) }
+        // `abl=eager` keeps the old all-at-once tree measurable against the planned one; a framed
+        // Kids plate has always stood every overlay up front because its z-order needs them all.
+        if (PerfProbe.ablate("eager")) {
+            ensureLogo(holder); ensureBadge(holder); ensureNum(holder)
+            ensureChevron(holder); ensureCorner(holder); ensureProgress(holder)
         } else {
-            imdb.setPadding(theme.px(8f), theme.px(3f), theme.px(8f), theme.px(3f))
-            imdb.background = Views.rounded(Color.argb(185, 8, 8, 8), theme.px(5f))
-            cert.setPadding(theme.px(8f), theme.px(3f), theme.px(8f), theme.px(3f))
-            cert.background = Views.rounded(Color.argb(185, 8, 8, 8), theme.px(5f))
+            if (tilePlate != 0 || planLogo) ensureLogo(holder)
+            if (tilePlate != 0 || planBadge) ensureBadge(holder)
+            if (tilePlate != 0 || planNum) ensureNum(holder)
+            if (tilePlate != 0 || planChevron) ensureChevron(holder)
+            if (tilePlate != 0 || planCorner) ensureCorner(holder)
+            if (tilePlate != 0 || planProgress) ensureProgress(holder)
         }
-        val corner = LinearLayout(activity).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            visibility = View.GONE
-        }
-        corner.addView(imdb)
-        corner.addView(cert, LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
-        ).apply { marginStart = theme.px(6f) })
-        card.addView(corner, FrameLayout.LayoutParams(
-            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
-        ).apply {
-            gravity = Gravity.TOP or Gravity.END
-            rightMargin = theme.px(10f); topMargin = theme.px(10f)
-        })
-        val progress = android.widget.ProgressBar(activity, null, android.R.attr.progressBarStyleHorizontal).apply {
-            max = 1000
-            // The prior bar was the old Netflix red hard-code.  In the Apple pack this is a
-            // quiet white playhead over a translucent track, matching the neutral controls.
-            val track = GradientDrawable().apply {
-                setColor(Color.argb(84, 255, 255, 255))
-                cornerRadius = theme.px(2f).toFloat()
-            }
-            val fill = ClipDrawable(GradientDrawable().apply {
-                setColor(Color.argb(235, 255, 255, 255))
-                cornerRadius = theme.px(2f).toFloat()
-            }, Gravity.LEFT, ClipDrawable.HORIZONTAL)
-            progressDrawable = LayerDrawable(arrayOf(track, fill)).apply {
-                setId(0, android.R.id.background)
-                setId(1, android.R.id.progress)
-            }
-            visibility = View.GONE
-        }
-        card.addView(progress, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, theme.px(4f)).apply {
-            gravity = Gravity.BOTTOM
-            bottomMargin = captionH
-        })
+        PerfProbe.marks("tile.slideState")
         val slideState = if (featured) View(activity).apply {
             // Featured tiles are previews of the hero, not a second focus target. Apple gets
             // one short active-slide marker; other packs retain their existing full rim.
@@ -363,6 +389,7 @@ internal class ShelfAdapter(
             visibility = View.GONE
         } else null
         if (slideState != null) {
+            holder.slideState = slideState
             val markerLayout = if (theme.packString("featuredMarker", "rim") == "bar") {
                 FrameLayout.LayoutParams(theme.px(84f), theme.px(10f)).apply {
                     gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
@@ -380,25 +407,12 @@ internal class ShelfAdapter(
             // badge, rating corner, rank numeral, genre label, logo, playhead — must ride above
             // the photo or Android's z-order buries it under the plate (owner round 5: category
             // tiles rendered blank, shelf badges never showed).
-            for (v in listOf(badge, corner, num, chevron, logo, progress))
+            for (v in listOfNotNull(holder.badge, holder.corner, holder.num, holder.chevron,
+                                   holder.logo, holder.progress))
                 v.elevation = theme.px(14f).toFloat()
         }
-        val holder = ShelfCardHolder(card, art, name, sub, logo, badge, num, progress, slideState, imdb, cert, corner, chevron)
-        if (glass) {
-            // Parents paint by Z: the glass art rides posterElevation for its cast shadow, so
-            // anything that stands ON the art (chips, rank column, playhead, see-all chevron)
-            // needs its own step of elevation or the elevated art simply paints over it —
-            // that is why the pass-13 rating/NEW chips were invisible at first.
-            val overlayZ = theme.space("posterElevation", 10f) + 2f
-            logo.elevation = overlayZ
-            badge.elevation = overlayZ
-            num.elevation = overlayZ
-            progress.elevation = overlayZ
-            chevron.elevation = overlayZ
-            corner.elevation = overlayZ
-        }
-        // Glass tiles lift on focus exactly like the hero plates (halo + elevation on the
-        // same resting cast shadow); other packs keep the flat, perf-first treatment.
+        // Glass tiles lift on focus exactly like the hero plates (halo + elevation on the same
+        // resting cast shadow); other packs keep the flat, perf-first treatment.
         Focus.attach(card, ringOn, app, radius, animateScale = false, elevate = glass,
             glowInset = glowPad,
             // The hero's rail is a loop, not a corridor: walking off either end lands on the
@@ -421,62 +435,310 @@ internal class ShelfAdapter(
         // splits colour and lights its rim while the card holds focus. The slab is invisible on every
         // unfocused tile, so only one lens is ever compositing.
         GlassKit.onGlassFocus(card, art, app, radius)
+        PerfProbe.marksEnd()
         return holder
     }
 
+    /** What a held tile does — asked of the holder, not of the bind that last touched it. */
+    private fun holdSheet(h: ShelfCardHolder): Boolean {
+        val item = h.item ?: return false
+        val at = h.bindingAdapterPosition
+        if (at !in shown.indices) return false
+        if (host.allowsTubeCardActions() && TubeRows.videoIdOf(item) != null) {
+            val fromHub = item.identity.startsWith("yt:")
+            return CardActions.tubeSheet(activity, app, profileId, item, savedByHub = fromHub && item.inList) { saved ->
+                if (fromHub) {
+                    val index = shown.indexOfFirst { it.identity == item.identity }
+                    if (index >= 0) {
+                        if (!saved && myListRow) {
+                            shown.removeAt(index)
+                            notifyItemRemoved(index)
+                        } else {
+                            shown[index] = shown[index].copy(inList = saved)
+                            notifyItemChanged(index)
+                        }
+                    }
+                }
+                host.onTubeWatchLaterChanged(at)
+            }
+        }
+        if (item.isLive() || item.type == "genre" || item.isTubeVideo) return false
+        CardActions.holdSheet(
+            activity, app, api, profileId, item,
+            canDismissContinue = dismissible,
+            rowId = if (host.managesRows()) row.id else null,
+            rowTitle = row.title,
+            afterList = { onList ->
+                val now = shown.indexOfFirst { it.identity == item.identity }
+                if (!onList && myListRow && now in shown.indices) {
+                    shown.removeAt(now)
+                    notifyItemRemoved(now)
+                    notifyItemRangeChanged(now, shown.size - now)
+                } else if (now >= 0) {
+                    shown[now] = shown[now].copy(inList = onList)
+                    notifyItemChanged(now)
+                }
+                h.announcedFor = null
+            },
+            afterDismiss = {
+                val now = shown.indexOfFirst { it.identity == item.identity }
+                if (now in shown.indices) {
+                    shown.removeAt(now)
+                    notifyItemRemoved(now)
+                    notifyItemRangeChanged(now, shown.size - now)
+                }
+                h.announcedFor = null
+            },
+            afterHideRow = { host.onRowHidden(row.id) },
+        )
+        return true
+    }
+
+    /* --- optional overlays -------------------------------------------------
+     * Built the first time a bind asks for them, never on the way past a tile that will not show
+     * them. Each builder adds its view at the position the eager tree used, so paint order cannot
+     * drift between the two paths.
+     */
+
+    /** Add an overlay where the all-at-once tree would have put it: below the featured marker. */
+    private fun addOverlay(h: ShelfCardHolder, v: View, lp: FrameLayout.LayoutParams) {
+        val tail = h.slideState
+        if (tail == null) h.card.addView(v, lp)
+        else h.card.addView(v, h.card.indexOfChild(tail), lp)
+    }
+
+    /** Anything standing ON the elevated art needs its own step of elevation or the art buries it. */
+    private fun overlayZ() = theme.space("posterElevation", 10f) + 2f
+
+    private fun filmCaption(card: FrameLayout): Pair<TextView, TextView> {
+        val name = Views.text(app, "caption", if (below) 18f else 19f,
+            theme.colorOr("captionInk", theme.ink), "", bold = true, maxLines = if (below) 1 else 2)
+        if (poster && tileSquare) {
+            name.isAllCaps = true
+            name.letterSpacing = 0.12f
+        }
+        val nameSidePad = theme.px(if (below) 4f else 12f)
+        name.setPadding(nameSidePad, 0, nameSidePad, theme.px(if (below) 0f else 10f))
+        card.addView(name, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            gravity = Gravity.BOTTOM
+            bottomMargin = when {
+                below && poster && tileSquare -> theme.space("kidsCaptionGap", 16f)
+                below -> theme.space("captionNameBottom", 26f)
+                frame -> theme.px(8f)
+                else -> 0
+            }
+        })
+        val sub = Views.text(app, "meta", 14f, theme.colorOr("captionSub", theme.ink3), "", maxLines = 1)
+        sub.setPadding(theme.px(4f), 0, theme.px(4f), theme.px(4f))
+        sub.visibility = if (below) View.VISIBLE else View.GONE
+        card.addView(sub, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            gravity = Gravity.BOTTOM
+            bottomMargin = theme.px(6f)
+        })
+        return name to sub
+    }
+
+    private fun ensureLogo(h: ShelfCardHolder): ImageView {
+        h.logo?.let { return it }
+        PerfProbe.span("tile.build logo", 1.0) {
+            val logo = ImageView(activity).apply {
+                scaleType = ImageView.ScaleType.FIT_CENTER
+                visibility = View.GONE
+            }
+            addOverlay(h, logo, FrameLayout.LayoutParams(cardW - theme.px(28f),
+                if (landscape) theme.px(64f) else theme.px(76f)).apply {
+                gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+                bottomMargin = when {
+                    below -> captionH + theme.px(10f)
+                    frame -> theme.px(10f)
+                    else -> theme.px(8f)
+                }
+            })
+            if (glass) logo.elevation = overlayZ()
+            h.logo = logo
+        }
+        return h.logo!!
+    }
+
+    private fun ensureBadge(h: ShelfCardHolder): TextView {
+        h.badge?.let { return it }
+        PerfProbe.span("tile.build badge", 1.0) {
+            val badge = if (tubeFacts) TubeCardLayout.duration(app) else {
+                Views.text(app, "meta", 13f,
+                    if (glass) theme.color("match", "#EF9F42") else Color.WHITE, "", bold = true).apply {
+                    setPadding(theme.px(8f), theme.px(3f), theme.px(8f), theme.px(3f))
+                    background = if (glass) {
+                        setPadding(theme.px(12f), theme.px(4f), theme.px(12f), theme.px(4f))
+                        Views.rounded(theme.color("gatePlate", "rgba(8,16,28,0.88)"), theme.px(999f),
+                            theme.px(1f), theme.color("glassRim", "rgba(255,255,255,0.38)"))
+                    } else Views.rounded(Color.argb(185, 8, 8, 8), theme.px(5f))
+                }
+            }
+            val placement = if (tubeFacts) TubeCardLayout.durationPosition(theme, captionH, tileInset) else
+                FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    gravity = Gravity.TOP or Gravity.START
+                    leftMargin = theme.px(10f)
+                    topMargin = theme.px(10f)
+                }
+            addOverlay(h, badge, placement)
+            if (tubeFacts) badge.elevation = maxOf(overlayZ(), theme.px(14f).toFloat())
+            else if (glass) badge.elevation = overlayZ()
+            h.badge = badge
+        }
+        return h.badge!!
+    }
+
+    private fun ensureNum(h: ShelfCardHolder): TextView {
+        h.num?.let { return it }
+        PerfProbe.span("tile.build num", 1.0) {
+            val num = Views.text(app, "h1", 0f, Color.WHITE, "", bold = true, gravity = Gravity.CENTER)
+            num.visibility = if (ranked) View.VISIBLE else View.GONE
+            addOverlay(h, num, FrameLayout.LayoutParams(theme.px(110f),
+                ViewGroup.LayoutParams.MATCH_PARENT).apply { gravity = Gravity.START })
+            if (glass) num.elevation = overlayZ()
+            h.num = num
+        }
+        return h.num!!
+    }
+
+    private fun ensureChevron(h: ShelfCardHolder): ImageView {
+        h.chevron?.let { return it }
+        PerfProbe.span("tile.build chevron", 1.0) {
+            // The See all tile's badge: a feather chevron on a quiet disc, hidden on every other tile.
+            val chevron = ImageView(activity).apply {
+                setImageResource(R.drawable.ic_chevron_right)
+                scaleType = ImageView.ScaleType.CENTER_INSIDE
+                setPadding(theme.px(20f), theme.px(20f), theme.px(20f), theme.px(20f))
+                if (glass) {
+                    // On a frosted plate the disc is itself frost, with light ink.
+                    setColorFilter(theme.color("inkOnWall", "#FFFFFF"), android.graphics.PorterDuff.Mode.SRC_IN)
+                    background = Views.rounded(theme.color("discGlass", "rgba(255,255,255,0.16)"), theme.px(999f))
+                } else {
+                    setColorFilter(theme.ink, android.graphics.PorterDuff.Mode.SRC_IN)
+                    background = Views.rounded(theme.surface2, theme.px(999f))
+                }
+                visibility = View.GONE
+            }
+            addOverlay(h, chevron, FrameLayout.LayoutParams(theme.px(78f), theme.px(78f)).apply {
+                gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+                topMargin = (cardH - theme.px(78f)) / 2 - theme.px(24f)
+            })
+            if (glass) chevron.elevation = overlayZ()
+            h.chevron = chevron
+        }
+        return h.chevron!!
+    }
+
+    private fun ensureCorner(h: ShelfCardHolder): LinearLayout {
+        h.corner?.let { return it }
+        PerfProbe.span("tile.build corner", 1.0) {
+            // IMDb rating and the certificate ride the top-right corner, gold star and plain badge,
+            // exactly as the pack's card design drew them.
+            val imdb = Views.text(app, "meta", 13f, Color.parseColor("#F6C621"), "", bold = true, maxLines = 1)
+            val cert = Views.text(app, "meta", 13f, Color.WHITE, "", bold = true, maxLines = 1)
+            if (glass) {
+                // Same deep-glass capsule as the NEW/HOT chip: the rating rides ON the art,
+                // where the eye lands first (owner ask, 2026-11-03).
+                imdb.setPadding(theme.px(12f), theme.px(4f), theme.px(12f), theme.px(4f))
+                cert.setPadding(theme.px(12f), theme.px(4f), theme.px(12f), theme.px(4f))
+                imdb.background = Views.rounded(theme.color("gatePlate", "rgba(8,16,28,0.88)"),
+                    theme.px(999f), theme.px(1f), theme.color("glassRim", "rgba(255,255,255,0.38)"))
+                cert.background = imdb.background
+            } else {
+                imdb.setPadding(theme.px(8f), theme.px(3f), theme.px(8f), theme.px(3f))
+                imdb.background = Views.rounded(Color.argb(185, 8, 8, 8), theme.px(5f))
+                cert.setPadding(theme.px(8f), theme.px(3f), theme.px(8f), theme.px(3f))
+                cert.background = Views.rounded(Color.argb(185, 8, 8, 8), theme.px(5f))
+            }
+            val corner = LinearLayout(activity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                visibility = View.GONE
+            }
+            corner.addView(imdb)
+            corner.addView(cert, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { marginStart = theme.px(6f) })
+            addOverlay(h, corner, FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                gravity = Gravity.TOP or Gravity.END
+                rightMargin = theme.px(10f); topMargin = theme.px(10f)
+            })
+            if (glass) corner.elevation = overlayZ()
+            h.imdb = imdb; h.cert = cert; h.corner = corner
+        }
+        return h.corner!!
+    }
+
+    /** The rating corner as one call: the bind either shows all three pieces or hides them. */
+    private fun cornerOf(h: ShelfCardHolder): Triple<TextView, TextView, LinearLayout> {
+        ensureCorner(h)
+        return Triple(h.imdb!!, h.cert!!, h.corner!!)
+    }
+
+    private fun ensureProgress(h: ShelfCardHolder): android.widget.ProgressBar {
+        h.progress?.let { return it }
+        PerfProbe.span("tile.build progress", 1.0) {
+            val progress = android.widget.ProgressBar(activity, null, android.R.attr.progressBarStyleHorizontal).apply {
+                max = 1000
+                // The prior bar was the old Netflix red hard-code.  In the Apple pack this is a
+                // quiet white playhead over a translucent track, matching the neutral controls.
+                val track = GradientDrawable().apply {
+                    setColor(Color.argb(84, 255, 255, 255))
+                    cornerRadius = theme.px(2f).toFloat()
+                }
+                val fill = ClipDrawable(GradientDrawable().apply {
+                    setColor(Color.argb(235, 255, 255, 255))
+                    cornerRadius = theme.px(2f).toFloat()
+                }, Gravity.LEFT, ClipDrawable.HORIZONTAL)
+                progressDrawable = LayerDrawable(arrayOf(track, fill)).apply {
+                    setId(0, android.R.id.background)
+                    setId(1, android.R.id.progress)
+                }
+                visibility = View.GONE
+            }
+            addOverlay(h, progress, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                theme.px(4f)).apply {
+                gravity = Gravity.BOTTOM
+                bottomMargin = captionH
+            })
+            if (glass) progress.elevation = overlayZ()
+            h.progress = progress
+        }
+        return h.progress!!
+    }
+
     override fun onBindViewHolder(holder: ShelfCardHolder, position: Int) {
+        // A rail entering a tile pays for this bind inside the frame that is already compositing the
+        // rail, so it is measured per tile rather than averaged over the row.
+        PerfProbe.span("card.bind ${row.id}", 0.0) { bindCard(holder, position) }
+    }
+
+    private fun bindCard(holder: ShelfCardHolder, position: Int) {
         if (seeAll && position >= shown.size) {
             bindSeeAll(holder)
             return
         }
         val item = shown[position]
         holder.item = item
-        holder.itemView.contentDescription = CardActions.announcement(
-            app, profileId, item, itemAnnouncement(item),
-            holdHint = "holding opens its options",
-        )
+        if (holder.announcedFor !== item || holder.announcedRowId != row.id) {
+            // Screen-reader wording costs a buildString per tile; a tile recycled to show the same
+            // title on the same row has already been described and needs no re-wording.
+            holder.announcedFor = item
+            holder.announcedRowId = row.id
+            holder.itemView.contentDescription = CardActions.announcement(
+                app, profileId, item, itemAnnouncement(item),
+                holdHint = "holding opens its options",
+            )
+        }
         if (item.type == "genre") {
             bindGenre(holder, item)
             return
         }
-        // Hold OK on a card asks first: the hold opens the choice sheet and a second OK on a
-        // row is the confirmation. Acting on the hold itself dropped Continue tiles the instant
-        // a viewer rested a thumb on one (owner report, 2026-11-03). Every theme walks this one
-        // adapter, so the gesture and its wording belong to the app rather than to a pack.
-        holder.itemView.isLongClickable = item.type != "genre"
-        holder.itemView.setOnLongClickListener {
-            if (item.isLive() || item.type == "genre") return@setOnLongClickListener false
-            val at = holder.bindingAdapterPosition
-            if (at !in shown.indices) return@setOnLongClickListener false
-            CardActions.holdSheet(
-                activity, app, api, profileId, item,
-                canDismissContinue = dismissible,
-                rowId = if (host.managesRows()) row.id else null,
-                rowTitle = row.title,
-                afterList = { onList ->
-                    val now = holder.bindingAdapterPosition
-                    if (!onList && myListRow && now in shown.indices) {
-                        shown.removeAt(now)
-                        notifyItemRemoved(now)
-                        notifyItemRangeChanged(now, shown.size - now)
-                    }
-                    holder.itemView.contentDescription =
-                        CardActions.announcement(app, profileId, shown.getOrNull(now) ?: item,
-                            itemAnnouncement(item))
-                },
-                afterDismiss = {
-                    val now = holder.bindingAdapterPosition
-                    if (now in shown.indices) {
-                        shown.removeAt(now)
-                        notifyItemRemoved(now)
-                        notifyItemRangeChanged(now, shown.size - now)
-                    }
-                },
-                afterHideRow = { host.onRowHidden(row.id) },
-            )
-            true
-        }
-        holder.chevron.visibility = View.GONE
+        holder.itemView.isLongClickable = item.type != "genre" &&
+            (!item.isTubeVideo || (host.allowsTubeCardActions() && TubeRows.videoIdOf(item) != null))
+        holder.chevron?.visibility = View.GONE
         if (featured) holder.itemView.nextFocusUpId = host.navAnchorId()
         // A square framed tile (the Kids stage) wears its facts ON the art like every other
         // card pack — a NEW pill and the rating corner — while its name stays printed below
@@ -484,8 +746,12 @@ internal class ShelfAdapter(
         val onTileFacts = below && poster && tileSquare
         holder.name.text = item.title
         holder.name.visibility = View.VISIBLE
-        holder.sub.visibility = if (below && !onTileFacts) View.VISIBLE else View.GONE
-        if (below && !onTileFacts) {
+        if (tubeFacts) {
+            val byline = TubeCardLayout.byline(item.cardMeta)
+            holder.sub.text = byline
+            holder.sub.visibility = if (byline.isBlank()) View.GONE else View.VISIBLE
+        } else if (below && !onTileFacts) {
+            holder.sub.visibility = View.VISIBLE
             if (theme.packString("captionMeta", "") == "dot") {
                 // The glass reference prints "● 7.8 · 2023": an accent dot welded to the
                 // rating, the year quieter behind it. One shared format for the whole pack.
@@ -511,29 +777,33 @@ internal class ShelfAdapter(
                 item.genres.firstOrNull()?.takeIf { it.isNotBlank() }?.let { sub.add(it) }
                 holder.sub.text = sub.joinToString(" · ")
             }
-        }
-        holder.logo.visibility = View.GONE
-        holder.logo.tag = item.identity + ":logo"
+        } else holder.sub.visibility = View.GONE
+        holder.logo?.visibility = View.GONE
+        holder.logo?.tag = item.identity + ":logo"
         val imdbR = if (item.rating > 0) String.format(java.util.Locale.US, "★ %.1f", item.rating) else ""
         // The glass pack moved its facts ON the art (owner ask, 2026-11-03): a rating chip
         // top-right and a NEW/HOT chip top-left, deep-glass capsules over the poster — the
         // reference's own tiles carry no text at all, so on-art chips beat a caption line the
         // eye never reaches while scanning. Scene lockups still keep metadata under the image.
         val onArt = !below || glass || onTileFacts
-        if (onArt) {
-            holder.imdb.text = imdbR
-            holder.imdb.visibility = if (imdbR.isNotEmpty()) View.VISIBLE else View.GONE
-            holder.cert.text = item.maturity
-            holder.cert.visibility = if (item.maturity.isNotBlank()) View.VISIBLE else View.GONE
-            holder.corner.visibility =
-                if (imdbR.isNotEmpty() || item.maturity.isNotBlank()) View.VISIBLE else View.GONE
+        if (!tubeFacts && onArt && (imdbR.isNotEmpty() || item.maturity.isNotBlank())) {
+            val (imdb, cert, corner) = cornerOf(holder)
+            imdb.text = imdbR
+            imdb.visibility = if (imdbR.isNotEmpty()) View.VISIBLE else View.GONE
+            cert.text = item.maturity
+            cert.visibility = if (item.maturity.isNotBlank()) View.VISIBLE else View.GONE
+            corner.visibility = View.VISIBLE
         } else {
-            holder.imdb.visibility = View.GONE
-            holder.cert.visibility = View.GONE
-            holder.corner.visibility = View.GONE
+            // Nothing to show: hide what an earlier tile left standing, build nothing if there is
+            // nothing to hide.
+            holder.imdb?.let { it.text = ""; it.visibility = View.GONE }
+            holder.cert?.let { it.text = ""; it.visibility = View.GONE }
+            holder.corner?.visibility = View.GONE
         }
         val facts = ArrayList<String>()
-        if (!below || onTileFacts) {
+        if (tubeFacts) {
+            if (item.cardDuration.isNotBlank()) facts.add(item.cardDuration)
+        } else if (!below || onTileFacts) {
             if (item.isNew) facts.add("NEW")
             if (item.match > 0) facts.add("${item.match}% match")
         } else if (glass) {
@@ -542,10 +812,13 @@ internal class ShelfAdapter(
             // signal, and it reads as one word instead of a percentage on a small chip.
             if (item.match >= 90) facts.add("HOT")
         }
-        holder.badge.text = facts.joinToString(" · ")
-        holder.badge.visibility = if (facts.isEmpty()) View.GONE else View.VISIBLE
+        if (facts.isEmpty()) holder.badge?.visibility = View.GONE
+        else ensureBadge(holder).apply {
+            text = facts.joinToString(" · ")
+            visibility = View.VISIBLE
+        }
         val artUrl = if (landscape) item.backdrop ?: item.poster else item.poster ?: item.backdrop
-        val logoUrl = item.logo
+        val logoUrl = item.logo.takeUnless { tubeFacts }
         // Posters first, logos after: the queue is newest-first, so enqueueing a logo right
         // after its poster ran the decoration ahead of the art. Title logos belong on WIDE tiles
         // (owner ruling): a plain poster is already a title lockup, and the glass pass-12
@@ -557,44 +830,51 @@ internal class ShelfAdapter(
             // that would otherwise be empty.
             if (logoUrl.isNullOrBlank()) return@load
             if (!landscape && !artUrl.isNullOrBlank()) return@load
-            holder.logo.visibility = View.VISIBLE
-            BrowseImages.load(holder.logo, logoUrl, cardW) { ok ->
-                holder.logo.visibility = if (ok) View.VISIBLE else View.GONE
+            val logo = ensureLogo(holder)
+            logo.tag = item.identity + ":logo"
+            logo.visibility = View.VISIBLE
+            BrowseImages.load(logo, logoUrl, cardW) { ok ->
+                logo.visibility = if (ok) View.VISIBLE else View.GONE
                 // A scene card keeps its name under the art even when the art carries a logo.
                 holder.name.visibility = if (ok && !below) View.GONE else View.VISIBLE
             }
         }
         if (ranked && !below) {
             // A recycled tile may have worn the See all lockup; the rank column rides the left edge.
-            holder.num.visibility = View.VISIBLE
-            holder.num.setPadding(0, 0, 0, 0)
-            holder.num.layoutParams = FrameLayout.LayoutParams(theme.px(110f), ViewGroup.LayoutParams.MATCH_PARENT).apply {
+            val num = ensureNum(holder)
+            num.visibility = View.VISIBLE
+            num.setPadding(0, 0, 0, 0)
+            num.layoutParams = FrameLayout.LayoutParams(theme.px(110f), ViewGroup.LayoutParams.MATCH_PARENT).apply {
                 gravity = Gravity.START
             }
-            holder.num.text = (position + 1).toString()
-            holder.num.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, cardH * 0.44f)
-            holder.num.setShadowLayer(theme.px(6f).toFloat(), 0f, 0f, Color.BLACK)
+            num.text = (position + 1).toString()
+            num.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, cardH * 0.44f)
+            num.setShadowLayer(theme.px(6f).toFloat(), 0f, 0f, Color.BLACK)
             if (theme.packString("rank", "solid") == "outline") {
                 // Apple's board numerals are hollow, not filled: the art stays visible through them.
-                holder.num.setTextColor(Color.WHITE)
-                holder.num.paint.style = android.graphics.Paint.Style.STROKE
-                holder.num.paint.strokeWidth = theme.px(3f).toFloat()
+                num.setTextColor(Color.WHITE)
+                num.paint.style = android.graphics.Paint.Style.STROKE
+                num.paint.strokeWidth = theme.px(3f).toFloat()
             } else {
-                holder.num.setTextColor(Color.WHITE)
-                holder.num.paint.style = android.graphics.Paint.Style.FILL
+                num.setTextColor(Color.WHITE)
+                num.paint.style = android.graphics.Paint.Style.FILL
             }
         } else {
-            holder.num.visibility = View.GONE
             // Reset mutable text paint in case this holder later serves a genre or See all tile.
-            holder.num.paint.style = android.graphics.Paint.Style.FILL
-            holder.num.setShadowLayer(0f, 0f, 0f, Color.TRANSPARENT)
+            holder.num?.let {
+                it.visibility = View.GONE
+                it.paint.style = android.graphics.Paint.Style.FILL
+                it.setShadowLayer(0f, 0f, 0f, Color.TRANSPARENT)
+            }
         }
         val p = item.progress
-        if (p != null && p.watchedMs > 0L) {
-            holder.progress.visibility = View.VISIBLE
-            holder.progress.progress = ((p.positionMs.toFloat() / p.watchedMs.toFloat()).coerceIn(0f, 1f) * 1000).toInt()
+        if (p != null && p.positionMs > 0L) {
+            ensureProgress(holder).apply {
+                visibility = View.VISIBLE
+                progress = (p.fraction * 1000).toInt()
+            }
         } else {
-            holder.progress.visibility = View.GONE
+            holder.progress?.visibility = View.GONE
         }
         // The marker is state, not focus: it stays on the preview belonging to the hero while
         // the visible keyline/glow belongs only to the real D-pad target.
@@ -616,10 +896,14 @@ internal class ShelfAdapter(
      */
     private fun itemAnnouncement(item: Item): String = buildString {
         append(item.title)
+        if (item.isTubeVideo) {
+            TubeCardLayout.byline(item.cardMeta).takeIf(String::isNotBlank)?.let { append(", ").append(it) }
+            item.cardDuration.takeIf(String::isNotBlank)?.let { append(", ").append(it) }
+        }
         if (item.year > 0) append(", ").append(item.year)
         if (item.match > 0) append(", ").append(item.match).append("% match")
         if (item.isLive()) append(", live")
-        append(", open details")
+        append(if (item.isTubeVideo) ", play video" else ", open details")
     }
 
     /** The shelf's last tile: a quiet bordered card with a chevron disc and the words "See all". */
@@ -658,7 +942,7 @@ internal class ShelfAdapter(
         // Cancel any in-flight poster/logo decode from the card this view used to hold; a
         // callback that still matches the old URL would paint over the See all lockup.
         holder.art.tag = "see-all:" + row.id
-        holder.logo.tag = "see-all:" + row.id
+        holder.logo?.tag = "see-all:" + row.id
         holder.art.setImageDrawable(null)
         holder.art.setBackgroundColor(Color.TRANSPARENT)
         // Glass: a frosted translucent plate on the wall (fill + rim + sheen + cast shadow),
@@ -670,21 +954,23 @@ internal class ShelfAdapter(
         holder.name.text = row.title
         holder.name.visibility = View.VISIBLE
         holder.sub.visibility = View.GONE
-        holder.logo.visibility = View.GONE
-        holder.corner.visibility = View.GONE
-        holder.badge.visibility = View.GONE
-        holder.progress.visibility = View.GONE
+        holder.logo?.visibility = View.GONE
+        holder.corner?.visibility = View.GONE
+        holder.badge?.visibility = View.GONE
+        holder.progress?.visibility = View.GONE
         holder.slideState?.visibility = View.GONE
-        holder.chevron.visibility = View.VISIBLE
-        holder.num.visibility = View.VISIBLE
-        holder.num.setPadding(0, 0, 0, 0)
-        holder.num.text = "See all"
-        holder.num.setTextColor(if (glass) theme.color("inkOnWall", "#FFFFFF") else theme.ink2)
-        holder.num.gravity = Gravity.CENTER
-        holder.num.paint.style = android.graphics.Paint.Style.FILL
-        holder.num.setShadowLayer(0f, 0f, 0f, Color.TRANSPARENT)
-        holder.num.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, theme.px(21f).toFloat())
-        holder.num.layoutParams = FrameLayout.LayoutParams(
+        // The See all lockup is a chevron and one centred label: the only two overlays this tile needs.
+        ensureChevron(holder).visibility = View.VISIBLE
+        val num = ensureNum(holder)
+        num.visibility = View.VISIBLE
+        num.setPadding(0, 0, 0, 0)
+        num.text = "See all"
+        num.setTextColor(if (glass) theme.color("inkOnWall", "#FFFFFF") else theme.ink2)
+        num.gravity = Gravity.CENTER
+        num.paint.style = android.graphics.Paint.Style.FILL
+        num.setShadowLayer(0f, 0f, 0f, Color.TRANSPARENT)
+        num.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, theme.px(21f).toFloat())
+        num.layoutParams = FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
         ).apply {
             gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
@@ -708,7 +994,7 @@ internal class ShelfAdapter(
         // The tile is a wash, not a poster. Retag the recycled views first so a late image
         // callback for the card they used to hold cannot show through the colour plate.
         holder.art.tag = "genre:" + item.identity
-        holder.logo.tag = "genre:" + item.identity
+        holder.logo?.tag = "genre:" + item.identity
         holder.art.setImageDrawable(null)
         holder.art.setBackgroundColor(Color.TRANSPARENT)
         // The Glass pack never prints an opaque plate: the genre's own colour wash sits at
@@ -726,22 +1012,24 @@ internal class ShelfAdapter(
         )
         holder.name.visibility = View.GONE
         holder.sub.visibility = View.GONE
-        holder.logo.visibility = View.GONE
-        holder.badge.visibility = View.GONE
-        holder.corner.visibility = View.GONE
-        holder.progress.visibility = View.GONE
+        holder.logo?.visibility = View.GONE
+        holder.badge?.visibility = View.GONE
+        holder.corner?.visibility = View.GONE
+        holder.progress?.visibility = View.GONE
         holder.slideState?.visibility = View.GONE
-        holder.chevron.visibility = View.GONE
-        holder.num.visibility = View.VISIBLE
-        holder.num.text = item.title
-        holder.num.setTextColor(Color.WHITE)
-        holder.num.gravity = Gravity.CENTER
-        holder.num.maxLines = 2
-        holder.num.setPadding(theme.px(16f), 0, theme.px(16f), 0)
-        holder.num.paint.style = android.graphics.Paint.Style.FILL
-        holder.num.setShadowLayer(theme.px(10f).toFloat(), 0f, theme.px(2f).toFloat(), Color.argb(160, 0, 0, 0))
-        holder.num.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, cardH * 0.22f)
-        holder.num.layoutParams = FrameLayout.LayoutParams(
+        holder.chevron?.visibility = View.GONE
+        // A category tile is one label on a wash of colour: the numeral view is its label.
+        val num = ensureNum(holder)
+        num.visibility = View.VISIBLE
+        num.text = item.title
+        num.setTextColor(Color.WHITE)
+        num.gravity = Gravity.CENTER
+        num.maxLines = 2
+        num.setPadding(theme.px(16f), 0, theme.px(16f), 0)
+        num.paint.style = android.graphics.Paint.Style.FILL
+        num.setShadowLayer(theme.px(10f).toFloat(), 0f, theme.px(2f).toFloat(), Color.argb(160, 0, 0, 0))
+        num.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, cardH * 0.22f)
+        num.layoutParams = FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, cardH
         ).apply { gravity = Gravity.TOP }
         // A genre tile opens the genre's own full list, not a title-word search for "crime".
@@ -763,13 +1051,30 @@ internal class ShelfAdapter(
 }
 
 
+/**
+ * One shelf tile. Four views are permanent — the card itself, its artwork and its two caption lines —
+ * because every tile draws them. The rest are created on demand by [ShelfAdapter]'s ensure* builders
+ * and stay null on the tiles that never show them: on this pack an ordinary poster tile carries six
+ * views, not fourteen, and the panel pays for the eight only where a logo, a chip, a numeral, a
+ * chevron, a rating corner or a resume playhead actually stands.
+ */
 class ShelfCardHolder(
-    view: View, val art: ImageView, val name: TextView, val sub: TextView, val logo: ImageView,
-    val badge: TextView, val num: TextView, val progress: android.widget.ProgressBar,
-    val slideState: View?, val imdb: TextView, val cert: TextView, val corner: View,
-    val chevron: ImageView,
-) : RecyclerView.ViewHolder(view) {
+    val card: FrameLayout, val art: ImageView, val name: TextView, val sub: TextView,
+) : RecyclerView.ViewHolder(card) {
+    var logo: ImageView? = null
+    var badge: TextView? = null
+    var num: TextView? = null
+    var progress: android.widget.ProgressBar? = null
+    var slideState: View? = null
+    var imdb: TextView? = null
+    var cert: TextView? = null
+    var corner: LinearLayout? = null
+    var chevron: ImageView? = null
     var item: Item? = null
+
+    /** What this tile was last described as, so a recycled re-bind does not re-word it. */
+    var announcedFor: Any? = null
+    var announcedRowId: String? = null
 }
 
 

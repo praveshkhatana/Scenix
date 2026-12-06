@@ -36,7 +36,7 @@
  * driven (FFPROBE_BIN) because the server keeps its static builds in ~/bin.
  */
 
-const { spawn, spawnSync } = require('child_process');
+const { execFile, spawn, spawnSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 
@@ -45,6 +45,7 @@ const DATA_DIR = process.env.DATA_DIR || path.join(ROOT, 'data');
 const FILE = process.env.TRACKS_FILE || path.join(DATA_DIR, 'tracks.json');
 
 const FFPROBE_BIN = process.env.FFPROBE_BIN || 'ffprobe';
+const FFMPEG_BIN = process.env.FFMPEG_BIN || 'ffmpeg';
 // A cold hash costs the engine a reopen (measured 19 s above), so the child is given room; this is a
 // background path, and the play path only ever reads the cache.
 const PROBE_TIMEOUT_MS = Number(process.env.MEDIA_PROBE_TIMEOUT_MS || 30000);
@@ -239,15 +240,50 @@ const queue = [];
  */
 async function probeUrl(url, opts = {}) {
   if (!/^https?:\/\//i.test(String(url || ''))) return null;
-  const key = String(url);
+  return probeInput(String(url), String(url), opts);
+}
+
+/** An already validated library path, with the demuxer fixed to that library file's format. */
+async function probeLocal(real, stat, format, opts = {}) {
+  const options = ['-protocol_whitelist', 'file', '-format_whitelist', format, '-f', format];
+  return probeInput(JSON.stringify([real, stat.mtimeMs, stat.size]), real, opts, options, stat);
+}
+
+/** A remux-only installation still has ffmpeg, which can read the duration from a library file. */
+function readLocalDuration(input, options, stat, timeout) {
+  return new Promise((resolve) => {
+    execFile(FFMPEG_BIN, ['-hide_banner', '-nostdin', ...options, '-i', input], {
+      timeout, maxBuffer: 256 * 1024,
+    }, (error, stdout, stderr) => {
+      // ffmpeg reports its input then exits with status 1 because no output file was requested.
+      if (error && error.code !== 1) { resolve(null); return; }
+      const stamp = /\bDuration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)/.exec(stderr);
+      if (!stamp) { resolve(null); return; }
+      const [, hours, minutes, seconds] = stamp.map(Number);
+      const codec = /\bVideo:\s*([\w-]+)/.exec(stderr)?.[1] || null;
+      resolve({
+        durationMs: Math.round((hours * 3600 + minutes * 60 + seconds) * 1000),
+        sizeBytes: stat.size,
+        video: codec ? { codec } : null,
+      });
+    });
+  });
+}
+
+async function probeInput(key, input, opts, options = [], stat = null) {
   const hit = urlProbeCache.get(key);
   if (hit && Date.now() - hit.at < URL_PROBE_TTL_MS) return hit.value;
   if (urlFlights.has(key)) return urlFlights.get(key);
   const timeoutMs = Number(opts.timeoutMs) > 0 ? Number(opts.timeoutMs) : PROBE_TIMEOUT_MS;
   const p = (async () => {
-    const r = await runProbe('url', key, key, timeoutMs);
-    if (!r || !r.ok) return null;
-    const value = normalize(r.json, key);
+    let value;
+    if (stat && !binSeen.found) {
+      value = await readLocalDuration(input, options, stat, timeoutMs);
+    } else {
+      const result = await runProbe('url', key, input, timeoutMs, options);
+      value = result && result.ok ? normalize(result.json, stat ? null : input) : null;
+    }
+    if (!value) return null;
     urlProbeCache.set(key, { at: Date.now(), value });
     if (urlProbeCache.size > 64) {
       const oldest = [...urlProbeCache.entries()].sort((a, b) => a[1].at - b[1].at)[0];
@@ -277,13 +313,14 @@ function peek(hash, fileId) {
   return fresh(entry) ? entry : null;
 }
 
-function runProbe(hash, fileId, url, timeoutMs) {
+function runProbe(hash, fileId, url, timeoutMs, inputOptions = []) {
   return new Promise((resolve) => {
     let child;
     try {
       child = spawn(FFPROBE_BIN, [
         '-hide_banner', '-loglevel', 'error',
         '-show_streams', '-show_format', '-print_format', 'json',
+        ...inputOptions,
         url,
       ], { stdio: ['ignore', 'pipe', 'pipe'] });
     } catch (e) {
@@ -546,7 +583,7 @@ function status() {
 checkBin(); // one spawnSync at boot so /healthz can say whether the binary is there
 
 module.exports = {
-  peek, peekByHash, probe, probeUrl, tracksFor, prewarm, status, checkBin, clearCache,
+  peek, peekByHash, probe, probeUrl, probeLocal, tracksFor, prewarm, status, checkBin, clearCache,
   langOf, normalize,
   keyOf,
   FILE,

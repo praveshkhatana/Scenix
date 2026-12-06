@@ -75,7 +75,10 @@ export function screen(ctx) {
         index: i,
         play: (x, opts) => ctx.play(x, opts),
         open: (x) => ctx.open(x),
-        list: (x) => { ctx.list(x); load(); },
+        list: async (x, requested) => {
+          if (await ctx.list(x, requested) !== null && !dead) load();
+        },
+        cardActions: ctx.cardActions,
         explore: null,
       });
       node.style.setProperty('--i', String(i));

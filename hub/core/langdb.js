@@ -21,12 +21,19 @@
 const fs = require('fs');
 const path = require('path');
 
-const FILE = path.join(__dirname, '..', 'data', 'languages.json');
+const ROOT = path.join(__dirname, '..');
+const DATA_DIR = process.env.DATA_DIR || path.join(ROOT, 'data');
+// The file follows the data dir like every other store does. It did not, and that is why a gate that
+// meant to run against a scratch tree ended up reading — and could end up writing — the real hub's
+// language file, the one that outlives the request that produced it.
+const FILE = process.env.LANGUAGES_FILE || path.join(DATA_DIR, 'languages.json');
 
 /** identity -> ISO-639-3 codes. `[]` means "asked, and it has none". */
 let db = new Map();
 let dirty = false;
 let saveTimer = null;
+/** How many stored answers this process refused because they named no real language. */
+let repaired = 0;
 
 // The stamp of the file as this process last read or replaced it. Two different mistakes are possible
 // when more than one process writes one file, and both are caught with this one number: overwriting rows
@@ -48,7 +55,24 @@ function mergeFromDisk() {
     return 0;
   }
   let gained = 0;
-  for (const [k, v] of Object.entries(raw)) if (Array.isArray(v) && !db.has(k)) { db.set(k, v); gained++; }
+  // A stored answer is re-checked on the way in, not trusted because it is on disk. An older build
+  // learned placeholders ("n/a") as languages, and the file outlives the build that wrote it: 151 titles
+  // on a live hub carried a language nobody had ever named. Reading them back as answers would keep the
+  // language rule dropping those titles, so a poisoned entry is dropped here instead — the title becomes
+  // unknown again, which is the truth, and the rule keeps it.
+  for (const [k, v] of Object.entries(raw)) {
+    if (!Array.isArray(v) || db.has(k)) continue;
+    const real = [...new Set(v.filter((c) => typeof c === 'string' && isCode(c.trim().toLowerCase())))];
+    if (real.length !== v.length) { repaired++; dirty = true; }
+    db.set(k, real);
+    gained++;
+  }
+  if (repaired) {
+    console.log(`[langdb] ignored ${repaired} stored answer(s) that named no real language`);
+    // The repair has to reach the file, or every boot reads the same poisoned answers and repairs them
+    // again. Writing it once is cheaper than repeating the repair forever.
+    writeNow();
+  }
   return gained;
 }
 
@@ -126,13 +150,31 @@ function peek(identity) {
 }
 
 /**
+ * Tokens that mean "no language" rather than naming one. "n/a" is three characters that are not three
+ * letters, so it once passed the ISO-639-3 shape test and was learned as if a source had answered
+ * "German". The first answer wins here, so one such token taught the hub a wrong language for that
+ * title for good — the file outlived the request that produced it.
+ */
+const PLACEHOLDERS = new Set([
+  'n/a', 'na', 'none', 'null', 'nil', 'unknown', 'unk', 'undefined', '-', '--', '?', 'x',
+  'und', 'mis', 'zxx', 'qaa', 'mul',
+]);
+
+/** A language code this hub can compare against: three letters, and not a placeholder. */
+function isCode(token) {
+  return /^[a-z]{3}$/.test(token) && !PLACEHOLDERS.has(token);
+}
+
+/**
  * Record an answer. The first answer wins, so a later tile that says nothing cannot erase what a source
- * once stated.
+ * once stated. A placeholder is not an answer: it is the source saying it does not know, and storing it
+ * would teach every later reader that this title speaks a language nobody named.
  */
 function learn(identity, codes) {
   if (!identity || !Array.isArray(codes)) return false;
+  const real = [...new Set(codes.filter((c) => typeof c === 'string' && isCode(c.trim().toLowerCase())))];
   if (db.has(identity)) return false;
-  db.set(identity, [...new Set(codes)]);
+  db.set(identity, real);
   scheduleSave();
   return true;
 }
@@ -171,7 +213,7 @@ function learnFromCodes(identity, codes) {
   for (const raw of codes) {
     const key = String(raw || '').trim().toLowerCase();
     if (!key) continue;
-    const code = ISO1[key] || (key.length === 3 ? key : null);
+    const code = ISO1[key] || (isCode(key) ? key : null);
     if (code) out.push(code);
   }
   return learn(identity, out);
@@ -188,7 +230,7 @@ function learnFromNames(identity, names) {
   for (const raw of names) {
     const key = String(raw || '').trim().toLowerCase();
     if (!key) continue;
-    const code = NAMES[key] || (key.length === 3 ? key : null);
+    const code = NAMES[key] || (isCode(key) ? key : null);
     if (code) codes.push(code);
   }
   return learn(identity, codes);

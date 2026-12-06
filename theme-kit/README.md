@@ -138,6 +138,31 @@ plan: `stack | row | column | grid | overlay | scroll`, `component`, `slot`, `re
   `lift` uses scale and shadow. Kids' thick black ring and Glass' blue-grey bloom therefore read
   differently from Apple's white hairline.
 
+## Runtime screen contracts
+
+The production Android and Hub Web renderers consume the same Home, Detail, Player and Settings template data. Edit the template JSON under `components/` and regenerate the target registries.
+
+```sh
+node theme-kit/tools/compile-screens.mjs
+node theme-kit/tools/compile-button.mjs
+```
+
+Both commands accept `--check` to detect generated files that drifted. Home resolves a pack's composition from the shared aliases and defaults. Detail shares its layout selection and main action order. Player shares its transport order, and Settings shares its category order and labels. Each renderer mounts its platform views and binds focus, accessibility and playback events to the host. The web layouts adapt the same composition to touch and narrow viewports.
+
+### React Button
+
+An HTML host calls `scenixButton(props)`. A React host can bind its existing React installation to the same Button model and use the Scenix web styles and theme variables. The two web renderers share the contract, classes, glyphs, accessibility labels and event rules. The Hub continues to serve its HTML renderer.
+
+```js
+import { createElement } from 'react';
+import { createReactButton } from '/ui/js/components/button-react.js';
+
+const Button = createReactButton(createElement);
+const play = createElement(Button, { label: 'Play', icon: 'play', press: openPlayer });
+```
+
+Run `node theme-kit/tools/check-react-button.mjs /path/to/test-project` with `react`, `react-dom` and `jsdom` installed in that project. The check renders both versions and compares their markup and events, including loading and disabled states. The four screen templates continue to run in the existing Android and HTML applications.
+
 ## Add a component
 
 1. Add `components/<level>.<name>.json` following `schema/component.schema.json`.
@@ -167,6 +192,38 @@ A component that cannot draw one of its declared states is invalid. Do not silen
 The gallery picks up the new theme from `themes/index.json` and merges `basedOn` token groups before
 applying CSS variables. A pack that changes only tokens needs no gallery code.
 
+### Feature opt-outs (`tokens.features`)
+
+Every surface draws the facts that decide a watch — the clip, like/dislike, the cast line, the score —
+unless a pack says otherwise. The web client resolves each one in `hub/web/js/features.js`, which treats
+**absent as shown**: a pack that never mentions `features` gets the complete interface, and that is the
+normal case. This group exists because an absent key used to mean an absent feature, silently, in every
+shipped pack at once.
+
+| Feature | Where it is drawn |
+|---|---|
+| `heroTrailer` `heroRate` `heroCast` `heroRating` `heroPreview` | the featured plate / billboard on Home |
+| `cardTrailer` `cardRate` `cardCast` `cardRating` `cardMatch` `cardPreview` | a shelf tile and its expanded strip |
+| `detailTrailer` `detailRate` `detailCast` `detailRating` | the title page |
+
+An opt-out is explicit, `on`/`off` (or `true`/`false`):
+
+```json
+"tokens": { "features": { "cardTrailer": "off", "heroCast": "off" } }
+```
+
+Two rules hold in CI and at runtime:
+
+- an **unknown key** is rejected — a pack cannot hide a feature the client does not draw;
+- a value that is **neither on nor off** fails `node scripts/check-theme-features.mjs`, and if such a value
+  reaches a browser anyway the client names the key on the console and draws the feature anyway. A missing
+  field never silently deletes something.
+
+The resolved state is mirrored onto `<html>` as `data-fx-hero-trailer="0"` and friends so CSS follows the
+same decision instead of keeping a second copy of it. The list itself lives in `features.js`; the schema
+(`schema/theme.schema.json` → `$defs.featuresGroup`) and the check read it from there, so adding a feature
+means changing one file and letting CI point out where else it must appear.
+
 ## Validation
 
 Every `.json` in this directory parses with Python's `json` module. The two schemas are valid
@@ -178,6 +235,16 @@ Reproduce the parse check:
 cd theme-kit
 find . -name '*.json' -print0 | xargs -0 -n1 python3 -m json.tool > /dev/null
 ```
+
+The feature contract, checked from the runtime rather than restated here:
+
+```sh
+node scripts/check-theme-features.mjs
+```
+
+It rejects a `tokens.features` key no screen implements and a value that is neither on nor off, and it
+insists the TV asset, the web copy and the design-system source declare the same opt-outs. An absent group
+is not a failure — that is the default.
 
 Schema validation (requires the optional `jsonschema` package):
 

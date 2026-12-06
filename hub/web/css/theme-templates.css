@@ -1,0 +1,230 @@
+/* Layout adaptations of template.home and template.detail for wide and touch viewports. */
+
+:root .nav .nav-item[hidden] { display: none; }
+
+.detail[data-template] .detail-back {
+  position: absolute;
+  z-index: 8;
+  inset: max(var(--gutter), env(safe-area-inset-top)) auto auto var(--gutter);
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--r-card);
+  color: var(--ink);
+  background: var(--surface);
+}
+.detail[data-template] .detail-back span { position: absolute; clip-path: inset(50%); }
+
+.detail[data-template] .detail-actions,
+.detail[data-template] .detail-reactions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: clamp(6px, calc(14px * var(--s)), 16px);
+}
+.detail[data-template] .detail-actions > .btn:not(.red),
+.detail[data-template] .detail-reactions .detail-utility,
+.detail[data-template] .detail-reactions .rate .r {
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink);
+  border-radius: var(--r-button);
+}
+.detail[data-template] .detail-reactions {
+  margin-top: clamp(10px, calc(16px * var(--s)), 22px);
+}
+.detail[data-template] .detail-reactions .rate { display: inline-flex; gap: 6px; }
+.detail[data-template] .detail-reactions .rate .r[aria-pressed="true"] {
+  background: var(--brand);
+  color: var(--on-brand);
+}
+.detail[data-template][data-detail-material="glass"] .detail-actions > .red {
+  color: var(--ink1);
+  border: 1px solid var(--theme-color-glass-rim, var(--line));
+  background: var(--theme-color-chip-fill-active, var(--surface2));
+}
+
+.detail[data-template][data-detail-layout="console"] .detail-command {
+  border-radius: max(2px, calc(4px * var(--s)));
+  background: color-mix(in srgb, var(--surface) 88%, transparent);
+}
+.detail[data-template][data-detail-layout="console"] .detail-actions > .btn {
+  flex: 1 1 max(91px, 33%);
+  border-radius: max(2px, calc(4px * var(--s)));
+  text-transform: uppercase;
+}
+.detail[data-template][data-detail-layout="console"] .detail-actions > [data-act="play"] {
+  flex: 1 0 100%;
+  justify-content: space-between;
+  flex-direction: row-reverse;
+  background: var(--surface);
+  color: var(--ink);
+  border: 1px solid var(--line-strong, var(--line));
+  padding-inline: clamp(12px, calc(24px * var(--s)), 28px);
+}
+.detail-status {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: clamp(8px, calc(14px * var(--s)), 18px);
+  border-bottom: 1px solid var(--line);
+  padding-bottom: clamp(8px, calc(14px * var(--s)), 18px);
+  font-size: max(11px, var(--t-meta));
+  color: var(--ink2);
+  letter-spacing: .12em;
+  text-transform: uppercase;
+}
+.detail[data-template] .detail-command .resume-line {
+  margin: 0 0 clamp(8px, calc(14px * var(--s)), 18px);
+}
+
+@media (max-width: 760px), (pointer: coarse) and (max-width: 1440px) {
+  .detail[data-template] .detail-actions > .btn,
+  .detail[data-template] .detail-reactions :is(.detail-utility, .rate .r) {
+    min-height: 44px;
+    min-width: 44px;
+  }
+}
+
+/* The Kids wall reserves the right-hand panel for art. */
+:root[data-home-layout="kids"] .detail[data-template] .detail-hero .scrim { display: none; }
+@media (min-width: 761px) {
+  :root[data-home-layout="kids"] .detail[data-template] .detail-hero.has-poster .dh {
+    inset-inline: var(--gutter) calc(42% + var(--gutter));
+  }
+  :root[data-home-layout="kids"] .detail[data-template] .detail-hero .dh-poster {
+    position: absolute;
+    inset: 0 0 0 auto;
+    inline-size: 40%;
+    block-size: 100%;
+    object-fit: cover;
+  }
+}
+
+@media (max-width: 760px) {
+  :root[data-home-layout="kids"] .detail[data-template] .detail-hero.has-poster {
+    grid-template-columns: minmax(0, 1fr) clamp(74px, 24vw, 128px);
+  }
+  :root[data-home-layout="kids"] .detail[data-template] .detail-hero.has-poster .dh-poster {
+    grid-column: 2;
+    grid-row: 1;
+    aspect-ratio: 3 / 4;
+    object-fit: cover;
+  }
+  :root[data-home-layout="kids"] .detail[data-template] .detail-hero.has-poster .dh {
+    grid-column: 1;
+    grid-row: 1;
+  }
+  .detail[data-template] .detail-back { inset-block-start: max(10px, env(safe-area-inset-top)); }
+  .detail[data-template] .detail-hero > .bg {
+    block-size: max(45%, min(68vw, 320px));
+    object-position: center top;
+  }
+  .detail[data-template] .detail-hero.has-art {
+    padding-top: max(70px, min(41vw, 235px));
+  }
+  .detail[data-template] .detail-hero.has-art .scrim {
+    background: linear-gradient(to bottom, transparent 0%, var(--scrim) 28%, var(--bg) 55%);
+  }
+  .detail[data-template][data-detail-layout="split"] .detail-hero.has-art {
+    padding-top: max(68px, calc(env(safe-area-inset-top) + 54px));
+  }
+  .detail[data-template][data-detail-layout="split"] .detail-hero.has-art .scrim {
+    background: linear-gradient(to bottom, var(--scrim), var(--bg) 85%);
+  }
+  .detail[data-template] .detail-reactions .rate .r { border-radius: var(--r-button); }
+  .detail[data-template] .detail-body { padding-top: clamp(12px, 4vw, 24px); }
+
+  .home[data-template][data-home-hero="focused-hub"] .home-owned-nav {
+    border-block-end: 1px solid var(--line);
+  }
+  .home[data-template][data-home-hero="focused-hub"] .home-owned-sections [aria-current="page"] {
+    border-radius: var(--r-card);
+    box-shadow: inset 0 -2px 0 var(--focus-color);
+  }
+  .home[data-template][data-home-hero="focused-hub"] .home-billboard .bb-art img {
+    object-position: 64% center;
+  }
+}
+
+/* Game Home keeps the native console's selected shelf and full-bleed artwork. */
+.focused-home-tabs {
+  display: flex;
+  gap: clamp(6px, calc(14px * var(--s)), 16px);
+  align-items: center;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding: 6px var(--gutter);
+}
+.focused-home-tabs .focused-home-tab {
+  flex: none;
+  min-width: 44px;
+  min-height: 44px;
+  padding-inline: clamp(12px, calc(18px * var(--s)), 24px);
+  border: 1px solid transparent;
+  border-radius: var(--r-chip);
+  background: transparent;
+  color: var(--ink2);
+  white-space: nowrap;
+}
+.focused-home-tabs .focused-home-tab[aria-selected="true"] {
+  color: var(--ink);
+  border-color: var(--focus-color);
+  background: var(--surface);
+}
+.focused-home-stage {
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  align-items: end;
+  min-height: clamp(220px, 45svh, 580px);
+  padding: clamp(18px, calc(36px * var(--s)), 48px) var(--gutter);
+  overflow: hidden;
+}
+.focused-home-stage .focused-home-art,
+.focused-home-stage .focused-home-shade {
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.focused-home-stage .focused-home-art {
+  object-fit: cover;
+  object-position: 62% 45%;
+}
+.focused-home-stage .focused-home-shade {
+  background: linear-gradient(0deg, var(--bg), transparent 68%),
+    linear-gradient(90deg, var(--scrim), transparent);
+}
+.focused-home-stage h1 {
+  margin: 0;
+  max-width: 100%;
+  color: var(--ink);
+  font-size: max(24px, var(--t-h1));
+  text-shadow: 0 2px 8px var(--bg);
+  overflow-wrap: anywhere;
+}
+.screen.home[data-home-rails="hub"] .focused-home-stage ~ .home-rails--hub {
+  position: relative;
+  inset: auto;
+  margin-top: 0;
+}
+.screen.home .cards.focused-home-cards {
+  --card-h: calc(var(--card-w) / var(--focused-home-card-ratio, 0.75));
+}
+.focused-home-cards .card.is-selected .art {
+  outline: 2px solid var(--focus-color);
+  outline-offset: -2px;
+}
+
+@media (max-width: 760px) {
+  .focused-home-stage { min-height: clamp(185px, 56vw, 340px); }
+  :root .screen.home[data-home-rails="hub"] .cards.focused-home-cards {
+    --card-h: calc(var(--card-w) / var(--focused-home-card-ratio, 0.75)) !important;
+    padding-block: 8px 24px;
+    scroll-snap-type: x proximity;
+  }
+  .focused-home-cards .card { scroll-snap-align: start; }
+}

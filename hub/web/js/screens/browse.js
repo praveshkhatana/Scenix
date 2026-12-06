@@ -43,7 +43,8 @@ export function screen(ctx, arg) {
       index,
       play: (item) => ctx.play(item),
       open: (item) => ctx.open(item),
-      list: (item) => ctx.list(item),
+      list: ctx.list,
+      cardActions: ctx.cardActions,
       // A genre shelf's "all" is a search for the genre word — that is exactly what the hub's search
       // answers with the full list. The recent shelf has no word to carry, so its header button is
       // removed below rather than pointed at something it cannot name.

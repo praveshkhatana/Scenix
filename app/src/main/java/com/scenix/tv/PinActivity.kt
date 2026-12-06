@@ -294,8 +294,13 @@ class PinActivity : Activity() {
                 return true
             }
             KeyEvent.KEYCODE_BACK -> { finish(); return true }
+            // DPAD keys let the remote walk between keypad keys — do not swallow them.
+            KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN,
+            KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT -> return false
         }
-        return super.onKeyDown(keyCode, event)
+        // The gate swallows every other key (MENU, search, etc.) so a stray remote press can
+        // never punch through to the page behind it or trip a global search shortcut.
+        return true
     }
 
     companion object {

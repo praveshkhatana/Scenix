@@ -118,6 +118,8 @@ internal class CleanHomeLayout(
             "Home" to "",
             "Movies" to "movies",
             "Series" to "series",
+            // Same doors, same order, on every page: the pack's grammar changes, the menu does not.
+            "ScenixTube" to "youtube",
             "Games" to "games",
             "Live" to "live",
         ).filter { (_, route) -> offered(route) }

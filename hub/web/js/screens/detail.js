@@ -20,19 +20,33 @@ import { el, clear, toast, imageUrl } from '/ui/js/dom.js';
 import * as focus from '/ui/js/focus.js';
 import { icon } from '/ui/js/icons.js';
 import { api } from '/ui/js/api.js';
-import { session, rememberMeta, metaCache, inMyList } from '/ui/js/state.js';
+import { session, rememberMeta, metaCache, inMyList, listActionLabel, listName } from '/ui/js/state.js';
 import { clock, runtime, langList, since, episodeLabel, seasonLabel, maturityLabel, timeLeft, initials } from '/ui/js/format.js';
-import { rowFor, lazyMount, dropMountedRows } from '/ui/js/plugins.js';
+import { rowFor, lazyMount, dropMountedRows, reactionControl } from '/ui/js/plugins.js';
 import { startPreview, stopPreview } from '/ui/js/video.js';
 import { pushHandler, popHandler } from '/ui/js/input.js';
-import { token } from '/ui/js/theme.js';
+import { token, tokens } from '/ui/js/theme.js';
+import { feature } from '/ui/js/features.js';
+import { scenixButton } from '/ui/js/components/button.js';
+import { detailLayout, themeScreen, themeSlot } from '/ui/js/components/screen.js';
+import { themeTemplates } from '/ui/js/components/screen-contract.js';
 
-export function screen(ctx, identity) {
-  const root = el('div', { class: 'screen detail' });
+export function screen(ctx, identity, route) {
+  const layout = detailLayout(tokens().pack);
+  const consoleLayout = layout.variant === 'console';
+  const splitLayout = layout.variant === 'split';
+  const root = themeScreen('detail', 'screen detail', {
+    detailLayout: layout.variant, detailMaterial: layout.glass ? 'glass' : 'solid',
+  });
   const cached = metaCache.get(identity);
   let item = cached || null;
 
   const hero = el('div', { class: 'detail-hero' });
+  const backButton = scenixButton({
+    label: 'Back', leading: 'back', kind: 'secondary', dataset: { act: 'back' }, press: () => ctx.back(),
+  });
+  backButton.classList.add('detail-back');
+  focus.focusable(backButton);
   const body = el('div', { class: 'detail-body' });
   // The record modal hands focus back to this button, so it has to outlive the paint that made it.
   let playBtn = null;
@@ -42,7 +56,8 @@ export function screen(ctx, identity) {
     el('div', { class: 'dl-mark', text: 'Scenix' }),
     el('div', { class: 'dl-bar' }, el('i')),
     el('div', { class: 'dl-text', text: 'Reading this title…' }));
-  root.appendChild(hero);
+  root.appendChild(backButton);
+  root.appendChild(themeSlot(root, 'backdrop', hero));
   root.appendChild(body);
   if (!item) { root.appendChild(loading); ctx.__detailLoading = loading; }
 
@@ -58,11 +73,14 @@ export function screen(ctx, identity) {
     loading.remove();
     hero.textContent = '';
     body.textContent = '';
-    const bg = el('img', { class: 'bg', src: imageUrl(item.backdrop || item.poster || ''), alt: '', decoding: 'async' });
-    hero.appendChild(bg);
+    const artwork = item.backdrop || item.poster;
+    const sideArt = layout.kids ? artwork : item.poster;
+    hero.classList.toggle('has-art', !!artwork);
+    hero.classList.toggle('has-poster', splitLayout && !!sideArt);
+    if (artwork && !layout.kids) hero.appendChild(el('img', { class: 'bg', src: imageUrl(artwork), alt: '', decoding: 'async' }));
     // Editorial packs put the poster beside the words; the backdrop still fills the frame behind both.
-    if (token('pack', 'detail', 'backdrop') === 'split' && item.poster) {
-      hero.appendChild(el('img', { class: 'dh-poster', src: imageUrl(item.poster), alt: '', decoding: 'async' }));
+    if (splitLayout && sideArt) {
+      hero.appendChild(el('img', { class: 'dh-poster', src: imageUrl(sideArt), alt: '', decoding: 'async' }));
     }
     // The trailer plays inside the hero frame, behind the words, exactly as it does on the home billboard.
     const preview = el('div', { class: 'preview' });
@@ -72,13 +90,14 @@ export function screen(ctx, identity) {
 
     /* The words sit on the backdrop, the way the sheets draw them: the shelf line, the title's own
        lettering, the hub's facts about it, and the row that starts playing it. */
-    const dh = el('div', { class: 'dh' });
+    const dh = themeSlot(root, 'header', el('div', { class: 'dh' }));
     hero.appendChild(dh);
 
     const kind = item.type === 'live' || item.live ? 'Live TV' : item.type === 'series' ? 'Series' : 'Movie';
-    dh.appendChild(el('div', { class: 'kicker' }, el('b', { text: 'Scenix' }), el('span', { text: kind })));
+    root.setAttribute('aria-label', item.title || 'Title details');
+    if (consoleLayout) dh.appendChild(el('div', { class: 'kicker', text: kind }));
     // A logotype is artwork; plain text is the fallback rather than the design.
-    if (item.logo) {
+    if (item.logo && !consoleLayout) {
       const logo = el('img', { class: 'logo', src: item.logo, alt: item.title || '' });
       logo.addEventListener('error', () => logo.replaceWith(el('h1', { text: item.title || '' })));
       dh.appendChild(logo);
@@ -86,15 +105,42 @@ export function screen(ctx, identity) {
 
     /* The metadata line: only the parts the hub actually answered for. */
     const mat = el('div', { class: 'mat' });
-    if (item.year) mat.appendChild(el('span', { text: String(item.year) }));
-    if (Number(item.durationMs) > 0) mat.appendChild(el('span', { text: runtime(item.durationMs) }));
-    if (maturityLabel(item)) mat.appendChild(el('span', { class: 'matbox', text: maturityLabel(item) }));
+    const certificate = maturityLabel(item);
+    const length = Number(item.durationMs) > 0 ? runtime(item.durationMs) : '';
+    if (consoleLayout) {
+      const facts = el('dl', { class: 'detail-facts' });
+      const factsForTitle = [
+        ['Released', item.year], ['Rated', certificate], ['Length', length],
+      ];
+      const episodes = Array.isArray(item.episodes) ? item.episodes : [];
+      if (item.type === 'series' && episodes.length) {
+        factsForTitle.push(['Seasons', new Set(episodes.map((episode) => episode.season ?? 1)).size]);
+      }
+      for (const [label, value] of factsForTitle) {
+        if (!value) continue;
+        facts.appendChild(el('div', {}, el('dt', { text: label }), el('dd', { text: String(value) })));
+      }
+      if (facts.childElementCount) dh.appendChild(facts);
+    } else {
+      if (item.year) mat.appendChild(el('span', { text: String(item.year) }));
+      if (length) mat.appendChild(el('span', { text: length }));
+      if (certificate) mat.appendChild(el('span', { class: 'matbox', text: certificate }));
+    }
     if (item.live) mat.appendChild(el('span', { class: 'badge live' }, el('i'), el('span', { text: 'Live' })));
     if (Array.isArray(item.languages) && item.languages.length) mat.appendChild(el('span', { text: langList(item.languages) }));
     // A tier that is a word is worth showing; a bare number is the hub's internal ranking band, not a viewer's word.
     if (item.tier && isNaN(Number(item.tier))) mat.appendChild(el('span', { class: 'tagq', text: String(item.tier) }));
     if (Array.isArray(item.sources) && item.sources.some((s) => /1080|2160|4k|uhd/i.test(String(s.quality || '')))) {
       mat.appendChild(el('span', { class: 'hdbadge', text: 'HD' }));
+    }
+    /* The hub's own score, whenever the hub has one. It used to be listed in "What this hub knows" and
+       nowhere a viewer looks, which is where eight of the "this theme hides the rating" reports came from. */
+    const rraw = item.rating;
+    const rval = rraw && typeof rraw === 'object' ? Number(rraw.value) : Number(rraw);
+    if (feature('detailRating') && Number.isFinite(rval) && rval > 0) {
+      mat.appendChild(el('span', { class: 'dh-rating' },
+        el('b', { text: `★ ${rval.toFixed(1)}` }),
+        el('small', { text: (rraw && rraw.source) ? String(rraw.source) : 'on this hub' })));
     }
     if (Number(item.match) > 0) mat.appendChild(el('span', { class: 'tagq g', text: `${item.match}% match` }));
     if (mat.childNodes.length) dh.appendChild(mat);
@@ -112,65 +158,92 @@ export function screen(ctx, identity) {
 
     /* Actions: Play, or Resume with the time actually left; the list; and what the hub really has. */
     const prog = item.progress || null;
-    playBtn = el('button', { class: 'btn big red', type: 'button', onclick: () => play() },
-      icon('play', { solid: true }),
-      el('span', { text: prog && prog.positionMs > 5000 ? 'Resume' : (item.live ? 'Watch live' : 'Play') }));
-    if (prog && prog.positionMs > 5000 && Number(item.durationMs) > 0) {
-      playBtn.appendChild(el('span', { class: 'tagq', style: 'margin-left:12px', text: timeLeft(prog.positionMs, item.durationMs) }));
+    const progressDuration = Number(prog?.durationMs) || Number(item.durationMs);
+    const resuming = Number(prog?.positionMs) > 0;
+    playBtn = scenixButton({ label: resuming ? 'Resume' : (item.live ? 'Watch live' : 'Play'),
+      leading: 'play', sizeClass: 'big', dataset: { act: 'play' }, press: () => play() });
+    if (!consoleLayout && prog && prog.positionMs > 5000 && progressDuration > 0) {
+      playBtn.appendChild(el('span', { class: 'tagq', style: 'margin-left:12px', text: timeLeft(prog.positionMs, progressDuration) }));
     }
     focus.focusable(playBtn);
 
     const on = inMyList(item.identity);
-    const listBtn = el('button', { class: 'btn big ghost', type: 'button',
-      'aria-label': on ? 'Remove from your list' : 'Add to your list',
-      onclick: () => {
-        ctx.list(item);
+    const savedListName = listName(item.identity);
+    const listBtn = scenixButton({
+      kind: 'secondary', sizeClass: 'big', dataset: { act: 'list' },
+      label: on ? `In ${savedListName}` : savedListName, leading: on ? 'check' : 'plus',
+      press: async () => {
+        await ctx.list(item);
         const now = inMyList(item.identity);
-        clear(listBtn);
-        listBtn.appendChild(icon(now ? 'check' : 'plus'));
-        listBtn.appendChild(document.createTextNode(now ? 'In My List' : 'My List'));
-      } },
-    icon(on ? 'check' : 'plus'), on ? 'In My List' : 'My List');
+        listBtn.setAttribute('aria-pressed', String(now));
+        listBtn.setAttribute('aria-label', listActionLabel(item.identity, now));
+        listBtn.replaceChildren(icon(now ? 'check' : 'plus'), el('span', { text: now ? `In ${savedListName}` : savedListName }));
+      },
+    });
+    listBtn.setAttribute('aria-pressed', String(on));
+    listBtn.setAttribute('aria-label', listActionLabel(item.identity, on));
     focus.focusable(listBtn);
 
-    // A title already started gets the honest second choice next to Resume — the Netflix
-    // "Start over", kept visible instead of buried, because "continue & watch from beginning"
-    // is the exact thing people ask for mid-film. It rewinds the hub's record, then plays.
     let restartBtn = null;
-    if (prog && prog.positionMs > 5000) {
-      restartBtn = el('button', { class: 'btn big ghost', type: 'button',
-        'aria-label': 'Start over from the beginning',
-        onclick: () => {
-          api.resetProgress({ profile: session.profile && session.profile.id, identity: item.identity })
-            .catch(() => {});
-          item.progress = null;
-          clear(playBtn);
-          playBtn.appendChild(icon('play', { solid: true }));
-          playBtn.appendChild(el('span', { text: item.live ? 'Watch live' : 'Play' }));
-          restartBtn.remove();
-          const rl = dh.querySelector('.resume-line');
-          if (rl) rl.remove();
-        } },
-      icon('refresh'), 'Start over');
+    if (resuming && !layout.kids) {
+      restartBtn = scenixButton({
+        kind: 'secondary', sizeClass: 'big', label: 'Start over', leading: 'refresh',
+        dataset: { act: 'restart' },
+        press: async () => {
+          restartBtn.disabled = true;
+          try {
+            await api.resetProgress({ profile: session.profile?.id, identity: item.identity });
+            play(null, true);
+          } catch {
+            toast('Couldn’t start over. Try again.');
+            restartBtn.disabled = false;
+          }
+        },
+      });
       focus.focusable(restartBtn);
     }
 
-    const infoBtn = el('button', { class: 'round', type: 'button', 'aria-label': 'What this hub knows',
-      title: 'What this hub knows', onclick: () => showRecord() }, icon('info'));
-    focus.focusable(infoBtn);
+    const trailerBtn = !item.live && feature('detailTrailer') ? scenixButton({
+      kind: 'secondary', label: 'Trailer', leading: 'film',
+      sizeClass: 'detail-utility', dataset: { act: 'trailer' }, press: () => playTrailer(),
+    }) : null;
+    const reactions = feature('detailRate') ? reactionControl(item, { label: item.title || 'this title' }) : null;
+    const infoBtn = el('button', { class: 'round detail-utility', type: 'button', dataset: { act: 'info' },
+      'aria-label': 'About this title', onclick: () => showRecord() }, icon('info'));
+    for (const button of [trailerBtn, infoBtn, ...(reactions?.querySelectorAll('.r') || [])]) {
+      if (button) focus.focusable(button);
+    }
 
-    dh.appendChild(el('div', { class: 'detail-actions' },
-      ...(restartBtn ? [playBtn, restartBtn, listBtn, infoBtn] : [playBtn, listBtn, infoBtn])));
+    const { primaryActions, secondaryActions } = themeTemplates.detail.presentation;
+    const primary = { play: playBtn, restart: restartBtn, list: listBtn };
+    const secondary = { trailer: trailerBtn, reaction: reactions, info: infoBtn };
+    const actions = themeSlot(root, 'actions', el('div', { class: 'detail-actions' },
+      primaryActions.map(key => primary[key])));
+    const utilities = themeSlot(root, 'reactions', el('div', { class: 'detail-reactions' },
+      secondaryActions.map(key => secondary[key])));
+    const commands = consoleLayout ? el('div', { class: 'detail-command' }) : dh;
+    if (consoleLayout) hero.appendChild(commands);
+    if (consoleLayout) {
+      commands.appendChild(el('div', { class: 'detail-status' },
+        el('span', { text: 'Play status' }),
+        el('span', { text: resuming ? clock(prog.positionMs) : 'Ready' })));
+    }
+    commands.appendChild(actions);
 
-    // Netflix shows where you stopped right under the buttons: a thin track with the watched part filled
-    // in brand red. The Play button already says "Resume · N left"; this is the wordless version of it.
-    if (prog && prog.positionMs > 5000 && Number(item.durationMs) > 0) {
-      const pct = Math.max(2, Math.min(100, (prog.positionMs / Number(item.durationMs)) * 100));
-      dh.appendChild(el('div', { class: 'resume-line' }, el('i', { style: `width:${pct}%` })));
+    // Progress stays with the primary playback controls.
+    if (resuming && progressDuration > 0) {
+      const pct = Math.max(0, Math.min(100, (prog.positionMs / progressDuration) * 100));
+      const progress = el('div', { class: 'resume-line', role: 'progressbar',
+        'aria-label': 'Watched', 'aria-valuenow': Math.round(pct) },
+        el('i', { style: `width:${pct}%` }));
+      if (consoleLayout) commands.insertBefore(progress, actions);
+      else commands.appendChild(progress);
     }
 
     /* ------------------------------------------------------------------ seasons */
     /* Whoever is still watching lands on the season they left; everyone else on the newest. */
+    commands.appendChild(utilities);
+
     const eps = Array.isArray(item.episodes) ? item.episodes : [];
     if (eps.length) {
       const seasons = [...new Set(eps.map((e) => (e.season === undefined ? 1 : e.season)))].sort((a, b) => a - b);
@@ -178,7 +251,7 @@ export function screen(ctx, identity) {
       let season = seasons[seasons.length - 1];
       if (prog && prog.episode && seasons.indexOf(prog.episode.season) >= 0) season = prog.episode.season;
       const head = el('h2', { class: 'sect-title' });
-      const wrap = el('div', { class: 'episodes v' });
+      const wrap = themeSlot(root, 'episodes', el('div', { class: 'episodes v' }));
       // On the first paint the screen's own default focus (the Play button, up in the hero) decides where
       // the ring lands; claiming it for the strip as well would scroll the page under the title.
       // Switching a season is a deliberate move, so then the ring does follow the new strip.
@@ -280,6 +353,13 @@ export function screen(ctx, identity) {
     if (blurb) {
       main.appendChild(el('h2', { class: 'sect-title' }, el('span', { text: 'Overview' })));
       main.appendChild(el('p', { class: 'blurb', text: blurb }));
+    }
+    if (item.tubeChannel?.id && item.tubeChannel.name) {
+      const creator = el('button', { class: 'btn ghost', type: 'button', text: item.tubeChannel.name,
+        'aria-label': `Browse ${item.tubeChannel.name}`,
+        onclick: () => ctx.navigate('tube', item.tubeChannel.id) });
+      focus.focusable(creator);
+      main.appendChild(creator);
     }
     if (Array.isArray(item.genres) && item.genres.length) {
       const chips = el('div', { class: 'chips' });
@@ -415,14 +495,18 @@ export function screen(ctx, identity) {
 
   /* ------------------------------------------------------------------ actions */
 
-  function play(source) {
+  function play(source, fromStart = false) {
+    const episodes = Array.isArray(item.episodes) ? item.episodes : [];
+    const resume = item.progress?.episode || item;
+    const selected = episodes.find(e => e.season === resume.season && e.episode === resume.episode) || episodes[0];
+    const next = selected ? nextEpisode(selected) : null;
     ctx.play(item, {
       title: item.title,
       type: item.type,
-      season: item.season,
-      episode: item.episode,
-      positionMs: progPosition(),
-      next: Array.isArray(item.episodes) && item.episodes.length ? Object.assign({}, item.episodes[0], { identity: item.identity }) : null,
+      season: selected?.season ?? resume.season,
+      episode: selected?.episode ?? resume.episode,
+      positionMs: fromStart ? 0 : progPosition(),
+      next: next ? Object.assign({}, next, { identity: item.identity }) : null,
       source: source ? { id: source.id, label: source.label, provider: source.provider } : undefined,
     });
   }
@@ -537,7 +621,8 @@ export function screen(ctx, identity) {
       index: 99,
       play: (it) => ctx.play(it, { title: it.title, type: it.type }),
       open: (it) => ctx.open(it),
-      list: (it) => ctx.list(it),
+      list: ctx.list,
+      cardActions: ctx.cardActions,
       explore: () => {},
     });
     // The row is a shell until something tells the shared lazy mounter which scroller it lives in — the same
@@ -549,6 +634,15 @@ export function screen(ctx, identity) {
 
   const offs = [];
   let handler = null;
+
+  /* A tile's Trailer button does not send the viewer to a different page, it sends them here already asked
+     for the clip (`#/detail/<id>?trailer=1`). Quiet when there is none: the page they wanted is up. */
+  function maybeTrailer() {
+    const q = route && route.query;
+    const wants = q && typeof q.get === 'function' ? q.get('trailer') === '1' : /trailer=1/.test(String(q || ''));
+    if (!wants || !item || item.live || !feature('detailTrailer')) return;
+    playTrailer(true);
+  }
 
   async function load() {
     const pid = session.profile && session.profile.id;
@@ -565,6 +659,7 @@ export function screen(ctx, identity) {
     };
     pushHandler(handler);
     focus.focusDefault(root.querySelector('.detail-actions .btn'));
+    maybeTrailer();
   }
 
   if (item) {
@@ -572,6 +667,7 @@ export function screen(ctx, identity) {
     handler = (e, key) => ((key === 'MediaPlayPause' || key === 'PlayPause') ? (play(), true) : false);
     pushHandler(handler);
     focus.focusDefault(root.querySelector('.detail-actions .btn'));
+    maybeTrailer();
   } else {
     load();
   }

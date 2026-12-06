@@ -22,7 +22,7 @@ module.exports = {
   card: 'poster',
   order: 12,
   scope: 'all',
-  max: 18,
+  max: 26,
 
   async label(ctx) {
     const seed = (await hooks.recentTitles(ctx, 1))[0];
@@ -30,7 +30,7 @@ module.exports = {
   },
 
   async build(ctx) {
-    const seeds = await hooks.recentTitles(ctx, 2);
+    const seeds = await hooks.recentTitles(ctx, 1);
     if (!seeds.length) return [];
     return hooks.similarTo(ctx, seeds, { limit: 60 });
   },

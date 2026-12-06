@@ -1,0 +1,101 @@
+.immich-gallery {
+  --immich-gap: clamp(10px, 1.4vw, 22px);
+  --immich-control-height: clamp(44px, 5vw, 60px);
+}
+.immich-head,
+.immich-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--immich-gap, 12px);
+}
+.immich-head { justify-content: flex-start; padding-top: max(var(--gutter), env(safe-area-inset-top)); }
+.immich-head h1 { flex: 1 1 220px; min-width: 0; overflow-wrap: anywhere; }
+.immich-body { padding: 0 var(--gutter) max(32px, env(safe-area-inset-bottom)); }
+.immich-toolbar .btn, .immich-head > .btn, .immich-body .btn,
+.immich-viewer-bar .btn { min-height: var(--immich-control-height, 44px); font-size: max(14px, var(--t-button)); }
+.immich-message { color: var(--ink2); font-size: max(16px, var(--t-sub)); padding: clamp(24px, 5vw, 84px) 0; }
+.immich-message .btn, .immich-grid + .btn { margin-top: 16px; }
+.immich-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, calc(clamp(136px, 18vw, 300px) * var(--ui-zoom, 1))), 1fr));
+  gap: var(--immich-gap);
+}
+.immich-tile {
+  border-radius: var(--r-card);
+  background: var(--theme-color-card-fill, var(--surface2));
+  color: var(--ink1);
+  font: inherit;
+  text-align: start;
+  border: 0;
+  min-width: 0;
+  overflow: hidden;
+  padding: 0;
+  cursor: pointer;
+}
+.immich-tile.foc, .immich-tile:focus-visible { outline: var(--ring-w, 2px) solid var(--focus-ring); outline-offset: 2px; }
+.immich-art { position: relative; width: 100%; aspect-ratio: 4 / 3; background: var(--surface3); }
+.immich-art img { width: 100%; height: 100%; object-fit: cover; }
+.immich-video-mark {
+  display: grid;
+  place-items: center;
+  position: absolute;
+  bottom: 8px;
+  right: 8px;
+  width: 32px;
+  height: 32px;
+  color: #fff;
+  background: #111c;
+  border-radius: 50%;
+}
+.immich-video-mark .ico { width: 20px; height: 20px; }
+.immich-tile-caption {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 10px 12px;
+  font-size: max(13px, var(--t-caption, 13px));
+}
+.immich-config {
+  width: min(91vw, 620px);
+  max-height: calc(100dvh - 48px);
+  overflow-y: auto;
+  display: grid;
+  gap: 14px;
+}
+.immich-config h2 { font-size: max(20px, var(--t-h3, 20px)); }
+.immich-field { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 16px; }
+.immich-field[hidden] { display: none; }
+.immich-field select {
+  background: var(--surface2);
+  color: var(--ink1);
+  border: 1px solid var(--border);
+  border-radius: var(--r-button);
+  min-height: 44px;
+  max-width: 60%;
+  padding: 8px;
+  font: inherit;
+}
+.immich-field input[type='checkbox'] { width: 22px; height: 22px; accent-color: var(--brand); }
+.immich-form-status { color: var(--warn); }
+.modal.immich-modal { display: block; overflow: hidden; isolation: isolate; background: #000; animation: none; }
+.immich-viewer { position: absolute; inset: 0; background: #000; color: #fff; display: grid; grid-template-rows: minmax(0, 1fr) auto; }
+.immich-picture { min-height: 0; display: grid; place-items: center; }
+.immich-picture > * { grid-area: 1 / 1; }
+.immich-picture img, .immich-picture video { width: 100%; height: 100%; min-height: 0; max-height: 100%; object-fit: contain; }
+.immich-picture video { width: auto; height: auto; max-width: 100%; }
+.immich-picture p { z-index: 1; font-size: max(16px, var(--t-sub)); }
+.immich-viewer-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 10px max(env(safe-area-inset-right), 16px) max(env(safe-area-inset-bottom), 10px) max(env(safe-area-inset-left), 16px); }
+.immich-viewer-bar-hidden { visibility: hidden; pointer-events: none; }
+.immich-caption { flex: 1 1 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.immich-idle { grid-template-rows: minmax(0, 1fr); }
+.immich-idle .immich-viewer-bar { position: absolute; opacity: 0; }
+.immich-idle .immich-viewer-bar:focus-within { opacity: 1; }
+@media (max-width: 520px) {
+  .immich-head h1 { min-width: 0; }
+  .immich-head .immich-toolbar { width: 100%; gap: 6px; }
+  .immich-head .immich-toolbar .btn { padding-inline: 8px; font-size: 14px; }
+  .immich-field select { max-width: 55%; }
+  .immich-caption { flex-basis: 100%; }
+}

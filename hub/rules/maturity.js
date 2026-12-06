@@ -18,9 +18,8 @@
  *
  * Unrated is NOT a tier. A title where a board spoke is decided by the strictest board that answered —
  * that part is a fact and it never changes. A title where no board spoke is a policy question, and
- * core/ratings.js answers it in two steps: first the cheap signals that are already in the item (which
- * shelf it came from, the genres it is filed under, how long it runs), which is what keeps a curated
- * kids shelf full, and only if those say nothing does the conservative adult default apply. Every such
+ * core/ratings.js can infer a floor from explicit child or family genres and runtime. Titles without
+ * evidence are visible to adult profiles and hidden from child profiles. Every inferred or defaulted
  * decision carries `defaulted: true`, so nothing here pretends to know a certificate it never read.
  *
  * The consequence worth knowing: an unknown title can now be VISIBLE to a child when the evidence says
@@ -125,8 +124,10 @@ module.exports = {
 
     // Children see only what their age allows. Adults have no ceiling.
     const age = ageOf(ctx.profile);
-    const ceiling = ctx.profile && ctx.profile.kind === 'kids' ? (age == null ? 12 : age) : ADULT_CEILING;
-    if (minAge > ceiling) {
+    const child = ctx.profile && ctx.profile.kind === 'kids';
+    const ceiling = child ? (age == null ? 12 : age) : ADULT_CEILING;
+    const missingAgeEvidence = isTitle && known.defaulted && !known.inferred;
+    if (minAge > ceiling || (child && missingAgeEvidence)) {
       if (DEBUG) {
         log('hide', ctx.profile && ctx.profile.id, item.identity, item.title,
           '-', tier + '/' + minAge, 'for age', ceiling, known.defaulted ? '(defaulted' + (known.inferred ? ', inferred' : '') + ')' : '(board)',

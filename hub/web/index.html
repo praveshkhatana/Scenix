@@ -3,11 +3,14 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<!-- These two describe the browser's own chrome — the bar a phone shades over the top of the page and the
+     colour it tints its URL bar with. They are only what paints before js/theme.js has fetched anything,
+     so they match the fallback token file the browser reads first: /ui/assets/theme.json, scenix-dark at
+     #141414. Once the hub answers, theme.js rewrites both from the active pack's own `bg` — the five
+     curated packs (scenix-dark, scenix-ember, scenix-kids, scenix-ps5, scenix-scene) cannot share one
+     value, since scenix-kids' canvas is a yellow #FBD364 and the console rail's is #020814. -->
 <meta name="color-scheme" content="dark">
-<!-- The browser chrome follows the default pack's own background (scenix-apple
-     bg #000000): a light or stale value would tint the phone itself a different
-     shade from the page behind it. -->
-<meta name="theme-color" content="#000000">
+<meta name="theme-color" content="#141414">
 <meta name="description" content="Scenix — the home interface for your household hub: browse, manage and play from the couch.">
 <meta property="og:title" content="Scenix">
 <meta property="og:description" content="Scenix — the home interface for your household hub.">
@@ -38,6 +41,9 @@
 <!-- Browser-only interaction refinements. This loads last so it can retain the active TV pack's
      tokens while giving a fine-pointer browser its own navigation and management ergonomics. -->
 <link rel="stylesheet" href="/ui/css/web-shell.css">
+<link rel="stylesheet" href="/ui/css/player-touch.css">
+<link rel="stylesheet" href="/ui/css/theme-templates.css">
+<link rel="stylesheet" href="/ui/css/immich.css">
 </head>
 <body>
   <!-- The screen router mounts one screen at a time into #stage. -->

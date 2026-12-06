@@ -9,9 +9,20 @@
  * actually on, so the design does not change between a 720p TV and a 1080p one — only its size does.
  */
 
+import { homeLayout } from '/ui/js/components/screen.js';
+
 const TOKEN_PATH = '/ui/assets/theme.json';
 
+import { applyFlags } from '/ui/js/features.js';
+import { apiBase, apiUrl } from '/ui/js/api.js';
+
 let T = {};
+let revision = '';
+const appliedProperties = new Set();
+const themeRequests = new Map();
+const savedThemes = new Map();
+let appearanceProfile = '';
+let householdTheme = null;
 
 /*
  * The browser renderer is deliberately explicit about the curated packs it knows how to draw.  This is
@@ -22,13 +33,10 @@ let T = {};
  */
 export const CURATED_WEB_PACKS = Object.freeze({
   'scenix-dark':    { hero: 'full', rows: 'poster', card: 'overlay', focus: 'ring' },
-  'scenix-midnight': { hero: 'centered', rows: 'landscape', card: 'glass', focus: 'glow' },
   'scenix-ember':   { hero: 'split', rows: 'poster', card: 'frame', focus: 'lift' },
-  'scenix-apple':   { homeLayout: 'apple', hero: 'full', rows: 'landscape', card: 'below', focus: 'glow', nav: 'pill' },
-  'scenix-netflix': { homeLayout: 'netflix', hero: 'full', rows: 'landscape', card: 'overlay', focus: 'ring', nav: 'classic' },
+  'scenix-scene':   { homeLayout: 'apple', hero: 'full', rows: 'landscape', card: 'below', focus: 'glow', nav: 'pill' },
   'scenix-ps5':     { homeLayout: 'ps5', hero: 'rail', rows: 'landscape', card: 'glass', focus: 'glow', nav: 'ps5' },
   'scenix-kids':    { homeLayout: 'kids', hero: 'full', rows: 'poster', card: 'below', focus: 'glow', nav: 'kids' },
-  'scenix-glass':   { homeLayout: 'glass', hero: 'full', rows: 'poster', card: 'below', focus: 'glow', nav: 'clean' },
 });
 
 /* group + key -> the CSS custom property it drives. Lengths are multiplied by --s. */
@@ -64,28 +72,42 @@ let scale = 1;
 /* The television's Settings has a Text size row (100 / 115 / 130 / 150%) that grows type, tiles, gaps
  * and hero together, because a person who needs bigger words also needs bigger targets. The browser
  * shell carries the same choice: it multiplies `--s`, the one scale factor every length is derived
- * from, so a laptop and a TV use the same control rather than a second, browser-only zoom. It is kept
- * on this device (a household of four should not resize everyone's page), and read back on boot. */
+ * from, so a laptop and a TV use the same control. The browser cache follows the selected profile. */
 const TEXT_SCALE_KEY = 'scenix.textScale';
 const TEXT_SCALE_STEPS = [1, 1.15, 1.3, 1.5];
+let selectedTextScale = null;
+
+function appearanceKey(profileId = appearanceProfile) {
+  return `${apiBase()}|${profileId}`;
+}
 
 export function textScale() {
+  if (selectedTextScale !== null) return selectedTextScale;
   let raw = 1;
-  try { raw = Number(localStorage.getItem(TEXT_SCALE_KEY)) || 1; } catch (e) { /* private mode */ }
+  try {
+    const own = appearanceProfile && localStorage.getItem(`${TEXT_SCALE_KEY}.${appearanceKey()}`);
+    raw = Number(own || localStorage.getItem(TEXT_SCALE_KEY)) || 1;
+  } catch (e) { /* private mode */ }
   const hit = TEXT_SCALE_STEPS.reduce((best, v) => (Math.abs(v - raw) < Math.abs(best - raw) ? v : best), 1);
   return hit;
 }
 
-/** Store a text size for this browser and re-apply the scale it drives. Returns the value kept. */
+/** Cache the active profile's acknowledged text scale and re-apply it. */
 export function setTextScale(value) {
   const want = Number(value) || 1;
   const hit = TEXT_SCALE_STEPS.reduce((best, v) => (Math.abs(v - want) < Math.abs(best - want) ? v : best), 1);
-  try { localStorage.setItem(TEXT_SCALE_KEY, String(hit)); } catch (e) { /* private mode keeps the session value */ }
+  selectedTextScale = hit;
+  if (appearanceProfile) {
+    try { localStorage.setItem(`${TEXT_SCALE_KEY}.${appearanceKey()}`, String(hit)); } catch (e) { /* private mode */ }
+  }
   computeScale();
   return hit;
 }
 
-function setVar(name, value) { root.style.setProperty(name, value); }
+function setVar(name, value) {
+  root.style.setProperty(name, value);
+  appliedProperties.add(name);
+}
 
 function cssName(name) {
   return String(name || '')
@@ -147,13 +169,13 @@ function wallImage(raw) {
   return layers.join(', ');
 }
 
-function applyPack() {
+function applyPack(layout) {
   const p = T.pack || {};
   const attr = (key, fallback, dataKey = key) => {
     const v = String(p[key] === undefined || p[key] === null ? fallback : p[key]).trim();
     root.setAttribute('data-' + dataKey, v || fallback);
   };
-  attr('pack', 'classic');
+  attr('pack', layout || p.homeLayout || 'classic');
   attr('hero', 'split');
   attr('heroAlign', 'left');
   attr('rows', 'poster');
@@ -163,10 +185,11 @@ function applyPack() {
   attr('detail', 'backdrop');
   attr('nav', 'classic');
   attr('stage', 'off');
-  attr('homeLayout', 'classic', 'home-layout');
-  attr('homeHero', 'shared-slider', 'home-hero');
-  attr('homeRails', 'stacked', 'home-rails');
-  attr('homeNavigation', 'top-bar', 'home-navigation');
+  const home = homeLayout(p);
+  root.dataset.homeLayout = home.layout;
+  root.dataset.homeHero = home.hero;
+  root.dataset.homeRails = home.rails;
+  root.dataset.homeNavigation = home.navigation;
   /*
    * The wall packs — Liquid Glass, Kids — are not a colour with cards on top of it. The television paints a
    * slow field of soft light behind the whole page, and the token file carries that field as a list of
@@ -188,7 +211,7 @@ function applyPack() {
   const verified = !!signature && Object.entries(signature).every(([key, value]) => p[key] === value);
   root.setAttribute('data-theme', id);
   root.setAttribute('data-web-pack', verified ? 'curated' : 'generic');
-  root.style.setProperty('--focus-color',
+  setVar('--focus-color',
     p.focusColor ? cssColor(p.focusColor) : 'var(--focus-ring)');
 
   // Theme contracts expose more than the shared base set (Glass' wall, Kids' focus band, the console
@@ -200,6 +223,10 @@ function applyPack() {
     if (typeof value === 'number' && lengthKey.test(key)) setLen(name, value);
     else if (typeof value === 'number' || typeof value === 'boolean' || typeof value === 'string') setVar(name, String(value));
   }
+  /* Which facts a surface must carry is resolved here, once per pack, and mirrored onto the document:
+     a pack that says nothing about a feature keeps it, and the harness can read `data-fx-*` to prove that
+     anything missing was switched off on purpose. See js/features.js. */
+  applyFlags(root);
 }
 
 /**
@@ -234,6 +261,27 @@ function applyTokens() {
   if (c.brand) setVar('--on-brand', colorLuminance(c.brand) > 0.55 ? '#000000' : '#ffffff');
   for (const [key, value] of Object.entries(c)) {
     if (typeof value === 'string') setVar(`--theme-color-${cssName(key)}`, cssColor(value));
+  }
+
+  /* The browser's own chrome has to take this pack's canvas. A phone shades its status bar over the top of
+     the page and tints its URL bar with whatever `theme-color` says; a value baked into index.html is one
+     colour for five packs, so scenix-kids painted a yellow page under a black bar and the console rail
+     painted #020814 under one. The static value in the document is only the starting point now, before the
+     tokens have been fetched. */
+  const setMeta = (name, value) => {
+    let meta = document.querySelector(`meta[name="${name}"]`);
+    if (!meta) {
+      meta = document.createElement('meta');
+      meta.setAttribute('name', name);
+      (document.head || document.documentElement).appendChild(meta);
+    }
+    meta.setAttribute('content', value);
+  };
+  if (typeof c.bg === 'string') {
+    setMeta('theme-color', cssColor(c.bg));
+    // And the scheme the document announces: scenix-kids is a light pack — #FBD364 under near-black ink —
+    // and a page that declares itself `dark` gets dark form controls and white status-bar text over it.
+    setMeta('color-scheme', colorLuminance(c.bg) > 0.5 ? 'light' : 'dark');
   }
 
   const sp = T.spacing || {};
@@ -277,6 +325,7 @@ function applyTokens() {
   if (poster.width) {
     setLen('--card-poster-w', poster.width);
     setLen('--card-poster-h', Math.round(poster.width * (poster.aspect || 420 / 280)));
+    setNum('--card-poster-aspect', poster.aspect || 420 / 280);
     setLen('--card-w', poster.width);
     if (poster.aspect) setLen('--card-h', Math.round(poster.width * poster.aspect));
   }
@@ -291,10 +340,12 @@ function applyTokens() {
   if (cards.continue && cards.continue.width) {
     setLen('--card-cont-w', cards.continue.width);
     setLen('--card-cont-h', Math.round(cards.continue.width * ratioOf(cards.continue)));
+    setNum('--card-cont-aspect', ratioOf(cards.continue));
   }
   if (cards.channel && cards.channel.width) {
     setLen('--card-chan-w', cards.channel.width);
     setLen('--card-chan-h', Math.round(cards.channel.width * ratioOf(cards.channel)));
+    setNum('--card-chan-aspect', ratioOf(cards.channel));
   }
   // The rank numerals are ratios of the art height, so they scale with whatever card size is configured.
   // The television spells the same three numbers `numeral*` (its Top 10 numeral is a view, not a card
@@ -315,7 +366,7 @@ function applyTokens() {
 }
 
 /** min(w/1920, h/1080), floored so a phone browser is still readable and capped for very large panels.
- *  The person's Text size multiplies that fit, so a bigger choice grows the whole rhythm the same way
+ *  The person's Interface size multiplies that fit, so a bigger choice grows the whole rhythm the same way
  *  the television's zoom does; the outer floor/ceiling keeps a 150% choice on a phone from overflowing.
  *
  *  A phone is not a small television: every length here is authored against a 1920×1080 canvas, and
@@ -326,15 +377,17 @@ export function computeScale() {
   const w = window.innerWidth || 1920;
   const h = window.innerHeight || 1080;
   const canvas = T.canvas || { width: 1920, height: 1080 };
+  const zoom = textScale();
   if (w <= 760) {
     const phone = Math.min(1, Math.max(0.72, w / 700));
-    scale = Math.max(0.5, Math.min(1.8, phone * textScale()));
+    scale = Math.max(0.5, Math.min(1.8, phone * zoom));
   } else {
     const fit = Math.min(w / canvas.width, h / canvas.height);
-    scale = Math.max(0.5, Math.min(1.2, fit)) * textScale();
+    scale = Math.max(0.5, Math.min(1.2, fit)) * zoom;
     scale = Math.max(0.5, Math.min(1.8, scale));
   }
-  setNum('--s', Number(scale.toFixed(4)));
+  root.style.setProperty('--s', Number(scale.toFixed(4)));
+  root.style.setProperty('--ui-zoom', zoom);
   return scale;
 }
 
@@ -352,32 +405,81 @@ export function token(group, key, fallback) {
 
 export function tokens() { return T; }
 
-async function fetchTheme() {
-  // The hub knows the selected theme; a standalone/fixture host may not have the endpoint, so the
-  // bundled token file remains the fallback and app.css remains the last resort.
+async function readTheme(url) {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 4500);
   try {
-    const res = await fetch('/app/v1/theme', { cache: 'no-cache' });
-    if (res.ok) {
-      const json = await res.json();
-      if (json && json.tokens && typeof json.tokens === 'object') return json.tokens;
-    }
-  } catch (e) { /* older host: try the static file */ }
-  try {
-    const res = await fetch(TOKEN_PATH, { cache: 'no-cache' });
-    if (res.ok) {
-      const json = await res.json();
-      if (json && typeof json === 'object') return json;
-    }
-  } catch (e) { /* app.css already carries the defaults */ }
+    const res = await fetch(url, { cache: 'no-cache', signal: controller.signal });
+    if (res.ok) return await res.json();
+  } catch (e) { /* keep the running theme if the host is unreachable */ }
+  finally { clearTimeout(timeout); }
   return null;
 }
 
-export async function load() {
-  const json = await fetchTheme();
-  if (json) T = json;
+function readSharedTheme(profileId = '') {
+  const key = appearanceKey(profileId);
+  if (!themeRequests.has(key)) {
+    const query = profileId ? `?profile=${encodeURIComponent(profileId)}` : '';
+    const pending = readTheme(apiUrl('/app/v1/theme' + query)).then((payload) => {
+      const next = payload && payload.tokens;
+      if (!next || typeof next.id !== 'string') return null;
+      const effective = payload.effectiveId || payload.id || next.id;
+      if (effective !== next.id) return null;
+      const entry = Array.isArray(payload.themes) ? payload.themes.find((item) => item.id === effective) : null;
+      return {
+        next,
+        layout: entry?.layout,
+        revision: entry?.sha256 || JSON.stringify(next),
+        requested: payload.requestedId || effective,
+        textScale: payload.appearance?.textScale,
+      };
+    }).finally(() => themeRequests.delete(key));
+    themeRequests.set(key, pending);
+  }
+  return themeRequests.get(key);
+}
+
+function applyTheme({ next, layout, revision: fingerprint = '', requested }) {
+  for (const property of appliedProperties) root.style.removeProperty(property);
+  appliedProperties.clear();
+  T = next;
+  revision = fingerprint;
+  root.dataset.requestedTheme = requested || T.id || 'scenix-dark';
   applyTokens();
-  applyPack();
+  applyPack(layout);
   computeScale();
-  window.addEventListener('resize', () => { computeScale(); });
+}
+
+export async function refreshSharedTheme(canApply = () => true) {
+  const profile = appearanceProfile;
+  const next = await readSharedTheme(profile);
+  if (!next || profile !== appearanceProfile || !canApply()) return false;
+  if (!profile) householdTheme = next;
+  else savedThemes.set(appearanceKey(profile), next);
+  const oldScale = textScale();
+  if (next.textScale !== undefined) setTextScale(next.textScale);
+  if (next.next.id === T.id && next.revision === revision) {
+    root.dataset.requestedTheme = next.requested;
+    return oldScale !== textScale();
+  }
+  applyTheme(next);
+  return true;
+}
+
+/** Never render the previous viewer's theme while the new profile request is in flight. */
+export async function selectAppearanceProfile(profileId) {
+  appearanceProfile = String(profileId || '');
+  selectedTextScale = null;
+  const cached = savedThemes.get(appearanceKey());
+  if (cached?.textScale !== undefined) setTextScale(cached.textScale);
+  if (cached || householdTheme) applyTheme(cached || householdTheme);
+  return refreshSharedTheme();
+}
+
+export async function load() {
+  const shared = await readSharedTheme();
+  householdTheme = shared || { next: await readTheme(TOKEN_PATH) || T, layout: 'classic' };
+  applyTheme(householdTheme);
+  window.addEventListener('resize', computeScale);
   return T;
 }

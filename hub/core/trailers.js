@@ -40,9 +40,7 @@ const { execFile } = require('child_process');
 const path = require('path');
 const fs = require('fs');
 
-const YT_BIN = process.env.YT_BIN || 'yt-dlp';
-// The trailer extractor needs a JS runtime; the hub box's node is what the deploy script points this at.
-const YT_JS = process.env.YT_JS || '/usr/bin/node';
+const { binary: YT_BIN, node: YT_JS } = require('./youtube-runtime');
 const YT_CLIENT = process.env.TRAILER_CLIENT || 'android';
 const MAX_HEIGHT = Number(process.env.TRAILERS_MAX_HEIGHT || 720);
 const BUDGET_MS = Number(process.env.TRAILER_BUDGET_MS || 12000);

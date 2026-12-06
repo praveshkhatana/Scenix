@@ -31,6 +31,7 @@
 const fs = require('fs');
 const path = require('path');
 const settings = require('./settings');
+const addons = require('./addons');
 
 const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, '..', 'data');
 const SEED_FILE = path.join(__dirname, '..', 'characters.json');
@@ -38,7 +39,11 @@ const OVERRIDE_FILE = path.join(DATA_DIR, 'characters.json');
 const FACE_DIR = path.join(DATA_DIR, 'avatar-faces');
 const CACHE_DIR = path.join(DATA_DIR, 'avatar-cache');
 
-const UA = 'ScenixHub/1.0 (self-hosted media hub; https://github.com/praveshkhatana/Scenix)';
+// Wikimedia's robot policy wants a declared client; it does not get to know who built this hub. The contact
+// URL is whatever the installer publishes, so `AVATAR_CONTACT_URL` appends one and an untouched install
+// introduces itself as Scenix and nothing else.
+const UA = 'ScenixHub/1.0 (self-hosted media hub' +
+  (String(process.env.AVATAR_CONTACT_URL || '').trim() ? '; ' + String(process.env.AVATAR_CONTACT_URL).trim() : '') + ')';
 const TIMEOUT_MS = Number(process.env.AVATAR_TIMEOUT_MS || 6000);
 // Wikipedia throttles a caller that arrives in a burst, and a throttled picture is simply a missing face on
 // the profile screen. One at a time, with a pause, plus one patient retry, is what an install does once.
@@ -101,21 +106,44 @@ function seed() {
 }
 
 async function getOnce(url, headers = {}, maxBytes = MAX_BYTES) {
-  const res = await fetch(url, {
+  // Every avatar byte rides the shared public-address transport (core/addons util): the catalogue's
+  // own answer names the image addresses (`hero.lg`/`hero.md`, the character page's picture), so the
+  // URL here is third-party-chosen data, not an owner-entered constant. A hostile catalogue must not
+  // be able to point an image fetch at this hub's loopback or LAN and then read the answer back
+  // through the on-disk cache — the wall resolves every address public before a socket opens, pins
+  // the DNS answer into the connect and re-validates each redirect hop, exactly like every other
+  // hub egress.
+  const { statusCode, headers: resHeaders, response } = await addons.util.getStream(url, {
+    timeoutMs: TIMEOUT_MS,
     headers: { 'user-agent': UA, accept: '*/*', ...headers },
-    signal: AbortSignal.timeout(TIMEOUT_MS),
   });
-  if (!res.ok) {
-    const err = new Error('upstream ' + res.status);
-    err.throttled = res.status === 429 || res.status === 503;
-    const after = Number(res.headers.get('retry-after'));
+  if (statusCode !== 200) {
+    response.resume();
+    const err = new Error('upstream ' + statusCode);
+    err.throttled = statusCode === 429 || statusCode === 503;
+    const after = Number(resHeaders['retry-after']);
     err.retryAfter = Number.isFinite(after) ? after * 1000 : 0;
     throw err;
   }
-  const buf = Buffer.from(await res.arrayBuffer());
+  // Cap the read while it streams: an over-large answer is discarded mid-flight instead of first
+  // buffered whole.
+  const chunks = [];
+  let size = 0;
+  const buf = await new Promise((resolve, reject) => {
+    response.on('data', (chunk) => {
+      size += chunk.length;
+      if (size > maxBytes) {
+        response.destroy();
+        reject(new Error('answer too large (' + size + ' bytes)'));
+        return;
+      }
+      chunks.push(chunk);
+    });
+    response.on('end', () => resolve(Buffer.concat(chunks)));
+    response.on('error', reject);
+  });
   if (!buf.length) throw new Error('empty answer');
-  if (buf.length > maxBytes) throw new Error('answer too large (' + buf.length + ' bytes)');
-  return { buf, type: res.headers.get('content-type') || 'application/octet-stream' };
+  return { buf, type: resHeaders['content-type'] || 'application/octet-stream' };
 }
 
 /** A throttled answer is worth waiting for once; a 404 is not worth anything. */
@@ -234,7 +262,7 @@ async function resolveSuperhero(entry) {
       ].filter(Boolean).join(' - '),
       attribution: 'SuperHeroDB',
       licence: 'the catalogue is MIT; the artwork belongs to the character publisher',
-      width: dims.width, height: dims.height, type: got.type,
+      width: dims.width, height: dims.height, type: pic.type,
       publisher: hero.publisher, fullName: hero.fullName, alignment: hero.alignment, powerScore,
     },
   };
@@ -243,25 +271,26 @@ async function resolveSuperhero(entry) {
 async function resolveWikipedia(entry) {
   const base = wikiApi();
   if (!base) return null;
-  const res = await fetch(base + encodeURIComponent(entry.page), {
-    headers: { 'user-agent': UA, 'accept-language': 'en' },
-    signal: AbortSignal.timeout(TIMEOUT_MS),
+  // Same transport as every other avatar byte: `base` is owner-configured, but the entry's page name
+  // and the picture URL inside the answer are catalogue data, and the wall is cheap for one summary.
+  const got = await getBytes(base + encodeURIComponent(entry.page), {
+    accept: 'application/json', 'accept-language': 'en',
   });
-  if (!res.ok) return null;
+  if (got.error) return null;
   let summary;
-  try { summary = await res.json(); } catch { return null; }
+  try { summary = JSON.parse(got.buf.toString('utf8')); } catch (e) { return null; }
   // A description page can point at a logo, a map or a coat of arms, and an SVG line drawing has no face
   // in it. Beyond that this hub does not second-guess what counts as a picture of a character.
   const url = (summary.thumbnail && summary.thumbnail.source)
     || (summary.originalimage && summary.originalimage.source);
   if (!url || /\.(svg)(\?|$)/i.test(url)) return null;
-  const got = await getBytes(url);
-  if (got.error) return null;
+  const pic = await getBytes(url);
+  if (pic.error) return null;
   const dims = {
     width: (summary.thumbnail && summary.thumbnail.width) || (summary.originalimage && summary.originalimage.width) || 0,
     height: (summary.thumbnail && summary.thumbnail.height) || (summary.originalimage && summary.originalimage.height) || 0,
   };
-  if (!dims.width) Object.assign(dims, sniffDims(got.buf));
+  if (!dims.width) Object.assign(dims, sniffDims(pic.buf));
   if (dims.width && dims.width < 120) return null;
   return {
     buf: got.buf,
@@ -274,7 +303,7 @@ async function resolveWikipedia(entry) {
       attribution: 'Wikipedia',
       licence: summary.license ? (summary.license.type || '') : '',
       licenceUrl: summary.license ? (summary.license.url || '') : '',
-      width: dims.width, height: dims.height, type: got.type,
+      width: dims.width, height: dims.height, type: pic.type,
     },
   };
 }

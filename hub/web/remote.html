@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1, interactive-widget=resizes-content">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
 <meta name="theme-color" content="#0b0c0f">
 <title>Scenix Remote</title>
 <style>
@@ -177,6 +177,10 @@
   var params = new URLSearchParams(location.search);
   var token = String(params.get('t') || '').toLowerCase();
   var code = String(params.get('c') || '').toUpperCase();
+  // The pairing token has been read; it has no business staying in the address bar, in history or in
+  // whatever the phone's screenshot/recents show. Same page, same poll URLs — they never re-read it.
+  try { history.replaceState(null, '', location.pathname + (location.hash || '')); } catch (e) { /* keep it */ }
+  params = null;
   var dot = document.getElementById('dot');
   var stateText = document.getElementById('stateText');
   var codeEl = document.getElementById('code');
