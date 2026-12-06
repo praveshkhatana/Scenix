@@ -1,0 +1,1219 @@
+/* ==========================================================================
+   Screens — the billboard, the detail page, the player chrome.
+
+   app.css owns the shared language (tokens, cards, rows, buttons, focus). This file carries the shapes
+   the three screens were re-drawn to, and nothing else: a new element gets a new rule here, and where an
+   existing app.css rule had to move (the hero's words onto the backdrop, the transport into one bar) the
+   override is written against the same selector, later in the cascade, rather than by inventing a second
+   token for the same measurement.
+
+   Same rules as everywhere else: every length is a pixel measured on the 1920x1080 mockup multiplied by
+   `--s`; motion is transform and opacity only; and nothing over the picture is blurred, because a live
+   <video> is underneath the player chrome and `backdrop-filter` over it is the one effect these panels
+   cannot afford. The "glass" is a translucent solid with a hairline edge, which reads the same at 1080p
+   and costs one blend instead of a blur pass.
+   ========================================================================== */
+
+/* ==========================================================================
+   Billboard (card: hero) — eyebrow, lettering, the hub's number, its board,
+   four lines of story, the actions, and the hub's own date/genre/length line.
+   ========================================================================== */
+
+/* The text column keeps app.css's gutter and width; the synopsis is the one line that has to stop. Four
+   lines is what the frame holds above the buttons at 1080p, and a synopsis that runs on turns the bottom
+   of the billboard into a wall of type. The full text stays in the DOM — the clamp is paint, not content. */
+.bb .sub {
+  display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden;
+  margin-top: calc(16px * var(--s)); max-width: calc(780px * var(--s));
+  font-size: var(--t-sub); line-height: 1.42; color: var(--ink1);
+}
+
+/* The rating the hub gave. A bordered box naming where the number came from, the number itself, and the
+   certificate the hub's rating table settled on — three facts, one line, no decoration between them. */
+.bb .bb-rating {
+  display: flex; align-items: center; gap: calc(12px * var(--s));
+  margin: calc(14px * var(--s)) 0 calc(2px * var(--s));
+  font-size: var(--t-mat); color: var(--ink1); flex-wrap: wrap;
+}
+.bb-rating .rsrc {
+  border: 1px solid var(--mat-border); border-radius: var(--r-badge);
+  padding: calc(2px * var(--s)) calc(10px * var(--s));
+  font-size: var(--t-badge); font-weight: 700; letter-spacing: .12em; text-transform: uppercase;
+  color: var(--hd-ink);
+}
+.bb-rating .rnum { font-weight: 800; color: var(--ink); letter-spacing: -.01em; }
+.bb-rating .ico { width: calc(26px * var(--s)); height: calc(26px * var(--s)); color: var(--warn); }
+
+/* The hub's own board position (rows/hero.js ranks the tiles it proposes). `#N` is the loud part because
+   it is the only number on the screen that says why this title is here. */
+.bb .trend { margin: calc(12px * var(--s)) 0 calc(10px * var(--s)); }
+
+/* Date · genre · length, in the hub's words. Muted on purpose: it answers a question only after the
+   story and the buttons have been read. */
+.bb .bb-meta {
+  margin-top: calc(18px * var(--s));
+  font-size: var(--t-meta); color: var(--ink3); letter-spacing: .02em;
+}
+
+/* The hero owns the frame it is drawn in: the queue of tiles below the words only fits if the billboard is
+   a tile taller than app.css makes it, otherwise it lands on the first shelf's heading. `--billboard-h` is
+   left alone so the narrow-window values in app.css keep working; the same room is added to each of them. */
+.billboard { height: calc(var(--billboard-h) + 158px * var(--s)); }
+
+/* The queue along the bottom edge: the tiles the hub put behind the one that is up, in the hub's order
+   wrapped around, each wearing the wide art the hub carries for it. The first is the tile on screen — the
+   largest, ringed in the brand red — and the two behind it step down beside it, all bottom aligned. They
+   live inside `.bb-btns` because that container is the band the remote walks inside the billboard, and a
+   control outside it would open a band whose box covers the whole picture; the line is told to take the
+   full width so it sits under the buttons instead of beside them. Nothing is written on a tile — the name
+   is already the line above it, and a tile that repeats it is a caption, not a thumbnail. */
+.bb-btns { flex-wrap: wrap; }
+.bb-btns .bb-meta { flex: 0 0 100%; }
+.bb-thumbs {
+  flex: 0 0 100%; display: flex; align-items: flex-end; gap: calc(24px * var(--s));
+  margin-top: calc(14px * var(--s));
+}
+.bb-thumb {
+  width: calc(200px * var(--s)); height: calc(115px * var(--s)); padding: 0; border: 0; overflow: hidden;
+  border-radius: var(--r-chip); background: var(--surface2); cursor: pointer; opacity: .62;
+  transition: opacity var(--focus-ms) ease-out, transform var(--focus-ms) ease-out;
+}
+.bb-thumb:first-child { width: calc(260px * var(--s)); height: calc(150px * var(--s)); }
+.bb-thumb:last-child { width: calc(140px * var(--s)); height: calc(80px * var(--s)); }
+.bb-thumb.on { opacity: 1; box-shadow: inset 0 0 0 calc(3px * var(--s)) var(--brand); }
+.bb-thumb img { display: block; width: 100%; height: 100%; object-fit: cover; }
+/* The ring is the card's ring — the same width, the same colour, the same step up — because one of these
+   tiles points at a title exactly as a card in the row underneath does. */
+.bb-thumb.foc {
+  opacity: 1; transform: scale(var(--focus-scale));
+  box-shadow: 0 0 0 var(--ring-w) var(--focus-ring);
+}
+.bb-thumb.on.foc {
+  box-shadow: inset 0 0 0 calc(3px * var(--s)) var(--brand), 0 0 0 var(--ring-w) var(--focus-ring);
+}
+
+/* Rotation. Not a control: the dots say which of the hub's tiles is up and how many there are, and the
+   D-pad keeps the one step down from the buttons to the first shelf. A mouse can still click one. The
+   active dot stretches with `transform` rather than by growing a width, so the turn is compositor work.
+   They sit on the same line as the queue below the words — `--hero-bottom` is that line, since the queue
+   is the last thing in the text column — so the two never stack into one band of small marks. */
+.bb-dots {
+  position: absolute; right: var(--gutter); bottom: calc(var(--hero-bottom) + 50px); z-index: 4;
+  display: flex; align-items: center; gap: calc(9px * var(--s));
+}
+.bb-dot {
+  width: calc(11px * var(--s)); height: calc(11px * var(--s)); border-radius: 999px;
+  background: rgba(255, 255, 255, .22); border: 1px solid rgba(255, 255, 255, .28);
+  padding: 0; cursor: pointer;
+  transition: transform var(--focus-ms) ease-out, opacity var(--focus-ms) ease-out;
+}
+.bb-dot.on { background: var(--brand); border-color: transparent; transform: scaleX(2.4); }
+
+/* The red Play pill is app.css's `.btn.red`; it only had to be told what a pill on a backdrop is: no
+   drop shadow (the scrim already separates it from the picture) and the same hairline as the ghost. */
+.bb-btns { margin-top: calc(26px * var(--s)); }
+.bb-btns .btn.ghost { border: calc(1px * var(--s)) solid rgba(255, 255, 255, .22); }
+
+/* ==========================================================================
+   Detail — the hero carries the lettering, the hub's line and the actions;
+   the seasons and the episode strip sit under it; the columns carry the story,
+   the people, the household's own rating, and the copies to choose from.
+   ========================================================================== */
+
+.detail-hero { height: calc(760px * var(--s)); }
+
+/* The words move onto the backdrop, so the typography app.css scopes to `.detail-body` has to be stated
+   for the hero as well. Same values, different parent — deliberate duplication over a selector that would
+   read as two unrelated components sharing a class. */
+.detail-hero .dh {
+  position: absolute; left: var(--gutter); right: var(--gutter); bottom: calc(64px * var(--s));
+  z-index: 5; display: grid; justify-items: start; gap: 0;
+}
+.detail-hero .dh > * { animation: fadeIn 320ms ease-out backwards; }
+.detail-hero .dh > *:nth-child(2) { animation-delay: 70ms; }
+.detail-hero .dh > *:nth-child(3) { animation-delay: 140ms; }
+.detail-hero .dh > *:nth-child(4) { animation-delay: 210ms; }
+.detail-hero .dh > *:nth-child(5) { animation-delay: 280ms; }
+.detail-hero .kicker, .detail-hero .trend {
+  display: flex; align-items: center; gap: calc(14px * var(--s));
+  font-size: calc(18px * var(--s)); font-weight: 800; letter-spacing: .26em; text-transform: uppercase;
+  color: var(--ink1); margin-bottom: calc(16px * var(--s));
+}
+.detail-hero .kicker b { color: var(--brand); letter-spacing: .1em; font-weight: 900; }
+.detail-hero .trend { margin: calc(12px * var(--s)) 0 calc(8px * var(--s)); font-size: calc(20px * var(--s));
+  letter-spacing: 0; text-transform: none; }
+.detail-hero .trend b { color: var(--brand); font-weight: 900; }
+.detail-hero img.logo {
+  display: block; margin: 0 0 calc(18px * var(--s));
+  max-width: min(78%, calc(820px * var(--s))); max-height: calc(240px * var(--s));
+  object-fit: contain; object-position: left bottom;
+}
+.detail-hero .dh h1 {
+  font-size: var(--t-h1); font-weight: 800; line-height: .95; letter-spacing: -.022em;
+  margin-bottom: calc(16px * var(--s)); max-width: calc(1100px * var(--s));
+  text-shadow: 0 calc(4px * var(--s)) calc(22px * var(--s)) rgba(0, 0, 0, .7);
+}
+.detail-hero .mat {
+  display: flex; gap: calc(14px * var(--s)); align-items: center; flex-wrap: wrap;
+  font-size: var(--t-mat); color: var(--ink1); margin-bottom: calc(22px * var(--s));
+}
+
+/* The actions are on the backdrop now, so the body starts under the hero instead of cutting into it. */
+.detail-actions { margin-bottom: 0; }
+.detail-body { margin-top: calc(40px * var(--s)); }
+
+/* Chips inside the body would otherwise be padded to the gutter twice over. */
+.detail-body .chips { padding: 0; margin: 0 0 calc(8px * var(--s)); }
+
+/* The season choice is one row in the voice of a settings value — name at the left, the chosen season
+   bright at the right, a chevron promising that OK opens something. The ring fills the row like it does
+   in the settings list, because on a TV screen the highlight IS the selection. */
+.detail .seasonpick { margin: calc(6px * var(--s)) 0 calc(20px * var(--s)); }
+.detail .seasonpick .lname { font-size: calc(24px * var(--s)); font-weight: 700; color: var(--ink); }
+.detail .seasonpick .lv { color: #fff; font-weight: 700; font-size: calc(22px * var(--s));
+  font-variant-numeric: tabular-nums; }
+.detail .seasonpick.foc { background: var(--theme-color-list-fill-focused, var(--surface3)); border-color: transparent;
+  box-shadow: 0 0 0 var(--ring-w) var(--focus-ring); }
+
+/* A thin pool still gets its row; an empty one says so under the same heading instead of the section
+   vanishing and leaving the page to wonder. */
+.detail .sect-empty { margin: calc(28px * var(--s)) calc(56px * var(--s)) 0; }
+.detail .sect-empty p { color: var(--ink3); font-size: calc(20px * var(--s)); margin: 0; }
+
+/* Episode tiles: the still is the tile, the number is printed on it, and the words the hub gave (title,
+   length) go underneath. A season with no still keeps its slot and shows the number as the picture —
+   the same rule app.css already applies to the strip. */
+.episodes.h .ep { width: calc(340px * var(--s)); position: relative; }
+.episodes.h .ep .epn {
+  position: absolute; left: calc(14px * var(--s)); top: calc(12px * var(--s)); z-index: 2;
+  font-size: calc(26px * var(--s)); font-weight: 800; color: #fff; letter-spacing: .06em;
+  text-shadow: 0 calc(2px * var(--s)) calc(10px * var(--s)) rgba(0, 0, 0, .8);
+  font-variant-numeric: tabular-nums;
+}
+.episodes.h .ep .en { margin-top: calc(12px * var(--s)); }
+.episodes.h .ep .eq { margin-top: calc(6px * var(--s)); }
+.episodes.h .ep .nostill { position: relative; }
+.episodes.h .ep.trailer .nostill .ico { width: calc(46px * var(--s)); height: calc(46px * var(--s)); color: var(--ink1); }
+
+/* The vertical episode list, like Netflix's season page: number, still, then the name, length and the
+   synopsis the hub actually sends — the words are what decide a press, so they get real room instead of a
+   caption under a thumbnail. The still is fixed at 16:9 and keeps its slot when artwork is missing. */
+.episodes.v { display: flex; flex-direction: column; gap: calc(4px * var(--s)); }
+.episodes.v .epv {
+  display: flex; align-items: center; gap: calc(20px * var(--s)); text-align: left;
+  padding: calc(12px * var(--s)) calc(16px * var(--s)); border-radius: var(--theme-radius-list-item, var(--r-panel)); background: none; border: 0;
+  color: inherit; font: inherit; width: 100%; transition: transform var(--focus-ms) ease-out, background 150ms ease-out;
+}
+.episodes.v .epv.foc { background: var(--theme-color-list-fill-focused, var(--surface3)); box-shadow: 0 0 0 var(--ring-w) var(--focus-ring); }
+.episodes.v .epnum { flex: none; width: calc(44px * var(--s)); text-align: center; font-size: calc(34px * var(--s)); font-weight: 800; color: var(--ink3); font-variant-numeric: tabular-nums; }
+.episodes.v .epart {
+  position: relative; flex: none; width: calc(232px * var(--s)); height: calc(130px * var(--s));
+  border-radius: var(--r-badge); overflow: hidden; background: linear-gradient(135deg, var(--surface2), var(--surface3));
+}
+.episodes.v .epart img { width: 100%; height: 100%; object-fit: cover; }
+.episodes.v .epart.nostill { display: grid; place-content: center; color: var(--ink3); font-size: calc(22px * var(--s)); font-weight: 700; letter-spacing: .16em; }
+.episodes.v .eptxt { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: calc(6px * var(--s)); }
+.episodes.v .en { display: flex; align-items: baseline; gap: calc(12px * var(--s)); font-size: calc(24px * var(--s)); font-weight: 700; }
+.episodes.v .eq { font-size: var(--t-meta); color: var(--ink3); font-weight: 400; flex: none; }
+.episodes.v .esy { font-size: calc(19px * var(--s)); line-height: 1.4; color: var(--ink2); max-width: calc(78ch * var(--s)); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+
+/* Cast. The hub sends names; it does not send photographs or roles, so the round stands for the person
+   with their initials and no invented credit line sits under the name. */
+.cast {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(calc(170px * var(--s)), 1fr));
+  gap: calc(26px * var(--s)) calc(16px * var(--s));
+}
+.cast .who { display: grid; justify-items: center; gap: calc(10px * var(--s)); text-align: center; }
+.cast .face {
+  width: calc(116px * var(--s)); height: calc(116px * var(--s)); border-radius: 50%;
+  display: grid; place-content: center;
+  background: linear-gradient(140deg, var(--surface2), var(--surface3));
+  border: 1px solid var(--border);
+  color: var(--ink2); font-size: calc(34px * var(--s)); font-weight: 800; letter-spacing: .04em;
+}
+.cast .nm { font-size: var(--t-meta); color: var(--ink1); font-weight: 600; line-height: 1.25; }
+
+/* ==========================================================================
+   Player chrome — the way out at the top-left beside the name, a hairline of
+   position across the bottom, the transport flat under it, and the next
+   episode waiting at the right edge of the picture. Nothing here is a panel:
+   app.css already fades a scrim over the top and bottom of the film, and a
+   painted surface on top of that reads as a box floating in the picture. No
+   blur anywhere near it — the video underneath is live, and that is the one
+   effect this TV cannot pay for.
+   ========================================================================== */
+
+/* The scrims are the background, so the bar itself is nothing but layout. */
+.ply-bottom { padding-left: calc(80px * var(--s)); padding-right: calc(80px * var(--s)); }
+.ply-bar { background: none; border: 0; border-radius: 0; padding: 0; }
+
+/* Back at the top-left, on the same line as the name of the thing playing, which is where a person looks
+   for it when they want out. A flat glyph until the ring lands on it: a box around every icon turns the
+   floor into a form. */
+.ply-top { display: flex; align-items: center; gap: calc(18px * var(--s)); padding-top: calc(40px * var(--s)); }
+.ply-top .pbtn { width: calc(64px * var(--s)); height: calc(64px * var(--s)); }
+.ply-top .pbtn .ico { width: calc(30px * var(--s)); height: calc(30px * var(--s)); }
+
+/* The name steps past the button and stops being a second headline over the picture: one line, cut short
+   rather than wrapped down the film. It now sits above the timeline with the certificate and the LIVE pill,
+   which is where the television's player puts it — the name of the thing belongs with the thing you are
+   watching, not with the way out. */
+.ply-hud { top: calc(50px * var(--s)); left: calc(80px * var(--s)); right: calc(80px * var(--s)); align-items: center; }
+.ply-title { align-items: baseline; gap: calc(12px * var(--s)); margin: 0 0 calc(18px * var(--s)); }
+.ply-title .pt { font-size: calc(28px * var(--s)); font-weight: 600;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ply-title .ps { font-size: calc(18px * var(--s));
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* The position is the line itself, end to end. The two numbers used to sit at its ends, which meant a long
+   title and a long timeline competed for the same room; they ride the end of the control row now, as they
+   do on the television. Tabular figures so the row does not shuffle as the numbers change. */
+.ply-bar .times {
+  display: flex; align-items: center; gap: calc(20px * var(--s));
+  justify-content: flex-start; margin: 0 0 calc(20px * var(--s));
+  font-size: var(--t-readout); color: var(--ink2); font-variant-numeric: tabular-nums;
+}
+.ply-bar .trk { flex: 1 1 auto; height: calc(6px * var(--s)); }
+/* `0:00 · 1:37:20` at the end of the control row, where the eye finishes the line. */
+.ptimes {
+  display: flex; align-items: baseline; gap: calc(8px * var(--s)); margin-left: calc(14px * var(--s));
+  font-size: var(--t-readout); color: var(--ink1); font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+.ptimes span { flex: none; }
+.ptimes span:last-child { color: var(--ink3); }
+/* The break between transport and tracks: two kinds of thing in one row, read as two kinds of thing. */
+.ply-div { width: calc(1px * var(--s)); height: calc(26px * var(--s)); background: rgba(255, 255, 255, .22);
+  margin: 0 calc(12px * var(--s)); flex: none; }
+.trk .kn { width: calc(16px * var(--s)); height: calc(16px * var(--s)); box-shadow: none;
+  transition: transform var(--focus-ms) ease-out; }
+/* The knob is the only part of the line that answers a key, so the ring on the line grows the knob. Scaling
+   it is a compositor change; thickening the line would repaint the whole bar. */
+.trk.foc .kn { transform: translate(-50%, -50%) scale(1.4); }
+
+/* A channel has no position to move along, so the line is replaced by the only fact that stream supports:
+   it is happening now. The dot breathes on opacity alone, and app.css's reduced-motion rule leaves it a dot
+   that simply sits there. */
+.live-mark {
+  display: flex; align-items: center; gap: calc(12px * var(--s)); margin: 0 0 calc(20px * var(--s));
+  font-size: var(--t-readout); letter-spacing: .14em; text-transform: uppercase; color: var(--ink1);
+}
+.live-mark .dot { width: calc(14px * var(--s)); height: calc(14px * var(--s)); border-radius: 999px;
+  background: var(--brand); animation: livepulse 2600ms ease-in-out infinite; }
+@keyframes livepulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
+
+/* Transport at one end, the menus that open panels at the other, in one row. Flat, because the scrims are
+   the background: app.css's 144 px circles are a floor for a remote with no picture behind them, and here
+   the picture is the floor. The word under every button is dropped — it fit three huge circles and nothing
+   else — but each one still says what it is through `aria-label`/`title`, and each menu chip still shows the
+   value it is standing for, which is information rather than decoration. */
+.ply-bar .pbtns { justify-content: flex-start; align-items: center; gap: calc(8px * var(--s)); margin-top: 0; }
+.pbtn {
+  position: relative; width: calc(66px * var(--s)); height: calc(66px * var(--s)); border-radius: 999px;
+  background: none; border: 0; display: grid; place-content: center; color: #fff;
+  transition: transform var(--focus-ms) ease-out;
+}
+.pbtn .ico { width: calc(34px * var(--s)); height: calc(34px * var(--s)); }
+.pbtn .lbl { display: none; }
+.pbtn.play { width: calc(78px * var(--s)); height: calc(78px * var(--s)); background: none; border: 0; color: #fff; }
+.pbtn.play .ico { width: calc(42px * var(--s)); height: calc(42px * var(--s)); }
+/* The red fill is the answer to a key press, so it stays; the ring rides with it. */
+.pbtn.foc { background: color-mix(in srgb, var(--brand) 85%, transparent); border-color: #fff; color: #fff;
+  transform: scale(1.08); box-shadow: 0 0 0 var(--ring-w) var(--focus-ring); }
+
+.ply-right { gap: calc(4px * var(--s)); }
+.ply-bar .iconbtn { height: calc(52px * var(--s)); padding: 0 calc(16px * var(--s));
+  border-radius: 999px; background: none; border: 0; font-size: var(--t-meta); color: var(--ink2); }
+.ply-bar .iconbtn .ico { width: calc(28px * var(--s)); height: calc(28px * var(--s)); }
+.ply-bar .iconbtn.foc { background: color-mix(in srgb, var(--brand) 85%, transparent); color: #fff; }
+/* A chip that is carrying a real choice — subtitles on, a track switched — keeps app.css's fill. With the
+   chips otherwise flat, that fill is the entire difference between "this exists" and "this is what is
+   playing right now", and my flat rule above would otherwise outrank it by arriving later in the cascade. */
+.ply-bar .iconbtn.on { background: rgba(255, 255, 255, .16); color: #fff; }
+
+/* One quiet line above the transport naming whichever control the ring is standing on. The words under the
+   buttons were dropped because they fit three huge circles and nothing else, so without this a focused glyph
+   is anonymous. The height is reserved whether or not there is a word, so focusing a button never moves the
+   row it is describing — and the television's player says it the same way, one line over the transport. */
+.ply-hint { min-height: calc(26px * var(--s)); margin: calc(4px * var(--s)) 0 calc(2px * var(--s));
+  color: var(--ink3); font-size: var(--t-meta); letter-spacing: .06em; text-transform: uppercase; }
+
+/* The next episode waits at the right edge of the picture, a tab half out of frame, so it can be seen coming
+   without covering the episode that is still playing. Only a series ever has one. */
+.ply-edge { position: absolute; right: calc(-24px * var(--s)); top: calc(50% - 44px * var(--s)); z-index: 7; }
+.pbtn.edge { width: calc(88px * var(--s)); height: calc(88px * var(--s));
+  background: rgba(14, 16, 20, .66); border: calc(1px * var(--s)) solid rgba(255, 255, 255, .18); }
+.pbtn.edge .ico { width: calc(38px * var(--s)); height: calc(38px * var(--s)); }
+.pbtn.edge.foc { background: color-mix(in srgb, var(--brand) 85%, transparent); }
+
+/* Which player this is, and the speed if it is not 1x: honest, small, under the bar rather than inside it. */
+.ply-bottom .ctl { margin-top: calc(12px * var(--s)); padding: 0 calc(4px * var(--s)); color: var(--ink3); }
+.ply-bottom .ctl .iconbtn { background: none; border: 0; padding: 0 calc(6px * var(--s)); height: auto;
+  font-size: var(--t-meta); }
+
+/*
+  A copy that would not open is a card with a decision on it, not a caption over the film. This is the
+  television's failure panel: the heading, then in its quiet uppercase label which thing failed and what it
+  was being watched in, then why, then the ways out as chips — the one this screen recommends carrying the
+  pack's accent so the card has one obvious press instead of four equal-looking ones. Left-aligned, because
+  four sentences centred under each other read as an poster and not as a report.
+*/
+.ply-panel {
+  display: grid; gap: calc(6px * var(--s)); max-width: calc(940px * var(--s)); text-align: left;
+  background: var(--panel-scrim); border: calc(1px * var(--s)) solid var(--border);
+  border-radius: var(--r-panel); padding: calc(30px * var(--s)) calc(34px * var(--s));
+  box-shadow: 0 calc(20px * var(--s)) calc(52px * var(--s)) rgba(0, 0, 0, .7);
+}
+.ply-panel .big { font-size: var(--t-h3); font-weight: 700; color: var(--ink1); }
+.ply-panel .kick { font-size: var(--t-meta); font-weight: 700; letter-spacing: .16em; text-transform: uppercase;
+  color: var(--ink3); margin-bottom: calc(6px * var(--s)); }
+.ply-panel .small { font-size: calc(21px * var(--s)); color: var(--ink2); max-width: none; }
+.ply-panel .why { font-size: var(--t-meta); color: var(--ink3); }
+.ply-panel .btns { display: flex; flex-wrap: wrap; gap: calc(12px * var(--s)); justify-content: flex-start;
+  margin-top: calc(18px * var(--s)); }
+.ply-panel .note { font-size: var(--t-meta); color: var(--ink3); margin-top: calc(10px * var(--s)); }
+.ply-chip {
+  padding: calc(11px * var(--s)) calc(22px * var(--s)); border-radius: var(--r-button); border: 0;
+  background: rgba(255, 255, 255, .10); color: #fff; font-size: calc(21px * var(--s)); font-weight: 700;
+}
+.ply-chip.go { background: rgba(255, 255, 255, .16); color: var(--match); }
+.ply-chip.foc { box-shadow: 0 0 0 var(--ring-w) var(--focus-ring); background: rgba(255, 255, 255, .22); }
+
+/* Skip intro rides above the bar. Both this and the next-episode card are measured against the bar's top,
+   which is now a hairline and one row of flat buttons rather than a padded panel. */
+.skip {
+  right: calc(80px * var(--s)); bottom: calc(268px * var(--s));
+  background: rgba(14, 16, 20, .72); border: calc(1px * var(--s)) solid rgba(255, 255, 255, .26);
+}
+.skip.foc { background: #fff; color: #101010; }
+
+/* The next-episode card keeps app.css's opaque panel — it covers the picture, and a card that is half
+   transparent over a moving film is unreadable in a different way. */
+.nextup { right: calc(80px * var(--s)); bottom: calc(370px * var(--s)); }
+
+/* The chrome's entrance and exit: app.css fades 260 ms and shifts everything down by 10 px; the player
+   shifts each part along the edge it lives on instead — the top row lifts out of the top, the bar sinks
+   into the bottom, the edge tab slides out of frame. The viewer's eye follows where the control came
+   from, which is the difference between a panel appearing and a panel being *placed*. Transform and
+   opacity only: the bar never moves the picture, and a TV compositor that can't blur can always slide. */
+.ply-top.ply-fade.hide { transform: translateY(calc(-18px * var(--s))); }
+.ply-hud.ply-fade.hide { transform: translateY(calc(-12px * var(--s))); }
+.ply-bottom.ply-fade.hide { transform: translateY(calc(18px * var(--s))); }
+.ply-edge.ply-fade.hide { transform: translateX(calc(24px * var(--s))); }
+.nextup.ply-fade.hide { transform: translateY(calc(18px * var(--s))); }
+.skip.gone { transform: translateY(calc(10px * var(--s))); }
+.skip { transition: opacity 200ms ease, transform 200ms ease; }
+
+/* The settings sheet opens upward from the bar and closes back into it, on the same 200-260 ms motion
+   budget as the chrome. js/screens/player.js un-hides it first and adds `open` a frame later, so the
+   browser has a laid-out start state to animate from; on close it keeps its layout until the slide-out
+   has finished and only then goes back to `hidden`. */
+.ply-bottom .panel {
+  transform: translateY(calc(16px * var(--s))); opacity: 0;
+  transition: transform 220ms cubic-bezier(0.25, 0.1, 0.25, 1), opacity 220ms ease;
+}
+.ply-bottom .panel.open { transform: none; opacity: 1; }
+
+/* The sheet is read by walking it with a remote, so every row must show its current value and answer
+   the ring. app.css gives `.prow` no focus treatment at all — without this the ring on the player's
+   sheet is invisible, which is the difference between "reachable" and "usable". */
+.ply-bottom .panel .prow {
+  position: relative;
+  transition: background-color var(--focus-ms) ease-out, box-shadow var(--focus-ms) ease-out;
+}
+.ply-bottom .panel .prow.foc {
+  background: rgba(255, 255, 255, .16);
+  box-shadow: 0 0 0 var(--ring-w) var(--focus-ring);
+  background-clip: padding-box;
+}
+/* The row that answers what is playing now: the fill app.css gave it, plus a brand edge so the current
+   choice is findable by colour from across the room, not only by reading. */
+.ply-bottom .panel .prow.on::before {
+  content: ''; position: absolute; left: calc(-10px * var(--s)); top: 20%; bottom: 20%;
+  width: calc(5px * var(--s)); border-radius: 999px; background: var(--brand);
+}
+.ply-bottom .panel .prow.on { background: rgba(255, 255, 255, .14); }
+.ply-bottom .panel .prow.on.foc { background: rgba(255, 255, 255, .2); }
+.ply-bottom .panel .prow .val.tick { display: flex; color: var(--brand); }
+.ply-bottom .panel .prow .val.tick .ico { width: calc(26px * var(--s)); height: calc(26px * var(--s)); }
+/* A sheet row that opens a submenu says so with a chevron — on a remote, "this row presses into
+   something" is information, and it is the only hint a row gives about what OK will do. */
+.ply-bottom .panel .prow .chev { flex: none; display: flex; color: var(--ink3); }
+.ply-bottom .panel .prow .chev .ico { width: calc(24px * var(--s)); height: calc(24px * var(--s)); }
+.ply-bottom .panel .prow.foc .chev { color: var(--ink); }
+
+/* The channel badge a zap leaves behind: number, name, gone in two and a half seconds. It sits below the
+   top row so it never covers the way out, and it slides in from the left the way a tuner's dial would. */
+.ply-zap {
+  position: absolute; left: calc(80px * var(--s)); top: calc(160px * var(--s)); z-index: 9;
+  display: flex; align-items: center; gap: calc(18px * var(--s));
+  padding: calc(14px * var(--s)) calc(26px * var(--s));
+  background: rgba(0, 0, 0, .82); border: 1px solid rgba(255, 255, 255, .16);
+  border-radius: var(--r-badge);
+  opacity: 0; transform: translateX(calc(-16px * var(--s)));
+  transition: opacity 240ms ease, transform 240ms ease;
+  pointer-events: none;
+}
+.ply-zap.in { opacity: 1; transform: none; }
+.ply-zap .num {
+  font-size: calc(34px * var(--s)); font-weight: 800; color: var(--brand);
+  font-variant-numeric: tabular-nums;
+}
+.ply-zap .nm { font-size: calc(24px * var(--s)); font-weight: 600; color: var(--ink);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: calc(760px * var(--s)); }
+
+/* ==========================================================================
+   The gate screens — adding someone (#/add) and looking after the people who
+   are already here (#/manage).
+
+   Neither wears the nav bar: deciding who is watching happens before there is a shelf to be on, and BACK from
+   here steps out of the household rather than sideways along a row of posters. So both pay for their own top
+   padding instead of taking the `.page-head` allowance for a bar that is not on the screen.
+   ========================================================================== */
+
+.padd,
+.pmanage { padding: calc(34px * var(--s)) var(--gutter) calc(44px * var(--s)); }
+/* The head is already inside the page's own gutter. */
+.pmanage .page-head { padding: 0 0 calc(26px * var(--s)); }
+
+/* ==========================================================================
+   Add a profile — the new card on the left, filling in as the keypad is used,
+   the keyboard on the right, the languages this person watches across the
+   bottom where a row of chips has room to be one row.
+   ========================================================================== */
+
+.padd-top { display: flex; align-items: flex-start; gap: calc(56px * var(--s)); }
+.padd-left {
+  flex: none; width: calc(400px * var(--s));
+  display: flex; flex-direction: column; gap: calc(12px * var(--s));
+}
+.padd-right { flex: 1 1 auto; min-width: 0; }
+
+/* The preview is the card this person will be: same face, same scrim, same pills, same 280 x 420 as the row
+   it is about to join. A shape invented for a form preview is a card the viewer meets twice and recognises
+   once. It is not a control, so it takes none of the focus treatment — the ring belongs to the keypad. */
+.padd-tile { margin-bottom: calc(14px * var(--s)); }
+.padd-tile .a { box-shadow: 0 calc(20px * var(--s)) calc(52px * var(--s)) rgba(0, 0, 0, .55); }
+
+.padd-right h1 { font-size: var(--t-h2); font-weight: 800; letter-spacing: -.015em; }
+.padd-right .sub {
+  color: var(--ink2); font-size: var(--t-sub);
+  margin: calc(12px * var(--s)) 0 calc(24px * var(--s)); max-width: calc(900px * var(--s));
+}
+.padd-right .field { width: 100%; }
+
+.padd-fact { margin-top: calc(10px * var(--s)); }
+.padd-fact > h3 { font-size: calc(26px * var(--s)); font-weight: 700; margin-bottom: calc(10px * var(--s)); }
+.padd-fact .chips { padding: 0; margin: 0; gap: calc(10px * var(--s)); }
+.padd-fact .note { display: block; color: var(--ink3); font-size: var(--t-panel-note); margin-top: calc(8px * var(--s)); }
+/* An age is a Kids question. The hub's ratings rule reads the age on a child's profile and treats an adult as
+   unbounded (rules/kids_allowlist.js), so the row is hidden for an adult rather than asking a question that
+   changes nothing. */
+.padd-age .chip { min-width: calc(62px * var(--s)); justify-content: center; }
+/* A switch on a plain row, not a card: it sits under its own heading, and the card chrome would read as a
+   setting of the hub rather than a choice about this person. Scoped through `.padd` so it still wins over
+   the settings-plate group above, which it predates and would otherwise be painted over by. */
+.padd .padd-pin .li { background: none; border: 0; border-radius: 0; margin-bottom: 0; padding: calc(10px * var(--s)) 0; }
+.padd-pin .li .note { max-width: calc(330px * var(--s)); }
+
+.padd-langs { margin-top: calc(34px * var(--s)); }
+.padd-langs > h3 { font-size: calc(26px * var(--s)); font-weight: 700; margin-bottom: calc(14px * var(--s)); }
+.padd-langs .chips { padding: 0; margin: 0; }
+.padd-foot { display: flex; gap: calc(16px * var(--s)); margin-top: calc(30px * var(--s)); }
+
+/* ==========================================================================
+   Manage profiles — one row per person, their face at the front of it.
+
+   The picker's cards cannot carry these controls: a row has room for what a profile is (the pills) next to
+   what it can be changed into, and opening a person is a decision about somebody else, not a way of choosing
+   who is watching. The face is the same portrait at a fifth the size, because it is the same face.
+   ========================================================================== */
+
+.prows { display: flex; flex-direction: column; gap: calc(14px * var(--s)); }
+.mrow {
+  display: flex; align-items: center; gap: calc(26px * var(--s)); width: 100%;
+  padding: calc(16px * var(--s)) calc(26px * var(--s));
+  background: var(--theme-color-list-fill, var(--surface));
+  border: calc(1px * var(--s)) solid var(--theme-color-list-stroke, var(--border));
+  border-radius: var(--theme-radius-list-item, var(--r-panel));
+  color: var(--ink); text-align: left; cursor: pointer;
+  transition: background var(--focus-ms) cubic-bezier(.23, 1, .32, 1);
+}
+.mrow .a {
+  position: relative; flex: none; overflow: hidden; display: grid; place-content: center;
+  width: calc(96px * var(--s)); height: calc(144px * var(--s));
+  border-radius: calc(22px * var(--s)); background: var(--key);
+}
+.mrow .a .ini { font-size: calc(40px * var(--s)); font-weight: 800; color: #fff; }
+.mrow .a .av-art,
+.mrow .a .av-photo { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.mrow .a .av-photo { object-fit: cover; }
+.mrow .a .lock {
+  position: absolute; right: calc(7px * var(--s)); bottom: calc(7px * var(--s));
+  width: calc(28px * var(--s)); height: calc(28px * var(--s)); border-radius: 50%;
+  background: rgba(0, 0, 0, .62); display: grid; place-content: center;
+}
+.mrow .a .lock .ico { width: calc(16px * var(--s)); height: calc(16px * var(--s)); }
+/* The ring is an inset shadow rather than a border: a border would change the box the artwork is sized to and
+   step the face by 3 px at the moment it gains focus. */
+.mrow.foc { background: var(--theme-color-list-fill-focused, var(--surface3)); box-shadow: 0 0 0 var(--ring-w) var(--focus-ring); }
+.mrow.foc .a { box-shadow: inset 0 0 0 calc(3px * var(--s)) #fff; }
+
+.mbody { flex: 1 1 auto; min-width: 0; }
+.mnm { font-size: var(--t-profile); font-weight: 600; letter-spacing: -.01em; }
+.mmeta { color: var(--ink3); font-size: var(--t-li-meta); margin-top: calc(5px * var(--s)); }
+.pills { display: flex; flex-wrap: wrap; gap: calc(8px * var(--s)); margin-top: calc(12px * var(--s)); }
+.mrow .pc {
+  font-size: calc(15px * var(--s)); font-weight: 500; color: rgba(255, 255, 255, .88);
+  padding: calc(3px * var(--s)) calc(11px * var(--s)); border-radius: 999px; background: rgba(255, 255, 255, .16);
+}
+.mrow .pc.on { background: #fff; color: #000; font-weight: 700; }
+.mgo { flex: none; color: var(--ink3); display: grid; place-content: center; }
+.mgo .ico { width: calc(30px * var(--s)); height: calc(30px * var(--s)); }
+.mrow.foc .mgo { color: #fff; }
+
+/* Adding someone stays on the same list, with the picker's dashed card, so the last row of a household is the
+   way into a new one instead of a button that belongs to a different page. */
+.madd .a { background: transparent; box-shadow: inset 0 0 0 calc(2px * var(--s)) rgba(255, 255, 255, .26); }
+.madd .a .ico { width: calc(44px * var(--s)); height: calc(44px * var(--s)); color: rgba(255, 255, 255, .55); }
+.madd.foc .a { box-shadow: inset 0 0 0 calc(3px * var(--s)) #fff; }
+
+/* The rows arrive one after another, the way the cards do, so a page of five people reads as a household
+   rather than as a table that appeared. Opacity only: the row is full width, and a sideways slide of a
+   1760 px box is the page shifting, not a row arriving. */
+body.booted .prows .mrow { animation: fadeIn 380ms ease backwards; animation-delay: calc(min(var(--i, 0), 6) * 70ms); }
+
+/* ==========================================================================
+   One person's actions — the sheet that opens from a Manage row.
+
+   Same box the avatar picker uses to hold more than the screen: capped to the stage and scrolled inside
+   itself, because a modal that runs off the bottom of a TV is unreachable with a remote and a page that
+   scrolls behind the scrim moves the picture underneath it.
+   ========================================================================== */
+
+.mbox.psheet {
+  width: calc(1040px * var(--s));
+  max-height: calc(1000px * var(--s));
+  overflow-y: auto; overflow-x: hidden;
+  overscroll-behavior: contain; scroll-behavior: auto; scrollbar-width: none;
+  text-align: left;
+}
+.mbox.psheet::-webkit-scrollbar { width: 0; }
+.psheet-who { display: flex; align-items: center; gap: calc(24px * var(--s)); margin-bottom: calc(26px * var(--s)); }
+.psheet-who .a {
+  position: relative; flex: none; overflow: hidden; display: grid; place-content: center;
+  width: calc(96px * var(--s)); height: calc(144px * var(--s));
+  border-radius: calc(22px * var(--s)); background: var(--key);
+}
+.psheet-who .a .ini { font-size: calc(40px * var(--s)); font-weight: 800; color: #fff; }
+.psheet-who .a .av-art,
+.psheet-who .a .av-photo { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.psheet-who .a .av-photo { object-fit: cover; }
+.psheet-id h2 { margin-bottom: calc(4px * var(--s)); }
+.psheet-id p { margin-bottom: 0; }
+
+/* A row of this sheet carries a label, the hub's answer, and up to two actions. Without the tighter button and
+   the shorter note, "Change PIN" and "Remove PIN" would push the label off the box. */
+.psheet .li { gap: calc(14px * var(--s)); padding: calc(16px * var(--s)) calc(20px * var(--s)); }
+.psheet .li .note { max-width: calc(340px * var(--s)); }
+.psheet .li .btn { padding: calc(10px * var(--s)) calc(20px * var(--s)); font-size: calc(19px * var(--s)); }
+.psheet .li .lv { max-width: calc(180px * var(--s)); }
+.psheet-sec { margin-top: calc(10px * var(--s)); }
+.psheet-sec > h3 { font-size: var(--t-panel-title); font-weight: 700; margin: calc(14px * var(--s)) 0 calc(10px * var(--s)); }
+.psheet-sec .chips { padding: 0; margin: 0 0 calc(10px * var(--s)); gap: calc(10px * var(--s)); }
+.psheet-sec .chip { min-width: calc(62px * var(--s)); justify-content: center; }
+.psheet-foot {
+  display: flex; justify-content: center; gap: calc(14px * var(--s));
+  margin-top: calc(26px * var(--s));
+}
+
+/* ==========================================================================
+   Live TV channel manager
+   ========================================================================== */
+.channel-manager { padding: calc(28px * var(--s)) var(--gutter) calc(60px * var(--s)); }
+.chbar { display: grid; gap: calc(14px * var(--s)); margin: calc(18px * var(--s)) 0 calc(22px * var(--s)); }
+.chgroups { display: flex; flex-wrap: wrap; align-items: center; gap: calc(10px * var(--s)); }
+.chlabel { color: var(--ink3); font-size: var(--t-meta); min-width: calc(120px * var(--s)); }
+.chg { display: flex; align-items: center; gap: calc(10px * var(--s)); padding: calc(6px * var(--s)) calc(10px * var(--s));
+  background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-chip); }
+.chg span { font-size: var(--t-chip); color: var(--ink1); }
+.chip.off { opacity: .45; }
+.chlist { display: grid; gap: calc(8px * var(--s)); }
+.chrow {
+  display: grid; grid-template-columns: calc(58px * var(--s)) calc(44px * var(--s)) minmax(0, 1fr) auto auto auto;
+  align-items: center; gap: calc(14px * var(--s));
+  padding: calc(10px * var(--s)) calc(16px * var(--s));
+  background: var(--theme-color-list-fill, var(--surface));
+  border: 1px solid var(--theme-color-list-stroke, var(--line));
+  border-radius: var(--theme-radius-list-item, calc(10px * var(--s)));
+}
+.chrow:focus-within { border-color: var(--focus-ring); background: var(--surface2); }
+.chrow.off { opacity: .5; }
+.chno { font-size: var(--t-li); font-weight: 800; color: var(--ink3); text-align: right; }
+.chlogo { width: calc(44px * var(--s)); height: calc(34px * var(--s)); display: grid; place-items: center; }
+.chlogo img { max-width: 100%; max-height: 100%; object-fit: contain; }
+.chname b { display: block; font-size: var(--t-li); color: var(--ink); font-weight: 700; }
+.chname span { display: block; font-size: var(--t-meta); color: var(--ink3); margin-top: calc(2px * var(--s)); }
+.chrow .round { width: calc(38px * var(--s)); height: calc(38px * var(--s)); }
+.chfoot { display: flex; align-items: center; gap: calc(18px * var(--s)); margin-top: calc(22px * var(--s)); }
+.chfoot .note { color: var(--ink3); font-size: var(--t-meta); }
+
+/* ==========================================================================
+   Owner-made categories
+
+   A category is a shelf, not a channel: the add row is a short ladder of chips
+   (source, catalogue, optional genre) and every saved shelf is one row with the
+   controls a remote can reach without a text field. The rows carry the same
+   weight as the settings list they sit next to, so a hundred categories read as
+   a list rather than a wall of panels.
+   ========================================================================== */
+.categories { padding: calc(28px * var(--s)) var(--gutter) calc(60px * var(--s)); }
+.cat-builder {
+  display: grid; gap: calc(12px * var(--s));
+  padding: calc(20px * var(--s)) calc(24px * var(--s));
+  background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-panel);
+  margin-bottom: calc(24px * var(--s));
+}
+.cat-step { display: flex; flex-wrap: wrap; align-items: center; gap: calc(10px * var(--s)); }
+.cat-label { color: var(--ink3); font-size: var(--t-meta); min-width: calc(110px * var(--s)); }
+.cat-chips { display: flex; flex-wrap: wrap; gap: calc(8px * var(--s)); }
+.cat-chips .chip { font-size: var(--t-chip); }
+.cat-addline {
+  display: flex; align-items: center; gap: calc(18px * var(--s)); flex-wrap: wrap;
+  padding-top: calc(10px * var(--s)); border-top: 1px solid var(--line);
+}
+.cat-summary { color: var(--ink2); font-size: var(--t-meta); }
+.cat-addline .btn { padding: calc(10px * var(--s)) calc(22px * var(--s)); font-size: var(--t-meta); }
+.cat-addline .btn[disabled] { opacity: .45; }
+.cat-list { display: grid; gap: calc(8px * var(--s)); }
+.cat-row {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto auto auto;
+  align-items: center; gap: calc(14px * var(--s));
+  padding: calc(12px * var(--s)) calc(16px * var(--s));
+  background: var(--theme-color-list-fill, var(--surface));
+  border: 1px solid var(--theme-color-list-stroke, var(--line));
+  border-radius: var(--theme-radius-list-item, calc(10px * var(--s)));
+}
+.cat-row:focus-within { border-color: var(--focus-ring); background: var(--surface2); }
+.cat-row.off { opacity: .5; }
+.cat-body { min-width: 0; }
+.cat-body b { display: block; font-size: var(--t-li); color: var(--ink); font-weight: 700; }
+.cat-body span { display: block; font-size: var(--t-meta); color: var(--ink3); margin-top: calc(2px * var(--s));
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cat-row .round { width: calc(38px * var(--s)); height: calc(38px * var(--s)); }
+.cat-row .round[disabled] { opacity: .35; }
+.cat-row .btn.ghost { padding: calc(8px * var(--s)) calc(18px * var(--s)); font-size: var(--t-meta); }
+.cat-empty { color: var(--ink3); font-size: var(--t-sub); }
+.cat-foot { display: flex; align-items: center; gap: calc(18px * var(--s)); margin-top: calc(22px * var(--s)); }
+.cat-foot .note { color: var(--ink3); font-size: var(--t-meta); }
+
+/* ==========================================================================
+   Settings — a rail of sections on the left, one section at a time on the right
+
+   The remote cannot afford a long scrolling page: reaching the one group it came
+   for should be a walk down a short list, not a walk past every control above it.
+   So the screen fills the canvas exactly — the menu bar allowance holds the head,
+   the two panes share what is left, and only the right pane scrolls. The rail is
+   the thing that never moves: it is the map of the page, and a map that scrolls
+   away is no map. Everything here is scoped under `.screen.settings` because the
+   row, chip and switch shapes belong to the shared language in app.css; these
+   rules only re-cut them for full-width settings rows.
+   ========================================================================== */
+.screen.settings { display: flex; flex-direction: column; overflow: hidden; }
+.settings-shell { display: grid; grid-template-columns: calc(430px * var(--s)) minmax(0, 1fr); gap: calc(34px * var(--s)); flex: 1 1 auto; min-height: 0; }
+.settings-rail {
+  min-width: 0; overflow-y: auto; scrollbar-width: none;
+  display: flex; flex-direction: column; gap: calc(8px * var(--s));
+  padding: 0 calc(20px * var(--s)) calc(40px * var(--s)) var(--gutter);
+}
+.settings-rail::-webkit-scrollbar { display: none; }
+.settings-pane {
+  min-width: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none;
+  padding: 0 var(--gutter) calc(60px * var(--s)) calc(10px * var(--s));
+}
+.settings-pane::-webkit-scrollbar { display: none; }
+
+/* One item per section. The selected item carries the pack's own fill — a brand
+   plate, exactly like the television's section chips — so the rail reads as the
+   same control centre rather than a browser menu. */
+.sitem {
+  position: relative; display: flex; align-items: center; gap: calc(18px * var(--s));
+  width: 100%; padding: calc(18px * var(--s)) calc(24px * var(--s));
+  background: none; border: 0; border-radius: var(--theme-radius-chip, var(--r-chip)); cursor: pointer;
+  color: var(--ink2); font: inherit; font-size: var(--t-li); font-weight: 600; text-align: left;
+  transition: background var(--focus-ms) ease-out, color var(--focus-ms) ease-out;
+}
+.sitem .ico { flex: none; width: calc(30px * var(--s)); height: calc(30px * var(--s)); color: var(--ink3); }
+.sitem.on { background: var(--brand); color: var(--on-brand); font-weight: 700; }
+.sitem.on .ico { color: var(--on-brand); }
+.sitem.foc { background: var(--theme-color-list-fill-focused, var(--surface3)); color: var(--ink); box-shadow: 0 0 0 var(--ring-w) var(--focus-ring); }
+.sitem.on.foc { background: var(--brand); color: var(--on-brand); }
+
+/* Switching sections is the page's one transition, and it is the one the eye has
+   to read as "this pane replaced that one": transform and opacity only. */
+.settings-section { animation: settingsPaneIn 220ms ease-out both; }
+@keyframes settingsPaneIn {
+  from { opacity: 0; transform: translateX(calc(26px * var(--s))); }
+  to { opacity: 1; transform: translateX(0); }
+}
+
+/* Settings rows are plates, not hairline dividers: the television's shared row
+   treatment (Screens.row) paints one rounded tile per control, full-width with
+   the value at the right edge. The same treatment covers the channel manager,
+   the profile sheet and the picker lists. */
+.settings-pane .li, .channel-manager .li, .psheet .li, .padd .li {
+  background: var(--theme-color-list-fill, var(--surface));
+  border: 1px solid var(--theme-color-list-stroke, transparent);
+  border-radius: var(--theme-radius-list-item, var(--r-panel));
+  margin-bottom: var(--theme-space-list-gap, calc(10px * var(--s)));
+  padding: calc(20px * var(--s)) calc(22px * var(--s));
+  transition: background var(--focus-ms) ease-out, box-shadow var(--focus-ms) ease-out;
+}
+.settings-pane .li.foc, .channel-manager .li.foc, .psheet .li.foc, .padd .li.foc {
+  background: var(--theme-color-list-fill-focused, var(--surface3));
+  box-shadow: 0 0 0 var(--ring-w) var(--focus-ring);
+}
+.settings-pane .li .lname, .channel-manager .li .lname, .psheet .li .lname, .padd .li .lname { font-size: calc(26px * var(--s)); font-weight: 700; color: var(--ink); }
+.settings-pane .li .note, .channel-manager .li .note, .psheet .li .note, .padd .li .note {
+  max-width: calc(640px * var(--s)); color: var(--ink3);
+  display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden;
+}
+.settings-pane .li .lv, .channel-manager .li .lv, .psheet .li .lv, .padd .li .lv {
+  display: inline-block; color: var(--ink); font-weight: 700; font-size: calc(24px * var(--s));
+}
+.lv.bump { animation: lvBump 280ms ease-out; }
+@keyframes lvBump { 0% { transform: scale(1); } 35% { transform: scale(1.14); } 100% { transform: scale(1); } }
+
+/* The pane names the section it is showing — same mark as the rail item, so the
+   two agree at a glance and the eye never has to check back left. */
+.pane-head {
+  display: flex; align-items: center; gap: calc(16px * var(--s));
+  margin: calc(2px * var(--s)) 0 calc(24px * var(--s));
+}
+.pane-head .ico { flex: none; width: calc(34px * var(--s)); height: calc(34px * var(--s)); color: var(--brand); }
+.pane-head h2 { font-size: calc(34px * var(--s)); font-weight: 800; letter-spacing: -0.01em; }
+
+/* The compact control header: which area you are in, what it currently holds,
+   and the trust state of the household. It is the one-line map the television
+   paints above its rail chips; here it sits above the rail and the pane, and
+   carries no control of its own so the remote never has to land on it. */
+.context-strip {
+  display: flex; align-items: center; gap: calc(16px * var(--s));
+  margin: calc(2px * var(--s)) var(--gutter) calc(18px * var(--s));
+  min-height: calc(54px * var(--s));
+  padding: calc(9px * var(--s)) calc(20px * var(--s)) calc(9px * var(--s)) calc(16px * var(--s));
+  background: var(--theme-color-list-fill, var(--surface));
+  border: 1px solid var(--theme-color-list-stroke, var(--border));
+  border-radius: var(--theme-radius-list-item, var(--r-panel));
+}
+.ctx-scope {
+  flex: none; font-size: var(--t-meta); font-weight: 700; letter-spacing: .12em; text-transform: uppercase;
+  color: var(--theme-color-panel-value, var(--brand));
+}
+.ctx-summary {
+  flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: var(--t-li-meta); color: var(--ink);
+}
+.ctx-state { flex: none; margin-left: auto; font-size: var(--t-meta); font-weight: 700; color: var(--ink2); }
+
+/* Staggered arrival: JS parks each mover at its own delay, so rows rise one after
+   another like the shelves do instead of the whole list appearing at once. */
+.settings-section .rise { animation: riseIn 240ms cubic-bezier(0.22, 0.9, 0.28, 1) both; }
+@keyframes riseIn {
+  from { opacity: 0; transform: translateY(calc(16px * var(--s))); }
+  to { opacity: 1; transform: none; }
+}
+
+/* Group labels are small caps markers between blocks of rows, not competing
+   headlines — the rows carry the page, and the prose under a label is kept to
+   what fits without turning the menu into a document. */
+.settings-pane .sgroup { margin-bottom: calc(44px * var(--s)); }
+.settings-pane .sgroup > h3 {
+  font-size: calc(19px * var(--s)); font-weight: 700; letter-spacing: 0.16em;
+  text-transform: uppercase; color: var(--theme-color-wall-ink2, var(--ink3)); margin-bottom: calc(6px * var(--s));
+}
+.settings-pane .sgroup > p.note {
+  color: var(--ink3); font-size: calc(18px * var(--s)); margin-bottom: calc(14px * var(--s));
+  max-width: calc(780px * var(--s));
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+}
+.settings-pane .chips { padding: 0; margin: calc(6px * var(--s)) 0 calc(22px * var(--s)); }
+.settings-pane .row-err { padding: calc(10px * var(--s)) calc(12px * var(--s)) calc(20px * var(--s)); }
+.settings-pane .diag { margin: calc(10px * var(--s)) calc(12px * var(--s)) 0; }
+
+/* The row IS the control: a whole-width list item that takes the ring, shows its
+   current value at the right edge, and opens something on OK. As a <button> it
+   inherits the UA font and centred text, so it is reset to the row's own voice.
+   The chevron is the only decoration — it says "OK opens something" without
+   saying what, which is exactly the promise a couch remote can keep. */
+.li.act {
+  font: inherit; color: inherit; cursor: pointer; text-align: left;
+  -webkit-tap-highlight-color: transparent;
+}
+.li.act .ltext { min-width: 0; }
+.li.act .lname { display: block; }
+.li.act .chev { flex: none; width: calc(26px * var(--s)); height: calc(26px * var(--s)); color: var(--ink3); }
+.li.act.foc .chev { color: var(--ink); }
+.li.act.danger { color: color-mix(in srgb, var(--live) 72%, var(--ink)); }
+
+/* ------------------------------------------------------------ settings modals
+   Three dialogs, one per kind of decision. The dial is the number/choice picker:
+   the value huge in the middle so it reads from three metres, an arrow above and
+   below that the remote's Up/Down drive without the ring ever moving. The
+   checklist is many choices at once with one Save. The action list is "more than
+   one thing could be done to this row", destructive choice last and in red. */
+.mbox.wheel, .mbox.check, .mbox.actions { width: calc(760px * var(--s)); }
+.mbox.check { width: calc(900px * var(--s)); }
+.mbox.wheel h2, .mbox.check h2, .mbox.actions h2 { margin-bottom: calc(6px * var(--s)); }
+.mbox .wnote { color: var(--ink2); font-size: calc(19px * var(--s)); margin-bottom: 0; }
+
+.wdial {
+  display: flex; align-items: center; justify-content: center; gap: calc(48px * var(--s));
+  margin: calc(26px * var(--s)) 0 calc(14px * var(--s));
+}
+.wval {
+  min-width: calc(360px * var(--s)); padding: calc(14px * var(--s)) calc(20px * var(--s));
+  background: var(--surface2); border: 1px solid var(--border); border-radius: var(--theme-radius-list-item, var(--r-panel));
+  color: var(--ink); font: inherit; font-size: calc(58px * var(--s)); font-weight: 800;
+  cursor: pointer; line-height: 1.15;
+}
+.wval.foc { box-shadow: 0 0 0 var(--ring-w) var(--focus-ring); }
+.warrow {
+  width: calc(110px * var(--s)); height: calc(110px * var(--s)); flex: none;
+  border-radius: 50%; background: var(--surface2); border: 1px solid var(--border);
+  color: var(--ink); cursor: pointer; display: grid; place-content: center;
+  transition: background var(--focus-ms) ease-out;
+}
+.warrow .ico { width: calc(44px * var(--s)); height: calc(44px * var(--s)); }
+.warrow.foc { background: var(--surface3); box-shadow: 0 0 0 var(--ring-w) var(--focus-ring); }
+.whint { color: var(--ink3); font-size: calc(18px * var(--s)); margin: calc(12px * var(--s)) 0 0; }
+
+/* The checklist rows are the settings rows again — plates with the switch at the
+   right — inside the box rather than the pane. */
+.wlist { display: flex; flex-direction: column; max-height: calc(560px * var(--s)); overflow-y: auto; margin: calc(16px * var(--s)) 0 calc(8px * var(--s)); }
+.wlist .li, .alist .li {
+  background: var(--theme-color-list-fill, var(--surface));
+  border: 1px solid var(--theme-color-list-stroke, transparent);
+  border-radius: var(--theme-radius-list-item, var(--r-panel));
+  margin-bottom: var(--theme-space-list-gap, calc(10px * var(--s)));
+  padding: calc(18px * var(--s)) calc(20px * var(--s));
+}
+.wlist .li.foc, .alist .li.foc { background: var(--theme-color-list-fill-focused, var(--surface3)); box-shadow: 0 0 0 var(--ring-w) var(--focus-ring); }
+.wlist::-webkit-scrollbar { width: 0; }
+
+/* The action list: one verb per full-width row. */
+.alist { display: flex; flex-direction: column; margin: calc(18px * var(--s)) 0 calc(6px * var(--s)); }
+.mbox.actions .mfoot, .mbox.check .mfoot { margin-top: calc(18px * var(--s)); }
+
+/* ----------------------------------------------------- reviewed source directory
+   This is a directory, not another generic settings list: its cards make the origin, capability
+   surface and installed state scannable without treating a manual URL as a recommendation.  It uses
+   the same surfaces, type scale and focus ring as every other theme, so switching a theme never gives
+   this management surface a second visual language. */
+.source-directory-result-head {
+  display: flex; align-items: center; justify-content: space-between; gap: calc(16px * var(--s));
+  margin: calc(20px * var(--s)) 0 calc(10px * var(--s));
+  color: var(--ink2); font-size: var(--t-meta); font-weight: 700;
+}
+.source-directory-result-count { min-width: 0; }
+.source-directory-lanes {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: calc(10px * var(--s));
+  margin: calc(6px * var(--s)) 0 calc(18px * var(--s));
+}
+.source-directory-lane {
+  display: grid; align-content: center; gap: calc(4px * var(--s)); min-width: 0;
+  min-height: calc(72px * var(--s)); padding: calc(12px * var(--s)) calc(16px * var(--s));
+  border: 1px solid var(--line); border-radius: var(--theme-radius-chip, var(--r-chip)); background: var(--surface);
+  color: var(--ink1); font: inherit; text-align: left; cursor: pointer;
+  transition: background var(--focus-ms) ease-out, box-shadow var(--focus-ms) ease-out, border-color var(--focus-ms) ease-out;
+}
+.source-directory-lane-label { font-size: var(--t-li); font-weight: 750; line-height: 1.1; }
+.source-directory-lane-note {
+  overflow: hidden; color: var(--ink3); font-size: var(--t-meta); line-height: 1.25;
+  text-overflow: ellipsis; white-space: nowrap;
+}
+.source-directory-lane.on { border-color: var(--brand); background: var(--surface2); }
+.source-directory-lane.foc { background: var(--theme-color-list-fill-focused, var(--surface3)); border-color: transparent; box-shadow: 0 0 0 var(--ring-w) var(--focus-ring); }
+.source-directory-lane-body { min-width: 0; }
+.source-directory-refreshing { color: var(--ink3); font-weight: 500; }
+.source-directory-unavailable { color: var(--ink3); font-weight: 500; }
+.source-directory-results { display: grid; gap: calc(10px * var(--s)); }
+.source-directory-more {
+  width: 100%; min-height: calc(58px * var(--s)); justify-content: center;
+  color: var(--ink1); font-size: var(--t-li-meta); text-align: center;
+  transition: background var(--focus-ms) ease-out, border-color var(--focus-ms) ease-out,
+              box-shadow var(--focus-ms) ease-out;
+}
+.source-directory-more.foc {
+  background: var(--theme-color-list-fill-focused, var(--surface3)); border-color: transparent;
+  box-shadow: inset 0 0 0 1px var(--border), 0 0 0 var(--ring-w) var(--focus-ring);
+}
+.settings-pane .source-directory-card {
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: calc(14px * var(--s));
+  width: 100%; min-width: 0;
+  padding: calc(20px * var(--s)) calc(22px * var(--s));
+  background: var(--surface2); border: 1px solid var(--line); border-radius: var(--theme-radius-list-item, var(--r-panel));
+  color: var(--ink); text-align: left;
+  transition: background var(--focus-ms) ease-out, box-shadow var(--focus-ms) ease-out,
+              border-color var(--focus-ms) ease-out;
+}
+.settings-pane .source-directory-card.foc {
+  background: var(--theme-color-list-fill-focused, var(--surface3)); border-color: transparent;
+  box-shadow: inset 0 0 0 1px var(--border), 0 0 0 var(--ring-w) var(--focus-ring);
+}
+.source-directory-card-main { min-width: 0; }
+.source-directory-card-head { display: flex; align-items: center; justify-content: space-between; gap: calc(18px * var(--s)); }
+.source-directory-card-name {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  color: var(--ink); font-size: calc(25px * var(--s)); font-weight: 750;
+}
+.source-directory-state {
+  flex: none; padding: calc(5px * var(--s)) calc(10px * var(--s));
+  border: 1px solid var(--line); border-radius: var(--r-chip);
+  color: var(--brand); font-size: var(--t-meta); font-weight: 700; line-height: 1;
+}
+.source-directory-state.installed { color: var(--ink1); background: var(--surface); }
+.source-directory-state.unavailable { color: var(--ink3); }
+.source-directory-state.community { color: var(--ink2); }
+.source-directory-card-description {
+  display: -webkit-box; margin-top: calc(8px * var(--s)); overflow: hidden;
+  color: var(--ink3); font-size: var(--t-panel-note); line-height: 1.35;
+  -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+}
+.source-directory-tags { display: flex; flex-wrap: wrap; gap: calc(8px * var(--s)); }
+.source-directory-tag, .source-directory-version {
+  max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  padding: calc(5px * var(--s)) calc(9px * var(--s));
+  border: 1px solid var(--line); border-radius: var(--r-chip);
+  color: var(--ink2); font-size: var(--t-meta); line-height: 1;
+}
+.source-directory-version { color: var(--ink3); }
+.source-directory-tag.community { background: var(--surface); color: var(--ink1); }
+.source-directory-tag.attention { border-style: dashed; color: var(--ink1); }
+.source-directory-tag.unavailable { border-style: dashed; color: var(--ink3); }
+.source-directory-tag.muted { color: var(--ink3); }
+.source-directory-empty {
+  display: flex; align-items: center; min-height: calc(92px * var(--s));
+  padding: calc(18px * var(--s)) calc(20px * var(--s));
+  border: 1px dashed var(--line); border-radius: var(--theme-radius-list-item, var(--r-panel));
+  color: var(--ink3); font-size: var(--t-panel-note); line-height: 1.4;
+}
+.source-directory-empty.source-directory-error { color: var(--ink2); }
+.source-directory-community-notice {
+  margin: 0 0 calc(14px * var(--s)); padding: calc(13px * var(--s)) calc(16px * var(--s));
+  border: 1px dashed var(--line); border-radius: var(--theme-radius-list-item, var(--r-panel));
+  background: var(--surface); color: var(--ink2); font-size: var(--t-panel-note); line-height: 1.4;
+}
+
+/* Detail is deliberately calm and fact-led. The second, named install step belongs at the bottom so
+   an owner can review what the Hub is about to add before a network-affecting action is available. */
+.mbox.source-detail {
+  position: relative; width: min(calc(880px * var(--s)), calc(100vw - 48px));
+  max-height: min(calc(900px * var(--s)), calc(100vh - 48px));
+  overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; text-align: left;
+}
+.mbox.source-detail::-webkit-scrollbar { width: 0; }
+.source-detail-kicker {
+  margin: 0 0 calc(8px * var(--s)); color: var(--brand);
+  font-size: var(--t-meta); font-weight: 800; letter-spacing: .1em; text-transform: uppercase;
+}
+.mbox.source-detail h2 { max-width: calc(720px * var(--s)); padding-right: calc(52px * var(--s)); }
+.mbox.source-detail .source-detail-description { max-width: calc(700px * var(--s)); margin-bottom: calc(22px * var(--s)); }
+.source-detail-facts {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: calc(10px * var(--s));
+  margin: 0 0 calc(20px * var(--s));
+}
+.source-detail-fact {
+  display: grid; gap: calc(5px * var(--s)); min-width: 0;
+  padding: calc(14px * var(--s)) calc(16px * var(--s));
+  background: var(--surface2); border: 1px solid var(--line); border-radius: var(--theme-radius-list-item, var(--r-panel));
+}
+.source-detail-fact-label { color: var(--ink3); font-size: var(--t-meta); font-weight: 600; }
+.source-detail-fact-value { color: var(--ink1); font-size: var(--t-panel-note); line-height: 1.3; }
+.mbox.source-detail .source-detail-notice,
+.mbox.source-detail .source-detail-consent,
+.mbox.source-detail .source-detail-installed,
+.mbox.source-detail .source-detail-unavailable,
+.mbox.source-detail .source-detail-error {
+  margin: 0 0 calc(16px * var(--s)); padding: calc(13px * var(--s)) calc(16px * var(--s));
+  background: var(--surface2); border: 1px solid var(--line); border-radius: var(--theme-radius-list-item, var(--r-panel));
+  color: var(--ink2); font-size: var(--t-panel-note); line-height: 1.35;
+}
+.mbox.source-detail .source-detail-error { color: var(--brand); }
+.mbox.source-detail .source-detail-installed { color: var(--ink1); }
+.source-detail-kicker.community { color: var(--ink2); }
+.mbox.source-detail .source-detail-community-notice { border-style: dashed; color: var(--ink1); }
+.source-detail-ack {
+  display: flex; align-items: center; gap: calc(12px * var(--s)); width: 100%; min-height: calc(58px * var(--s));
+  margin: 0 0 calc(14px * var(--s)); padding: calc(12px * var(--s)) calc(15px * var(--s));
+  border: 1px solid var(--line); border-radius: var(--theme-radius-list-item, var(--r-panel)); background: var(--surface2);
+  color: var(--ink1); font: inherit; font-size: var(--t-panel-note); line-height: 1.3; text-align: left; cursor: pointer;
+  transition: background var(--focus-ms) ease-out, box-shadow var(--focus-ms) ease-out, border-color var(--focus-ms) ease-out;
+}
+.source-detail-ack::before {
+  content: ''; flex: none; width: calc(17px * var(--s)); height: calc(17px * var(--s));
+  border: 1px solid var(--ink2); border-radius: calc(4px * var(--s)); background: transparent;
+}
+.source-detail-ack.on { background: var(--surface3); border-color: var(--brand); }
+.source-detail-ack.on::before { border-color: var(--brand); background: var(--brand); }
+.source-detail-ack.foc { box-shadow: 0 0 0 var(--ring-w) var(--focus-ring); }
+.source-detail-community-install[disabled] { cursor: not-allowed; opacity: .48; }
+.source-detail-actions { justify-content: flex-end; margin-top: calc(22px * var(--s)); }
+
+/* The rail is the way out of the pane, so at laptop widths the two panes stay two
+   panes rather than collapsing into the long page the rail replaced. */
+@media (max-width: 1100px) {
+  .settings-shell { grid-template-columns: calc(300px * var(--s)) minmax(0, 1fr); }
+  .source-detail-facts { grid-template-columns: 1fr; }
+}
+@media (max-width: 680px) {
+  .source-directory-lanes { grid-template-columns: 1fr; }
+}
+
+/* A phone opens Settings from the QR code, not a television: the two-pane control centre has to
+   become one column with a chip rail, or the 300 px rail leaves the pane zero width. The rail
+   becomes a sticky horizontal strip, the pane scrolls with the page, and the rows keep their
+   name/value shape at a readable size. */
+@media (max-width: 760px) {
+  /* #stage is position:fixed with overflow:hidden, so a `visible` Settings screen had no scroll
+     container at all: the page grew past the viewport and the phone could not reach the bottom.
+     The screen itself is the scroller now, while the rail stays sticky at the nav edge. */
+  .screen.settings {
+    display: block;
+    overflow-x: hidden;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior-y: contain;
+    touch-action: pan-y;
+  }
+  .screen.settings .context-strip { display: none; }
+  .settings-shell { display: block; }
+  .settings-rail {
+    position: sticky; top: var(--nav-h); z-index: 20;
+    flex-direction: row; flex-wrap: nowrap; align-items: center;
+    overflow-x: auto; overflow-y: hidden; -webkit-overflow-scrolling: touch;
+    gap: calc(8px * var(--s));
+    padding: calc(8px * var(--s)) var(--gutter);
+    margin: 0 0 calc(6px * var(--s));
+    background: linear-gradient(180deg, rgba(10, 10, 12, .96), rgba(10, 10, 12, .88));
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    border-bottom: 1px solid var(--border);
+    scrollbar-width: none;
+  }
+  .settings-rail::-webkit-scrollbar { display: none; }
+  .settings-rail .sitem {
+    width: auto; flex: none; white-space: nowrap;
+    gap: calc(8px * var(--s));
+    padding: calc(9px * var(--s)) calc(14px * var(--s));
+    border: 1px solid var(--border); border-radius: 999px;
+    font-size: calc(15px * var(--s));
+  }
+  .settings-rail .sitem .ico { width: calc(20px * var(--s)); height: calc(20px * var(--s)); }
+  .settings-pane {
+    overflow: visible;
+    padding: calc(14px * var(--s)) var(--gutter) calc(80px * var(--s));
+  }
+  .settings-pane .pane-head { margin-bottom: calc(12px * var(--s)); }
+  .settings-pane .sgroup { margin-bottom: calc(26px * var(--s)); }
+  .settings-pane .sgroup > h3 { font-size: calc(16px * var(--s)); }
+  .settings-pane .li { min-height: calc(54px * var(--s)); padding: calc(10px * var(--s)) calc(12px * var(--s)); }
+  .settings-pane .li .lname { font-size: calc(17px * var(--s)); }
+  .settings-pane .li .note {
+    font-size: calc(13px * var(--s)); line-height: 1.35;
+    /* On a phone a one-line clamp turns every explanation into an ellipsis. Two lines is enough for
+       the sentence a row carries, and the row grows instead of hiding the reason. */
+    -webkit-line-clamp: 2;
+  }
+  .settings-pane .li .lv { font-size: calc(13px * var(--s)); }
+  .settings-pane .li .chev .ico { width: calc(18px * var(--s)); height: calc(18px * var(--s)); }
+  /* The wheel and checklist modals are authored for a 1920 canvas; on a phone they must fit the
+     viewport instead of hanging off its edges. */
+  .mbox.wheel, .mbox.check, .mbox.pin { width: min(92vw, calc(720px * var(--s))); max-height: 90vh; }
+  .p9 .key { font-size: calc(26px * var(--s)); }
+}
+
+/* ==========================================================================
+   My list (js/screens/list.js)
+
+   The grid itself is the shared `.grid` the search results use; what this screen
+   adds is the state the list starts in — a saved-for-nothing page that says how
+   a title gets here rather than sitting empty.
+   ========================================================================== */
+.list-empty {
+  display: flex; flex-direction: column; align-items: center; text-align: center;
+  gap: calc(14px * var(--s));
+  padding: calc(110px * var(--s)) var(--gutter) calc(60px * var(--s));
+}
+.list-empty .big { font-size: var(--t-h3); font-weight: 800; }
+.list-empty p { color: var(--ink2); font-size: var(--t-sub); max-width: calc(560px * var(--s)); }
+.list-empty .btn { margin-top: calc(18px * var(--s)); }
+.list-empty[hidden] { display: none; }
+
+/* ==========================================================================
+   Game mode (js/screens/games.js)
+
+   The shelves and the hero are the shared shapes — a `.billboard` and `.row`s — so the
+   household's pack drives them like it drives Home. What is new here is the frame a game is
+   played in: a full-bleed surface, a bar that carries the title and the only way out, and a
+   line of escapes underneath. It is deliberately not a player HUD: a browser title has no
+   timeline, no subtitles and no resume point, so drawing those controls would be a lie.
+   ========================================================================== */
+
+/* The one fact that decides whether a game plays from the couch is drawn like the other
+   corner facts, in the pack's own console colour rather than a second brand. */
+.badge.gamepad {
+  background: rgba(8, 10, 14, .74); border: calc(1px * var(--s)) solid var(--border);
+  color: var(--ink1); font-weight: 800; letter-spacing: .06em;
+}
+.card.foc .badge.gamepad { background: var(--brand); border-color: transparent; color: var(--on-brand); }
+
+/* Games own the whole screen while they run. The launcher rides in #layer, above the nav and
+   the ring, and it is a flat black surface: a translucent scrim over a game that has not
+   painted yet reads as a broken image. */
+.modal.game-launch-wrap { display: block; background: #000; }
+.game-launch {
+  position: absolute; inset: 0;
+  display: flex; flex-direction: column;
+  background: #000;
+}
+.gl-bar {
+  display: flex; align-items: center; gap: calc(20px * var(--s));
+  padding: calc(22px * var(--s)) var(--gutter);
+  background: linear-gradient(180deg, rgba(0, 0, 0, .88) 0%, rgba(0, 0, 0, .55) 60%, rgba(0, 0, 0, 0) 100%);
+}
+.gl-title { font-size: var(--t-h3); font-weight: 800; }
+.gl-pad {
+  font-size: var(--t-badge); font-weight: 700; color: var(--ink1);
+  border: 1px solid var(--border); border-radius: var(--r-badge);
+  padding: calc(4px * var(--s)) calc(10px * var(--s));
+}
+.gl-status { flex: 1 1 auto; color: var(--ink2); font-size: var(--t-meta); }
+.gl-exit {
+  display: inline-flex; align-items: center; gap: calc(10px * var(--s));
+  border: calc(2px * var(--s)) solid rgba(255, 255, 255, .55); border-radius: var(--r-button);
+  background: rgba(20, 20, 20, .55); color: #fff;
+  padding: calc(10px * var(--s)) calc(20px * var(--s));
+  font-size: var(--t-button); font-weight: 700;
+}
+.gl-exit .ico { width: calc(26px * var(--s)); height: calc(26px * var(--s)); }
+.game-frame { flex: 1 1 auto; width: 100%; border: 0; background: #000; }
+.game-frame:focus { outline: none; }
+.gl-hint {
+  display: flex; align-items: center; gap: calc(18px * var(--s));
+  padding: calc(16px * var(--s)) var(--gutter) calc(22px * var(--s));
+  background: linear-gradient(0deg, rgba(0, 0, 0, .9) 0%, rgba(0, 0, 0, .55) 55%, rgba(0, 0, 0, 0) 100%);
+}
+.gl-out {
+  border: 0; border-radius: var(--r-chip); background: rgba(255, 255, 255, .10); color: #fff;
+  padding: calc(9px * var(--s)) calc(18px * var(--s)); font-size: var(--t-chip); font-weight: 700;
+}
+.gl-note { color: var(--warn); font-size: var(--t-meta); }
+.gl-keys { margin-left: auto; color: var(--ink3); font-size: var(--t-meta); }
+
+/* A phone or laptop opens a game in a window tall enough to scroll: the frame keeps its
+   aspect and the escapes stay reachable without zooming the page. */
+@media (max-width: 760px) {
+  .gl-bar { padding: calc(14px * var(--s)) var(--gutter); }
+  .gl-hint { flex-wrap: wrap; }
+  .gl-keys { margin-left: 0; flex-basis: 100%; }
+}

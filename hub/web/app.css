@@ -1,0 +1,1652 @@
+/* ==========================================================================
+   Scenix — the whole look of the interface.
+
+   Every length is a pixel measured on the 1920x1080 TV mockup (see assets/theme.json), multiplied at
+   runtime by `--s` = min(viewportW/1920, viewportH/1080). A 720p TV therefore gets the same design,
+   not a different one, and a laptop or phone gets a smaller but equally balanced one. /ui/js/theme.js
+   overwrites these custom properties from theme.json when it loads, so re-skinning is a JSON edit.
+
+   Nothing in this file names a title, a row or a source: content is data from /app/v1.
+   ========================================================================== */
+
+:root {
+  /* ---- colour tokens (defaults; theme.json re-applies them) ----
+     These defaults are the design system's scenix-apple theme — the look the television ships. The web
+     client keeps ONE theme (the product default) rather than the television's five, so the page paints the
+     right look before any script runs; /ui/assets/theme.json remains the file that moves it. */
+  --bg: #000000;
+  --surface: #0b0b0f;
+  --surface2: #15161b;
+  --surface3: #1d1f26;
+  --line: #2a2c34;
+  --border: rgba(255, 255, 255, .14);
+  --ink: #ffffff;
+  --ink1: #f2f3f5;
+  --ink2: #b9bbc3;
+  --ink3: #7a7d86;
+  --brand: #f2f3f5;
+  --brand-deep: #c9cbd1;
+  --match: #8de2a0;
+  --kids: #ffd60a;
+  --kids-deep: #c7a500;
+  --live: #ff453a;
+  --warn: #ffd60a;
+  --focus-ring: #ffffff;
+  --track: #2a2c34;
+  --chip-bg: rgba(255, 255, 255, .14);
+  --key-bg: rgba(50, 54, 62, .66);
+  --modal-scrim: rgba(0, 0, 0, .82);
+  --panel-scrim: rgba(12, 13, 17, .94);
+  --mat-border: rgba(255, 255, 255, .28);
+  --hd-ink: #f2f3f5;
+  --numeral-stroke: #ffffff;
+  /* The ink used ON a filled brand button. The brand is near-white now, so the label over it is the
+     page's own black rather than the old Netflix charcoal. */
+  --on-brand: #0b0b0f;
+
+  /* ---- scale ---- */
+  --s: 1;
+
+  /* ---- spacing ---- */
+  --gutter: calc(76px * var(--s));
+  --gap: calc(20px * var(--s));
+  --row-gap: calc(34px * var(--s));
+  --caption-gap: calc(12px * var(--s));
+  --meta-gap: calc(6px * var(--s));
+  --nav-h: calc(96px * var(--s));
+  --billboard-h: calc(842px * var(--s));
+  --nav-gap: calc(40px * var(--s));
+  --chip-gap: calc(14px * var(--s));
+  --button-gap: calc(22px * var(--s));
+  --hero-bottom: calc(78px * var(--s));
+  --panel-pad: calc(28px * var(--s));
+
+  /* ---- type ---- */
+  --t-brand: calc(34px * var(--s));
+  --t-nav: calc(22px * var(--s));
+  --t-mark: calc(40px * var(--s));
+  --t-h1: calc(104px * var(--s));
+  --t-h2: calc(56px * var(--s));
+  --t-h3: calc(34px * var(--s));
+  --t-sub: calc(24px * var(--s));
+  --t-mat: calc(26px * var(--s));
+  --t-button: calc(26px * var(--s));
+  --t-chip: calc(20px * var(--s));
+  --t-row-title: calc(32px * var(--s));
+  --t-explore: calc(18px * var(--s));
+  --t-caption: calc(19px * var(--s));
+  --t-meta: calc(17px * var(--s));
+  --t-badge: calc(15px * var(--s));
+  --t-li: calc(22px * var(--s));
+  --t-li-meta: calc(20px * var(--s));
+  --t-readout: calc(20px * var(--s));
+  --t-field: calc(22px * var(--s));
+  --t-profile: calc(32px * var(--s));
+  --t-avatar: calc(64px * var(--s));
+  --t-key: calc(48px * var(--s));
+  --t-panel-title: calc(26px * var(--s));
+  --t-panel-row: calc(23px * var(--s));
+  --t-panel-note: calc(18px * var(--s));
+
+  /* ---- radii ---- */
+  --r-card: calc(14px * var(--s));
+  --r-badge: calc(8px * var(--s));
+  --r-chip: calc(8px * var(--s));
+  --r-button: calc(999px * var(--s));
+  --r-field: calc(12px * var(--s));
+  --r-key: calc(12px * var(--s));
+  --r-modal: calc(18px * var(--s));
+  --r-avatar: calc(999px * var(--s));
+  --r-panel: calc(18px * var(--s));
+  --r-hero-button: calc(999px * var(--s));
+
+  /* ---- cards ---- */
+  --card-w: calc(268px * var(--s));
+  --card-h: calc(402px * var(--s));     /* 268 x 1.5 */
+  --rank-w: calc(var(--card-h) * .55);
+  --rank-overlap: calc(var(--card-h) * .229);
+  --rank-extra: calc(var(--card-h) * .321);
+
+  /* ---- focus + motion (scenix-apple: scale 1.07, ring 2 px + glow, 280 ms) ---- */
+  --ring-w: calc(2px * var(--s));
+  --focus-scale: 1.07;
+  --focus-ms: 280ms;
+  --row-scroll-ms: 240ms;
+  --screen-ms: 180ms;
+  --card-in-ms: 600ms;
+  --fade-up-ease: cubic-bezier(.43, .13, .23, .96);
+  --fade-up-shift: calc(20px * var(--s));
+  --delay-children: 100ms;
+  --stagger: 70ms;
+  /* Spec B: the first shelf is pulled 140 px up under the billboard. */
+  --hero-pull: calc(-60px * var(--s));
+
+  /* ---- panels ---- */
+  --panel-w: calc(560px * var(--s));
+  --panel-row-h: calc(68px * var(--s));
+  --modal-w: calc(780px * var(--s));
+  --key-w: calc(128px * var(--s));
+  --key-h: calc(128px * var(--s));
+  --avatar: calc(280px * var(--s));
+}
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+
+/*
+  Scenix Sans — the face the whole product is laid out against, and the reason the spec's pixel numbers
+  (104px titles, 32px row headings, 208px rank numerals) land where they do.
+
+  LICENCE WARNING: the binaries in /ui/font are still a vendor's proprietary face, shipped as-is so the
+  layout can be measured against the mockup. They must be replaced with an open-licence equivalent
+  (same widths, same cap height, same figure set) before this is distributed. Renaming the family and the
+  files is the seam: swap the three files, change nothing else.
+*/
+@font-face { font-family: "Scenix Sans"; font-style: normal; font-weight: 400; font-display: block;
+  src: url("/ui/font/ScenixSans-Regular.woff2") format("woff2"); }
+@font-face { font-family: "Scenix Sans"; font-style: normal; font-weight: 500; font-display: block;
+  src: url("/ui/font/ScenixSans-Medium.woff2") format("woff2"); }
+@font-face { font-family: "Scenix Sans"; font-style: normal; font-weight: 700; font-display: block;
+  src: url("/ui/font/ScenixSans-Bold.woff2") format("woff2"); }
+
+html, body { height: 100%; }
+
+body {
+  background: #000;
+  color: var(--ink);
+  font-family: "Scenix Sans", "Helvetica Neue", Helvetica, Arial, "Segoe UI", Roboto, system-ui, sans-serif;
+  font-size: var(--t-sub);
+  line-height: 1.32;
+  letter-spacing: -.004em;
+  overflow: hidden;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+  cursor: default;
+}
+
+img { display: block; max-width: 100%; }
+button { font: inherit; color: inherit; background: none; border: 0; cursor: default; }
+ul { list-style: none; }
+
+/* Scrollbars are noise on a TV and on a laptop alike; the rows and screens scroll themselves. */
+::-webkit-scrollbar { width: 0; height: 0; }
+* { scrollbar-width: none; }
+
+/* ==========================================================================
+   Boot + fatal states
+   ========================================================================== */
+.boot {
+  position: fixed; inset: 0; z-index: 90;
+  display: grid; place-content: center; justify-items: center; gap: calc(18px * var(--s));
+  background: var(--bg); transition: opacity 320ms ease;
+}
+.boot.gone { opacity: 0; pointer-events: none; }
+/*
+  The intro is CSS, not a video file: a video costs a decode on a 1 GB panel before anything else is on
+  screen, and it cannot be re-timed by the theme. The wordmark builds itself letter by letter — one path per
+  glyph in index.html, `--i` deciding the order — and the mark as a whole settles into place underneath.
+  Transform and opacity only (spec F).
+*/
+.boot-logo {
+  width: calc(290px * var(--s)); height: auto; color: var(--brand);
+  animation: markSettle 900ms cubic-bezier(.16, 1, .3, 1) both;
+}
+.boot-logo path { fill: currentColor; }
+/* Each glyph animating on its own means a dozen animated SVG layers. On a phone or a monitor that reads as
+   the wordmark building itself; on the TV panel it reads as a stutter. The panel reports a 960 px wide
+   page, so it takes the single-layer path and lets the whole word settle in as one animated element. */
+@media (min-width: 1100px) {
+  .boot-logo path {
+    animation: letterIn 520ms cubic-bezier(.16, 1, .3, 1) both;
+    animation-delay: calc(var(--i, 0) * 85ms);
+  }
+}
+.boot-note { font-size: var(--t-sub); color: var(--ink2); animation: noteIn 500ms ease-out 700ms both; }
+@keyframes markSettle { from { opacity: .55; transform: scale(.97); } to { opacity: 1; transform: none; } }
+@keyframes letterIn { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
+@keyframes noteIn { from { opacity: 0; transform: translateY(calc(12px * var(--s))); } to { opacity: 1; transform: none; } }
+.boot-error {
+  position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%);
+  font-size: var(--t-h3); color: var(--ink2); text-align: center; max-width: 60vw;
+}
+
+/* ==========================================================================
+   Screens
+   ========================================================================== */
+/* #stage holds a stacking context of its own (position: fixed), so it needs an explicit level above
+   #video-host: the player screen is transparent, and its HUD must draw over the film, not under it. */
+#stage { position: fixed; inset: 0; overflow: hidden; z-index: 2; }
+
+.screen {
+  position: absolute; inset: 0;
+  overflow-y: auto; overflow-x: hidden; overflow-anchor: none;
+  overscroll-behavior: none;
+  /* Instant, not eased. Every D-pad step scrolls this container, and an eased scroll animates the repaint of
+     everything on the page for a third of a second on top of the card that is already scaling into focus.
+     The motion the viewer reads is the card moving, not the page easing. */
+  scroll-behavior: auto;
+  scroll-padding-top: calc(var(--nav-h) + calc(8px * var(--s)));
+  animation: screenIn var(--screen-ms) ease-out both;
+  background: var(--bg);
+}
+@keyframes screenIn { from { opacity: 0; } to { opacity: 1; } }
+/* The outgoing half of a route change. Both screens are absolutely placed in #stage, so the one being
+   left simply draws over the one arriving (the new node is later in DOM order and would otherwise win
+   the paint) and fades out under `--screen-ms` — the pair reads as one cross-fade, transform and
+   opacity only. */
+.screen.exiting { z-index: 3; pointer-events: none; animation: screenOut var(--screen-ms) ease-in both; }
+@keyframes screenOut { from { opacity: 1; } to { opacity: 0; } }
+
+/* ==========================================================================
+   Top navigation — transparent over the billboard, solid once you scroll
+   ========================================================================== */
+.nav {
+  position: fixed; top: 0; left: 0; right: 0; height: var(--nav-h); z-index: 40;
+  display: flex; align-items: center; gap: var(--nav-gap);
+  padding: 0 var(--gutter);
+  background: linear-gradient(180deg, rgba(0, 0, 0, .85), rgba(0, 0, 0, .35) 60%, rgba(0, 0, 0, 0));
+  transition: background var(--screen-ms) ease;
+}
+.nav.solid { background: rgba(20, 20, 20, .97); }
+/*
+  The nav wordmark is the real logo (/ui/assets/scenix-wordmark.svg) painted through a mask, so it stays a
+  single flat colour the theme can drive — `body.kids` turns it yellow — and it never depends on the webfont
+  having arrived. One asset, two clients (the Android shell reads the same file).
+*/
+.brand { background: none; border: 0; padding: 0; color: var(--brand); white-space: nowrap; }
+.brand-mark {
+  display: block; width: calc(85px * var(--s)); height: calc(30px * var(--s)); background: currentColor;
+  -webkit-mask: url('/ui/assets/scenix-wordmark.svg') center / contain no-repeat;
+          mask: url('/ui/assets/scenix-wordmark.svg') center / contain no-repeat;
+}
+.nav-items { display: flex; align-items: center; gap: calc(10px * var(--s)); }
+.nav-item {
+  font-size: var(--t-nav); color: var(--ink1); font-weight: 400;
+  padding: calc(7px * var(--s)) calc(14px * var(--s)); border-radius: var(--r-badge);
+  white-space: nowrap;
+}
+.nav-item.on { font-weight: 700; color: #fff; }
+.nav-right { margin-left: auto; display: flex; align-items: center; gap: calc(26px * var(--s)); }
+.nav-icon {
+  width: calc(30px * var(--s)); height: calc(30px * var(--s)); color: var(--ink1);
+  padding: calc(8px * var(--s)); border-radius: var(--r-badge);
+}
+.avatar-chip {
+  width: calc(44px * var(--s)); height: calc(44px * var(--s)); border-radius: var(--r-badge);
+  display: grid; place-content: center; font-size: var(--t-li); font-weight: 800; color: #101010;
+  background: linear-gradient(135deg, #8b95a3, #2b3038);
+}
+.avatar-chip.kids { background: linear-gradient(135deg, var(--kids), var(--kids-deep)); }
+/* The chip carries the profile's real face, painted by the same painter the tiles use: `div.a` is the
+   face container everywhere, so it fills the chip and clips the art to the badge radius. */
+.avatar-chip .a {
+  position: relative; width: 100%; height: 100%; overflow: hidden;
+  display: grid; place-content: center; border-radius: inherit;
+}
+.avatar-chip .a .av-art, .avatar-chip .a .av-photo { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.avatar-chip .a .av-photo { object-fit: cover; }
+.avatar-chip .a .ini { font-size: calc(15px * var(--s)); font-weight: 800; color: #fff; }
+
+/* ==========================================================================
+   Focus — the same thing whether the eye arrives by remote or by mouse
+   ========================================================================== */
+[data-f] { outline: none; }
+
+.foc { z-index: 30; }
+
+/* A dismissed Continue tile: fade and collapse out of the rail, then it is removed. The row does
+   not reflow in one hard jump — the strip contracts as the card leaves it. */
+.card.gone {
+  opacity: 0;
+  transform: scale(.85);
+  transition: opacity 180ms ease, transform 180ms ease;
+  pointer-events: none;
+}
+
+.card.foc {
+  transform: scale(var(--focus-scale));
+  box-shadow: 0 0 0 var(--ring-w) var(--focus-ring),
+              0 calc(14px * var(--s)) calc(34px * var(--s)) rgba(0, 0, 0, .72);
+}
+.btn.foc, .chip.foc, .nav-item.foc, .nav-icon.foc, .round.foc,
+.li.foc, .src.foc, .ep.foc, .key.foc, .iconbtn.foc, .seg.foc {
+  box-shadow: 0 0 0 var(--ring-w) var(--focus-ring);
+  background-clip: padding-box;
+}
+/* A profile's ring is drawn on the tile, not on the button box: the button also contains the name below
+   it, and a square ring around a rounded tile with a label hanging out of it reads as a rendering fault. */
+.btn.foc.solid-white { background: #fff; }
+.li.foc, .src.foc, .ep.foc { background: var(--theme-color-list-fill-focused, var(--surface3)); }
+.chip.foc { background: #fff; color: #000; border-color: #fff; font-weight: 700; }
+.key.foc { background: #fff; color: #000; }
+.round.foc { transform: scale(1.08); border-color: #fff; }
+.avatar-add.foc { transform: scale(1.08); }
+.card.foc .cap { opacity: 1; transform: none; transition-delay: 250ms; }
+.card.foc .exp { opacity: 1; transition-delay: 250ms; }
+/* Spec B: 250 ms dwell expands the card's own panel, 1500 ms starts the muted trailer preview. The
+   delay lives here so the reveal is timed, not instant, and the exit (no delay) is faster than the
+   entrance. */
+.card .cap, .card .exp { transition-delay: 0ms; }
+/* A card preview is the one preview <video>, moved by js/video.js into whatever is being previewed.
+   The billboard already owns `.billboard .preview`; a card gets the same treatment inside its art. */
+.card .preview { position: absolute; inset: 0; opacity: 0; transition: opacity 320ms ease; z-index: 2; pointer-events: none; }
+.card .preview.on, .billboard .preview.on { opacity: 1; }
+.preview video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; background: transparent; opacity: 0; transition: opacity 220ms ease; }
+.preview.ready video { opacity: 1; }
+.preview .scrim { position: absolute; inset: 0; z-index: 3; pointer-events: none; }
+.billboard .logo { max-width: calc(640px * var(--s)); max-height: calc(192px * var(--s));
+  object-fit: contain; object-position: left bottom; margin-bottom: calc(18px * var(--s)); }
+.bb .logo { max-width: calc(520px * var(--s)); max-height: calc(140px * var(--s));
+  object-fit: contain; object-position: left bottom; margin-bottom: calc(18px * var(--s)); }
+.bb .tagline { margin-top: calc(16px * var(--s)); font-size: var(--t-sub); color: var(--ink2); max-width: calc(760px * var(--s)); }
+.bb .why { margin-top: calc(14px * var(--s)); font-size: calc(17px * var(--s)); color: var(--ink3); max-width: calc(760px * var(--s)); }
+.bb .chips { padding: 0; margin: calc(20px * var(--s)) 0 calc(22px * var(--s)); }
+
+.ico {
+  width: calc(30px * var(--s)); height: calc(30px * var(--s)); flex: none;
+  fill: none; stroke: currentColor; stroke-width: 2.1; stroke-linecap: round; stroke-linejoin: round;
+}
+.ico.solid { fill: currentColor; stroke: none; }
+
+/* ==========================================================================
+   Billboard (card: hero)
+   ========================================================================== */
+.billboard {
+  position: relative; height: var(--billboard-h); overflow: hidden;
+  background: var(--surface);
+}
+.billboard .bb-arts { position: absolute; inset: 0; }
+.billboard .bb-art {
+  position: absolute; inset: 0; width: 100%; height: 100%;
+  opacity: 0; transition: opacity 500ms ease;
+}
+.billboard .bb-art img { width: 100%; height: 100%; object-fit: cover; object-position: center 22%; }
+.billboard .bb-art.on { opacity: 1; }
+/* The trailer preview sits in the same frame as the still, and cross-fades into it. */
+/* The film is letterboxed, not cropped: a 2.39:1 copy keeps its bars exactly as the television shows them,
+   and Picture size is the one control that trades the bars for filling the window. */
+#video-host video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+#video-host.fill video { object-fit: cover; }
+.billboard .preview { position: absolute; inset: 0; opacity: 0; transition: opacity 320ms ease; z-index: 2; }
+.billboard .preview.on { opacity: 1; }
+/* Spec scrim stops: the horizontal wash ends at 55%, the vertical at 60%, and the bottom band is 8%. */
+.billboard .scrim {
+  position: absolute; inset: 0; z-index: 3; pointer-events: none;
+  background:
+    linear-gradient(90deg, rgba(20, 20, 20, .94) 4%, rgba(20, 20, 20, .58) 30%, rgba(0, 0, 0, 0) 55%),
+    linear-gradient(0deg, var(--bg) 8%, rgba(20, 20, 20, .55) 32%, rgba(0, 0, 0, 0) 60%);
+}
+.billboard .preview .scrim {
+  background: linear-gradient(90deg, rgba(20, 20, 20, .88) 6%, rgba(20, 20, 20, .35) 45%, rgba(20, 20, 20, .1) 75%);
+}
+.bb {
+  position: absolute; left: var(--gutter); bottom: var(--hero-bottom); width: calc(900px * var(--s));
+  z-index: 4;
+}
+.bb .mark { font-size: var(--t-mark); font-weight: 900; color: var(--brand); margin-bottom: calc(6px * var(--s)); }
+.bb h1 {
+  font-size: var(--t-h1); font-weight: 800; line-height: .95; letter-spacing: -.022em;
+  text-shadow: 0 calc(4px * var(--s)) calc(22px * var(--s)) rgba(0, 0, 0, .7);
+}
+.bb .sub { margin-top: calc(18px * var(--s)); font-size: var(--t-sub); color: var(--ink1); max-width: calc(760px * var(--s));
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.bb .mat { display: flex; gap: calc(14px * var(--s)); align-items: center; margin: calc(20px * var(--s)) 0 calc(26px * var(--s)); font-size: var(--t-mat); color: var(--ink1); }
+.bb-btns { display: flex; gap: var(--button-gap); align-items: center; }
+
+/* ==========================================================================
+   Buttons
+   ========================================================================== */
+.btn {
+  display: inline-flex; align-items: center; gap: calc(14px * var(--s));
+  padding: calc(16px * var(--s)) calc(34px * var(--s)); border-radius: var(--r-button);
+  font-size: var(--t-button); font-weight: 700; border: 0; color: var(--ink);
+  background: var(--theme-color-btn-grey, rgba(109, 109, 110, .55));
+  transition: transform var(--focus-ms), background var(--focus-ms);
+  white-space: nowrap;
+}
+.btn .ico { width: calc(32px * var(--s)); height: calc(32px * var(--s)); }
+.btn.white { background: #fff; color: #101010; }
+.btn.white .ico { stroke: #101010; }
+.btn.red { background: var(--brand); color: var(--on-brand); }
+.btn.line { border: calc(2px * var(--s)) solid rgba(255, 255, 255, .5); background: transparent; }
+.btn.big { min-width: calc(320px * var(--s)); height: calc(72px * var(--s)); justify-content: center; padding: 0 calc(28px * var(--s)); border-radius: var(--r-hero-button); }
+.btn.ghost { background: var(--theme-color-btn-grey, rgba(255, 255, 255, .10)); }
+.round {
+  width: calc(58px * var(--s)); height: calc(58px * var(--s)); border-radius: 50%;
+  border: calc(2px * var(--s)) solid rgba(255, 255, 255, .55);
+  display: grid; place-content: center; background: rgba(20, 20, 20, .55);
+  transition: transform var(--focus-ms), border-color var(--focus-ms);
+}
+.round.on { background: #fff; border-color: #fff; color: #000; }
+.round .ico { width: calc(28px * var(--s)); height: calc(28px * var(--s)); }
+
+.chips { display: flex; gap: var(--chip-gap); flex-wrap: wrap; padding: 0 var(--gutter); margin-bottom: calc(30px * var(--s)); }
+.chip {
+  padding: calc(10px * var(--s)) calc(24px * var(--s)); border-radius: var(--r-chip);
+  background: var(--chip-bg); border: 1px solid var(--border);
+  font-size: var(--t-chip); color: var(--ink1); display: flex; gap: calc(10px * var(--s)); align-items: center;
+}
+.chip.on { background: #fff; color: #000; border-color: #fff; font-weight: 700; }
+.chip .ico { width: calc(22px * var(--s)); height: calc(22px * var(--s)); }
+
+.badge {
+  position: absolute; top: calc(12px * var(--s)); left: calc(12px * var(--s));
+  font-size: var(--t-badge); font-weight: 700; padding: calc(5px * var(--s)) calc(10px * var(--s));
+  border-radius: var(--r-badge); background: rgba(0, 0, 0, .78); border: 1px solid var(--border);
+}
+.badge.new { background: var(--brand); border-color: transparent; color: var(--on-brand); }
+.badge.live { background: var(--brand); border-color: transparent; color: var(--on-brand); display: flex; gap: calc(8px * var(--s)); align-items: center; }
+.badge.live i { width: calc(9px * var(--s)); height: calc(9px * var(--s)); border-radius: 50%; background: currentColor; }
+.badge.kids { background: var(--kids); color: #132339; border-color: transparent; }
+.badge.right { left: auto; right: calc(12px * var(--s)); }
+/* Badges sit in a cluster per corner so any number of them line up without new geometry. */
+.bset { position: absolute; top: calc(12px * var(--s)); left: calc(12px * var(--s));
+  display: flex; gap: calc(8px * var(--s)); align-items: center; z-index: 3; }
+.bset.r { left: auto; right: calc(12px * var(--s)); }
+.bset .badge, .bset .hdbadge { position: static; }
+.badge.mt { color: var(--match); }
+.badge.mat { border-color: var(--mat-border); }
+
+.matbox { border: 1px solid var(--mat-border); padding: calc(1px * var(--s)) calc(12px * var(--s)); font-size: calc(19px * var(--s)); border-radius: var(--r-badge); }
+.hdbadge { border: 1px solid var(--mat-border); border-radius: var(--r-badge); padding: calc(2px * var(--s)) calc(8px * var(--s)); font-size: var(--t-badge); font-weight: 700; color: var(--hd-ink); }
+.mt { color: var(--match); font-weight: 700; }
+
+/* ==========================================================================
+   Rows and cards — rendered by the plugin registries in js/plugins/
+   ========================================================================== */
+.rows { padding-bottom: calc(80px * var(--s)); }
+/* The first shelf rides up under the billboard (spec B: -140 px). */
+/*
+  The first shelf slides up under the hero. The pull has to stop exactly where the hero's text block stops,
+  otherwise the shelf heading lands on the billboard's Play button (white on white). `--hero-bottom` and
+  `--hero-pull` are therefore a matched pair: the shelf heading sits just under the buttons.
+*/
+.rows.pulled { margin-top: var(--hero-pull); position: relative; z-index: 10; }
+.row { margin-bottom: var(--row-gap); }
+/* The shelf itself no longer animates. Its cards do, and animating the row around them moved the heading,
+   the cards and the strip behind them as separate layers on the same frame. */
+.row > h3 {
+  font-size: var(--t-row-title); font-weight: 700; padding: 0 var(--gutter);
+  margin-bottom: calc(24px * var(--s)); display: flex; align-items: center; gap: calc(12px * var(--s));
+}
+.row > h3 .explore { margin-left: auto; font-size: var(--t-explore); color: var(--ink2); font-weight: 400; }
+/* A row whose cards have not mounted yet still occupies the height it will have, so the page knows how
+   far down its own content goes before anything is focused in it — and so recycling a row's cards does
+   not move the row below it. `min-height` is border-box, so the rail's own vertical padding has to be
+   counted alongside the card: 40 px above + 76 px below. Keep this in step with `.cards` padding. */
+.cards:empty { min-height: calc(var(--card-h, 0px) + 116px * var(--s)); }
+.cards {
+  display: flex; gap: var(--gap);
+  overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain;
+  /* Focus navigation moves the scroll position itself. Anchor adjustment would then move the page a
+     second time around an image or a recycled row, which is the layout-shift burst measured on the
+     panel. The engine's scroll is the only anchor here. */
+  overflow-anchor: none;
+  /* Vertical padding is the room a focused card needs to scale into without being clipped by the
+     scroller — overflow: visible does not exist on an axis next to overflow-x: auto. */
+  padding: calc(40px * var(--s)) var(--gutter) calc(76px * var(--s));
+  scroll-behavior: auto;
+  /* A shelf becomes its own paint island: overflow already clips everything inside it, so telling the panel
+     that lets it repaint one shelf rather than the page when a card changes. */
+  contain: paint layout style;
+  align-items: flex-start;
+}
+/*
+  Card geometry is chosen by the row plugin, and its size by the theme's own card block: the Scene pack
+  ships 480x270 tiles and the browser drew 320x180, the same pack looking like two different products.
+  So each rail shape reads the token the television reads - `cards.poster` for a poster rail, `cards.continue`
+  for a wide shelf, `cards.channel` for the live wall - and the old pixel pair is only the fallback for a hub
+  that ships no such block. The gap stays ours: a mouse and a D-pad need more air between tiles than a panel.
+*/
+.cards.landscape { --card-w: var(--card-cont-w, calc(320px * var(--s))); --card-h: var(--card-cont-h, calc(180px * var(--s))); --gap: calc(20px * var(--s)); }
+.cards.poster    { --card-w: var(--card-poster-w, calc(280px * var(--s))); --card-h: var(--card-poster-h, calc(420px * var(--s))); --gap: calc(28px * var(--s)); }
+.cards.rank      { --card-w: var(--card-poster-w, calc(280px * var(--s))); --card-h: var(--card-poster-h, calc(420px * var(--s))); --gap: calc(28px * var(--s)); }
+.cards.channel   { --card-w: var(--card-chan-w, calc(320px * var(--s))); --card-h: var(--card-chan-h, calc(180px * var(--s))); --gap: calc(20px * var(--s)); }
+/*
+  The arcade's tiles are 480x270 on both clients: the television's Games screen draws its shelf at that
+  size whatever the pack says, because a browser game's art is a 16:9 box, not a poster. So this rail takes
+  the same numbers rather than the pack's card block, and stays scaled like everything else here.
+*/
+.cards.game      { --card-w: calc(480px * var(--s)); --card-h: calc(270px * var(--s)); --gap: calc(20px * var(--s)); }
+.card {
+  position: relative; flex: none; width: var(--card-w);
+  /* transform only. A box-shadow transition repaints the whole area around a card on every frame, and a
+     shelf is thirty of them; the ring simply arrives with the card. The opacity entry lets a dwelling
+     tile's neighbours fade rather than blink. */
+  transition: transform var(--focus-ms) ease-out, opacity 160ms ease-out;
+  /* Layout and style containment: the card's own relayout is then kept inside the card instead of
+     invalidating the shelf. Not paint containment - that would clip the focus ring. */
+  contain: layout style;
+  animation: none;
+}
+/* Only the first cards in a shelf animate in, and on opacity alone. A translateY turns every animating card
+   into a composited layer, so a shelf of thirty asks a panel with a gigabyte of memory to hold thirty extra
+   layers at once - and that burst lands exactly when the viewer is walking and everything else is moving.
+   `backwards`, not `both`: with `both` the finished animation keeps pinning `transform: none` over the focus
+   zoom, so a focused card never scales. */
+.cards .card:nth-child(-n+8) {
+  animation: fadeIn var(--card-in-ms) ease-out backwards;
+  animation-delay: calc(min(var(--i, 0), 7) * var(--stagger));
+}
+.card.foc { will-change: transform; }
+@keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+@keyframes fadeUp { from { opacity: 0; transform: translateY(var(--fade-up-shift)); } to { opacity: 1; transform: none; } }
+.card .art {
+  position: relative; width: 100%; height: var(--card-h);
+  border-radius: var(--r-card); overflow: hidden;
+  background: linear-gradient(150deg, #2b3a4a, #0f1620);
+  border: 1px solid var(--border);
+}
+.card .art img { width: 100%; height: 100%; object-fit: cover; }
+.card .cap {
+  position: absolute; top: 100%; left: 0; right: 0; margin-top: var(--caption-gap);
+  font-size: var(--t-caption); color: var(--ink1); line-height: 1.25;
+  opacity: 0; transform: translateY(calc(-6px * var(--s))); transition: opacity var(--focus-ms), transform var(--focus-ms);
+  max-width: 100%;
+}
+.card .meta { margin-top: var(--meta-gap); display: flex; gap: calc(12px * var(--s)); align-items: center; font-size: var(--t-meta); color: var(--ink2); }
+.card .meta .match { color: var(--match); font-weight: 700; }
+.card .meta .left { color: var(--ink3); }
+/* Continue Watching: 8 px, track rgba(255,255,255,.2), fill var(--brand). The fill is scaled, not widened. */
+.prog { position: absolute; left: 0; right: 0; bottom: 0; height: calc(8px * var(--s)); background: rgba(255, 255, 255, .2); }
+.prog i { display: block; height: 100%; width: 100%; background: var(--brand); transform-origin: left center; }
+
+/* Top-10 style: the numeral is drawn from the art height, exactly like the mockup. */
+.card.rank { width: calc(var(--card-w) + var(--rank-extra)); }
+.card.rank .art { margin-left: var(--rank-overlap); }
+.card.rank .num {
+  position: absolute; left: 0; bottom: calc(-6px * var(--s)); width: var(--rank-w); height: var(--card-h);
+  display: flex; align-items: center; justify-content: center;
+  font-size: calc(var(--card-h) * .495); font-weight: 900; line-height: .72;
+  color: var(--bg); -webkit-text-stroke: calc(var(--cards-rank-stroke, 8px) * 1) var(--numeral-stroke);
+  letter-spacing: -.04em;
+}
+.card.rank .num span { -webkit-text-fill-color: var(--bg); }
+
+/* Channel tiles: numbered, logo-centred, name on focus. */
+.card .chan { position: absolute; inset: 0; display: grid; place-content: center; gap: calc(8px * var(--s)); padding: calc(16px * var(--s)); text-align: center; }
+.card .chan img { width: calc(170px * var(--s)); height: calc(120px * var(--s)); object-fit: contain; margin: 0 auto; }
+.card .chan .cname { font-size: var(--t-caption); color: var(--ink1); font-weight: 700; }
+.card .chnum {
+  position: absolute; left: calc(14px * var(--s)); top: calc(12px * var(--s));
+  font-size: calc(30px * var(--s)); font-weight: 900; color: #fff;
+  background: rgba(0, 0, 0, .72); border: 1px solid var(--border); border-radius: var(--r-badge);
+  padding: calc(3px * var(--s)) calc(10px * var(--s));
+}
+.card .now { position: absolute; left: 0; right: 0; bottom: 0; padding: calc(10px * var(--s)) calc(12px * var(--s)); font-size: var(--t-meta); color: var(--ink1); background: linear-gradient(0deg, rgba(0, 0, 0, .85), rgba(0, 0, 0, 0)); }
+
+/* Quick actions that appear on the focused card: revealed inside the tile, never outside its edges. */
+.exp {
+  position: absolute; inset: auto 0 0 0; padding: calc(14px * var(--s));
+  display: flex; gap: calc(12px * var(--s)); align-items: center;
+  background: rgba(0, 0, 0, .72); opacity: 0; transition: opacity var(--focus-ms);
+}
+.exp .r {
+  width: calc(42px * var(--s)); height: calc(42px * var(--s)); border-radius: 50%;
+  border: calc(2px * var(--s)) solid rgba(255, 255, 255, .55); display: grid; place-content: center;
+}
+.exp .r.w { background: #fff; border-color: #fff; color: #000; }
+.exp .r .ico { width: calc(22px * var(--s)); height: calc(22px * var(--s)); }
+
+/* ==========================================================================
+   Detail
+   ========================================================================== */
+.detail-hero { position: relative; height: calc(620px * var(--s)); overflow: hidden; }
+.detail-hero img.bg { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: center 20%; }
+.detail-hero .scrim { position: absolute; inset: 0; background: linear-gradient(90deg, rgba(20, 20, 20, .95) 4%, rgba(20, 20, 20, .55) 45%, rgba(20, 20, 20, .1) 75%), linear-gradient(0deg, var(--bg) 2%, rgba(0, 0, 0, 0) 55%); }
+.detail-body { position: relative; z-index: 5; padding: 0 var(--gutter); margin-top: calc(-140px * var(--s)); }
+.detail-cols { display: grid; grid-template-columns: minmax(0, 1fr) calc(560px * var(--s)); gap: calc(48px * var(--s)); align-items: start; }
+.detail-body h1 { font-size: var(--t-h2); font-weight: 800; letter-spacing: -.02em; line-height: 1.02; margin-bottom: calc(16px * var(--s)); max-width: calc(1100px * var(--s)); }
+.detail-body .mat { display: flex; gap: calc(14px * var(--s)); align-items: center; font-size: var(--t-mat); color: var(--ink1); margin-bottom: calc(22px * var(--s)); flex-wrap: wrap; }
+.detail-body .blurb { font-size: calc(23px * var(--s)); color: var(--ink1); max-width: calc(1100px * var(--s)); margin-bottom: calc(26px * var(--s)); }
+.detail-actions { display: flex; gap: calc(18px * var(--s)); align-items: center; margin-bottom: calc(34px * var(--s)); flex-wrap: wrap; }
+/* The resume position under the hero buttons: Netflix's thin red progress line. */
+.resume-line { width: calc(460px * var(--s)); max-width: 70%; height: calc(5px * var(--s)); margin: calc(-18px * var(--s)) 0 calc(30px * var(--s)); background: rgba(255, 255, 255, .25); border-radius: 99px; overflow: hidden; }
+.resume-line i { display: block; height: 100%; background: var(--brand); border-radius: 99px; }
+
+.sect-title { font-size: var(--t-h3); font-weight: 700; margin: calc(34px * var(--s)) 0 calc(16px * var(--s)); display: flex; align-items: center; gap: calc(14px * var(--s)); }
+.sect-title .note { font-size: var(--t-meta); color: var(--ink2); font-weight: 400; }
+
+/* ==========================================================================
+   Player
+   ========================================================================== */
+#video-host { position: fixed; inset: 0; z-index: 1; pointer-events: none; }
+#video-host video { background: #000; }
+#video-host .surface { position: absolute; inset: 0; }
+#video-host .surface.preview { position: absolute; inset: 0; }
+/* The feature <video> exists from boot, but only paints while the player screen owns it. In a native
+   shell it is never appended at all, so the product still holds at most two <video> elements. */
+#video-host .surface.feature { display: none; }
+#video-host .surface.feature.on { display: block; }
+/* Contract rule (a): while native video is live the picture is *behind* this WebView, so the page must
+   not paint an opaque background over the picture area. Scrims and bars are gradient/rgba elements. */
+body.native-live, html.native-live { background: transparent; }
+
+.screen.player { background: transparent; overflow: hidden; z-index: 20; }
+.ply-stage { position: absolute; inset: 0; }
+/* Spec B: top bar rgba(0,0,0,.55) px 80 pt 48; bottom bar rgba(0,0,0,.82) px 96 pt 32 pb 56. Both are
+   gradients so they read as scrims over a live picture, never as a painted panel. */
+.ply-top {
+  position: absolute; left: 0; right: 0; top: 0; z-index: 6;
+  padding: calc(48px * var(--s)) calc(80px * var(--s)) calc(28px * var(--s));
+  background: linear-gradient(180deg, rgba(0, 0, 0, .72) 0%, rgba(0, 0, 0, .55) 55%, rgba(0, 0, 0, 0) 100%);
+}
+.ply-bottom {
+  position: absolute; left: 0; right: 0; bottom: 0; z-index: 6;
+  padding: calc(32px * var(--s)) calc(96px * var(--s)) calc(56px * var(--s));
+  background: linear-gradient(0deg, rgba(0, 0, 0, .82) 0%, rgba(0, 0, 0, .82) 55%, rgba(0, 0, 0, 0) 100%);
+}
+.ply-bottom .ply-bar { position: static; left: auto; right: auto; bottom: auto; }
+.ply-hud {
+  position: absolute; top: calc(48px * var(--s)); left: calc(80px * var(--s)); right: calc(80px * var(--s));
+  display: flex; align-items: flex-start; gap: calc(24px * var(--s)); z-index: 7;
+}
+.ply-hud .pt { font-size: calc(34px * var(--s)); font-weight: 700; }
+.ply-hud .ps { color: var(--ink2); font-size: calc(20px * var(--s)); margin-top: calc(8px * var(--s)); }
+.ply-hud .right { margin-left: auto; display: flex; gap: calc(12px * var(--s)); align-items: center; flex-wrap: wrap; justify-content: flex-end; }
+/*
+  What the picture is, on one line above the timeline: its name, the channel's LIVE pill, the certificate,
+  the advisories. The television's player carries this line at the bottom of the film, directly over the
+  seek bar, and so does this one - the name of the thing you are watching belongs with the thing you are
+  watching, not with the way out.
+*/
+.ply-title {
+  display: flex; align-items: baseline; gap: calc(14px * var(--s)); flex-wrap: wrap;
+  margin-bottom: calc(16px * var(--s));
+}
+.ply-title .pt { font-size: calc(30px * var(--s)); font-weight: 700; }
+.ply-title .ps { color: var(--ink2); font-size: calc(19px * var(--s)); }
+.ply-title .pcontent { margin-top: 0; }
+/* The group break in the control row: transport on one side, tracks and picture on the other. */
+.ply-div { width: calc(1px * var(--s)); height: calc(26px * var(--s)); background: rgba(255,255,255,.30); }
+.ply-status {
+  display: flex; align-items: center; gap: calc(14px * var(--s));
+  font-size: calc(20px * var(--s)); color: var(--ink1);
+  background: rgba(0, 0, 0, .62); border: 1px solid var(--border); border-radius: var(--r-badge);
+  padding: calc(10px * var(--s)) calc(16px * var(--s)); max-width: calc(760px * var(--s));
+}
+.ply-status.warn { border-color: color-mix(in srgb, var(--warn) 55%, transparent); color: var(--warn); }
+.ply-status.bad { border-color: color-mix(in srgb, var(--live) 60%, transparent); color: color-mix(in srgb, var(--live) 72%, var(--ink)); }
+.ply-status .spin { width: calc(22px * var(--s)); height: calc(22px * var(--s)); border-radius: 50%; border: calc(3px * var(--s)) solid rgba(255, 255, 255, .25); border-top-color: #fff; animation: spin 900ms linear infinite; flex: none; }
+@keyframes spin { to { transform: rotate(360deg); } }
+
+.ply-bar {
+  position: absolute; left: var(--gutter); right: var(--gutter); bottom: calc(54px * var(--s)); z-index: 6;
+}
+/* Spec B: progress 8 px tall, radius 4, track rgba(255,255,255,.2), fill var(--brand). The fills are
+   scaled, not widened — section F animates transform and opacity only. */
+.trk { height: calc(8px * var(--s)); border-radius: calc(4px * var(--s)); background: rgba(255, 255, 255, .2); position: relative; }
+.trk .buf { position: absolute; inset: 0; transform-origin: left center; transform: scaleX(0); background: rgba(255, 255, 255, .45); border-radius: inherit; }
+.trk .pl { position: absolute; inset: 0; transform-origin: left center; transform: scaleX(0); background: var(--brand); border-radius: inherit; }
+.trk .kn { position: absolute; top: 50%; width: calc(22px * var(--s)); height: calc(22px * var(--s)); border-radius: 50%; background: #fff; transform: translate(-50%, -50%); box-shadow: 0 0 0 calc(4px * var(--s)) color-mix(in srgb, var(--brand) 85%, transparent); }
+.trk.foc { box-shadow: 0 0 0 var(--ring-w) var(--focus-ring); }
+.times { display: flex; justify-content: space-between; color: var(--ink1); font-size: calc(19px * var(--s)); margin: calc(12px * var(--s)) 0 calc(22px * var(--s)); }
+.ctl { display: flex; align-items: center; gap: calc(10px * var(--s)); flex-wrap: wrap; }
+.iconbtn {
+  display: flex; gap: calc(12px * var(--s)); align-items: center;
+  padding: calc(12px * var(--s)) calc(18px * var(--s)); border-radius: var(--r-button);
+  font-size: calc(21px * var(--s)); color: #e6e6e6; background: rgba(255, 255, 255, .06);
+}
+.iconbtn .ico { width: calc(34px * var(--s)); height: calc(34px * var(--s)); }
+.iconbtn b { font-weight: 700; }
+.iconbtn.on { background: rgba(255, 255, 255, .18); }
+.iconbtn .val { color: var(--kids); font-weight: 700; }
+.iconbtn.dim { color: var(--ink3); }
+.prow.dim { opacity: .55; }
+.ply-right { margin-left: auto; display: flex; align-items: center; gap: calc(10px * var(--s)); }
+.rate { color: var(--match); font-size: calc(19px * var(--s)); padding: 0 calc(10px * var(--s)); }
+
+/* Spec B: transport buttons are 144 px circles, Play 176 px, focus fill color-mix(in srgb, var(--brand) 85%, transparent) with a
+   4 px white ring and scale 1.08. They sit inside the bottom bar, above the progress row. */
+.pbtns { display: flex; align-items: center; justify-content: center; gap: calc(40px * var(--s)); margin-top: calc(26px * var(--s)); }
+.pbtn {
+  position: relative; width: calc(144px * var(--s)); height: calc(144px * var(--s)); border-radius: 50%;
+  background: rgba(255, 255, 255, .12); border: calc(4px * var(--s)) solid rgba(255, 255, 255, .35);
+  display: grid; place-content: center; color: #fff;
+  transition: transform var(--focus-ms) ease-out, background-color var(--focus-ms) ease-out, border-color var(--focus-ms) ease-out;
+}
+.pbtn.play { width: calc(176px * var(--s)); height: calc(176px * var(--s)); background: #fff; color: #101010; border-color: #fff; }
+.pbtn .ico { width: calc(56px * var(--s)); height: calc(56px * var(--s)); }
+.pbtn .lbl { position: absolute; top: 100%; left: 0; right: 0; margin-top: calc(10px * var(--s));
+  text-align: center; font-size: var(--t-meta); color: var(--ink2); }
+.pbtn.foc { background: color-mix(in srgb, var(--brand) 85%, transparent); border-color: #fff; color: var(--on-brand);
+  transform: scale(1.08); box-shadow: 0 0 0 calc(4px * var(--s)) #fff, 0 calc(18px * var(--s)) calc(44px * var(--s)) rgba(0, 0, 0, .6); }
+.pbtn.play.foc { transform: scale(1.08); }
+
+/* Spec B: Skip Intro 200x72, white/10 on a white/30 border, shown from 5 s to 90 s. */
+.skip {
+  position: absolute; right: calc(96px * var(--s)); bottom: calc(250px * var(--s)); z-index: 8;
+  width: calc(200px * var(--s)); height: calc(72px * var(--s));
+  background: rgba(255, 255, 255, .10); border: calc(2px * var(--s)) solid rgba(255, 255, 255, .30);
+  border-radius: var(--r-button); color: #fff; font-size: var(--t-button); font-weight: 700;
+  display: grid; place-content: center;
+  animation: fadeUp 200ms var(--fade-up-ease) backwards;
+}
+.skip.foc { background: #fff; color: #101010; box-shadow: 0 0 0 var(--ring-w) var(--focus-ring); }
+.skip.gone { opacity: 0; transition: opacity 150ms ease; pointer-events: none; }
+
+.ply-fade { transition: opacity 260ms ease, transform 260ms ease; }
+.ply-fade.hide { opacity: 0; transform: translateY(calc(10px * var(--s))); pointer-events: none; }
+
+/* Spec B: next-episode card 400x225, shown in the last 7 s. */
+.nextup {
+  position: absolute; right: calc(96px * var(--s)); bottom: calc(350px * var(--s)); z-index: 8;
+  width: calc(400px * var(--s)); background: rgba(24, 24, 24, .95); border: 1px solid var(--border);
+  border-radius: var(--r-panel); padding: calc(20px * var(--s)); box-shadow: 0 calc(20px * var(--s)) calc(48px * var(--s)) rgba(0, 0, 0, .7);
+}
+.nextup .nt { font-size: var(--t-panel-title); font-weight: 700; margin-bottom: calc(10px * var(--s)); }
+.nextup .nx { font-size: calc(19px * var(--s)); color: var(--ink2); }
+.nextup .row2 { display: flex; gap: calc(12px * var(--s)); margin-top: calc(16px * var(--s)); align-items: center; }
+.nextup img { width: 100%; height: calc(120px * var(--s)); object-fit: cover; border-radius: var(--r-badge); margin-bottom: calc(12px * var(--s)); }
+/* The autoplay countdown line, between the episode name and its buttons — tabular so the number does not
+   jitter as it ticks down. */
+.nextup .cd { margin-top: calc(12px * var(--s)); font-size: var(--t-meta); color: var(--ink2); }
+.nextup .cd b { color: #fff; font-weight: 800; font-variant-numeric: tabular-nums; }
+/* The scrub preview: a timestamp that answers every arrow-key seek, centred just above the bar. */
+.ply-ghost {
+  position: absolute; left: 50%; transform: translateX(-50%); bottom: calc(178px * var(--s)); z-index: 9;
+  padding: calc(6px * var(--s)) calc(16px * var(--s)); border-radius: var(--r-badge);
+  background: rgba(0, 0, 0, .82); border: 1px solid var(--border);
+  font-size: calc(30px * var(--s)); font-weight: 700; color: #fff; font-variant-numeric: tabular-nums;
+}
+/* The undo chip the auto-roll leaves on the next episode's picture, above the bar and clear of it. */
+.ply-undo {
+  position: absolute; left: calc(64px * var(--s)); bottom: calc(170px * var(--s)); z-index: 9;
+  display: flex; align-items: center; gap: calc(16px * var(--s));
+  background: rgba(0, 0, 0, .78); border: 1px solid var(--border); border-radius: var(--r-button);
+  padding: calc(12px * var(--s)) calc(20px * var(--s));
+}
+.ply-undo span { font-size: var(--t-meta); color: var(--ink1); }
+
+.ply-center { position: absolute; inset: 0; display: grid; place-content: center; gap: calc(18px * var(--s)); z-index: 6; text-align: center; }
+.ply-center .big { font-size: var(--t-h3); font-weight: 700; }
+.ply-center .small { font-size: var(--t-sub); color: var(--ink2); max-width: calc(900px * var(--s)); }
+.ply-center .btns { display: flex; gap: calc(16px * var(--s)); justify-content: center; margin-top: calc(20px * var(--s)); }
+
+/* Option panels opened from the control bar (CC, audio, quality, speed). */
+.panel {
+  position: absolute; z-index: 8; width: var(--panel-w);
+  background: var(--panel-scrim); border: 1px solid var(--border); border-radius: var(--r-panel);
+  padding: var(--panel-pad); box-shadow: 0 calc(24px * var(--s)) calc(56px * var(--s)) rgba(0, 0, 0, .8);
+  max-height: calc(620px * var(--s)); overflow-y: auto; overscroll-behavior: contain;
+}
+.panel h4 { font-size: var(--t-panel-title); font-weight: 700; margin-bottom: calc(14px * var(--s)); display: flex; align-items: center; gap: calc(12px * var(--s)); }
+.panel .prow {
+  display: flex; align-items: center; gap: calc(14px * var(--s));
+  min-height: var(--panel-row-h); padding: calc(10px * var(--s)) calc(14px * var(--s));
+  border-radius: var(--theme-radius-list-item, var(--r-panel)); font-size: var(--t-panel-row);
+}
+.panel .prow .sub { display: block; font-size: var(--t-panel-note); color: var(--ink2); margin-top: calc(2px * var(--s)); }
+.panel .prow .val { margin-left: auto; color: var(--kids); font-weight: 700; font-size: var(--t-panel-note); flex: none; }
+.panel .prow.on { background: rgba(255, 255, 255, .14); }
+.panel .prow.on .lbl::before { content: ""; }
+.panel .note { font-size: var(--t-panel-note); color: var(--ink2); margin-top: calc(12px * var(--s)); }
+.panel .segs { display: flex; gap: calc(8px * var(--s)); flex-wrap: wrap; }
+.seg { padding: calc(8px * var(--s)) calc(16px * var(--s)); border-radius: var(--r-badge); background: var(--theme-color-btn-grey, rgba(255, 255, 255, .10)); border: 1px solid var(--border); font-size: var(--t-panel-row); }
+.seg.on { background: #fff; color: #000; font-weight: 700; }
+
+/* ==========================================================================
+   Profiles, PIN, keypads
+   ========================================================================== */
+/*
+  Profile selection: a full-bleed carousel in the dark, not a grid of tiles on a page. There is no heading
+  and no chrome — the focused card *is* the screen. It grows, the row slides so it sits dead centre, the
+  neighbours fall back in brightness, and the brand's own light comes up behind it. Cards are 2:3 portrait,
+  the same proportions the hub's posters use, so a person and a title read as the same species of thing.
+*/
+.pwrap {
+  position: absolute; inset: 0; display: grid; place-content: center; justify-items: center;
+  background: #000; overflow: hidden;
+}
+/* The halo is the only decoration here, and it is the brand colour doing the work rather than a border. */
+.pglow {
+  position: absolute; inset: 0; z-index: 1; pointer-events: none;
+  background: radial-gradient(46% 44% at 50% 50%, color-mix(in srgb, var(--brand) 42%, transparent), color-mix(in srgb, var(--brand) 16%, transparent) 42%, rgba(0, 0, 0, 0) 72%);
+  transition: opacity 500ms cubic-bezier(.33, 0, .67, 1);
+}
+/* The wordmark holds the top of the screen so the surface still reads as Scenix, but it stays small and dim:
+   on this screen the cards are the whole show. */
+.pbrand {
+  position: absolute; top: calc(54px * var(--s)); left: 50%; transform: translateX(-50%); z-index: 5;
+  color: var(--brand); opacity: .45;
+  transition: opacity 500ms cubic-bezier(.33, 0, .67, 1);
+}
+.pfs {
+  position: relative; z-index: 10; display: flex; align-items: center; justify-content: center;
+  gap: calc(72px * var(--s));
+  will-change: transform;
+  /* The row slides to bring the chosen card to the centre: spatial motion, so it is allowed to take half a
+     second, and it decelerates into place instead of stopping. */
+  transition: transform 620ms cubic-bezier(.23, 1, .32, 1), opacity 500ms cubic-bezier(.33, 0, .67, 1);
+}
+/* The first placement happens before anything is on screen, so it must not animate: sliding the row into its
+   starting position at the same moment the cards slide in from the right is what read as a stutter. */
+.pfs:not(.settled) { transition: none; }
+.avatar {
+  position: relative; width: var(--avatar);
+  /* transform only: a filter transition repaints the whole card every frame, which on a TV is the
+     difference between a card that dims as it loses focus and a card that visibly steps down. */
+  transition: transform 420ms cubic-bezier(.23, 1, .32, 1);
+}
+/* The entrance and the focus scale live on different elements — the face slides in, the card grows — because
+   one property cannot carry two animations. With both on the card, the entrance held the transform, the
+   focused card could not grow while it arrived, and then it snapped up the moment the entrance released. */
+.avatar .a {
+  /* 280 x 420 with a 22 % corner (62 px at this size): the reference is a portrait card with soft corners,
+     and its focus cue is a heavier white edge plus a slight grow - not the large zoom that turns a row of
+     faces into one face filling the room. */
+  width: var(--avatar); height: calc(var(--avatar) * 1.5); border-radius: calc(62px * var(--s));
+  position: relative; overflow: hidden; background: var(--key);
+  border: calc(3px * var(--s)) solid rgba(255, 255, 255, .2);
+  display: grid; place-content: center;
+}
+.avatar .a .av-art, .avatar .a .av-photo { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.avatar .a .av-photo { object-fit: cover; }
+.avatar .a .ini { font-size: var(--t-avatar); font-weight: 800; color: #fff; }
+/* The name sits inside the card over a scrim, bottom-left, exactly where the reference puts a title, with the
+   details in pills underneath it rather than crossing it. Centred text over left-aligned pills read as one
+   collided block. */
+.avatar .scrim {
+  position: absolute; left: 0; right: 0; bottom: 0; height: 60%;
+  background: linear-gradient(to top, rgba(0, 0, 0, .9) 8%, rgba(0, 0, 0, 0) 100%);
+}
+.avatar .nm {
+  position: absolute; left: calc(22px * var(--s)); right: calc(22px * var(--s)); bottom: calc(66px * var(--s));
+  text-align: left;
+  font-size: var(--t-profile); font-weight: 600; color: #fff; letter-spacing: -.01em;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.avatar .chips { position: absolute; left: calc(22px * var(--s)); bottom: calc(22px * var(--s)); display: flex; gap: calc(10px * var(--s)); }
+.avatar .pc {
+  font-size: calc(16px * var(--s)); font-weight: 500; color: rgba(255, 255, 255, .88);
+  padding: calc(4px * var(--s)) calc(12px * var(--s)); border-radius: 999px; background: rgba(255, 255, 255, .18);
+}
+.avatar .pini {
+  position: absolute; top: calc(16px * var(--s)); left: calc(16px * var(--s));
+  width: calc(42px * var(--s)); height: calc(42px * var(--s)); border-radius: 50%;
+  background: rgba(0, 0, 0, .5); display: grid; place-content: center;
+  font-size: calc(19px * var(--s)); font-weight: 800; color: #fff;
+}
+/* Focus, per the reference: size, light and depth. No outline ring — on a full-bleed card a ring reads like
+   a selection box in a photo editor, and the expansion already says everything. */
+.avatar.foc { transform: scale(1.08); z-index: 30; }
+/* The edge thickens without moving the card: the border is inside the box, so growing it by 3 px keeps the
+   row's rhythm intact. */
+.avatar.foc .a { border-width: calc(6px * var(--s)); border-color: #fff; box-shadow: 0 calc(26px * var(--s)) calc(64px * var(--s)) rgba(0, 0, 0, .8); }
+.pfs.armed .avatar:not(.foc) { opacity: .45; }   /* opacity, not filter: a filter promotes every dimmed face
+     to its own composited layer, which is the whole row on the GPU at once. */
+.avatar .lock {
+  position: absolute; top: calc(16px * var(--s)); right: calc(16px * var(--s));
+  width: calc(42px * var(--s)); height: calc(42px * var(--s)); border-radius: 50%;
+  background: rgba(0, 0, 0, .5); display: grid; place-content: center;
+}
+.avatar .lock .ico { width: calc(22px * var(--s)); height: calc(22px * var(--s)); }
+.avatar .kbadge { position: absolute; top: calc(16px * var(--s)); right: calc(16px * var(--s)); }
+.avatar-add .a { background: transparent; border: calc(2px * var(--s)) dashed rgba(255, 255, 255, .26); }
+.avatar-add .a .ico { position: absolute; inset: 0; margin: auto; width: calc(72px * var(--s)); height: calc(72px * var(--s)); color: rgba(255, 255, 255, .55); }
+
+/*
+  The avatar picker. It borrows the PIN pad's modal shell and needs no keyboard: a rail of characters, a row
+  of palettes, and a preview that repaints as the ring moves. Choosing is therefore free to explore — moving
+  is a preview, OK keeps it, Back leaves the profile exactly as it was.
+*/
+.pfoot { display: flex; gap: calc(28px * var(--s)); margin-top: calc(48px * var(--s)); }
+.pfoot .manage { margin-top: 0; }
+/* The picker is taller than any television, so the box itself scrolls. It used to be that the grid inside
+   it had its own overflow while the box did not: three rails and a palette row sat in a box that could not
+   move, the far rail was clipped, and the remote walked the ring into an area nothing could bring back on
+   screen. One scroller, the box, is what a D-pad can actually drive. */
+.mbox.avpick {
+  width: calc(1280px * var(--s));
+  max-height: calc(1000px * var(--s));
+  overflow-y: auto; overflow-x: hidden;
+  overscroll-behavior: contain; scroll-behavior: auto; scrollbar-width: none;
+}
+.mbox.avpick::-webkit-scrollbar { width: 0; }
+/* One style the hub cannot reach is a dimmed tile, not a browser's broken-image glyph. */
+.avchar.avgone { opacity: .3; }
+/* A text modal has to hold a whole keyboard row - ten keys at 72 px plus their gaps and the box's own
+   padding - which is wider than the default modal. */
+.mbox.text { width: calc(900px * var(--s)); }
+.mbox.text .kbd { margin-top: calc(22px * var(--s)); }
+.avpick .who { color: var(--ink2); font-size: calc(22px * var(--s)); margin-bottom: calc(26px * var(--s)); }
+/* The preview is a card, not a face: portrait, same proportions and same corner as the one on the row, so the
+   picture being chosen is the picture you will get. */
+.avprev { display: grid; place-items: center; margin-bottom: calc(18px * var(--s)); }
+.avprev .a {
+  width: calc(160px * var(--s)); height: calc(240px * var(--s));
+  border-radius: calc(35px * var(--s)); /* 22 % of its own width, the same corner as a full-size card */
+  position: relative; overflow: hidden; background: var(--key); border: calc(3px * var(--s)) solid rgba(255, 255, 255, .2);
+}
+.avprev .a .av-art, .avprev .a .av-photo { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.avprev .a .av-photo { object-fit: cover; }
+/* Nine faces have to sit in one line: a rail that wraps reads as a list, and a rail that fits reads as a
+   row of choices the eye can sweep in one movement. */
+/* Nine faces have to sit in one line: a rail that wraps reads as a list, and a rail that fits reads as a row
+   of choices the eye can sweep in one movement. */
+.avchars { display: flex; gap: calc(12px * var(--s)); flex-wrap: wrap; justify-content: center; }
+.avchar {
+  width: calc(96px * var(--s)); height: calc(96px * var(--s)); padding: 0; position: relative; overflow: hidden;
+  border-radius: calc(22px * var(--s)); border: calc(3px * var(--s)) solid transparent;
+  background: var(--key);
+  transition: transform var(--focus-ms) cubic-bezier(.23, 1, .32, 1), border-color var(--focus-ms), box-shadow var(--focus-ms);
+}
+.avchar .av-art, .avchar .av-photo { position: absolute; inset: 0; width: 100%; height: 100%; }
+.avchar .av-photo { object-fit: cover; background: #fff; }
+.avchar.foc { border-color: #fff; box-shadow: 0 0 0 calc(3px * var(--s)) #fff; transform: scale(1.1); }
+/* Three families of faces in one modal needs signposts, or the rails blur into one long list. */
+.avlabel {
+  margin: calc(20px * var(--s)) 0 calc(10px * var(--s)); text-align: center;
+  font-size: calc(15px * var(--s)); font-weight: 600; letter-spacing: .18em; text-transform: uppercase; color: var(--ink3);
+}
+.avsw { display: flex; gap: calc(14px * var(--s)); justify-content: center; margin-top: calc(22px * var(--s)); }
+.sw {
+  width: calc(50px * var(--s)); height: calc(50px * var(--s)); padding: 0; border-radius: 50%;
+  border: calc(3px * var(--s)) solid rgba(255, 255, 255, .25);
+  transition: transform var(--focus-ms) cubic-bezier(.23, 1, .32, 1), border-color var(--focus-ms), box-shadow var(--focus-ms);
+}
+.sw.foc { border-color: #fff; box-shadow: 0 0 0 calc(3px * var(--s)) #fff; transform: scale(1.14); }
+.avhint { margin-top: calc(20px * var(--s)); color: var(--ink3); font-size: calc(18px * var(--s)); text-align: center; }
+.avkeep { margin-top: calc(22px * var(--s)); }
+.avatar-add { text-align: center; }
+/* The add tile is drawn with a dashed edge, so it needs the reference's own focus cue: a hard white edge, not
+   a glow. */
+.avatar-add.foc .a { border-color: #fff; border-style: solid; }
+
+/*
+  The opening, in order. The wordmark flies from the middle of the splash to the head of this screen, and the
+  cards come in behind it from the right, one behind the next, so the row arrives as a wave rather than a pop.
+  The delay is measured against the splash rather than against the data — `body.booted` is set by app.js at the
+  instant the intro lets go — because a hub that answers in 40 ms must not steal the beat. `backwards` fill
+  only: `both` would hold the final transform and the focused card would never scale.
+*/
+@keyframes cardIn {
+  from { opacity: 0; transform: translateX(calc(150px * var(--s))); }
+  to { opacity: 1; transform: none; }
+}
+body.booted .pwrap .avatar .a {
+  animation: cardIn 640ms var(--fade-up-ease) backwards;
+  animation-delay: calc(300ms + min(var(--i, 0), 7) * 95ms);
+}
+/* The wordmark's flight between screens — the same spatial curve the cards and the avatar use, so the whole
+   opening reads as one move. It is a clone in the top layer, which is why it survives the screens swapping
+   underneath it. */
+.logo-ghost {
+  position: fixed; z-index: 86; pointer-events: none; color: var(--brand);
+  transform-origin: top left;
+  transition: transform 800ms cubic-bezier(.23, 1, .32, 1), opacity 420ms ease-in 400ms;
+}
+.logo-ghost > * { width: 100% !important; height: 100% !important; }
+.logo-ghost path { animation: none !important; opacity: 1 !important; }
+.logo-ghost.fly { opacity: 0; }
+/* The re-roll sits under the rail it belongs to, and does one thing: eight more faces, same styles. */
+.avmore {
+  display: block; margin: calc(16px * var(--s)) auto 0;
+  padding: calc(10px * var(--s)) calc(24px * var(--s)); border-radius: 999px;
+  background: var(--key); border: calc(1px * var(--s)) solid rgba(255, 255, 255, .24);
+  color: var(--ink); font-size: calc(16px * var(--s)); font-weight: 600;
+  transition: background var(--focus-ms), color var(--focus-ms), border-color var(--focus-ms);
+}
+.avmore.foc { background: #fff; color: #101010; border-color: #fff; }
+/* The dialog box itself takes focus so the ring cannot escape back into the page behind it. The browser's own
+   focus ring then draws a hairline around the whole modal, which reads as a border belonging to nothing. */
+.mbox:focus, .mbox:focus-visible { outline: none; }
+
+/*
+  Edit belongs to the card, not to the page: it hangs off the bottom edge, fades in when that card is the one
+  standing in the light, and scales with it. So Down from a card lands on the one control that changes that
+  card, and the card holds its size while the pill is focused — the ground must not move under the finger.
+*/
+.avatar .pedit {
+  position: absolute; left: 50%; bottom: calc(-64px * var(--s)); z-index: 40;
+  transform: translateX(-50%) scale(.9); transform-origin: center top;
+  display: inline-flex; align-items: center; gap: calc(9px * var(--s));
+  padding: calc(9px * var(--s)) calc(20px * var(--s)); border-radius: 999px;
+  background: rgba(18, 18, 20, .88); border: calc(1px * var(--s)) solid rgba(255, 255, 255, .34);
+  color: #fff; font-size: calc(18px * var(--s)); font-weight: 600; white-space: nowrap;
+  opacity: 0; pointer-events: none;
+  transition: opacity 200ms cubic-bezier(.23, 1, .32, 1), transform 220ms cubic-bezier(.23, 1, .32, 1),
+              background var(--focus-ms), border-color var(--focus-ms);
+}
+.avatar .pedit .ico { width: calc(20px * var(--s)); height: calc(20px * var(--s)); }
+.avatar.foc .pedit { opacity: 1; transform: translateX(-50%) scale(1); pointer-events: auto; }
+.avatar.keep .pedit { opacity: 1; pointer-events: auto; }
+.avatar .pedit.foc { background: #fff; color: #101010; border-color: #fff; transform: translateX(-50%) scale(1.1); }
+.avatar.keep { transform: scale(1.34); z-index: 30; }
+.pfs.armed .avatar:not(.foc):not(.keep) { opacity: .55; }
+/* Manage profiles is a card like the rest: the row is the whole menu, and there is nothing to hunt for below
+   the fold. */
+.avatar-manage .a { background: rgba(255, 255, 255, .05); }
+.avatar-manage .a .ico, .avatar-add .a .ico {
+  position: absolute; inset: 0; margin: auto;
+  width: calc(72px * var(--s)); height: calc(72px * var(--s)); color: rgba(255, 255, 255, .55);
+}
+/* Spec B: Manage Profiles is square, uppercase, tracked out, grey that whitens on focus. */
+.manage {
+  margin-top: calc(48px * var(--s)); font-size: calc(22px * var(--s)); color: var(--ink3);
+  border: calc(1px * var(--s)) solid var(--ink3); border-radius: 0;
+  padding: calc(14px * var(--s)) calc(30px * var(--s)); letter-spacing: .2em; text-transform: uppercase;
+  transition: color var(--focus-ms), border-color var(--focus-ms);
+}
+.manage.foc { color: #fff; border-color: #fff; }
+
+/*
+  The profile switch — the one moment in the product that has to feel physical (spec B).
+  The grid falls back to 0.9 and fades over 500/800 ms while the chosen face flies to the corner of the nav
+  bar and becomes the account chip. Home is already mounting underneath, so the flight is the wait.
+*/
+.pwrap h1, .pwrap .pfs, .pwrap .manage {
+  transition: transform 800ms cubic-bezier(.33, 0, .67, 1), opacity 500ms cubic-bezier(.33, 0, .67, 1);
+}
+.pwrap.leaving { transition: background 300ms ease; background: transparent; }
+.pwrap.leaving h1, .pwrap.leaving .manage { opacity: 0; transform: scale(.9); }
+.pwrap.leaving .pfs { opacity: 0; }
+/* The row keeps its inline slide, so it leaves by fading where it stands; the scenery goes with it. */
+.pwrap.leaving .pglow, .pwrap.leaving .pbrand { opacity: 0; }
+.avatar-ghost {
+  position: fixed; z-index: 88; pointer-events: none; transform-origin: top left;
+  border-radius: calc(24px * var(--s)); overflow: hidden;
+  transition: transform 800ms cubic-bezier(.33, 0, .67, 1), opacity 400ms ease-in 400ms;
+}
+.avatar-ghost .a { width: 100%; height: 100%; }
+.avatar-ghost.fly { opacity: 0; }
+
+.modal { position: fixed; inset: 0; z-index: 70; background: var(--modal-scrim); display: grid; place-content: center; justify-items: center; }
+.mbox { width: var(--modal-w); background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-modal); padding: calc(44px * var(--s)) calc(48px * var(--s)); text-align: center; }
+/* A dialog arrives rather than popping: the scrim darkens while the box lifts into place, the same
+   entrance language the panes and sheets use — opacity and transform only. The PIN box's shake is a
+   reaction, not an entrance; it wins over this on the element that carries it. */
+.modal { animation: scrimIn 160ms ease-out both; }
+@keyframes scrimIn { from { opacity: 0; } to { opacity: 1; } }
+.mbox { animation: mboxIn 220ms cubic-bezier(.2, .9, .3, 1) both; }
+@keyframes mboxIn {
+  from { opacity: 0; transform: translateY(calc(22px * var(--s))) scale(.94); }
+  to { opacity: 1; transform: none; }
+}
+.mbox h2 { font-size: var(--t-h3); font-weight: 700; margin-bottom: calc(10px * var(--s)); }
+.mbox p { color: var(--ink2); font-size: calc(20px * var(--s)); margin-bottom: calc(26px * var(--s)); }
+.dots { display: flex; gap: calc(20px * var(--s)); justify-content: center; margin-bottom: calc(28px * var(--s)); }
+.dots i { width: calc(20px * var(--s)); height: calc(20px * var(--s)); border-radius: 50%; background: rgba(255, 255, 255, .25); }
+.dots i.on { background: #fff; }
+.p9 { display: grid; grid-template-columns: repeat(3, var(--key-w)); gap: calc(14px * var(--s)); justify-content: center; }
+.p9 .key { height: var(--key-h); border-radius: var(--r-key); background: var(--key); border: 1px solid var(--border); display: grid; place-content: center; font-size: var(--t-key); }
+.p9 .key.sm { font-size: calc(20px * var(--s)); font-weight: 700; letter-spacing: .04em; }
+.mbox .err { color: color-mix(in srgb, var(--live) 72%, var(--ink)); font-size: calc(19px * var(--s)); min-height: calc(26px * var(--s)); margin-top: calc(14px * var(--s)); }
+
+/* On-screen keyboard (remote-only entry; a physical keyboard types straight into the field). */
+.kbd { display: grid; gap: calc(8px * var(--s)); justify-content: center; margin-top: calc(18px * var(--s)); }
+.kbd .kr { display: grid; grid-auto-flow: column; grid-auto-columns: calc(72px * var(--s)); gap: calc(8px * var(--s)); }
+.kbd .key.wide { grid-column: span 2; font-size: calc(20px * var(--s)); letter-spacing: .06em; }
+.kbd .key { height: calc(64px * var(--s)); border-radius: var(--r-key); background: var(--key); border: 1px solid var(--border); display: grid; place-content: center; font-size: calc(24px * var(--s)); }
+
+/* ==========================================================================
+   Search + Settings
+   ========================================================================== */
+.field {
+  display: flex; align-items: center; gap: calc(16px * var(--s));
+  background: var(--surface2); border: 1px solid var(--border); border-radius: var(--r-field);
+  padding: calc(16px * var(--s)) calc(24px * var(--s)); min-height: calc(74px * var(--s));
+}
+.field .ico { width: calc(32px * var(--s)); height: calc(32px * var(--s)); color: var(--ink2); }
+.field .q { font-size: var(--t-field); color: var(--ink); white-space: pre; }
+.field .q.empty { color: var(--ink3); }
+.field .caret { width: calc(2px * var(--s)); height: calc(28px * var(--s)); background: #fff; animation: blink 1.1s steps(1) infinite; }
+@keyframes blink { 50% { opacity: 0; } }
+
+.grid { display: flex; flex-wrap: wrap; gap: var(--gap); padding: 0 var(--gutter); }
+.grid .card { animation-delay: calc(min(var(--i, 0), 7) * var(--stagger)); }
+
+.page-head { padding: calc(var(--nav-h) + calc(28px * var(--s))) var(--gutter) calc(24px * var(--s)); }
+.page-head h1 { font-size: var(--t-h2); font-weight: 800; letter-spacing: -.015em; }
+.page-head .sub { color: var(--ink2); font-size: var(--t-sub); margin-top: calc(10px * var(--s)); }
+
+.sgroup { margin-bottom: calc(38px * var(--s)); }
+.sgroup > h3 { font-size: var(--t-h3); font-weight: 700; margin-bottom: calc(14px * var(--s)); }
+.li {
+  display: flex; align-items: center; gap: calc(18px * var(--s));
+  padding: calc(20px * var(--s)) calc(24px * var(--s));
+  border-radius: var(--theme-radius-list-item, var(--r-panel));
+  background: var(--theme-color-list-fill, var(--surface));
+  border: 1px solid var(--theme-color-list-stroke, var(--border));
+  font-size: var(--t-li);
+}
+.li .lv { margin-left: auto; color: var(--ink2); font-size: var(--t-li-meta); text-align: right; max-width: calc(400px * var(--s)); }
+.li .sw { width: calc(64px * var(--s)); height: calc(32px * var(--s)); border-radius: 999px; background: var(--track); position: relative; margin-left: auto; flex: none; }
+.li .sw.on { background: var(--brand); }
+.li .sw i { position: absolute; top: calc(4px * var(--s)); left: calc(4px * var(--s)); width: calc(24px * var(--s)); height: calc(24px * var(--s)); border-radius: 50%; background: #fff; transition: transform 160ms ease; }
+.li .sw.on i { transform: translateX(calc(32px * var(--s))); background: var(--on-brand); }
+.li .note { display: block; font-size: var(--t-panel-note); color: var(--ink3); margin-top: calc(4px * var(--s)); max-width: calc(420px * var(--s)); }
+.diag { background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-panel); padding: calc(24px * var(--s)); }
+.diag h4 { font-size: var(--t-panel-title); margin-bottom: calc(14px * var(--s)); }
+.diag .dr { display: flex; gap: calc(14px * var(--s)); font-size: var(--t-panel-row); padding: calc(7px * var(--s)) 0; border-bottom: 1px solid rgba(255, 255, 255, .06); }
+.diag .dr b { font-weight: 400; color: var(--ink2); min-width: calc(240px * var(--s)); }
+.diag .ok { color: var(--match); font-weight: 700; }
+.diag .no { color: color-mix(in srgb, var(--live) 72%, var(--ink)); font-weight: 700; }
+.diag .mid { color: var(--warn); font-weight: 700; }
+
+/* ==========================================================================
+   Kids mode
+   ========================================================================== */
+body.kids { --bg: #0f1a2e; }
+body.kids .screen { background: linear-gradient(180deg, #1b2a4a, #0f1a2e 70%); }
+body.kids .nav { background: rgba(0, 0, 0, .35); height: calc(110px * var(--s)); }
+body.kids .nav.solid { background: rgba(10, 18, 32, .96); }
+body.kids .brand { color: var(--kids); }
+body.kids .row > h3 { font-size: calc(30px * var(--s)); font-weight: 800; }
+body.kids .card .art { border-radius: calc(14px * var(--s)); }
+body.kids .card.foc { box-shadow: 0 0 0 var(--ring-w) var(--focus-ring), 0 0 0 calc(9px * var(--s)) var(--kids), 0 calc(18px * var(--s)) calc(34px * var(--s)) rgba(0, 0, 0, .55); }
+.kids-tag { display: inline-flex; align-items: center; gap: calc(10px * var(--s)); background: var(--kids); color: #132339; font-weight: 800; padding: calc(10px * var(--s)) calc(20px * var(--s)); border-radius: 999px; font-size: var(--t-chip); }
+.kids-tag .ico { width: calc(22px * var(--s)); height: calc(22px * var(--s)); }
+
+/* ==========================================================================
+   Toast / status line
+   ========================================================================== */
+.toast {
+  position: fixed; left: 50%; bottom: calc(48px * var(--s)); transform: translateX(-50%);
+  z-index: 80; background: var(--panel-scrim); border: 1px solid var(--border);
+  border-radius: var(--r-button); padding: calc(16px * var(--s)) calc(28px * var(--s));
+  font-size: var(--t-li); color: var(--ink1); box-shadow: 0 calc(18px * var(--s)) calc(40px * var(--s)) rgba(0, 0, 0, .6);
+  max-width: 86vw; animation: toastIn 200ms ease-out both;
+}
+@keyframes toastIn { from { opacity: 0; transform: translate(-50%, calc(10px * var(--s))); } to { opacity: 1; transform: translate(-50%, 0); } }
+.toast.out { animation: toastOut 240ms ease-in both; }
+@keyframes toastOut { from { opacity: 1; transform: translate(-50%, 0); } to { opacity: 0; transform: translate(-50%, calc(10px * var(--s))); } }
+
+/* Per-row loading and failure: one shelf that cannot answer must not take the home page down, and it
+   must not be mistaken for an empty shelf. The shimmer is the only infinite animation on the page —
+   section F reserves that for loaders. */
+.skeleton { display: flex; gap: var(--gap); padding: calc(40px * var(--s)) var(--gutter) calc(76px * var(--s)); }
+.skeleton i { flex: none; width: var(--card-w); height: var(--card-h); border-radius: var(--r-card);
+  background: linear-gradient(100deg, var(--surface2) 30%, var(--surface3) 50%, var(--surface2) 70%);
+  /* Three passes rather than forever. While a viewer walks, a dozen unloaded shelves shimmer at the same
+     time, and an endless background-position animation repaints every placeholder on the page for as long as
+     the row is on it. The shimmer says this shelf is loading; it does not have to keep saying it. */
+  background-size: 200% 100%; animation: shimmer 1500ms linear 3; }
+@keyframes shimmer { to { background-position: -200% 0; } }
+.row-err { display: flex; align-items: center; gap: calc(18px * var(--s)); padding: 0 var(--gutter) calc(20px * var(--s));
+  color: var(--ink3); font-size: var(--t-sub); }
+.row-err .btn { padding: calc(10px * var(--s)) calc(20px * var(--s)); font-size: var(--t-meta); }
+
+.empty-row { color: var(--ink3); font-size: var(--t-sub); padding: 0 var(--gutter); }
+
+/* ==========================================================================
+   Small screens: laptop and phone browsers keep the same rhythm, scaled
+   ========================================================================== */
+@media (max-width: 1100px) {
+  :root { --gutter: calc(34px * var(--s)); --billboard-h: calc(700px * var(--s)); }
+  .detail-cols { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 760px) {
+  /* theme.js writes --gutter as an inline custom property, so a phone override has to be !important;
+     at the token's 76 px the 390 px screen lost 110 px to margins on both sides. */
+  :root { --gutter: calc(18px * var(--s)) !important; --card-w: calc(190px * var(--s)); --card-h: calc(285px * var(--s)); --billboard-h: calc(560px * var(--s)); }
+  .nav-items { gap: 0; }
+  .bb h1 { font-size: calc(56px * var(--s)); }
+  .detail-body h1 { font-size: calc(34px * var(--s)); }
+  /* A phone cannot fit eight destinations and a wordmark across 390 px. The wordmark stays, and the
+     destinations become one touch-scrollable strip instead of pushing Settings off the right edge. */
+  .nav {
+    gap: calc(8px * var(--s));
+    padding: 0 calc(12px * var(--s));
+    background: linear-gradient(180deg, rgba(0, 0, 0, .92), rgba(0, 0, 0, .55) 70%, rgba(0, 0, 0, 0));
+  }
+  .brand-mark { width: calc(62px * var(--s)); height: calc(22px * var(--s)); }
+  .nav-items {
+    flex: 1 1 auto; min-width: 0;
+    overflow-x: auto; overflow-y: hidden;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+  }
+  .nav-items::-webkit-scrollbar { display: none; }
+  .nav-item { white-space: nowrap; font-size: calc(15px * var(--s)); padding: 0 calc(9px * var(--s)); }
+  .avatar-chip { flex: none; }
+  /* The profile wall is a row of portraits, not one portrait per screen: three faces fit a phone. */
+  .pfs { gap: calc(26px * var(--s)); }
+  .avatar { width: calc(150px * var(--s)); }
+  .avatar .a {
+    width: calc(150px * var(--s)); height: calc(225px * var(--s));
+    border-radius: calc(20px * var(--s));
+  }
+  .avatar .nm {
+    left: calc(12px * var(--s)); right: calc(12px * var(--s)); bottom: calc(40px * var(--s));
+    font-size: calc(19px * var(--s));
+  }
+  .avatar .chips { left: calc(12px * var(--s)); right: calc(12px * var(--s)); bottom: calc(12px * var(--s)); }
+  .avatar .pc { font-size: calc(13px * var(--s)); }
+  /* A phone should see a shelf, not one poster per screen: two to three columns is the shape a
+     vertical scroll expects, and the deeper See-all grid gets the same density. */
+  .cards.poster { --card-w: calc(150px * var(--s)); --card-h: calc(225px * var(--s)); --gap: calc(10px * var(--s)); }
+  .cards.landscape { --card-w: calc(220px * var(--s)); --card-h: calc(124px * var(--s)); --gap: calc(10px * var(--s)); }
+  .grid { gap: calc(10px * var(--s)); }
+  .grid .card { width: calc(150px * var(--s)); }
+  /* The results pane already applies the page gutter, so the grid must not add a second one or the
+     third column falls four pixels over the edge and the phone shows two. */
+  .search-results .grid, .browse .grid { padding: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 1ms !important; animation-delay: 0ms !important; transition-duration: 1ms !important; }
+  .cards { scroll-behavior: auto; }
+  .screen { scroll-behavior: auto; }
+  .card.foc { transform: none; }
+}
+
+/* ==========================================================================
+   PIN pad — restyled to the brand, and closable by hand as well as by remote
+   ========================================================================== */
+.modal:focus, .modal:focus-visible, .mbox.pin:focus, .mbox.pin:focus-visible { outline: none; }
+.mbox.pin {
+  position: relative; width: calc(560px * var(--s)); padding: calc(40px * var(--s)) calc(44px * var(--s)) calc(34px * var(--s));
+  background: linear-gradient(180deg, var(--surface2) 0%, var(--surface) 62%);
+  border: 1px solid rgba(255, 255, 255, .10); border-radius: var(--r-modal);
+  box-shadow: 0 calc(30px * var(--s)) calc(80px * var(--s)) rgba(0, 0, 0, .72);
+}
+.mbox.pin::before {
+  content: ''; position: absolute; left: calc(44px * var(--s)); right: calc(44px * var(--s)); top: 0;
+  height: calc(4px * var(--s)); background: var(--brand); border-radius: 0 0 calc(4px * var(--s)) calc(4px * var(--s));
+}
+.mbox.pin h2 { font-size: var(--t-h2); letter-spacing: -.01em; margin-bottom: calc(4px * var(--s)); }
+.mbox.pin p { margin-bottom: calc(18px * var(--s)); }
+.pmark { display: flex; justify-content: center; margin-bottom: calc(14px * var(--s)); }
+.pmark span { color: var(--brand); font-weight: 900; letter-spacing: .3em; text-transform: uppercase; font-size: calc(17px * var(--s)); }
+.mclose {
+  position: absolute; right: calc(18px * var(--s)); top: calc(18px * var(--s));
+  width: calc(52px * var(--s)); height: calc(52px * var(--s)); border-radius: 50%;
+  display: grid; place-content: center; font-size: calc(22px * var(--s)); color: var(--ink1);
+  background: rgba(255, 255, 255, .08); border: 1px solid rgba(255, 255, 255, .16);
+}
+.mclose.foc { background: #fff; color: #101010; box-shadow: 0 0 0 var(--ring-w) var(--brand); }
+.dots i { background: rgba(255, 255, 255, .14); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .22); transition: background 140ms ease, box-shadow 140ms ease; }
+.dots i.on { background: var(--focus-ring); box-shadow: 0 0 calc(14px * var(--s)) color-mix(in srgb, var(--brand) 55%, transparent); }
+.mbox.pin .p9 { gap: calc(12px * var(--s)); }
+.mbox.pin .key {
+  background: var(--surface2); border: 1px solid rgba(255, 255, 255, .10);
+  border-radius: calc(12px * var(--s)); font-weight: 600;
+  transition: background var(--focus-ms) ease, color var(--focus-ms) ease, transform var(--focus-ms) ease, box-shadow var(--focus-ms) ease;
+}
+.mbox.pin .key:hover { background: var(--surface3); }
+.mbox.pin .key.sm { font-size: calc(18px * var(--s)); letter-spacing: .1em; text-transform: uppercase; color: var(--ink2); }
+.mbox.pin .key.foc {
+  background: #fff; color: #101010; transform: translateY(calc(-2px * var(--s)));
+  box-shadow: 0 0 0 var(--ring-w) var(--brand), 0 calc(10px * var(--s)) calc(26px * var(--s)) rgba(0, 0, 0, .6);
+}
+.mfoot { display: flex; justify-content: center; gap: calc(14px * var(--s)); margin-top: calc(22px * var(--s)); }
+@keyframes pinShake {
+  0%, 100% { transform: translateX(0); }
+  20% { transform: translateX(calc(-9px * var(--s))); }
+  40% { transform: translateX(calc(9px * var(--s))); }
+  60% { transform: translateX(calc(-6px * var(--s))); }
+  80% { transform: translateX(calc(6px * var(--s))); }
+}
+.mbox.pin.shake { animation: pinShake 380ms cubic-bezier(.36, .07, .19, .97); }
+
+/* ==========================================================================
+   Character faces in the picker — 2:3 cards, because the art is the point
+   ========================================================================== */
+.avatar .a.has-art .pini { display: none; }   /* the initial is the fallback, not a second layer */
+/* As many faces per line as the box can hold, and the box itself scrolls: forty faces offered one line at
+   a time meant everything past the first screen was unreachable, and a fixed line clipped the rest off
+   the bottom of the page. */
+.avchars.avfaces {
+  display: flex; flex-wrap: wrap; align-content: flex-start; justify-content: center;
+  gap: calc(14px * var(--s));
+  padding: calc(10px * var(--s)) calc(4px * var(--s)) calc(14px * var(--s));
+  scrollbar-width: none; scroll-behavior: auto;
+}
+.avchars.avfaces::-webkit-scrollbar { display: none; }
+.avface {
+  position: relative; flex: none; width: calc(150px * var(--s)); height: calc(225px * var(--s));
+  border-radius: calc(16px * var(--s)); overflow: hidden; background: var(--surface2);
+  border: 1px solid var(--border);
+  transition: transform var(--focus-ms) ease;
+}
+.avface img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: center 30%; }
+.avface.wide img { object-position: center; }
+.avface span {
+  position: absolute; left: 0; right: 0; bottom: 0;
+  padding: calc(28px * var(--s)) calc(8px * var(--s)) calc(9px * var(--s));
+  font-size: calc(15px * var(--s)); font-weight: 700; text-align: center;
+  background: linear-gradient(to top, rgba(0, 0, 0, .86), rgba(0, 0, 0, 0));
+}
+.avface.foc { transform: scale(1.06); box-shadow: 0 0 0 var(--ring-w) var(--brand); z-index: 30; }
+.avcred { font-size: calc(15px * var(--s)); color: var(--ink3); margin: calc(2px * var(--s)) 0 calc(20px * var(--s)); }
+
+/* ==========================================================================
+   Detail hero, as the reference sheets draw it — kicker, logo art, trending
+   ========================================================================== */
+.detail-body .kicker, .bb .kicker {
+  display: flex; align-items: center; gap: calc(14px * var(--s));
+  font-size: calc(18px * var(--s)); font-weight: 800; letter-spacing: .26em; text-transform: uppercase;
+  color: var(--ink1); margin-bottom: calc(16px * var(--s));
+}
+.detail-body .kicker b, .bb .kicker b { color: var(--brand); letter-spacing: .1em; font-weight: 900; }
+.detail-body img.logo {
+  display: block; margin: 0 0 calc(20px * var(--s));
+  max-width: min(78%, calc(820px * var(--s))); max-height: calc(240px * var(--s));
+}
+.detail-body .trend, .bb .trend {
+  display: flex; align-items: center; gap: calc(10px * var(--s));
+  font-size: calc(20px * var(--s)); color: var(--ink1); margin: calc(14px * var(--s)) 0 calc(8px * var(--s));
+}
+.detail-body .trend b, .bb .trend b { color: var(--brand); font-weight: 900; }
+.detail-hero .preview { position: absolute; inset: 0; z-index: 1; opacity: 0; transition: opacity 320ms ease; }
+.detail-hero .preview.on { opacity: 1; }
+
+/* Episodes as a strip of stills under the hero, not a list at the bottom of the page. */
+.episodes.h { display: flex; overflow-x: auto; max-width: none; gap: calc(14px * var(--s)); padding-bottom: calc(12px * var(--s)); scrollbar-width: none; scroll-behavior: auto; }
+.episodes.h::-webkit-scrollbar { display: none; }
+.episodes.h .ep { flex: none; width: calc(360px * var(--s)); flex-direction: column; align-items: stretch; }
+.episodes.h .ep img { width: 100%; height: calc(203px * var(--s)); }
+.episodes.h .ep .en { margin-top: calc(10px * var(--s)); }
+.episodes.h .ep .eq { margin-left: 0; margin-top: calc(8px * var(--s)); }
+
+/* A shelf card that is currently previewing gets wider, so the picture can actually be seen, but it
+   keeps the height of its row: a card that grows taller than its neighbours pushes the shelf apart. */
+/* The size change happens at once. Easing a width re-lays out all thirty cards of the shelf on every frame
+   of the animation, and it fires the moment a viewer dwells - while that same card is also starting a video.
+   The height no longer changes at all, so its transition only paid for a property that never moved. The
+   motion the eye follows is the preview fading up over the poster, which costs nothing. */
+.cards .card.playing { width: calc(460px * var(--s)); }
+.cards .card.playing .art { height: var(--card-h); }
+
+/* Netflix's dwell: looking at a tile for `preview.expandMs` expands it before any trailer exists — the
+   expansion belongs to attention, not to playback. Its quick actions become real focus stops inside it
+   (home.js arms them), OK on the expanded tile plays directly, and everything else in the shelf dims so
+   the eye reads one object. Opacity fades are compositor-cheap; the width stays instant per the perf
+   note above. */
+.cards .card.dwell { width: calc(460px * var(--s)); }
+.cards .card.dwell .art { height: var(--card-h); }
+.cards .card.dwell .exp { opacity: 1; }
+.cards:has(.card.dwell) .card:not(.dwell):not(.foc) { opacity: .55; }
+
+/* The billboard turns by cross-fading, not by pushing sideways: the leaving art goes under the arriving
+   one over the theme's `rotateFadeMs`, which is what Netflix's hero does and what a panel can composite
+   cheaply (opacity only — no translate layers above a playing video). The copy column leaves with the
+   art via `.swapping`, and its children still stagger in on arrival. */
+.billboard .bb-art { opacity: 0; transition: opacity var(--rotate-fade-ms, 500ms) ease; }
+.billboard .bb-art.on { opacity: 1; }
+.billboard .bb { transition: opacity calc(var(--rotate-fade-ms, 500ms) / 2) ease; }
+.billboard .bb.swapping { opacity: 0; }
+/* Opacity only: the billboard rebuilds its column on every rotation, so this rule runs again every few
+   seconds over six elements at once, and a translate on each of them asks the panel to composite six moving
+   layers above a playing video. */
+.billboard .bb > * { animation: fadeIn 320ms ease-out backwards; }
+.billboard .bb > *:nth-child(2) { animation-delay: 70ms; }
+.billboard .bb > *:nth-child(3) { animation-delay: 140ms; }
+.billboard .bb > *:nth-child(4) { animation-delay: 210ms; }
+.billboard .bb > *:nth-child(5) { animation-delay: 280ms; }
+.billboard .bb > *:nth-child(6) { animation-delay: 350ms; }
+.billboard .bb > *:nth-child(7) { animation-delay: 420ms; }
+
+/* A season the metadata source has no artwork for keeps its slot in the strip rather than collapsing into a
+   broken-image icon: the episode's own number becomes the picture. */
+.episodes.h .ep .nostill {
+  height: calc(203px * var(--s)); display: grid; place-content: center;
+  background: linear-gradient(135deg, var(--surface2), var(--surface3));
+  color: var(--ink3); font-size: calc(22px * var(--s)); font-weight: 700; letter-spacing: .16em;
+}
+.li .sw.foc { box-shadow: 0 0 0 var(--ring-w) var(--focus-ring); }
+
+/* A card whose label is longer than the card — "Manage profiles" on a 1920 set — takes a second line rather
+   than an ellipsis. A truncated word is a question the viewer has to answer alone. */
+.avatar-manage .nm { white-space: normal; overflow: visible; text-overflow: clip; line-height: 1.12; }
+
+/* First run: the hub answers, but nothing is installed to fill a shelf. This is a setup page, not an error,
+   and it puts the remote on the fix instead of leaving a black rectangle under the nav. */
+.firstrun {
+  display: grid; justify-items: start; gap: calc(22px * var(--s));
+  padding: calc(130px * var(--s)) var(--gutter) calc(120px * var(--s));
+  max-width: calc(1020px * var(--s));
+}
+.firstrun .kicker {
+  display: flex; align-items: center; gap: calc(10px * var(--s));
+  font-size: calc(19px * var(--s)); font-weight: 700; text-transform: uppercase; letter-spacing: .26em; color: var(--ink2);
+}
+.firstrun .kicker b { color: var(--brand); letter-spacing: .1em; font-weight: 900; }
+.firstrun h1 { font-size: calc(62px * var(--s)); font-weight: 800; letter-spacing: -.02em; line-height: 1.06; }
+.firstrun > p { color: var(--ink2); font-size: var(--t-li); line-height: 1.55; max-width: calc(780px * var(--s)); }
+.firstrun .fr-steps { display: grid; gap: calc(14px * var(--s)); margin-top: calc(12px * var(--s)); width: 100%; }
+.firstrun .fr-step {
+  display: flex; align-items: center; gap: calc(20px * var(--s));
+  background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-panel);
+  padding: calc(20px * var(--s)) calc(24px * var(--s));
+}
+.firstrun .fr-step i {
+  flex: none; width: calc(42px * var(--s)); height: calc(42px * var(--s)); border-radius: 999px;
+  background: var(--brand); color: var(--on-brand); display: grid; place-content: center;
+  font-style: normal; font-size: calc(21px * var(--s)); font-weight: 800;
+}
+.firstrun .fr-step div { display: grid; gap: calc(4px * var(--s)); }
+.firstrun .fr-step b { font-size: var(--t-li); }
+.firstrun .fr-step span { color: var(--ink3); font-size: calc(18px * var(--s)); line-height: 1.45; }
+.firstrun .bb-btns { margin-top: calc(8px * var(--s)); }
+
+/* A profile row now carries a switch, PIN buttons and a remove button. Buttons inside a row are cut down to
+   chip size so the person's name stays the loudest thing there, and the row is allowed to wrap rather than
+   squeeze the name out at 1080p. */
+.li { flex-wrap: wrap; }
+.li .btn.ghost {
+  padding: calc(8px * var(--s)) calc(16px * var(--s));
+  font-size: var(--t-chip); white-space: nowrap;
+}
+
+/* ==========================================================================
+   Search — the pad on the left, the answer on the right
+   ========================================================================== */
+.screen.search { display: flex; overflow: hidden; }
+.search-shell {
+  display: grid; grid-template-columns: calc(560px * var(--s)) minmax(0, 1fr);
+  gap: calc(28px * var(--s)); width: 100%; height: 100%;
+  padding-top: calc(var(--nav-h) + calc(26px * var(--s)));
+}
+.search-rail {
+  min-width: 0; overflow-y: auto; padding: 0 0 calc(40px * var(--s)) var(--gutter);
+  scrollbar-width: none;
+}
+.search-rail::-webkit-scrollbar { display: none; }
+.search-rail .page-head { padding: 0 0 calc(18px * var(--s)); }
+.search-results { min-width: 0; overflow-y: auto; padding: 0 var(--gutter) calc(60px * var(--s)) 0; scrollbar-width: none; }
+.search-results::-webkit-scrollbar { display: none; }
+.search-results .grid { padding: 0; }
+.search-status { min-height: calc(28px * var(--s)); }
+.field.native { padding: calc(14px * var(--s)) calc(20px * var(--s)); }
+.field-input {
+  flex: 1; min-width: 0; background: none; border: 0; outline: none;
+  color: var(--ink); font: inherit; font-size: var(--t-field); padding: 0;
+  -webkit-appearance: none; appearance: none;
+}
+.field-input::placeholder { color: var(--ink3); }
+.field-input::-webkit-search-cancel-button { -webkit-appearance: none; }
+.search .kbd { justify-content: flex-start; margin-top: calc(16px * var(--s)); }
+.search .kbd .kr { grid-auto-columns: calc(40px * var(--s)); gap: calc(6px * var(--s)); }
+.search .kbd .key { height: calc(46px * var(--s)); font-size: calc(20px * var(--s)); }
+.search .kbd .key.wide { font-size: calc(15px * var(--s)); }
+.search-suggest { margin-top: calc(22px * var(--s)); }
+.search-suggest .note { color: var(--ink3); font-size: var(--t-meta); margin-bottom: calc(10px * var(--s)); }
+.search-suggest .sug { display: flex; flex-wrap: wrap; gap: calc(8px * var(--s)); }
+.sugbtn {
+  background: var(--surface2); border: 1px solid var(--border); color: var(--ink1);
+  border-radius: var(--r-chip); padding: calc(8px * var(--s)) calc(14px * var(--s));
+  font-size: var(--t-chip);
+}
+.sugbtn.foc { background: #fff; color: #000; }
+
+@media (max-width: 900px) {
+  .screen.search { overflow-y: auto; display: block; }
+  .search-shell { display: block; height: auto; padding-top: calc(var(--nav-h) + calc(18px * var(--s))); }
+  .search-rail { overflow: visible; padding: 0 var(--gutter) calc(18px * var(--s)); }
+  .search-results { overflow: visible; padding: 0 var(--gutter) calc(60px * var(--s)); }
+}
+
+/* Switches outside a Settings line: the channel manager and any future list share one shape. */
+.sw {
+  width: calc(64px * var(--s)); height: calc(32px * var(--s)); border-radius: 999px;
+  background: var(--track); position: relative; flex: none; border: 0; padding: 0;
+}
+.sw.on { background: var(--brand); }
+.sw i {
+  position: absolute; top: calc(4px * var(--s)); left: calc(4px * var(--s));
+  width: calc(24px * var(--s)); height: calc(24px * var(--s)); border-radius: 50%;
+  background: #fff; transition: transform 160ms ease;
+}
+.sw.on i { transform: translateX(calc(32px * var(--s))); background: var(--on-brand); }
+.chg .sw, .chrow .sw { width: calc(46px * var(--s)); height: calc(24px * var(--s)); }
+.chg .sw i, .chrow .sw i { top: calc(3px * var(--s)); left: calc(3px * var(--s)); width: calc(18px * var(--s)); height: calc(18px * var(--s)); }
+.chg .sw.on i, .chrow .sw.on i { transform: translateX(calc(22px * var(--s))); background: var(--on-brand); }
+
+.search-empty {
+  min-height: calc(360px * var(--s)); display: flex; flex-direction: column; justify-content: center;
+  padding: calc(40px * var(--s)); border: 1px solid var(--border); border-radius: var(--r-panel);
+  background: linear-gradient(140deg, var(--surface), var(--surface2));
+}
+.search-empty .big { font-size: var(--t-h3); font-weight: 800; }
+.search-empty p { color: var(--ink2); font-size: var(--t-sub); margin-top: calc(10px * var(--s)); max-width: calc(520px * var(--s)); }
+
+.search-empty[hidden] { display: none; }
+
+/* The last tile of a shelf: the remote's way into the rest of a category. */
+.card.seeall .art {
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: calc(10px * var(--s)); text-align: center;
+  background: linear-gradient(150deg, rgba(255,255,255,.10), rgba(255,255,255,.03));
+  border: 1px dashed rgba(255,255,255,.28);
+}
+.card.seeall .seeall-ico {
+  width: calc(54px * var(--s)); height: calc(54px * var(--s)); border-radius: 50%;
+  border: calc(2px * var(--s)) solid #fff; display: grid; place-content: center; color: #fff;
+}
+.card.seeall .seeall-ico .ico { width: calc(26px * var(--s)); height: calc(26px * var(--s)); }
+.card.seeall .seeall-t { font-size: calc(24px * var(--s)); font-weight: 800; color: #fff; }
+.card.seeall .seeall-n { font-size: calc(16px * var(--s)); color: var(--ink2); }
+.card.seeall.foc .art { border-color: #fff; background: rgba(255,255,255,.16); }
+
+/* Trailer tile at the front of an episode strip: artwork with a play mark, never a grey square. */
+.ep.trailer .trailer-art {
+  position: relative; width: calc(168px * var(--s)); height: calc(95px * var(--s));
+  flex: none; overflow: hidden; border-radius: var(--r-badge); background: #0f1620;
+}
+.ep.trailer .trailer-art img { width: 100%; height: 100%; object-fit: cover; }
+.trailer-play {
+  position: absolute; inset: 0; display: grid; place-content: center;
+  background: rgba(0, 0, 0, .32); color: #fff;
+}
+.trailer-play .ico { width: calc(42px * var(--s)); height: calc(42px * var(--s)); }
+
+/* The player's loading surface: the title's own mark, a bar that fills, one honest line. */
+.ply-center { background: radial-gradient(60% 60% at 50% 45%, rgba(0,0,0,.55), rgba(0,0,0,.86)); }
+.ply-loadlogo { min-height: calc(90px * var(--s)); display: grid; place-items: center; }
+.ply-loadlogo img { max-width: calc(520px * var(--s)); max-height: calc(150px * var(--s)); object-fit: contain; }
+.ply-loadtitle { font-size: calc(64px * var(--s)); font-weight: 900; letter-spacing: -.03em; text-align: center; }
+.ply-loadbar {
+  width: calc(360px * var(--s)); height: calc(4px * var(--s)); margin-top: calc(26px * var(--s));
+  border-radius: 999px; background: rgba(255,255,255,.22); overflow: hidden;
+}
+.ply-loadbar i {
+  display: block; height: 100%; width: 8%; border-radius: inherit; background: var(--brand);
+  transition: width 520ms cubic-bezier(.23,1,.32,1);
+}
+.ply-loadtext { margin-top: calc(14px * var(--s)); font-size: calc(18px * var(--s)); color: var(--ink2); text-align: center; }
+
+/* Genre tiles: a shelf of the categories the library actually has. */
+.genre-art {
+  display: flex; flex-direction: column; justify-content: flex-end; align-items: flex-start;
+  gap: calc(8px * var(--s)); padding: calc(24px * var(--s));
+  background:
+    radial-gradient(120% 80% at 20% 0%, color-mix(in srgb, var(--brand) 55%, transparent), color-mix(in srgb, var(--brand) 0%, transparent) 55%),
+    linear-gradient(150deg, #2a2a2a, #101010);
+}
+.genre-art .gname { font-size: calc(40px * var(--s)); font-weight: 900; line-height: .95; color: #fff; letter-spacing: -.02em; }
+.genre-art .gcount { font-size: calc(18px * var(--s)); color: var(--ink2); }
+.genre-art .garrow { position: absolute; top: calc(18px * var(--s)); right: calc(18px * var(--s)); color: #fff; opacity: .8; }
+.genre-art .garrow .ico { width: calc(28px * var(--s)); height: calc(28px * var(--s)); }
+.genre-card.foc .genre-art { background:
+  radial-gradient(120% 80% at 20% 0%, color-mix(in srgb, var(--brand) 80%, transparent), color-mix(in srgb, var(--brand) 0%, transparent) 60%),
+  linear-gradient(150deg, #3a3a3a, #121212); }
+
+/* Detail loading: the same promise as the player's preloader, at the page scale. */
+.detail-loading {
+  position: absolute; inset: 0; z-index: 6; display: grid; place-content: center;
+  justify-items: center; gap: calc(18px * var(--s)); background: var(--bg);
+}
+.detail-loading .dl-mark { font-size: calc(64px * var(--s)); font-weight: 900; letter-spacing: -.03em; color: var(--brand); }
+.detail-loading .dl-bar { width: calc(360px * var(--s)); height: calc(4px * var(--s)); border-radius: 999px; background: rgba(255,255,255,.2); overflow: hidden; }
+.detail-loading .dl-bar i { display: block; width: 30%; height: 100%; background: var(--brand); border-radius: inherit; animation: dlFill 1200ms ease-in-out infinite; }
+@keyframes dlFill { 0% { transform: translateX(-120%); } 100% { transform: translateX(360%); } }
+.detail-loading .dl-text { font-size: calc(18px * var(--s)); color: var(--ink2); }
+
+/* Cast portraits now that the hub can find them. */
+.cast .face img { width: 100%; height: 100%; object-fit: cover; border-radius: 50%; }
+.cast .role { font-size: calc(15px * var(--s)); color: var(--ink3); line-height: 1.2; max-width: calc(160px * var(--s)); }
+
+/* Facts column on the detail page. */
+.detail-facts { display: grid; gap: calc(14px * var(--s)); }
+.detail-facts .df { display: grid; grid-template-columns: calc(120px * var(--s)) minmax(0, 1fr); gap: calc(16px * var(--s)); align-items: baseline; }
+.detail-facts .dk { color: var(--ink3); font-size: var(--t-meta); }
+.detail-facts .dv { color: var(--ink1); font-size: var(--t-li-meta); }
+.detail-facts .dv.muted { color: var(--ink3); }
+.advisory-line { margin-top: calc(18px * var(--s)); padding: calc(14px * var(--s)) calc(18px * var(--s)); border-left: calc(3px * var(--s)) solid var(--warn); background: color-mix(in srgb, var(--warn) 8%, transparent); border-radius: var(--r-chip); display: grid; gap: calc(4px * var(--s)); }
+.advisory-line b { color: var(--warn); font-size: var(--t-meta); text-transform: uppercase; letter-spacing: .08em; }
+.advisory-line span { color: var(--ink1); font-size: var(--t-li-meta); }
+
+/* What kind of content this is, under the title in the player's HUD. The certificate is the fact; the
+   content notes are the hub's reading of it, and both are labelled so neither pretends to be a scene guide. */
+.pcontent { display: flex; align-items: center; gap: calc(10px * var(--s)); margin-top: calc(5px * var(--s)); flex-wrap: wrap; }
+.pccert { font-size: calc(15px * var(--s)); font-weight: 700; color: var(--ink1); border: 1px solid var(--border); border-radius: var(--r-badge); padding: calc(2px * var(--s)) calc(7px * var(--s)); }
+.pcadv { font-size: calc(15px * var(--s)); color: var(--warn); }
+/* A channel's name is never just a name: the red pill says the stream is happening now, in the HUD where
+   it stays visible while the transport bar fades. */
+.plive { font-size: calc(13px * var(--s)); font-weight: 800; letter-spacing: .1em; text-transform: uppercase;
+  color: var(--on-brand); background: var(--brand); border-radius: var(--r-badge); padding: calc(3px * var(--s)) calc(8px * var(--s)); }
+
+/* The detail page keeps its two columns on a television (the CSS viewport is ~960 px there even though
+   the panel is 1920). Only a genuine phone stacks it. */
+@media (max-width: 1100px) and (min-width: 761px) {
+  .detail-cols { grid-template-columns: minmax(0, 1fr) calc(460px * var(--s)); }
+}
+/* A portrait profile image inside a circle: clip the box, not only the image's own radius. */
+.cast .face { position: relative; overflow: hidden; }
+.cast .face img { position: absolute; inset: 0; width: 100%; height: 100%; }
+
+/* Ranked tiles keep the ordinary poster's dimensions. The numeral overlays the left of the art instead
+   of widening the card; the title sits inside the art, so a still with no lettering still names itself. */
+.card.rank { width: var(--card-w); }
+.card.rank .art { margin-left: 0; }
+.card.rank .num {
+  width: 52%; height: 100%; bottom: 0; left: 0;
+  align-items: center; justify-content: flex-start; padding-left: calc(10px * var(--s));
+  background: linear-gradient(90deg, rgba(0,0,0,.88) 0%, rgba(0,0,0,.45) 55%, rgba(0,0,0,0) 100%);
+  z-index: 2; pointer-events: none;
+  font-size: calc(var(--card-h) * .44);
+}
+.card .ctitle {
+  position: absolute; left: 0; right: 0; bottom: 0; z-index: 5;
+  padding: calc(36px * var(--s)) calc(14px * var(--s)) calc(12px * var(--s));
+  font-size: calc(19px * var(--s)); font-weight: 700; line-height: 1.15; color: #fff;
+  background: linear-gradient(0deg, rgba(0,0,0,.92) 0%, rgba(0,0,0,.55) 45%, rgba(0,0,0,0) 100%);
+  opacity: 0; transform: translateY(calc(5px * var(--s)));
+  transition: opacity var(--focus-ms) ease, transform var(--focus-ms) ease;
+  pointer-events: none;
+}
+.card.foc .ctitle, .card.rank .ctitle { opacity: 1; transform: none; }
+/* A title's own lettering, when the hub carries it. It occupies the title's slot, appears with the same
+   focus fade, and is hidden behind the typed title's own fallback rules above. */
+.card .art .clogo {
+  position: absolute; left: calc(12px * var(--s)); right: calc(12px * var(--s)); bottom: calc(14px * var(--s));
+  z-index: 6; max-height: 34%; width: auto; max-width: calc(100% - 24px * var(--s));
+  object-fit: contain; object-position: left bottom; pointer-events: none;
+  opacity: 0; transform: translateY(calc(5px * var(--s)));
+  transition: opacity var(--focus-ms) ease, transform var(--focus-ms) ease;
+  filter: drop-shadow(0 2px 10px rgba(0,0,0,.65));
+}
+.card .art.has-logo + .ctitle { display: none; }
+.card.foc .art .clogo, .card.rank .art .clogo { opacity: 1; transform: none; }
+
+/* ==========================================================================
+   The build mark — which hub build this page is standing on
+   One quiet line at the foot of Home. When a screen looks wrong, the first question is whether the
+   page and the hub are the same vintage, and until now that answer only existed on the hub box.
+   ========================================================================== */
+.hub-stamp {
+  padding: calc(44px * var(--s)) var(--gutter) calc(34px * var(--s));
+  font-size: var(--t-meta); color: var(--ink2); opacity: .55;
+  letter-spacing: .06em; text-align: center;
+}

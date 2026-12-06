@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The Scenix brand mark, taken verbatim from the owner's S-Logo.svg (83x83), centred on the
+     100x100 face. This is the mark face — the wordmark file is a different asset. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="100dp"
+    android:height="100dp"
+    android:viewportWidth="100"
+    android:viewportHeight="100">
+    <group
+        android:translateX="8.5"
+        android:translateY="8.5">
+        <path
+            android:fillColor="#E50914"
+            android:pathData="M14.5742 27.4122C14.5746 15.7239 26.5362 8.32027 36.7422 12.6866C31.5299 24.4111 26.1029 46.1537 44.4805 65.6104L39.1787 69.0196C28.5511 75.8516 14.5747 68.222 14.5742 55.588V27.4122Z" />
+        <path
+            android:fillColor="#E50914"
+            android:pathData="M61.0918 28.0675C70.8702 34.3536 70.8702 48.6466 61.0918 54.9327L50.7393 61.587C50.5046 61.3236 50.2864 61.0496 50.0869 60.7638C42.8981 50.4618 47.521 35.1315 53.3721 23.1046L61.0918 28.0675Z" />
+    </group>
+</vector>
