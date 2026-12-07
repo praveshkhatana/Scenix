@@ -58,12 +58,20 @@ def releaseSigningProblem = !missingReleaseSigningProperties.isEmpty() ?
     "missing Gradle properties: ${missingReleaseSigningProperties.join(', ')}" :
     (!releaseStoreFile?.isFile() ? 'scenix.release.storeFile does not point to a readable keystore' : null)
 def releaseSigningReady = releaseSigningProblem == null
-def packageTaskRequested = gradle.startParameter.taskNames.any { taskName ->
+// The guard protects a distributable artifact, not every APK. A debug or qa task (`assembleDebug`,
+// `installQa`) builds with the debug key by definition, and blocking it made CI's own Android fallback
+// (`./gradlew assembleDebug`, which has no keystore secret) die at configuration — so the only builds
+// that ever failed were the ones that could never ship anything. An unvarianted task (`assemble`,
+// `bundle`, `build`) still counts, because it includes release.
+def releaseArtifactRequested = gradle.startParameter.taskNames.any { taskName ->
     def name = taskName.toLowerCase()
-    name.contains('assemble') || name.contains('bundle') || name.contains('package') ||
-        name.contains('sign') || name.contains('install')
+    if (!name.contains('assemble') && !name.contains('bundle') && !name.contains('package')
+        && !name.contains('sign') && !name.contains('install')) return false
+    if (name.contains('release') || name.contains('preview')) return true
+    if (name.contains('debug') || name.contains('qa')) return false
+    return true
 }
-if (packageTaskRequested && !releaseSigningReady) {
+if (releaseArtifactRequested && !releaseSigningReady) {
     throw new GradleException("Packaging is disabled until release signing is configured: " +
         releaseSigningProblem + ".")
 }
