@@ -1,0 +1,13 @@
+# gitleaks configuration for the Security workflow.
+#
+# design-system/generated/ holds token exports (ScenixTokens.xaml,
+# ScenixDesignTokens.swift) produced by design-system/tools/platform-tokens.mjs
+# from the canonical token catalogue. Their identifiers are token names and their
+# values are numbers and hex colors, but gitleaks' generic-api-key heuristic
+# reads an XAML key like `x:Key="SpacingRounded22"` as a secret. The directory
+# is generated from tracked sources and re-verified by
+# `node design-system/tools/platform-tokens.mjs check`, so a path allowlist is
+# the durable answer — a .gitleaksignore fingerprint would rot on every
+# regeneration. Nothing hand-written lives under this path.
+[allowlist]
+paths = ['''^design-system/generated/$''', '''^design-system/generated/''']
