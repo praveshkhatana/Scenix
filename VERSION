@@ -1,0 +1,24 @@
+# Scenix release identity — one file, both build roots.
+#
+# This is the version contract the whole product updates against. It exists because a git commit
+# hash is not a version: a hub started from a tarball, a Docker image or a checkout with `.git`
+# deleted has no hash to compare, and a hash says nothing about which build is newer. The numbers
+# here are integers and strings that survive every install method, and every updater in the repo
+# reads them instead of inventing its own:
+#
+#   appVersionCode    the integer Android installs against. It only ever goes up, and it is the one
+#                     number the television compares (`app/build.gradle` takes it from this file).
+#   appVersionName    what a person reads on screen, e.g. "0.2-p5".
+#   hubVersion        what the hub process calls itself (`/healthz`, the manifest, the boot line).
+#   channel           which households receive this build: `stable` ships, `qa` is the test lane.
+#                     A television never installs across channels by accident.
+#
+# Publishing a build therefore means: bump these numbers, tag `v<versionName>-<versionCode>` (the
+# release tag's last integer segment is the version code, the rule `core/Updates.kt` documents), and
+# run `scripts/publish-apk.mjs` so the published APK's real version code is read out of the file
+# rather than asserted by whoever typed the release notes.
+# scripts/check-update-path.mjs refuses a tree where these numbers and the Gradle build disagree.
+channel=stable
+hubVersion=0.1.0
+appVersionName=0.3.0
+appVersionCode=82
