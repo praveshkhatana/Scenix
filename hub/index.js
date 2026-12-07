@@ -5132,6 +5132,7 @@ async function handle(req, res) {
     // restarts the process — which is why any client may press it: the TV after installing a new
     // APK, the browser's Settings, or the hub's own six-hourly pass.
     if (path === '/app/v1/hub/update') {
+      if (req.method === 'GET' || req.method === 'HEAD') { if (u.searchParams.has('apk')) return hubupdate.serveApk(req, res); }
       if (req.method === 'POST') {
         const r = await hubupdate.update();
         if (r.updated && hubupdate.selfRestart()) {
