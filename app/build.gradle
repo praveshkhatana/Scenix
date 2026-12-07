@@ -72,6 +72,31 @@ if (releaseStoreFile && !releaseStoreFile.isFile()) {
         'test/debug builds remain available.')
 }
 
+// ---- the release identity is one file, read by both build roots ------------------------------------
+// `VERSION` at the repository root carries channel, hubVersion, appVersionName and appVersionCode —
+// the contract every updater in this repo compares (hub/core/update.js, scripts/publish-apk.mjs,
+// core/Updates.kt). Gradle takes versionCode/versionName from it instead of holding a second copy, so
+// the number Android installs can never disagree with the number a hub says it is publishing. Two
+// copies drift; a TV offered "build 5" while it already runs 5 offers it again forever. A missing or
+// half-filled VERSION stops the build rather than inventing a default, because an APK whose version
+// nobody can name cannot be shipped or updated.
+def versionFile = new File(projectDir.parentFile, 'VERSION')
+def scenixVersion = [:]
+if (versionFile.isFile()) {
+    versionFile.eachLine { line ->
+        def m = java.util.regex.Pattern.compile('^\\s*([A-Za-z_][A-Za-z0-9_]*)\\s*=(.*?)\\s*$').matcher(line)
+        if (m.matches()) scenixVersion[m.group(1)] = m.group(2)
+    }
+}
+def scenixVersionAbsent = ['channel', 'appVersionName', 'appVersionCode'].findAll { !scenixVersion[it] }
+def scenixVersionProblem = !versionFile.isFile() ? "no VERSION file at ${versionFile}" :
+    (!scenixVersionAbsent.isEmpty() ? "VERSION is missing ${scenixVersionAbsent.join(', ')}" :
+        (!scenixVersion.appVersionCode.isInteger() || scenixVersion.appVersionCode.toInteger() <= 0
+            ? "VERSION appVersionCode must be a positive integer, got '${scenixVersion.appVersionCode}'" : null))
+if (scenixVersionProblem != null) {
+    throw new GradleException("Cannot name this build: ${scenixVersionProblem}.")
+}
+
 def propertiesIsTruthy = { value ->
     def text = value?.toString()?.trim()?.toLowerCase()
     text && !['false', '0', 'no', 'off'].contains(text)
@@ -117,8 +142,10 @@ android {
         targetSdk 34
         // A release and its preview are separately versioned identities.  They must not
         // implicitly replace one another on a TV.
-        versionCode 5
-        versionName '0.2-p5'
+        // The numbers come from VERSION — the same file the hub publishes — so an update can never be
+        // offered against a build this machine already runs.
+        versionCode scenixVersion.appVersionCode.toInteger()
+        versionName scenixVersion.appVersionName
         ndk { abiFilters 'armeabi-v7a', 'arm64-v8a' }  // GeckoView's x86_64 is dead weight on TVs
     }
 
