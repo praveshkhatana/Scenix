@@ -9,6 +9,6 @@
     { "id": "scenix-netflix", "name": "Netflix", "version": "1.0.0", "asset": "theme-netflix.json", "pack": "Classic", "layout": "cinema-row", "targets": ["android-tv", "web"], "sha256": "3e08a61876653958b918533704eb277d9f7a240f16a41e5329be45a0eae3f717" },
     { "id": "scenix-ps5", "name": "PS5", "version": "1.0.0", "asset": "theme-ps5.json", "pack": "Console Scene", "layout": "console-scene", "targets": ["android-tv", "web"], "sha256": "6cbf3bece268d75d833b495ae64b046727ced924a92e9cc41447d49c3cdc9c55" },
     { "id": "scenix-kids", "name": "Kids", "version": "1.0.0", "asset": "theme-kids.json", "pack": "kids", "layout": "kids-stage", "targets": ["android-tv", "web"], "sha256": "d638c9567763a86861fb49ce08cea4eb79b4f8d1708e279ee647d850ee20768e" },
-    { "id": "scenix-glass", "name": "Glass", "version": "1.0.0", "asset": "theme-glass.json", "pack": "Liquid Glass", "layout": "liquid-glass", "targets": ["android-tv", "web"], "sha256": "dcc57af992ac003686194dbac6bd36c633dfa154c330c42581d97dfee2b9501f" }
+    { "id": "scenix-glass", "name": "Glass", "version": "1.0.0", "asset": "theme-glass.json", "pack": "Liquid Glass", "layout": "liquid-glass", "targets": ["android-tv", "web"], "sha256": "65483d6e1eab89c3f4ae84ba6fcfe822a6df53963e78f79631d48e300cc30e25" }
   ]
 }

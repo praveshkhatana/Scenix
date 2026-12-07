@@ -80,7 +80,7 @@
       "pack": "Liquid Glass",
       "layout": "liquid-glass",
       "targets": ["android-tv", "web"],
-      "sha256": "dcc57af992ac003686194dbac6bd36c633dfa154c330c42581d97dfee2b9501f"
+      "sha256": "65483d6e1eab89c3f4ae84ba6fcfe822a6df53963e78f79631d48e300cc30e25"
     }
   ]
 }

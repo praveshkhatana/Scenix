@@ -1170,7 +1170,7 @@ public enum ScenixThemeCatalog {
             "anim.navFadeMs": .number(200),
             "anim.rowScrollMs": .number(240),
             "anim.screenFadeMs": .number(180),
-            "color.bg": .string("#5C7288"),
+            "color.bg": .string("#2E3F52"),
             "color.border": .string("rgba(35,52,68,0.18)"),
             "color.brand": .string("#2D6BFF"),
             "color.brandDeep": .string("#C9CBD1"),

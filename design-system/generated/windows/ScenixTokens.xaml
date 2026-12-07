@@ -1143,7 +1143,7 @@
   <x:Double x:Key="scenix-glass.anim.navFadeMs">200</x:Double>
   <x:Double x:Key="scenix-glass.anim.rowScrollMs">240</x:Double>
   <x:Double x:Key="scenix-glass.anim.screenFadeMs">180</x:Double>
-  <Color x:Key="scenix-glass.color.bg">#FF5C7288</Color>
+  <Color x:Key="scenix-glass.color.bg">#FF2E3F52</Color>
   <x:String x:Key="scenix-glass.color.border">rgba(35,52,68,0.18)</x:String>
   <Color x:Key="scenix-glass.color.brand">#FF2D6BFF</Color>
   <Color x:Key="scenix-glass.color.brandDeep">#FFC9CBD1</Color>
