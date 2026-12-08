@@ -60,8 +60,15 @@ class Theme private constructor(
     val ink2 get() = color("ink2", "#B3B3B3")
     val ink3 get() = color("ink3", "#7D7D7D")
     val brand get() = color("brand", "#E50914")
-    /** Text/icon colour that stays readable on the brand: Apple's white pill needs black lettering. */
-    val onBrand: Int get() = if (Color.luminance(brand) > 0.55f) Color.BLACK else Color.WHITE
+    /** Text/icon colour that stays readable on the brand. Chooses whichever of black/white has the
+     *  higher WCAG contrast against the brand, so a mid-luminance brand (Ember amber, PS5 blue) no
+     *  longer forces an unreadable white label; dark and very light brands keep their current pick. */
+    val onBrand: Int get() {
+        val lum = Color.luminance(brand)
+        val contrastBlack = (lum + 0.05f) / 0.05f   // (L + 0.05) / (0.05)
+        val contrastWhite = 1.05f / (lum + 0.05f)   // (1.05) / (L + 0.05)
+        return if (contrastBlack >= contrastWhite) Color.BLACK else Color.WHITE
+    }
 
     // ---- spacing / metrics, already in device pixels ---------------------------------------
     fun space(name: String, fallback: Float): Int = px(spacing.optDouble(name, fallback.toDouble()).toFloat())
