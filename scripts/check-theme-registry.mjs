@@ -27,6 +27,7 @@ const TOKEN_DIR = path.join(ROOT, 'design-system', 'tokens', 'themes');
 const WEB_THEME_MODULE = path.join(ROOT, 'hub', 'web', 'js', 'theme.js');
 const WEB_HOME_MODULE = path.join(ROOT, 'hub', 'web', 'js', 'screens', 'home.js');
 const WEB_APP_MODULE = path.join(ROOT, 'hub', 'web', 'js', 'app.js');
+const WEB_SCREEN_MODULE = path.join(ROOT, 'hub', 'web', 'js', 'components', 'screen.js');
 const WEB_PACK_STYLESHEET = path.join(ROOT, 'hub', 'web', 'css', 'packs.css');
 
 const PLATFORM_TV = 'android-tv';
@@ -41,23 +42,17 @@ const KNOWN_TARGETS = new Set([PLATFORM_TV, PLATFORM_WEB]);
  */
 const REQUIRED_WEB_PACKS = new Map([
   ['scenix-dark', { hero: 'full', rows: 'poster', card: 'overlay', focus: 'ring' }],
-  ['scenix-midnight', { hero: 'centered', rows: 'landscape', card: 'glass', focus: 'glow' }],
   ['scenix-ember', { hero: 'split', rows: 'poster', card: 'frame', focus: 'lift' }],
   ['scenix-apple', { homeLayout: 'apple', hero: 'full', rows: 'landscape', card: 'below', focus: 'glow', nav: 'pill' }],
-  ['scenix-netflix', { homeLayout: 'netflix', hero: 'full', rows: 'landscape', card: 'overlay', focus: 'ring', nav: 'classic' }],
   ['scenix-ps5', { homeLayout: 'ps5', hero: 'rail', rows: 'landscape', card: 'glass', focus: 'glow', nav: 'ps5' }],
   ['scenix-kids', { homeLayout: 'kids', hero: 'full', rows: 'poster', card: 'below', focus: 'glow', nav: 'kids' }],
-  ['scenix-glass', { homeLayout: 'glass', hero: 'full', rows: 'poster', card: 'below', focus: 'glow', nav: 'clean' }],
 ]);
 const WEB_PACK_SELECTORS = new Map([
   ['scenix-dark', 'data-hero="full"'],
-  ['scenix-midnight', 'data-hero="centered"'],
   ['scenix-ember', 'data-card="frame"'],
   ['scenix-apple', 'data-theme="scenix-apple"'],
-  ['scenix-netflix', 'data-hero="full"'],
   ['scenix-ps5', 'data-home-layout="ps5"'],
   ['scenix-kids', 'data-home-layout="kids"'],
-  ['scenix-glass', 'data-home-layout="glass"'],
 ]);
 const TOKEN_GROUPS = [
   ['colors', 'color'],
@@ -318,20 +313,22 @@ function checkWebRenderers(webThemes, androidAssets) {
 function checkHomeSurfaceContract(androidAssets) {
   const homeSource = readSource(WEB_HOME_MODULE, 'web Home surface');
   const appSource = readSource(WEB_APP_MODULE, 'web application shell');
+  const screenSource = readSource(WEB_SCREEN_MODULE, 'web screen contract');
   const cssSource = readSource(WEB_PACK_STYLESHEET, 'web pack stylesheet');
-  if (!homeSource || !appSource || !cssSource) return;
-  if (!homeSource.includes('function homeSurfaceContract')) {
+  if (!homeSource || !appSource || !screenSource || !cssSource) return;
+
+  // Home normalizes the shared structural contract once, then every surface reads the normalized
+  // fields; re-deriving them per component is how one pack name came to mean two layouts.
+  if (!homeSource.includes('homeLayout(tokens().pack)')) {
     fail('web Home must normalize the shared structural home contract');
   }
   for (const key of ['homeHero', 'homeRails', 'homeNavigation']) {
-    if (!homeSource.includes(`raw('${key}'`)) {
-      fail(`web Home must consume pack.${key}`);
-    }
+    if (!homeSource.includes(`${key}:`)) fail(`web Home must forward the normalized ${key}`);
+    if (!screenSource.includes(`pack.${key}`)) fail(`web screen contract must resolve pack.${key}`);
   }
-  for (const hero of ['shared-slider', 'cinema-billboard', 'focused-hub', 'glass-cards', 'kids-stage']) {
-    if (!homeSource.includes(`'${hero}'`)) {
-      fail(`web Home is missing the ${hero} structural composition`);
-    }
+  if (!homeSource.includes('homeContract.hero') || !homeSource.includes('homeContract.rails')
+      || !homeSource.includes('homeContract.navigation')) {
+    fail('web Home must branch on the normalized home contract');
   }
   for (const hero of ['shared-slider', 'cinema-billboard', 'focused-hub']) {
     if (!cssSource.includes(`data-home-hero="${hero}"`)) {
@@ -353,7 +350,7 @@ function checkHomeSurfaceContract(androidAssets) {
     if (!cssSource.includes(selector)) fail(`web pack stylesheet is missing owned Home navigation selector ${selector}`);
   }
 
-  for (const id of ['scenix-apple', 'scenix-netflix', 'scenix-ps5', 'scenix-glass', 'scenix-kids']) {
+  for (const id of ['scenix-apple', 'scenix-ps5', 'scenix-kids']) {
     const hero = androidAssets.get(id)?.json?.pack?.homeHero;
     if (typeof hero !== 'string' || !hero) {
       fail(`${id} must declare a structural pack.homeHero for the shared Home renderer`);

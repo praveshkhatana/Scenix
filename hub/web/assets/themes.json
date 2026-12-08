@@ -3,21 +3,8 @@
   "registry": "design-system/themes.json",
   "themes": [
     {
-      "id": "scenix-ps5",
-      "name": "Game",
-      "version": "1.0.0",
-      "asset": "theme-ps5.json",
-      "pack": "Console Scene",
-      "layout": "console-scene",
-      "targets": [
-        "android-tv",
-        "web"
-      ],
-      "sha256": "e32649744b6a1161b6471da1935b2f37cf3ce4205138725539983e55ddcf326d"
-    },
-    {
       "id": "scenix-dark",
-      "name": "Dark",
+      "name": "Scenix Dark",
       "version": "1.0.0",
       "asset": "theme.json",
       "pack": "Classic",
@@ -27,32 +14,6 @@
         "web"
       ],
       "sha256": "acd2a7c42f252b7ef44a48d53e87573cf3d3cae8036c077e1c6ad98430a3a062"
-    },
-    {
-      "id": "scenix-kids",
-      "name": "Kids",
-      "version": "1.0.0",
-      "asset": "theme-kids.json",
-      "pack": "kids",
-      "layout": "kids-stage",
-      "targets": [
-        "android-tv",
-        "web"
-      ],
-      "sha256": "83448a4538c555a239777519360f8921c4f98dc33ac39ce80457e0eb13555559"
-    },
-    {
-      "id": "scenix-scene",
-      "name": "Scene",
-      "version": "1.0.0",
-      "asset": "theme-apple.json",
-      "pack": "Scene",
-      "layout": "scene",
-      "targets": [
-        "android-tv",
-        "web"
-      ],
-      "sha256": "8625db4f579b93e20c5189b40acfc7184e7809484591e1da1dbe1a78eae924d6"
     },
     {
       "id": "scenix-ember",
@@ -66,6 +27,45 @@
         "web"
       ],
       "sha256": "0d0b338c5f62ed1c66b661669508ca326bf658dd2ff9a16ea41b76db18d3ff98"
+    },
+    {
+      "id": "scenix-apple",
+      "name": "Apple",
+      "version": "1.0.0",
+      "asset": "theme-apple.json",
+      "pack": "Scene",
+      "layout": "scene",
+      "targets": [
+        "android-tv",
+        "web"
+      ],
+      "sha256": "2b591668c28fe564624407cd0904317354eb051e66965f64129837bbf931175b"
+    },
+    {
+      "id": "scenix-ps5",
+      "name": "PS5",
+      "version": "1.0.0",
+      "asset": "theme-ps5.json",
+      "pack": "Console Scene",
+      "layout": "console-scene",
+      "targets": [
+        "android-tv",
+        "web"
+      ],
+      "sha256": "e32649744b6a1161b6471da1935b2f37cf3ce4205138725539983e55ddcf326d"
+    },
+    {
+      "id": "scenix-kids",
+      "name": "Kids",
+      "version": "1.0.0",
+      "asset": "theme-kids.json",
+      "pack": "kids",
+      "layout": "kids-stage",
+      "targets": [
+        "android-tv",
+        "web"
+      ],
+      "sha256": "83448a4538c555a239777519360f8921c4f98dc33ac39ce80457e0eb13555559"
     }
   ]
 }

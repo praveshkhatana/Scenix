@@ -1109,14 +1109,14 @@
   television keeps the centred geometry the prototype specified.
 */
 @media (max-width: 900px) {
-  :root[data-web-pack="curated"][data-theme="scenix-scene"] .nav {
+  :root[data-web-pack="curated"][data-theme="scenix-apple"] .nav {
     top: calc(env(safe-area-inset-top, 0px) + 6px);
     left: var(--gutter); right: var(--gutter);
     transform: none; width: auto; max-width: none;
   }
   /* The pill's own row of tabs becomes the scroller, which is what the shell already does for the bar;
      without it the tabs past the pill's right edge cannot be reached by thumb. */
-  :root[data-web-pack="curated"][data-theme="scenix-scene"] .nav-items {
+  :root[data-web-pack="curated"][data-theme="scenix-apple"] .nav-items {
     scrollbar-width: none; -webkit-overflow-scrolling: touch;
   }
 }

@@ -34,7 +34,7 @@ let householdTheme = null;
 export const CURATED_WEB_PACKS = Object.freeze({
   'scenix-dark':    { hero: 'full', rows: 'poster', card: 'overlay', focus: 'ring' },
   'scenix-ember':   { hero: 'split', rows: 'poster', card: 'frame', focus: 'lift' },
-  'scenix-scene':   { homeLayout: 'apple', hero: 'full', rows: 'landscape', card: 'below', focus: 'glow', nav: 'pill' },
+  'scenix-apple':   { homeLayout: 'apple', hero: 'full', rows: 'landscape', card: 'below', focus: 'glow', nav: 'pill' },
   'scenix-ps5':     { homeLayout: 'ps5', hero: 'rail', rows: 'landscape', card: 'glass', focus: 'glow', nav: 'ps5' },
   'scenix-kids':    { homeLayout: 'kids', hero: 'full', rows: 'poster', card: 'below', focus: 'glow', nav: 'kids' },
 });

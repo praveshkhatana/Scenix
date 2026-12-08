@@ -75,7 +75,7 @@ is the point.
 its preview intent.
 
 - Open it from Settings → *Component studio* (debug builds only), or:
-  `adb shell am start -n com.scenix.tv.debug/com.scenix.tv.StudioActivity --es theme scenix-glass`
+  `adb shell am start -n com.scenix.tv.debug/com.scenix.tv.StudioActivity --es theme scenix-apple`
 - The manifest is `design-system/studio.json`; Gradle carries it into the APK as an asset.
 - Screen entries launch the real screen with a preview intent instead of being embedded, because a
   player is a screen, not a widget.
