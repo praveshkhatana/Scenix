@@ -145,7 +145,7 @@ function initRepo(treeDir) {
   git(['add', '-A'], treeDir);
   git(['-c', 'commit.gpgsign=false', 'commit', '-q', '-m', 'first build'], treeDir);
   const origin = treeDir + '-origin.git';
-  git(['init', '-q', '--bare', origin]);
+  git(['init', '-q', '--bare', '-b', 'main', origin]);
   git(['remote', 'add', 'origin', origin], treeDir);
   git(['push', '-q', '-u', 'origin', 'main'], treeDir);
   return { treeDir, origin };
