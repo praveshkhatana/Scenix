@@ -61,7 +61,12 @@ object CleartextPolicy {
             return address.isLoopbackAddress || address.isLinkLocalAddress ||
                 (b.isNotEmpty() && (b[0].toInt() and 0xfe) == 0xfc)
         }
-        return address.isLoopbackAddress || address.isSiteLocalAddress || address.isLinkLocalAddress
+        // Carrier-grade NAT (100.64.0.0/10) is what Tailscale and some household mesh VPNs hand
+        // out; a hub reached over one of those addresses is still this house, so allow it too.
+        val octets = address.address
+        val cgnat = octets.size >= 2 && octets[0].toInt() == 100 && (octets[1].toInt() and 0xC0) == 0x40
+        return address.isLoopbackAddress || address.isSiteLocalAddress ||
+            address.isLinkLocalAddress || cgnat
     }
 
     /**

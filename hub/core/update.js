@@ -335,6 +335,13 @@ async function status(force) {
       }
     }
   }
+  // Report the configured origin even when this checkout is detached or its branch tracks
+  // nothing: a television asking where updates come from deserves the repo's origin regardless
+  // of whether THIS checkout can pull from it. (goal-2 G2)
+  if (!s.remote) {
+    const originUrl = await git('remote', 'get-url', 'origin');
+    if (originUrl.ok && originUrl.out) s.remote = originUrl.out.trim();
+  }
   s.canUpdate = s.git === true && s.behind > 0 && !s.blocked;
   s.restarts = process.env.HUB_AUTORESTART !== '0';
   s.summary = summaryOf(s);
