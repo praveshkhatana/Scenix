@@ -527,6 +527,8 @@ class Theme private constructor(
                     Color.parseColor(v)
                 }
             } catch (t: Throwable) {
+                // Surface author mistakes instead of degrading silently to white on a dark UI.
+                android.util.Log.w("Scenix.Theme", "Bad colour \"$s\" - using white fallback", t)
                 Color.WHITE
             }
         }

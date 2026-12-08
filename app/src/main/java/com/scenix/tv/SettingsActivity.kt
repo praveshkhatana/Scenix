@@ -2217,7 +2217,10 @@ class SettingsActivity : Activity(), PhoneRemote.TextTarget {
 
     private fun isThemeColor(value: String): Boolean {
         val text = value.trim()
-        if (Regex("^#[0-9a-fA-F]{3}([0-9a-fA-F]{3}|[0-9a-fA-F]{5})?$").matches(text)) return true
+        // Authoring rule (kept identical to scripts/check-theme-colours.mjs): #RGB or #RRGGBB only.
+        // Eight-digit hex is rejected so the #AARRGGBB (Android) vs #RRGGBBAA (CSS) ambiguity never
+        // reaches the engine; transparency is spelled rgba(r,g,b,a) in the branch below.
+        if (Regex("^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$").matches(text)) return true
         val match = Regex("^rgba?\\(([^)]*)\\)$", RegexOption.IGNORE_CASE).matchEntire(text) ?: return false
         val parts = match.groupValues[1].split(',').map { it.trim() }
         if (parts.size !in 3..4) return false
