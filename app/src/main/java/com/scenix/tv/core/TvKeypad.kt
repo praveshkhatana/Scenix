@@ -3,14 +3,17 @@ package com.scenix.tv.core
 import android.app.Activity
 import android.content.Context
 import android.graphics.Color
+import android.util.TypedValue
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.ViewTreeObserver
 import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
+import kotlin.math.abs
 
 /**
  * An on-screen keyboard the remote can actually drive.
@@ -41,6 +44,21 @@ object TvKeypad {
         private lateinit var readout: TextView
         private val letterKeys = ArrayList<Pair<Button, Char>>()
         private var firstKey: View? = null
+        /**
+         * A note spoken in the readout instead of the typed value — an empty clipboard, for instance.
+         * It travels through [paintReadout] like every other change so the field can never be left
+         * wearing a stale string, and it is dropped the moment the value changes again.
+         */
+        private var notice: String? = null
+
+        // The pack measures its own keys: type.key is the glyph size and type.keyWidth /
+        // type.keyHeight the key face, all on the 1920x1080 canvas. This sheet used to invent fixed
+        // cells of its own, so a pack that ships small keys still drew this one's. The historic
+        // values stay as fallbacks for a pack that names nothing.
+        private val keyGlyphPx = theme.px(theme.token("type", "key", 48.0).toFloat())
+        private val keyWordPx = theme.px(theme.token("type", "button", 26.0).toFloat())
+        private val keyCellPx = theme.px(theme.token("type", "keyWidth", 128.0).toFloat())
+        private val keyRowPx = theme.px(theme.token("type", "keyHeight", 128.0).toFloat())
 
         fun show() {
             root = KeypadRoot(activity) { dismiss() }
@@ -61,12 +79,17 @@ object TvKeypad {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
             ).apply { topMargin = theme.px(14f); bottomMargin = theme.px(18f) })
 
-            // Weighted rows: the sheet scales with the screen instead of hard-coding a TV canvas.
+            // Rows of the pack's own key faces rather than cells stretched to the sheet width: the
+            // pack publishes the size a key should be, and a glyph row centred on those faces keeps
+            // the keypad readable on every screen instead of smearing ten keys across the canvas.
             // The last row is not decoration — a hub address and an access
             // token are both untypeable without dot, colon, slash and dash.
             for (spec in listOf("1234567890", "qwertyuiop", "asdfghjkl", "zxcvbnm", ".:/_-?,@#=")) {
-                val row = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
-                spec.forEach { c -> addKey(row, labelFor(c), weight = 1f) { type(c) } }
+                val row = LinearLayout(activity).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER
+                }
+                spec.forEach { c -> addKey(row, labelFor(c), cell = true) { type(c) } }
                 card.addView(row, LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
                 ).apply { topMargin = theme.px(6f) })
@@ -74,12 +97,14 @@ object TvKeypad {
 
             val controls = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
             addKey(controls, "Aa", weight = 1f) { shifted = !shifted; relabel() }
-            addKey(controls, "Space", weight = 1.8f) { buffer.append(' '); paintReadout() }
+            addKey(controls, "Space", weight = 1.8f) { buffer.append(' '); notice = null; paintReadout() }
             // An add-on address or a debrid token is long enough that pecking it one key at a time is a
             // punishment, and the value is usually already on the device clipboard. Offer it as one key.
             addKey(controls, "Paste", weight = 1.3f) { paste() }
             addKey(controls, "Delete", weight = 1.4f) {
-                if (buffer.isNotEmpty()) buffer.deleteCharAt(buffer.length - 1); paintReadout()
+                if (buffer.isNotEmpty()) {
+                    buffer.deleteCharAt(buffer.length - 1); notice = null; paintReadout()
+                }
             }
             addKey(controls, "Done", weight = 1.4f, accent = true) { commit() }
             addKey(controls, "Cancel", weight = 1.2f) { dismiss() }
@@ -93,15 +118,38 @@ object TvKeypad {
 
             (activity.window.decorView as ViewGroup).addView(
                 root, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
-            // First key takes focus once measured, so the remote is already inside the keypad.
-            root.postDelayed({ firstKey?.requestFocus() }, 120L)
+            // Take focus on the layout pass rather than on a guessed delay. A fixed 120 ms is a race
+            // on a cold device — the sheet is not measured yet, so the request lands on nothing and
+            // the remote stays outside the keypad — and idle weight on a warm one. Asking for the
+            // pass itself puts the ring on a key that already has a real box on screen.
+            root.viewTreeObserver.addOnGlobalLayoutListener(object : ViewTreeObserver.OnGlobalLayoutListener {
+                override fun onGlobalLayout() {
+                    root.viewTreeObserver.removeOnGlobalLayoutListener(this)
+                    if (!activity.isFinishing && !activity.isDestroyed) firstKey?.requestFocus()
+                }
+            })
         }
 
         private fun labelFor(c: Char): String =
             if (shifted && c.isLetter()) c.uppercaseChar().toString() else c.toString()
 
-        /** One key cell. Every letter cell is remembered so a shift press can relabel it. */
-        private fun addKey(row: LinearLayout, label: String, weight: Float, accent: Boolean = false, action: () -> Unit) {
+        /**
+         * One key cell.
+         *
+         * A glyph cell is the pack's own key face — [keyCellPx] wide by [keyRowPx] tall, drawn at the
+         * pack's glyph size — so a pack that ships small keys ships small keys here too. A word cell
+         * ("Space", "Paste", "Delete") keeps its stretchy width and takes the packed key height,
+         * because a labelled control cannot be folded into a glyph square without cutting its word.
+         * Every letter cell is remembered so a shift press can relabel it.
+         */
+        private fun addKey(
+            row: LinearLayout,
+            label: String,
+            weight: Float = 1f,
+            cell: Boolean = false,
+            accent: Boolean = false,
+            action: () -> Unit,
+        ) {
             val b = Button(activity).apply {
                 text = label
                 isAllCaps = false
@@ -111,14 +159,25 @@ object TvKeypad {
                 background = Views.rounded(
                     if (accent) theme.brand else theme.surface2,
                     theme.radius("button", 8f), theme.px(1f), theme.line)
-                setPadding(0, theme.px(9f), 0, theme.px(9f))
+                if (cell) {
+                    gravity = Gravity.CENTER
+                    setTextSize(TypedValue.COMPLEX_UNIT_PX, keyGlyphPx.toFloat())
+                } else {
+                    setPadding(theme.px(6f), 0, theme.px(6f), 0)
+                    setTextSize(TypedValue.COMPLEX_UNIT_PX, keyWordPx.toFloat())
+                }
                 // Single glyphs must not be widened by Android's default button letter spacing.
                 letterSpacing = 0f
             }
             Focus.attach(b, b, app, theme.radius("button", 8f), scale = false, elevate = false, onClick = action)
-            row.addView(b, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, weight).apply {
-                leftMargin = theme.px(3f); rightMargin = theme.px(3f)
-            })
+            val lp = if (cell) {
+                LinearLayout.LayoutParams(keyCellPx, keyRowPx)
+            } else {
+                LinearLayout.LayoutParams(0, keyRowPx, weight)
+            }
+            lp.marginStart = theme.px(3f); lp.marginEnd = theme.px(3f)
+            row.addView(b, lp)
+            root.keys += b
             if (label.length == 1 && label[0].isLetter()) letterKeys += b to label[0]
             if (firstKey == null) firstKey = b
         }
@@ -127,6 +186,7 @@ object TvKeypad {
         private fun type(c: Char) {
             buffer.append(if (shifted && c.isLetter()) c.uppercaseChar() else c)
             if (shifted) { shifted = false; relabel() }
+            notice = null
             paintReadout()
         }
 
@@ -134,8 +194,11 @@ object TvKeypad {
             letterKeys.forEach { (b, c) -> b.text = labelFor(c) }
         }
 
-        private fun render(): String = if (buffer.isEmpty()) "—" else buffer.toString()
+        /** The note outranks the value while it stands: "Clipboard is empty" is the useful answer. */
+        private fun render(): String =
+            notice ?: if (buffer.isEmpty()) "—" else buffer.toString()
 
+        /** Every change to what the field shows goes through here, so the paint never trails the value. */
         private fun paintReadout() { readout.text = render() }
 
         private fun commit() {
@@ -152,13 +215,17 @@ object TvKeypad {
             val cm = activity.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
             val clip = cm?.primaryClip
             if (clip == null || clip.itemCount == 0) {
-                readout.text = "Clipboard is empty"
+                // Say so on the readout through the same paint path every keystroke takes. Writing the
+                // field directly leaves it showing the last typed value until the next character.
+                notice = "Clipboard is empty"
+                paintReadout()
                 return
             }
             // A copied URL rarely arrives alone — it comes with a newline or a trailing space.
             val text = clip.getItemAt(0).coerceToText(activity).toString().trim()
             if (text.isEmpty()) return
             buffer.append(text)
+            notice = null
             paintReadout()
         }
 
@@ -167,13 +234,72 @@ object TvKeypad {
         }
     }
 
-    /** Swallows BACK so the remote leaves the keypad, not the screen that opened it. */
+    /**
+     * Swallows BACK so the remote leaves the keypad, not the screen that opened it.
+     *
+     * BACK is answered on the press, not on the release. A release-only handler lets the DOWN fall
+     * through to the screen behind the sheet, where a save button or an EditText can finish the
+     * activity out from under the keypad — the sheet vanishes with its host already gone. The
+     * directional keys are trapped for the same reason: the sheet is modal, and the platform's focus
+     * search will happily hand the ring to a tile on the dimmed page behind it. When it does, the ring
+     * is wrapped back to this sheet's own edge instead of being allowed to leave.
+     */
     private class KeypadRoot(context: Context, private val onBack: () -> Unit) : FrameLayout(context) {
+
+        /** Every key in the sheet, in build order — the sheet's whole focusable population. */
+        val keys = ArrayList<View>()
+
         override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-            if (event.keyCode == KeyEvent.KEYCODE_BACK && event.action == KeyEvent.ACTION_UP) {
-                onBack(); return true
+            val down = event.action == KeyEvent.ACTION_DOWN
+            if (event.keyCode == KeyEvent.KEYCODE_BACK) {
+                if (down) onBack()
+                return true
+            }
+            if (!down) return super.dispatchKeyEvent(event)
+            val dir = directionOf(event.keyCode)
+            if (dir != 0) {
+                val current = keys.firstOrNull { it.isFocused }
+                val target = current?.focusSearch(dir)
+                if (target != null && contains(target)) {
+                    target.requestFocus()
+                    return true
+                }
+                wrapEdge(current, dir)?.requestFocus()
+                return true
             }
             return super.dispatchKeyEvent(event)
+        }
+
+        private fun directionOf(code: Int): Int = when (code) {
+            KeyEvent.KEYCODE_DPAD_UP -> View.FOCUS_UP
+            KeyEvent.KEYCODE_DPAD_DOWN -> View.FOCUS_DOWN
+            KeyEvent.KEYCODE_DPAD_LEFT -> View.FOCUS_LEFT
+            KeyEvent.KEYCODE_DPAD_RIGHT -> View.FOCUS_RIGHT
+            else -> 0
+        }
+
+        /**
+         * This sheet's own edge in the pressed direction: LEFT/RIGHT wrap along the pressed row and
+         * UP/DOWN wrap along the pressed column. Wrapping rather than stopping is deliberate — a
+         * keypad that refuses to move at its edge reads as a dead remote.
+         */
+        private fun wrapEdge(from: View?, dir: Int): View? {
+            if (keys.isEmpty()) return null
+            val horizontal = dir == View.FOCUS_LEFT || dir == View.FOCUS_RIGHT
+            val backward = dir == View.FOCUS_LEFT || dir == View.FOCUS_UP
+            val pool = if (from == null) keys
+            else keys.filter { inBand(it, from, horizontal) }
+            if (pool.isEmpty()) return keys.first()
+            return if (backward) pool.minByOrNull { if (horizontal) it.left else it.top }!!
+            else pool.maxByOrNull { if (horizontal) it.right else it.bottom }!!
+        }
+
+        /** Whether [key] shares the row ([horizontal]) or the column of [from]. */
+        private fun inBand(key: View, from: View, horizontal: Boolean): Boolean {
+            val slack = maxOf(if (horizontal) key.height else key.width,
+                if (horizontal) from.height else from.width) / 2
+            val delta = if (horizontal) abs(key.centerY - from.centerY) else abs(key.centerX - from.centerX)
+            return delta <= slack
         }
     }
 }

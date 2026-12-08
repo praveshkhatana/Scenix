@@ -304,7 +304,16 @@ class ShelfActivity : Activity() {
             bottomMargin = theme.px(34f)
         })
 
-        status = Views.text(app, "sub", 22f, Console.ink2, "Loading…", gravity = Gravity.CENTER)
+        // The wall line in the pack's own ink. `Console.ink2` is a fixed grey from a fixed palette, so
+        // on a light wall — the Kids pack paints its wall near-white — the copy sat at almost the same
+        // lightness as the page and the viewer saw a blank while the zone loaded. `wallInk` is the
+        // token for text standing on the wall, with the pack's ink behind it.
+        status = Views.text(app, "sub", 22f, app.theme.colorOr("wallInk", app.theme.ink), "Loading…",
+            gravity = Gravity.CENTER).apply {
+            // The only spoken state on this page: everything else swaps silently, so a viewer on
+            // TalkBack hears nothing at all when a zone loads, fails or arrives.
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        }
         root.addView(status, FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
         ).apply { gravity = Gravity.CENTER })
@@ -739,6 +748,7 @@ class ShelfActivity : Activity() {
             showSkeleton(true)
             status.visibility = View.VISIBLE
             status.text = if (zone == ZONE_TUBE) "Loading ScenixTube…" else "Loading…"
+            announceStatus(if (zone == ZONE_TUBE) "Loading ScenixTube" else "Loading")
         }
         askZone()
     }
@@ -845,6 +855,19 @@ class ShelfActivity : Activity() {
     }
 
     /**
+     * Name the state the page just took, for a viewer who cannot see it.
+     *
+     * The status line is the only thing on this page that changes while a zone loads, fails or
+     * arrives; with no spoken state a TalkBack viewer hears the page go quiet and cannot tell "still
+     * working" from "gave up". Polite, so an announcement never interrupts a sentence already being
+     * read, and a whole sentence rather than a code, because that is what is heard.
+     */
+    private fun announceStatus(state: String) {
+        status.accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        status.accessibilityStateDescription = state
+    }
+
+    /**
      * An answer that carried nothing. If the page already has shelves on it from memory, they stay —
      * a source that went quiet does not take the library away — and the strip says which sources are
      * answering instead of printing a socket's one-word complaint in the middle of the screen. The
@@ -857,6 +880,7 @@ class ShelfActivity : Activity() {
         } else {
             status.visibility = View.VISIBLE
             status.text = error?.takeIf { it.isNotBlank() } ?: "Nothing to show right now"
+            announceStatus(status.text.toString())
         }
         Log.i(TAG, "shelf-perf: zone=$zone answered-nothing err=${error ?: "empty"}")
         api.sourceHealth { health ->
@@ -884,7 +908,10 @@ class ShelfActivity : Activity() {
     private fun applyFresh(list: List<Shelf>, fallbackShelf: Int = 0) {
         val started = android.os.SystemClock.elapsedRealtime()
         showSkeleton(false)
-        status.visibility = View.GONE
+        // Announce while the line is still on the page: a state set on a hidden view is never spoken,
+        // so the hide follows the announcement instead of leading it.
+        announceStatus("${zoneTag(zone)} is ready")
+        status.post { if (!isFinishing && !isDestroyed) status.visibility = View.GONE }
         val next = composeShelves(list)
         val wasIndex = activeShelf.coerceAtLeast(0)
         val oldShelf = shelves.getOrNull(wasIndex)

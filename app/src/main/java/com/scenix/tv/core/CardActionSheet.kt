@@ -50,7 +50,9 @@ object CardActionSheet {
         val anchor = activity.currentFocus
 
         val scrim = FrameLayout(activity).apply {
-            setBackgroundColor(Color.argb(0xA6, 0, 0, 0))
+            // The pack's own veil for a sheet that covers the page. `modalScrim` is the token for
+            // exactly this, and today's black stays the fallback wherever a pack names nothing.
+            setBackgroundColor(theme.colorOr("modalScrim", Color.argb(0xA6, 0, 0, 0)))
             isClickable = true
             // The scrim is not a D-pad stop: it only answers a pointer that taps it. (A focusable
             // scrim took the ring from the rows and then closed the sheet on an ordinary OK.)
@@ -106,8 +108,11 @@ object CardActionSheet {
             val radius = theme.radius("listItem", 8f)
             Focus.attach(row, null, app, radius, scale = false, elevate = false,
                 onFocus = { f ->
+                    // The lit row is the pack's own raised-surface veil rather than a fixed white wash,
+                    // so a pack that warms its chrome lights its rows in its own colour.
                     row.background = Views.rounded(
-                        if (f) Color.argb(0x2E, 255, 255, 255) else Color.TRANSPARENT, radius,
+                        if (f) theme.colorOr("btnGrey", Color.argb(0x2E, 255, 255, 255))
+                        else Color.TRANSPARENT, radius,
                     )
                 })
             row.layoutParams = LinearLayout.LayoutParams(

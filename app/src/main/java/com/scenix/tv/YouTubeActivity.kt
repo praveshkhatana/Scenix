@@ -1228,10 +1228,15 @@ class YouTubeActivity : Activity() {
         }
         wait.addView(Views.spinner(app, theme.ink2, theme.px(3f)), LinearLayout.LayoutParams(
             theme.px(28f), theme.px(28f)))
-        wait.addView(Views.text(app, "li", 20f, theme.ink2, "Loading ScenixTube…", maxLines = 1),
-            LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { marginStart = theme.px(16f) })
+        val waiting = Views.text(app, "li", 20f, theme.ink2, "Loading ScenixTube…", maxLines = 1).apply {
+            // Spoken as well as shown. The spinner and the skeleton row say nothing to a TalkBack
+            // viewer, so the wait is announced while it happens rather than after it has ended.
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+            accessibilityStateDescription = "Loading ScenixTube"
+        }
+        wait.addView(waiting, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { marginStart = theme.px(16f) })
         col.addView(wait)
         box.addView(col, FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
@@ -1308,6 +1313,12 @@ class YouTubeActivity : Activity() {
         lastNote = text
         statusLine?.apply {
             this.text = text
+            // The note is this page's only spoken state — a search, a load and a refusal all land
+            // here, and a TalkBack viewer otherwise hears the page go quiet with no word about it.
+            // Polite, so an announcement never interrupts a sentence already being read, and the same
+            // sentence as the state description, because that is what is heard.
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+            accessibilityStateDescription = text
             visibility = if (text.isBlank()) View.GONE else View.VISIBLE
         }
     }

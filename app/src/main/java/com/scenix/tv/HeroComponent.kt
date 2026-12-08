@@ -134,7 +134,9 @@ internal class HeroComponent(
             app, "sub", 21f, Color.WHITE, "", bold = false, maxLines = 2, gravity = Gravity.CENTER,
         ).apply {
             setPadding(theme.px(12f), theme.px(5f), theme.px(12f), theme.px(5f))
-            background = Views.rounded(Color.argb(165, 0, 0, 0), theme.px(6f))
+            // The plate under the subtitle is the pack's veil over footage; today's black is the
+            // fallback, so a pack that names no veil keeps exactly what it has.
+            background = Views.rounded(theme.colorOr("scrim", Color.argb(165, 0, 0, 0)), theme.px(6f))
             visibility = View.GONE
         }
         addView(subtitleView, FrameLayout.LayoutParams(
@@ -228,8 +230,11 @@ internal class HeroComponent(
                 // A light primary button needs a dark enough keyline to remain visible.  This is a
                 // contrast decision based on the semantic brand token, not a special Apple branch.
                 playControl.background = if (focused) {
+                    // A light primary button needs a dark enough keyline to remain visible. The keyline
+                    // comes from the pack's deepest veil rather than a fixed charcoal: `lineStrong` is
+                    // light in most packs, so it would disappear on a light brand face.
                     val outline = if (Color.luminance(theme.brand) > 0.55f) {
-                        Color.argb(235, 35, 36, 42)
+                        theme.colorOr("scrimInk", Color.argb(235, 35, 36, 42))
                     } else {
                         theme.focusRingColor
                     }
@@ -447,13 +452,15 @@ internal class HeroComponent(
         // this is a fallback label, never a second eager download.
         val caption = Views.text(app, "meta", 15f, theme.ink, item.title, bold = true,
             gravity = Gravity.CENTER, maxLines = 1).apply {
-            setBackgroundColor(Color.argb(150, 0, 0, 0))
+            // Both the caption plate and the shade under it are the pack's veils over artwork, so a
+            // pack that tints its cinema tints these too. Today's blacks are the fallbacks.
+            setBackgroundColor(theme.colorOr("scrim", Color.argb(150, 0, 0, 0)))
             visibility = View.GONE
         }
         val shade = View(context).apply {
             background = GradientDrawable(
                 GradientDrawable.Orientation.BOTTOM_TOP,
-                intArrayOf(Color.argb(105, 0, 0, 0), Color.TRANSPARENT),
+                intArrayOf(theme.colorOr("scrimMid", Color.argb(105, 0, 0, 0)), Color.TRANSPARENT),
             )
         }
         root.addView(shade, FrameLayout.LayoutParams(width, theme.px(42f)).apply {

@@ -1652,7 +1652,8 @@ class DetailActivity : Activity() {
             val badge = Views.text(app, "badge", 15f, theme.ink, "E%02d".format(number), bold = true,
                 gravity = Gravity.CENTER)
             badge.setPadding(theme.px(12f), theme.px(6f), theme.px(12f), theme.px(6f))
-            badge.background = Views.rounded(Color.argb(190, 0, 0, 0), theme.radius("badge", 8f))
+            badge.background = Views.rounded(theme.colorOr("scrim", Color.argb(190, 0, 0, 0)),
+                theme.radius("badge", 8f))
             tile.addView(badge, FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
             ).apply {

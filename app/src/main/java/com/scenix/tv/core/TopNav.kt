@@ -309,14 +309,17 @@ private fun navButton(
     // not tell which tab in the bar held the ring. Chrome items get an explicit outline instead,
     // and the white-faced active tab turns silver while focused so its ring still reads.
     fun paintChrome(focused: Boolean) {
+        // Every colour here is the pack's own: the nav face for the tab under the ring, its raised
+        // surface for a faint hover veil, and its strong line for the outline that keeps the ring
+        // readable on a TV panel. Today's values stay as the fallbacks where a pack names none.
         b.background = when {
             !focused -> plain
             active -> Views.rounded(
-                Color.argb(255, 198, 200, 206), app.theme.px(999f),
-                app.theme.px(3f), Color.argb(235, 255, 255, 255))
+                app.theme.colorOr("navIdle", Color.argb(255, 198, 200, 206)), app.theme.px(999f),
+                app.theme.px(3f), app.theme.colorOr("lineStrong", Color.argb(235, 255, 255, 255)))
             else -> Views.rounded(
-                Color.argb(36, 255, 255, 255), app.theme.px(999f),
-                app.theme.px(2f), Color.argb(235, 255, 255, 255))
+                app.theme.colorOr("btnGrey", Color.argb(36, 255, 255, 255)), app.theme.px(999f),
+                app.theme.px(2f), app.theme.colorOr("lineStrong", Color.argb(235, 255, 255, 255)))
         }
     }
     paintChrome(false)
@@ -368,9 +371,12 @@ private fun navTab(label: String, active: Boolean = false, action: () -> Unit): 
     Focus.attach(chip, focusPlate, app, theme.px(999f), scale = false, elevate = false,
         onFocus = { focused ->
             // Home's white selected state is semantic, not a focus effect. Give a focused
-            // selected tab a dark keyline so the remote target stays unambiguous.
+            // selected tab a dark keyline so the remote target stays unambiguous. The keyline is
+            // taken from the pack's deepest veil: `lineStrong` is light in most packs and would
+            // vanish against the white chip it is meant to outline.
             if (focused && active) {
-                focusPlate.background = Views.ring(Color.argb(225, 20, 21, 26), theme.px(999f), theme.px(3f))
+                focusPlate.background = Views.ring(theme.colorOr("scrimInk", Color.argb(225, 20, 21, 26)),
+                    theme.px(999f), theme.px(3f))
             }
             if (focused) callbacks.onChromeFocused()
         })
@@ -416,8 +422,9 @@ private fun navIcon(res: Int, desc: String, action: () -> Unit): View {
                 focusPlate.background = Views.ring(theme.focusRingColor, theme.px(999f), theme.px(2f))
             }
             if (focused) callbacks.onChromeFocused()
+            // The hover veil under a chrome glyph is the pack's own raised surface, not a fixed wash.
             hit.background = if (focused) Views.rounded(
-                Color.argb(42, 255, 255, 255), theme.px(999f)
+                theme.colorOr("btnGrey", Color.argb(42, 255, 255, 255)), theme.px(999f)
             ) else null
         })
     hit.layoutParams = LinearLayout.LayoutParams(target, target).apply {

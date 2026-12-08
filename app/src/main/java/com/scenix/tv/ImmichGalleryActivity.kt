@@ -85,7 +85,11 @@ class ImmichGalleryActivity : Activity() {
         idle = mode == IDLE
         preview = mode == PREVIEW
         if (idle || preview) {
-            setContentView(FrameLayout(this).apply { setBackgroundColor(Color.BLACK) })
+            // The stage takes the pack's own backdrop, so a pack that tints its cinema tints this too;
+            // black stays the fallback wherever a pack names nothing.
+            setContentView(FrameLayout(this).apply {
+                setBackgroundColor(app.theme.colorOr("stageBackdrop", Color.BLACK))
+            })
             showScreensaver()
         } else loadGallery()
     }
@@ -116,6 +120,20 @@ class ImmichGalleryActivity : Activity() {
         return column
     }
 
+    /**
+     * Say what the page is doing, in writing and in speech.
+     *
+     * The note under the title is the only thing on this screen that changes while a gallery loads,
+     * fails or empties; a viewer on TalkBack otherwise hears the page go quiet with no word about what
+     * happened. Polite, so an announcement never interrupts a sentence already being read, and a whole
+     * sentence rather than a code, because that is what is heard.
+     */
+    private fun say(text: String) {
+        state.accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        state.accessibilityStateDescription = text
+        state.text = text
+    }
+
     private fun loadGallery() {
         ++revision
         releaseMedia()
@@ -139,7 +157,7 @@ class ImmichGalleryActivity : Activity() {
         }
         albums = emptyList()
         renderAlbums()
-        state.text = "Loading albums…"
+        say("Loading albums…")
         val token = ++revision
         val config = cfg
         io.execute {
@@ -147,9 +165,9 @@ class ImmichGalleryActivity : Activity() {
             onResult(token) {
                 albums = answer.value.orEmpty().filter { it.id in config.galleryAlbumIds }
                 renderAlbums()
-                state.text = answer.message().ifBlank {
+                say(answer.message().ifBlank {
                     if (albums.isEmpty()) "The selected album is unavailable." else ""
-                }
+                })
             }
         }
     }
@@ -183,7 +201,7 @@ class ImmichGalleryActivity : Activity() {
         loadingPage = true
         val cursor = nextPage
         val column = if (cursor == null) surface(contentsTitle, gallerySettings = true) else null
-        state.text = "Loading photos and videos…"
+        say("Loading photos and videos…")
         val token = ++revision
         val config = cfg
         val albumId = selectedAlbumId
@@ -193,7 +211,7 @@ class ImmichGalleryActivity : Activity() {
                 loadingPage = false
                 val result = answer.value
                 if (result == null) {
-                    if (column == null) state.text = answer.message()
+                    if (column == null) say(answer.message())
                     else message(column, answer.message(), "Try again", ::loadContentsPage)
                     return@onResult
                 }
@@ -325,7 +343,7 @@ class ImmichGalleryActivity : Activity() {
     private fun showScreensaver() {
         if (!cfg.screensaverOpen) { finish(); return }
         val column = if (preview) surface("Screensaver preview") else null
-        if (column != null) state.text = "Loading the selected source…"
+        if (column != null) say("Loading the selected source…")
         val config = cfg
         val token = ++revision
         io.execute {
@@ -370,14 +388,19 @@ class ImmichGalleryActivity : Activity() {
     private fun mediaSurface(mode: Page) {
         page = mode
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        val stage = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
+        // The stage and its control strip take the pack's own backdrop and scrim: a pack that tints
+        // its cinema, or lightens the veil over footage, changes here too. Today's values are the
+        // fallbacks, so a pack that names nothing sees exactly what it saw before.
+        val stage = FrameLayout(this).apply {
+            setBackgroundColor(app.theme.colorOr("stageBackdrop", Color.BLACK))
+        }
         mediaHost = FrameLayout(this)
         stage.addView(mediaHost, FrameLayout.LayoutParams(-1, -1))
         if (mode == Page.VIEWER) {
             strip = LinearLayout(this).apply {
                 gravity = Gravity.CENTER
                 orientation = LinearLayout.HORIZONTAL
-                setBackgroundColor(Color.argb(160, 0, 0, 0))
+                setBackgroundColor(app.theme.colorOr("scrim", Color.argb(160, 0, 0, 0)))
                 setPadding(app.theme.gutter, app.theme.px(12f), app.theme.gutter, app.theme.px(12f))
             }
             stage.addView(strip, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))

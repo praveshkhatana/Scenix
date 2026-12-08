@@ -1,12 +1,14 @@
 package com.scenix.tv.core
 
 import android.app.Activity
+import android.graphics.Color
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.widget.LinearLayout
 import android.widget.TextView
+import kotlin.math.abs
 
 /**
  * The app's letter pad: the grid of A–Z plates every search surface in Scenix is built from.
@@ -38,6 +40,37 @@ class LetterPad(
 
     /** Text standing on the pack's wall — the same token rule every wall-borne label uses. */
     private val ink get() = app.theme.colorOr("wallInk", app.theme.ink)
+
+    /**
+     * The colour a focused key's letter is read in.
+     *
+     * `keyFocusInk` is named by no shipped pack, so the fallback is what the viewer actually sees: the
+     * plate under a focused key is the pack's own ink, and the letter takes whichever partner
+     * separates from it — the pack's wall when the wall already contrasts, otherwise the far end of
+     * the palette. Trusting the wall blindly is what made the focused letter vanish on a light pack,
+     * where the wall and the ink are the same lightness.
+     */
+    private fun inkFor(fill: Int): Int = app.theme.colorOr("keyFocusInk", legibleOn(fill))
+
+    /** Whichever partner reads on [fill]: the wall when it separates, else black or white by lightness. */
+    private fun legibleOn(fill: Int): Int {
+        val wall = app.theme.bg
+        if (separation(fill, wall) >= 0.45) return wall
+        return if (luminance(fill) < 0.5) Color.WHITE else Color.BLACK
+    }
+
+    /** How far apart two opaque colours sit on the lightness scale: 0.0 identical, 1.0 opposite. */
+    private fun separation(a: Int, b: Int): Double = abs(luminance(a) - luminance(b))
+
+    /** Relative luminance of an opaque colour, 0.0 black to 1.0 white. */
+    private fun luminance(color: Int): Double {
+        val r = Color.red(color) / 255.0
+        val g = Color.green(color) / 255.0
+        val b = Color.blue(color) / 255.0
+        // sRGB weights. A perceptual approximation is enough to choose a legible partner; this is not
+        // a colour-managed contrast calculation and does not need to be one.
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b
+    }
 
     /** The column of rows. Hosts place it and give it their own padding. */
     val root: LinearLayout = LinearLayout(activity).apply {
@@ -139,12 +172,9 @@ class LetterPad(
                 // Large, stable light plate: on a TV a focused key must be visible from across
                 // the room, without the layout shift produced by the old lift-only focus.
                 fun paintKey(focused: Boolean) {
-                    key.background = Views.rounded(
-                        if (focused) app.theme.ink else app.theme.surface2,
-                        app.theme.radius("key", 10f),
-                    )
-                    key.setTextColor(if (focused)
-                        app.theme.colorOr("keyFocusInk", app.theme.bg) else ink)
+                    val fill = if (focused) app.theme.ink else app.theme.surface2
+                    key.background = Views.rounded(fill, app.theme.radius("key", 10f))
+                    key.setTextColor(if (focused) inkFor(fill) else ink)
                 }
                 paintKey(false)
                 // The key carries the pack's own halo focus — the same control ring the stage

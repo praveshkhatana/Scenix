@@ -2,6 +2,7 @@ package com.scenix.tv.core
 
 import android.app.Activity
 import android.graphics.Color
+import android.graphics.Rect
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -44,7 +45,14 @@ class LeftRail(
     data class Door(val label: String, val iconRes: Int, val route: String, val gate: String? = null)
 
     private val theme = app.theme
-    private val width = theme.px(340f)
+    /**
+     * The rail's width is the pack's own panel measurement, not a constant invented here: every
+     * shipped pack already publishes `panel.width` for exactly this furniture, and a hard-coded
+     * 340 forced a narrower rail than the pack designed for. [theme.px] scales it the same way
+     * every other packed length is scaled, and 340 stays as the fallback for a pack that names
+     * nothing — the rail is then exactly as wide as it always was.
+     */
+    private val width = theme.px(theme.token("panel", "width", 340.0).toFloat())
     private val scrim: View
     private val panel: LinearLayout
     private val entryColumn: LinearLayout
@@ -62,7 +70,9 @@ class LeftRail(
         isFocusable = false
 
         scrim = View(activity).apply {
-            setBackgroundColor(Color.argb(170, 0, 0, 0))
+            // The pack's own dim. Black at the historic alpha is the fallback, so a pack that names
+            // no `scrim` wears exactly what it wears today; one that does dims in its own colour.
+            setBackgroundColor(theme.colorOr("scrim", Color.argb(170, 0, 0, 0)))
             visibility = View.GONE
             isClickable = true
             setOnClickListener { close() }
@@ -73,7 +83,10 @@ class LeftRail(
 
         panel = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.argb(245, 9, 10, 14))
+            // The plate the rows stand on. An ink scrim is the right token here rather than
+            // `panelScrim`: the row labels read the pack's `railInk`, and a light pack plate would
+            // put near-white labels on a near-white wall.
+            setBackgroundColor(theme.colorOr("scrimInk", Color.argb(245, 9, 10, 14)))
             setPadding(theme.px(24f), theme.px(26f), theme.px(18f), theme.px(24f))
             visibility = View.GONE
             translationX = -width.toFloat()
@@ -139,6 +152,15 @@ class LeftRail(
 
     fun open(section: String) {
         if (isOpen) return
+        // A rail with no destinations has no row to stand on. Putting the scrim over the page anyway
+        // would dim the content behind a curtain with nothing on it, and the viewer's next press would
+        // land on a tile they cannot see. Say nothing and leave the page exactly as it was.
+        if (rows.isEmpty()) {
+            openedSection = null
+            scrim.visibility = View.GONE
+            panel.visibility = View.GONE
+            return
+        }
         isOpen = true
         openedSection = section
         returnFocus = activity.currentFocus
@@ -159,31 +181,87 @@ class LeftRail(
         panel.animate().translationX(-width.toFloat()).setDuration(160L).withEndAction {
             if (!isOpen) panel.visibility = View.GONE
         }.start()
-        returnFocus?.takeIf { it.isAttachedToWindow }?.requestFocus()
+        restoreFocus()
+    }
+
+    /**
+     * Hand the remote back to wherever the viewer stood.
+     *
+     * The tile the rail opened over is the right answer, but it can be gone by the time the door
+     * shuts: a refresh recycled it, or the page it lived on was replaced underneath. A focus request
+     * on a detached view lands nowhere and says nothing, which leaves the next press on nothing at
+     * all. When that happens the content root's first focusable stop takes focus instead, so the
+     * viewer is never left holding a remote with no ring on the screen.
+     */
+    private fun restoreFocus() {
+        val back = returnFocus
         returnFocus = null
+        if (back != null && back.isAttachedToWindow && back.isVisible && back.requestFocus()) return
+        firstFocusable(contentRoot())?.requestFocus()
+    }
+
+    /** The activity's own content root — the page the rail was raised over. */
+    private fun contentRoot(): ViewGroup? = activity.findViewById<ViewGroup>(android.R.id.content)
+
+    /**
+     * The first stop under [group] that can actually take focus, in draw order. The rail itself is
+     * skipped: its own rows are the thing that is closing, not somewhere to return to.
+     */
+    private fun firstFocusable(group: ViewGroup?): View? {
+        group ?: return null
+        for (i in 0 until group.childCount) {
+            val child = group.getChildAt(i)
+            if (child === this || child.visibility != View.VISIBLE) continue
+            if (child.isFocusable && child.isEnabled) return child
+            (child as? ViewGroup)?.let { nested -> firstFocusable(nested)?.let { return it } }
+        }
+        return null
     }
 
     fun move(delta: Int) {
         if (rows.isEmpty()) return
         val at = rows.indexOfFirst { it.isFocused }
-        val next = if (at < 0) 0 else (at + delta).coerceIn(0, rows.lastIndex)
-        rows.getOrNull(next)?.requestFocus()
+        // Wrap at the ends rather than stick. A rail that stops answering at its last destination
+        // reads as a dead remote, and the destinations are a loop: Home is under the last row just
+        // as the last row is under Home.
+        val next = if (at < 0) 0 else ((at + delta) % rows.size + rows.size) % rows.size
+        val row = rows[next] ?: return
+        row.requestFocus()
+        // Keep the chosen row inside the panel's viewport. A household with more destinations than
+        // fit scrolls the column, and a ring on a row that has scrolled out of sight is a ring the
+        // viewer cannot see — the same rule every other scrolling surface in the app follows.
+        row.requestRectangleOnScreen(Rect(0, 0, row.width, row.height))
     }
 
     /**
      * While the door is open the D-pad belongs to the door. Without this, LEFT/RIGHT ran Android's
      * default focus search THROUGH the scrim onto the dimmed tiles behind — the page changed under
-     * a half-looked-at menu and the rail was left stranded. UP/DOWN walk the destinations and hold
+     * a half-looked-at menu and the rail was left stranded. UP/DOWN walk the destinations and wrap
      * at the ends; LEFT holds at the screen edge; RIGHT exits through the same door it came in,
-     * handing focus back to the tile the viewer stood on. OK still activates the row itself.
+     * handing focus back to the tile the viewer stood on.
+     *
+     * OK is answered here too, and only here. The rail's rows carry the same down-activation engine
+     * as every other control in the app (core/Focus.kt): a press decides on its DOWN and spends its
+     * release. Acting in both places — the row's engine and this handler — fires the destination
+     * twice, and letting the release fall through hands it to whatever screen the click just opened.
+     * So the whole press is taken here: one activation on the down, the matching release swallowed.
      */
     override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
-        if (isOpen && event.action == android.view.KeyEvent.ACTION_DOWN) {
-            when (event.keyCode) {
-                android.view.KeyEvent.KEYCODE_DPAD_UP -> { move(-1); return true }
-                android.view.KeyEvent.KEYCODE_DPAD_DOWN -> { move(1); return true }
-                android.view.KeyEvent.KEYCODE_DPAD_LEFT -> return true
-                android.view.KeyEvent.KEYCODE_DPAD_RIGHT -> { close(); return true }
+        if (!isOpen) return super.dispatchKeyEvent(event)
+        val down = event.action == android.view.KeyEvent.ACTION_DOWN
+        when (event.keyCode) {
+            android.view.KeyEvent.KEYCODE_DPAD_UP -> { if (down) move(-1); return true }
+            android.view.KeyEvent.KEYCODE_DPAD_DOWN -> { if (down) move(1); return true }
+            android.view.KeyEvent.KEYCODE_DPAD_LEFT -> return true
+            android.view.KeyEvent.KEYCODE_DPAD_RIGHT -> { if (down) close(); return true }
+            android.view.KeyEvent.KEYCODE_DPAD_CENTER,
+            android.view.KeyEvent.KEYCODE_ENTER,
+            android.view.KeyEvent.KEYCODE_NUMPAD_ENTER,
+            android.view.KeyEvent.KEYCODE_SPACE -> {
+                if (!down) return true      // the release of a press this door already answered
+                val row = focusedRow() ?: return super.dispatchKeyEvent(event)
+                row.performClick()
+                return true
             }
         }
         return super.dispatchKeyEvent(event)

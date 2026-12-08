@@ -214,13 +214,41 @@ class TextEntryActivity : Activity() {
 
     private fun button(label: String, action: () -> Unit): TextView {
         val b = Views.text(app, "li", 22f, app.theme.ink, label, bold = true, gravity = Gravity.CENTER)
-        b.background = Views.rounded(app.theme.surface2, app.theme.px(9f))
+        b.background = Views.rounded(buttonFill(), app.theme.px(9f))
         b.isFocusable = true
         b.isClickable = true
         b.setOnClickListener { action() }
         Focus.attach(b, b, app, app.theme.px(9f), scale = false, elevate = false)
         return b
     }
+
+    /**
+     * The plate a button is drawn on.
+     *
+     * `listFill` is the surface grade this app already uses for anything that has to sit apart from
+     * the page — the list-row fill — so a button takes it wherever the pack names one. Where the pack
+     * does not, the old `surface2` over `bg` measured a 1.04 contrast: the button lay on the page and
+     * was invisible on it. The fallback therefore pushes the pack's own wall far enough from itself to
+     * read as a control, which keeps every shipped pack — including the two that publish no
+     * `listFill` — showing a button rather than a rumour of one.
+     */
+    private fun buttonFill(): Int = app.theme.colorOr("listFill", apart(app.theme.bg))
+
+    /** [against] pushed toward the far end of the palette until it separates from itself. */
+    private fun apart(against: Int): Int {
+        val toward = if (lightness(against) < 0.5) Color.WHITE else Color.BLACK
+        val amount = 0.22f
+        return Color.argb(
+            Color.alpha(against),
+            Math.round(Color.red(against) + (Color.red(toward) - Color.red(against)) * amount),
+            Math.round(Color.green(against) + (Color.green(toward) - Color.green(against)) * amount),
+            Math.round(Color.blue(against) + (Color.blue(toward) - Color.blue(against)) * amount),
+        )
+    }
+
+    /** Relative lightness of an opaque colour: 0.0 black, 1.0 white. */
+    private fun lightness(color: Int): Double =
+        (0.2126 * Color.red(color) + 0.7152 * Color.green(color) + 0.0722 * Color.blue(color)) / 255.0
 
     private fun save() {
         val text = field.text?.toString().orEmpty().trim()

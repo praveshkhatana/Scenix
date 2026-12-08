@@ -37,6 +37,10 @@ object ProfileAvatar {
             outlineProvider = object : ViewOutlineProvider() {
                 override fun getOutline(v: View, outline: Outline) = outline.setOval(0, 0, v.width, v.height)
             }
+            // The face is the identity and the identity is a name. Muting both halves left a TalkBack
+            // viewer on "Who's watching?" hearing nothing at all: the initial and the photograph say
+            // the same thing twice, so the frame says it once, as the person it belongs to.
+            contentDescription = describe(name, kids)
         }
         val initial = Views.text(app, "avatarText", 64f, app.theme.ink, name.trim().take(1).uppercase().ifBlank { "?" },
             bold = true, gravity = Gravity.CENTER).apply {
@@ -55,5 +59,15 @@ object ProfileAvatar {
             }
         }
         return frame
+    }
+
+    /**
+     * The face named as a person, because that is what a viewer choosing a profile is choosing. A
+     * nameless profile still has to be choosable, so the blank case names itself rather than reading
+     * as an empty string.
+     */
+    private fun describe(name: String, kids: Boolean): String {
+        val who = name.trim().ifBlank { "Unnamed profile" }
+        return if (kids) "$who, kid profile" else "$who, person"
     }
 }

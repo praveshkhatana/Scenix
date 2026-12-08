@@ -69,15 +69,35 @@ class BrowseActivity : Activity() {
     /**
      * The pack's answer to an empty or failed shelf (owner ruling: a bare line of text on the
      * wall reads as a bug, not a state). A frost plate stands in the middle of the page — glyph,
-     * what happened, and a focusable Try again that re-runs the load. Non-glass packs keep the
-     * plain status line, which is their language.
+     * what happened, and a focusable Try again that re-runs the load. A pack that publishes no
+     * surface of its own keeps the plain status line, which is its language.
      */
     private var emptyOverlay: View? = null
     /** The quiet centred line a section with no titles shows instead of the hub's refusal text. */
     private var sectionEmpty: View? = null
 
-    private fun isGlassPack(): Boolean =
-        app.theme.homeLayout.hero == HomeLayoutSpec.Hero.GLASS_CARDS
+    /** Surfaces a plate may be drawn from; the first one a pack publishes is its own material. */
+    private val plateSurfaces = listOf("gatePlate", "glassSurface", "frostSurface", "panelScrim")
+
+    /** Never a colour a pack names, so a miss can be told apart from a real value. */
+    private val plateProbe = Color.MAGENTA
+
+    /**
+     * Whether this pack can carry a plate in the middle of the page.
+     *
+     * The polished empty state is a frost plate: it draws its rim, its disc and its wall ink from the
+     * pack and falls back to neutrals wherever a pack names nothing, so any pack that publishes one
+     * surface of its own can carry it. Gating on `hero == GLASS_CARDS` instead meant no shipped pack
+     * satisfied the test, so the polished answer was invisible in all five themes — the plate existed
+     * and never appeared. Probing for a surface token lets a pack opt in by publishing the material it
+     * already uses; a pack that publishes none of them keeps the plain status line.
+     *
+     * `Theme.colors` is private and exposes no presence accessor, so the only honest test is
+     * `colorOr` against a sentinel no pack can accidentally name.
+     */
+    private fun canDrawPlate(): Boolean =
+        app.theme.homeLayout.hero == HomeLayoutSpec.Hero.GLASS_CARDS ||
+            plateSurfaces.any { app.theme.colorOr(it, plateProbe) != plateProbe }
 
     private fun showEmpty(title: String, sub: String) {
         hideEmpty()
@@ -113,7 +133,7 @@ class BrowseActivity : Activity() {
         status.visibility = View.GONE
         val copies = if (section == "series") "series" else "films"
         val sub = "This profile holds no $copies yet. Another section still has titles."
-        if (isGlassPack()) {
+        if (canDrawPlate()) {
             showEmpty("Nothing in this section yet", sub)
             return
         }
@@ -889,16 +909,34 @@ class BrowseActivity : Activity() {
      * Auto-update, quietly: with the Settings switch on, the shell asks the project's GitHub
      * releases at most once a day. Finding a build is the app's job; installing it is always the
      * person's — the dialog offers, Android's installer confirms. (core/Updates.kt)
+     *
+     * The day's stamp is written only once the check has an answer. Stamping before the call meant a
+     * failed check spent the whole day's allowance and left the page believing nothing had been
+     * asked; a failure is now logged and shown, so a silent boot check stays silent only when it
+     * actually succeeded.
      */
     private fun maybeCheckUpdate() {
         val local = (application as ScenixApp).prefs
         if (!local.autoUpdate()) return
         val now = System.currentTimeMillis()
         if (now - local.lastUpdateCheck() < 20L * 3600_000L) return
-        local.setLastUpdateCheck(now)
-        Updates.check(this) { rel, _ ->
-            if (rel == null || isFinishing || isDestroyed) return@check
-            runOnUiThread { Updates.offer(this, rel) }
+        Updates.check(this) { rel, error ->
+            if (isFinishing || isDestroyed) return@check
+            val failed = error != null
+            // Only a check that got an answer earns the day. An update found is worth stamping too —
+            // the offer follows either way — so the stamp rides on "the check ran", not on "it agreed".
+            if (!failed) local.setLastUpdateCheck(System.currentTimeMillis())
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                if (failed) {
+                    Log.w(TAG, "update-check failed: $error")
+                    android.widget.Toast.makeText(
+                        this, "Update check failed: $error", android.widget.Toast.LENGTH_LONG,
+                    ).show()
+                }
+                val release = rel
+                if (release != null) Updates.offer(this, release)
+            }
         }
     }
 
@@ -1568,7 +1606,7 @@ class BrowseActivity : Activity() {
             showSectionEmpty()
             return
         }
-        if (isGlassPack()) {
+        if (canDrawPlate()) {
             status.visibility = View.GONE
             showEmpty("The hub is not answering",
                 error ?: "Check that the hub is awake, then try again.")

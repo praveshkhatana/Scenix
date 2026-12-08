@@ -968,7 +968,11 @@ class TubeSeekLine(context: Context, private val accent: Int) : View(context) {
     var targetMs = -1L
     var targetFraction = 0f
 
-    private val track = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(0x4D, 255, 255, 255) }
+    // The unfilmed part of the bar is the pack's own track colour, so a pack tunes its scrubber with
+    // the same token it uses everywhere else. Today's translucent white is the fallback.
+    private val track = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = theme3.colorOr("track", Color.argb(0x4D, 255, 255, 255))
+    }
     private val buf = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(0x99, 255, 255, 255) }
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = accent }
     private val knob = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = accent }

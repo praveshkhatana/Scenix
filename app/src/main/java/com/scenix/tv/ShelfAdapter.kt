@@ -377,7 +377,9 @@ internal class ShelfAdapter(
                 // A black cradle keeps the white marker legible even over a bright poster;
                 // this is state, not another card outline, so it cannot be mistaken for focus.
                 LayerDrawable(arrayOf(
-                    Views.rounded(Color.argb(205, 0, 0, 0), theme.px(999f)),
+                    // The cradle under the marker is the pack's deepest veil, so the marker stays
+                    // legible on a bright poster whatever the pack's own cinema tint is.
+                    Views.rounded(theme.colorOr("scrimInk", Color.argb(205, 0, 0, 0)), theme.px(999f)),
                     Views.rounded(Color.WHITE, theme.px(999f)),
                 )).apply {
                     val side = theme.px(11f)
@@ -1027,7 +1029,8 @@ internal class ShelfAdapter(
         num.maxLines = 2
         num.setPadding(theme.px(16f), 0, theme.px(16f), 0)
         num.paint.style = android.graphics.Paint.Style.FILL
-        num.setShadowLayer(theme.px(10f).toFloat(), 0f, theme.px(2f).toFloat(), Color.argb(160, 0, 0, 0))
+        num.setShadowLayer(theme.px(10f).toFloat(), 0f, theme.px(2f).toFloat(),
+            theme.colorOr("scrim", Color.argb(160, 0, 0, 0)))
         num.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, cardH * 0.22f)
         num.layoutParams = FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, cardH
