@@ -516,128 +516,6 @@
 }
 
 /* Liquid Glass: a soft wall, quiet central nav pill, unequal specular plates and frost shelf jumps. */
-:root[data-web-pack="curated"][data-theme="scenix-glass"] body {
-  background:
-    radial-gradient(ellipse at 8% 72%, color-mix(in srgb, var(--theme-color-wall-b, var(--bg)) 68%, transparent), transparent 42%),
-    radial-gradient(ellipse at 88% 8%, color-mix(in srgb, var(--theme-color-wall-a, var(--surface)) 72%, transparent), transparent 46%),
-    linear-gradient(135deg, var(--theme-color-wall-a, var(--surface)), var(--theme-color-wall-b, var(--bg)));
-}
-:root[data-web-pack="curated"][data-theme="scenix-glass"] .screen.home {
-  background:
-    radial-gradient(ellipse at 11% 68%, color-mix(in srgb, var(--theme-color-wall-b, var(--bg)) 42%, transparent), transparent 36%),
-    radial-gradient(ellipse at 96% 12%, color-mix(in srgb, var(--theme-color-wall-a, var(--surface)) 26%, transparent), transparent 32%),
-    linear-gradient(135deg, var(--theme-color-wall-a, var(--surface)), var(--theme-color-wall-b, var(--bg)));
-}
-:root[data-web-pack="curated"][data-theme="scenix-glass"] .nav {
-  top: calc(16px * var(--s));
-  height: var(--theme-space-nav-band, var(--nav-h));
-  padding: 0 var(--gutter);
-  background: transparent;
-}
-:root[data-web-pack="curated"][data-theme="scenix-glass"] .nav.solid { background: var(--theme-color-scrim, var(--surface)); }
-:root[data-web-pack="curated"][data-theme="scenix-glass"] .nav .brand { color: var(--theme-color-ink-on-wall, var(--ink1)); z-index: 1; }
-:root[data-web-pack="curated"][data-theme="scenix-glass"] .nav-items {
-  position: absolute;
-  left: 50%;
-  transform: translateX(-50%);
-  gap: calc(2px * var(--s));
-  max-width: min(calc(760px * var(--s)), 64vw);
-  padding: calc(4px * var(--s));
-  border: calc(1px * var(--s)) solid var(--theme-color-glass-rim, var(--line));
-  border-radius: 999px;
-  background: var(--theme-color-pill, var(--surface));
-  box-shadow: inset 0 calc(1px * var(--s)) var(--theme-color-sheen-top, var(--surface2)),
-              0 calc(8px * var(--s)) calc(26px * var(--s)) color-mix(in srgb, var(--theme-color-scrim, var(--surface)) 24%, transparent);
-}
-:root[data-web-pack="curated"][data-theme="scenix-glass"] .nav .avatar-chip {
-  position: fixed;
-  top: calc(28px * var(--s));
-  right: var(--gutter);
-  width: calc(48px * var(--s));
-  height: calc(48px * var(--s));
-  border-radius: 50%;
-  border: calc(1px * var(--s)) solid var(--theme-color-glass-rim, var(--line));
-  background: var(--theme-color-profile-pill, var(--surface));
-  box-shadow: inset 0 calc(1px * var(--s)) var(--theme-color-sheen-top, var(--surface2));
-}
-:root[data-web-pack="curated"][data-theme="scenix-glass"] .nav-item {
-  padding: calc(10px * var(--s)) calc(15px * var(--s));
-  border-radius: 999px;
-  color: var(--theme-color-pill-ink, var(--ink2));
-  font-size: min(var(--t-nav), 18px);
-}
-:root[data-web-pack="curated"][data-theme="scenix-glass"] .nav-item.on { color: var(--theme-color-seg-ink, var(--ink1)); background: var(--theme-color-pill-active, var(--surface2)); }
-:root[data-web-pack="curated"][data-theme="scenix-glass"] .nav-item.foc,
-:root[data-web-pack="curated"][data-theme="scenix-glass"] .nav .brand.foc,
-:root[data-web-pack="curated"][data-theme="scenix-glass"] .nav .avatar-chip.foc {
-  box-shadow: 0 0 0 calc(2px * var(--s)) var(--theme-color-focus-ring, var(--focus-ring)),
-              0 0 calc(18px * var(--s)) color-mix(in srgb, var(--focus-color) 58%, transparent);
-}
-:root[data-web-pack="curated"][data-theme="scenix-glass"] .feature-hero {
-  height: var(--theme-space-hero-height, calc(397px * var(--s)));
-  grid-template-columns: 7fr 10fr;
-  gap: var(--theme-space-hero-gap, calc(20px * var(--s)));
-  margin: calc(116px * var(--s)) var(--gutter) 0;
-}
-:root[data-web-pack="curated"][data-theme="scenix-glass"] .feature-card {
-  border: calc(1px * var(--s)) solid var(--theme-color-glass-rim, var(--line));
-  border-radius: var(--theme-radius-hero, calc(34px * var(--s)));
-  background: linear-gradient(135deg, var(--theme-color-card-tint-a, var(--surface)), var(--theme-color-card-tint-b, var(--surface2)));
-  box-shadow: inset 0 calc(1px * var(--s)) var(--theme-color-sheen-top, var(--surface2)),
-              inset 0 0 calc(26px * var(--s)) color-mix(in srgb, var(--theme-color-sheen-top, var(--surface2)) 52%, transparent),
-              0 calc(10px * var(--s)) calc(28px * var(--s)) color-mix(in srgb, var(--theme-color-scrim, var(--surface)) 30%, transparent);
-}
-:root[data-web-pack="curated"][data-theme="scenix-glass"] .feature-card:nth-child(2) {
-  background: linear-gradient(135deg, var(--theme-color-card-glass-a, var(--surface2)), var(--theme-color-card-glass-b, var(--surface)));
-}
-:root[data-web-pack="curated"][data-theme="scenix-glass"] .feature-card::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  pointer-events: none;
-  background: linear-gradient(110deg, var(--theme-color-sheen-top, var(--surface2)), transparent 35%, color-mix(in srgb, var(--theme-color-sheen-top, var(--surface2)) 66%, transparent) 100%);
-}
-:root[data-web-pack="curated"][data-theme="scenix-glass"] .feature-card:nth-child(1) .feature-wash {
-  background: linear-gradient(90deg, var(--theme-color-hero-wash-deep, var(--surface)) 0%, var(--theme-color-hero-scrim, var(--scrim)) 50%, transparent 88%);
-}
-:root[data-web-pack="curated"][data-theme="scenix-glass"] .feature-card:nth-child(2) .feature-wash {
-  background: linear-gradient(90deg, var(--theme-color-hero-wash-light, var(--surface2)) 0%, color-mix(in srgb, var(--theme-color-hero-wash-light, var(--surface2)) 24%, transparent) 54%, transparent 90%);
-}
-:root[data-web-pack="curated"][data-theme="scenix-glass"] .feature-copy { top: calc(32px * var(--s)); left: calc(34px * var(--s)); color: var(--theme-color-ink-on-card, var(--ink1)); }
-:root[data-web-pack="curated"][data-theme="scenix-glass"] .feature-meta { color: var(--theme-color-ink-on-wall-muted, var(--ink2)); }
-:root[data-web-pack="curated"][data-theme="scenix-glass"] .feature-play { left: calc(30px * var(--s)); bottom: calc(26px * var(--s)); color: var(--theme-color-ink-on-card, var(--ink1)); }
-:root[data-web-pack="curated"][data-theme="scenix-glass"] .feature-play-disc { background: var(--theme-color-play-disc, var(--surface)); border: calc(1px * var(--s)) solid var(--theme-color-glass-rim, var(--line)); }
-:root[data-web-pack="curated"][data-theme="scenix-glass"] .feature-card.foc {
-  transform: scale(var(--focus-scale));
-  box-shadow: 0 0 0 calc(2px * var(--s)) var(--focus-color), 0 0 calc(32px * var(--s)) color-mix(in srgb, var(--focus-color) 82%, transparent),
-              inset 0 calc(1px * var(--s)) var(--theme-color-sheen-top, var(--surface2)), 0 calc(16px * var(--s)) calc(34px * var(--s)) color-mix(in srgb, var(--theme-color-scrim, var(--surface)) 42%, transparent);
-}
-:root[data-web-pack="curated"][data-theme="scenix-glass"] .home-chips { padding-top: calc(38px * var(--s)); }
-:root[data-web-pack="curated"][data-theme="scenix-glass"] .home-chip {
-  min-height: var(--theme-space-chip-height, calc(68px * var(--s)));
-  color: var(--theme-color-ink-on-wall, var(--ink1));
-  border: calc(1px * var(--s)) solid var(--theme-color-glass-rim, var(--line));
-  background: var(--theme-color-chip-fill, var(--surface2));
-  box-shadow: inset 0 calc(1px * var(--s)) var(--theme-color-sheen-top, var(--surface2)),
-              0 calc(6px * var(--s)) calc(12px * var(--s)) color-mix(in srgb, var(--theme-color-scrim, var(--surface)) 24%, transparent);
-}
-:root[data-web-pack="curated"][data-theme="scenix-glass"] .home-chip.foc {
-  transform: scale(1.03);
-  color: var(--theme-color-ink-on-wall, var(--ink1));
-  background: var(--theme-color-chip-fill-active, var(--surface2));
-  box-shadow: 0 0 0 calc(2px * var(--s)) var(--focus-color), 0 0 calc(22px * var(--s)) color-mix(in srgb, var(--focus-color) 72%, transparent), inset 0 calc(1px * var(--s)) var(--theme-color-sheen-top, var(--surface2));
-}
-:root[data-web-pack="curated"][data-theme="scenix-glass"] .rows.pulled { margin-top: var(--theme-space-rail-top-gap, calc(64px * var(--s))); }
-:root[data-web-pack="curated"][data-theme="scenix-glass"] .row > h3 { color: var(--theme-color-row-ink, var(--ink1)); }
-:root[data-web-pack="curated"][data-theme="scenix-glass"] .cards.poster {
-  --card-w: var(--theme-space-poster-width, calc(283px * var(--s)));
-  --card-h: var(--theme-space-poster-height, calc(397px * var(--s)));
-  --gap: var(--theme-space-poster-gap, calc(21px * var(--s)));
-}
-:root[data-web-pack="curated"][data-theme="scenix-glass"] .cards .card .art { border-radius: var(--theme-radius-card, calc(21px * var(--s))); border-color: var(--theme-color-glass-rim, var(--line)); box-shadow: inset 0 calc(1px * var(--s)) var(--theme-color-sheen-top, var(--surface2)), 0 calc(8px * var(--s)) calc(20px * var(--s)) color-mix(in srgb, var(--theme-color-scrim, var(--surface)) 42%, transparent); }
-:root[data-web-pack="curated"][data-theme="scenix-glass"] .card .ctitle { color: var(--theme-color-caption-ink, var(--ink1)); text-shadow: none; }
-:root[data-web-pack="curated"][data-theme="scenix-glass"] .card.foc { box-shadow: 0 0 0 calc(2px * var(--s)) var(--focus-color), 0 0 calc(28px * var(--s)) color-mix(in srgb, var(--focus-color) 82%, transparent), 0 calc(14px * var(--s)) calc(28px * var(--s)) color-mix(in srgb, var(--theme-color-scrim, var(--surface)) 42%, transparent); }
 
 /* Kids: a true flat yellow sheet, black utility capsule and the pack's wide warm focus band. */
 :root[data-web-pack="curated"][data-theme="scenix-kids"] body,
@@ -891,13 +769,9 @@
 
 /* Browser widths below a TV canvas keep the authored hierarchy without letting controls overlap. */
 @media (max-width: 900px) {
-  :root[data-web-pack="curated"][data-theme="scenix-glass"] .nav-items,
   :root[data-web-pack="curated"][data-theme="scenix-kids"] .nav-items { max-width: calc(100vw - 168px); overflow-x: auto; }
-  :root[data-web-pack="curated"][data-theme="scenix-glass"] .nav-item,
   :root[data-web-pack="curated"][data-theme="scenix-kids"] .nav-item { flex: none; }
-  :root[data-web-pack="curated"][data-theme="scenix-glass"] .feature-hero,
   :root[data-web-pack="curated"][data-theme="scenix-kids"] .feature-hero { height: auto; min-height: 0; grid-template-columns: 1fr; }
-  :root[data-web-pack="curated"][data-theme="scenix-glass"] .feature-card,
   :root[data-web-pack="curated"][data-theme="scenix-kids"] .feature-card { min-height: min(48vw, calc(300px * var(--s))); }
   :root[data-web-pack="curated"][data-theme="scenix-ps5"] .billboard .bb { width: min(calc(620px * var(--s)), 72vw); }
   :root[data-web-pack="curated"][data-theme="scenix-ps5"] .bb-thumbs { bottom: calc(-1 * min(120px, 13vw)); }
@@ -906,20 +780,14 @@
 }
 
 @media (max-width: 620px) {
-  :root[data-web-pack="curated"][data-theme="scenix-glass"] .nav .brand,
   :root[data-web-pack="curated"][data-theme="scenix-kids"] .nav .brand { display: none; }
-  :root[data-web-pack="curated"][data-theme="scenix-glass"] .nav-items,
   :root[data-web-pack="curated"][data-theme="scenix-kids"] .nav-items { left: var(--gutter); right: calc(var(--gutter) + 52px); transform: none; max-width: none; }
-  :root[data-web-pack="curated"][data-theme="scenix-glass"] .feature-hero,
   :root[data-web-pack="curated"][data-theme="scenix-kids"] .feature-hero { margin-top: calc(108px * var(--s)); }
-  :root[data-web-pack="curated"][data-theme="scenix-glass"] .feature-copy,
   :root[data-web-pack="curated"][data-theme="scenix-kids"] .feature-copy { max-width: 68%; }
   /* At phone width the glass hero anchors both its verbs and its Play control to the bottom-left of one short
      band, so the Play disc lands on top of the trailer button and a thumb aiming for a clip starts playback.
      Play moves to the right-hand corner and the verbs keep a clear line of their own; nothing is hidden, both
      stay in the tab order and above the touch floor. */
-  :root[data-web-pack="curated"][data-theme="scenix-glass"] .feature-play { left: auto; right: calc(18px * var(--s)); }
-  :root[data-web-pack="curated"][data-theme="scenix-glass"] .feature-acts { padding-right: calc(96px * var(--s)); }
   :root[data-web-pack="curated"][data-theme="scenix-ps5"] .bb-thumbs { display: none; }
   :root[data-web-pack="curated"][data-theme="scenix-ps5"] .billboard .bb { bottom: calc(50px * var(--s)); }
   .screen.home[data-home-hero="focused-hub"] .home-billboard .bb-thumbs { display: none; }
@@ -1206,19 +1074,6 @@
 
   /* Glass: everything floats on a blurred scrim with a rim of light, so the strip is that scrim and the lit
      section is the pill-active surface with the glass ink — not a brand key. */
-  :root[data-web-pack="curated"][data-theme="scenix-glass"] .settings-rail {
-    background: color-mix(in srgb, var(--theme-color-scrim, var(--surface)) 82%, transparent);
-    border-bottom: calc(1px * var(--s)) solid var(--theme-color-glass-rim, var(--theme-color-list-stroke, var(--border)));
-    backdrop-filter: blur(24px); -webkit-backdrop-filter: blur(24px);
-  }
-  :root[data-web-pack="curated"][data-theme="scenix-glass"] .settings-rail .sitem {
-    background: var(--theme-color-glass-chip, var(--theme-color-chip-bg, transparent));
-    border-color: var(--theme-color-glass-line, transparent);
-  }
-  :root[data-web-pack="curated"][data-theme="scenix-glass"] .settings-rail .sitem.on {
-    background: var(--theme-color-pill-active, var(--surface2));
-    color: var(--theme-color-seg-ink, var(--ink1));
-  }
 }
 
 /* The focused detail surface uses the console's fact columns and separate action plate. */

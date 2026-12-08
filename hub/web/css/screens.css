@@ -848,10 +848,6 @@ body.booted .prows .mrow { animation: fadeIn 380ms ease backwards; animation-del
   --settings-tab-active-ink: var(--theme-color-stage-sheet, var(--bg));
   background: linear-gradient(var(--theme-color-stage-yellow, var(--bg)), var(--theme-color-stage-deep, var(--bg)));
 }
-.screen.settings[data-settings-family="glass"] {
-  --settings-tab-active: var(--theme-color-pill-active, var(--surface2));
-  --settings-tab-active-ink: var(--theme-color-seg-ink, var(--ink1));
-}
 .settings-shell {
   display: grid;
   grid-template-columns: minmax(0, min(30%, var(--theme-space-settings-rail-width, calc(396px * var(--s))))) minmax(0, 1fr);
@@ -921,12 +917,10 @@ body.booted .prows .mrow { animation: fadeIn 380ms ease backwards; animation-del
     padding: var(--theme-space-list-gap, calc(12px * var(--s))) var(--gutter) calc(60px * var(--s));
     scroll-padding: var(--theme-space-list-gap, calc(12px * var(--s)));
   }
-  .screen.settings[data-settings-family="apple"] .settings-rail,
-  .screen.settings[data-settings-family="glass"] .settings-rail {
+  .screen.settings[data-settings-family="apple"] .settings-rail {
     gap: calc(6px * var(--s));
   }
-  .screen.settings[data-settings-family="apple"] .settings-section,
-  .screen.settings[data-settings-family="glass"] .settings-section {
+  .screen.settings[data-settings-family="apple"] .settings-section {
     max-width: min(100%, calc(1080px * var(--s)));
   }
 }

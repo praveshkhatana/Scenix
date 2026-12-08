@@ -809,8 +809,12 @@ function askPin(profile, { reason = 'Enter your PIN', mode = 'verify', minLength
     // the one deliberate exception: the API contract allows 4–8 digits, so its shared pad shows the
     // full range and waits for OK rather than guessing which length an owner meant.
     const themedLength = Math.max(1, Math.round(Number(token('pin', 'length', 4)) || 4));
-    const lower = Number.isFinite(Number(minLength)) ? Math.max(1, Math.round(Number(minLength))) : themedLength;
-    const upper = Number.isFinite(Number(maxLength)) ? Math.max(lower, Math.round(Number(maxLength))) : lower;
+    /* null means "use the themed length". Number(null) is 0, which is finite, so a bare Number.isFinite test
+       turned every default askPin into a one-digit pad — the mobile "PIN accepts a single digit" bug. Null and
+       non-numbers must fall through to the theme; only an explicit bound may narrow the range. */
+    const bounded = (value) => value != null && Number.isFinite(Number(value));
+    const lower = bounded(minLength) ? Math.max(1, Math.round(Number(minLength))) : themedLength;
+    const upper = bounded(maxLength) ? Math.max(lower, Math.round(Number(maxLength))) : lower;
     const min = Math.min(lower, 12);
     const max = Math.min(Math.max(min, upper), 12);
     const variableLength = min !== max;
