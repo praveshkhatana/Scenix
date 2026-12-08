@@ -116,7 +116,10 @@ class Theme private constructor(
         // "good focus effect" the reference shows and our build lost (owner, 2026-11-03).
         val mult = focus.optDouble("glowAlpha", 1.0).toFloat().coerceAtLeast(0f)
         fun band(base: Int) = (base * mult).toInt().coerceIn(1, 255)
-        return intArrayOf(band(8), band(12), band(18))
+        // Raise the dark-pack default wash: 8/12/18 vanished against a near-black canvas, so a glow
+        // pack's headline focus read as a barely-there smudge. A visible outer-to-inner gradient
+        // keeps the legacy multiplier semantics (Glass dials one factor) intact.
+        return intArrayOf(band(24), band(40), band(64))
     }
 
     /**
