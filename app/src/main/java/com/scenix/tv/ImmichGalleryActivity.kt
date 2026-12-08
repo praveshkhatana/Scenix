@@ -130,7 +130,7 @@ class ImmichGalleryActivity : Activity() {
      */
     private fun say(text: String) {
         state.accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
-        state.accessibilityStateDescription = text
+        state.contentDescription = text
         state.text = text
     }
 

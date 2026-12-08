@@ -196,7 +196,7 @@ class LeftRail(
     private fun restoreFocus() {
         val back = returnFocus
         returnFocus = null
-        if (back != null && back.isAttachedToWindow && back.isVisible && back.requestFocus()) return
+        if (back != null && back.isAttachedToWindow && back.isShown && back.requestFocus()) return
         firstFocusable(contentRoot())?.requestFocus()
     }
 

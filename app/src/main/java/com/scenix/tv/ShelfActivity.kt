@@ -864,7 +864,7 @@ class ShelfActivity : Activity() {
      */
     private fun announceStatus(state: String) {
         status.accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
-        status.accessibilityStateDescription = state
+        status.contentDescription = state
     }
 
     /**

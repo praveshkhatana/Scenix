@@ -260,7 +260,7 @@ object TvKeypad {
             if (dir != 0) {
                 val current = keys.firstOrNull { it.isFocused }
                 val target = current?.focusSearch(dir)
-                if (target != null && contains(target)) {
+                if (target != null && keys.contains(target)) {
                     target.requestFocus()
                     return true
                 }
@@ -298,7 +298,11 @@ object TvKeypad {
         private fun inBand(key: View, from: View, horizontal: Boolean): Boolean {
             val slack = maxOf(if (horizontal) key.height else key.width,
                 if (horizontal) from.height else from.width) / 2
-            val delta = if (horizontal) abs(key.centerY - from.centerY) else abs(key.centerX - from.centerX)
+            val cy = (key.top + key.bottom) / 2f
+            val fy = (from.top + from.bottom) / 2f
+            val cx = (key.left + key.right) / 2f
+            val fx = (from.left + from.right) / 2f
+            val delta = if (horizontal) abs(cy - fy) else abs(cx - fx)
             return delta <= slack
         }
     }

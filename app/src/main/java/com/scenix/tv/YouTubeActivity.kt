@@ -1232,7 +1232,7 @@ class YouTubeActivity : Activity() {
             // Spoken as well as shown. The spinner and the skeleton row say nothing to a TalkBack
             // viewer, so the wait is announced while it happens rather than after it has ended.
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
-            accessibilityStateDescription = "Loading ScenixTube"
+            contentDescription = "Loading ScenixTube"
         }
         wait.addView(waiting, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
@@ -1318,7 +1318,7 @@ class YouTubeActivity : Activity() {
             // Polite, so an announcement never interrupts a sentence already being read, and the same
             // sentence as the state description, because that is what is heard.
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
-            accessibilityStateDescription = text
+            contentDescription = text
             visibility = if (text.isBlank()) View.GONE else View.VISIBLE
         }
     }
