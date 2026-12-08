@@ -8771,6 +8771,12 @@ async function handle(req, res) {
       const current = store.profiles().find((p) => String(p.id) === String(wanted));
       if (!current || !current.id) return send(res, 404, { error: 'no such profile', profile: wanted });
       const patchPrefs = fromWire(body);
+      /* A child's dark-red switch is inert: whatever a screen writes for a kids profile, the hub keeps it
+         off, so no reader of these prefs can conclude the zone is open for that person. The adult proof
+         below is therefore never asked of a child - there is nothing adult about the write to prove for. */
+      if (String(current.kind || '').trim().toLowerCase() === 'kids' && patchPrefs.xxxEnabled !== undefined) {
+        patchPrefs.xxxEnabled = false;
+      }
       /* The dark-red zone is a switch the household turns on, and while it is off rules/maturity.js hides
          tier-3 titles from everyone - including a profile that has no number of its own. Switching it on is an
          adult act for the same reason adding an adult profile is. Switching it off is free: nobody is punished
@@ -8903,6 +8909,9 @@ async function handle(req, res) {
       // entry either: refuse the write instead of storing something no view is allowed to show. Turning
       // the switch back on brings the stored entries of the person who switched it on out again — the
       // records are kept, only the views filter them (rows/continue.js runs through the same rule).
+      // A kids profile resolves the switch off in core/prefs.js whatever its stored value claims, so its
+      // tier-3 history is refused here the same way: the answer must not depend on which surface built
+      // the profile object.
       // Judge the real item, not whatever the client chose to send: the folder a file lives in, or the
       // addon that published a title, is what marks it tier 3, and neither is in the request body.
       const item = itemCache.get(String(body.identity)) || await metaOnly(body.identity, body.type);

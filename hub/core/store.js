@@ -53,6 +53,17 @@ function writeJsonAtomic(file, value) {
   try { fs.chmodSync(file, 0o600); } catch (e) { /* rename already carried the mode */ }
 }
 
+/**
+ * The only two bands a profile can belong to, spelled one way. `kind` arrives from seed files, override
+ * files, PUT bodies and hand edits, and every guard downstream (rowVisible in index.js,
+ * rules/maturity.js, rules/kids_allowlist.js) compares it strictly; a "Kids" stored with a capital K
+ * once read as an adult and put adult shelves on a child's home. Canonicalise on every write and on
+ * every read, so those strict comparisons stay true.
+ */
+function canonKind(value) {
+  return String(value == null ? '' : value).trim().toLowerCase() === 'kids' ? 'kids' : 'adult';
+}
+
 class Store {
   constructor(root, options = {}) {
     this.root = root;
@@ -465,6 +476,10 @@ class Store {
     // path (a test that shared a store, a hand-edited data file, an older build) degrades to a missing row
     // rather than a visible defect, and it is named once in the log so the cause is findable.
     const everyone = [...merged.values()];
+    // Canonicalise the band before the ghost filter and before anyone reads a kind: a record that says
+    // "Kids" is a child, not a stranger. A record with no kind at all stays kind-less and is filtered
+    // out below, unchanged.
+    for (const p of everyone) if (p && p.kind != null) p.kind = canonKind(p.kind);
     const real = everyone.filter((p) => p && p.name != null && String(p.name).trim() !== '' && p.kind != null);
     if (real.length !== everyone.length) {
       const ghosts = everyone.filter((p) => !real.includes(p)).map((p) => String(p && p.id));
@@ -531,7 +546,7 @@ class Store {
     const next = [...list, {
       id,
       name,
-      kind: spec.kind === 'kids' ? 'kids' : 'adult',
+      kind: canonKind(spec.kind),
       pinRequired: Boolean(spec.pinRequired),
       ...(spec.age != null && Number.isFinite(Number(spec.age)) ? { age: Number(spec.age) } : {}),
       ...(Array.isArray(spec.languages) && spec.languages.length ? { languages: spec.languages } : {}),
@@ -575,6 +590,7 @@ class Store {
     }
     const entry = clist.find((p) => String(p.id) === String(id)) || {};
     const next = { ...entry, id: known.id, ...patch };
+    if (patch && patch.kind !== undefined) next.kind = canonKind(patch.kind);
     const out = clist.filter((p) => String(p.id) !== String(id));
     out.push(next);
     try {

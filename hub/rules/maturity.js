@@ -70,9 +70,20 @@ function ageOf(profile) {
   return Number.isFinite(n) && n > 0 ? n : null;
 }
 
+/**
+ * The age this profile is held to: a child's own age, or 12 when a child's age is not recorded; an adult
+ * is held to no ceiling. Exported because index.js asks whether a proposed profile edit lifts a child
+ * higher (isAdultChange) - it must not carry a second copy of this arithmetic and drift from it.
+ */
+function ceilingOf(profile) {
+  const age = ageOf(profile);
+  return profile && profile.kind === 'kids' ? (age == null ? 12 : age) : ADULT_CEILING;
+}
+
 module.exports = {
   id: 'maturity',
   order: 15, // after the language allowlist, before the kids allowlist
+  ceilingOf,
 
   /**
    * Rules are synchronous per item here, and cheap: the certificate is read from data/ratings.json, never
@@ -116,16 +127,20 @@ module.exports = {
     item._ratingInferred = known.inferred === true;
     item._ratingBoards = known.boards || 0;
 
-    // tier 3 is not an age question: it is a switch. Off, the title does not exist for anyone.
-    if (policy.switchRequired && !(ctx.prefs && ctx.prefs.xxxEnabled)) {
-      if (DEBUG) log('hide', ctx.profile && ctx.profile.id, item.identity, item.title, '- tier 3, switch off');
+    // tier 3 is not an age question: it is an adult decision. Off, the title does not exist for anyone;
+    // and a child never holds it at all, even with the switch flipped on - the zone is opened by an adult
+    // and for an adult, so a kids profile is refused here rather than trusted to whichever caller built
+    // the context (core/prefs.js resolve already reports the switch off for a child; this is the second
+    // lock, and the one that holds if a caller hands this rule a hand-made context).
+    const child = ctx.profile && ctx.profile.kind === 'kids';
+    if (policy.switchRequired && (child || !(ctx.prefs && ctx.prefs.xxxEnabled))) {
+      if (DEBUG) log('hide', ctx.profile && ctx.profile.id, item.identity, item.title,
+        '-', tier + ' tier 3, ' + (child ? 'kids profile' : 'switch off'));
       return null;
     }
 
     // Children see only what their age allows. Adults have no ceiling.
-    const age = ageOf(ctx.profile);
-    const child = ctx.profile && ctx.profile.kind === 'kids';
-    const ceiling = child ? (age == null ? 12 : age) : ADULT_CEILING;
+    const ceiling = ceilingOf(ctx.profile);
     const missingAgeEvidence = isTitle && known.defaulted && !known.inferred;
     if (minAge > ceiling || (child && missingAgeEvidence)) {
       if (DEBUG) {

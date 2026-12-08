@@ -851,6 +851,9 @@ class LocalHub private constructor(context: Context) {
         for (k in arrayOf("audioLanguages", "subtitleLanguages")) {
             if ((out.optJSONArray(k)?.length() ?: 0) == 0) out.put(k, owned.optJSONArray(k) ?: JSONArray())
         }
+        // As on the hub, a child's profile never reports the dark-red switch on, whatever is stored.
+        val kids = s(p, "kind", "").equals("kids", true) || p.optBoolean("isKids", false)
+        if (kids && out.optBoolean("xxxEnabled", false)) out.put("xxxEnabled", false)
         return out
     }
 
@@ -1225,11 +1228,12 @@ class LocalHub private constructor(context: Context) {
             writeHomeSnapshot(profileId, rowsJson)
         }
         val out = JSONObject().put("rows", rowsJson)
-        out.put("xxxEnabled", profileId?.let { readProfilePrefs(it).optBoolean("xxxEnabled", false) } ?: false)
-        out.put("profileKids", profileId?.let { pid ->
-            val p = profileList().firstOrNull { s(it, "id", "") == pid }
-            p != null && (s(p, "kind", "").equals("kids", true) || p.optBoolean("isKids", false))
-        } ?: false)
+        val profile = profileId?.let { pid -> profileList().firstOrNull { s(it, "id", "") == pid } }
+        val kids = profile != null && (s(profile, "kind", "").equals("kids", true) || profile.optBoolean("isKids", false))
+        // The switch a child holds is inert, exactly as core/prefs.js resolve masks it on the hub: the app
+        // is told what this profile may reach, not about what a stray write once stored.
+        out.put("xxxEnabled", if (kids) false else profileId?.let { readProfilePrefs(it).optBoolean("xxxEnabled", false) } ?: false)
+        out.put("profileKids", kids)
         Log.i(
             TAG, "shelf-perf: home ms=" + (android.os.SystemClock.elapsedRealtime() - started) +
                 " profile=${profileId ?: "-"} from=$from rows=" + rowsJson.length() +
@@ -1590,7 +1594,11 @@ class LocalHub private constructor(context: Context) {
 
     private fun gatedFor(items: List<Item>, kidsAge: Int, adultContentEnabled: Boolean): List<Item> =
         if (kidsAge >= 0) {
-            items.filter { KidsContentPolicy.allows(it, kidsAge) }.map { item ->
+            // A child's shelf is allow-listed AND never carries anything this backend classifies as adult:
+            // the hub hides tier 3 from a kid even with the switch on, and this backend owes the same
+            // answer without hub ratings to ask. The allow-list alone misses a title whose maturity or
+            // name says adult while its rating and genres slip through.
+            items.filter { KidsContentPolicy.allows(it, kidsAge) && !isAdultContent(it) }.map { item ->
                 if (item.sources.none { it.kind == "torrent" }) item
                 else item.copy(sources = item.sources.filterNot { it.kind == "torrent" })
             }
@@ -1602,10 +1610,12 @@ class LocalHub private constructor(context: Context) {
     /**
      * The age a child's shelf stops at, or -1 for a profile that is not a child's. A hub records an explicit
      * `age` beside `kind`; when this TV holds none it falls back to the ceiling it has always used, so a
-     * profile created before that field existed keeps behaving as it did.
+     * profile created before that field existed keeps behaving as it did. An id this TV does not recognise
+     * gets the child band, not the adult one: a profile nobody can vouch for is treated as the strictest
+     * viewer, because failing open would put adult rows on a screen that cannot prove it earned them.
      */
     private fun kidsCeiling(profileId: String?): Int {
-        val p = profileList().firstOrNull { s(it, "id", "") == (profileId ?: "default") } ?: return -1
+        val p = profileList().firstOrNull { s(it, "id", "") == (profileId ?: "default") } ?: return KIDS_MAX_AGE
         val kids = s(p, "kind", "").equals("kids", true) || p.optBoolean("isKids", false)
         if (!kids) return -1
         val age = p.optInt("age", -1)
@@ -2452,6 +2462,10 @@ class LocalHub private constructor(context: Context) {
             }
             merged.put(key, previous)
         }
+        // The same inertness the hub gives a kids profile: a switch written for a child is stored off, so
+        // no later read can conclude the dark-red zone is open for them.
+        val target = profileList().firstOrNull { s(it, "id", "") == who }
+        if (target != null && s(target, "kind", "").equals("kids", true)) merged.put("xxxEnabled", false)
         writeProfilePrefs(who, merged)
         JSONObject().put("profile", who).put("prefs", wirePrefs(who))
     }
@@ -2501,7 +2515,8 @@ class LocalHub private constructor(context: Context) {
         out.put("maxSizeBytes", Math.round(size * 1e9))
         out.put("maxFileSizeBytes", Math.round(size * 1e9))
         out.put("maxBitrate", Math.round(bitrate * 1e6))
-        out.put("xxxEnabled", out.optBoolean("xxxEnabled", false))
+        // A child's switch is inert here exactly as on the hub (core/prefs.js): never reported on.
+        out.put("xxxEnabled", if (kids) false else out.optBoolean("xxxEnabled", false))
         out.put("qualityLevels", JSONArray(listOf("auto", "4k", "1080p", "720p", "480p")))
         return out
     }
@@ -3815,6 +3830,7 @@ class LocalHub private constructor(context: Context) {
                     next.put("pinRequired", code.isNotEmpty())
                 }
                 "prefs" -> patch.optJSONObject("prefs")?.let { writeProfilePrefs(id, it) }
+                "kind" -> next.put("kind", if (s(patch, "kind", "").equals("kids", true)) "kids" else "adult")
                 else -> next.put(k, patch.opt(k))
             }
             changed = true

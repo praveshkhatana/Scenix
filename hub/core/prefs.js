@@ -56,7 +56,7 @@ function capFor(profile) {
   if (cap) return cap;
   // Not spelled, or spelled wrong: the profile's kind decides, and the word the profile actually used
   // is reported back through `qualityCapAsked` rather than quietly treated as "no ceiling".
-  return profile && profile.kind === 'kids' ? KIDS_CAP : ADULT_CAP;
+  return profile && String(profile.kind || '').trim().toLowerCase() === 'kids' ? KIDS_CAP : ADULT_CAP;
 }
 
 // The starting point for every profile, before any preference is spelled anywhere. Kept as a literal
@@ -77,6 +77,12 @@ function resolve(profile) {
   const p = (profile && profile.prefs) || {};
   const qualityCap = capFor(profile);
   const level = LEVELS[qualityCap] || LEVELS.auto;
+
+  // Whether this profile is a child, spelled forgivingly. Guards downstream compare the kind strictly
+  // (core/store.js canonicalises what is stored, but a hand-written file predating that still arrives
+  // here), so the one reader that decides what a profile MAY hold derives it itself instead of trusting
+  // a spelling. For a child the dark-red switch is off whatever the stored value claims.
+  const isKids = String((profile && profile.kind) || '').trim().toLowerCase() === 'kids';
 
   const out = {
     ...PROFILE_DEFAULTS,
@@ -103,7 +109,10 @@ function resolve(profile) {
   if (!['highest', 'lowest'].includes(out.quality)) out.quality = 'highest';
   out.preferAdaptive = out.preferAdaptive !== false;
   // Accept the switch however the app spells it, and nothing else: a string that is not a yes is a no.
-  out.xxxEnabled = out.xxxEnabled === true || ['true', '1', 'yes', 'on'].includes(String(out.xxxEnabled).toLowerCase());
+  // A child never holds it: legacy state, a write from a screen that forgot the kind, or a hand-edited
+  // file all resolve to off HERE, so the maturity rule, the progress gate and every settings screen
+  // read one answer instead of arguing about the spelling of a kind.
+  out.xxxEnabled = !isKids && (out.xxxEnabled === true || ['true', '1', 'yes', 'on'].includes(String(out.xxxEnabled).toLowerCase()));
   // The rank a source's quality string is compared against, plus the byte form of the size ceiling.
   out.qualityRank = level.rank;
   out.maxSizeBytes = Math.round(out.maxSizeGB * 1e9);
