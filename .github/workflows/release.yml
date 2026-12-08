@@ -1,0 +1,161 @@
+name: Release
+
+# Builds the SIGNED Scenix Android TV release APK(s) and publishes them as a GitHub
+# Release. Fires automatically on a version tag push (v*), or manually via
+# workflow_dispatch (the tag is then derived from the VERSION file).
+#
+# Signing is taken from repository secrets so CI reproduces the same identity as a
+# local release build. Required secrets:
+#   SCENIX_KEYSTORE_BASE64  base64 of the PKCS12 release keystore
+#   SCENIX_STORE_PASSWORD   keystore password
+#   SCENIX_KEY_ALIAS        key alias
+#   SCENIX_KEY_PASSWORD     key password
+#
+# Two flavors ship:
+#   lite  (FEATURE_GAMES=false)  default, no games browser
+#   full  (FEATURE_GAMES=true)   heavier, games browser included
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Signed release + GitHub Release
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+          cache-dependency-path: |
+            app/*.gradle*
+            app/gradle/wrapper/gradle-wrapper.properties
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+        with:
+          packages: platforms;android-34 build-tools;34.0.0 platform-tools
+
+      - name: Derive release identity from VERSION
+        id: ver
+        run: |
+          set -euo pipefail
+          app_name="$(sed -n 's/^appVersionName=//p' VERSION | tr -d '[:space:]')"
+          app_code="$(sed -n 's/^appVersionCode=//p' VERSION | tr -d '[:space:]')"
+          channel="$(sed -n 's/^channel=//p' VERSION | tr -d '[:space:]')"
+          if [ -z "$app_name" ] || [ -z "$app_code" ]; then
+            echo "::error::VERSION is missing appVersionName or appVersionCode" >&2
+            exit 1
+          fi
+          if [ "${GITHUB_REF_TYPE}" = "tag" ] && [ -n "${GITHUB_REF_NAME}" ]; then
+            tag="${GITHUB_REF_NAME}"
+          else
+            tag="v${app_name}-${app_code}"
+          fi
+          echo "app_name=$app_name" >> "$GITHUB_OUTPUT"
+          echo "app_code=$app_code" >> "$GITHUB_OUTPUT"
+          echo "channel=$channel" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "Release identity v$app_name-$app_code (tag: $tag, channel: $channel)"
+
+      - name: Restore release keystore
+        env:
+          KS_B64: ${{ secrets.SCENIX_KEYSTORE_BASE64 }}
+          STORE_PW: ${{ secrets.SCENIX_STORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -z "${KS_B64}" ]; then
+            echo "::error::secret SCENIX_KEYSTORE_BASE64 is not set" >&2
+            exit 1
+          fi
+          printf '%s' "$KS_B64" | base64 -d > "$RUNNER_TEMP/scenix-release.keystore"
+          "$JAVA_HOME/bin/keytool" -list -keystore "$RUNNER_TEMP/scenix-release.keystore" \
+            -storepass "$STORE_PW" >/dev/null
+          echo "keystore restored and readable"
+
+      - name: Build signed release APKs (lite + full)
+        working-directory: app
+        env:
+          STORE_PW: ${{ secrets.SCENIX_STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.SCENIX_KEY_ALIAS }}
+          KEY_PW: ${{ secrets.SCENIX_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          chmod +x gradlew
+          ./gradlew assembleLiteRelease assembleFullRelease --no-daemon --stacktrace \
+            -Pscenix.release.storeFile="$RUNNER_TEMP/scenix-release.keystore" \
+            -Pscenix.release.storePassword="$STORE_PW" \
+            -Pscenix.release.keyAlias="$KEY_ALIAS" \
+            -Pscenix.release.keyPassword="$KEY_PW"
+
+      - name: Compute checksums
+        run: |
+          set -euo pipefail
+          : > release-checksums.txt
+          shopt -s nullglob
+          found=0
+          for apk in app/build/outputs/apk/*/release/*.apk; do
+            sha256sum "$apk" >> release-checksums.txt
+            found=$((found+1))
+          done
+          if [ "$found" -eq 0 ]; then
+            echo "::error::no release APKs were produced" >&2
+            exit 1
+          fi
+          cat release-checksums.txt
+
+      - name: Write release notes
+        env:
+          APP_NAME: ${{ steps.ver.outputs.app_name }}
+          APP_CODE: ${{ steps.ver.outputs.app_code }}
+          CHANNEL: ${{ steps.ver.outputs.channel }}
+        run: |
+          set -euo pipefail
+          {
+            echo "## Scenix $APP_NAME (build $APP_CODE)"
+            echo ""
+            echo "Signed Android TV release, channel: $CHANNEL."
+            echo ""
+            echo "### Downloads"
+            echo "- app-lite-release.apk - default build, no games browser."
+            echo "- app-full-release.apk - heavier build, games browser included."
+            echo ""
+            echo "Install the file that matches your device; both are signed with the Scenix release key."
+            echo ""
+            echo "### SHA-256"
+            echo '```'
+            cat release-checksums.txt
+            echo '```'
+          } > release-notes.md
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.ver.outputs.tag }}
+          target_commitish: ${{ github.sha }}
+          name: Scenix ${{ steps.ver.outputs.app_name }} (build ${{ steps.ver.outputs.app_code }})
+          body_path: release-notes.md
+          files: |
+            app/build/outputs/apk/lite/release/*.apk
+            app/build/outputs/apk/full/release/*.apk
+            release-checksums.txt
+          fail_on_unmatched_files: true
+          make_latest: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
