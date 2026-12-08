@@ -1,0 +1,99 @@
+name: theme-gates
+
+# Wire the design-system / theme gates into CI so a bad token, registry row, generated platform
+# file, colour rule, or golden-coverage regression fails the build. This job does NOT repeat the
+# update-path gate (scripts/check-update-path.mjs) that release.yml already enforces.
+#
+# Coverage note: coverage.mjs --strict is red solely because some golden previews are still uncaptured
+# (pre-existing, owned by the theme-registry workstream). Rather than fork the tool, we tolerate the
+# recorded baseline and fail only if it WORSENS (a ratchet: the count may fall, never rise).
+# Baseline is recorded below and in design-contracts/COVERAGE-BASELINE.md.
+
+on:
+  pull_request:
+  push:
+    branches: [main, games-mode]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: theme-gates-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  theme-gates:
+    name: Theme gates (tokens, registry, platform, colour, coverage)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Run theme gates
+        shell: bash
+        run: |
+          set -u
+          rc=0
+
+          run_gate() {
+            name="$1"; shift
+            echo "::group::$name"
+            if "$@"; then
+              echo "PASS: $name"
+            else
+              echo "::error title=Theme gate failed::FAIL: $name"
+              rc=1
+            fi
+            echo "::endgroup::"
+          }
+
+          run_gate "Token drift (design-system/tools/tokens.mjs check)" \
+            node design-system/tools/tokens.mjs check
+
+          run_gate "Theme registry parity (scripts/check-theme-registry.mjs)" \
+            node scripts/check-theme-registry.mjs
+
+          run_gate "Platform tokens freshness (design-system/tools/platform-tokens.mjs check)" \
+            node design-system/tools/platform-tokens.mjs check
+
+          run_gate "Colour rule (scripts/check-theme-colours.mjs)" \
+            node scripts/check-theme-colours.mjs
+
+          # Golden coverage: tolerate the recorded pre-existing baseline; fail only if it worsens.
+          echo "::group::Golden coverage (design-system/tools/coverage.mjs --strict)"
+          cov_out="$(node design-system/tools/coverage.mjs --strict 2>&1)"
+          printf '%s\n' "$cov_out"
+          if ! printf '%s' "$cov_out" | grep -q 'goldens missing'; then
+            echo "::error title=Cohesion gate::coverage.mjs produced no summary (possible crash)"
+            rc=1
+            echo "::endgroup::"
+            exit "$rc"
+          fi
+          # Recorded baseline when this gate landed (see design-contracts/COVERAGE-BASELINE.md).
+          # Ratchet: goldens-missing may fall below these ceilings; exceeding any ceiling fails.
+          allow_missing=21
+          allow_blocked=0
+          allow_uncontracted=0
+          grab() { printf '%s' "$cov_out" | grep -oE "[0-9]+ $1" | grep -oE '[0-9]+' | head -1; }
+          missing="$(grab 'goldens missing')";    missing="${missing:-0}"
+          blocked="$(grab 'blocked')";            blocked="${blocked:-0}"
+          uncontracted="$(grab 'entries without a contract')"; uncontracted="${uncontracted:-0}"
+          echo "Coverage baseline: missing<=$allow_missing blocked<=$allow_blocked uncontracted<=$allow_uncontracted | actual: missing=$missing blocked=$blocked uncontracted=$uncontracted"
+          cov_fail=0
+          [ "$missing" -gt "$allow_missing" ]      && { echo "::error title=Coverage gate::goldens missing rose to $missing (baseline $allow_missing)"; cov_fail=1; }
+          [ "$blocked" -gt "$allow_blocked" ]      && { echo "::error title=Coverage gate::blocked contracts rose to $blocked (baseline $allow_blocked)"; cov_fail=1; }
+          [ "$uncontracted" -gt "$allow_uncontracted" ] && { echo "::error title=Coverage gate::entries without a contract rose to $uncontracted (baseline $allow_uncontracted)"; cov_fail=1; }
+          if [ "$cov_fail" -eq 0 ]; then
+            echo "PASS: golden coverage within tolerated baseline"
+          else
+            rc=1
+          fi
+          echo "::endgroup::"
+
+          exit "$rc"

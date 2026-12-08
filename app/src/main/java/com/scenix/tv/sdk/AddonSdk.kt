@@ -5,21 +5,32 @@ import org.json.JSONObject
 /**
  * Public SDK surface for third-party add-on developers.
  *
- * An add-on is a JSON manifest served over HTTP that declares what content it can provide
+ * An add-on is a JSON manifest served over HTTPS that declares what content it can provide
  * (catalogs, meta, streams, subtitles) and how to request it. The TV validates the manifest,
  * plans safe requests, and fetches data through its own network stack — the add-on never runs
  * code inside the TV process.
+ *
+ * SUPERSEDED MIRROR. The LIVE add-on model is `com.scenix.tv.core.AddonSpec` (configured entry) and
+ * `com.scenix.tv.core.AddonManifestDomain` (parsed manifest + request planner) in core/. The classes
+ * in this file duplicate that surface only to back the `SdkRegistry` facade and are deprecated; the
+ * JSON manifest schema (see sdk/README.md) is the real contract, and new code should use the core
+ * types rather than this mirror.
  */
 
 /**
  * One add-on manifest, as declared by a developer and validated by the TV.
  *
+ * Deprecated mirror of `com.scenix.tv.core.AddonSpec`; kept only for the `SdkRegistry` facade.
+ *
  * @property id — stable add-on identifier (reverse-domain style, e.g. "com.example.myanime")
- * @property name — human-readable name shown in Settings → Sources
- * @property version — semver string for update checks
+ * @property name — human-readable name shown in Settings -> Sources
  * @property manifestUrl — HTTPS URL to the manifest JSON
  * @property enabled — whether this add-on is active
  */
+@Deprecated(
+    "Duplicate of com.scenix.tv.core.AddonSpec; the live add-on model is in core/.",
+    ReplaceWith("com.scenix.tv.core.AddonSpec(id, name, manifestUrl, enabled)"),
+)
 public data class AddonSpec(
     public val id: String,
     public val name: String,

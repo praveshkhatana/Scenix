@@ -1,12 +1,18 @@
 package com.scenix.tv.sdk
 
 /**
- * Central registry for the Scenix TV Public SDK.
+ * Single public registration surface for the Scenix TV Public SDK.
  *
- * Third-party add-on and theme developers register their capabilities here. The TV validates
- * each entry before exposing it to viewers. All registration happens through this single surface
- * so the hub and the TV can discover capabilities consistently.
+ * Third-party add-on and theme developers register their capabilities here. Theme registration is
+ * forwarded to the `Themes` collection (a `ThemeRegistry`); prefer this object as the documented
+ * entry point. Curated themes that ship with the app are declared in
+ * `app/src/main/assets/themes.json` and loaded by the engine at startup — this facade is for
+ * runtime/dynamic registration, not for shipping a curated pack.
+ *
+ * Add-on registration accepts the deprecated `sdk.AddonSpec` mirror; the live add-on model is
+ * `com.scenix.tv.core.AddonSpec` / `com.scenix.tv.core.AddonManifestDomain`.
  */
+@Suppress("DEPRECATION")
 public object SdkRegistry {
 
     /** Registered add-on specs, keyed by add-on id. */

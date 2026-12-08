@@ -1,26 +1,40 @@
 {
   "id": "com.example.mytheme",
+  "name": "My Theme",
   "version": "1.0.0",
+  "brandMark": "M",
+  "_read": "Flat token groups the engine (core/Theme.kt) reads. Lengths and type sizes are px on the 1920x1080 canvas; the engine scales them per device. Transparency is rgba(r,g,b,a), never eight-digit hex.",
+  "canvas": { "width": 1920, "height": 1080 },
   "colors": {
-    "background": "#0a0a0a",
-    "surface": "#1a1a1a",
-    "primary": "#ffffff",
-    "ink": "#ffffff",
-    "ink2": "#b3b3b3",
+    "bg": "#0A0A0A",
+    "surface": "#1A1A1A",
+    "surface2": "#232323",
     "line": "#262626",
-    "panelScrim": "#E6000000"
+    "ink": "#FFFFFF",
+    "ink2": "#B3B3B3",
+    "ink3": "#7D7D7D",
+    "brand": "#E50914",
+    "focusRing": "#FFFFFF",
+    "panelScrim": "rgba(0,0,0,0.9)"
   },
-  "typography": {
-    "li": { "family": "sans-serif", "size": 20, "weight": 400 },
-    "meta": { "family": "sans-serif", "size": 17, "weight": 400 },
-    "title": { "family": "sans-serif", "size": 28, "weight": 700 }
+  "spacing": { "gutter": 64, "tubeCardGap": 24 },
+  "radii": { "card": 8, "chip": 8, "button": 8, "listItem": 8 },
+  "type": { "li": 22, "liMeta": 20, "meta": 17, "chip": 20, "rowTitle": 28 },
+  "focus": { "ringWidth": 4, "scale": 1.06, "durationMs": 160, "glowInset": 24, "glowInsetSm": 16 },
+  "cards": {
+    "poster": { "width": 280, "aspect": 1.5, "caption": false, "fullBleed": false },
+    "tube": { "across": 5, "aspect": 0.5625, "caption": "below", "fullBleed": false }
   },
-  "layout": {
-    "gutter": 40,
-    "radius": 10
-  },
-  "components": {
-    "chip": { "height": 44, "radius": 22 },
-    "card": { "height": 220, "radius": 12 }
+  "pack": {
+    "name": "Custom",
+    "hero": "full",
+    "heroAlign": "left",
+    "heroHeight": 540,
+    "rows": "poster",
+    "card": "overlay",
+    "focus": "ring",
+    "focusColor": "#FFFFFF",
+    "motion": "rise",
+    "detail": "backdrop"
   }
 }
