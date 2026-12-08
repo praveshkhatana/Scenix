@@ -12,8 +12,9 @@
  */
 import { readdirSync, readFileSync, lstatSync } from 'node:fs';
 import { join, relative } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-const ROOT = process.argv[2] || new URL('..', import.meta.url).pathname;
+const ROOT = process.argv[2] || fileURLToPath(new URL('..', import.meta.url));
 const HEX8 = /#[0-9a-fA-F]{8}\b/g;
 
 function themeFiles(dir, out = []) {
