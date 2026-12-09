@@ -120,14 +120,38 @@ const BOARD_LETTERS = {
 const ADULT_GENRE = [
   'Adult', 'Erotica',
   // A porn catalogue labels its own shelves plainly, and those labels are the cheapest proof there is.
-  // This is matched as a whole genre string, so "Drama" never trips on "Adults" and a documentary about
-  // work is not mistaken for a genre that only the adult industry uses.
+  // Matched as whole words (case-insensitive), so a qualified shelf like "Foot fetish" still trips on
+  // "Fetish" while "Drama" or "Classic" never trips on a shorter word sitting inside it.
   'All Sex', 'Amateur', 'Ass Worship', 'Big Ass', 'Big Dick', 'Big Tits', 'Blowjob', 'Cumshot',
   'Deepthroat', 'Doggystyle', 'Handjob', 'Facial', 'Masturbation', 'Milf', 'Pornstar', 'Hardcore',
   'Softcore', 'Striptease', 'Taboo', 'BDSM', 'Fetish', 'Lonely', 'Step Fantasy',
+  // Straightforward porn genres a general torrent catalog also tags, so adult material riding a normal
+  // source is recognised without leaning on the source's own name.
+  'Lesbian', 'Gay', 'Cunnilingus', 'Orgasm', 'Anal', 'Bondage', 'Threesome', 'Interracial',
+  'Penetration', 'Lingerie', 'Stockings', 'Spanking', 'Webcam', 'Creampie', 'Rimming', 'Bareback',
+  'Hairy', 'Solo Female', 'Solo Male',
 ];
-const ADULT_WORDS = /\b(xxx|porn|adult only|erotic|blue film|18\+ only)\b/i;
+
+/** True when any genre shares a whole word with an adult genre — "Foot fetish" trips on "fetish". */
+function adultGenreHit(genres) {
+  const words = new Set();
+  for (const term of ADULT_GENRE) {
+    for (const w of String(term).toLowerCase().match(/[a-z]+/g) || []) words.add(w);
+  }
+  return (Array.isArray(genres) ? genres : []).some((g) => {
+    const gw = String(g).toLowerCase().match(/[a-z]+/g) || [];
+    return gw.some((w) => words.has(w));
+  });
+}
+// Prefix match (no trailing \b) so "pornodb", "porn-tube", "porno" and "xxxx" all read as adult. A normal
+// title almost never begins a word with any of these, so widening here does not sweep in ordinary dramas.
+const ADULT_WORDS = /\b(xxx|nsfw|hentai|erotic|erotica|adult only|blue film|18\+ only|porn)/i;
 const PRIVATE_DIR = /^(private|adult|xxx|18\+|explicit)\b/i; // a media/ folder named like this
+
+// A search whose own words mark it adult. The query raises the floor for the whole result set, so the
+// household switch gates every hit — not only the ones that happen to carry an adult label themselves.
+const ADULT_QUERY = /\b(xxx|xnx|nsfw|hentai|erotic|erotica|blue film|18\+|adult|sex|porn)/i;
+function isAdultQuery(q) { return ADULT_QUERY.test(String(q || '')); }
 
 /* ------------------------------------------------------------------ "unknown is safe, not scary"
  * UNRATED has to keep working for an adult catalogue — a title with no certificate is still visible to
@@ -801,11 +825,22 @@ function adultAddonIds() {
  */
 function heuristic(item, opts = {}) {
   if (!item) return null;
+  // An adult search ("porn", "xxx") raises the floor for every result it returns, so the household switch
+  // gates the whole result set — not only the items that happen to carry an adult label. The search route
+  // sets this; a query that is not adult leaves it unset and this stays inert.
+  if (item._queryAdult === true) return { ...TIER3, because: 'an adult search' };
   const addonsMarked = Array.isArray(opts.adultAddons) ? opts.adultAddons : [];
   const from = Array.isArray(item._addons) ? item._addons : [];
+  // The identity and the addon ids are the cheapest proof there is: a catalogue that ships adult material
+  // names itself porn-tube / pornodb / xxx / hentai, and that label beats any genre list. Scanning the source
+  // (not only the title) stops an obviously-adult catalogue from sliding down to the tier-2 floor that
+  // ignores the household's xxxEnabled switch — the leak where porn shows in a profile that turned it off.
+  if (ADULT_WORDS.test(`${item.identity || ''} ${from.join(' ')}`)) {
+    return { ...TIER3, because: 'an adult catalogue (source says so)' };
+  }
   if (from.some((id) => addonsMarked.includes(id))) return { ...TIER3, because: 'addon marked adult' };
   const genres = Array.isArray(item.genres) ? item.genres : [];
-  if (genres.some((g) => ADULT_GENRE.includes(g))) return { ...TIER3, because: 'genre Adult' };
+  if (adultGenreHit(genres)) return { ...TIER3, because: 'genre says adult' };
   if (genres.some((g) => PRIVATE_DIR.test(String(g)))) return { ...TIER3, because: 'a private folder in media/' };
   const text = `${item.title || ''} ${item.description || ''}`;
   if (ADULT_WORDS.test(text)) return { ...TIER3, because: 'the title says so' };
@@ -903,7 +938,7 @@ function status() {
 module.exports = {
   LADDER, UNRATED, TIER3, ADULT_GENRE, PRIVATE_DIR, YOUNG_GENRES, ADULT_HINT_GENRES, AGE_WORDS, BOARD_LETTERS,
   LADDER_VERSION,
-  lookup, lookupWithin, peek, know, heuristic, inferTier, status, ladderFor, imdbIdOf, adultAddonIds,
+  lookup, lookupWithin, peek, know, heuristic, inferTier, status, ladderFor, imdbIdOf, adultAddonIds, isAdultQuery, ADULT_QUERY,
   scoreRecord, recomputeAll, ingest, unionRecord, flush: writeNow,
   SHARED_VOCAB, normCert, BOARD_SCOPE, HOME_BOARDS,
   FILE, KEYS_FILE, MISS_TTL_MS, DAILY_CAP,

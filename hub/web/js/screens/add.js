@@ -19,6 +19,7 @@
  */
 
 import { el, clear } from '/ui/js/dom.js';
+import { pageBack } from '/ui/js/components/page-back.js';
 import * as focus from '/ui/js/focus.js';
 import { icon } from '/ui/js/icons.js';
 import { initials } from '/ui/js/format.js';
@@ -81,17 +82,16 @@ export function screen(ctx) {
     paintAvatar(face, created || draft, 0);
   }
 
-  /* ------------------------------------------------------------- the name keypad
+  /* -------------------------------------------------------------- the name field
 
-     A phone or a tablet has a keyboard of its own and a clipboard, and it cannot drive a pad of keys counted out
-     in canvas pixels: at 390 px a QWERTY row is wider than the screen. Those devices get a real `<input>`, which
-     is the only thing that makes the OS keyboard appear at all. A television in the Scenix shell — and a desktop
-     browser, where people already walk this pad with a remote or an IR keyboard — keeps the pad. The pointer test
-     is the same one css/web-shell.css styles against, so the field and the styling never disagree. */
+     Only the Scenix shell keeps a drawn pad: there, a remote or an IR keyboard has no other way to type,
+     and the pad is the same buffer the remote drives. Every other device — phone, tablet, laptop — has a
+     keyboard of its own and a clipboard, and it cannot drive a pad of keys counted out in canvas pixels:
+     at 390 px a QWERTY row is wider than the screen. Those devices get a real `<input>`, which is the only
+     thing that makes the OS keyboard appear at all, and a laptop's own keyboard types straight into it. */
 
   const tv = !!window.Scenix;
-  const touch = window.matchMedia('(hover: none) and (pointer: coarse)').matches;
-  const nativeEntry = !tv && touch;
+  const nativeEntry = !tv;
 
   const entry = entryField({
     placeholder: 'Type a name',
@@ -289,6 +289,7 @@ export function screen(ctx) {
 
   const left = el('div', { class: 'padd-left' }, tile, kindBox, ageBox, pinBox);
   const right = el('div', { class: 'padd-right' },
+    pageBack(ctx),
     el('h1', { text: 'New profile' }),
     el('p', {
       class: 'sub',

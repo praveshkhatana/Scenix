@@ -14,6 +14,7 @@
  */
 
 import { el, clear, toast } from '/ui/js/dom.js';
+import { pageBack } from '/ui/js/components/page-back.js';
 import * as focus from '/ui/js/focus.js';
 import { api } from '/ui/js/api.js';
 import { makeRows } from '/ui/js/rows.js';
@@ -24,6 +25,7 @@ const PAGE = 60;
 export function screen(ctx) {
   const root = el('div', { class: 'screen channel-manager' });
   const head = el('div', { class: 'page-head' },
+    pageBack(ctx),
     el('h1', { text: 'Live TV' }),
     el('p', { class: 'sub', text: 'Choose which channels appear for this profile and the order the remote walks through them.' }));
   root.appendChild(head);

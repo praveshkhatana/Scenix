@@ -74,6 +74,7 @@ let navProfileObserver = null;
 let mounted = null;          // the screen node currently in #stage
 let routeStack = [];         // the routes we have pushed, so BACK can unwind them
 let renderToken = 0;         // a slow screen module must not overwrite a newer route
+let pendingBack = null;      // an in-app BACK walking the browser's history; hashchange lands it
 let modals = [];             // { node, onClose } stacked in #layer
 let pendingZapRoute = null;
 
@@ -236,8 +237,22 @@ function back() {
     routeStack.pop();
     const prev = routeStack[routeStack.length - 1];
     const want = hashFor(prev);
-    if (location.hash !== want) location.hash = want;
-    mount(prev, false);
+    if (location.hash === want) { mount(prev, false); return; }
+    /* Step out through the browser's own history instead of writing a new address over the top of the
+       old one. Writing pushed a second entry for the same place, so the browser's BACK landed on a screen
+       the app had already left and the two ways out fought each other; walking history makes an in-app
+       BACK and the browser's BACK travel the same road. The hashchange listener below lands the swap when
+       the address arrives, and the guard beneath covers an entry that turns out not to be this route, so
+       BACK can never do nothing. */
+    const ticket = { route: prev, want };
+    pendingBack = ticket;
+    history.go(-1);
+    setTimeout(() => {
+      if (pendingBack !== ticket) return;
+      pendingBack = null;
+      if (location.hash !== want) location.hash = want;
+      mount(prev, false);
+    }, 300);
     return;
   }
   if (['play', 'detail', 'settings', 'gallery'].includes(routeStack[0]?.name)) {
@@ -254,6 +269,18 @@ function back() {
 
 window.addEventListener('hashchange', () => {
   const r = parseHash();
+  /* The address an in-app BACK is walking towards. The stack already stepped down when BACK was pressed,
+     so the rules below would read this arrival as a route already on top and ignore it; the swap is
+     landed here instead. An arrival that is not that address clears the pending step and lets the rules
+     below steer from wherever the browser actually landed. */
+  if (pendingBack) {
+    const ticket = pendingBack;
+    pendingBack = null;
+    if (r.name === ticket.route.name && r.arg === ticket.route.arg && hashFor(r) === ticket.want) {
+      mount(r, false);
+      return;
+    }
+  }
   const top = routeStack[routeStack.length - 1];
   if (top && top.name === r.name && top.arg === r.arg) return;
   const under = routeStack[routeStack.length - 2];

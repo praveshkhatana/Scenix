@@ -9,6 +9,7 @@
  */
 
 import { api } from '/ui/js/api.js';
+import { pageBack } from '/ui/js/components/page-back.js';
 import { el } from '/ui/js/dom.js';
 import { rowFor, lazyMount, dropMountedRows } from '/ui/js/plugins.js';
 import { session } from '/ui/js/state.js';
@@ -22,6 +23,7 @@ export function screen(ctx, arg) {
 
   const root = el('div', { class: 'screen browse' });
   const head = el('div', { class: 'page-head' },
+    pageBack(ctx),
     el('h1', { text: label }),
     el('p', { class: 'sub', text: 'Loading…' }));
   // Plain `rows`, not home's `pulled`: the hero-pull overlap belongs under a billboard, and against a

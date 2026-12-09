@@ -1129,6 +1129,22 @@ body.booted .pwrap .avatar .a {
 .page-head { padding: calc(var(--nav-h) + calc(28px * var(--s))) var(--gutter) calc(24px * var(--s)); }
 .page-head h1 { font-size: var(--t-h2); font-weight: 800; letter-spacing: -.015em; }
 .page-head .sub { color: var(--ink2); font-size: var(--t-sub); margin-top: calc(10px * var(--s)); }
+/* The way back a browser page owes its viewer (js/components/page-back.js). The Scenix shell draws none:
+   its remote's BACK key is the way out there. Block flow above the heading, never absolute, so a page
+   that grows a Back button never shifts the rows underneath it. */
+.page-back {
+  display: inline-flex; align-items: center; gap: calc(7px * var(--s));
+  margin: 0 0 calc(16px * var(--s));
+  padding: calc(9px * var(--s)) calc(16px * var(--s));
+  border: 1px solid var(--border); border-radius: 999px;
+  background: var(--surface2); color: var(--ink2);
+  font-size: var(--t-meta); font-weight: 700;
+}
+.page-back .ico { width: calc(16px * var(--s)); height: calc(16px * var(--s)); }
+.page-back:hover, .page-back.foc { color: var(--ink); background: var(--surface3); }
+@media (hover: none) and (pointer: coarse) {
+  .page-back { min-height: 44px; padding-inline: 18px; }
+}
 .tube .page-head .chips { padding: 0; margin: calc(18px * var(--s)) 0 0; }
 .tube .tube-grid .card { width: min(var(--card-w), 100%); }
 .tube .tube-grid .card .art { height: auto; aspect-ratio: 16 / 9; }
@@ -1511,6 +1527,9 @@ body.kids .card.foc { box-shadow: 0 0 0 var(--ring-w) var(--focus-ring), 0 0 0 c
 .search-results .grid { padding: 0; }
 .search-status { min-height: calc(28px * var(--s)); }
 .field.native { padding: calc(14px * var(--s)) calc(20px * var(--s)); }
+/* A native field's pad holder is an empty div (js/keyboard.js); a text modal appends it whatever the mode,
+   and an empty grid still spends its top margin. Nothing to draw: nothing to spend. */
+.kbd.native:empty { display: none; }
 .field-input {
   flex: 1; min-width: 0; background: none; border: 0; outline: none;
   color: var(--ink); font: inherit; font-size: var(--t-field); padding: 0;

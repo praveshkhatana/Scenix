@@ -1071,7 +1071,12 @@ async function probeAt(base, timeoutMs) {
   if (hello !== 'ok') return { ok: false, note: hello, dialect: 'matrix' };
   // Does it speak the action-style API this file was written against?
   const matrix = await new Promise((resolve) => {
-    const payload = Buffer.from(JSON.stringify({ action: 'get', hash: '0'.repeat(40) }));
+    // Ask for the LIST, not a get of a made-up hash: a current TorrServer (MatriX 147.x) answers
+    // POST /torrents {action:'get',hash:'0'*40} with 404 for an unknown hash, so this probe reported a
+    // healthy engine as "not a torrent engine in either API". {action:'list'} answers 200 + JSON on every
+    // healthy matrix engine (an empty array when idle), so detection no longer depends on a hash the engine
+    // has never seen. Verified live on .24 2026-12-10: list=200, bogus-get=404, real-get=200.
+    const payload = Buffer.from(JSON.stringify({ action: 'list' }));
     const req = lib.request(base + '/torrents', {
       method: 'POST', timeout: to,
       headers: { 'content-type': 'application/json', 'content-length': payload.length },

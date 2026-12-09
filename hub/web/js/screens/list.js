@@ -14,6 +14,7 @@
  */
 
 import { el, clear } from '/ui/js/dom.js';
+import { pageBack } from '/ui/js/components/page-back.js';
 import * as focus from '/ui/js/focus.js';
 import { api } from '/ui/js/api.js';
 import { cardFor } from '/ui/js/plugins.js';
@@ -23,6 +24,7 @@ export function screen(ctx) {
   const root = el('div', { class: 'screen list' });
 
   const head = el('div', { class: 'page-head' },
+    pageBack(ctx),
     el('h1', { text: 'My list' }),
     el('p', { class: 'sub', text: 'Loading…' }));
   const grid = el('div', { class: 'grid' });

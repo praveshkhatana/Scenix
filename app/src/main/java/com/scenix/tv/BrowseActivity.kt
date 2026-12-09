@@ -1639,6 +1639,9 @@ class BrowseActivity : Activity() {
         val others = rows.filter {
             it.id != "hero" && it.items.isNotEmpty() && it.id != "live" && it.card != "channel"
         }
+        // Rank local + Bollywood/Hindi content first, respecting the user's locale.
+        // This ensures Indian/Regional content appears at the top of Home for users who prefer it.
+        val rankedOthers = rankByLocale(others)
         // The hub sometimes sends the hero as its own row and sometimes folds the featured
         // titles into the first shelf. Either way Home opens on a hero — the viewer's first
         // sight on this set is the featured title, never a bare shelf head. Its preview tiles
@@ -1654,17 +1657,17 @@ class BrowseActivity : Activity() {
         val shelves: List<BrowseRow>
         if (heroRow != null && heroRow.items.isNotEmpty()) {
             slides = pickSlides(heroRow.items)
-            shelves = others
+            shelves = rankedOthers
         } else {
-            val first = others.firstOrNull()
+            val first = rankedOthers.firstOrNull()
             if (first == null) {
                 slides = emptyList()
-                shelves = others
+                shelves = rankedOthers
             } else {
                 slides = pickSlides(first.items)
                 // If the first shelf supplied the hero, do not draw that same row again under
                 // it. The hero owns its compact previews; subsequent rows remain browse rows.
-                shelves = others.drop(1)
+                shelves = rankedOthers.drop(1)
             }
         }
         // The console-style rail IS the home screen: two lonely tiles read as a broken strip,
@@ -1678,7 +1681,7 @@ class BrowseActivity : Activity() {
                 HomeLayoutSpec.Hero.KIDS_STAGE) &&
             slides.size in 1 until maxSlides) {
             val seen = slides.mapTo(HashSet()) { it.identity.ifBlank { it.title } }
-            for (row in others) {
+            for (row in rankedOthers) {
                 if (slides.size >= maxSlides) break
                 slides = slides + row.items.filter {
                     (!it.backdrop.isNullOrBlank() || !it.poster.isNullOrBlank()) &&
@@ -1687,6 +1690,45 @@ class BrowseActivity : Activity() {
             }
         }
         return shelves
+    }
+
+    /**
+     * Rank shelves so that local + Bollywood/Hindi content appears first, respecting the user's locale.
+     * Uses the profile's language preferences to determine which content should be promoted.
+     */
+    private fun rankByLocale(rows: List<BrowseRow>): List<BrowseRow> {
+        val viewer = try {
+            com.scenix.tv.core.TubeProfile.context(app.app, profileId)
+        } catch (_: Exception) { null } ?: return rows
+
+        val prefLangs = viewer.languages.map { it.lowercase() }.toSet()
+        if (prefLangs.isEmpty()) return rows
+
+        // Languages that indicate local/Bollywood content preference.
+        val localLanguages = setOf("hi", "ur", "pa", "bn", "mr", "gu", "ta", "te", "kn", "ml")
+        val prefersLocal = prefLangs.any { localLanguages.contains(it) }
+
+        if (!prefersLocal) return rows
+
+        // Score each row: higher score = more relevant to the user's locale.
+        fun rowScore(row: BrowseRow): Int {
+            var score = 0
+            for (item in row.items) {
+                val langs = item.languages.map { it.lowercase() }.toSet()
+                if (langs.intersect(prefLangs).isNotEmpty()) score += 3
+                // Bollywood detection: title hints or genre keywords.
+                val titleLower = item.title.lowercase()
+                if (titleLower.contains("bollywood") || titleLower.contains("hindi") ||
+                    titleLower.contains("indian")) score += 2
+                // Check genres for Indian content signals.
+                val genresText = item.genres.joinToString(" ").lowercase()
+                if (genresText.contains("bollywood") || genresText.contains("hindi")) score += 1
+            }
+            return score
+        }
+
+        // Stable sort: rows with higher scores come first, preserving original order within equal scores.
+        return rows.sortedByDescending { rowScore(it) }
     }
 
     /** Rebuild the ordered D-pad path after an optional pill action (such as Live TV) appears. */
@@ -2317,12 +2359,13 @@ class BrowseActivity : Activity() {
                 val box = LinearLayout(this@BrowseActivity).apply {
                     orientation = LinearLayout.VERTICAL
                     layoutParams = RecyclerView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-                    setPadding(0, theme.space("railTopGap", 18f), 0, 0)
+                    // More breathing room between shelves for a cleaner, less congested layout.
+                    setPadding(0, theme.space("railTopGap", 28f), 0, 0)
                 }
                 // Packs that print rails on a light wallpaper override these two colours in the
                 // pack JSON; every other pack keeps reading them in its own ink.
                 val head = Views.text(app, "rowTitle", 28f, theme.colorOr("rowInk", theme.ink), "", bold = true)
-                head.setPadding(theme.gutter, 0, theme.gutter, theme.px(12f))
+                head.setPadding(theme.gutter, 0, theme.gutter, theme.px(18f))
                 box.addView(head, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
                 val rail = RailView(this@BrowseActivity).apply {
                     layoutManager = LinearLayoutManager(this@BrowseActivity, LinearLayoutManager.HORIZONTAL, false)

@@ -862,8 +862,12 @@ class PlayerActivity : Activity() {
                     if (zoomSurface) setSurfaceScale(1.3f)
                     durationMs = player?.duration?.takeIf { it > 0 }?.let { d ->
                         // A resume ladder's duration is only the part after the offset; the film's
-                        // full length is what the viewer should see on the bar.
-                        if (timelineOffsetMs > 0) maxOf(durationMs, d + timelineOffsetMs) else d
+                        // full length is what the viewer should see on the bar. Keep the longest
+                        // length ever observed: an EVENT playlist or a progressive remux reports a
+                        // partial duration that grows while the transcoder works, and the bar must
+                        // never shrink below what it has already shown.
+                        val observed = if (timelineOffsetMs > 0) d + timelineOffsetMs else d
+                        maxOf(durationMs, observed)
                     } ?: durationMs
                     speed = player?.playbackParameters?.speed ?: speed
                     updatePosition()
@@ -2377,7 +2381,9 @@ class PlayerActivity : Activity() {
         answer = reply
         val type = str(reply, "type", spec?.type ?: "movie")
         live = reply.optBoolean("live", false) || type == "channel" || type == "live"
-        durationMs = reply.optLong("durationMs", 0L)
+        // Staged here, folded into [durationMs] below once the title/episode check has
+        // decided whether this answer opens a new book or continues this one.
+        val statedDurationMs = reply.optLong("durationMs", 0L)
         displayTitle = str(reply, "title").ifBlank { spec?.title.orEmpty() }
         nextEpisode = reply.optJSONObject("nextEpisode")
         // SponsorBlock: look up sponsor segments for this video so viewers can skip ads.
@@ -2398,7 +2404,18 @@ class PlayerActivity : Activity() {
             chosenSourceKey = ""
             pendingSourceKey = ""
             audioTrackSwitches = 0
+            // A new title or episode opens its own book: the runtime the previous one
+            // proved is not this one's length. The fold below then seats only what this
+            // answer states.
+            durationMs = 0L
         }
+        // The hub's stated runtime is the authority for copies whose own duration is
+        // partial — an EVENT playlist or a progressive remux reports only what the
+        // transcoder has produced so far. Fold it into the one high-water mark the
+        // player callback also feeds (see [fullDuration]): the bar never shrinks below
+        // the longest length this title has proven, and nothing is invented beyond what
+        // the hub or the player has actually said.
+        durationMs = maxOf(durationMs, statedDurationMs)
         mergeAudioOptions(reply.optJSONArray("audioOptions") ?: JSONArray())
         // Which language this copy should play is decided here, before the item is prepared, against the
         // rows the hub recorded for THIS file — matched by the language written on each row, never by its
@@ -4826,7 +4843,13 @@ class PlayerActivity : Activity() {
         if (rungs.isNotEmpty() && others.isNotEmpty()) {
             parent.addView(menuRow("Best copy", "let the hub choose again", automatic) { switchTo(null) })
         }
-        for (src in others) {
+        // Copies the hub marked down, swarms that state zero, or ones this screen already failed
+        // on sink below the healthy list, labelled — the way the web player dims a row that
+        // "stalled here before" — instead of vanishing: a stated zero is not proof of death, and
+        // a graded row is never hidden from the viewer.
+        val ranked = others.map { it to deadHint(it) }
+            .sortedByDescending { (_, hint) -> hint.isBlank() }
+        for ((src, hint) in ranked) {
             val key = sourceKey(src)
             val picked = key.isNotBlank() && key == chosenSourceKey
             val unsupported = src.optBoolean("unsupported", false)
@@ -4841,7 +4864,8 @@ class PlayerActivity : Activity() {
                     " · playing · $running on screen right now"
                 else -> " · playing"
             }
-            val note = (if (unsupported) "not on this TV · " else "") + sourceNote(src) + playNote
+            val note = (if (hint.isNotBlank()) "$hint · " else "") +
+                (if (unsupported) "not on this TV · " else "") + sourceNote(src) + playNote
             parent.addView(menuRow(sourceWords(src), note, picked, enabled = !unsupported) {
                 switchTo(src)
             })
@@ -4849,6 +4873,27 @@ class PlayerActivity : Activity() {
         if (others.isEmpty() && rungs.isEmpty()) {
             parent.addView(noteRow("The hub listed no other copies"))
         }
+    }
+
+    /**
+     * Why a listed copy is probably dead, in the row's own words, or "" when nothing says so.
+     * Three hints, all the hub's or this screen's own: a copy this screen already failed on (the
+     * same "stalled here before" mark the web player puts on its rows), a verdict the hub wrote on
+     * the row, and a swarm that states zero sharers. A count that is merely missing stays unknown;
+     * unknown is never rendered as a zero.
+     */
+    private fun deadHint(src: JSONObject): String {
+        val id = str(src, "id")
+        val label = str(src, "label")
+        val key = sourceKey(src)
+        if ((id.isNotBlank() && tried.contains(id)) ||
+            (label.isNotBlank() && tried.contains(label)) ||
+            (key.isNotBlank() && tried.contains(key))
+        ) return "did not open here"
+        if (str(src, "status").equals("down", true)) return "the hub marked this copy down"
+        if (src.has("seeders") && src.optLong("seeders", -1L) == 0L) return "0 seeders · nobody sharing"
+        if (src.has("peers") && src.optLong("peers", -1L) == 0L) return "0 peers right now"
+        return ""
     }
 
     /** The rungs the hub says this ladder has, highest first, as pixels. */
@@ -5536,16 +5581,23 @@ class PlayerActivity : Activity() {
     /** The same moment in the media's own timeline, which starts at zero for a ladder. */
     private fun mediaPosition(filmMs: Long): Long = (filmMs - timelineOffsetMs).coerceAtLeast(0L)
 
-    /** Full runtime, not just the part after a resume offset. */
+    /**
+     * Full runtime, not just the part after a resume offset.
+     *
+     * Two mouths speak about length and neither is complete alone: the hub may state the film's
+     * runtime in its answer, while a player serving an EVENT playlist or a progressive remux
+     * reports only the part transcoded so far — a number that grows while the transcoder works.
+     * [durationMs] is one high-water mark fed by both ([start] folds the hub's figure in; the
+     * player callback folds its own), so the bar shows the longest length ever observed and never
+     * shrinks below it. Nothing is invented beyond these two: no estimated totals, no padding.
+     */
     private fun fullDuration(p: Player): Long {
         val media = if (p.duration > 0) p.duration + timelineOffsetMs else 0L
-        return when {
-            // An EVENT playlist grows while the transcoder works. Its own duration is relative to the
-            // resume point, so keep the larger of that and the film length the hub stated.
-            timelineOffsetMs > 0 -> maxOf(durationMs, media)
-            durationMs > 0 -> durationMs
-            else -> media
-        }
+        val known = maxOf(durationMs, media)
+        // Adopt the maximum back so every later reader — the bar, the seek ceiling, the saved
+        // progress — sees the same high-water mark this call just proved.
+        durationMs = known
+        return known
     }
 
     private fun updatePosition() {
@@ -7152,14 +7204,25 @@ class PlayerActivity : Activity() {
      * A source row leads with what the viewer compares copies by: the resolution in initials, then
      * the copy's own name. The hub's label is a file's name, and a file named `Titan VII - Direct
      * MP4` says nothing about being 1080p — the size and the service ride on the row's note.
+     *
+     * The band is searched FOR, never demanded of a whole field: a scraped release name states its
+     * resolution mid-string ("HDTC HIndi 1080p 2.2GB"), and a test that required the entire label
+     * to be nothing but "1080p" left exactly those rows blank. Dedicated fields are trusted first;
+     * the release name itself is searched last.
      */
     private fun sourceWords(src: JSONObject?): String {
         if (src == null) return "Auto"
         val label = str(src, "label")
         val provider = str(src, "provider")
-        val resolution = listOf(str(src, "resolution"), qualityWord(str(src, "playlistQuality")),
-            qualityWord(str(src, "quality")), qualityWord(label))
-            .firstOrNull { Regex("(?i)^\\d{3,4}p$").matches(it) }
+        // Any field may spell the resolution anywhere inside it, so each field is searched in order
+        // of trust: a dedicated resolution, the band the ladder filed the copy under, a quality tag,
+        // and the release name last. The capture keeps its "p" so the row reads "1080P", and a size
+        // token like "2.2GB" is never mistaken for a resolution.
+        val resolution = listOf(str(src, "resolution"), str(src, "playlistQuality"),
+            str(src, "quality"), label)
+            .mapNotNull { Regex("(\\d{3,4})p", RegexOption.IGNORE_CASE).find(it)
+                ?.groupValues?.get(1)?.let { h -> h + "p" } }
+            .firstOrNull()
             ?.uppercase(java.util.Locale.US)
             .orEmpty()
         // The hub often uses the quality as both the label and the quality ("480p · 480p" on a
@@ -7175,11 +7238,18 @@ class PlayerActivity : Activity() {
         // The label or release name often opens with the same resolution ("480p · 155 MB", "720p_WEB_DL").
         // Strip that prefix — dots and underscores included, since release names are written with them — so
         // the row reads "1080P · BluRay" rather than "1080P · 1080p BluRay"; the initials stay uppercase.
+        // The band can also sit mid-name ("HDTC HIndi 1080p 2.2GB"): strip that spelling as well, so the
+        // row reads "1080P · HDTC HIndi 2.2GB" and never states the band twice.
         val name = listOf(scraped, label).firstOrNull { it.isNotBlank() }.orEmpty()
             .replaceFirst(Regex("(?i)^\\d{3,4}p\\s*[·|/\\-:.]?\\s*"), "")
             .ifBlank { label }
             .ifBlank { provider }
             .ifBlank { "" }
+            .let { stripped ->
+                if (resolution.isBlank()) stripped
+                else stripped.replaceFirst(
+                    Regex("(?i)" + Regex.escape(resolution) + "\\s*[·|/\\-:.]?\\s*"), "")
+            }
         val parts = arrayListOf<String>()
         if (resolution.isNotBlank()) parts.add(resolution)
         if (name.isNotBlank() && parts.none { it.equals(name, true) }) parts.add(name)

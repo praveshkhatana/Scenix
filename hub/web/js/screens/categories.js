@@ -14,6 +14,7 @@
  */
 
 import { el, clear, toast } from '/ui/js/dom.js';
+import { pageBack } from '/ui/js/components/page-back.js';
 import * as focus from '/ui/js/focus.js';
 import { api } from '/ui/js/api.js';
 import { makeRows } from '/ui/js/rows.js';
@@ -22,6 +23,7 @@ import { withSettingsAdmin } from '/ui/js/adminlock.js';
 export function screen(ctx) {
   const root = el('div', { class: 'screen categories' });
   const head = el('div', { class: 'page-head' },
+    pageBack(ctx),
     el('h1', { text: 'Categories' }),
     el('p', { class: 'sub', text: 'Shelves made from a catalogue or genre this hub already carries. They follow the home rows and obey the same rules for every profile.' }));
   root.appendChild(head);

@@ -14,6 +14,7 @@
  */
 
 import { el, clear } from '/ui/js/dom.js';
+import { pageBack } from '/ui/js/components/page-back.js';
 import * as focus from '/ui/js/focus.js';
 import { api, apiBase } from '/ui/js/api.js';
 import { returnMemoryFor } from '/ui/js/state.js';
@@ -54,6 +55,7 @@ export function screen(ctx, arg) {
 
   const status = el('p', { class: 'sub search-status' });
   rail.appendChild(el('div', { class: 'page-head' },
+    pageBack(ctx),
     el('h1', { text: rowId ? 'Browsing' : 'Search' }), status));
 
   let ready = false;

@@ -66,7 +66,8 @@ class SectionActivity : Activity() {
             itemAnimator = null
             clipToPadding = false
             clipChildren = false
-            setPadding(theme.gutter, theme.px(112f), theme.gutter, theme.px(56f))
+            // More generous padding for a less congested, Netflix-like grid.
+            setPadding(theme.gutter, theme.px(120f), theme.gutter, theme.px(64f))
             setBackgroundColor(Color.TRANSPARENT)
             // The focused tile's glass slab steps out while the grid moves and returns when it
             // settles (GlassKit.slabScrolling).
@@ -242,9 +243,9 @@ class SectionActivity : Activity() {
             card.layoutParams = RecyclerView.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, artH + captionH
             ).apply {
-                // Apple's shelves breathe; tiles never touch each other.
-                leftMargin = theme.px(13f); rightMargin = theme.px(13f)
-                bottomMargin = theme.px(30f)
+                // Generous margins for a clean, Netflix-like grid with breathing room.
+                leftMargin = theme.px(16f); rightMargin = theme.px(16f)
+                bottomMargin = theme.px(36f)
             }
             card.isFocusable = true
             card.isClickable = true

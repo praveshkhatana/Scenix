@@ -18,6 +18,7 @@
  */
 
 import { el, clear } from '/ui/js/dom.js';
+import { pageBack } from '/ui/js/components/page-back.js';
 import * as focus from '/ui/js/focus.js';
 import { icon } from '/ui/js/icons.js';
 import { initials } from '/ui/js/format.js';
@@ -38,6 +39,7 @@ export function screen(ctx) {
   const people = el('div', { class: 'prows' });
 
   const head = el('div', { class: 'page-head' },
+    pageBack(ctx),
     el('h1', { text: 'Manage profiles' }),
     el('p', {
       class: 'sub',

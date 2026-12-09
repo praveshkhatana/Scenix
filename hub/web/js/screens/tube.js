@@ -1,4 +1,5 @@
 import { api } from '/ui/js/api.js';
+import { pageBack } from '/ui/js/components/page-back.js';
 import { clear, el } from '/ui/js/dom.js';
 import * as focus from '/ui/js/focus.js';
 import { cardFor } from '/ui/js/plugins.js';
@@ -20,7 +21,7 @@ export function screen(ctx, channelId) {
   const status = el('p', { class: 'sub', role: 'status', text: 'Loading videos…' });
   const controls = el('div', { class: 'chips', 'data-nav': 'h', 'aria-label': 'ScenixTube sections' });
   const content = el('div');
-  root.append(el('div', { class: 'page-head' }, title, controls, status), content);
+  root.append(el('div', { class: 'page-head' }, pageBack(ctx), title, controls, status), content);
   const viewingLibrary = () => view === 'watchLater' || view === 'history';
   const refreshLibrary = () => {
     if (viewingLibrary() && !document.hidden) void load(true);

@@ -65,6 +65,9 @@ class SearchActivity : Activity(), PhoneRemote.TextTarget {
 
     private val searchNow = Runnable { runSearch() }
 
+    /** Placeholder poster cards shown while a search is running, not a blank page. */
+    private var skeletonGrid: LinearLayout? = null
+
     /** Text standing directly on the pack's wall (Glass draws a dark wall ink over its light wash). */
     private val wallInk get() = app.theme.colorOr("wallInk", app.theme.ink)
     private val wallInk2 get() = app.theme.colorOr("wallInk2", app.theme.ink2)
@@ -186,12 +189,11 @@ class SearchActivity : Activity(), PhoneRemote.TextTarget {
                     GlassKit.slabScrolling(rv, app, state != RecyclerView.SCROLL_STATE_IDLE)
                 }
             })
-            // The pane is narrower than four fixed 230 px cards plus their halo gaps, and the cards
-            // then drew over their neighbours — the overlapping rows in the audit shots. Count the
-            // columns from the width actually measured, and let each card fill its own column.
+            // Calculate columns from the available width so cards never overlap.
+            // Increased spacing for a less crowded, Netflix-like grid.
             addOnLayoutChangeListener { _, _, _, w, _, _, _, _, _ ->
                 if (w <= 0) return@addOnLayoutChangeListener
-                val cols = (w / (app.theme.px(230f) + app.theme.px(24f))).coerceAtLeast(1)
+                val cols = (w / (app.theme.px(230f) + app.theme.px(32f))).coerceAtLeast(1)
                 if (gridManager.spanCount != cols) gridManager.spanCount = cols
             }
         }
@@ -247,6 +249,62 @@ class SearchActivity : Activity(), PhoneRemote.TextTarget {
     }
 
     /**
+     * Poster-shaped placeholder cards shown while the hub is thinking, not a blank page.
+     * Netflix-style skeleton: muted rectangular plates in a grid that breathe softly.
+     */
+    private fun showSearchSkeleton() {
+        if (skeletonGrid != null) return
+        val pane = results.parent as? View ?: return
+        val host = pane.parent as? FrameLayout ?: return
+        val theme = app.theme
+        val cardW = theme.px(200f)
+        val cardH = theme.px(290f)
+        val cols = 3
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            alpha = 0.35f
+        }
+        for (row in 0 until 2) {
+            val rail = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+            }
+            for (col in 0 until cols) {
+                val card = View(this).apply {
+                    background = Views.rounded(theme.surface2, theme.radius("card", 6f))
+                }
+                rail.addView(card, LinearLayout.LayoutParams(cardW, cardH).apply {
+                    marginEnd = theme.px(20f)
+                    marginStart = if (col == 0) 0 else theme.px(20f)
+                })
+            }
+            box.addView(rail, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = theme.px(24f) })
+        }
+        skeletonGrid = box
+        host.addView(box, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
+        ))
+        // Soft breathing animation on the skeleton.
+        box.animate().alpha(0.15f).setDuration(800).withEndAction(object : Runnable {
+            override fun run() {
+                if (skeletonGrid !== box || isFinishing || isDestroyed) return
+                box.animate().alpha(0.35f).setDuration(800).withEndAction(this).start()
+            }
+        }).start()
+    }
+
+    /** Remove the skeleton overlay when real results arrive. */
+    private fun hideSearchSkeleton() {
+        skeletonGrid?.let {
+            it.animate().alpha(0f).setDuration(200).withEndAction {
+                (it.parent as? ViewGroup)?.removeView(it)
+            }.start()
+            skeletonGrid = null
+        }
+    }
+
+    /**
      * True while the shared keypad holds the remote. Its sheet is added to the window outside this
      * screen's view tree, so a focus chain that walks past [contentRoot] means the page does not own
      * the next key — Back belongs to the sheet, not to the query below it.
@@ -293,6 +351,8 @@ class SearchActivity : Activity(), PhoneRemote.TextTarget {
         val q = queryText
         if (q.length < 2) return
         val gen = ++searchGen
+        // Show skeleton placeholders while waiting for the hub to answer.
+        showSearchSkeleton()
         api.search(profileId, q) { answered, error ->
             if (gen != searchGen || isFinishing || isDestroyed) return@search
             val items = answered ?: emptyList()
@@ -301,6 +361,7 @@ class SearchActivity : Activity(), PhoneRemote.TextTarget {
             // showing an empty grid under "Nothing found" when the hub had never been asked anything —
             // the viewer's "search shows nothing". Show the hub's own words, and say what to do next.
             if (error != null) {
+                hideSearchSkeleton()
                 results.adapter = null
                 results.visibility = View.INVISIBLE
                 emptyResults.visibility = View.VISIBLE
@@ -314,14 +375,8 @@ class SearchActivity : Activity(), PhoneRemote.TextTarget {
                 // what the shelves and the detail page already do for the same race.
                 status.text = "Searching…"
                 val retry = Runnable {
-                    retrySearch = null
-                    if (!isFinishing && !isDestroyed && query.toString().trim() == q) runSearch(q, 2)
-                }
-                retrySearch = retry
-                handler.postDelayed(retry, 900)
-                return@search
-            }
             completedQuery = q
+            hideSearchSkeleton()
             status.text = when {
                 items.isEmpty() -> "Nothing found for \"$q\""
                 items.size == 1 -> "1 title"
@@ -413,10 +468,9 @@ class SearchActivity : Activity(), PhoneRemote.TextTarget {
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): ResultHolder {
             val card = FrameLayout(this@SearchActivity).apply {
                 layoutParams = RecyclerView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, cardH).apply {
-                    // Reserve room for the focused lockup's halo instead of cutting it off at
-                    // the next result cell.
-                    marginEnd = theme.px(24f)
-                    bottomMargin = theme.px(36f)
+                    // Generous margins so posters breathe and the focused lockup's halo is never clipped.
+                    marginEnd = theme.px(28f)
+                    bottomMargin = theme.px(44f)
                 }
                 isFocusable = true
                 isClickable = true

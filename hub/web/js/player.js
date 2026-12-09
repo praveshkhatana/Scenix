@@ -319,6 +319,45 @@ class VideoBackend {
   codecs() { return playableCodecs(); }
 
   /**
+   * The address this element actually opens. A live channel arrives as a playlist address carrying the
+   * provider's own headers, and the hub hands the playlist through untouched because the playlist-checking
+   * path belongs to finished titles. Every browser but Safari reads such a playlist only through a
+   * decoder it does not ship, so where the element has none the address is handed to the hub's remux
+   * endpoint instead: ffmpeg reads the playlist as an input, copies the picture, and streams a fragmented
+   * MP4 this element opens from a plain `src`. The headers travel along as `h=`, the format the endpoint
+   * pins them with. Anything that is not a playlist — a progressive file, a copy the hub already re-muxed,
+   * a browser with its own HLS decoder — keeps the address it had.
+   */
+  channelSource(target) {
+    const plain = streamUrl(target);
+    if (this.nativeHls || target.remuxed) return plain;
+    const isPlaylist = String(target.kind || '') === 'hls'
+      || /\.m3u8(\?|#|$)/i.test(plain)
+      || /\.m3u8(\?|#|$)/i.test(String(target.url || ''));
+    if (!isPlaylist) return plain;
+    /* The source the remux endpoint can dial: the provider's absolute address, else the one carried
+       inside the proxy address the hub built. A hub-relative address cannot be proved public and is left
+       to the proxy path it came from, which is where it would have failed anyway. */
+    let source = '';
+    if (/^https?:/i.test(String(target.originUrl || ''))) source = String(target.originUrl);
+    else if (/^https?:/i.test(String(target.url || ''))) source = String(target.url);
+    else {
+      const m = /[?&]u=([^&]+)/.exec(plain);
+      if (m) {
+        try { source = decodeURIComponent(m[1]); } catch (e) { source = m[1]; }
+        if (source && !/^https?:/i.test(source)) {
+          try { source = new URL(source, window.location.href).href; } catch (e) { source = ''; }
+        }
+      }
+    }
+    if (!/^https?:/i.test(source)) return plain;
+    const headers = target.headers || {};
+    const pinned = Object.entries(headers).map(([k, val]) => `${k}:${val}`).join('||');
+    return apiUrl('/app/v1/remux?u=' + encodeURIComponent(source) + '&v=mp4'
+      + (pinned ? '&h=' + encodeURIComponent(pinned) : ''));
+  }
+
+  /**
    * A re-muxed stream has no length to hand the browser - the hub is generating it as it goes - so the
    * element reports one seekable position, zero, and writing `currentTime` anywhere else snaps playback back
    * to the beginning. Measured in a real browser: pressing forward ten seconds at fourteen seconds in came
@@ -327,7 +366,7 @@ class VideoBackend {
    * response begins partway into the title. Every position we report or aim at is then offset by that base.
    */
   load(target, opts) {
-    const url = streamUrl(target);
+    const url = this.channelSource(target);
     if (!url) { this.emit('error', { code: 'no-url', message: 'The hub gave no stream address' }); return; }
     const v = this.video;
     const version = ++this.loadVersion;
