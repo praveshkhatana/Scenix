@@ -74,10 +74,10 @@ assert.match(household, /buildHome\(parent\)/,
 assert.match(household, /buildLive\(parent, true\)/,
   'Household must carry the live-television controls');
 
-// Access is the household Settings lock itself, not a generic bucket that hides it.
+// Access is the household Settings lock itself, named as a security group, not a generic bucket.
 const access = between('function buildAccess(parent)', 'function buildPlayback(');
-assert.match(access, /group\('Settings lock'/,
-  'Access must manage the household Settings lock, not hide it in a generic bucket');
+assert.match(access, /group\('Security'/,
+  'Access must name a security group holding the household Settings lock, not hide it in a generic bucket');
 assert.match(access, /withSettingsAdmin\(ctx,[\s\S]*?saveSettingsLock\(/,
   'changing the lock must prove the Settings PIN through the shared admin path');
 
@@ -94,6 +94,13 @@ assert.doesNotMatch(hub, /group\('Theme'|themeChoices/,
   'This Hub must not reintroduce the theme picker');
 assert.match(hub, /line\('Address'/,
   'This Hub must name the address that reaches it, as the television Hub connection row does');
+
+// Every section carries the theme pack's blurb through the rail map, and the pane renders it as its
+// one quiet introduction line; the sections stay oriented without turning the page into a document.
+assert.match(source, /presentation\.sections\.map\(\(\{ id, label, blurb \}\) => \(\{\s*id, title: label, blurb, build: build\[id\],/,
+  'the rail must carry each section blurb so the pane can introduce the section it shows');
+assert.match(source, /if \(section\.blurb\) \{\s*node\.appendChild\(el\('p', \{ class: 'note sintro', text: section\.blurb \}\)\);\s*\}/,
+  'the pane must render the section blurb as its one quiet introduction line, never a focus stop');
 
 // The scale control drives the one factor every shell length derives from, or it is a second zoom.
 const theme = fs.readFileSync(path.join(root, 'hub', 'web', 'js', 'theme.js'), 'utf8');

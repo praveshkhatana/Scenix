@@ -804,7 +804,7 @@
   .genre-art .gcount { font-size: max(13px, calc(18px * var(--s))); }
   .mbox.pin .key.sm { font-size: max(13px, calc(18px * var(--s))); }
   .ply-loadtext { font-size: max(13px, calc(18px * var(--s))); }
-  .settings-pane .sgroup > p.note { font-size: max(13px, calc(18px * var(--s))); }
+  .settings-pane .sgroup > p.note, .settings-pane .settings-section > .sintro { font-size: max(13px, calc(18px * var(--s))); }
   .whint { font-size: max(13px, calc(18px * var(--s))); }
   .bb .why { font-size: max(13px, calc(17px * var(--s))); }
   .pmark span { font-size: max(13px, calc(17px * var(--s))); }

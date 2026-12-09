@@ -16,7 +16,7 @@
   "geometry": { "minHeight": "space.listItem (88dp)", "radius": "space.listItem radius", "padding": "28dp / 14dp / 22dp / 14dp", "gap": "space.listGap" },
   "states": ["idle", "focused", "pressed", "disabled"],
   "copy": {
-    "examples": ["Audio language · Hindi", "Subtitles · Hindi", "Quality ceiling · 1080P", "Home rows · 31 of 32 shown ›", "Auto-update · On"]
+    "examples": ["Audio language · Hindi", "Subtitles · Hindi", "Video quality · 1080P", "Home shelves · 31 of 32 shown ›", "Auto update · On"]
   },
   "focus": {
     "rules": [
@@ -27,6 +27,8 @@
   },
   "behaviour": [
     "A row never shows a value it cannot set; read-only facts are notes, not fake pickers.",
+    "A row that only opens another screen carries no value; its note names the destination in one line.",
+    "Every panel opens with one quiet line saying what the panel holds and who may change it; the line is never a focus stop.",
     "Focus is the pack's language: ring, lift or glow; no row changes height on focus.",
     "The value column is right-aligned and never truncates the label below half its width."
   ],

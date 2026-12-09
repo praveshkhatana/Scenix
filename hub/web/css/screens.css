@@ -990,6 +990,15 @@ body.booted .prows .mrow { animation: fadeIn 380ms ease backwards; animation-del
   max-width: calc(780px * var(--s));
   display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
 }
+/* The one quiet line under the section head: what the section holds and who may change it, read from
+   the theme pack's own blurb. Same voice as a group note, but standing above every group so the page
+   introduces itself before it asks for attention. Never a focus stop. */
+.settings-pane .settings-section > .sintro {
+  color: var(--theme-color-ink2, var(--ink2)); font-size: calc(18px * var(--s));
+  margin: 0 0 calc(26px * var(--s));
+  max-width: calc(780px * var(--s));
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+}
 .settings-pane .chips { padding: 0; margin: calc(6px * var(--s)) 0 calc(22px * var(--s)); }
 .settings-pane .row-err { padding: calc(10px * var(--s)) calc(12px * var(--s)) calc(20px * var(--s)); }
 .settings-pane .diag { margin: calc(10px * var(--s)) calc(12px * var(--s)) 0; }

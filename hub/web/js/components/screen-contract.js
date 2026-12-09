@@ -242,7 +242,7 @@ export const themeTemplates = {
   },
   "settings": {
     "id": "template.settings",
-    "version": 1,
+    "version": 2,
     "label": "{{title}} settings",
     "slots": [
       "header",
@@ -255,23 +255,28 @@ export const themeTemplates = {
       "sections": [
         {
           "id": "personal",
-          "label": "Personal"
+          "label": "Personal",
+          "blurb": "This person's own settings — appearance, playback, people and this device. No household PIN needed."
         },
         {
           "id": "household",
-          "label": "Household"
+          "label": "Household",
+          "blurb": "What the whole house sees: Home shelves, categories and live television. Opens with the household Settings PIN."
         },
         {
           "id": "sources",
-          "label": "Sources"
+          "label": "Sources",
+          "blurb": "Where pictures and audio come from — add-ons, owner packs, Debrid and photos. Opens with the household Settings PIN."
         },
         {
           "id": "hub",
-          "label": "Hub"
+          "label": "Hub",
+          "blurb": "How this TV reaches the hub and what it keeps on the device. Opens with the household Settings PIN."
         },
         {
           "id": "advanced",
-          "label": "Advanced"
+          "label": "Advanced",
+          "blurb": "Owner-level controls: the Settings lock, adult titles and playback tuning. Opens with the household Settings PIN."
         }
       ]
     }

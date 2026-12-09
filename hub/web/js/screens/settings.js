@@ -437,6 +437,11 @@ export function screen(ctx) {
     pane.textContent = '';
     pane.setAttribute('aria-labelledby', rail.children[i].id);
     const node = el('div', { class: 'settings-section' });
+    // The pane introduces itself: one quiet line from the theme pack's own blurb saying what this
+    // section holds and who may change it. Orientation only — never a focus stop; the walk is rows.
+    if (section.blurb) {
+      node.appendChild(el('p', { class: 'note sintro', text: section.blurb }));
+    }
     section.build(node);
     for (const control of node.querySelectorAll('[data-f]:not(:disabled)')) control.tabIndex = 0;
     pane.appendChild(node);
@@ -458,6 +463,7 @@ export function screen(ctx) {
         class: `sitem${i === current ? ' on' : ''}`, type: 'button',
         id: 'settings-section-' + s.id, role: 'tab', 'aria-controls': pane.id,
         'aria-selected': i === current ? 'true' : 'false',
+        title: s.blurb || '',
         onclick: () => { if (current !== i) selectSection(i); },
       }, s.title);
       focus.focusable(b);
@@ -490,8 +496,8 @@ export function screen(ctx) {
         buildPlaybackDisclosure(parent);
       },
     };
-    return themeTemplates.settings.presentation.sections.map(({ id, label }) => ({
-      id, title: label, build: build[id],
+    return themeTemplates.settings.presentation.sections.map(({ id, label, blurb }) => ({
+      id, title: label, blurb, build: build[id],
     }));
   }
 
@@ -612,8 +618,8 @@ export function screen(ctx) {
   function buildAccess(parent) {
     if (!setting || !canHubSetting()) return;
     const lock = setting.lock || { enabled: false, pinSet: false };
-    const g = group('Settings lock',
-      'Protects household settings and profile changes on this hub. It stays in this browser only for the current visit.');
+    const g = group('Security',
+      'The household Settings lock protects settings and profile changes on this hub. It stays in this browser only for the current visit.');
 
     if (lock.enabled === true) {
       actionRow(g, 'Settings lock', 'On. Changes to household settings and profiles need the household Settings PIN.', {
@@ -679,7 +685,7 @@ export function screen(ctx) {
   /* ------------------------------------------------------------------ paint */
 
   function buildPlayback(parent) {
-    const g = group('Play & display');
+    const g = group('Playback');
     const canPrefs = !!caps.prefsEdit;
     if (prefs) {
       const chosen = [...(prefs.audioLanguages || []), ...(prefs.subtitleLanguages || [])];
@@ -767,13 +773,13 @@ export function screen(ctx) {
         'What the hub does with the bytes of a film so it does not stop halfway. Saved the moment it is changed.');
       const ad = setting.adaptive || {};
       toggle(g3, 'Build an adaptive quality ladder',
-        'On: a Play press may return one HLS master with variants transcoded on this hub, so the player can change quality mid-film instead of rebuffering. Off keeps playback copy-only. This costs hub CPU and disk.',
+        'On: this hub transcodes an adaptive stream, so quality can change mid-film. Off keeps playback copy-only.',
         !!ad.enabled,
         canHubSetting() ? async (v) => {
           if (await writeSettings({ adaptive: Object.assign({}, ad, { enabled: v }) })) paint();
         } : null);
       pickRow(g3, 'Ladder top quality',
-        'The highest rung the ladder may offer. The client can lower it further from its own display ceiling; it is never upscaled above the source.',
+        'The highest rung the ladder may offer. The client may lower it further and never upscales past the source.',
         [720, 1080, 1440, 2160], Number(ad.maxHeight || 1080),
         (v) => (Number(v) >= 2160 ? '2160p / 4K' : v + 'p'),
         canHubSetting() ? (v) => writeSettings({ adaptive: Object.assign({}, ad, { maxHeight: Number(v) }) }) : null);
@@ -849,7 +855,7 @@ export function screen(ctx) {
     // hosts no rows (a standalone app with nothing installed yet) reports none, and this whole section
     // stays off the page rather than showing an empty list of choices.
     if (rowList && rowList.length && caps.settingsAdmin) {
-      const g = group('Home rows', 'Turn a shelf off and it stops appearing on the home screen for everyone. The order below is the order the home screen draws them in.');
+      const g = group('Home rows', 'Turning a shelf off removes it from the home screen for everyone. The order here is the order the home draws.');
       const hidden = new Set(((setting.rows || {}).hidden) || []);
       const named = ((setting.rows || {}).order) || [];
       const orderOf = () => {
@@ -2425,28 +2431,33 @@ export function screen(ctx) {
     const canHub = !!caps.settingsAdmin;
 
     if (includeHub && setting) {
-      const g = group('This hub', 'Set once for the whole house. The values below are what the hub is running with.');
+      // Facts nobody edits: the name, the address and the build this hub serves. They answer "what am I
+      // talking to" without sitting among the controls that change the house.
+      const facts = group('About this hub', 'Read-only facts about the hub serving this page.');
       const name = line('Name', 'The word that appears on the splash screen and in the launcher.');
       name.appendChild(value(setting.hubName));
-      g.appendChild(name);
+      facts.appendChild(name);
       // The television's This TV pane has a Hub connection row; on the web the equivalent fact is the
       // address that reaches this hub. It is the same string the TV's Connect from phone QR encodes, so
       // a person can type it into a second device without hunting for it in a terminal.
-      const address = line('Address', 'Open this on a phone or another device. The television shows the same address as a QR under This TV → Connect from phone.');
+      const address = line('Address', 'Open this on a phone or another device; the television shows the same address as a QR.');
       address.appendChild(value(apiBase()));
-      g.appendChild(address);
+      facts.appendChild(address);
       // The build the household is looking at, stated on the page instead of only in a terminal.
       // It also answers the question a stale phone tab raises: a page that looks old with a current
       // commit behind it is the page, not the hub.
-      const build = line('Build', 'The commit this hub runs. If a screen looks like an older design, compare this mark with the one at the foot of Home — a page can be older than the hub serving it.');
+      const build = line('Build', 'The commit this hub runs. Compare it with the mark at the foot of Home when a page looks older than the hub.');
       const buildValue = value('checking…');
       build.appendChild(buildValue);
-      g.appendChild(build);
+      facts.appendChild(build);
       hubBuild().then((s) => {
         if (!buildValue.isConnected) return;
         const label = buildLabel(s);
         buildValue.textContent = label || 'not reported by this hub';
       });
+      parent.appendChild(facts);
+      // Everything below changes what the hub does for the whole house; each change saves at once.
+      const g = group('Hub settings', 'Set once for the whole house. Every change here saves immediately.');
       if (Array.isArray(setting.languages)) {
         multiRow(g, 'Languages the addons search', 'Which audio and subtitle languages this hub asks its addons for.',
           Object.keys(names), setting.languages, (k) => names[k] || k,
@@ -2608,7 +2619,7 @@ export function screen(ctx) {
 
     // The readout is for whoever fixes the box, not for whoever watches: it stays one deliberate step
     // behind a switch, so a viewer walking the pane never reads a wall of capability jargon.
-    if (includeDiagnostics) toggle(parent, 'Hub details', 'The technical readout: the address this page reached the hub on, what the hub said it can do, and whether it answers. Nothing here needs changing to watch something.',
+    if (includeDiagnostics) toggle(parent, 'Hub details', 'The technical readout: the address, what the hub can do, and whether it answers. Nothing here needs changing to watch.',
       diagOpen, async (v) => {
         diagOpen = v;
         if (v) {

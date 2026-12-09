@@ -161,10 +161,10 @@ class SettingsActivity : Activity(), PhoneRemote.TextTarget {
         SettingPlace("Theme", 0, "Appearance"),
         SettingPlace("Extra themes", 0, "Appearance"),
         SettingPlace("Interface size", 0, "Appearance"),
-        SettingPlace("Audio language", 0, "Play & display"),
-        SettingPlace("Subtitles", 0, "Play & display"),
-        SettingPlace("Video quality", 0, "Play & display"),
-        SettingPlace("Live TV channels", 0, "Play & display"),
+        SettingPlace("Audio language", 0, "Playback"),
+        SettingPlace("Subtitles", 0, "Playback"),
+        SettingPlace("Video quality", 0, "Playback"),
+        SettingPlace("Live TV channels", 0, "Playback"),
         SettingPlace("People", 0, "Profiles & kids"),
         SettingPlace("Switch person", 0, "Profiles & kids"),
         SettingPlace("Controllers", 0, "This TV"),
@@ -576,6 +576,7 @@ class SettingsActivity : Activity(), PhoneRemote.TextTarget {
         // switch, a lock turned off) stops being offered as a jump target.
         currentGroup = ""
         paintingPlaces.clear()
+        paintSectionIntro()
         paintSearchEntry()
         // The action, not a setting: one plate past the search row on every panel, so "install an
         // add-on" is never a hunt through the tabs that hide it.
@@ -667,6 +668,24 @@ class SettingsActivity : Activity(), PhoneRemote.TextTarget {
             "Browse all settings or type a name with your phone",
             chevron = true,
         ) { openSettingSearch() }
+    }
+
+    /**
+     * The quiet line under the tabs: what this panel holds and who may change it, read from the theme
+     * pack's own section blurb so a repack can rewrite the introduction without touching this file.
+     * Orientation, not a control — never focusable, never a plate — so the walk below it is unchanged.
+     */
+    private fun paintSectionIntro() {
+        val blurb = categories[category].optString("blurb")
+        if (blurb.isBlank()) return
+        val intro = Views.text(app, "meta", 16f, app.theme.colorOr("ink2", app.theme.ink2), blurb, maxLines = 2)
+        rows.addView(
+            intro,
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply { bottomMargin = Screens.listGap(app) },
+        )
     }
 
     /**
@@ -767,8 +786,15 @@ class SettingsActivity : Activity(), PhoneRemote.TextTarget {
         val plate = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            minimumHeight = app.theme.px(66f)
-            setPadding(app.theme.px(20f), app.theme.px(9f), app.theme.px(20f), app.theme.px(9f))
+            // The plate borrows the row rhythm: its insets are the list paddings the rows wear, so its
+            // words start under the words of every row above it instead of beside them.
+            minimumHeight = app.theme.space("noticeMinHeight", 66f)
+            setPadding(
+                app.theme.space("listPaddingStart", 20f),
+                app.theme.space("listPaddingVertical", 9f),
+                app.theme.space("listPaddingEnd", 20f),
+                app.theme.space("listPaddingVertical", 9f),
+            )
             background = Screens.rowFill(app)
         }
         val marker = View(this).apply {
@@ -808,7 +834,7 @@ class SettingsActivity : Activity(), PhoneRemote.TextTarget {
 
     /** What this person hears and sees. Per-profile, so a child may keep their own language order. */
     private fun paintPlayback(p: JSONObject) {
-        addGroup("Play & display")
+        addGroup("Playback")
         addRow("Audio language", languageName(firstOf(p, "audioLanguages")), "Mix this language first") {
             showLanguagePicker("Audio language", "audioLanguages")
         }
@@ -1018,13 +1044,13 @@ class SettingsActivity : Activity(), PhoneRemote.TextTarget {
             addRow("Home shelves", "${visible.count { it !in hidden }} of ${visible.size} shown",
                 "Show, hide or reorder shelves", chevron = true) { showHomeRows() }
         }
-        addRow("Categories", "Home shelves", "Genre shelves drawn on Home", chevron = true) {
+        addRow("Categories", "", "Genre shelves drawn on Home", chevron = true) {
             startActivity(Intent(this, CategoriesActivity::class.java))
         }
-        addRow("Library and search", "Name and search limits", "Hub name and search limits", chevron = true) {
+        addRow("Library and search", "", "Hub name and search limits", chevron = true) {
             startActivity(Intent(this, SystemActivity::class.java))
         }
-        addRow("Live TV playlist", "Shared playlist and groups", "The M3U every profile tunes", chevron = true) {
+        addRow("Live TV playlist", "", "The M3U every profile tunes", chevron = true) {
             startActivity(Intent(this, LiveSettingsActivity::class.java))
         }
     }
@@ -1040,7 +1066,7 @@ class SettingsActivity : Activity(), PhoneRemote.TextTarget {
             "Add, rename or change who is watching", chevron = true) {
             requireAdmin { startActivity(Intent(this, ManageProfilesActivity::class.java)) }
         }
-        addRow("Switch person", "Who's watching", "Change the active profile", chevron = true) {
+        addRow("Switch person", profileName, "Change the active profile", chevron = true) {
             startActivity(Intent(this, ProfilesActivity::class.java))
         }
         if (!isTrustedAdult()) {
@@ -1088,7 +1114,7 @@ class SettingsActivity : Activity(), PhoneRemote.TextTarget {
             startActivity(Intent(this, MainActivity::class.java).putExtra("setup", true))
         }
         if (app.prefs.backendChoice() != Prefs.BACKEND_STANDALONE) {
-            addRow("Update Hub", "Ask its build", "It answers in its own words; this screen invents nothing") {
+            addRow("Update Hub", "", "Ask this hub for its build and update it") {
                 status.text = "Checking Hub…"
                 val base = HubEndpoint.base(this)
                 val token = app.prefs.hubToken()
@@ -1209,10 +1235,10 @@ class SettingsActivity : Activity(), PhoneRemote.TextTarget {
 
     private fun addSourcesRows() {
         addGroup("Sources & add-ons")
-        addRow("Source packs", "Extra packs for audio and art", "Fill preferred audio gaps", chevron = true) {
+        addRow("Source packs", "", "Packs that fill preferred audio and art gaps", chevron = true) {
             startActivity(Intent(this, SourcePacksActivity::class.java))
         }
-        addRow("Add-ons", "Sources this TV reads", "Review and turn sources on or off", chevron = true) {
+        addRow("Add-ons", "", "Review and turn the sources this TV reads on or off", chevron = true) {
             startActivity(
                 Intent(this, AddonsActivity::class.java)
                     .putExtra(AddonsActivity.EXTRA_PROFILE, profileId)
@@ -1220,7 +1246,7 @@ class SettingsActivity : Activity(), PhoneRemote.TextTarget {
                     .putExtra(AddonsActivity.EXTRA_SETTINGS_PROVED, true)
             )
         }
-        addRow("Debrid", "Cached copies", "Provider, token and switch", chevron = true) {
+        addRow("Debrid", "", "Provider, token and switch for cached copies", chevron = true) {
             startActivity(Intent(this, DebridActivity::class.java))
         }
         // The household's own photo library is a source too, and until now the television had no way
@@ -1240,7 +1266,7 @@ class SettingsActivity : Activity(), PhoneRemote.TextTarget {
             changeLock()
         }
         if (adminOn) {
-            addRow("Change PIN", "Choose a new PIN", "The current PIN is needed", chevron = true) {
+            addRow("Change PIN", "", "The current PIN is needed", chevron = true) {
                 changePin()
             }
         }

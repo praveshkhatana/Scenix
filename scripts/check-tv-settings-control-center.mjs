@@ -53,6 +53,26 @@ assert.match(
 );
 assert.match(
   source,
+  /paintSectionIntro\(\)\s*paintSearchEntry\(\)/,
+  'every panel must introduce itself with the theme pack blurb before its first control',
+);
+assert.match(
+  source,
+  /private fun paintSectionIntro\(\) \{[\s\S]*?categories\[category\]\.optString\("blurb"\)[\s\S]*?Views\.text\(app, "meta"/,
+  'the introduction line must come from the theme pack and speak in the quiet meta voice, never a plate',
+);
+assert.match(
+  source,
+  /private fun addAvailabilityNotice\(title: String, message: String\) \{[\s\S]*?app\.theme\.space\("listPaddingStart"[\s\S]*?app\.theme\.space\("listPaddingVertical"/,
+  'the availability plate must borrow the list paddings the rows wear instead of private constants',
+);
+assert.match(
+  source,
+  /addRow\("Switch person", profileName,/,
+  'switching person must show the person actually watching, not a descriptor pretending to be a value',
+);
+assert.match(
+  source,
   /private fun addRow\([\s\S]*?firstRow == null[\s\S]*?registerControl\("row:\$label", row\)/,
   'each row must be a named remote control and the first row must be the landing stop',
 );
