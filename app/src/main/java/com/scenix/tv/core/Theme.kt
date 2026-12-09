@@ -324,7 +324,7 @@ class Theme private constructor(
             } catch (t: Throwable) {
                 Log.w(TAG, "assets/themes.json missing or unreadable", t)
             }
-            if (out.isEmpty()) out.add(Choice(DEFAULT_ID, "Apple", "theme-apple.json", "Scene"))
+            if (out.isEmpty()) out.add(Choice(DEFAULT_ID, "Game", "theme-ps5.json", "Console Scene"))
             return out
         }
 

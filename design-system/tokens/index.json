@@ -4,7 +4,7 @@
   "themes": [
     {
       "id": "scenix-dark",
-      "name": "Scenix Dark",
+      "name": "Dark",
       "file": "scenix-dark.json"
     },
     {
@@ -14,12 +14,12 @@
     },
     {
       "id": "scenix-apple",
-      "name": "Apple",
+      "name": "Scene",
       "file": "scenix-apple.json"
     },
     {
       "id": "scenix-ps5",
-      "name": "PS5",
+      "name": "Game",
       "file": "scenix-ps5.json"
     },
     {

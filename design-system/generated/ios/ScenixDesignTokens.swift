@@ -22,7 +22,7 @@ public struct ScenixThemeTokens: Equatable {
 
 public enum ScenixThemeCatalog {
     public static let all: [ScenixThemeTokens] = [
-        ScenixThemeTokens(id: "scenix-dark", name: "Scenix Dark", values: [
+        ScenixThemeTokens(id: "scenix-dark", name: "Dark", values: [
             "anim.cardFadeInMs": .number(220),
             "anim.fadeUpMs": .number(600),
             "anim.fadeUpShift": .number(20),
@@ -306,7 +306,7 @@ public enum ScenixThemeCatalog {
             "type.searchField": .number(22),
             "type.sub": .number(24)
         ]),
-        ScenixThemeTokens(id: "scenix-apple", name: "Apple", values: [
+        ScenixThemeTokens(id: "scenix-apple", name: "Scene", values: [
             "anim.cardFadeInMs": .number(220),
             "anim.fadeUpMs": .number(600),
             "anim.fadeUpShift": .number(20),
@@ -467,7 +467,7 @@ public enum ScenixThemeCatalog {
             "type.searchField": .number(22),
             "type.sub": .number(24)
         ]),
-        ScenixThemeTokens(id: "scenix-ps5", name: "PS5", values: [
+        ScenixThemeTokens(id: "scenix-ps5", name: "Game", values: [
             "anim.cardFadeInMs": .number(180),
             "anim.fadeUpMs": .number(340),
             "anim.fadeUpShift": .number(14),

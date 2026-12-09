@@ -129,7 +129,7 @@ class StudioActivity : Activity() {
             if (id.isBlank()) null else id to o.optString("name", id)
         }
     } catch (t: Throwable) {
-        listOf(Theme.DEFAULT_ID to "Apple")
+        listOf(Theme.DEFAULT_ID to "Game")
     }
 
     private fun applyTheme(id: String) {
