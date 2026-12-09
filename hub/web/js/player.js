@@ -657,7 +657,11 @@ export function createPlayer() {
       let target = null;
       // Keep the original Play pending while the hub is warming a source. Its retry hint already
       // accounts for the reader's progress, so the browser can ask again as soon as it is ready.
-      const PREPARE_TRIES = 7;
+      // Fourteen asks match the TV's budget: measured on the live hub (2026-12-09), a cold copy kept
+      // answering "warming" for over ninety seconds, and seven asks surfaced the error card while the
+      // hub was still working. Only a warming answer consumes an ask — a terminal refusal breaks out
+      // at once, unchanged.
+      const PREPARE_TRIES = 14;
       for (let attempt = 0; attempt < PREPARE_TRIES; attempt++) {
         try {
           target = await fn(body);

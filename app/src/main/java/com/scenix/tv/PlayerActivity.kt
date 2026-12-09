@@ -1434,6 +1434,14 @@ class PlayerActivity : Activity() {
             " ch=" + (chosen?.channelCount ?: 0) + " rows=" + detail)
     }
 
+    /**
+     * Step the warming countdown. A positive budget decays one ask at a time; the last positive step
+     * lands in the extension region (-1) instead of zero, because zero is a caller saying "grant me no
+     * patience at all" — the tube re-resolution passes it deliberately. A zero entering the handler
+     * therefore never polls, exactly as before, while a positive budget still reaches the extension.
+     */
+    private fun nextWarmTries(warmTries: Int): Int = if (warmTries > 1) warmTries - 1 else -1
+
     /** Ask the hub for the copy. Warming answers are retried; only a real refusal becomes an error. */
     private fun resolvePlay(
         spec: PlaySpec,
@@ -1466,9 +1474,14 @@ class PlayerActivity : Activity() {
             // Only an answer that says it is warming earns another ask. A 503 used to qualify on the
             // status alone, so a terminal "no playable source" (the hub's 404, or an older hub's 503
             // carrying a magnet) bought seven retries and a minute of spinner before the card.
+            // The budget counts down into negatives: once [WARM_TRIES] are spent, a hub that STILL
+            // says warming keeps the press alive for [WARM_EXTENDED_TRIES] more asks, because the
+            // measurement of 2026-12-09 showed the card firing at ninety-seven seconds while the hub
+            // was one warm poll away from the copy. A terminal refusal, a playable address, or the
+            // extended budget running out all leave this branch unchanged.
             val cooldown = hubCooldownMs(reply)
             val warming = warmingAnswer(reply, status) || cooldown > 0L
-            if ((url.isBlank() || !isPlayable(url)) && warming && warmTries > 0) {
+            if ((url.isBlank() || !isPlayable(url)) && warming && warmTries != 0 && warmTries > -WARM_EXTENDED_TRIES) {
                 warmingPending = true
                 val wait = maxOf(
                     (reply?.optLong("retryAfterMs", 1500L) ?: 1500L).coerceIn(500L, 4000L),
@@ -1477,7 +1490,7 @@ class PlayerActivity : Activity() {
                 showCenter("The hub is preparing this copy…", true)
                 handler.postDelayed({
                     if (gen == requestGen && !isFinishing) {
-                        resolvePlay(spec, positionMs, warmTries - 1, source, extra, pressAt = pressAt, cause = cause)
+                        resolvePlay(spec, positionMs, nextWarmTries(warmTries), source, extra, pressAt = pressAt, cause = cause)
                     }
                 }, wait)
                 return
@@ -3379,10 +3392,12 @@ class PlayerActivity : Activity() {
                 return@switchSource
             }
             // Same rule as the first press: only a reply that says it is warming is worth another
-            // ask. A terminal no-source answer must not masquerade as progress.
+            // ask. A terminal no-source answer must not masquerade as progress. The same negative
+            // countdown keeps an honestly warming copy alive past the caller's budget, so a failover
+            // never ends on the "still being prepared" card while the hub is still working.
             val cooldown = hubCooldownMs(reply)
             val warming = warmingAnswer(reply, status) || cooldown > 0L
-            if ((url.isBlank() || !isPlayable(url)) && warming && warmTries > 0) {
+            if ((url.isBlank() || !isPlayable(url)) && warming && warmTries != 0 && warmTries > -WARM_EXTENDED_TRIES) {
                 warmingPending = true
                 val wait = maxOf(
                     (reply?.optLong("retryAfterMs", 1500L) ?: 1500L).coerceIn(500L, 4000L),
@@ -3390,7 +3405,7 @@ class PlayerActivity : Activity() {
                 )
                 handler.postDelayed({
                     if (gen == requestGen && !isFinishing) {
-                        askSwitch(body, positionMs, playWhenReady, warmTries - 1, automatic, quiet, cause = cause)
+                        askSwitch(body, positionMs, playWhenReady, nextWarmTries(warmTries), automatic, quiet, cause = cause)
                     }
                 }, wait)
                 return@switchSource
@@ -7322,6 +7337,15 @@ class PlayerActivity : Activity() {
          * even colder copy that pays the whole walk again. A dead copy is not retried at all.
          */
         private const val WARM_TRIES = 14
+        /**
+         * Extra asks granted while — and only while — the hub's answer still says it is warming.
+         * Measured on the live hub (2026-12-09): a cold title answered twenty straight "warming"
+         * over ninety-seven seconds, the app's fixed budget ran out, and the viewer got the error
+         * card "This copy is still being prepared" although the hub was one warm poll away from the
+         * copy. The extension is a countdown into negatives on the same retry counter, so a terminal
+         * refusal or a playable address still leaves the warming branch at once.
+         */
+        private const val WARM_EXTENDED_TRIES = 20
         private const val MAX_FAILOVERS = 3
         /** How many times the live wall is asked for after it answers empty. */
         private const val LIVE_RING_TRIES = 3
