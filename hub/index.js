@@ -163,6 +163,7 @@ const discovery = require('./core/discovery');
 const gamesApi = require('./core/games');
 const maturityRule = require('./rules/maturity');
 const ranking = require('./rules/source_ranking');
+const localRanking = require('./core/ranking');
 
 
 // Home must answer from cache: /app/v1 never waits on the network for more than ~1.5 s.
@@ -1428,20 +1429,32 @@ function titleMatches(title, q) {
  * Search what the hub already publishes: every item from every addon's catalogs, already deduped and
  * already carrying its sources. Instant and offline, and it covers titles no addon search catalog has
  * surfaced. Addon search catalogs are queried on top of this by the route that calls it.
+ *
+ * `prefs` is the profile's resolved preferences (core/prefs.js), used to boost titles that
+ * match the user's preferred audio language and region. See core/ranking.js.
  */
-function searchLibrary(items, q) {
+function searchLibrary(items, q, prefs, languageHeader = '') {
   const first = String(q || '').trim().toLowerCase().split(/\s+/)[0] || '';
   return items
     .filter((it) => titleMatches(it.title, q))
-    .sort((a, b) => relevance(b, first) - relevance(a, first));
+    .sort((a, b) => relevance(b, first, prefs, languageHeader) - relevance(a, first, prefs, languageHeader));
 }
 
 /** A title that starts with the word beats a later match; a popular title beats an obscure one. */
-function relevance(it, first) {
+function relevance(it, first, prefs, languageHeader = '') {
   const title = String(it.title || '').toLowerCase();
-  return (title.startsWith(first) ? 4 : 0)
+  const base = (title.startsWith(first) ? 4 : 0)
     + (it.inCinemas ? 1 : 0)
     + Math.min(3, (Number(it.match) || 0) / 40);
+  // Language/region preference boost, scaled to sit within the existing relevance range
+  // so it can tip close ties without overriding a strong title-match signal. Carrying the
+  // request language header lets the same region fallback apply when the profile sets no
+  // explicit audio-language preference (see core/ranking.js).
+  if (prefs) {
+    const boost = localRanking.boostFor(it, { prefs, languageHeader });
+    return base + boost / 50;
+  }
+  return base;
 }
 
 function uniq(list) {
@@ -7977,10 +7990,10 @@ async function handle(req, res) {
       const q = u.searchParams.get('q') || '';
       const profile = contentProfile(u.searchParams.get('profile') || u.searchParams.get('profileId'), res);
       if (!profile) return;
-      const ctx = makeCtx(profile, HEALTH_BUDGET_MS);
+      const ctx = makeCtx(profile, HEALTH_BUDGET_MS, req.headers['accept-language']);
       // Two sources of answers, one pipeline: what the hub already carries (instant, offline) and any
       // addon whose catalog declares a search extra. Both then pass the same profile rules.
-      const all = searchLibrary(await ctx.library(), q);
+      const all = searchLibrary(await ctx.library(), q, ctx.prefs, ctx.languageHeader);
       for (const p of registry.providers) {
         if (typeof p.catalog !== 'function') continue;
         let cats = [];

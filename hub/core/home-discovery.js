@@ -3,6 +3,7 @@
 const { createHash } = require('node:crypto');
 const { catalogsOf } = require('./catalogs');
 const { dedupe } = require('./merge');
+const ranking = require('./ranking');
 
 const DAY_MS = 86400000;
 const MAX_PAGE_READS = 4;
@@ -86,9 +87,13 @@ async function recommendations(ctx) {
     })
     .map((item) => ({
       item,
+      boost: ranking.boostFor(item, ctx),
       order: createHash('sha256').update(`${day}:${profileId}:${item.identity}`).digest().readUInt32BE(),
     }))
-    .sort((a, b) => a.order - b.order);
+    // Prefer the user's audio language first, then fall back to the daily hash for
+    // diversity within each boost tier. The boost is bounded (0-100) so genuinely
+    // interesting non-matching content still appears — it just ranks lower.
+    .sort((a, b) => b.boost - a.boost || a.order - b.order);
 
   for (const { item } of ranked) {
     const genre = String(item.genres?.[0] || '').trim().toLowerCase();
