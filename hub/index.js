@@ -76,7 +76,7 @@ function authorized(req) {
   return false;
 }
 const HUB_ID = process.env.HUB_ID || 'scenix-hub';
-const HUB_VERSION = process.env.HUB_VERSION || '0.1.6';
+const HUB_VERSION = process.env.HUB_VERSION || '0.1.7';
 
 const registry = require('./core/registry').load(ROOT);
 // The store is the hub's whole memory across restarts, so it has to follow DATA_DIR like every other
@@ -111,6 +111,7 @@ const taste = require('./core/taste');
 const homeDiscovery = require('./core/home-discovery');
 const prefs = require('./core/prefs');
 const gateway = require('./core/gateway');
+const matroskaOpening = require('./core/matroska-opening');
 const liveHealth = require('./core/live-health');
 // The wall's own reader: /app/v1/live/channels and rows/live.js must hand out the same channels, so
 // they ask the same question of the same providers.
@@ -4156,6 +4157,7 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
           && !decodable.includes(ranking.codecFamily(s.videoCodec)))) return false;
     const file = engineInfo(s);
     if (!file || file.fileId === undefined || gateway.isCold(file.hash)
+        || (nativeClient && matroskaOpening.pending(file))
         || (!nativeClient && remux.openingFailed(file))) return false;
     const opening = openingBuffer(file);
     if (!opening || opening.deep) return !!opening;
@@ -4518,6 +4520,26 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
   let tooSlow = null; // a gateway link that produced bytes, just not fast enough for this file
   let coldEngine = 0; // copies the engine has not read yet this press
   let reseated = 0;   // times this press has cut in a live copy after the engine went cold on two
+  let cueDeadline = null;
+  let cuesWaiting = false;
+  const cueProbes = new Map();
+  const pendingCues = (file) => nativeClient && matroskaOpening.pending(file);
+  const checkCues = (file) => {
+    const cues = pendingCues(file);
+    if (!cues) return true;
+    if (!cueProbes.has(cues.key) && cueProbes.size < 4) {
+      cueDeadline ??= Math.min(deadline - 250, Date.now() + 1000);
+      cueProbes.set(cues.key, matroskaOpening.verify(file, cues, cueDeadline));
+    }
+    return cueProbes.get(cues.key) || false;
+  };
+  const cueBlocked = async (file, copy) => {
+    if (await checkCues(file)) return false;
+    cuesWaiting = true;
+    tried.push(labelOf(copy) + ': its Matroska seek index is still arriving');
+    log('PLAY CUES WARMING', identity, labelOf(copy));
+    return true;
+  };
 
   const hlsDeadline = hasTorrentFallback ? deadline - PLAY_TORRENT_FALLBACK_MS : deadline;
   const mintCopy = (cand, addon, cutoff, cached = false) => {
@@ -4566,6 +4588,13 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
         }
       })();
       hlsOpenings.set(cand, opening.catch((error) => ({ target: null, error })));
+    }
+  }
+  // The engine can warm each known index while the HLS checks run. All checks share one deadline.
+  if (nativeClient && !queue.some(readyToOpen)) {
+    for (const copy of queue) {
+      const file = copy.kind === 'torrent' && engineInfo(copy);
+      if (file) checkCues(file);
     }
   }
 
@@ -5163,6 +5192,7 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
       continue;
     }
     resolvedTorrentFiles.add(fileKey);
+    if (await cueBlocked(r, cand)) continue;
     if (!nativeClient && remux.openingFailed(r)) {
       tried.push(labelOf(cand) + ': this file has an unreadable video header');
       continue;
@@ -5378,6 +5408,8 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
       };
     }
     }
+    // Measuring a cold file can expose its SeekHead for the first time.
+    if (await cueBlocked(r, cand)) continue;
     if (!nativeClient && remux.openingFailed(r)) {
       tried.push(labelOf(cand) + ': this file has an unreadable video header');
       continue;
@@ -5581,7 +5613,11 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
   // actually moved bytes beats one that never started, and among those that tie, the one with more people
   // sharing it and a smaller file is the one a swarm can carry. The candidate list is already in the
   // household's own preference order and the sort is stable, so a tie leaves the preference alone.
-  const canOpenFallback = (f) => f && (nativeClient || !f.o.torrent || !remux.openingFailed(f.o.torrent));
+  const canOpenFallback = (f) => {
+    if (!f) return false;
+    if (pendingCues(f.o.torrent)) { cuesWaiting = true; return false; }
+    return nativeClient || !f.o.torrent || !remux.openingFailed(f.o.torrent);
+  };
   const scored = [tooSlow, slowGateway].filter(canOpenFallback).map((f) => ({
     f,
     bytes: (f.o && f.o.measuredBytes) || 0,
@@ -5600,6 +5636,12 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
   const unpriced = scored.find((x) => !(x.f.o && x.f.o.measuredBytes > 0)) || null;
   const fallback = (priced && priced.f) || (unpriced && unpriced.f)
     || (canOpenFallback(lastResort) ? lastResort : null);
+  if (!out && !fallback && cuesWaiting) {
+    return { status: 503, body: {
+      error: 'this copy is still preparing its seek index', code: 'container-preparing',
+      warming: true, retryAfterMs: 1000, identity, tried, quality: qualityBody(clock.quality),
+    } };
+  }
   const fallbackCanPlay = priced && Number(priced.f.o.measuredMbps) >= 0.35;
   if (!out && !fallbackCanPlay && !explicit && ep) {
     const progressing = ranked.some((copy) => {
@@ -8922,9 +8964,6 @@ async function handle(req, res) {
       // entry either: refuse the write instead of storing something no view is allowed to show. Turning
       // the switch back on brings the stored entries of the person who switched it on out again — the
       // records are kept, only the views filter them (rows/continue.js runs through the same rule).
-      // A kids profile resolves the switch off in core/prefs.js whatever its stored value claims, so its
-      // tier-3 history is refused here the same way: the answer must not depend on which surface built
-      // the profile object.
       // Judge the real item, not whatever the client chose to send: the folder a file lives in, or the
       // addon that published a title, is what marks it tier 3, and neither is in the request body.
       const item = itemCache.get(String(body.identity)) || await metaOnly(body.identity, body.type);
