@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-/* Keep the optimistic 9 Mbps seed behind the actual media-delivery boundary. */
+/* Keep the conservative 2.5 Mbps seed behind the actual media-delivery boundary. */
 
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
@@ -19,8 +19,8 @@ const fixture = JSON.parse(await readFile(
 
 assert.match(
   policy,
-  /LOCAL_LADDER_INITIAL_BITRATE_BPS = 9_000_000L/,
-  'a verified local ladder must seed adaptive selection at 9 Mbps, not 9 kbps',
+  /LOCAL_LADDER_INITIAL_BITRATE_BPS = 2_500_000L/,
+  'a verified local ladder must seed adaptive selection at a sane Mbps-scale rate (2.5 Mbps), not kbps',
 );
 assert.match(
   policy,

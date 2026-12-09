@@ -13,16 +13,23 @@ const source = await readFile(
   new URL('../app/src/main/java/com/scenix/tv/SettingsActivity.kt', import.meta.url),
   'utf8',
 );
+// Row plates, focus treatment and the spoken announcement live in the shared builder
+// (core/Screens.kt) so the television, the shell and the web page cannot drift apart; those
+// invariants are checked against that file instead of this activity.
+const screens = await readFile(
+  new URL('../app/src/main/java/com/scenix/tv/core/Screens.kt', import.meta.url),
+  'utf8',
+);
 
 assert.match(
   source,
-  /paintSafeGroups\(p\)\s*\n\s*paintGuardedGroups\(\)/,
-  'every render must paint the safe groups first and the guarded shelf last',
+  /"personal" -> paintSafeGroups\(p\)[\s\S]*?"household" -> paintHouseholdGroup\(\)[\s\S]*?"sources" -> paintSourcesGroup\(\)[\s\S]*?"hub" -> guarded \{[\s\S]*?"advanced" -> guarded \{/,
+  'the render must paint the safe personal panel without a PIN and route household, sources, hub and advanced through the guarded gate',
 );
 assert.match(
   source,
-  /body\.addView\(contentScroll[\s\S]*?phoneRail = buildPhoneRail\(\)[\s\S]*?body\.addView\(phoneRail/,
-  'the phone rail must remain outside the scrolling controls',
+  /body\.addView\(contentScroll[\s\S]*?buildPhoneRail\(\)[\s\S]*?addView\(phoneRail/,
+  'the phone rail must be built after the scrolling column and mounted beside it, outside the controls scroll',
 );
 assert.match(
   source,
@@ -41,7 +48,7 @@ assert.doesNotMatch(
 );
 assert.match(
   source,
-  /private fun paintGuardedGroups\(\) \{[\s\S]*?addGroup\("Household & sources"\)[\s\S]*?if \(!isSourcesUnlocked\(\)\)[\s\S]*?requireSources \{ paint\(\) \}/,
+  /private fun guarded\(build: \(\) -> Unit\)[\s\S]*?if \(!isSourcesUnlocked\(\)\)[\s\S]*?addRow\(\s*"Open household settings"[\s\S]*?requireSources \{ paint\(\) \}/,
   'the guarded shelf must be one locked row until its PIN is proved',
 );
 assert.match(
@@ -50,12 +57,12 @@ assert.match(
   'each row must be a named remote control and the first row must be the landing stop',
 );
 assert.match(
-  source,
-  /private fun controlRow\([\s\S]*?Screens\.rowFill\(app\)[\s\S]*?Focus\.attach\([\s\S]*?scale = false[\s\S]*?control = true/,
-  'detail controls must retain shared theme surfaces and an inexpensive, visible focus treatment',
+  screens,
+  /fun rowFill\(app: AppContext\)[\s\S]*?Focus\.attach\([^)]*scale = false[^)]*control = true/,
+  'the shared control row must retain themed surfaces and an inexpensive, visible focus treatment',
 );
 assert.match(
-  source,
+  screens,
   /contentDescription = listOf\(label, value, note\)[\s\S]*?joinToString\("\. "\)/,
   'a row must announce its label, value and explanation together',
 );
