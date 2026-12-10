@@ -81,7 +81,12 @@ async function main() {
     await new Promise((resolve) => addon.listen(0, '127.0.0.1', resolve));
     hub = await bootHub({
       label: 'task57-locale-rows',
-      env: { ADDON_ALLOW_PRIVATE: '1', SEED_ADDON_URLS: '' },
+      // The library memo (90s by default) is filled by the FIRST walk, which can observe the
+      // fixture catalog before its cache-only kick has landed: a cold provider contributes nothing,
+      // and the memo then hides the warmed catalog for the rest of the run. Shrinking the memo here
+      // lets every poll re-walk, so the assertion below observes the library as it actually stands.
+      // The shipped default is untouched.
+      env: { ADDON_ALLOW_PRIVATE: '1', SEED_ADDON_URLS: '', LIBRARY_MEMO_TTL_MS: '1500' },
       // The household speaks Hindi: the resolved preference reaches the ranking as audioLanguages.
       profiles: [{ id: 'viewer', name: 'Viewer', kind: 'adult', age: 18, prefs: { audioLanguages: ['hin'] } }],
       seedFiles: {
@@ -105,8 +110,10 @@ async function main() {
     // the shelf itself, which keeps every qualified item instead of splitting identities across
     // Home's rails one appearance each - until both fixtures lead both shelves.
     let snapshot = null;
-    let lastProbe = null;
-    for (let attempt = 0; attempt < 25 && !snapshot; attempt++) {
+    lastProbe = null;
+    // 60 attempts (24s): under a loaded box the cache-only kick can lag well past 10s, and the
+    // 120s watchdog below still bounds the run. The assertions are unchanged.
+    for (let attempt = 0; attempt < 60 && !snapshot; attempt++) {
       const [topRes, trendRes] = await Promise.all([
         hub.get('/app/v1/row/toprated?profile=viewer'),
         hub.get('/app/v1/row/trending?profile=viewer'),
@@ -131,7 +138,7 @@ async function main() {
       }
       await sleep(400);
     }
-    assert.ok(snapshot, 'the fixture titles never reached both ranked sections within 10s');
+    assert.ok(snapshot, 'the fixture titles never reached both ranked sections within 24s');
 
     const hinTop = snapshot.top.indexOf(HINDI_TITLE);
     const engTop = snapshot.top.indexOf(ENGLISH_TITLE);

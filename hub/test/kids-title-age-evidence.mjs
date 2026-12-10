@@ -62,9 +62,17 @@ try {
     assert.equal(response.status, 200, response.text);
     assert.deepEqual(fixtureIds(response.json.items), ids.map(identity).sort());
   }
-  const home = await hub.get('/app/v1/home?profile=kid');
-  assert.equal(home.status, 200, home.text);
-  const shelves = home.json.rows.flatMap(row => row.items);
+  // Home shelves are cache-fed: the first hit warms the fixture catalog and a later one
+  // carries it, exactly like the ranked-row tests. Poll the way they do instead of
+  // demanding the very first response already be warm; the assertion below stays strict.
+  let shelves = [];
+  for (let attempt = 0; attempt < 25; attempt++) {
+    const home = await hub.get('/app/v1/home?profile=kid');
+    assert.equal(home.status, 200, home.text);
+    shelves = home.json.rows.flatMap(row => row.items);
+    if (new Set(fixtureIds(shelves)).size >= allowed.length) break;
+    await new Promise((resolve) => setTimeout(resolve, 400));
+  }
   assert.deepEqual([...new Set(fixtureIds(shelves))], allowed.map(identity).sort(),
     'a catalogue shelf should only show fixtures with age evidence the child can watch');
   const hidden = await meta('kid', 'unknown-animation');
