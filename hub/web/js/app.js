@@ -617,7 +617,10 @@ function setNavActive(route) {
       chip.appendChild(face);
       paintAvatar(face, p, idx >= 0 ? idx : 0);
     }
-    chip.className = `avatar-chip${state.isKids(p) ? ' kids' : ''}`;
+    // Toggle only the kids flag. The owned bar's chip also carries home-owned-profile; replacing the
+    // className wholesale dropped that layout class on the first sync and reverted the chip to the
+    // floating base style - wrong slot in the bar and a plain disc where the pack wants its own shape.
+    chip.classList.toggle('kids', state.isKids(p));
   }
 }
 
