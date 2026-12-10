@@ -218,6 +218,17 @@
   outline: 2px solid var(--focus-color);
   outline-offset: -2px;
 }
+/* Shelf header: the native console prints the shelf title above its rail, and the web hub owes the
+   same announcement once the jump chips live on their own band above the hero. */
+.rail-head {
+  display: flex;
+  align-items: baseline;
+  gap: calc(10px * var(--s));
+  padding: calc(10px * var(--s)) var(--gutter) calc(2px * var(--s));
+  color: var(--ink1);
+}
+.rail-head-t { font-size: var(--t-meta); font-weight: 700; }
+.rail-head-n { font-size: var(--t-meta); color: var(--ink2); }
 
 @media (max-width: 760px) {
   .focused-home-stage { min-height: clamp(185px, 56vw, 340px); }

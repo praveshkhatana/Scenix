@@ -404,8 +404,13 @@ export function screen(ctx) {
     const title = el('h1');
     const stage = themeSlot(root, 'hero', el('div', { class: 'focused-home-stage' },
       backdrop, el('div', { class: 'focused-home-shade' }), title));
-    root.insertBefore(themeSlot(root, 'chips', tabs), shelves);
+    // Native-console parity: the owned bar leads, the shelf switcher gets its own slim row beneath it,
+    // and the artwork follows. Stacking the switcher above the hero also stops the hero's own inset
+    // shadow from reading as part of the chip band.
+    // Slots are unattached wrappers, so each insertBefore must reference a node already in the tree.
+    // Land the hero first, then slip the switcher ahead of it for the native-console order.
     root.insertBefore(stage, shelves);
+    root.insertBefore(themeSlot(root, 'chips', tabs), stage);
     const tabStrip = wireStrip(tabs);
     let railStrip = null;
     let items = [];
@@ -461,7 +466,12 @@ export function screen(ctx) {
         explore: (group) => ctx.navigate('search', `row:${group.id}`),
         search: (query) => ctx.navigate('search', query),
       }));
-      shelves.replaceChildren(list);
+      // Every focused rail announces itself, the way the native console prints a shelf title above
+      // its row. The header travels with the shelf so the switcher band and the rail never disagree.
+      const head = el('div', { class: 'rail-head' },
+        el('span', { class: 'rail-head-t', text: row.title }),
+        el('span', { class: 'rail-head-n', text: `${items.length} titles` }));
+      shelves.replaceChildren(head, list);
       for (const [index, tab] of [...tabs.children].entries()) {
         const active = index === next;
         tab.setAttribute('aria-selected', String(active));
