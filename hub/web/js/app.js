@@ -639,10 +639,15 @@ function mountModal(node, onClose) {
   // screen. Neither steals focus from the card, and both travel through the same closeTopModal,
   // so every modal in the app answers all three devices identically.
   wrap.addEventListener('click', (e) => { if (e.target === wrap) closeTopModal(); });
-  const close = el('button', { class: 'mclose', type: 'button', 'aria-label': 'Close', text: '\u00d7',
-    onclick: (e) => { e.stopPropagation(); closeTopModal(); } });
-  focus.focusable(close);
-  wrap.appendChild(close);
+  // A card that brings its own cross speaks for itself: adding a second one puts two ways out on one
+  // screen and splits the viewer's trust between them. The screen-corner cross is the fallback for
+  // cards that bring none.
+  if (!node.querySelector('.mclose')) {
+    const close = el('button', { class: 'mclose', type: 'button', 'aria-label': 'Close', text: '\u00d7',
+      onclick: (e) => { e.stopPropagation(); closeTopModal(); } });
+    focus.focusable(close);
+    wrap.appendChild(close);
+  }
   focus.focusable(wrap);
   layer().appendChild(wrap);
   // input.js keeps a stack of handlers, topmost first, each a plain (event, key) => consumed function.

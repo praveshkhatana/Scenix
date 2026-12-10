@@ -1318,20 +1318,15 @@ body.kids .card.foc { box-shadow: 0 0 0 var(--ring-w) var(--focus-ring), 0 0 0 c
 .mbox.pin p { margin-bottom: calc(18px * var(--s)); }
 .pmark { display: flex; justify-content: center; margin-bottom: calc(14px * var(--s)); }
 .pmark span { color: var(--brand); font-weight: 900; letter-spacing: .3em; text-transform: uppercase; font-size: calc(17px * var(--s)); }
+/* One rule for the card's own cross: placed at the card corner, and never smaller than the floor every
+   other pressable thing on this screen keeps - a scaled-down cross measured 37x37 on a phone, under it. */
 .mclose {
   position: absolute; right: calc(18px * var(--s)); top: calc(18px * var(--s));
-  width: calc(52px * var(--s)); height: calc(52px * var(--s)); border-radius: 50%;
-  display: grid; place-content: center; font-size: calc(22px * var(--s)); color: var(--ink1);
-  background: rgba(255, 255, 255, .08); border: 1px solid rgba(255, 255, 255, .16);
+  inline-size: max(calc(52px * var(--s)), 44px); block-size: max(calc(52px * var(--s)), 44px);
+  border-radius: 50%; display: grid; place-content: center; font-size: calc(22px * var(--s));
+  color: var(--ink1); background: rgba(255, 255, 255, .08); border: 1px solid rgba(255, 255, 255, .16);
 }
 .mclose.foc { background: #fff; color: #101010; box-shadow: 0 0 0 var(--ring-w) var(--brand); }
-/* The ✕ is the first thing a finger reaches for in a dialog. Scaled with the rest of the type it measured
-   37x37 on a phone, under the floor every other pressable thing on this screen keeps. */
-@media (pointer: coarse) {
-  .mclose {
-    width: max(calc(52px * var(--s)), 44px); height: max(calc(52px * var(--s)), 44px);
-  }
-}
 .dots i { background: rgba(255, 255, 255, .14); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .22); transition: background 140ms ease, box-shadow 140ms ease; }
 .dots i.on { background: var(--focus-ring); box-shadow: 0 0 calc(14px * var(--s)) color-mix(in srgb, var(--brand) 55%, transparent); }
 .mbox.pin .p9 { gap: calc(12px * var(--s)); }
