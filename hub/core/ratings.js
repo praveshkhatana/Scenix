@@ -145,7 +145,12 @@ function adultGenreHit(genres) {
 }
 // Prefix match (no trailing \b) so "pornodb", "porn-tube", "porno" and "xxxx" all read as adult. A normal
 // title almost never begins a word with any of these, so widening here does not sweep in ordinary dramas.
-const ADULT_WORDS = /\b(xxx|nsfw|hentai|erotic|erotica|adult only|blue film|18\+ only|porn)/i;
+// Prefix match on xxx/nsfw/porn (no trailing \b) so "pornodb", "porn-tube" and "xxxx" read as adult.
+// The explicit word list adds the plain shelf-words a porn tube publishes — "Faye Reagan Gets Pretty
+// Pussy Filled With Dick", "She Takes 5 Creampies" — which carried no certificate, no adult genre tag
+// and no \b-porn identity, so they surfaced tier-2 to profiles that never enabled adult content.
+// \b-wrapped so "assassin"/"class"/"sexting" never trip.
+const ADULT_WORDS = /\b(xxx|nsfw|hentai|erotic|erotica|adult only|blue film|18\+ only|porn|pussy|dick|cock|fuck|fucking|creampie|cum|anal|blowjob|titjob|handjob|footjob|orgasm|cumshot|milf|sph|interracial|hardcore|taboo|lesbian|gay|bisexual|striptease|fetish|bondage|threesome|swallow|bareback|deepthroat|doggystyle)/i;
 const PRIVATE_DIR = /^(private|adult|xxx|18\+|explicit)\b/i; // a media/ folder named like this
 
 // A search whose own words mark it adult. The query raises the floor for the whole result set, so the
