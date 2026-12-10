@@ -721,11 +721,16 @@ export function createPlayer() {
           }
           swapping = false;
           const tried = (e.body && e.body.tried) || [];
+          // A profile shelf refusal is not a broken stream: the hub says the title sits below this
+          // profile's own ceiling. Say that, with the numbers, instead of a bare "Forbidden".
+          const hiddenByShelf = e.status === 403 && e.body && e.body.droppedByRule === true;
           bus.emit('error', {
             code: String(e.status || 'net'),
             // The hub's own words when it has a copy but cannot serve it yet. A title that is still being
             // fetched from peers is not a broken file, and the screen has to be able to tell those apart.
-            message: (e.body && e.body.error) || e.message || 'The hub could not answer',
+            message: hiddenByShelf
+              ? `Hidden on this profile: its shelf stops at tier ${e.body.tier == null ? '?' : e.body.tier}, and this title asks for ${e.body.minAge == null ? '?' : e.body.minAge}+. Open an adult profile, or raise this profile's shelf in Manage.`
+              : (e.body && e.body.error) || e.message || 'The hub could not answer',
             tried,
             waiting,
           });
