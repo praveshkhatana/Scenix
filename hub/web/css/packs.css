@@ -227,6 +227,16 @@
 :root[data-hero="plate"] .bb-thumbs,
 :root[data-hero="plate"] .bb-dots { left: calc(var(--gutter) + 64px * var(--s)); }
 
+/* Phone widths. "full" pins the copy column at 900 canvas px and "plate" insets it 64 px beside its
+   art; at the phone scale both arrive wider than a 390 px screen (648 and 590 px). The full-bleed
+   fallback hero.css draws for the plain billboard cannot reach these modes, because its selector is
+   outranked here, so the narrow-screen width is stated with them: anchor both edges and let the
+   column fill what the viewport leaves between the gutters. */
+@media (max-width: 760px) {
+  :root[data-hero="full"] .billboard .bb { width: auto; right: var(--gutter); }
+  :root[data-hero="plate"] .bb { width: auto; right: var(--gutter); }
+}
+
 /* Rail badges in the scene pack are dark glass pills, not slabs of brand: the brand is near-white here,
    so a filled badge over near-white art reads as an empty box. The new flag is amber, the score white,
    live is the pack's own red — the same three marks the television's rails carry. Every pack carries

@@ -21,22 +21,32 @@ import { returnMemoryFor } from '/ui/js/state.js';
 import { cardFor } from '/ui/js/plugins.js';
 import { setTypingTarget, pushHandler, popHandler } from '/ui/js/input.js';
 import { entryField } from '/ui/js/keyboard.js';
+import { themeTemplates } from '/ui/js/components/screen-contract.js';
 
-const DEBOUNCE_MS = 280;
+/* This screen is drawn from the SDK contract (template.search): one keyboard model per device class —
+   touch raises the device keyboard, a remote raises the single on-screen pad (molecule.entry-field),
+   so the two keyboards are never stacked. Behaviour knobs come from the contract so web and native
+   tune together; the fallbacks keep this page working if the contract is missing. */
+const SCREEN_CONTRACT = (themeTemplates && themeTemplates.search) || {};
+const SEARCH_PRESENTATION = SCREEN_CONTRACT.presentation || {};
+const SEARCH_INPUT = SEARCH_PRESENTATION.input || {};
+const SEARCH_RECENTS = SEARCH_PRESENTATION.recents || {};
+const DEBOUNCE_MS = Number(SEARCH_INPUT.debounceMs) > 0 ? Number(SEARCH_INPUT.debounceMs) : 280;
+const RECENTS_MAX = Number(SEARCH_RECENTS.max) > 0 ? Number(SEARCH_RECENTS.max) : 6;
 const RECENT_KEY = 'scenix.search.recent';
 
 function recent(key) {
   try {
     const raw = localStorage.getItem(key);
     const list = raw ? JSON.parse(raw) : [];
-    return Array.isArray(list) ? list.filter((x) => typeof x === 'string' && x.trim()).slice(0, 6) : [];
+    return Array.isArray(list) ? list.filter((x) => typeof x === 'string' && x.trim()).slice(0, RECENTS_MAX) : [];
   } catch (e) { return []; }
 }
 function remember(key, q) {
   const word = String(q || '').trim();
   if (!word) return;
   try {
-    const list = [word, ...recent(key).filter((x) => x.toLowerCase() !== word.toLowerCase())].slice(0, 6);
+    const list = [word, ...recent(key).filter((x) => x.toLowerCase() !== word.toLowerCase())].slice(0, RECENTS_MAX);
     localStorage.setItem(key, JSON.stringify(list));
   } catch (e) { /* private mode */ }
 }

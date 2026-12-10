@@ -1202,6 +1202,9 @@ body.booted .prows .mrow { animation: fadeIn 380ms ease backwards; animation-del
 .mbox.source-detail {
   position: relative; width: min(calc(880px * var(--s)), calc(100vw - 48px));
   max-height: min(calc(900px * var(--s)), calc(100vh - 48px));
+  /* dvh restates the same cap against the visible viewport: on a phone browser 100vh includes the
+     collapsed toolbars, and the sheet then hangs past the bottom edge with its footer buttons off. */
+  max-height: min(calc(900px * var(--s)), calc(100dvh - 48px));
   overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; text-align: left;
 }
 .mbox.source-detail::-webkit-scrollbar { width: 0; }

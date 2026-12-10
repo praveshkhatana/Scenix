@@ -580,8 +580,22 @@
 
   /* ---- dialogs ---- */
   .mbox { max-height: min(86svh, calc(100svh - 24px)); overflow-y: auto; }
-  .mbox.wheel, .mbox.check, .mbox.actions, .mbox.pin, .mbox.source-detail {
+  .mbox.wheel, .mbox.check, .mbox.actions, .mbox.pin, .mbox.source-detail, .mbox.text {
     width: min(92vw, var(--modal-w));
+  }
+  /* The text modal draws its keypad on every non-television screen, so the cap must not clip a key:
+     the box scrolls sideways instead of cutting keys off at the narrow viewport. */
+  .mbox.text { overflow-x: auto; }
+  /* The avatar picker and the person sheet are drawn wider than any phone: 1280 and 1040 canvas px
+     arrive at 922 and 749 px on a 390 px screen, past both edges of the viewport. Both boxes already
+     scroll inside themselves, so the only thing missing is a cap that keeps them on the screen. */
+  .mbox.avpick {
+    width: min(calc(1280px * var(--s)), calc(100vw - 24px));
+    max-height: min(calc(1000px * var(--s)), 86svh);
+  }
+  .mbox.psheet {
+    width: min(calc(1040px * var(--s)), calc(100vw - 24px));
+    max-height: min(calc(1000px * var(--s)), 86svh);
   }
   .mfoot { padding-bottom: env(safe-area-inset-bottom, 0px); }
 
@@ -1002,13 +1016,13 @@
     overflow: hidden;
   }
 
-  .screen.home:is([data-home-hero="shared-slider"], [data-home-hero="classic-billboard"]) .home-billboard {
+  .screen.home:is([data-home-hero="shared-slider"], [data-home-hero="classic-billboard"], [data-home-hero="cinema-billboard"]) .home-billboard {
     height: auto !important;
     isolation: isolate;
     padding-block: calc(var(--hero-clear) + 18px) 10px;
   }
 
-  .screen.home:is([data-home-hero="shared-slider"], [data-home-hero="classic-billboard"]) .home-billboard .bb {
+  .screen.home:is([data-home-hero="shared-slider"], [data-home-hero="classic-billboard"], [data-home-hero="cinema-billboard"]) .home-billboard .bb {
     position: relative;
     inset: auto !important;
     width: auto;
@@ -1017,7 +1031,7 @@
     padding: 0 clamp(12px, 5vw, 30px);
   }
 
-  .screen.home:is([data-home-hero="shared-slider"], [data-home-hero="classic-billboard"]) .bb .bb-thumbs {
+  .screen.home:is([data-home-hero="shared-slider"], [data-home-hero="classic-billboard"], [data-home-hero="cinema-billboard"]) .bb .bb-thumbs {
     position: static;
     display: flex;
     width: 100%;
@@ -1026,7 +1040,7 @@
     padding: 5px 4px 10px;
   }
 
-  .screen.home:is([data-home-hero="shared-slider"], [data-home-hero="classic-billboard"]) .bb .bb-thumb {
+  .screen.home:is([data-home-hero="shared-slider"], [data-home-hero="classic-billboard"], [data-home-hero="cinema-billboard"]) .bb .bb-thumb {
     flex: 0 0 calc(min(29vw, 170px) * var(--ui-zoom, 1));
     width: auto;
     height: auto;
@@ -1034,7 +1048,7 @@
     min-height: var(--touch-min);
   }
 
-  .screen.home:is([data-home-hero="shared-slider"], [data-home-hero="classic-billboard"]) .home-billboard > .bb-dots {
+  .screen.home:is([data-home-hero="shared-slider"], [data-home-hero="classic-billboard"], [data-home-hero="cinema-billboard"]) .home-billboard > .bb-dots {
     display: none;
   }
 
