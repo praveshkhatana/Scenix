@@ -52,6 +52,15 @@ function isNew(item) {
   return added && (Date.now() - added) < 7 * 86400000;
 }
 
+/* A rating tier guessed from a title is not evidence about the title. The badge and its chips ride only
+   on what the hub vouches for: a board certificate read from ratings, or an adult carrier/genre. The hub
+   marks that with `ratingEvidence` and keeps `advisories` empty when it has none; same predicate as the
+   player's identity line, copied here so no surface invents a warning. */
+function evidenced(item) {
+  return !!item && !!item.ratingEvidence
+    && Array.isArray(item.advisories) && item.advisories.length > 0;
+}
+
 /* Everything a viewer uses to decide rides on the picture itself, in two corners: what is new and how
    much of it matches on the left, who it is for and how mature it is on the right. A cluster per side,
    so adding a fact never needs new geometry. */
@@ -71,7 +80,7 @@ function badges(item, art) {
   if (wantRating && rating) right.push(el('span', { class: 'badge rate' }, `★ ${rating.value.toFixed(1)}`));
   if (wantMatch && Number(item.match) > 0) left.push(el('span', { class: 'badge mt' }, `${item.match}%`));
   if (isKids(session.profile)) right.push(el('span', { class: 'badge kids' }, 'Kids'));
-  if (item.maturity) right.push(el('span', { class: 'badge mat' }, item.maturity));
+  if (item.maturity && evidenced(item)) right.push(el('span', { class: 'badge mat' }, item.maturity));
   const tier = token('cards', 'hdBadge', null);
   if (tier && Number(item.tier) === 1) right.push(el('span', { class: 'hdbadge' }, tier));
   if (left.length) art.appendChild(el('div', { class: 'bset l' }, left));
@@ -85,7 +94,7 @@ function metaLine(item) {
   if (item.year) bits.push(el('span', { text: String(item.year) }));
   const rt = runtime(item.durationMs);
   if (rt) bits.push(el('span', { text: rt }));
-  if (item.maturity) bits.push(el('span', { class: 'matbox', text: item.maturity }));
+  if (item.maturity && evidenced(item)) bits.push(el('span', { class: 'matbox', text: item.maturity }));
   if (!bits.length) return null;
   return el('div', { class: 'meta' }, bits);
 }
@@ -869,8 +878,8 @@ export function billboard(row, ctx) {
            so it is printed as a percentage instead of being dressed up as a star score. */
         line.appendChild(el('span', { class: 'rnum', text: `${item.match}%` }));
       }
-      if (item.maturity) line.appendChild(el('span', { class: 'matbox', text: item.maturity }));
-      else if (Number(item.minAge) > 0) line.appendChild(el('span', { class: 'matbox', text: `${item.minAge}+` }));
+      if (evidenced(item) && item.maturity) line.appendChild(el('span', { class: 'matbox', text: item.maturity }));
+      else if (evidenced(item) && Number(item.minAge) > 0) line.appendChild(el('span', { class: 'matbox', text: `${item.minAge}+` }));
       text.appendChild(line);
     }
 

@@ -31,6 +31,14 @@ import { scenixButton } from '/ui/js/components/button.js';
 import { detailLayout, themeScreen, themeSlot } from '/ui/js/components/screen.js';
 import { themeTemplates } from '/ui/js/components/screen-contract.js';
 
+/* Same evidence rule as the player and the card badges: a maturity tier the hub only guessed is not a
+   fact, so the certificate, the content notes and the Age line render only when the hub vouches for
+   them (`ratingEvidence`) and carries advisories. Copied locally; there is no shared util on purpose. */
+function evidenced(item) {
+  return !!item && !!item.ratingEvidence
+    && Array.isArray(item.advisories) && item.advisories.length > 0;
+}
+
 export function screen(ctx, identity, route) {
   const layout = detailLayout(tokens().pack);
   const consoleLayout = layout.variant === 'console';
@@ -105,7 +113,7 @@ export function screen(ctx, identity, route) {
 
     /* The metadata line: only the parts the hub actually answered for. */
     const mat = el('div', { class: 'mat' });
-    const certificate = maturityLabel(item);
+    const certificate = evidenced(item) ? maturityLabel(item) : '';
     const length = Number(item.durationMs) > 0 ? runtime(item.durationMs) : '';
     if (consoleLayout) {
       const facts = el('dl', { class: 'detail-facts' });
@@ -388,7 +396,7 @@ export function screen(ctx, identity, route) {
     }
     // What the certificate suggests, in the same words the player shows. It is not a scene guide and the
     // line says where it came from.
-    if (Array.isArray(item.advisories) && item.advisories.length) {
+    if (evidenced(item)) {
       main.appendChild(el('div', { class: 'advisory-line' },
         el('b', { text: 'Content notes' }),
         el('span', { text: 'Based on the certificate: ' + item.advisories.join(' · ') })));
@@ -405,9 +413,9 @@ export function screen(ctx, identity, route) {
         el('span', { class: 'dk', text: label }),
         el('span', { class: 'dv' + (cls ? ' ' + cls : ''), text: String(value) })));
     };
-    fact('Rating', maturityLabel(item) || 'Not rated', maturityLabel(item) ? '' : 'muted');
-    if (Number(item.minAge)) fact('Age', `${item.minAge}+`);
-    if (Array.isArray(item.advisories) && item.advisories.length) fact('Content', item.advisories.join(' · '));
+    if (evidenced(item)) fact('Rating', maturityLabel(item) || 'Not rated', maturityLabel(item) ? '' : 'muted');
+    if (evidenced(item) && Number(item.minAge)) fact('Age', `${item.minAge}+`);
+    if (evidenced(item)) fact('Content', item.advisories.join(' · '));
     if (Array.isArray(item.genres) && item.genres.length) fact('Genres', item.genres.join(', '));
     if (item.releasedAt) fact('Released', new Date(item.releasedAt).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' }));
     if (item.addedAt) fact('On this hub', since(item.addedAt));
