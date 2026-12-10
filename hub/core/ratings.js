@@ -905,6 +905,61 @@ function inferTier(item) {
   };
 }
 
+/* Some publishers never spell "adult" anywhere: their id is innocent and their manifest silent, yet a
+ * whole shelf of their catalogue is dark-red. The fix cannot be another word list, because the next
+ * publisher invents its own silence. So the publisher is judged by its own catalogue: every evaluation
+ * casts a seen-vote, every tier-3 verdict casts an adult-vote, and once a publisher has proved itself
+ * adult often enough (enough votes, enough share) its namespace joins the carriers. Counts persist, so a
+ * restart does not forget, and a general publisher (one big catalogue with a few adult strays) never
+ * reaches the share and stays a general publisher. */
+const PROVIDER_FILE = process.env.RATINGS_PROVIDER_FILE || path.join(DATA_DIR, 'providers.json');
+const PROVIDER_MIN_VOTES = 3;
+const PROVIDER_RATIO = 0.34;
+let provCache = null;
+let provStamp = -1;
+let provDirty = false;
+let provTimer = null;
+function provLoad() {
+  let st = 0;
+  try { st = fs.statSync(PROVIDER_FILE).mtimeMs; } catch (_) { /* absent file means no votes yet */ }
+  if (provCache && st === provStamp) return provCache;
+  provStamp = st;
+  try {
+    const d = JSON.parse(fs.readFileSync(PROVIDER_FILE, 'utf8'));
+    provCache = d && typeof d === 'object' ? d : {};
+  } catch (_) { provCache = {}; }
+  return provCache;
+}
+function providerCounts(ns) {
+  const m = provLoad();
+  return (m[ns] || (m[ns] = { seen: 0, adult: 0 }), m[ns]);
+}
+function providerProved(ns) {
+  const c = providerCounts(ns);
+  return c.adult >= PROVIDER_MIN_VOTES && c.seen > 0 && (c.adult / c.seen) >= PROVIDER_RATIO;
+}
+function scheduleProvSave() {
+  provDirty = true;
+  if (provTimer) return;
+  provTimer = setTimeout(() => {
+    provTimer = null;
+    if (!provDirty) return;
+    provDirty = false;
+    try {
+      fs.mkdirSync(path.dirname(PROVIDER_FILE), { recursive: true });
+      fs.writeFileSync(PROVIDER_FILE, JSON.stringify(provCache));
+    } catch (_) { /* a lost vote is slower, not wrong */ }
+  }, 4000);
+  if (provTimer.unref) provTimer.unref();
+}
+function voteProvider(ns, adult) {
+  if (!ns) return;
+  const c = providerCounts(ns);
+  c.seen += 1;
+  if (adult) c.adult += 1;
+  scheduleProvSave();
+}
+
 /**
  * What the hub knows about a title right now, cheap and synchronous, for the rules.
  * `defaulted: true` means the tier is a policy default rather than something a board said: either an
@@ -925,27 +980,35 @@ function know(identity, item, opts = {}) {
       from: 'provider namespace', defaulted: false, record: rec,
     };
   }
-  if (facts && !facts.unrated && facts.tier != null) {
-    // A board answered. Strictest board wins, and nothing here guesses.
+  if (providerProved(ns)) {
     return {
-      tier: facts.tier, minAge: facts.minAge, maturity: facts.maturity || null,
-      from: 'ratings', defaulted: false, boards: facts.boards, record: rec,
+      tier: TIER3.tier, minAge: TIER3.minAge, maturity: (facts && facts.maturity) || null,
+      from: 'provider catalogue proved adult', defaulted: false, record: rec,
     };
   }
+  // Every other verdict votes for its publisher, so the learning above keeps feeding on real traffic.
+  const settle = (res) => { voteProvider(ns, res.tier === TIER3.tier); return res; };
+  if (facts && !facts.unrated && facts.tier != null) {
+    // A board answered. Strictest board wins, and nothing here guesses.
+    return settle({
+      tier: facts.tier, minAge: facts.minAge, maturity: facts.maturity || null,
+      from: 'ratings', defaulted: false, boards: facts.boards, record: rec,
+    });
+  }
   const h = heuristic(item, opts);
-  if (h) return { tier: h.tier, minAge: h.minAge, maturity: (facts && facts.maturity) || null, from: h.because, defaulted: false, record: rec };
+  if (h) return settle({ tier: h.tier, minAge: h.minAge, maturity: (facts && facts.maturity) || null, from: h.because, defaulted: false, record: rec });
   const inf = inferTier(item);
   if (inf) {
-    return {
+    return settle({
       tier: inf.tier, minAge: inf.minAge,
       maturity: (facts && facts.maturity) || null, // no board spoke, so no certificate is claimed
       from: inf.because, defaulted: true, inferred: true, record: rec,
-    };
+    });
   }
-  return {
+  return settle({
     tier: UNRATED.tier, minAge: UNRATED.minAge, maturity: (facts && facts.maturity) || null,
     from: rec ? 'asked, nothing stated' : 'not looked up', defaulted: true, record: rec,
-  };
+  });
 }
 
 function status() {
@@ -986,5 +1049,5 @@ module.exports = {
   lookup, lookupWithin, peek, know, heuristic, inferTier, status, ladderFor, imdbIdOf, adultAddonIds, isAdultQuery, ADULT_QUERY,
   scoreRecord, recomputeAll, ingest, unionRecord, flush: writeNow,
   SHARED_VOCAB, normCert, BOARD_SCOPE, HOME_BOARDS,
-  FILE, KEYS_FILE, MISS_TTL_MS, DAILY_CAP,
+  FILE, KEYS_FILE, MISS_TTL_MS, DAILY_CAP, PROVIDER_FILE, providerCounts,
 };
