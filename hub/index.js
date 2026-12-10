@@ -79,16 +79,9 @@ const HUB_ID = process.env.HUB_ID || 'scenix-hub';
 // The hub calls itself by the number the VERSION file gives it, so the boot line, /healthz and the
 // manifest can never drift from the release identity. The constant stays only as a last resort for a
 // tarball or image shipped without the file beside it — never as a second source of truth.
-function versionFileValue(field) {
-  try {
-    const txt = require('fs').readFileSync(require('path').join(__dirname, '..', 'VERSION'), 'utf8');
-    const m = new RegExp('^' + field + '=([^\\r\\n]*)', 'm').exec(txt);
-    return m ? m[1].trim() : null;
-  } catch (e) {
-    return null;
-  }
-}
-const HUB_VERSION = process.env.HUB_VERSION || versionFileValue('hubVersion') || '0.1.7';
+// The version is asked of one module, never re-derived here: the manifest, the health answer and the
+// discovery banner all read the same constant, so no surface can drift from the release identity.
+const HUB_VERSION = require('./core/version').HUB_VERSION;
 
 const registry = require('./core/registry').load(ROOT);
 // The store is the hub's whole memory across restarts, so it has to follow DATA_DIR like every other

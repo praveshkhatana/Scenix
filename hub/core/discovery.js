@@ -82,7 +82,7 @@ function headers(port) {
     'CACHE-CONTROL: public="max-age=' + CACHE_MAX_AGE + '"',
     'ST: ' + ST,
     'EXT: ',
-    'SERVER: Scenix-Hub/' + (process.env.HUB_VERSION || '1') + ' UPnP/1.0',
+    'SERVER: Scenix-Hub/' + require('./version').HUB_VERSION + ' UPnP/1.0',
     // The id lets a client that finds the same hub twice through two interfaces fold them into one entry.
     'USN: uuid:' + (process.env.HUB_ID || 'scenix') + '::' + ST,
     'X-Scenix-Name: ' + name,

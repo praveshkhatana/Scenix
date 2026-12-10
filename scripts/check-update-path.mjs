@@ -113,12 +113,15 @@ assert.match(gradle, /versionName\s+scenixVersion\.appVersionName/,
   'app/build.gradle must take versionName from VERSION');
 ok('Gradle takes versionCode/versionName from VERSION (one source of truth)');
 
+// The hub asks one module for its version; that module keeps the literal last-resort fallback.
+// Older trees still name it inside hub/index.js, so both shapes must end at the same number.
+const versionModuleSource = readFileSync(path.join(ROOT, 'hub', 'core', 'version.js'), 'utf8');
 const hubSource = readFileSync(path.join(ROOT, 'hub', 'index.js'), 'utf8');
-// The hub reads hubVersion from VERSION at boot and keeps a literal only as the last-resort
-// fallback; either shape must end at the same number VERSION declares, so the drift check survives.
-const hubVersionDefault = /const HUB_VERSION = process\.env\.HUB_VERSION(?: \|\| versionFileValue\('hubVersion'\))? \|\| '([^']+)'/.exec(hubSource)?.[1];
+const hubVersionDefault =
+  /process\.env\.HUB_VERSION \|\| versionFileValue\('hubVersion'\) \|\| '([^']+)'/.exec(versionModuleSource)?.[1] ||
+  /const HUB_VERSION = process\.env\.HUB_VERSION(?: \|\| versionFileValue\('hubVersion'\))? \|\| '([^']+)'/.exec(hubSource)?.[1];
 assert.equal(hubVersionDefault, VERSION.hubVersion,
-  `hub/index.js HUB_VERSION default (${hubVersionDefault}) disagrees with VERSION (${VERSION.hubVersion})`);
+  `hub version default (${hubVersionDefault}) disagrees with VERSION (${VERSION.hubVersion})`);
 ok('the hub process and VERSION name the same hub build: ' + VERSION.hubVersion);
 
 /* ---- 2. update.js in fabricated installs -------------------------------------------------------- */
