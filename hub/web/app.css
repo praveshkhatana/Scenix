@@ -487,7 +487,8 @@ ul { list-style: none; }
   font-size: var(--t-row-title); font-weight: 700; padding: 0 var(--gutter);
   margin-bottom: calc(24px * var(--s)); display: flex; align-items: center; gap: calc(12px * var(--s));
 }
-.row > h3 .explore { margin-left: auto; font-size: var(--t-explore); color: var(--ink2); font-weight: 400; }
+/* The explore-all link measured 33 px tall, under the thumb minimum; centre it inside a 44 px band. */
+.row > h3 .explore { margin-left: auto; font-size: var(--t-explore); color: var(--ink2); font-weight: 400; min-block-size: 44px; display: inline-flex; align-items: center; }
 /* A row whose cards have not mounted yet still occupies the height it will have, so the page knows how
    far down its own content goes before anything is focused in it — and so recycling a row's cards does
    not move the row below it. `min-height` is border-box, so the rail's own vertical padding has to be
@@ -730,6 +731,12 @@ body.native-live, html.native-live { background: transparent; }
 .prow.dim { opacity: .55; }
 .ply-right { margin-left: auto; display: flex; align-items: center; gap: calc(10px * var(--s)); }
 .rate { color: var(--match); font-size: calc(19px * var(--s)); padding: 0 calc(10px * var(--s)); }
+/* Overlay reaction and quick-play discs ride on arbitrary artwork and measured 39 px under a fingertip
+   (kids rail at 1920); the touch minimum wins wherever the scaled size falls under it. */
+.card .rate .r, .card button.r, .exp .r, .feature-acts .rate .r {
+  min-inline-size: max(calc(40px * var(--s)), 44px);
+  min-block-size: max(calc(40px * var(--s)), 44px);
+}
 
 /* Spec B: transport buttons are 144 px circles, Play 176 px, focus fill color-mix(in srgb, var(--brand) 85%, transparent) with a
    4 px white ring and scale 1.08. They sit inside the bottom bar, above the progress row. */
@@ -1269,7 +1276,7 @@ body.kids .card.foc { box-shadow: 0 0 0 var(--ring-w) var(--focus-ring), 0 0 0 c
     scrollbar-width: none;
   }
   .nav-items::-webkit-scrollbar { display: none; }
-  .nav-item { white-space: nowrap; font-size: calc(15px * var(--s)); padding: 0 calc(9px * var(--s)); }
+  .nav-item { white-space: nowrap; font-size: calc(15px * var(--s)); padding: 0 calc(9px * var(--s)); min-block-size: var(--touch-min); display: inline-flex; align-items: center; }
   .avatar-chip { flex: none; }
   /* The profile wall is a row of portraits, not one portrait per screen: three faces fit a phone. */
   .pfs { gap: calc(26px * var(--s)); }
