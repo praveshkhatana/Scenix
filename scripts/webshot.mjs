@@ -21,12 +21,16 @@ if (!url || !out) {
   console.log('usage: webshot <url> <out.png> [--seed k=v] [--js expr] [--key Name]');
   process.exit(2);
 }
-const opts = { seed: [], js: [], key: [] };
+const opts = { seed: [], js: [], key: [], tap: [], size: '1920,1080' };
 while (argv.length) {
   const f = argv.shift();
   if (f === '--seed') opts.seed.push(argv.shift());
   else if (f === '--js') opts.js.push(argv.shift());
   else if (f === '--key') opts.key.push(argv.shift());
+  else if (f === '--tap') opts.tap.push(argv.shift());
+  // Window size is a real lever now: a phone viewport and a laptop viewport disagree about the top
+  // band, and a probe that always measures 1920 hides the narrow-screen damage it is meant to find.
+  else if (f === '--size') opts.size = argv.shift();
 }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const KEY = { Up: ['ArrowUp', 38], Down: ['ArrowDown', 40], Left: ['ArrowLeft', 37],
@@ -34,7 +38,7 @@ const KEY = { Up: ['ArrowUp', 38], Down: ['ArrowDown', 40], Left: ['ArrowLeft', 
   Backspace: ['Backspace', 8], Menu: ['ContextMenu', 93], Tab: ['Tab', 9] };
 
 const chrome = spawn(CHROME, ['--headless=new', '--disable-gpu', '--hide-scrollbars',
-  '--no-first-run', '--window-size=1920,1080', `--remote-debugging-port=${PORT}`,
+  '--no-first-run', `--window-size=${opts.size}`, `--remote-debugging-port=${PORT}`,
   '--user-data-dir=/tmp/scenix-cdp', 'about:blank'], { stdio: 'ignore' });
 
 let ws, nextId = 1;
@@ -45,7 +49,10 @@ const send = (method, params = {}) => new Promise((resolve, reject) => {
   ws.send(JSON.stringify({ id, method, params }));
 });
 const evl = async (expression) => {
-  const r = await send('Runtime.evaluate', { expression, returnByValue: true });
+  // Async probes are the norm now (waiting for a screen to settle before measuring). Without
+  // awaitPromise the CDP call hands back the Promise handle itself and the caller sees an empty
+  // object instead of the measurement, so the honest value is awaited here.
+  const r = await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
   return r.result?.value ?? r.exceptionDetails?.text ?? null;
 };
 
@@ -83,6 +90,30 @@ async function main() {
     await evl(`localStorage.setItem(${JSON.stringify(s.slice(0, i))},${JSON.stringify(s.slice(i + 1))})`);
   }
   if (opts.seed.length) { await send('Page.navigate', { url }); await sleep(3000); }
+  // Taps run before measurements: a screen that answers slowly (rows fetching, focus settling)
+  // must still receive the press, so each tap retries until it finds its target, eight times.
+  for (const t of opts.tap) {
+    for (let attempt = 0; attempt < 8; attempt++) {
+      const point = t.startsWith('text:')
+        ? await evl(`(n=>{const l=${JSON.stringify(t.slice(5))};`
+          + `const els=Array.from(document.querySelectorAll('button,a,[role=button]'));`
+          + `const e=els.find(x=>x.textContent.trim()===l||x.textContent.trim().startsWith(l+' '));`
+          + `if(!e)return null;const r=e.getBoundingClientRect();`
+          + `return e.offsetParent!==null?[r.x+r.width/2,r.y+r.height/2]:null})(0)`)
+        : await evl(`(e=>{if(!e)return null;const r=e.getBoundingClientRect();`
+          + `return e.offsetParent!==null?[r.x+r.width/2,r.y+r.height/2]:null})(document.querySelector(${JSON.stringify(t)}))`);
+      if (point && Array.isArray(point) && point.length === 2) {
+        await send('Input.dispatchMouseEvent', { type: 'mousePressed', x: point[0], y: point[1],
+          button: 'left', clickCount: 1 }).catch(() => {});
+        await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: point[0], y: point[1],
+          button: 'left', clickCount: 1 }).catch(() => {});
+        console.log('  tapped', t);
+        break;
+      }
+      await sleep(1000);
+    }
+    await sleep(1200);
+  }
   for (const j of opts.js) { console.log('  js:', JSON.stringify(await evl(j)).slice(0, 300)); await sleep(1500); }
   for (const k of opts.key) {
     const [name, code] = KEY[k] || [];
