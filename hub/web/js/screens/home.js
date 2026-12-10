@@ -22,6 +22,14 @@ import { wireStrip } from '/ui/js/strips.js';
 import { homeLayout, themeScreen, themeSlot } from '/ui/js/components/screen.js';
 import { themeTemplates } from '/ui/js/components/screen-contract.js';
 
+/* Same evidence rule as the player, the card badges and the title page: the hero facts line carries a
+   maturity only when the hub vouches for it (`ratingEvidence` plus advisories). A guessed tier is not a
+   fact; copied locally, there is no shared util on purpose. */
+function evidenced(item) {
+  return !!item && !!item.ratingEvidence
+    && Array.isArray(item.advisories) && item.advisories.length > 0;
+}
+
 export function screen(ctx) {
   // On the television this page is the profile gate and the rest of the flow; Home itself is native.
   // A browser has no Scenix bridge and keeps the web shelves. The profile is what the native reader
@@ -300,7 +308,7 @@ export function screen(ctx) {
       const facts = [];
       if (item.match) facts.push(`${item.match}% match`);
       if (item.year) facts.push(String(item.year));
-      if (item.maturity) facts.push(String(item.maturity));
+      if (item.maturity && evidenced(item)) facts.push(String(item.maturity));
       /* The same registry the billboard consults: a pack that never mentions these gets them anyway, and a
          pack that says off is the only thing that removes one (js/features.js). */
       const rating = feature('heroRating') ? ratingOf(item) : null;
