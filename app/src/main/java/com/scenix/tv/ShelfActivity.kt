@@ -83,7 +83,7 @@ class ShelfActivity : Activity() {
     private data class Card(
         val identity: String,
         val title: String,
-        val kind: String,               // movie | series | channel | game
+        val kind: String,               // movie | series | channel | game | category
         val poster: String,
         val backdrop: String,
         val game: GameCard?,
@@ -278,10 +278,10 @@ class ShelfActivity : Activity() {
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT,
         ))
         root.addView(railHost, FrameLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, theme.px(theme.packInt("gameRailHeight", 306).toFloat()),
+            ViewGroup.LayoutParams.MATCH_PARENT, theme.px(theme.packInt("railHeight", 306).toFloat()),
         ).apply {
             gravity = Gravity.BOTTOM
-            bottomMargin = theme.px(theme.packInt("gameRailBottom", 146).toFloat())
+            bottomMargin = theme.px(theme.packInt("railBottom", 146).toFloat())
         })
         this.railHost = railHost
 
@@ -555,9 +555,9 @@ class ShelfActivity : Activity() {
         }
         if (skeleton != null) return
         val theme = app.theme
-        val width = theme.px(theme.packInt("gameTileWidth", 192).toFloat())
-        val height = theme.px(theme.packInt("gameTileHeight", 256).toFloat())
-        val gap = theme.px(theme.packInt("gameTileGap", 18).toFloat())
+        val width = theme.px(theme.packInt("tileWidth", 192).toFloat())
+        val height = theme.px(theme.packInt("tileHeight", 256).toFloat())
+        val gap = theme.px(theme.packInt("tileGap", 18).toFloat())
         val radius = theme.px(4f)
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -1008,6 +1008,13 @@ class ShelfActivity : Activity() {
     private fun parseHome(rows: List<BrowseRow>): List<Shelf> {
         val out = ArrayList<Shelf>()
         for (row in rows) {
+            // A pack may declare that its categories are served from the top of the page, and then the
+            // hub's aggregate "Browse by category" row is that same list printed a second time: the hub
+            // sends a shelf per category as well (hub/rows/taste_*.js carry the identical names). Drop
+            // the aggregate so one screen holds one answer. The declaration is a pack token, never a
+            // theme id, so a pack that says nothing keeps every row the hub sends — which is what every
+            // other theme does today.
+            if (app.theme.categoriesAtTop && isCategoryRow(row)) continue
             val cards = row.items.mapNotNull { cardFor(it) }
             if (cards.isEmpty()) continue
             val label = if (row.id == "hero") "FEATURED" else shortLabel(row.title)
@@ -1016,6 +1023,14 @@ class ShelfActivity : Activity() {
         }
         return out
     }
+
+    /**
+     * True for a hub row that is nothing but categories: the hub marks such a row by its own id, and
+     * its items say so by carrying a genre type with no artwork of their own. Reading both keeps the
+     * drop working if the row is renamed or gains sibling rows of the same shape.
+     */
+    private fun isCategoryRow(row: BrowseRow): Boolean =
+        row.id == "genres" || (row.items.isNotEmpty() && row.items.all { it.type == "genre" })
 
     /** ScenixTube's bands in the console's shelf shape — same labels, same tiles, one mapping. */
     private fun tubeShelves(bands: List<TubeRows.Band>): List<Shelf> {
@@ -1061,6 +1076,11 @@ class ShelfActivity : Activity() {
             "series" -> "series"
             "channel" -> return null
             "video" -> if (item.isTubeVideo) return null else "movie"
+            // A category tile carries no artwork at all: the hub's category row sends the name and a
+            // count with null art (hub/rows/genres.js), so it is kept as its own kind and the tile
+            // prints the name instead of waiting for an image that never arrives. Treating it as a
+            // movie is what made every tile in that row render as an empty plate.
+            "genre" -> "category"
             else -> "movie"
         }
         if (zone == ZONE_MOVIES && kind != "movie") return null
@@ -1350,14 +1370,14 @@ class ShelfActivity : Activity() {
         val tube = item.tubeItem != null
         val tubeAction = (item.tubeItem ?: item.libraryItem)?.takeIf { TubeRows.videoIdOf(it) != null }
         val (width, artHeight) = if (tube) tubeTileSize() else
-            theme.px(theme.packInt("gameTileWidth", 192).toFloat()) to theme.px(theme.packInt("gameTileHeight", 256).toFloat())
+            theme.px(theme.packInt("tileWidth", 192).toFloat()) to theme.px(theme.packInt("tileHeight", 256).toFloat())
         val band = if (tube) TubeCardLayout.captionHeight(theme) else 0
         val height = artHeight + band
         // A screen reader hears the same three facts the eye gets; a hub tile is announced exactly as before.
         val say = if (item.tubeItem != null) {
             listOf(item.title, TubeCardLayout.byline(item.cardMeta), item.cardDuration, "Play video")
                 .filter { it.isNotBlank() }.joinToString(". ")
-        } else "${item.title}. Open details"
+        } else if (item.kind == "category") "Browse ${item.title}" else "${item.title}. Open details"
         val outerPad = theme.focusGlowInsetSm
         val radius = theme.px(4f)
         val root = FrameLayout(this).apply {
@@ -1372,7 +1392,7 @@ class ShelfActivity : Activity() {
                 else -> say
             }
             layoutParams = LinearLayout.LayoutParams(width, height).apply {
-                marginEnd = if (tube) theme.tubeTileGapPx() else theme.px(theme.packInt("gameTileGap", 18).toFloat())
+                marginEnd = if (tube) theme.tubeTileGapPx() else theme.px(theme.packInt("tileGap", 18).toFloat())
             }
         }
         val halo = View(this)
@@ -1404,7 +1424,8 @@ class ShelfActivity : Activity() {
             art.scaleType = ImageView.ScaleType.FIT_CENTER
             art.setPadding(theme.px(14f), theme.px(14f), theme.px(14f), theme.px(14f))
         }
-        BrowseImages.load(art, item.poster.ifBlank { item.backdrop }, width)
+        if (item.kind == "category") paintCategoryTile(root, art, item.title, width, artHeight)
+        else BrowseImages.load(art, item.poster.ifBlank { item.backdrop }, width)
         val keyline = View(this).apply {
             visibility = View.INVISIBLE
             background = Views.ring(Color.argb(150, 255, 255, 255), radius, theme.px(2f))
@@ -1477,6 +1498,43 @@ class ShelfActivity : Activity() {
         return root
     }
 
+    /**
+     * A category tile IS its artwork. The hub's category row sends the category's name and a count with
+     * null art (hub/rows/genres.js), so an empty plate read as a broken card. The tile is painted here
+     * in the language the home shelves already speak for the same tiles: a diagonal wash keyed to the
+     * name, so every shelf shows the same category in the same colours, with the name set inside it.
+     */
+    private fun paintCategoryTile(host: FrameLayout, art: ImageView, title: String, width: Int, height: Int) {
+        var hash = 0
+        for (c in title.lowercase()) hash = (hash * 31 + c.code) % 360
+        val hue = hash.toFloat()
+        // Retag the recycled views first, so a late image callback for the card this view used to hold
+        // cannot show through the colour plate.
+        art.tag = "category:" + title
+        art.setImageDrawable(null)
+        art.setBackgroundColor(Color.TRANSPARENT)
+        art.background = GradientDrawable(
+            GradientDrawable.Orientation.TL_BR,
+            intArrayOf(
+                Color.HSVToColor(floatArrayOf(hue, 0.55f, 0.78f)),
+                Color.HSVToColor(floatArrayOf((hue + 42f) % 360f, 0.80f, 0.42f)),
+            ),
+        )
+        host.addView(
+            TextView(this).apply {
+                text = title
+                setTextColor(Color.WHITE)
+                gravity = Gravity.CENTER
+                maxLines = 2
+                setPadding(app.theme.px(16f), 0, app.theme.px(16f), 0)
+                setShadowLayer(app.theme.px(10f).toFloat(), 0f, app.theme.px(2f).toFloat(),
+                    app.theme.colorOr("scrim", Color.argb(160, 0, 0, 0)))
+                setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, height * 0.22f)
+            },
+            FrameLayout.LayoutParams(width, height),
+        )
+    }
+
     private fun tubeTileSize(): Pair<Int, Int> = app.theme.tubeTilePx(
         resources.displayMetrics.widthPixels,
     )
@@ -1484,9 +1542,9 @@ class ShelfActivity : Activity() {
     private fun fitTubeRail(tube: Boolean) {
         val host = railHost ?: return
         val theme = app.theme
-        val baseHeight = theme.px(theme.packInt("gameRailHeight", 306).toFloat())
+        val baseHeight = theme.px(theme.packInt("railHeight", 306).toFloat())
         val height = if (tube) {
-            val baseArt = theme.px(theme.packInt("gameTileHeight", 256).toFloat())
+            val baseArt = theme.px(theme.packInt("tileHeight", 256).toFloat())
             maxOf(0, baseHeight - baseArt) + tubeTileSize().second + TubeCardLayout.captionHeight(theme)
         } else baseHeight
         val layout = host.layoutParams as? FrameLayout.LayoutParams ?: return
@@ -1590,6 +1648,21 @@ class ShelfActivity : Activity() {
                     .putExtra(PlayerActivity.EXTRA_TITLE, item.title)
                     .putExtra(PlayerActivity.EXTRA_POSTER, item.poster)
             )
+            // A category tile opens that category's own list - the same door the home shelves open for
+            // the same tiles - and never a detail page for an identity nobody can play.
+            "category" -> {
+                val intent = Intent(this, SectionActivity::class.java)
+                    .putExtra(SectionActivity.EXTRA_PROFILE, profileId)
+                    .putExtra(SectionActivity.EXTRA_TITLE, item.title)
+                if (item.identity.startsWith("catalog:")) {
+                    val rest = item.identity.removePrefix("catalog:")
+                    intent.putExtra(SectionActivity.EXTRA_ADDON, rest.substringBefore(':'))
+                    intent.putExtra(SectionActivity.EXTRA_CATALOG, rest.substringAfter(':', ""))
+                } else {
+                    intent.putExtra(SectionActivity.EXTRA_GENRE, item.title)
+                }
+                startActivity(intent)
+            }
             else -> startActivity(
                 Intent(this, DetailActivity::class.java)
                     .putExtra(DetailActivity.EXTRA_PROFILE, profileId)

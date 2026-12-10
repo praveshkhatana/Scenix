@@ -707,7 +707,7 @@ class DetailActivity : Activity() {
         val playEpisode = if (resumeEpisode > 0) resumeEpisode else first?.optInt("episode", 0) ?: 0
 
         fun full() = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
-        val root = FrameLayout(this).apply { setBackgroundColor(Color.parseColor("#0B0D11")) }
+        val root = FrameLayout(this).apply { setBackgroundColor(c.stage) }
         val stage = ImageView(this).apply {
             scaleType = ImageView.ScaleType.CENTER_CROP
             setBackgroundColor(c.surface)
@@ -1056,7 +1056,9 @@ class DetailActivity : Activity() {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
             ))
         }
-        val shell = FrameLayout(this).apply { setBackgroundColor(Color.parseColor("#0B0D11")) }
+        // The console room's ground belongs to its owner ([com.scenix.tv.core.Console.stage]); printing
+        // the same hex here is how a page drifts a shade away from every other console surface.
+        val shell = FrameLayout(this).apply { setBackgroundColor(com.scenix.tv.core.Console.stage) }
         shell.addView(stageScroll, full())
         consoleShell = shell
         setContentView(shell)

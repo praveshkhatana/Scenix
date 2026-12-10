@@ -58,8 +58,19 @@ class Theme private constructor(
     val line get() = color("line", "#262626")
     val ink get() = color("ink", "#FFFFFF")
     val ink2 get() = color("ink2", "#B3B3B3")
-    val ink3 get() = color("ink3", "#7D7D7D")
+    val ink3 get() = color("ink3", "#737373")
     val brand get() = color("brand", "#E50914")
+
+    /**
+     * Colours that state a fact rather than a mood: the star beside a rating, and the two tones the
+     * player uses for "this copy is not what you asked for". They are tokens so a pack may restate
+     * them, and the defaults are the values every screen has always drawn, so a pack that says nothing
+     * keeps today's picture. The star has one owner now: the shelves and the cinema chrome used to
+     * carry two different golds because neither screen could name the colour.
+     */
+    val ratingStar get() = color("ratingStar", "#F2C33A")
+    val statusBad get() = color("statusBad", "#FF6B6B")
+    val statusWarn get() = color("statusWarn", "#FFD60A")
     /** Text/icon colour that stays readable on the brand. Chooses whichever of black/white has the
      *  higher WCAG contrast against the brand, so a mid-luminance brand (Ember amber, PS5 blue) no
      *  longer forces an unreadable white label; dark and very light brands keep their current pick. */
@@ -249,6 +260,17 @@ class Theme private constructor(
     val detailStyle get() = packString("detail", "backdrop")
     val navStyle get() = packString("nav", "classic")
     val focusGlowColor get() = parseColor(pack.optString("focusColor", "#FFFFFF"))
+
+    /**
+     * Where a pack keeps its categories. "top" states that the pack's own top strip already lists
+     * them, so a hub row of the same words would print them twice on one screen; a screen that would
+     * draw both drops the hub row. A pack that says nothing keeps every row the hub sends, which is
+     * what every other theme does today - the choice stays in the pack, not in an id check.
+     */
+    val homeCategories get() = packString("homeCategories", "")
+
+    /** True when the pack's top strip is the category list, making the hub's category row a duplicate. */
+    val categoriesAtTop get() = homeCategories == "top"
 
     // ---- player ceilings --------------------------------------------------------------------
     val playerMaxWidth get() = player.optInt("maxVideoWidth", 1280)

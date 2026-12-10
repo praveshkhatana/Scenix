@@ -14,6 +14,7 @@ import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.media.MediaCodecInfo
 import android.media.MediaCodecList
+import android.media.MediaFormat
 import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
@@ -203,7 +204,9 @@ class PlayerActivity : Activity() {
     private val playerInk = Color.WHITE
     private val playerInk2 = Color.argb(0xB9, 255, 255, 255)
     private val playerInk3 = Color.argb(0x99, 255, 255, 255)
-    private val playerGold = Color.parseColor("#F2C33A")
+    // The rating star is a fact colour owned by the pack ([Theme.ratingStar]), so the cinema chrome and
+    // the shelves draw one gold instead of each carrying its own.
+    private val playerGold get() = theme.ratingStar
 
     // ---- what is playing ------------------------------------------------------------------
     private data class PlaySpec(
@@ -986,47 +989,111 @@ class PlayerActivity : Activity() {
         return body
     }
 
+    /**
+     * What this device's decoders answered, read once and kept for the life of the process: the table
+     * does not change while the app runs, and a play request should not pay to open every decoder
+     * again. [videoListed] is what the table ADVERTISES, [videoProbed] is what a decoder CONFIRMED it
+     * can open at a television's sizes, [audio] is what it holds for sound.
+     */
+    private class DecoderAnswer(
+        val videoListed: Set<String>,
+        val videoProbed: Set<String>,
+        val audio: Set<String>,
+    )
+
+    private val decoderAnswer: DecoderAnswer by lazy { readDecoders() }
+
+    /**
+     * Reads the decoder table. A decoder that merely LISTS a mime type is not proof it can open a
+     * file, and this panel has paid for that lesson: a table advertised HEVC while refusing a 10-bit
+     * source, which is the black-picture-with-sound failure. A video family is therefore offered only
+     * when the decoder itself answers that it opens the format, and both answers are kept so a device
+     * whose components answer oddly is still told something truthful.
+     */
+    private fun readDecoders(): DecoderAnswer {
+        val videoListed = LinkedHashSet<String>()
+        val videoProbed = LinkedHashSet<String>()
+        val audio = LinkedHashSet<String>()
+        // One representative mime per family, in the names the hub's ranking speaks.
+        val families = linkedMapOf(
+            "h264" to "video/avc",
+            "hevc" to "video/hevc",
+            "av1" to "video/av01",
+            "vp9" to "video/x-vnd.on2.vp9",
+            "mpeg4" to "video/mp4v-es",
+        )
+        val table = MediaCodecList(MediaCodecList.ALL_CODECS)
+        // The platform is asked for a decoder OF THE FORMAT, because a decoder that merely LISTS a mime
+        // type is not proof it can open a file: this panel has paid for that lesson, a table that
+        // advertised HEVC while refusing a 10-bit source is the black-picture-with-sound failure. Two
+        // rungs are tried and either one answering is enough, so a device limited to one rung is not
+        // thrown away.
+        fun decodes(mime: String): Boolean {
+            fun supports(width: Int, height: Int, fps: Int) = runCatching {
+                table.findDecoderForFormat(
+                    MediaFormat.createVideoFormat(mime, width, height).apply {
+                        setInteger(MediaFormat.KEY_FRAME_RATE, fps)
+                    },
+                ) != null
+            }.getOrDefault(false)
+            return supports(1920, 1080, 24) || supports(1280, 720, 25)
+        }
+        try {
+            // A decoder that lists HEVC but only the 8-bit Main profile will open a 10-bit source and
+            // then fail with NO_EXCEEDS_CAPABILITIES, so the family is offered only when Main10 is
+            // really in some component's profile list.
+            var hevcMain10 = false
+            for (info in MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos) {
+                if (info.isEncoder) continue
+                for (mime in info.supportedTypes) {
+                    val family = families.entries.firstOrNull { it.value.equals(mime, true) }?.key
+                    if (family != null) videoListed.add(family)
+                    if (mime.equals("video/hevc", true) || mime.equals("video/dolby-vision", true)) {
+                        hevcMain10 = hevcMain10 || runCatching {
+                            info.getCapabilitiesForType(mime).profileLevels.any {
+                                it.profile == MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10
+                            }
+                        }.getOrDefault(false)
+                    }
+                    // Sound is answered straight from the table: there is no format to probe for a
+                    // family whose presence already says the decoder decodes it.
+                    when (mime.lowercase()) {
+                        "audio/mp4a-latm" -> audio.add("aac")
+                        "audio/ac3" -> audio.add("ac3")
+                        "audio/eac3" -> audio.add("eac3")
+                        "audio/opus" -> audio.add("opus")
+                    }
+                }
+            }
+            for ((family, mime) in families) {
+                if (family == "hevc" && !hevcMain10) continue
+                if (decodes(mime)) videoProbed.add(family)
+            }
+        } catch (t: Throwable) {
+            // A codec table that cannot be read is not a reason to fail a play; it just means the hub
+            // filters nothing.
+        }
+        return DecoderAnswer(videoListed, videoProbed, audio)
+    }
+
     /** The video/audio families this decoder advertises, in the names the hub's ranking speaks. */
     private fun supportedCodecs(): JSONArray {
         val out = JSONArray()
         val seen = LinkedHashSet<String>()
         fun add(name: String) { if (name.isNotBlank() && seen.add(name)) out.put(name) }
-        try {
-            for (info in MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos) {
-                if (info.isEncoder) continue
-                for (mime in info.supportedTypes) {
-                    when (mime.lowercase()) {
-                        "video/avc" -> add("h264")
-                        "video/hevc", "video/dolby-vision" -> {
-                            // A decoder that lists HEVC but only the 8-bit Main profile will open a
-                            // 10-bit source and then fail with NO_EXCEEDS_CAPABILITIES, which is the
-                            // black-screen-with-sound failure. Only advertise HEVC when Main10 is
-                            // actually in its profile list, and stop advertising it after a decode
-                            // failure taught this panel that the list was optimistic.
-                            if (!app.prefs.hevcBlocked()) {
-                                val caps = runCatching { info.getCapabilitiesForType(mime) }.getOrNull()
-                                val main10 = caps?.profileLevels?.any {
-                                    it.profile == MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10
-                                } == true
-                                if (main10) add("hevc")
-                            }
-                        }
-                        "video/av01" -> add("av1")
-                        "video/x-vnd.on2.vp9" -> add("vp9")
-                        "video/mp4v-es" -> add("mpeg4")
-                        "audio/mp4a-latm" -> add("aac")
-                        // Only advertise a codec this panel actually opened. Sony's table lists
-                        // AC3/EAC3 while AudioTrack creation fails on the built-in speakers; telling
-                        // the hub otherwise is how a copy was chosen that could never make a sound.
-                        "audio/ac3" -> if (!audioCodecBlocked("ac3")) add("ac3")
-                        "audio/eac3" -> if (!audioCodecBlocked("eac3")) add("eac3")
-                        "audio/opus" -> add("opus")
-                    }
-                }
-            }
-        } catch (t: Throwable) {
-            // A codec table that cannot be read is not a reason to fail a play; it just means the
-            // hub filters nothing.
+        val answer = decoderAnswer
+        // Video prefers the confirmed answer and falls back to the listed one only when nothing was
+        // confirmed, so a device that probes badly never imposes an empty constraint on the request.
+        val videos = LinkedHashSet(answer.videoProbed.ifEmpty { answer.videoListed })
+        // Two refusals belong to this viewer rather than to the device, so they are applied to the
+        // answer instead of being baked into the reading of the table. Sony's table lists AC3/EAC3
+        // while AudioTrack creation fails on the built-in speakers; telling the hub otherwise is how
+        // a copy was chosen that could never make a sound.
+        if (app.prefs.hevcBlocked()) videos.remove("hevc")
+        for (family in videos) add(family)
+        for (family in answer.audio) {
+            if ((family == "ac3" || family == "eac3") && audioCodecBlocked(family)) continue
+            add(family)
         }
         return out
     }
@@ -5904,8 +5971,8 @@ class PlayerActivity : Activity() {
         statusView.text = text
         statusView.setTextColor(
             when (tone) {
-                "bad" -> Color.parseColor("#FF6B6B")
-                "warn" -> Color.parseColor("#FFD60A")
+                "bad" -> theme.statusBad
+                "warn" -> theme.statusWarn
                 else -> Color.WHITE
             }
         )

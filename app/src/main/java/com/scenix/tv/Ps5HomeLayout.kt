@@ -216,10 +216,10 @@ internal class Ps5HomeLayout(
         }
         addView(tileScroll, LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
-            theme.px(theme.packInt("ps5RailHeight", 300).toFloat()),
+            theme.px(theme.packInt("railHeight", 300).toFloat()),
         ).apply {
             gravity = Gravity.BOTTOM
-            bottomMargin = theme.px(theme.packInt("ps5RailBottom", 150).toFloat())
+            bottomMargin = theme.px(theme.packInt("railBottom", 150).toFloat())
         })
 
         // Under the rail the reference places only a tiny platform micro-label — the artwork on
@@ -293,8 +293,8 @@ internal class Ps5HomeLayout(
         if (height <= 0 || height == fittedHeight) return
         val params = tileScroll.layoutParams as LayoutParams
         val horizontal = theme.px(56f)
-        val wantedHeight = theme.px(theme.packInt("ps5RailHeight", 300).toFloat())
-        val wantedBottom = theme.px(theme.packInt("ps5RailBottom", 150).toFloat())
+        val wantedHeight = theme.px(theme.packInt("railHeight", 300).toFloat())
+        val wantedBottom = theme.px(theme.packInt("railBottom", 150).toFloat())
         val wantedPad = theme.px(30f)
         val floor = theme.px(112f) + theme.px(44f) + theme.px(18f)
         val clusterTop = height - theme.px(40f) - theme.px(56f)
@@ -307,7 +307,7 @@ internal class Ps5HomeLayout(
                 .coerceAtLeast(floor + theme.px(96f))
             targetHeight = (ceiling - floor).coerceAtMost(wantedHeight)
             targetBottom = height - floor - targetHeight
-            val tileHeight = theme.px(theme.packInt("ps5TileHeight", 225).toFloat())
+            val tileHeight = theme.px(theme.packInt("tileHeight", 225).toFloat())
             targetPad = ((targetHeight - tileHeight) / 2).coerceIn(theme.px(2f), wantedPad)
         }
         fittedHeight = height
@@ -477,8 +477,8 @@ internal class Ps5HomeLayout(
     private fun makeTile(index: Int, item: Item): Tile {
         // The reference rail is portrait key art with the title printed in the artwork itself —
         // the same thing our posters are. Landscapes belong on the stage, not the rail.
-        val width = theme.px(theme.packInt("ps5TileWidth", 150).toFloat())
-        val height = theme.px(theme.packInt("ps5TileHeight", 225).toFloat())
+        val width = theme.px(theme.packInt("tileWidth", 150).toFloat())
+        val height = theme.px(theme.packInt("tileHeight", 225).toFloat())
         val outerPad = theme.focusGlowInsetSm
         val radius = theme.radius("card", 8f)
         val root = FrameLayout(context).apply {

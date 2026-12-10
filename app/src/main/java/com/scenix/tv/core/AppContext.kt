@@ -14,6 +14,15 @@ class AppContext(
     val prefs: Prefs,
 ) {
     /**
+     * The console room reads its palette from the pack that owns this context, once per context:
+     * every screen is handed one of these objects, so this is the single place a theme meets a screen
+     * and the only spot that has to remember to hand the console library its tokens.
+     */
+    init {
+        Console.adopt(theme)
+    }
+
+    /**
      * The watcher that decides whether this TV has a hub to open. Installed once by MainActivity;
      * the pairing screen reaches through it when the viewer picks a backend.
      */

@@ -634,9 +634,9 @@ internal class ShelfAdapter(
     private fun ensureCorner(h: ShelfCardHolder): LinearLayout {
         h.corner?.let { return it }
         PerfProbe.span("tile.build corner", 1.0) {
-            // IMDb rating and the certificate ride the top-right corner, gold star and plain badge,
-            // exactly as the pack's card design drew them.
-            val imdb = Views.text(app, "meta", 13f, Color.parseColor("#F6C621"), "", bold = true, maxLines = 1)
+            // IMDb rating and the certificate ride the top-right corner, star and plain badge, in the
+            // star colour the pack owns ([Theme.ratingStar]) rather than a gold this screen invented.
+            val imdb = Views.text(app, "meta", 13f, theme.ratingStar, "", bold = true, maxLines = 1)
             val cert = Views.text(app, "meta", 13f, Color.WHITE, "", bold = true, maxLines = 1)
             if (glass) {
                 // Same deep-glass capsule as the NEW/HOT chip: the rating rides ON the art,

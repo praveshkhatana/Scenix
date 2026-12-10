@@ -168,10 +168,10 @@ class GamesActivity : Activity() {
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT,
         ))
         root.addView(railHost, FrameLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, theme.px(theme.packInt("gameRailHeight", 306).toFloat()),
+            ViewGroup.LayoutParams.MATCH_PARENT, theme.px(theme.packInt("railHeight", 306).toFloat()),
         ).apply {
             gravity = Gravity.BOTTOM
-            bottomMargin = theme.px(theme.packInt("gameRailBottom", 146).toFloat())
+            bottomMargin = theme.px(theme.packInt("railBottom", 146).toFloat())
         })
 
         // Under the rail the console prints one platform micro-label — never a headline.
@@ -495,8 +495,8 @@ class GamesActivity : Activity() {
 
     private fun makeTile(index: Int, item: GameCard): View {
         val theme = app.theme
-        val width = theme.px(theme.packInt("gameTileWidth", 192).toFloat())
-        val height = theme.px(theme.packInt("gameTileHeight", 256).toFloat())
+        val width = theme.px(theme.packInt("tileWidth", 192).toFloat())
+        val height = theme.px(theme.packInt("tileHeight", 256).toFloat())
         val outerPad = theme.focusGlowInsetSm
         val radius = theme.px(4f)
         val root = FrameLayout(this).apply {
@@ -507,7 +507,7 @@ class GamesActivity : Activity() {
             clipToPadding = false
             contentDescription = "${item.title}. Open details"
             layoutParams = LinearLayout.LayoutParams(width, height).apply {
-                marginEnd = theme.px(theme.packInt("gameTileGap", 18).toFloat())
+                marginEnd = theme.px(theme.packInt("tileGap", 18).toFloat())
             }
         }
         val halo = View(this)

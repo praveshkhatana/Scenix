@@ -29,6 +29,7 @@ import com.scenix.tv.core.CardActionSheet
 import com.scenix.tv.core.CardActions
 import com.scenix.tv.core.Motion
 import com.scenix.tv.core.Focus
+import com.scenix.tv.core.HomeLayoutSpec
 import com.scenix.tv.core.PhoneRemote
 import com.scenix.tv.core.Item
 import com.scenix.tv.core.LetterPad
@@ -53,7 +54,7 @@ class SearchActivity : Activity(), PhoneRemote.TextTarget {
     private lateinit var queryView: TextView
     private lateinit var status: TextView
     private lateinit var results: RecyclerView
-    private lateinit var gridManager: GridLayoutManager
+    private lateinit var gridManager: SearchGrid
     private lateinit var resultHeading: TextView
     private lateinit var emptyResults: TextView
     private lateinit var recentSearches: LinearLayout
@@ -123,6 +124,8 @@ class SearchActivity : Activity(), PhoneRemote.TextTarget {
             // legacy flat page colour stays for the other packs.
             val ground = Screens.wall(app)
             if (ground != null) background = ground else setBackgroundColor(app.theme.bg)
+            // The focused card's halo reaches past the grid's own bounds at its edges.
+            clipChildren = false
         }
         root.addView(topBar(), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, app.theme.px(88f)))
 
@@ -142,6 +145,7 @@ class SearchActivity : Activity(), PhoneRemote.TextTarget {
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(app.theme.gutter, 0, app.theme.gutter, app.theme.px(32f))
+            clipChildren = false
         }
         // No letter grid beside the results any more: the one keyboard is the whole typing surface.
         content.addView(resultsPane(), LinearLayout.LayoutParams(
@@ -191,22 +195,179 @@ class SearchActivity : Activity(), PhoneRemote.TextTarget {
         return bar
     }
 
+    // ---- tile geometry -------------------------------------------------------------------------
+
+    /**
+     * The tile one searched title wears - its width, its height and the gutter around it - measured
+     * from the pack the same way the home screen that serves this pack measures its own tiles. A
+     * searched title then stands at the same size, the same proportion and the same spacing as the
+     * same title on a home row, and no number below was chosen for this screen alone.
+     *
+     * A focused-hub home - the layout [BrowseActivity] hands to [ShelfActivity] - cuts its tiles from
+     * the pack's game tile width, height and gap. Every other home cuts a poster tile, square when the
+     * pack says so and otherwise from the pack's own poster width and height, and spaces tiles by the
+     * pack's gap token, exactly as [ShelfAdapter] measures a home row.
+     */
+    private fun tileAcross(): Int {
+        val theme = app.theme
+        if (theme.homeLayout.hero == HomeLayoutSpec.Hero.FOCUSED_HUB)
+            return theme.px(theme.packInt("tileWidth", 192).toFloat())
+        return if (theme.packInt("tileSquare", 0) == 1) theme.posterTilePx().first
+            else theme.space("posterWidth", 280f)
+    }
+
+    private fun tileTall(): Int {
+        val theme = app.theme
+        if (theme.homeLayout.hero == HomeLayoutSpec.Hero.FOCUSED_HUB)
+            return theme.px(theme.packInt("tileHeight", 256).toFloat())
+        return if (theme.packInt("tileSquare", 0) == 1) theme.posterTilePx().second
+            else theme.space("posterHeight", 420f)
+    }
+
+    private fun tileGut(): Int {
+        val theme = app.theme
+        if (theme.homeLayout.hero == HomeLayoutSpec.Hero.FOCUSED_HUB)
+            return theme.px(theme.packInt("tileGap", 18).toFloat())
+        return if (theme.token("spacing", "posterGap", 0.0) > 0.0) theme.space("posterGap", 26f)
+            else theme.space("cardGap", 26f)
+    }
+
+    /** How many whole tiles fit across a width, at the tile size and gutter above. */
+    private fun columnsFor(widthPx: Int): Int {
+        val across = tileAcross().coerceAtLeast(1)
+        val gut = tileGut()
+        return ((widthPx + gut) / (across + gut)).coerceAtLeast(1)
+    }
+
+    // ---- one press, one card -------------------------------------------------------------------
+
+    /** The card the grid holds focus on right now, or null when focus stands somewhere else. */
+    private fun focusedCard(): View? =
+        (0 until results.childCount).map { results.getChildAt(it) }.firstOrNull { it.hasFocus() }
+
+    /** The card the grid holds at [position], however far it currently is from the viewport. */
+    private fun cardAt(position: Int): View? =
+        (0 until results.childCount)
+            .map { results.getChildAt(it) }
+            .firstOrNull { results.getChildAdapterPosition(it) == position }
+
+    /** One outstanding "take the focus once the card exists" listener, so presses cannot stack up. */
+    private var pendingFocus: View.OnLayoutChangeListener? = null
+
+    /**
+     * Walks the focus exactly one card in [direction] and says whether it did. A press down moves by
+     * the grid's own column count, so it always lands on the card directly beneath; a press sideways
+     * moves by one. At the edge of the grid it declines, and the press leaves the grid as before.
+     */
+    private fun stepCard(direction: Int): Boolean {
+        val focused = focusedCard() ?: return false
+        val manager = gridManager
+        val here = results.getChildAdapterPosition(focused)
+        if (here == RecyclerView.NO_POSITION) return false
+        val total = results.adapter?.itemCount ?: 0
+        val next = when (direction) {
+            View.FOCUS_DOWN -> here + manager.spanCount
+            View.FOCUS_UP -> here - manager.spanCount
+            View.FOCUS_RIGHT -> here + 1
+            View.FOCUS_LEFT -> here - 1
+            else -> return false
+        }
+        if (next !in 0 until total) return false
+        focusCard(next)
+        return true
+    }
+
+    /**
+     * Takes the focus on the card at [position], bringing it into view first when it is off screen.
+     * The focus is taken once the grid has laid the card out - a card that is not on screen yet holds
+     * no focus to take, and asking for it while it is missing is what made the press look unanswered.
+     */
+    private fun focusCard(position: Int) {
+        val manager = gridManager
+        val host = results
+        val card = cardAt(position)
+        val first = manager.findFirstVisibleItemPosition()
+        val last = manager.findLastVisibleItemPosition()
+        if (card != null && position in first..last) {
+            card.requestFocus()
+            return
+        }
+        manager.scrollToPosition(position)
+        pendingFocus?.let { host.removeOnLayoutChangeListener(it) }
+        val listener = object : View.OnLayoutChangeListener {
+            override fun onLayoutChange(view: View, left: Int, top: Int, right: Int, bottom: Int,
+                                        oldLeft: Int, oldTop: Int, oldRight: Int, oldBottom: Int) {
+                view.removeOnLayoutChangeListener(this)
+                if (pendingFocus === this) pendingFocus = null
+                cardAt(position)?.requestFocus()
+            }
+        }
+        pendingFocus = listener
+        host.addOnLayoutChangeListener(listener)
+    }
+
+    /** Points the query field's Down at the first card, so entering the grid costs one press. */
+    private fun wireFirstCard() {
+        if (isFinishing || isDestroyed || !results.isShown) return
+        val card = cardAt(0)
+        if (card != null && card.id != View.NO_ID) queryShell.nextFocusDownId = card.id
+    }
+
+    /**
+     * The search grid, with the one correction Android's geometric focus search does not make: when no
+     * laid-out card answers a press - right after a new set of results, or on the row below the
+     * viewport - the press used to be swallowed whole, which is the "Down has to be pressed twice" the
+     * owner reported. This answers a failed search with the card the viewer means, one card along the
+     * direction the press went, scrolled into view when it is not on screen yet.
+     */
+    private inner class SearchGrid(span: Int) : GridLayoutManager(this@SearchActivity, span) {
+        override fun onFocusSearchFailed(focused: View, focusDirection: Int,
+                                         recycler: RecyclerView.Recycler,
+                                         state: RecyclerView.State): View? {
+            val here = results.getChildAdapterPosition(focused)
+            if (here == RecyclerView.NO_POSITION) return null
+            val next = when (focusDirection) {
+                View.FOCUS_DOWN -> here + spanCount
+                View.FOCUS_UP -> here - spanCount
+                View.FOCUS_RIGHT -> here + 1
+                View.FOCUS_LEFT -> here - 1
+                else -> return null
+            }
+            if (next !in 0 until itemCount) return null
+            val card = cardAt(next)
+            if (card != null) return card
+            // Off screen: scroll towards it; the layout that follows takes the focus on it.
+            scrollToPosition(next)
+            return null
+        }
+    }
+
     private fun resultsPane(): View {
         val pane = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(0, 0, 0, 0)
+            // A focused card wears its halo on a canvas wider than the card, and a card can stand at
+            // the edge of the grid; a clipping ancestor cut that halo in half and left the focused card
+            // hard to tell apart from its neighbours.
+            clipChildren = false
         }
         resultHeading = Views.text(app, "li", 26f, wallInk, "Search the catalogue", bold = true)
         resultHeading.setPadding(0, 0, 0, app.theme.px(12f))
         pane.addView(resultHeading)
-        val resultHost = FrameLayout(this)
-        gridManager = GridLayoutManager(this@SearchActivity, 4)
+        val resultHost = FrameLayout(this).apply { clipChildren = false }
+        // The columns are the number of whole tiles the pack's own tile size fits, so the grid never
+        // overlaps cards and never squeezes one below the size a home row gives it. The width this
+        // first guess uses is refined on the first layout pass, below.
+        gridManager = SearchGrid(columnsFor(resources.displayMetrics.widthPixels - 2 * app.theme.gutter))
         results = RecyclerView(this).apply {
             layoutManager = gridManager
             setHasFixedSize(true)
             itemAnimator = null
             clipToPadding = false
             clipChildren = false
+            // More cards stay bound around the viewport, so scrolling past a card and back does not
+            // pay for a rebind: the tile leaving the edge is usually the tile coming back.
+            setItemViewCacheSize(6)
             visibility = View.INVISIBLE
             // The focused tile's glass slab steps out while the grid moves and returns when it
             // settles (GlassKit.slabScrolling).
@@ -215,11 +376,11 @@ class SearchActivity : Activity(), PhoneRemote.TextTarget {
                     GlassKit.slabScrolling(rv, app, state != RecyclerView.SCROLL_STATE_IDLE)
                 }
             })
-            // Calculate columns from the available width so cards never overlap.
-            // Increased spacing for a less crowded, Netflix-like grid.
+            // Columns follow the tile size and gutter the pack asks for, so cards never overlap and
+            // never shrink below the size a home row gives the same title.
             addOnLayoutChangeListener { _, _, _, w, _, _, _, _, _ ->
                 if (w <= 0) return@addOnLayoutChangeListener
-                val cols = (w / (app.theme.px(230f) + app.theme.px(32f))).coerceAtLeast(1)
+                val cols = columnsFor(w)
                 if (gridManager.spanCount != cols) gridManager.spanCount = cols
             }
         }
@@ -321,12 +482,19 @@ class SearchActivity : Activity(), PhoneRemote.TextTarget {
      */
     private fun showSearchSkeleton() {
         if (skeletonGrid != null) return
-        val pane = results.parent as? View ?: return
-        val host = pane.parent as? FrameLayout ?: return
+        // The placeholder stands in the same frame as the grid it stands in for, underneath it, so the
+        // caption beside it stays readable. Walking further up the tree landed on a LinearLayout,
+        // which does not take a FrameLayout's parameters: the placeholder never appeared at all, and
+        // the page sat blank while the hub was thinking.
+        val host = results.parent as? ViewGroup ?: return
         val theme = app.theme
-        val cardW = theme.px(200f)
-        val cardH = theme.px(290f)
-        val cols = 3
+        // Cut to the size and gutter of the tile it will be replaced by, so the placeholders and the
+        // answers they stand in for agree on the shape of a card.
+        val cardW = tileAcross()
+        val cardH = tileTall()
+        val gut = tileGut()
+        val cols = columnsFor(host.width.takeIf { it > 0 }
+            ?: resources.displayMetrics.widthPixels - 2 * theme.gutter).coerceAtLeast(1)
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             alpha = 0.35f
@@ -340,16 +508,16 @@ class SearchActivity : Activity(), PhoneRemote.TextTarget {
                     background = Views.rounded(theme.surface2, theme.radius("card", 6f))
                 }
                 rail.addView(card, LinearLayout.LayoutParams(cardW, cardH).apply {
-                    marginEnd = theme.px(20f)
-                    marginStart = if (col == 0) 0 else theme.px(20f)
+                    marginEnd = gut
+                    marginStart = if (col == 0) 0 else gut
                 })
             }
             box.addView(rail, LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = theme.px(24f) })
+            ).apply { bottomMargin = gut })
         }
         skeletonGrid = box
-        host.addView(box, FrameLayout.LayoutParams(
+        host.addView(box, 0, FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
         ))
         // Soft breathing animation on the skeleton.
@@ -469,6 +637,10 @@ class SearchActivity : Activity(), PhoneRemote.TextTarget {
                 results.adapter = ResultAdapter(items)
                 results.visibility = View.VISIBLE
                 emptyResults.visibility = View.GONE
+                // The field's Down must cost one press to reach the first card. The grid's children do
+                // not exist until it has laid them out, so the pointer is set once that layout arrives;
+                // until then the grid's own focus search answers the press.
+                results.post { wireFirstCard() }
             }
         }
     }
@@ -536,21 +708,27 @@ class SearchActivity : Activity(), PhoneRemote.TextTarget {
 
     private inner class ResultAdapter(private val items: List<Item>) : RecyclerView.Adapter<ResultHolder>() {
         private val theme = app.theme
-        private val cardW = theme.px(230f)
-        private val cardH = theme.px(345f)
+        // The tile's own size and gutter, read from the pack: the same numbers a home row cuts for
+        // the same title, so a searched card is no stranger on this screen than on the home page.
+        private val cardW = tileAcross()
+        private val cardH = tileTall()
+        private val gut = tileGut()
 
         override fun getItemCount(): Int = items.size
 
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): ResultHolder {
             val card = FrameLayout(this@SearchActivity).apply {
-                layoutParams = RecyclerView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, cardH).apply {
-                    // Generous margins so posters breathe and the focused lockup's halo is never clipped.
-                    marginEnd = theme.px(28f)
-                    bottomMargin = theme.px(44f)
+                layoutParams = RecyclerView.LayoutParams(cardW, cardH).apply {
+                    // The tile keeps the size and the gutter the pack gives it, so the focused card's
+                    // halo stays inside the gutter instead of painting over the card beside it.
+                    marginEnd = gut
+                    bottomMargin = gut
                 }
                 isFocusable = true
                 isClickable = true
                 clipChildren = false
+                // A stable id lets the query field point its Down at this card before it is on screen.
+                id = View.generateViewId()
             }
             val glowPad = theme.focusGlowInset
             val ringOn = View(this@SearchActivity)
@@ -570,12 +748,13 @@ class SearchActivity : Activity(), PhoneRemote.TextTarget {
                 }
             }
             card.addView(art, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+            val scrim = (cardH / 3).coerceAtMost(theme.px(100f))
             card.addView(View(this@SearchActivity).apply {
                 background = GradientDrawable(
                     GradientDrawable.Orientation.BOTTOM_TOP,
                     intArrayOf(Color.argb(230, 0, 0, 0), Color.TRANSPARENT),
                 )
-            }, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, theme.px(100f)).apply { gravity = Gravity.BOTTOM })
+            }, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, scrim).apply { gravity = Gravity.BOTTOM })
             val name = Views.text(app, "caption", 18f, theme.ink, "", bold = true, maxLines = 2)
             name.setPadding(theme.px(10f), 0, theme.px(10f), theme.px(8f))
             card.addView(name, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
@@ -597,10 +776,38 @@ class SearchActivity : Activity(), PhoneRemote.TextTarget {
                 leftMargin = theme.px(8f); topMargin = theme.px(8f)
             })
             Focus.attach(card, ringOn, app, theme.radius("card", 6f), animateScale = false,
-                elevate = false, glowInset = glowPad)
+                elevate = false, glowInset = glowPad,
+                // One press of the D-pad walks exactly one card. The press is taken here, before it
+                // reaches the platform's focus search, so no card is skipped and none is stepped on
+                // twice; at the edge of the grid the press is declined and leaves the grid as before.
+                arrow = { code ->
+                    when (code) {
+                        KeyEvent.KEYCODE_DPAD_DOWN -> stepCard(View.FOCUS_DOWN)
+                        KeyEvent.KEYCODE_DPAD_UP -> stepCard(View.FOCUS_UP)
+                        KeyEvent.KEYCODE_DPAD_LEFT -> stepCard(View.FOCUS_LEFT)
+                        KeyEvent.KEYCODE_DPAD_RIGHT -> stepCard(View.FOCUS_RIGHT)
+                        else -> false
+                    }
+                })
             GlassKit.onGlassFocus(card, art, app, theme.radius("card", 6f))
-            return ResultHolder(card, art, name, logo, badge)
+            val holder = ResultHolder(card, art, name, logo, badge)
+            // Wired once per card view, not once per bind: the press answers for whatever item the card
+            // holds when it is pressed, which is what a recycled view needs, and it saves an allocation
+            // pair on every card the grid binds while it scrolls.
+            card.setOnClickListener { holder.bound()?.let { open(it) } }
+            card.setOnLongClickListener {
+                val held = holder.bound()
+                if (held != null && !held.isLive()) {
+                    CardActions.holdSheet(this@SearchActivity, app, api, profileId, held,
+                        canDismissContinue = false)
+                }
+                true
+            }
+            return holder
         }
+
+        /** The item this recycled view holds at this moment. */
+        private fun ResultHolder.bound(): Item? = items.getOrNull(bindingAdapterPosition)
 
         override fun onBindViewHolder(holder: ResultHolder, position: Int) {
             val item = items[position]
@@ -635,15 +842,9 @@ class SearchActivity : Activity(), PhoneRemote.TextTarget {
                     holder.name.visibility = if (ok) View.GONE else View.VISIBLE
                 }
             }
-            holder.itemView.setOnClickListener { open(item) }
-            // The same hold the home shelves answer: it opens the choice sheet, and the viewer's OK
-            // on a row is what joins or leaves the profile's list.
+            // The press itself is wired once per card view above; only this flag varies per card, and
+            // a live tile has no list to join or leave, so it carries no hold.
             holder.itemView.isLongClickable = !item.isLive()
-            holder.itemView.setOnLongClickListener {
-                CardActions.holdSheet(this@SearchActivity, app, api, profileId, item,
-                    canDismissContinue = false)
-                true
-            }
         }
     }
 
