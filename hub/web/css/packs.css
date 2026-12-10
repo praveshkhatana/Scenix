@@ -820,17 +820,23 @@
    `.avatar-chip` parts; these rules only put them in the declared Home geometry.
    =========================================================================== */
 
+/* One sticky line for every packing that owns its navigation: the bar stays in normal flow (so it can
+   never float an invisible click-eating box over the content beneath it), sticks while the page scrolls,
+   and paints above the hero via its own stacking level. The clearance wash keeps the wordmark and the
+   chips legible wherever it overlaps artwork. */
 .screen.home .home-owned-nav.nav {
-  position: relative;
-  top: auto;
-  right: auto;
-  left: auto;
-  z-index: 22;
+  position: sticky;
+  top: 0;
+  z-index: 24;
+  display: flex;
+  align-items: center;
+  gap: calc(10px * var(--s));
   width: 100%;
   height: auto;
+  min-height: var(--nav-h);
   min-width: 0;
-  padding: 0 var(--gutter);
-  background: transparent;
+  padding: calc(8px * var(--s)) var(--gutter);
+  background: linear-gradient(180deg, rgba(0, 0, 0, .72), rgba(0, 0, 0, .34) 62%, rgba(0, 0, 0, 0));
 }
 .screen.home .home-owned-nav .home-owned-brand {
   position: relative;
@@ -846,14 +852,22 @@
   align-items: center;
   transform: none;
 }
+/* Centre group: one scrollable line with a feathered trailing edge at EVERY width, so the cut reads as
+   "the row continues" instead of destinations vanishing behind the household controls. */
 .screen.home .home-owned-nav .home-owned-sections {
+  flex: 1 1 auto;
+  min-width: 0;
   overflow-x: auto;
   overflow-y: visible;
   scroll-behavior: auto;
+  scrollbar-width: none;
+  -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 26px), rgba(0, 0, 0, 0));
+          mask-image: linear-gradient(90deg, #000 calc(100% - 26px), rgba(0, 0, 0, 0));
 }
 .screen.home .home-owned-nav .home-owned-utilities {
+  flex: none;
   justify-self: end;
-  gap: calc(7px * var(--s));
+  gap: calc(10px * var(--s));
   white-space: nowrap;
 }
 .screen.home .home-owned-nav .home-owned-profile.avatar-chip {
@@ -862,8 +876,11 @@
   right: auto;
   display: inline-flex;
   width: auto;
-  min-width: calc(48px * var(--s));
-  height: calc(48px * var(--s));
+  /* The chip scales with --s like everything else, but the touch floor is absolute: at tablet
+     widths the scaled 48 px box collapsed to 36 px and lost its tap target. */
+  min-width: max(calc(48px * var(--s)), 44px);
+  min-height: max(calc(48px * var(--s)), 44px);
+  height: auto;
   padding: calc(3px * var(--s));
   align-items: center;
   gap: calc(8px * var(--s));
@@ -885,6 +902,10 @@
   display: grid;
   flex: none;
   place-items: center;
+  /* Thumb floor: 30px * --s is 30 px at 100 % and squeezes neighbours below 1920 px, so the icon box
+     never shrinks under the touch minimum at any width. */
+  min-inline-size: 44px;
+  min-block-size: 44px;
 }
 .screen.home .home-owned-nav .home-owned-search .ico,
 .screen.home .home-owned-nav .home-owned-settings .ico,
@@ -906,30 +927,22 @@
 .screen.home[data-home-navigation="none"] .home-owned-utilities { align-self: center; }
 .screen.home[data-home-navigation="none"] .feature-hero { margin-top: calc(28px * var(--s)); }
 
-/* The console grammar keeps system actions and contextual filters on the hero itself. It is
-   absolute only inside Home — it scrolls away with that composition and never changes later routes. */
+/* The console grammar keeps one sticky line: wordmark left, scrollable section chips centred, household
+   controls right. The old absolute two-row grid floated an invisible 220 px box over the shelf-switcher
+   band and swallowed its taps, and squeezed the utility icons on narrower widths; keeping the bar in
+   normal flow removes both failure modes at every viewport. */
 .screen.home[data-home-navigation="utility"] .home-owned-nav {
-  position: absolute;
-  top: 0;
-  right: 0;
-  left: 0;
-  display: grid;
-  grid-template-areas:
-    'brand utilities'
-    'sections sections';
-  grid-template-columns: 1fr auto;
-  min-height: calc(150px * var(--s));
-  padding-top: calc(20px * var(--s));
-  align-content: start;
+  display: flex;
+  align-items: center;
+  min-height: var(--nav-h);
+  padding-top: calc(8px * var(--s));
 }
 .screen.home[data-home-navigation="utility"] .home-owned-brand {
   grid-area: brand;
   align-self: center;
 }
 .screen.home[data-home-navigation="utility"] .home-owned-sections {
-  grid-area: sections;
   justify-self: start;
-  margin-top: calc(22px * var(--s));
   gap: calc(4px * var(--s));
 }
 .screen.home[data-home-navigation="utility"] .home-owned-utilities {
@@ -948,9 +961,9 @@
   background: transparent;
 }
 .screen.home[data-home-navigation="utility"] .home-owned-profile-name { display: none; }
-/* With no hero there is nothing beneath the absolute console strip to establish clearance. Keep
-   setup copy below its second (section) row instead of letting an All control sit over the heading. */
-.screen.home[data-home-navigation="utility"] .firstrun { padding-top: calc(216px * var(--s)); }
+/* The console strip now occupies its own line in flow, so setup copy needs only ordinary breathing
+   room beneath it instead of clearing a floating two-row band. */
+.screen.home[data-home-navigation="utility"] .firstrun { padding-top: calc(24px * var(--s)); }
 
 @media (max-width: 900px) {
   .screen.home[data-home-navigation="none"] .home-owned-nav {
@@ -958,7 +971,7 @@
     gap: calc(8px * var(--s));
   }
   .screen.home[data-home-navigation="none"] .home-owned-sections { justify-content: start; }
-  .screen.home[data-home-navigation="utility"] .home-owned-nav { min-height: calc(136px * var(--s)); }
+  .screen.home[data-home-navigation="utility"] .home-owned-nav { min-height: var(--nav-h); }
 }
 
 @media (max-width: 620px) {
@@ -980,7 +993,7 @@
   .screen.home[data-home-navigation="none"] .home-owned-utilities { grid-column: 2; }
   .screen.home[data-home-navigation="none"] .home-owned-section { flex: none; }
   .screen.home[data-home-navigation="none"] .feature-hero { margin-top: calc(18px * var(--s)); }
-  .screen.home[data-home-navigation="utility"] .home-owned-nav { min-height: calc(122px * var(--s)); }
+  .screen.home[data-home-navigation="utility"] .home-owned-nav { min-height: var(--nav-h); }
   .screen.home[data-home-navigation="utility"] .home-owned-section { padding-inline: calc(10px * var(--s)); }
 }
 
