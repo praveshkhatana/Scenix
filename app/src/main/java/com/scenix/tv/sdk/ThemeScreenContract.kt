@@ -243,4 +243,118 @@ internal object ThemeScreenContract {
     }
   ]
 }""")
+    val search = Template("template.search", 1, setOf("header", "query", "results", "recents", "status"),
+        """{
+  "input": {
+    "debounceMs": 280,
+    "maxLength": 48,
+    "commitOnSubmit": true
+  },
+  "keyboard": {
+    "single": true,
+    "device": {
+      "for": [
+        "pad",
+        "phone"
+      ],
+      "note": "OS keyboard; the page must survive the viewport resize it causes"
+    },
+    "on-screen": {
+      "for": [
+        "tv"
+      ],
+      "rows": [
+        [
+          "1",
+          "2",
+          "3",
+          "4",
+          "5",
+          "6",
+          "7",
+          "8",
+          "9",
+          "0"
+        ],
+        [
+          "q",
+          "w",
+          "e",
+          "r",
+          "t",
+          "y",
+          "u",
+          "i",
+          "o",
+          "p"
+        ],
+        [
+          "a",
+          "s",
+          "d",
+          "f",
+          "g",
+          "h",
+          "j",
+          "k",
+          "l"
+        ],
+        [
+          "z",
+          "x",
+          "c",
+          "v",
+          "b",
+          "n",
+          "m"
+        ],
+        [
+          "space",
+          ".",
+          "/",
+          "-",
+          ":",
+          "?"
+        ],
+        [
+          "backspace",
+          "clear"
+        ]
+      ],
+      "note": "Remote: the D-pad walks the keys and OK presses one key. No firmware keyboard is ever raised over the page."
+    }
+  },
+  "results": {
+    "minColumnWidthPx": 230,
+    "gapPx": 32,
+    "skeletonWhileLoading": true,
+    "empty": "Nothing found",
+    "emptyHint": "Try fewer letters."
+  },
+  "recents": {
+    "max": 8
+  },
+  "families": {
+    "classic": {
+      "wall": "pack",
+      "results": "grid"
+    },
+    "editorial": {
+      "wall": "pack",
+      "results": "grid"
+    },
+    "scene": {
+      "wall": "pack",
+      "results": "grid"
+    },
+    "console-scene": {
+      "wall": "pack",
+      "results": "grid"
+    },
+    "kids-stage": {
+      "wall": "plain",
+      "results": "grid"
+    }
+  }
+}""")
 }

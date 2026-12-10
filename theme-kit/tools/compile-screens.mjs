@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile, writeFile } from 'node:fs/promises';
 
 const root = new URL('../..', import.meta.url);
-const screenNames = ['home', 'detail', 'player', 'settings'];
+const screenNames = ['home', 'detail', 'player', 'settings', 'search'];
 const templates = Object.fromEntries(await Promise.all(screenNames.map(async (name) => {
   const path = new URL(`theme-kit/components/template.${name}.json`, root);
   const { id, version, slots, a11y, presentation = {} } = JSON.parse(await readFile(path, 'utf8'));

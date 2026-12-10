@@ -1,0 +1,36 @@
+{
+  "id": "molecule.entry-field",
+  "version": 1,
+  "level": "molecule",
+  "summary": "One text entry with one keyboard: a real input on touch devices, a single on-screen keypad on remote devices — the host never stacks two keyboards.",
+  "props": {
+    "value": { "type": "string", "default": "" },
+    "placeholder": { "type": "string", "default": "Search", "maxLength": 60 },
+    "maxLength": { "type": "integer", "default": 48, "min": 1, "max": 120 },
+    "mode": {
+      "type": "enum",
+      "default": "auto",
+      "enum": ["auto", "device", "on-screen"],
+      "description": "auto picks the device keyboard for touch input and the on-screen keypad for a remote; exactly one is ever visible."
+    },
+    "commitLabel": { "type": "string", "default": "Search", "maxLength": 20 }
+  },
+  "states": ["default", "focus", "error", "loading"],
+  "events": ["focus", "blur", "change", "press"],
+  "slots": [],
+  "a11y": { "role": "text", "label": "{{placeholder}}" },
+  "targets": {
+    "android": {
+      "renderer": "TvKeypad",
+      "focus": "host-ring",
+      "notes": "The D-pad walks the keypad keys and OK presses one key; BACK closes it. No EditText, so the firmware keyboard never covers the page."
+    },
+    "ios": { "renderer": "TextField", "focus": "focusEffect" },
+    "web": {
+      "renderer": "input",
+      "focus": "focus-visible",
+      "notes": "Phone and tablet raise the OS keyboard; the page keeps its layout when the viewport shrinks. Desktop: hover states, Enter commits."
+    }
+  },
+  "budget": { "maxViews": 80, "maxLayers": 2, "maxImageBytes": 0 }
+}

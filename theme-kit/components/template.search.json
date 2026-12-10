@@ -1,0 +1,75 @@
+{
+  "id": "template.search",
+  "version": 1,
+  "level": "template",
+  "summary": "The search page: pack wall, a query field with ONE keyboard model for the device class, recent searches and the results grid. Touch raises the OS keyboard; a remote raises the on-screen keypad — never both at once.",
+  "presentation": {
+    "input": { "debounceMs": 280, "maxLength": 48, "commitOnSubmit": true },
+    "keyboard": {
+      "single": true,
+      "device": { "for": ["pad", "phone"], "note": "OS keyboard; the page must survive the viewport resize it causes" },
+      "on-screen": {
+        "for": ["tv"],
+        "rows": [
+          ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"],
+          ["q", "w", "e", "r", "t", "y", "u", "i", "o", "p"],
+          ["a", "s", "d", "f", "g", "h", "j", "k", "l"],
+          ["z", "x", "c", "v", "b", "n", "m"],
+          ["space", ".", "/", "-", ":", "?"],
+          ["backspace", "clear"]
+        ],
+        "note": "Remote: the D-pad walks the keys and OK presses one key. No firmware keyboard is ever raised over the page."
+      }
+    },
+    "results": { "minColumnWidthPx": 230, "gapPx": 32, "skeletonWhileLoading": true, "empty": "Nothing found", "emptyHint": "Try fewer letters." },
+    "recents": { "max": 8 },
+    "families": {
+      "classic": { "wall": "pack", "results": "grid" },
+      "editorial": { "wall": "pack", "results": "grid" },
+      "scene": { "wall": "pack", "results": "grid" },
+      "console-scene": { "wall": "pack", "results": "grid" },
+      "kids-stage": { "wall": "plain", "results": "grid" }
+    }
+  },
+  "props": {
+    "title": { "type": "string", "default": "Search", "maxLength": 40 },
+    "query": { "type": "string", "default": "", "maxLength": 48, "description": "Current query text; the renderer never keeps a second copy." },
+    "placeholder": { "type": "string", "default": "Search titles, people, genres", "maxLength": 60 },
+    "keyboardMode": {
+      "type": "enum",
+      "default": "auto",
+      "enum": ["auto", "device", "on-screen"],
+      "description": "auto resolves per device class: touch raises the OS keyboard, a remote raises the on-screen keypad. One keyboard is visible at a time."
+    },
+    "results": { "type": "array", "description": "Result records bound to molecule.tile." },
+    "recents": { "type": "array", "description": "Recent query strings, bound as atom.chip." },
+    "status": { "type": "string", "maxLength": 120 },
+    "showRecents": { "type": "boolean", "default": true },
+    "safeArea": { "type": "enum", "default": "tv", "enum": ["tv", "pad", "phone"] },
+    "wall": { "type": "enum", "default": "pack", "enum": ["pack", "plain"], "description": "The pack wall carries into the search page; Kids draws a plain stage." }
+  },
+  "states": ["default", "focus", "loading", "empty", "error"],
+  "events": ["press", "focus", "blur", "change", "select", "close"],
+  "slots": [
+    { "name": "header", "accepts": ["atom.button", "atom.label", "atom.progress"], "optional": true, "max": 4 },
+    { "name": "query", "accepts": ["molecule.entry-field"], "optional": false, "max": 1 },
+    { "name": "results", "accepts": ["molecule.tile"], "optional": true, "max": 200 },
+    { "name": "recents", "accepts": ["atom.chip", "molecule.nav-item"], "optional": true, "max": 8 },
+    { "name": "status", "accepts": ["atom.label"], "optional": true }
+  ],
+  "a11y": { "role": "group", "label": "{{title}}" },
+  "targets": {
+    "android": {
+      "renderer": "SearchActivity",
+      "focus": "host-ring",
+      "notes": "Remote: the D-pad walks the results; focusing the query field opens ONE on-screen keypad. The OS keyboard is never raised."
+    },
+    "ios": { "renderer": "ScenixSearchTemplate", "focus": "focusEffect" },
+    "web": {
+      "renderer": "scenix-search",
+      "focus": "focus-visible",
+      "notes": "Touch: the OS keyboard is the device keyboard; 44px targets; the layout survives the viewport resize. Desktop: hover states, Enter commits."
+    }
+  },
+  "budget": { "maxViews": 200, "maxLayers": 5, "maxImageBytes": 300000 }
+}
