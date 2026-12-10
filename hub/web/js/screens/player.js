@@ -980,6 +980,7 @@ export function screen(ctx, identity) {
   }
   offs.push(player.on('ready', () => {
     if (!playingSince) playingSince = Date.now();
+    autoMoves = 0;
     loadFill.style.width = '100%';
     armBufferNote();
     const st = player.state();
@@ -1067,6 +1068,9 @@ export function screen(ctx, identity) {
      ring while it is open. `errorDialog` remembers what is up so a second failure replaces it instead
      of stacking a second card on the first. */
   let errorDialog = null;
+  /* How many silent hop-to-another-copy moves this viewing has spent. A seat that refuses on contact
+     costs the viewer nothing the first two times; the budget resets the moment a picture arrives. */
+  let autoMoves = 0;
   function closeErrorDialog() {
     if (!errorDialog) return;
     ctx.closeModals();
@@ -1106,6 +1110,15 @@ export function screen(ctx, identity) {
     closeErrorDialog();
     center.hidden = true;
     setStatus('', null);
+    /* A copy that refuses on contact should not spend a dialog on the viewer. Hop silently to another
+       copy twice - the same move the Next copy button makes - and only interrupt when the hub has
+       nothing else to offer or the hops ran out. A waiting copy and a live feed keep their own cards. */
+    if (!waiting && !isLiveFeed && autoMoves < 2 && Array.isArray(player.tried) && player.tried.length > 0) {
+      autoMoves += 1;
+      setStatus('That copy refused to play - asking the hub for another one...', 'wait');
+      void player.switchTo({ exclude: player.tried });
+      return;
+    }
     const box = el('div', {
       class: 'mbox ply-panel', role: 'dialog', 'aria-modal': 'true', 'aria-label': heading,
     });
