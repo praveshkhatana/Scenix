@@ -1018,17 +1018,15 @@ module.exports = {
     async meta(remoteId) {
       await refresh();
       const c = findChannel(remoteId);
-      if (!c) return { status: 404, body: { meta: null } };
-      return {
-        status: 200,
-        body: {
-          meta: Object.assign(catalogMeta(c), {
-            releaseInfo: 'Live',
-            links: [],
-            background: c.logo || undefined,
-          }),
-        },
-      };
+      // Legacy clients read `metas`; the predecessor addon answered `meta`. Ship both keys so a
+      // strict spec client and an old installed app each find what they expect.
+      if (!c) return { status: 404, body: { meta: null, metas: [] } };
+      const meta = Object.assign(catalogMeta(c), {
+        releaseInfo: 'Live',
+        links: [],
+        background: c.logo || undefined,
+      });
+      return { status: 200, body: { meta, metas: [meta] } };
     },
     // /stream/tv/inlive___.json
     async stream(remoteId) {

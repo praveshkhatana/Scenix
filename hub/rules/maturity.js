@@ -118,7 +118,18 @@ module.exports = {
     // Additive: the app shows this on the tile, and a parent can see why something was hidden.
     item.maturity = known.maturity || item.maturity || null;
     item.tier = tier;
-    item.advisories = isTitle ? advisoriesFor(tier, item.genres) : [];
+    // A warning is a CLAIM, and a claim needs a speaker. Chips and an age badge may be drawn only
+    // when something actually spoke: a board certificate, an adult carrier publishing the title, or an
+    // adult genre on it. A weaker guess - title wording, an adult search, the unrated floor - keeps
+    // doing its real job, which is PRIVATE filtering: hiding tiles from children. It draws nothing on
+    // screen, so a devotional epic never wears an 18+ nobody gave it.
+    const from = String(known.from || '');
+    const boardFact = known.defaulted === false && (from === 'ratings' || /^certificate /.test(from));
+    const adultCarrier = /^an adult catalogue|^addon marked adult/.test(from);
+    const adultGenre = /^genre says adult/.test(from);
+    const evidence = boardFact || adultCarrier || adultGenre;
+    item.ratingEvidence = evidence;
+    item.advisories = isTitle && evidence ? advisoriesFor(tier, item.genres) : [];
     item.minAge = minAge;
     item._ratingSource = known.from; // internal: scrub() drops it, the reason stays in the hub log
     // `defaulted` is the difference between a number a board gave and a number the household chose.

@@ -378,6 +378,7 @@ log('ADDONS', addonBoot.external, 'external mounted from', addonBoot.file,
 
 /** Stale the operator caches whenever the plugin set changes. */
 function invalidateCaches() {
+  invalidateLibraryMemo();
   healthCache = null;
   healthCacheAt = 0;
 }
@@ -915,8 +916,18 @@ function cachedItem(identity) {
 
 // ---- the row context (what a row's build(ctx) gets) -----------------------------------------------
 
+// ---- the shared library memo ------------------------------------------------------------
+// Every keystroke in search used to rebuild the WHOLE library: walk every provider, every catalog,
+// dedupe. Between two keystrokes nothing in the library changes except when an addon is added,
+// removed or toggled - and those handlers run invalidateCaches(), which drops this memo outright.
+// The TTL only bounds staleness against events that bypass the handlers (an upstream refreshing
+// itself), so a typing burst costs one walk instead of one walk per character.
+const LIBRARY_MEMO_TTL_MS = Number(process.env.LIBRARY_MEMO_TTL_MS || 90000);
+let sharedLib = { promise: null, at: 0 };
+function invalidateLibraryMemo() { sharedLib = { promise: null, at: 0 }; }
+
 function makeCtx(profile, metaBudget, languageHeader = '') {
-  const memo = { library: null, metadata: new Map() };
+  const memo = { metadata: new Map() };
   const ctx = {
     profile,
     store,
@@ -943,9 +954,10 @@ function makeCtx(profile, metaBudget, languageHeader = '') {
 
     /** Every item every addon currently publishes, deduped, addedAt stamped. */
     async library() {
-      // Memoised as a PROMISE: several rows of the same request ask for the library in parallel.
-      if (!memo.library) {
-        memo.library = (async () => {
+      // Memoised as a PROMISE shared across requests: several rows of the same request ask in
+      // parallel, and the next keystroke reuses the walk instead of paying for it again.
+      if (sharedLib.promise && Date.now() - sharedLib.at < LIBRARY_MEMO_TTL_MS) return sharedLib.promise;
+      const build = (async () => {
           // Task-57 (standalone): providers are walked IN PARALLEL, each page inside its own budget.
           // Walked one after another, every unreachable add-on burned CATALOG_BUDGET_MS in sequence,
           // so a hub with no always-on backbone — offline, or a standalone install whose add-ons are
@@ -975,9 +987,13 @@ function makeCtx(profile, metaBudget, languageHeader = '') {
           const items = merge.dedupe(all, registry.priorities);
           store.touchItems(items);
           return items;
-        })();
-      }
-      return memo.library;
+      })();
+      build.catch(() => {
+        // A failed walk must not occupy the memo for the whole TTL; drop it so the next ask retries.
+        if (sharedLib.promise === build) sharedLib = { promise: null, at: 0 };
+      });
+      sharedLib = { promise: build, at: Date.now() };
+      return build;
     },
 
     /** One identity across every addon, merged into one tile with all its sources. */
@@ -7407,8 +7423,13 @@ async function handle(req, res) {
     let m = /^\/catalog\/([^/]+)\/([^/]+?)(?:\/(.*))?\.json$/.exec(path);
     if (m) {
       const [, type, catId, rest] = m;
-      const extra = new URLSearchParams(rest === 'default' ? '' : (rest || ''));
-      const hit = type === 'tv' && compatProviders().find((p) => (p.legacy.catalogIds || []).includes(catId));
+      // No "default" sentinel: the reference protocol simply omits the extra segment when a
+      // caller passes none, and an invented value would become a junk filter downstream.
+      const extra = new URLSearchParams(rest || '');
+      // The manifest merge above (addonManifestPart) accepts any type a provider part declares,
+      // so the route must not hard-gate on "tv" either; each provider's legacy.catalog still
+      // answers null for a type it does not serve, which becomes an honest 404 below.
+      const hit = compatProviders().find((p) => (p.legacy.catalogIds || []).includes(catId));
       if (!hit) return send(res, 404, { metas: [] });
       await ensureCompat(hit);
       const out = await withBudget(Promise.resolve().then(() => hit.legacy.catalog(type, catId, extra)),
@@ -7419,13 +7440,17 @@ async function handle(req, res) {
 
     m = /^\/meta\/([^/]+)\/([^/]+)\.json$/.exec(path);
     if (m) {
-      const [, , id] = m;
+      // The type segment is part of the protocol rail; carrying it lets a provider that ever
+      // serves more than one type answer correctly instead of every type collapsing to one.
+      const [, type, id] = m;
       const hit = compatProviders().find((p) => claimsPrefix(p, id));
-      if (!hit) return send(res, 404, { meta: null });
+      // Spec clients read `metas`; the predecessor addon answered `meta`. Both shapes on the
+      // miss paths too, so a 404 is legible to every reader.
+      if (!hit) return send(res, 404, { meta: null, metas: [] });
       await ensureCompat(hit);
-      const out = await withBudget(Promise.resolve().then(() => hit.legacy.meta(id)),
+      const out = await withBudget(Promise.resolve().then(() => hit.legacy.meta(id, type)),
         COMPAT_BUDGET_MS, null, 'compat meta ' + hit.id);
-      if (!out) return send(res, 404, { meta: null });
+      if (!out) return send(res, 404, { meta: null, metas: [] });
       return send(res, out.status, out.body);
     }
 

@@ -300,7 +300,9 @@ module.exports = {
     async meta(remoteId) {
       const v = findVideo(remoteId);
       // Old behaviour: 200 even when the video is not (or no longer) in the curated list.
-      return { status: 200, body: { meta: v ? ytMeta(v) : null } };
+      // Both shapes ride along: `meta` for the predecessor addon, `metas` for spec clients.
+      const meta = v ? ytMeta(v) : null;
+      return { status: 200, body: { meta, metas: meta ? [meta] : [] } };
     },
     async stream(remoteId) {
       const v = findVideo(remoteId);
