@@ -114,7 +114,9 @@ assert.match(gradle, /versionName\s+scenixVersion\.appVersionName/,
 ok('Gradle takes versionCode/versionName from VERSION (one source of truth)');
 
 const hubSource = readFileSync(path.join(ROOT, 'hub', 'index.js'), 'utf8');
-const hubVersionDefault = /const HUB_VERSION = process\.env\.HUB_VERSION \|\| '([^']+)'/.exec(hubSource)?.[1];
+// The hub reads hubVersion from VERSION at boot and keeps a literal only as the last-resort
+// fallback; either shape must end at the same number VERSION declares, so the drift check survives.
+const hubVersionDefault = /const HUB_VERSION = process\.env\.HUB_VERSION(?: \|\| versionFileValue\('hubVersion'\))? \|\| '([^']+)'/.exec(hubSource)?.[1];
 assert.equal(hubVersionDefault, VERSION.hubVersion,
   `hub/index.js HUB_VERSION default (${hubVersionDefault}) disagrees with VERSION (${VERSION.hubVersion})`);
 ok('the hub process and VERSION name the same hub build: ' + VERSION.hubVersion);
