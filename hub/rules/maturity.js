@@ -102,7 +102,14 @@ module.exports = {
     // Only IMDb-backed titles can be looked up at all; asking for a channel spends the day's quota on
     // nothing. Everything the hub cannot ask about is judged by the heuristic alone.
     if (!rec && ratings.imdbIdOf(item.identity, item)) {
-      ratings.lookup(item.identity, { type: item.type, title: item.title, year: item.year }).catch(() => {});
+      // Carry the addon's own certificate when the tile states one: the key ladder then stands down
+      // for a fact the addon already answered, and with no keys in data/keys.json it skips entirely.
+      ratings.lookup(item.identity, {
+        type: item.type,
+        title: item.title,
+        year: item.year,
+        maturity: typeof item.maturity === 'string' && item.maturity.trim() ? item.maturity.trim() : null,
+      }).catch(() => {});
     }
 
     const known = ratings.know(item.identity, item);

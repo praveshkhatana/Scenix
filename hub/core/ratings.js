@@ -23,6 +23,11 @@
  *          hundred IMDb ids at a time and feeds the boards in through ingest(). That is the only source
  *          that answers for titles neither OMDb nor TMDB certifies, and it costs one request per batch.
  *
+ * OMDb and TMDB are the personal-key routes, and both are OPTIONAL: they read data/keys.json and stay
+ * silent when it is absent. With no key this hub never asks them; it answers from what is stored, from
+ * a certificate an addon stated on the tile, and from the cheap signals below. Nothing downstream treats
+ * the missing key as a failure — it reads as "unknown", which is the honest answer.
+ *
  * A certificate is a FACT; what to do when there is none is a POLICY. So a record stores only facts
  * (the boards, the genres, the adult flag) plus the tier they score to, and `know()` applies the policy
  * at read time: the strictest board wins when a board answered, otherwise the inferred tier from cheap
@@ -39,6 +44,8 @@ const FILE = process.env.RATINGS_FILE || path.join(DATA_DIR, 'ratings.json');
 // Keys live beside the data, and stay there: data/ is gitignored and rsync-excluded, so a key never
 // enters the repo or a deploy. The repo's own data/ dir is tried too, so a tool run with DATA_DIR
 // pointed somewhere else still finds the household's keys.
+// OPTIONAL FILE: data/keys.json may not exist at all. Every reader treats a missing key as "ask
+// nobody" and answers from the addon's own facts and the heuristics below — never from a failed call.
 const KEYS_FILE = process.env.RATINGS_KEYS_FILE
   || (fs.existsSync(path.join(DATA_DIR, 'keys.json')) ? path.join(DATA_DIR, 'keys.json') : path.join(ROOT, 'data', 'keys.json'));
 const ADDONS_FILE = process.env.ADDONS_FILE || path.join(DATA_DIR, 'addons.json');
@@ -692,6 +699,19 @@ async function lookup(identity, known = {}, opts = {}) {
   const have = state.ratings[key];
   if (have && fresh(have) && !opts.reask) return have;
   if (inflight.has(key)) return inflight.get(key);
+  // Personal keys are optional enrichment, never a dependency. With neither key in data/keys.json
+  // there is nobody to ask: answer from what is stored (or nothing) without spending the day's cap
+  // and without writing a miss that claims the internet was questioned when it was not.
+  const holder = readKeys();
+  if (!holder.omdb && !holder.tmdb) return have || null;
+  // An addon that states a certificate on the tile has already answered this fact. When the caller
+  // carries it (rules/maturity.js does), the key ladder stands down for this identity instead of
+  // re-asking what the addon said. A wording the ladder cannot read ("N/A", an unknown board's word)
+  // is not a fact and does not stand the ladder down.
+  const statedCert = known && typeof known.maturity === 'string' && known.maturity.trim()
+    ? (ladderFor(known.maturity.trim(), 'IN') || ladderFor(known.maturity.trim(), 'US'))
+    : null;
+  if (statedCert && !statedCert.unknownBoard) return have || null;
   if (!opts.force && spentToday() >= DAILY_CAP) {
     // The free tier is roughly 1000 lookups a day and a home screen touches a thousand identities on a
     // cold database. Past the cap the hub answers from the heuristic tier until the date rolls over;

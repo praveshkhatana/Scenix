@@ -23,17 +23,18 @@
  * Both live in data/trailers.json, so a restart does not pay for either one twice. Concurrent requests
  * for the same identity share one lookup instead of spawning two yt-dlp processes.
  *
- * The first half does not have to be searched for at all. TMDB states, per title, which YouTube clip *is*
- * its official trailer — one metadata call instead of a search that has to guess. `tools/backfill-trailers.js`
- * fills that half for the whole library in one bounded pass, and this module accepts a record whose videoId
- * came from there (`source: "tmdb"`) exactly like one it found itself: the expensive, stable knowledge is
- * "which clip", and the cheap, perishable knowledge is the signed URL. A title whose id came from TMDB
- * resolves in ~2 s on first focus instead of up to 9.
+ * The first half does not have to be searched for at all. The metadata addons state, per title, which
+ * YouTube clips ARE their trailers — core/addons.js ingests those ids (`source: "addon"`) as titles
+ * arrive, so the preferred answer needs neither a search nor a personal key. TMDB states the same fact
+ * and `tools/backfill-trailers.js` fills it for the whole library in one bounded pass
+ * (`source: "tmdb"`; optional — it reads data/keys.json and says so when the key is absent). Either way
+ * the expensive, stable knowledge is "which clip", and the cheap, perishable knowledge is the signed
+ * URL. A title whose id arrived already known resolves in ~2 s on first focus instead of up to 9.
  *
- * data/trailers.json has two writers on purpose (the hub, and the backfill tool run by hand), so the file is
- * re-read on a clock before anything is read from or written to it, and a record is merged half by half —
- * a running hub must not answer from, or overwrite, a stale copy of what the other writer learned. Same
- * discipline as core/ratings.js.
+ * data/trailers.json has three writers on purpose (the hub's own searches, the addon ingestion inside
+ * core/addons.js, and the backfill tool run by hand), so the file is re-read on a clock before anything
+ * is read from or written to it, and a record is merged half by half — a running hub must not answer
+ * from, or overwrite, a stale copy of what another writer learned. Same discipline as core/ratings.js.
  */
 
 const { execFile } = require('child_process');
@@ -366,8 +367,9 @@ function record(identity) {
 
 /**
  * Take in a trailer finding from another writer without going near the network or yt-dlp: the backfill
- * tool's normal output. A half-answer is an ordinary thing to receive — TMDB may know which clip is the
- * trailer while this box has never fetched its URL — and `unionRecord` is what stops one half from
+ * tool's normal output, and the trailer ids core/addons.js ingests when an addon meta states them
+ * (`source: "addon"`). A half-answer is an ordinary thing to receive — an addon may know which clip is
+ * the trailer while this box has never fetched its URL — and `unionRecord` is what stops one half from
  * destroying the other. `entry.retryAfterMs` says how long a "nothing upstream" answer should be believed.
  */
 function ingest(entry) {
@@ -405,6 +407,7 @@ function status() {
     withUrl: list.filter((t) => t.url).length,
     live: list.filter((t) => t.url && Number(t.expiresAt) > Date.now()).length,
     fromTmdb: list.filter((t) => t.source === 'tmdb' && t.videoId).length,
+    fromAddon: list.filter((t) => t.source === 'addon' && t.videoId).length,
     searched: list.filter((t) => t.source === 'ytsearch' && t.videoId).length,
     misses: list.filter((t) => !t.videoId && t.error).length,
     maxHeight: MAX_HEIGHT,

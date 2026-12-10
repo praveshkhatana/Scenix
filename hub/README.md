@@ -353,7 +353,7 @@ Pass the original HTTPS scheme and hostname through the proxy. Keep query string
 | `QUALITY_CAP`, `KIDS_QUALITY_CAP` | `1080p` / `720p` | default `qualityCap` for adult and kids profiles (`auto` disables the ceiling) |
 | `RATINGS_DAILY_CAP` | 800 | upstream certificate lookups per day, counted in `data/ratings.json`; browsing spends it, the backfill stops at it |
 | `RATINGS_BUDGET_MS` | 2500 | how long a request may wait on one cold certificate lookup |
-| `RATINGS_FILE`, `RATINGS_KEYS_FILE` | `data/ratings.json`, `data/keys.json` | the certificate database and the API keys (`{"omdb":…,"tmdb":…}`, keep it `600`) |
+| `RATINGS_FILE`, `RATINGS_KEYS_FILE` | `data/ratings.json`, `data/keys.json` | the certificate database and the OPTIONAL API keys (`{"omdb":…,"tmdb":…}`, keep it `600`): the addons supply ratings, cast faces, trailers and languages without them |
 | `LIVE_HEALTH_TIMEOUT_MS` / `_CONCURRENCY` / `_STALE_MS` | 6000 / 8 / 24 h | the live prober: how hard it probes, and after what age a "dead" verdict is a rumour again. Channel numbers are assigned once and stay put |
 | `PROBE_ENABLED` | on | `0` turns source measuring off completely: responses go back to exactly their pre-probe shape |
 | `PROBE_BYTES` / `PROBE_MIN_SAMPLE_MS` / `PROBE_SAMPLE_MULTIPLIER` | 256 KB / 250 ms / 4 | how much of a stream is read, and the shortest window a rate may be measured over (a rate from a 2 ms window is not a rate) |
@@ -421,6 +421,8 @@ file when another process writes it and unions the two, so a backfill can run wh
 `data/library.json`, `data/progress.json`, `data/addons.json`
 and `data/addon-cache.json` are the hub's memory. **`data/` is never rsynced by `deploy-hub.sh`** (nor is
 `media/`, the family's own files), so a deploy restarts the code without touching any of it.
-`data/keys.json` (mode `600`) holds the OMDb and TMDB keys: it is the only place they exist, the hub prints
-their names and never their values, and without it the maturity rule falls back to the genre/title heuristics
-instead of failing.
+`data/keys.json` (mode `600`) holds the OPTIONAL OMDb and TMDB keys: it is the only place they exist, the
+hub prints their names and never their values, and the addons answer ratings, cast faces, trailers and
+languages without them. Without the file the hub simply never calls OMDb or TMDB: the maturity rule falls
+back to a certificate an addon stated and to the genre/title heuristics instead of failing, and every
+other keyed path answers "unknown" quietly instead of failing.

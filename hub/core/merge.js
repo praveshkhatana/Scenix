@@ -15,6 +15,11 @@ const FIELDS = [
   // The detail page's text. Off this whitelist a synopsis picked up from one addon vanishes the
   // moment a second provider touches the same title.
   'overview', 'tagline', 'cast', 'crew', 'country',
+  // Facts the metadata addon states with the tile itself: credits_cast photographs (castFaces) and the
+  // addon's own YouTube trailer ids. These are how the hub answers with faces and clips without any
+  // personal TMDB/OMDb key. First-wins like the text fields above: the addon that described the title
+  // richly keeps its facts, and a thinner second provider fills gaps without erasing them.
+  'castFaces', 'trailers',
   // Which address this tile's sources were actually fetched for (an episode of a series). It has to
   // survive dedupe: the addon indexes streams by the address asked for, so a caller that loses it looks
   // up the show and finds nothing, which showed up as "no play target" on every series.
@@ -28,6 +33,7 @@ function blankItem() {
     rating: null, match: null, maturity: null, durationMs: null, languages: null, genres: null,
     addedAt: null, releasedAt: null, inCinemas: false, live: null, progress: null, sources: [],
     episodes: null, streamId: null, overview: null, tagline: null, cast: null, crew: null, country: null,
+    castFaces: null, trailers: null,
   };
 }
 

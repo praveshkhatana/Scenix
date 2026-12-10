@@ -37,6 +37,11 @@ const langdb = require('./langdb');
 // Aliased `qual`: `quality` is the name of the per-stream quality string inside parseStream, and a module
 // that shadows itself there would read as a string where a table is meant.
 const qual = require('./quality');
+// The trailer store. Metadata addons state the official clips themselves (meta.trailers), and those ids
+// are ingested here — source "addon" — so the trailer route resolves a stored clip instead of searching
+// one on the viewer's clock. No personal key sits anywhere in this path; core/trailers.js only requires
+// child_process, path, fs and ./youtube-runtime, so requiring it here cannot form a cycle.
+const trailerStore = require('./trailers');
 
 const ROOT = path.join(__dirname, '..');
 const DATA_DIR = process.env.DATA_DIR || path.join(ROOT, 'data');
@@ -1447,6 +1452,59 @@ function nameList(v) {
     .slice(0, 12);
 }
 
+/** The same ceiling core/cast.js puts on a credited cast: twelve faces are a cast list, twenty is a phone book. */
+const FACE_CAP = 12;
+
+/**
+ * Faces that arrive with the credits. Some addons answer /meta/ with `credits_cast` — the shape TMDB's
+ * credits endpoint uses, role and profile photograph and all. The photograph lives on a public CDN that
+ * needs no key of anyone's, so a title the addon described richly gets a face on the detail page without
+ * the household owning a TMDB account. Entries without a photograph still carry the name, which is what
+ * the tile shows today; the photograph is the upgrade, not the price of admission.
+ */
+function faceList(v) {
+  if (!Array.isArray(v)) return null;
+  const out = [];
+  for (const c of v) {
+    if (!c || typeof c !== 'object') continue;
+    const name = cleanText(c.name);
+    if (!name) continue;
+    const photoPath = typeof c.profile_path === 'string' ? c.profile_path.trim() : '';
+    out.push({
+      name: name.slice(0, 120),
+      character: cleanText(c.character).slice(0, 120) || null,
+      profile: photoPath ? 'https://image.tmdb.org/t/p/w185' + photoPath.replace(/^\/+/, '') : null,
+    });
+    if (out.length >= FACE_CAP) break;
+  }
+  return out.length ? out : null;
+}
+
+/** A YouTube video id: eleven characters of the URL alphabet, nothing else. */
+const YOUTUBE_ID = /^[A-Za-z0-9_-]{11}$/;
+
+/**
+ * Trailer ids the addon states itself. An addon may send `trailers` as one object or as an array, and the
+ * id may sit under `source`, `key`, `videoId`, or inside a watch/embed URL. Taking them here means the
+ * trailer route answers from a known clip instead of spending the viewer's seconds on a search that guesses.
+ */
+function trailerIds(v) {
+  const list = Array.isArray(v) ? v : (v && typeof v === 'object' ? [v] : []);
+  const out = [];
+  for (const t of list) {
+    if (!t || typeof t !== 'object') continue;
+    let id = typeof t.videoId === 'string' ? t.videoId
+      : typeof t.key === 'string' ? t.key
+      : typeof t.source === 'string' ? t.source
+      : '';
+    const fromUrl = /(?:youtu\.be\/|[?&]v=|\/embed\/)([A-Za-z0-9_-]{11})/.exec(id);
+    if (fromUrl) id = fromUrl[1];
+    if (YOUTUBE_ID.test(id) && !out.includes(id)) out.push(id);
+    if (out.length >= 4) break;
+  }
+  return out;
+}
+
 /**
  * Tokens that mean "no language" rather than naming one. An addon that answers "n/a" is saying it does
  * not know, and a rule that treats that as a language claim will read it as a second, contradictory
@@ -2158,8 +2216,13 @@ class External {
     const rid = meta.id;
     if (!rid) return null;
     const identity = identityFor(rid, this.id);
+    // `released` is an ISO stamp when the addon has one; `releaseInfo` is the human date line the same
+    // addons also send ("2026", or a full date). Reading either keeps the year fix and the "recently
+    // released" badge working for a title whose only stated date is the release line.
     const releasedAt = toMs(meta.released)
+      || toMs(cleanText(meta.releaseInfo))
       || (meta.year ? (Date.parse(meta.year + '-01-01') || null) : null);
+    const trailerIdList = trailerIds(meta.trailers);
     const item = {
       identity,
       type: mapType(meta.type || type),
@@ -2170,6 +2233,8 @@ class External {
       logo: meta.logo || null,
       // The addon's rating is a fact about the title; `match` is the viewer's own taste, filled in
       // per profile by core/taste.js. Keeping them apart stops an IMDb score being printed as "% match".
+      // The number rides on the addon's own meta response — no personal TMDB/OMDb key is asked for it,
+      // and the label names where the number originates, not who paid for the call.
       rating: meta.imdbRating ? { value: Number(meta.imdbRating), source: 'IMDb' } : null,
       match: null,
       maturity: meta.certification || null,
@@ -2190,6 +2255,11 @@ class External {
       cast: nameList(meta.cast),
       crew: nameList(meta.director).concat(nameList(meta.writer)).filter(Boolean).slice(0, 4),
       country: cleanText(meta.country) || null,
+      // Faces and clips the addon states with the credits itself: `credits_cast` photographs and the
+      // addon's own YouTube trailer ids. core/cast.js remembers the faces and core/trailers.js the
+      // clips (below), so the detail page and the trailer button answer with no personal key at all.
+      castFaces: faceList(meta.credits_cast),
+      trailers: trailerIdList.length ? trailerIdList.map((videoId) => ({ videoId, source: 'addon' })) : null,
       // A series is a list of episodes, and the community protocol addresses one as
       // `<imdbid>:<season>:<episode>`. Without this map the hub can only ask for the bare show id, and
       // Torrentio answers that with whichever single episode it feels like — which is why "Play" on a
@@ -2233,6 +2303,18 @@ class External {
     }
     this.types.set(identity, meta.type || type || 'movie');
     item.sources = this.sources(item); // cached streams, if we already have them
+    // The addon stated the official clips: remember their ids now (source "addon") so the trailer
+    // route mints a signed URL for a known clip instead of guessing one on the viewer's clock.
+    // This door covers both callers of toItem — a catalog walk and a detail-page meta call alike.
+    for (const t of item.trailers || []) {
+      trailerStore.ingest({
+        identity: item.identity,
+        title: item.title || null,
+        year: item.year || null,
+        videoId: t.videoId,
+        source: 'addon',
+      });
+    }
     return item;
   }
 
