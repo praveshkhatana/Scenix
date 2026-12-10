@@ -904,6 +904,9 @@
   padding-right: calc(8px * var(--s));
   font-size: var(--t-meta);
   font-weight: 700;
+  /* The owned chip plate is dark on every pack that wears it, so the name borrows the light key ink
+     instead of inheriting the canvas ink, which vanished against the plate (kids at 1920). */
+  color: var(--theme-color-key-ink, #fff);
 }
 .screen.home .home-owned-nav .home-owned-action {
   display: grid;
