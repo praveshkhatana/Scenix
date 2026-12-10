@@ -156,6 +156,9 @@ const introdb = require('./core/introdb');
 // The hub's own read-ahead: one bounded cushion of torrent bytes per copy, shared by the player, the
 // remuxer and the Play press that measures the copy before promising it. See core/readahead.js.
 const readahead = require('./core/readahead');
+// The packet cache: every ranked copy feeds checksummed chunks into one stream, so a thin swarm slows
+// the backup pool instead of the picture. See core/segcache.js.
+const segcacheCore = require('./core/segcache');
 // The hub keeping itself current: this checkout is the repo, so a fast-forward pull is its release
 // channel and one route lets the TV, the browser and the hub's own timer all ask for it. See core/update.js.
 const hubupdate = require('./core/update');
@@ -2176,7 +2179,7 @@ async function proxyStream(req, res, u) {
  * cushion keyed by that URL can never serve someone else's stale bytes. They live as long as a film.
  */
 const BUFFER_SESSION_MS = 3 * 60 * 60e3;
-const bufferSessions = new Map(); // token -> { url, headers, need, at, lastUsed }
+const bufferSessions = new Map(); // token -> { url, headers, need, at, lastUsed, alts?, hash?, fileId?, fileSize?, label?, quality?, annotation? }
 
 function mintBuffer(target) {
   let tok = '';
@@ -2187,6 +2190,15 @@ function mintBuffer(target) {
     url: String(target.url),
     headers: (target.headers && typeof target.headers === 'object') ? target.headers : {},
     need: Number.isFinite(Number(target.need)) ? Number(target.need) : null,
+    // Everything below is additive: a session minted without them behaves exactly as it always did,
+    // and the packet cache simply serves the single copy it was given.
+    alts: Array.isArray(target.alts) ? target.alts.slice(0, 8) : undefined,
+    hash: typeof target.hash === 'string' && target.hash ? target.hash : undefined,
+    fileId: target.fileId !== undefined && target.fileId !== null ? target.fileId : undefined,
+    fileSize: Number.isFinite(Number(target.fileSize)) && Number(target.fileSize) > 0 ? Number(target.fileSize) : undefined,
+    label: typeof target.label === 'string' && target.label ? target.label : undefined,
+    quality: target.quality && typeof target.quality === 'object' ? target.quality : undefined,
+    annotation: target.annotation && typeof target.annotation === 'object' ? target.annotation : undefined,
     at: Date.now(),
     lastUsed: Date.now(),
   });
@@ -2198,6 +2210,103 @@ function mintBuffer(target) {
     }
   }
   return tok;
+}
+
+/**
+ * The packet cache, made on first use and never rebuilt after a failed boot.
+ *
+ * Lazy because a hub that only ever plays direct links should not pay for it, and because the disk
+ * census at boot should not delay a server nobody has asked to play yet. A failed init is logged loudly
+ * once and then this hub keeps answering through the cushion alone: losing the cache costs speed, never
+ * correctness.
+ */
+let segcacheInstance; // undefined = not tried yet, false = init failed, object = ready
+const segwatched = new Set(); // "hash:fileId" keys already counted toward the engine's read tally
+function segcache() {
+  if (segcacheInstance !== undefined) return segcacheInstance;
+  try {
+    segcacheInstance = segcacheCore.createSegCache({
+      dir: path.join(store.dataDir, 'segcache'),
+      log: (tag, ...rest) => log(tag, ...rest),
+      // The engine addresses a copy the same way the read-ahead does, so a watched copy warms in the
+      // engine's own dialect without this file knowing which dialect it is.
+      engineUrl: (who) => readahead.engineUrlOf(who),
+      onWatched: (hash, fileId) => {
+        // Counted once per distinct copy: the engine's heartbeat reads an in-flight read as a reason
+        // not to re-pump, and segcache watching a copy IS this hub reading it. serveHttp calls this on
+        // every request, so the dedupe below is what keeps the tally honest.
+        const key = String(hash) + ':' + String(fileId);
+        if (segwatched.has(key)) return;
+        segwatched.add(key);
+        try { gateway.readBegin(hash, fileId); } catch (e) { /* the tally is a hint, never a gate */ }
+      },
+    });
+    const c = segcacheInstance.cfg();
+    log('SEGCACHE READY', 'chunk=' + Math.round(c.chunkBytes / 104857.6) / 10 + 'MB',
+      'cap=' + Math.round(c.maxBytes / 1048576) + 'MB', 'floor=' + c.floorMbps + 'Mbps');
+  } catch (e) {
+    segcacheInstance = false;
+    log('SEGCACHE INIT FAIL', String(e && e.message || e), 'playing through the read-ahead cushion alone');
+  }
+  return segcacheInstance;
+}
+
+// What a copy claims about its picture, in the shape the packet cache freezes and re-states on a
+// degraded answer: honest numbers or nulls, never invented ones.
+function qualitySeat(s) {
+  try {
+    const q = qualityCore.describe(s, s && s.heightPx);
+    return { resolution: q.resolution || null, band: q.band || null, grade: q.grade || null, gradeName: q.gradeName || null };
+  } catch (e) { return null; }
+}
+
+// The honesty the selection half earned about the copy it chose, carried onto the address the screen
+// uses: `degraded` says the survivor sat under the promised quality, `measuredKbps` is the number it
+// was measured at. Absent measurements stay absent — an annotation is evidence, never decoration.
+function annotationOf(out) {
+  const kbps = Number.isFinite(Number(out.measuredKbps)) ? Math.round(Number(out.measuredKbps))
+    : (Number.isFinite(Number(out.measuredMbps)) ? Math.round(Number(out.measuredMbps) * 1000) : null);
+  return { degraded: out.degraded === true, measuredKbps: kbps };
+}
+
+/**
+ * Backup copies for the packet cache, in the shape segcache consumes: ranked as the picker left them,
+ * each either an engine seat (`hash` + `fileId`) or a plain http seat (`url` + `headers`), at most four.
+ *
+ * Best-effort by design. An engine seat is offered only when the engine already named its file — a
+ * backup the engine must still go fetch metadata for is not a backup this press can lean on. A seat
+ * that cannot be named is skipped, never guessed: the cache wins by having MORE honest copies to pull
+ * from, so an omitted backup costs speed, never truth.
+ */
+async function bufferAlternatives(candidates, source, identity, ep, streamIdHint) {
+  const out = [];
+  const seen = new Set();
+  for (const s of Array.isArray(candidates) ? candidates : []) {
+    if (!s || s === source || out.length >= 4) continue;
+    try {
+      if (s.kind === 'torrent' && gateway.MODE === 'http') {
+        // The same memory read the seat ordering uses (see `engineInfo` in the picker): prepared,
+        // never asks the engine, never waits.
+        const info = gateway.peekPrepared({ ...s, url: magnetOf(s._streamId || streamIdHint || identity, s) },
+          ep ? { season: ep.season, episode: ep.episode } : null);
+        if (!info || info.hash == null || info.fileId === undefined || info.fileId === null) continue;
+        const key = 'h:' + info.hash + ':' + info.fileId;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        out.push({ hash: info.hash, fileId: info.fileId, label: labelOf(s) });
+      } else {
+        const t = sourceTarget(s, identity);
+        if (!t) continue;
+        const key = 'u:' + t.url;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        out.push({ url: t.url, headers: t.headers, label: labelOf(s) });
+      }
+    } catch (e) {
+      log('SEGS ALT SKIP', identity, labelOf(s), String(e && e.message || e)); // one bad seat never sinks the list
+    }
+  }
+  return out;
 }
 
 /**
@@ -2222,6 +2331,24 @@ async function bufferStream(req, res, u) {
   }
   s.lastUsed = Date.now();
   const need = Number(u.searchParams.get('need'));
+  const seg = segcache();
+  if (seg) {
+    // The packet cache answers first whenever it can: every ranked copy feeds checksummed chunks into
+    // one stream, so a thin swarm slows the backup pool instead of the picture. Whatever it cannot name
+    // (multi-range, unknown-size suffix, open failure) falls through to the cushion untouched.
+    try {
+      const r = await seg.serveHttp(req, res, tok, {
+        url: s.url, headers: s.headers,
+        needMbps: Number.isFinite(need) && need > 0 ? need : s.need,
+        alts: s.alts, hash: s.hash, fileId: s.fileId, fileSize: s.fileSize,
+        label: s.label, quality: s.quality, annotation: s.annotation,
+      });
+      if (r && r.handled) return;
+      if (r && r.reason) log('SEGS SKIP', tok.slice(0, 8), r.reason, 'answering through the cushion instead');
+    } catch (e) {
+      log('SEGS SERVE FAIL', tok.slice(0, 8), String(e && e.message || e), 'answering through the cushion instead');
+    }
+  }
   const served = await readahead.serve(req, res, { url: s.url, headers: s.headers }, {
     needMbps: Number.isFinite(need) && need > 0 ? need : s.need,
     // Shorter than the engine's header wait, and deliberately so: the hub has been pulling this copy with
@@ -6007,7 +6134,6 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
     // estimate is not a rate. Deliberately NOT `fbMbps < fbNeed` — a copy measuring 0.9 Mbps against a
     // 0.8 Mbps need is genuinely watchable and must still be served. Only the "effectively nothing" band
     // is refused, because only that band is certain to freeze the picture.
-    const fbBytes = fb.measuredBytes !== undefined ? Number(fb.measuredBytes) : -1;
     const warmReader = fb.mode === 'gateway' && fb.torrent && readahead.get(fb.torrent);
     /* A swarm that has begun answering is warming even if a trickle of bytes already landed: the engine
        spends its first minute describing the file before it feeds it, and a trickle measured inside that
@@ -6019,39 +6145,76 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
     const warming = (warmReader && (!warmReader.everBytes || warmReader.held() > 0)
       && (noByte.get(noByteKey(fb.torrent))?.since ?? Date.now()) + PLAY_SWARM_STARTUP_MS > Date.now())
       || youngReader;
-    // Refuse a copy that delivered zero bytes over a paid window even when measuredMbps was
-    // never resolved because the press spent its budget on an earlier seat. A copy that
-    // never moved a byte is proven dead, not merely unmeasured. An unmeasured copy
-    // (measuredBytes never set) is not refused here — it simply has no verdict yet.
-    if (!warming && ((Number.isFinite(fbMbps) && fbMbps < 0.35 && Number.isFinite(fbNeed))
-      || (fb.measuredBytes !== undefined && fbBytes === 0))) {
+    // The product floor, judged by the one arithmetic the hub and the gate both consult. With the
+    // press budget spent, a copy at or above the floor still carries a picture and deserves the seat,
+    // honestly marked degraded at its measured rate; nobody at the floor means no promise is worth
+    // making today. PLAY_FLOOR_KBPS is an environment knob because "watchable" belongs to the
+    // household, and the inline mirror keeps the policy alive even if segcache failed to load.
+    const floorMbps = Number(process.env.PLAY_FLOOR_KBPS) > 0
+      ? Number(process.env.PLAY_FLOOR_KBPS) / 1000 : 0.5;
+    const pool = [fallback, tooSlow, slowGateway, lastResort].filter(canOpenFallback);
+    const rates = pool.map((x) => Number(x.o && x.o.measuredMbps));
+    const verdict = segcacheCore && typeof segcacheCore.floorVerdict === 'function'
+      ? segcacheCore.floorVerdict(rates, { floorMbps })
+      : (() => {
+          let best = 0;
+          for (const v of rates) if (Number.isFinite(v) && v >= floorMbps && v > best) best = v;
+          return best > 0
+            ? { serve: true, degraded: true, measuredKbps: Math.round(best * 1000) }
+            : { serve: false, degraded: false, measuredKbps: null };
+        })();
+    if (verdict.serve) {
+      // Seat the best copy at or above the floor. Who carries the packets may change; what the
+      // viewer was promised never does — degraded and rated is the whole honesty of this answer.
+      let seat = null;
+      for (const x of pool) {
+        const v = Number(x.o && x.o.measuredMbps);
+        if (Number.isFinite(v) && v >= floorMbps && (!seat || v > Number(seat.o.measuredMbps))) seat = x;
+      }
+      const seatMbps = Number(seat.o.measuredMbps);
+      out = seat.o;
+      source = seat.cand;
+      out.degraded = true;
+      out.measuredKbps = verdict.measuredKbps;
+      tried.push(labelOf(source) + ': seated degraded at ' + seatMbps.toFixed(2) + ' Mbps against the ~'
+        + (Number.isFinite(fbNeed) ? fbNeed.toFixed(1) : '?') + ' Mbps this file needs');
+      log('PLAY FLOOR SEAT', identity, labelOf(source), 'mbps=' + seatMbps.toFixed(2),
+        'floor=' + floorMbps, 'kbps=' + verdict.measuredKbps, 'tried=' + tried.length);
+    } else if (!warming && !verdict.serve && rates.some((v) => Number.isFinite(v))) {
+      // Something was measured and nothing reached the floor. The old answer was a 404 error card;
+      // the floor makes that a lie of emphasis — a cold swarm is often warm in a minute, so the
+      // honest answer buys time. retryAfterMs is the hub's own pacing knob; the body names the
+      // floor so the screen can say what it is waiting on instead of blaming the viewer.
       const label = labelOf(fallback.cand);
       tried.push(label + ': measured ' + fbMbps.toFixed(1) + ' Mbps against the ~' + fbNeed.toFixed(1)
         + ' Mbps this file needs — the best of ' + tried.length + ' copies this press priced');
       log('PLAY ALL COPIES DEAD', identity, labelOf(fallback.cand),
         'mbps=' + fbMbps.toFixed(1), 'need=' + fbNeed.toFixed(1),
         'tried=' + tried.length, 'neverMoved=' + neverMoved);
-      // 404 and not 503 on purpose: a 503 invites the app's warming retry loop, and the app retrying
-      // re-measures the same dead copies for another twenty seconds. A 404 ends the press in an error card
-      // that names the cause, which is what the client's `deadCopyCheck` path already renders.
-      return { status: 404, body: {
-        error: 'every copy of this title was measured and none of them is delivering it',
-        code: neverMoved ? 'copies-silent' : 'copies-too-slow',
+      return { status: 503, body: {
+        error: 'warming',
+        warming: true,
+        retryAfterMs: PLAY_RETRY_AFTER_MS,
+        floorMbps,
+        bestMbps: rates.reduce((m, v) => (Number.isFinite(v) && v > m ? v : m), 0),
         identity, title: kept.title || null, tried,
-        detail: 'The hub opened ' + tried.length + ' copies of this title and timed them. The best one, '
-          + label + ', delivered ' + fbMbps.toFixed(1) + ' Mbps over ' + Math.round(PLAY_MEASURE_BUDGET_MS / 1000)
-          + 's of measuring while this file needs about ' + fbNeed.toFixed(1) + ' Mbps to play without'
-          + ' stopping. ' + (neverMoved
+        detail: 'Every copy of this title was measured and none reaches the ' + Math.round(floorMbps * 1000)
+          + ' kbps floor this household plays at. ' + (neverMoved
             ? 'None of them sent the hub a single byte.'
-            : 'They are sending bytes, just not enough of them.'),
-        nextAction: tierAdvice(clock.quality)
-          || 'Try another copy in Quality, or add a source that will serve this hub.',
+            : 'They are sending bytes, just not enough of them.')
+          + ' The hub keeps them warm; try again shortly.',
         quality: qualityBody(clock.quality),
         alternatives: listAlternatives(candidates, fallback.cand, kept.title, ep),
       } };
     }
     out = fallback.o;
     source = fallback.cand;
+    // The young-swarm exception earned this seat on hope, not on a rate: carry the honest number
+    // anyway, so the relay freezes an annotation and the screen never mistakes hope for quality.
+    if (Number.isFinite(fbMbps) && Number.isFinite(fbNeed) && fbMbps < fbNeed) {
+      out.degraded = true;
+      out.measuredKbps = Math.round(fbMbps * 1000);
+    }
     tried.push('nothing better than ' + labelOf(source));
   }
   // One torrent, one pipe. The readers this box keeps open for other files of the same torrent split
@@ -6350,11 +6513,37 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
       && gwRef.fileId !== undefined && gwRef.fileId !== null)
       ? gateway.enginePlayUrl(gwRef.hash, gwRef.fileId)
       : out.url;
-    out.proxiedUrl = '/app/v1/proxy?u=' + encodeURIComponent(proxyTarget)
-      + (h ? '&h=' + encodeURIComponent(h) : '')
-      // What this copy has to sustain, carried on the address the player will use, so a reconnect an
-      // hour later still knows what "slow" is supposed to mean for this file.
-      + (out.mode === 'gateway' && Number.isFinite(out.neededMbps) ? '&need=' + out.neededMbps : '');
+    // The packet cache serves a gateway copy the same way the cushion serves an internet copy: one
+    // token, and every ranked backup feeding checksummed chunks into the stream the screen reads. Only
+    // when the file is already named and the engine is in http mode; anything else keeps the proxy
+    // address below untouched.
+    const seg = (out.mode === 'gateway' && typeof gwRef.hash === 'string' && gwRef.hash
+      && gwRef.fileId !== undefined && gwRef.fileId !== null) ? segcache() : null;
+    let segWrapped = false;
+    if (seg) {
+      try {
+        const alts = await bufferAlternatives(candidates, source, identity, ep, kept.streamId);
+        const tok = mintBuffer({
+          url: proxyTarget, headers: {}, need: out.neededMbps,
+          alts, hash: gwRef.hash, fileId: gwRef.fileId, fileSize: gwRef.fileSize,
+          label: labelOf(source), quality: qualitySeat(source), annotation: annotationOf(out),
+        });
+        out.proxiedUrl = '/app/v1/buffer?t=' + tok
+          + (Number.isFinite(out.neededMbps) ? '&need=' + out.neededMbps : '');
+        segWrapped = true;
+        log('SEGS PLAY HANDOFF', identity, labelOf(source), 't=' + tok,
+          'fileId=' + gwRef.fileId, 'alts=' + alts.length);
+      } catch (e) {
+        log('SEGS GATEWAY WRAP FAIL', String(e && e.message || e), 'keeping the proxy address');
+      }
+    }
+    if (!segWrapped) {
+      out.proxiedUrl = '/app/v1/proxy?u=' + encodeURIComponent(proxyTarget)
+        + (h ? '&h=' + encodeURIComponent(h) : '')
+        // What this copy has to sustain, carried on the address the player will use, so a reconnect an
+        // hour later still knows what "slow" is supposed to mean for this file.
+        + (out.mode === 'gateway' && Number.isFinite(out.neededMbps) ? '&need=' + out.neededMbps : '');
+    }
     // A torrent is served through the hub, not straight from the engine, for two reasons measured on
     // this TV: (1) a cold copy answers slowly and the player's own HTTP timeout kills the connection
     // while the first bytes are still arriving, and the hub can wait far longer than a TV can; (2) every
@@ -7196,7 +7385,13 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
       }
       out.buffered = true;
       const base = opts.clientOrigin || ('http://127.0.0.1:' + PORT);
-      const tok = mintBuffer({ url: out.url, headers: out.headers, need: out.neededMbps });
+      // Backups for the packet cache: the copies the picker ranked but did not win. Best-effort — a
+      // failure here leaves the session single-copy, exactly what this block was before the cache.
+      const alts = await bufferAlternatives(candidates, source, identity, ep, kept.streamId).catch(() => []);
+      const tok = mintBuffer({
+        url: out.url, headers: out.headers, need: out.neededMbps,
+        alts, label: labelOf(source), quality: qualitySeat(source), annotation: annotationOf(out),
+      });
       out.originUrl = out.url;
       out.proxiedUrl = '/app/v1/buffer?t=' + tok
         + (Number.isFinite(out.neededMbps) ? '&need=' + out.neededMbps : '');
