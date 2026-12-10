@@ -5954,8 +5954,16 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
     // is refused, because only that band is certain to freeze the picture.
     const fbBytes = fb.measuredBytes !== undefined ? Number(fb.measuredBytes) : -1;
     const warmReader = fb.mode === 'gateway' && fb.torrent && readahead.get(fb.torrent);
-    const warming = warmReader && (!warmReader.everBytes || warmReader.held() > 0)
-      && (noByte.get(noByteKey(fb.torrent))?.since ?? Date.now()) + PLAY_SWARM_STARTUP_MS > Date.now();
+    /* A swarm that has begun answering is warming even if a trickle of bytes already landed: the engine
+       spends its first minute describing the file before it feeds it, and a trickle measured inside that
+       minute is the swarm's pace, not a verdict. Young-plus-effectively-silent therefore earns the same
+       promise-time answer as silence; only a mature reader that still delivers nothing is dead. */
+    const youngReader = !!(warmReader && Number(warmReader.openedAt || 0) > 0
+      && Date.now() - Number(warmReader.openedAt) < PLAY_SWARM_STARTUP_MS
+      && Number.isFinite(Number(fb.measuredMbps)) && Number(fb.measuredMbps) < 0.35);
+    const warming = (warmReader && (!warmReader.everBytes || warmReader.held() > 0)
+      && (noByte.get(noByteKey(fb.torrent))?.since ?? Date.now()) + PLAY_SWARM_STARTUP_MS > Date.now())
+      || youngReader;
     // Refuse a copy that delivered zero bytes over a paid window even when measuredMbps was
     // never resolved because the press spent its budget on an earlier seat. A copy that
     // never moved a byte is proven dead, not merely unmeasured. An unmeasured copy
