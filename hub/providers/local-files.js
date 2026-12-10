@@ -56,8 +56,11 @@ function scan() {
         continue;
       }
       const rel = path.relative(MEDIA_DIR, abs);
+      // Identity keys on the file NAME without its extension: two encodes of the same film collapse
+      // to one tile, and the identity reads as the title rather than the container.
+      const stem = path.basename(rel, path.extname(rel));
       out.push({
-        identity: 'local:' + slug(rel),
+        identity: 'local:' + slug(stem),
         abs,
         rel,
         dir: path.basename(path.dirname(abs)),

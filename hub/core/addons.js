@@ -1891,6 +1891,33 @@ function communityType(t) {
   return COMMUNITY_TYPE[String(t || '').toLowerCase()] || null;
 }
 
+/*
+ * Task-57: the add-ons a HOUSEHOLD installed are its own choice, so they are authoritative —
+ * content and streams resolve from them first, and the built-in providers become the fallback.
+ *
+ * The inversion this reverses: core/merge.js ranks sources by `registry.priorities[_addon]`
+ * ASCENDING (a lower number is trusted first), and every shipped native provider sits between
+ * 10 (live-tv) and 70 (audio-pack), while an add-on installed today defaults to 40 or higher.
+ * So the permanent indexers outranked the add-ons the user actually installed, playback treated
+ * the built-ins as the answer, and merge.dedupe let a native copy win a field an add-on also
+ * published. Folding every external add-on into a band strictly below the built-in floor at the
+ * one place every add-on passes through reverses that for sources, for dedupe and for playback
+ * ordering at once.
+ *
+ * The stored `entry.priority` in data/addons.json is NOT rewritten — the file stays the owner's
+ * record and the settings SSOT; the fold lives only in the running provider's priority. The
+ * spread keeps the owner's own ordering between add-ons intact (40 -> -60, 41 -> -59, ...) and
+ * the clamp keeps even a hand-spelled extreme priority below every built-in. Debrid stays off
+ * by default and plays no part in this path.
+ */
+const BUILT_IN_PRIORITY_FLOOR = 10; // the lowest priority any shipped native provider uses (live-tv)
+const USER_PRIORITY_SPREAD = 100; // how far below that floor a default add-on is placed
+
+function userAddonPriority(entry) {
+  const stored = Number.isFinite(Number(entry && entry.priority)) ? Number(entry.priority) : 40;
+  return Math.min(BUILT_IN_PRIORITY_FLOOR - 1, stored - USER_PRIORITY_SPREAD);
+}
+
 // ---- the external addon ------------------------------------------------------------------------------
 
 class External {
@@ -1900,7 +1927,9 @@ class External {
     this.manifestUrl = entry.url;
     this.url = entry.url.replace(/\/manifest\.json\/?$/, ''); // base carries the addon's own config
     this.kind = 'video';
-    this.priority = Number.isFinite(entry.priority) ? entry.priority : 40;
+    // Task-57: user add-ons outrank every built-in provider (see userAddonPriority above). The
+    // stored entry.priority is left as the owner wrote it; only the running priority is folded.
+    this.priority = userAddonPriority(entry);
     this.native = false;
     this.external = true;
     this.enabled = entry.enabled !== false;
@@ -3156,6 +3185,10 @@ module.exports = {
     return n;
   },
   paths: { ADDONS_FILE, CACHE_FILE },
+  // The priority the lowest shipped native provider uses; the user-addon fold pins every
+  // owner-installed addon strictly below it, so comparing a priority against this number tells
+  // "installed by the household" from "shipped with the hub" without reading either list.
+  BUILT_IN_PRIORITY_FLOOR,
   // A getter, so a client reading its limits sees the owner's current choices rather than the values this
   // process happened to have when it started.
   get limits() {

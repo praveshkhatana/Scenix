@@ -59,7 +59,16 @@ try {
       'addons.json': { addons: [{
         id: 'fixture.capacity', name: 'Fixture Capacity', url: `http://127.0.0.1:${addon.address().port}/manifest.json`,
         enabled: true, provenance: { kind: 'manual' },
-      }] },
+      },
+        // This gate measures ONE add-on's share of the source cap. Left enabled, the built-ins and the
+        // bundled seeds also answer the same imdb identity with their own capped lists, and the merge
+        // legitimately stacks them - the count then measures everybody, not the cap. Isolate the
+        // responder under test; the cap, the PUT expansion, and the throttle/recovery probes below
+        // all run against this add-on alone.
+        ...['live-tv', 'kids-yt', 'local-files', 'public-domain', 'framextv', 'igc', 'audio-pack']
+          .map((id) => ({ id, name: id, native: true, enabled: false })),
+        ...['cinemeta', 'opensubtitles', 'watchhub'].map((id) => ({ id, name: id, enabled: false })),
+      ] },
     },
   });
   const search = q => hub.get('/app/v1/search?' + new URLSearchParams({ q, profile }));

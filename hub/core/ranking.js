@@ -145,4 +145,29 @@ function boostFor(item, ctx) {
   return Math.min(100, langBoost + originBoost);
 }
 
-module.exports = { boostFor, isIndianOrigin, INDIA_LANGUAGES };
+/**
+ * Task-57: the stable locale lift for one finished shelf.
+ *
+ * A row arrives already ordered by whatever its editor chose — rating, release date, taste
+ * affinity, the addon's own upstream ranking. This walks that order once and moves every item
+ * that matches the household's preferred audio language or region toward the FRONT of the row,
+ * without ever swapping two items that carry the same boost: ties keep the editor's order, so
+ * "Netflix-style" row organisation survives intact and only the local/Bollywood-Hindi titles
+ * float to the top of each shelf. Sorting is stable by index, so the result never depends on
+ * object identity or on two runs of the same row disagreeing.
+ *
+ * The boost itself is the same additive score `boostFor` computes for search and the discover
+ * shelf, so one preference model answers every ranked surface (see hub/index.js buildRow).
+ *
+ * @param {Array<object>} items  The row's finished items.
+ * @param {object} ctx          The request context (`prefs.audioLanguages`, optional `languageHeader`).
+ * @returns {Array<object>}     The same items, locale-lifted, in a new array.
+ */
+function sortByLocaleBoost(items, ctx) {
+  if (!Array.isArray(items) || items.length < 2) return items;
+  const scored = items.map((item, index) => ({ item, index, boost: boostFor(item, ctx) }));
+  scored.sort((a, b) => (b.boost - a.boost) || (a.index - b.index));
+  return scored.map((s) => s.item);
+}
+
+module.exports = { boostFor, isIndianOrigin, sortByLocaleBoost, INDIA_LANGUAGES };

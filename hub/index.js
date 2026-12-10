@@ -946,17 +946,32 @@ function makeCtx(profile, metaBudget, languageHeader = '') {
       // Memoised as a PROMISE: several rows of the same request ask for the library in parallel.
       if (!memo.library) {
         memo.library = (async () => {
-          const all = [];
-          for (const p of registry.providers) {
-            if (typeof p.catalog !== 'function') continue;
+          // Task-57 (standalone): providers are walked IN PARALLEL, each page inside its own budget.
+          // Walked one after another, every unreachable add-on burned CATALOG_BUDGET_MS in sequence,
+          // so a hub with no always-on backbone — offline, or a standalone install whose add-ons are
+          // not reachable yet — answered Home only after N dead timeouts stacked up. Parallel, the
+          // whole library costs one budget however many sources are down, and the built-in providers
+          // that DO answer are no longer stuck behind a dead aggregator. The item order is kept
+          // identical to the serial walk (provider order, then catalog order), so rows that read
+          // the library as-ranked — Trending keeps the addons' own upstream order — see no change.
+          // A provider that fails outright costs only its own pages, never the whole library.
+          const perProvider = await Promise.all(registry.providers.map(async (p) => {
+            if (typeof p.catalog !== 'function') return [];
             let cats = [];
             try {
               cats = (typeof p.catalogs === 'function' ? await p.catalogs() : []) || [];
             } catch (e) {
               log('CATALOGS FAIL', p.id, e.message);
             }
-            for (const c of cats) all.push(...(await ctx.catalog(p.id, c.id)));
-          }
+            try {
+              const pages = await Promise.all(cats.map((c) => ctx.catalog(p.id, c.id)));
+              return pages.flat();
+            } catch (e) {
+              log('CATALOG FAIL', p.id, e.message);
+              return [];
+            }
+          }));
+          const all = perProvider.flat();
           const items = merge.dedupe(all, registry.priorities);
           store.touchItems(items);
           return items;
@@ -983,6 +998,26 @@ function makeCtx(profile, metaBudget, languageHeader = '') {
         raw.map((pr, i) => withBudget(pr, metaBudget || 300, null, 'meta ' + askers[i].id)),
       );
       for (const it of answers) if (it) parts.push(it);
+      // Task-57: merge.dedupe lets the FIRST part win every contested field, so "first wins" only
+      // means "best wins" when the parts arrive in priority order. The cached leg sat at position
+      // zero whatever its provider's priority, so a built-in copy remembered earlier silently beat
+      // an add-on the household installed today. Order every leg by the trust of whoever published
+      // it - the addon ids the copy itself carries - before the merge; equal trust keeps arrival
+      // order (the sort is stable). An item that names nobody is trusted least.
+      const trust = (it) => {
+        if (!it) return 99;
+        const owners = new Set([
+          ...(it._addons || []),
+          ...(Array.isArray(it.sources) ? it.sources : []).map((s) => s && s._addon).filter(Boolean),
+        ]);
+        let best = 99;
+        for (const id of owners) {
+          const p = Number(registry.priorities[id]);
+          if (Number.isFinite(p) && p < best) best = p;
+        }
+        return best;
+      };
+      parts.sort((a, b) => trust(a) - trust(b));
       let item = merge.mergeItems(parts, registry.priorities);
       // Nothing answered inside the budget, but at least one addon is still talking to its upstream
       // about this exact title. "Not found" here is a lie the viewer punishes with a second tap — and
@@ -1000,6 +1035,7 @@ function makeCtx(profile, metaBudget, languageHeader = '') {
           Promise.resolve().then(() => p.meta(identity, hint)), 1500, null, 'meta settle ' + p.id,
         )));
         for (const it of again) if (it) parts.push(it);
+        parts.sort((a, b) => trust(a) - trust(b));
         item = merge.mergeItems(parts, registry.priorities);
         if (item) log('META SETTLE', item.identity, 'answered once the upstream landed');
       }
@@ -1301,6 +1337,15 @@ function rowVisible(row, profile) {
   return scope === 'all' || scope === 'adult';
 }
 
+/*
+ * Task-57: the rows whose order is a FACT, not a ranking, so a language lift must not touch them.
+ * A billboard is a shaped pool, Continue Watching is progress order, My List is the viewer's own
+ * sequence, the Live wall is a zap ring and the Tube library is the household's saved clips — none
+ * of those means "most popular first", so re-ranking them by locale would answer a question nobody
+ * asked. Every other content shelf gets the lift below.
+ */
+const LOCALE_EXEMPT_ROWS = new Set(['hero', 'continue', 'mylist', 'live', 'scenix-tube-home']);
+
 async function buildRow(row, ctx, budgetMs, maxOverride) {
   const raw = await withBudget(
     Promise.resolve().then(() => row.build(ctx)), budgetMs || ROW_BUDGET_MS, [], 'row ' + row.id,
@@ -1309,10 +1354,15 @@ async function buildRow(row, ctx, budgetMs, maxOverride) {
   // of spending upstream stream requests on titles that may never leave this candidate pool.
   const items = await pipeline(raw || [], ctx, null, { prewarm: row.id !== 'discover' && row.prewarm !== false });
   rememberItems(items);
+  // Task-57: the household's own language and region lead every content shelf, through the same
+  // core/ranking.js boost search and the discover shelf already use. The lift is stable — items
+  // with the same boost keep the order the row's own editor chose — so a rating-ordered or
+  // date-ordered shelf keeps its shape and simply floats Hindi/regional titles to its front.
+  const ranked = LOCALE_EXEMPT_ROWS.has(row.id) ? items : localRanking.sortByLocaleBoost(items, ctx);
   // Apply visibility before trimming so hidden candidates do not consume one of the ranked spots.
   // Section pages may grow a preview, while a ranked row keeps its published size on both routes.
   const max = row.max || ROW_MAX;
-  return generalItems(row.id, items).slice(0, row.card === 'rank' ? max : maxOverride || max);
+  return generalItems(row.id, ranked).slice(0, row.card === 'rank' ? max : maxOverride || max);
 }
 
 /**
@@ -2393,12 +2443,33 @@ function attachTracks(sources, want, streamId) {
 /** Re-run the ranking rule now that there is a measurement to rank on. */
 async function rerank(item, ctx) {
   const rule = registry.byId['rule:source-ranking'];
-  if (!rule || typeof rule.apply !== 'function') return;
-  try {
-    await rule.apply(item, ctx);
-  } catch (e) {
-    log('RERANK FAIL', item.identity, e.message);
+  if (rule && typeof rule.apply === 'function') {
+    try {
+      await rule.apply(item, ctx);
+    } catch (e) {
+      log('RERANK FAIL', item.identity, e.message);
+    }
   }
+  seatByTrust(item);
+}
+
+/**
+ * Task-57: the quality rule orders copies by how good they LOOK; the household's trust is a
+ * different axis. Addons the owner installed lead the sheet, the shipped indexers sit behind them
+ * as the fallback they became, and the rule's own quality ordering is kept INSIDE each group - a
+ * trusted addon's weaker copy still leads a built-in's perfect one. That inversion is the point:
+ * content resolves primarily from what the household installed. Copies that name no addon keep the
+ * rule's order at the back.
+ */
+function seatByTrust(item) {
+  if (!item || !Array.isArray(item.sources) || item.sources.length < 2) return;
+  const groupOf = (s) => {
+    const p = Number(registry.priorities[s && s._addon]);
+    if (!Number.isFinite(p)) return 2;
+    return p < addons.BUILT_IN_PRIORITY_FLOOR ? 0 : 1;
+  };
+  item.sources.sort((a, b) => (groupOf(a) - groupOf(b))
+    || ((Number(b.score) || 0) - (Number(a.score) || 0)));
 }
 
 /**
@@ -8047,6 +8118,11 @@ async function handle(req, res) {
           all.push(...(await ctx.catalog(p.id, c.id, { search: q }, SEARCH_BUDGET_MS)));
         }
       }
+      // An adult-intent query gates the WHOLE result set, not merely the tiles that carry an adult
+      // label of their own: tag every candidate so the heuristic floors it to tier 3 and the
+      // profile's existing xxxEnabled ceiling drops what the viewer has not allowed. Underscore
+      // fields never reach the wire (scrub), so this only lives as far as the rating step.
+      if (ratings.isAdultQuery(q)) for (const it of all) it._queryAdult = true;
       const items = generalItems('search', await pipeline(all, ctx)).slice(0, SEARCH_MAX);
       // A search hit the viewer can see is a tile the next tap will ask for by identity. If search
       // results are the one place the tile cache was not filled, a first tap on a fresh result is
@@ -8179,6 +8255,11 @@ async function handle(req, res) {
         // status/tagline without a measurement, so the response keeps its old shape.
         await rerank(kept, ctx);
       }
+      // Task-57: seat trusted copies first whatever this branch did. The seating step keeps the
+      // rule's quality order INSIDE each trust group, so this also covers the branch where neither a
+      // measurement nor attached tracks triggered a rerank: the sheet never shows a built-in copy
+      // above an addon the household installed. Idempotent when rerank already ran.
+      seatByTrust(kept);
       // The cast list is the one place a detail page needs a face rather than a name. It is cached per
       // title forever, so this costs a round trip once; a slow network falls back to the addon's names.
       if (kept) {
