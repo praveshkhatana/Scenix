@@ -2,11 +2,11 @@
  * Home billboard — the poster wall from the reference.
  *
  * The first screen is not a full-bleed still with text on top of it; it is a left column of words and a
- * right-hand poster, on black. The art keeps the right half, the copy keeps the left, and the two meet
+ * right-hand poster, on the page background. The art keeps the right half, the copy keeps the left, and the two meet
  * under a horizontal wash so neither has a hard edge. Phones fall back to the full-bleed layout because
  * a 46% column is not readable at that width.
  */
-.billboard { background: #000; }
+.billboard { background: var(--bg); }
 .billboard .bb-arts,
 .billboard .preview { left: 46%; right: 0; }
 .billboard .bb-art img { object-position: center top; }

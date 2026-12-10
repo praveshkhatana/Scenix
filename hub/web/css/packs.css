@@ -170,12 +170,12 @@
 :root[data-nav="pill"] .nav-items { gap: calc(4px * var(--s)); }
 :root[data-nav="pill"] .nav-item {
   padding: calc(9px * var(--s)) calc(20px * var(--s)); border-radius: 999px;
-  font-weight: 500; color: rgba(255,255,255,.72);
+  font-weight: 500; color: var(--theme-color-nav-idle, rgba(255,255,255,.72));
 }
-:root[data-nav="pill"] .nav-item.on { background: #f2f3f5; color: #111; font-weight: 600; }
+:root[data-nav="pill"] .nav-item.on { background: var(--brand); color: var(--on-brand, #111); font-weight: 600; }
 :root[data-nav="pill"] .avatar-chip { order: 9; border-radius: 999px; }
 :root[data-nav="pill"] .nav-item.foc, :root[data-nav="pill"] .nav-icon.foc {
-  box-shadow: 0 0 0 calc(2px * var(--s)) #fff;
+  box-shadow: 0 0 0 calc(2px * var(--s)) var(--focus-ring);
 }
 
 /* Apple cards: art as a scene still, name always underneath. */
@@ -1076,10 +1076,10 @@
   }
   :root[data-nav="pill"] .settings-rail .sitem {
     background: transparent; border-color: transparent;
-    color: rgba(255, 255, 255, .72); font-weight: 500;
+    color: var(--theme-color-nav-idle, rgba(255, 255, 255, .72)); font-weight: 500;
   }
   :root[data-nav="pill"] .settings-rail .sitem.on {
-    background: #f2f3f5; color: #111; font-weight: 600;
+    background: var(--brand); color: var(--on-brand, #111); font-weight: 600;
   }
 
   /* Glass: everything floats on a blurred scrim with a rim of light, so the strip is that scrim and the lit

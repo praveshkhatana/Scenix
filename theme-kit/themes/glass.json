@@ -2,7 +2,7 @@
   "id": "scene.glass",
   "name": "Glass",
   "version": "1.2.0",
-  "basedOn": "scene.apple",
+  "basedOn": "scenix-apple",
   "targets": [
     "android-tv",
     "web",

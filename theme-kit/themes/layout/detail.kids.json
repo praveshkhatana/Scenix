@@ -1,6 +1,6 @@
 {
   "template": "detail",
-  "theme": "scene.kids",
+  "theme": "scenix-kids",
   "description": "Kids title page: the yellow wall splits into words at the left and one tall art panel at the right, then Resume / My List, cast and related shelves. No reaction band.",
   "root": {
     "type": "stack",

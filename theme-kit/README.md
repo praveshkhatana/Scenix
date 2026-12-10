@@ -1,7 +1,7 @@
 # Scenix Theme Kit — Phase 0
 
 The first concrete slice of [`design-contracts/THEME-PLATFORM.md`](../design-contracts/THEME-PLATFORM.md):
-typed component contracts, a portable theme-pack schema, three token fixtures derived from the
+typed component contracts, a portable theme-pack schema, six token fixtures derived from the
 shipping Android packs and six layout examples. The live component catalogue is `design-system/`.
 
 This directory is a **contract + catalog prototype**. It is not `themec` yet: there is no compiler,
@@ -47,10 +47,13 @@ theme-kit/
     template.settings.json
     template.player.json
   themes/
-    index.json                 # theme + layout discovery
-    apple.json                 # scene.apple   · derived from theme-apple.json
-    glass.json                 # scene.glass   · derived from theme-glass.json
-    kids.json                  # scene.kids    · derived from theme-kids.json
+    index.json                 # theme + layout discovery (five registry packs)
+    dark.json                  # scenix-dark    · derived from theme.json
+    ember.json                 # scenix-ember   · derived from theme-ember.json
+    apple.json                 # scenix-apple   · derived from theme-apple.json
+    ps5.json                   # scenix-ps5     · derived from theme-ps5.json
+    kids.json                  # scenix-kids    · derived from theme-kids.json
+    glass.json                 # scene.glass    · historical fixture (source asset retired)
     layout/
       home.glass.json          # Glass home composition
       home.kids.json           # Kids home composition
@@ -94,19 +97,23 @@ the host and emits the declared events. States are visual, not behavioural, in t
 
 ## Token packs
 
-The three fixtures are **tokens only** from the shipping assets, with metadata added. Canvas,
+The six fixtures are **tokens only** from the shipping assets, with metadata added. Canvas,
 per-screen geometry, card blocks and other non-token sections were deliberately left host-side for
 Phase 0.
 
 | Pack | id | version | basedOn | token groups | source |
 |---|---|---|---|---|---|
-| Apple | `scene.apple` | 1.0.0 | — | color, space, radius, type, focus, anim, player, pack | `app/src/main/assets/theme-apple.json` |
-| Glass | `scene.glass` | 1.2.0 | `scene.apple` | color, space, radius, type, focus, anim, player, pack | `app/src/main/assets/theme-glass.json` |
-| Kids | `scene.kids` | 1.0.0 | `scene.apple` | color, space, radius, type, focus, anim, player, pack | `app/src/main/assets/theme-kids.json` |
+| Dark | `scenix-dark` | 1.0.0 | — | color, space, radius, type, focus, anim, player, pack | `app/src/main/assets/theme.json` |
+| Ember | `scenix-ember` | 1.0.0 | — | color, space, radius, type, focus, anim, player, pack | `app/src/main/assets/theme-ember.json` |
+| Scene | `scenix-apple` | 1.0.0 | — | color, space, radius, type, focus, anim, player, pack | `app/src/main/assets/theme-apple.json` |
+| Game | `scenix-ps5` | 1.0.0 | — | color, space, radius, type, focus, anim, player, pack | `app/src/main/assets/theme-ps5.json` |
+| Kids | `scenix-kids` | 1.0.0 | `scenix-apple` | color, space, radius, type, focus, anim, player, pack | `app/src/main/assets/theme-kids.json` |
+| Glass | `scene.glass` | 1.2.0 | `scenix-apple` | color, space, radius, type, focus, anim, player, pack | retired — historical snapshot only |
 
-Counts at extraction time: Apple 46 colours / 17 spaces / 11 radii / 32 type sizes; Glass 79 / 33 / 12 / 32;
-Kids 70 / 43 / 12 / 34. The player and pack blocks are preserved verbatim as tokens. No profile,
-household, credential or URL data is included.
+Counts at extraction time: Dark 39 colours / 16 spaces / 11 radii / 32 type sizes; Ember 39 / 16 / 11 / 32;
+Scene 47 / 17 / 11 / 32; Game 47 / 17 / 11 / 32; Kids 71 / 44 / 12 / 34; Glass 80 / 33 / 12 / 32.
+The player and pack blocks are preserved verbatim as tokens. No profile, household, credential or URL
+data is included.
 
 `requires.caps` and `fallbacks` are declared per pack — Glass asks for `blur.backdrop` and falls back
 to `blur.downsample`; all packs ask for `focus.tv` and `image.resize`. `basedOn` is resolved by the
@@ -285,8 +292,8 @@ From the plan:
 This slice covers the schema; 20 manifests (8 atoms, 4 molecules, 4 organisms and 4 templates);
 token extraction; six layout examples; the pack format documentation and the gallery engine. Netflix, the Android registry replacement
 (`Screens`/`HomeSurfaceFactory`) and the device-parity/golden-screenshot gate remain Phase 0
-follow-ups; the gallery currently has three themes and four device presets, as requested for this
-pass. There is no compiler/IR here yet, so the gallery reads manifests directly rather than a
+follow-ups; the kit currently carries six token fixtures and six layout examples, as requested for
+this pass. There is no compiler/IR here yet, so the gallery reads manifests directly rather than a
 validated `theme.ir.json`.
 
 ## Licence

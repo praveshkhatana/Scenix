@@ -1,6 +1,6 @@
 {
   "template": "player",
-  "theme": "scene.apple",
+  "theme": "scenix-apple",
   "description": "PlayerActivity cinema chrome: no header. A bottom gradient carries the title row (title, certificate, LIVE, meta, the running-quality pill), a full-width timeline and one transport line; live drops the timeline, elapsed pair, speed and rewind. The error, track-menu and up-next cards sit over the picture, and the skip-intro chip lives outside the chrome so it survives the auto-hide.",
   "root": {
     "type": "overlay",

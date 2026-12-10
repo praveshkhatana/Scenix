@@ -248,6 +248,7 @@
     "homeNavigation": "utility",
     "homeHero": "focused-hub",
     "homeRails": "hub",
+    "homeCategories": "top",
     "hero": "rail",
     "heroAlign": "left",
     "heroHeight": 780,

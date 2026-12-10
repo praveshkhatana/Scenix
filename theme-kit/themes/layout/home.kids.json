@@ -1,6 +1,6 @@
 {
   "template": "home",
-  "theme": "scene.kids",
+  "theme": "scenix-kids",
   "description": "Kids composition: full-bleed yellow stage, black nav pills, two oversized feature cards, solid chips and chunky captioned tiles.",
   "root": {
     "type": "stack",

@@ -1,8 +1,8 @@
 {
-  "id": "scene.kids",
+  "id": "scenix-kids",
   "name": "Kids",
   "version": "1.0.0",
-  "basedOn": "scene.apple",
+  "basedOn": "scenix-apple",
   "targets": [
     "android-tv",
     "web",

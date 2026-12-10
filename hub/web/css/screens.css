@@ -126,7 +126,7 @@
 }
 .bb-btns .rate .r .ico { width: calc(26px * var(--s)); height: calc(26px * var(--s)); }
 .bb-btns .rate .r.foc { transform: scale(1.08); box-shadow: 0 0 0 var(--ring-w) var(--focus-ring); }
-.bb-btns .rate .r[aria-pressed="true"] { background: var(--brand); border-color: transparent; color: #fff; }
+.bb-btns .rate .r[aria-pressed="true"] { background: var(--brand); border-color: transparent; color: var(--on-brand, #fff); }
 
 /* Who is in the title, one quiet line under the words. It is the same record the title page turns into a
    grid of faces; on the hero it is a sentence, because the hero has seconds. */
@@ -247,7 +247,7 @@
 }
 .detail-actions .rate .r .ico { width: calc(28px * var(--s)); height: calc(28px * var(--s)); }
 .detail-actions .rate .r.foc { transform: scale(1.06); box-shadow: 0 0 0 var(--ring-w) var(--focus-ring); }
-.detail-actions .rate .r[aria-pressed="true"] { background: var(--brand); border-color: transparent; color: #fff; }
+.detail-actions .rate .r[aria-pressed="true"] { background: var(--brand); border-color: transparent; color: var(--on-brand, #fff); }
 
 /* The hub's score, in the line a viewer actually reads. The number is the thing; the source stays small
    enough that it can be doubted. */
@@ -653,7 +653,7 @@
 /* The ring is an inset shadow rather than a border: a border would change the box the artwork is sized to and
    step the face by 3 px at the moment it gains focus. */
 .mrow.foc { background: var(--theme-color-list-fill-focused, var(--surface3)); box-shadow: 0 0 0 var(--ring-w) var(--focus-ring); }
-.mrow.foc .a { box-shadow: inset 0 0 0 calc(3px * var(--s)) #fff; }
+.mrow.foc .a { box-shadow: inset 0 0 0 calc(3px * var(--s)) var(--focus-ring); }
 
 .mbody { flex: 1 1 auto; min-width: 0; }
 .mnm { font-size: var(--t-profile); font-weight: 600; letter-spacing: -.01em; }
@@ -672,7 +672,7 @@
    way into a new one instead of a button that belongs to a different page. */
 .madd .a { background: transparent; box-shadow: inset 0 0 0 calc(2px * var(--s)) rgba(255, 255, 255, .26); }
 .madd .a .ico { width: calc(44px * var(--s)); height: calc(44px * var(--s)); color: rgba(255, 255, 255, .55); }
-.madd.foc .a { box-shadow: inset 0 0 0 calc(3px * var(--s)) #fff; }
+.madd.foc .a { box-shadow: inset 0 0 0 calc(3px * var(--s)) var(--focus-ring); }
 
 /* The rows arrive one after another, the way the cards do, so a page of five people reads as a household
    rather than as a table that appeared. Opacity only: the row is full width, and a sideways slide of a

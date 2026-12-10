@@ -10,10 +10,12 @@
    ========================================================================== */
 
 :root {
-  /* ---- colour tokens (defaults; theme.json re-applies them) ----
-     These defaults are the design system's scenix-apple theme — the look the television ships. The web
-     client keeps ONE theme (the product default) rather than the television's five, so the page paints the
-     right look before any script runs; /ui/assets/theme.json remains the file that moves it. */
+  /* ---- colour tokens (defaults; theme.js re-applies them) ----
+     These defaults mirror the design system's scenix-apple tokens
+     (design-system/tokens/themes/scenix-apple.json), so the page paints the right look before any script
+     runs. The web client renders all five curated themes: /ui/js/theme.js fetches the active pack from the
+     hub (product default scenix-ps5) or falls back to /ui/assets/theme.json, then overwrites every value
+     below from that pack. */
   --bg: #000000;
   --surface: #0b0b0f;
   --surface2: #15161b;
@@ -42,13 +44,13 @@
   --numeral-stroke: #ffffff;
   /* The ink used ON a filled brand button. The brand is near-white now, so the label over it is the
      page's own black rather than the old Netflix charcoal. */
-  --on-brand: #0b0b0f;
+  --on-brand: #000000;
 
   /* ---- scale ---- */
   --s: 1;
 
   /* ---- spacing ---- */
-  --gutter: calc(76px * var(--s));
+  --gutter: calc(72px * var(--s));
   --gap: calc(20px * var(--s));
   --row-gap: calc(34px * var(--s));
   --caption-gap: calc(12px * var(--s));
@@ -62,29 +64,29 @@
   --safe-left: env(safe-area-inset-left, 0px);
   --safe-right: env(safe-area-inset-right, 0px);
   --chrome-top: calc(var(--nav-h) + var(--safe-top));
-  --billboard-h: calc(842px * var(--s));
+  --billboard-h: calc(800px * var(--s));
   --nav-gap: calc(40px * var(--s));
   --chip-gap: calc(14px * var(--s));
   --button-gap: calc(22px * var(--s));
-  --hero-bottom: calc(78px * var(--s));
+  --hero-bottom: calc(100px * var(--s));
   --panel-pad: calc(28px * var(--s));
 
   /* ---- type ---- */
   --t-brand: calc(34px * var(--s));
-  --t-nav: calc(22px * var(--s));
+  --t-nav: calc(18px * var(--s));
   --t-mark: calc(40px * var(--s));
-  --t-h1: calc(104px * var(--s));
+  --t-h1: calc(88px * var(--s));
   --t-h2: calc(56px * var(--s));
   --t-h3: calc(34px * var(--s));
   --t-sub: calc(24px * var(--s));
   --t-mat: calc(26px * var(--s));
   --t-button: calc(26px * var(--s));
   --t-chip: calc(20px * var(--s));
-  --t-row-title: calc(32px * var(--s));
+  --t-row-title: calc(28px * var(--s));
   --t-explore: calc(18px * var(--s));
-  --t-caption: calc(19px * var(--s));
-  --t-meta: calc(17px * var(--s));
-  --t-badge: calc(15px * var(--s));
+  --t-caption: calc(18px * var(--s));
+  --t-meta: calc(15px * var(--s));
+  --t-badge: calc(12px * var(--s));
   --t-li: calc(22px * var(--s));
   --t-li-meta: calc(20px * var(--s));
   --t-readout: calc(20px * var(--s));
@@ -109,8 +111,8 @@
   --r-hero-button: calc(999px * var(--s));
 
   /* ---- cards ---- */
-  --card-w: calc(268px * var(--s));
-  --card-h: calc(402px * var(--s));     /* 268 x 1.5 */
+  --card-w: calc(480px * var(--s));
+  --card-h: calc(270px * var(--s));     /* 480 x 0.5625 — the Scene pack's poster shape */
   --rank-w: calc(var(--card-h) * .55);
   --rank-overlap: calc(var(--card-h) * .229);
   --rank-extra: calc(var(--card-h) * .321);
@@ -121,11 +123,11 @@
   --focus-ms: 280ms;
   --row-scroll-ms: 240ms;
   --screen-ms: 180ms;
-  --card-in-ms: 600ms;
+  --card-in-ms: 220ms;
   --fade-up-ease: cubic-bezier(.43, .13, .23, .96);
   --fade-up-shift: calc(20px * var(--s));
   --delay-children: 100ms;
-  --stagger: 70ms;
+  --stagger: 30ms;
   /* Spec B: the first shelf is pulled 140 px up under the billboard. */
   --hero-pull: calc(-60px * var(--s));
 
@@ -162,7 +164,7 @@
 html, body { height: 100%; }
 
 body {
-  background: #000;
+  background: var(--bg);
   color: var(--ink);
   font-family: "Scenix Sans", "Helvetica Neue", Helvetica, Arial, "Segoe UI", Roboto, system-ui, sans-serif;
   font-size: var(--t-sub);
