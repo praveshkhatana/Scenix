@@ -1,0 +1,106 @@
+/* ==========================================================================
+   motion.css — the interface answers touch with movement.
+   One house style for every spring in the app: overshoot on arrival, settle on
+   departure, and a single switch that lets a viewer who asked for less motion
+   get all of it instantly. Nothing here changes what a control does; it only
+   makes the change felt.
+   ========================================================================== */
+
+:root {
+  /* Arrival overshoots past its resting size and settles back — the spring a
+     finger expects from physical things. Departure does not overshoot; leaving
+     fast and quiet reads as responsiveness, not as bounce. */
+  --mo-spring: cubic-bezier(.34, 1.56, .64, 1);
+  --mo-out: cubic-bezier(.22, 1, .36, 1);
+  --mo-press: cubic-bezier(.4, 0, .2, 1);
+  --mo-enter-ms: 260ms;
+  --mo-lift-ms: 170ms;
+  --mo-pop-ms: 220ms;
+  --mo-lift: -6px;
+  --mo-grow: 1.035;
+}
+
+/* A viewer who prefers reduced motion is not asked to watch anything travel.
+   Every animation and transition in the app collapses to an instant state flip;
+   the layout and the colour work stay exactly the same. */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 1ms !important;
+    animation-delay: 0ms !important;
+    transition-duration: 1ms !important;
+    transition-delay: 0ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* ---- entrance: screens and their rails arrive as one composed gesture ---- */
+.screen {
+  animation: mo-fade var(--mo-enter-ms) var(--mo-out) both;
+}
+@keyframes mo-fade {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: none; }
+}
+
+/* Rails rise card by card. The stagger is capped at twelve beats so a long row
+   never finishes entering after the viewer's hand has already moved on. */
+.rail > *:nth-child(1) { animation-delay: 0ms; }
+.rail > *:nth-child(2) { animation-delay: 30ms; }
+.rail > *:nth-child(3) { animation-delay: 60ms; }
+.rail > *:nth-child(4) { animation-delay: 90ms; }
+.rail > *:nth-child(5) { animation-delay: 120ms; }
+.rail > *:nth-child(6) { animation-delay: 150ms; }
+.rail > *:nth-child(7) { animation-delay: 180ms; }
+.rail > *:nth-child(8) { animation-delay: 210ms; }
+.rail > *:nth-child(9) { animation-delay: 240ms; }
+.rail > *:nth-child(10) { animation-delay: 270ms; }
+.rail > *:nth-child(11) { animation-delay: 300ms; }
+.rail > *:nth-child(n + 12) { animation-delay: 330ms; }
+.rail > * {
+  animation: mo-rise 320ms var(--mo-spring) both;
+}
+@keyframes mo-rise {
+  from { opacity: 0; transform: translateY(18px) scale(.94); }
+  to { opacity: 1; transform: none; }
+}
+
+/* ---- the focused card leans toward the viewer ---- */
+.card, .tile {
+  transition: transform var(--mo-lift-ms) var(--mo-out), box-shadow var(--mo-lift-ms) var(--mo-out);
+  will-change: transform;
+}
+.card.foc, .tile.foc, .card:hover, .tile:hover {
+  transform: translateY(var(--mo-lift)) scale(var(--mo-grow));
+  box-shadow: 0 18px 40px rgb(0 0 0 / .42), 0 0 0 calc(2px * var(--s)) var(--focus-color, var(--brand));
+  z-index: 2;
+}
+/* The lift must not fight the entrance spring: once a card is focused the
+   transition owns it, so the entrance animation is released early. */
+.card.foc, .tile.foc { animation: none; }
+
+/* ---- presses are felt, not guessed ---- */
+.btn:active, .chip:active, button:active {
+  transform: scale(.96);
+  transition-duration: 70ms;
+  transition-timing-function: var(--mo-press);
+}
+
+/* ---- dialogs arrive as one object, not as a flash ---- */
+.modal .mbox {
+  animation: mo-pop var(--mo-pop-ms) var(--mo-spring) both;
+  transform-origin: center;
+}
+@keyframes mo-pop {
+  from { opacity: 0; transform: scale(.9) translateY(14px); }
+  to { opacity: 1; transform: none; }
+}
+
+/* ---- the player's invitations pop into place ---- */
+.ply-start, .ply-chip {
+  animation: mo-pop var(--mo-pop-ms) var(--mo-spring) both;
+}
+
+/* ---- scrolling keeps its momentum honest ---- */
+.rail, .scroller {
+  scroll-behavior: smooth;
+}

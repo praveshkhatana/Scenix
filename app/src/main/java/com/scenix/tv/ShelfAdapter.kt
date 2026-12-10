@@ -414,8 +414,10 @@ internal class ShelfAdapter(
                 v.elevation = theme.px(14f).toFloat()
         }
         // Glass tiles lift on focus exactly like the hero plates (halo + elevation on the same
-        // resting cast shadow); other packs keep the flat, perf-first treatment.
-        Focus.attach(card, ringOn, app, radius, animateScale = false, elevate = glass,
+        // resting cast shadow), and now arrive with the spring the web layer gives them: the gain
+        // overshoots and settles inside a 100 ms window, so the panel never pays for a slow lift.
+        // Other packs keep the flat, perf-first treatment.
+        Focus.attach(card, ringOn, app, radius, animateScale = glass, elevate = glass,
             glowInset = glowPad,
             // The hero's rail is a loop, not a corridor: walking off either end lands on the
             // other, the way the prototype's tiles wrap and the billboard never dead-ends.

@@ -32,6 +32,9 @@
 <link rel="icon" type="image/png" sizes="32x32" href="/ui/assets/scenix-mark-32.png">
 <link rel="apple-touch-icon" href="/ui/assets/scenix-mark-180.png">
 <link rel="stylesheet" href="/ui/app.css">
+<!-- The motion layer: springs, staggers and press feedback over every screen. Loads right after app.css
+     so the pack layer's focus colours and scale tokens are already in place when it reads them. -->
+<link rel="stylesheet" href="/ui/css/motion.css">
 <!-- The billboard, the detail page and the player chrome. Loaded after app.css on purpose: it overrides
      app.css's shapes for those screens and adds the elements they draw, and it never redefines a token. -->
 <link rel="stylesheet" href="/ui/css/screens.css">

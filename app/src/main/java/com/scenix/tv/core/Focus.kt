@@ -6,6 +6,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.ViewParent
 import android.view.animation.AccelerateDecelerateInterpolator
+import android.view.animation.OvershootInterpolator
 import android.graphics.Color
 import android.graphics.drawable.LayerDrawable
 
@@ -355,10 +356,13 @@ object Focus {
                 // recycled card back under the active one.
                 if (animateScale && theme.motionEnabled) {
                     // A 200 ms lift re-composites the whole 1080p surface for a dozen frames. On the
-                    // Mali-G31 panel that is where the missed deadlines came from, so card shelves
-                    // ask for the instant lift below and only small chrome animates.
+                    // Mali-G31 panel that is where the missed deadlines came from, so the window stays
+                    // at 100 ms. Inside it the gain overshoots the resting size and settles back — the
+                    // spring a finger expects from physical things — while the release stays
+                    // accelerated so walking away never drags a card back under its neighbour.
+                    val interp = if (has) OvershootInterpolator(1.35f) else AccelerateDecelerateInterpolator()
                     v.animate().scaleX(target).scaleY(target).setDuration(minOf(ms, 100L))
-                        .setInterpolator(AccelerateDecelerateInterpolator()).start()
+                        .setInterpolator(interp).start()
                 } else {
                     v.animate().cancel()
                     v.scaleX = target
