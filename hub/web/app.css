@@ -260,10 +260,12 @@ ul { list-style: none; }
   position: fixed; top: 0; left: 0; right: 0; height: var(--nav-h); z-index: 40;
   display: flex; align-items: center; gap: var(--nav-gap);
   padding: 0 var(--gutter);
-  background: linear-gradient(180deg, rgba(0, 0, 0, .85), rgba(0, 0, 0, .35) 60%, rgba(0, 0, 0, 0));
+  /* Same theme-derived wash as the home-owned bar: the shell bar mixes the packing background
+     toward transparent so light canvases (kids) never meet a black sheet over their artwork. */
+  background: linear-gradient(180deg, color-mix(in srgb, var(--bg) 85%, transparent), color-mix(in srgb, var(--bg) 35%, transparent) 60%, transparent);
   transition: background var(--screen-ms) ease;
 }
-.nav.solid { background: rgba(20, 20, 20, .97); }
+.nav.solid { background: color-mix(in srgb, var(--bg) 96%, transparent); }
 /*
   The nav wordmark is the real logo (/ui/assets/scenix-wordmark.svg) painted through a mask, so it stays a
   single flat colour the theme can drive — `body.kids` turns it yellow — and it never depends on the webfont

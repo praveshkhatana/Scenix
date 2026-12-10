@@ -200,7 +200,11 @@
 }
 .focused-home-stage h1 {
   margin: 0;
-  max-width: 100%;
+  /* Balanced wrapping: the console hero sets its title in even lines, never orphaning a single word
+     ("... Wish Come / True"). Balance splits the title evenly inside a bounded measure instead of
+     letting the engine dump the remainder onto a last line of its own. */
+  max-width: min(100%, 24ch);
+  text-wrap: balance;
   color: var(--ink);
   font-size: max(24px, var(--t-h1));
   text-shadow: 0 2px 8px var(--bg);

@@ -836,7 +836,10 @@
   min-height: var(--nav-h);
   min-width: 0;
   padding: calc(8px * var(--s)) var(--gutter);
-  background: linear-gradient(180deg, rgba(0, 0, 0, .72), rgba(0, 0, 0, .34) 62%, rgba(0, 0, 0, 0));
+  /* Clearance wash derived from the packing's own colours: mixing the theme background toward
+     transparency keeps the wordmark legible over artwork on every pack (the kids canvas tints the
+     wash yellow instead of laying a black sheet over it). No new token, no per-pack override. */
+  background: linear-gradient(180deg, color-mix(in srgb, var(--bg) 84%, transparent), color-mix(in srgb, var(--bg) 42%, transparent) 62%, transparent);
 }
 .screen.home .home-owned-nav .home-owned-brand {
   position: relative;
