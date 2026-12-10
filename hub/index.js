@@ -7196,7 +7196,7 @@ function resolveWebTheme(requested = String(settings.get().theme || 'scenix-ps5'
   const wanted = String(requested || '').trim() || 'scenix-ps5';
   const requestedChoice = themes.find((theme) => theme.id === wanted);
   const fallback = themes.find((theme) => theme.id === 'scenix-ps5') || themes[0]
-    || { id: 'scenix-ps5', name: 'Netflix', asset: 'theme-netflix.json', targets: ['web'] };
+    || { id: 'scenix-ps5', name: 'Console', asset: 'theme-ps5.json', targets: ['web'] };
   return {
     themes,
     wanted,
