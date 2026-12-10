@@ -76,7 +76,19 @@ function authorized(req) {
   return false;
 }
 const HUB_ID = process.env.HUB_ID || 'scenix-hub';
-const HUB_VERSION = process.env.HUB_VERSION || '0.1.7';
+// The hub calls itself by the number the VERSION file gives it, so the boot line, /healthz and the
+// manifest can never drift from the release identity. The constant stays only as a last resort for a
+// tarball or image shipped without the file beside it — never as a second source of truth.
+function versionFileValue(field) {
+  try {
+    const txt = require('fs').readFileSync(require('path').join(__dirname, '..', 'VERSION'), 'utf8');
+    const m = new RegExp('^' + field + '=([^\\r\\n]*)', 'm').exec(txt);
+    return m ? m[1].trim() : null;
+  } catch (e) {
+    return null;
+  }
+}
+const HUB_VERSION = process.env.HUB_VERSION || versionFileValue('hubVersion') || '0.1.7';
 
 const registry = require('./core/registry').load(ROOT);
 // The store is the hub's whole memory across restarts, so it has to follow DATA_DIR like every other
@@ -1524,7 +1536,15 @@ function searchLibrary(items, q, prefs, languageHeader = '') {
 function genreWordMatch(it, words) {
   if (!words.length) return false;
   const genres = Array.isArray(it.genres) ? it.genres : [];
-  return words.some((w) => genres.some((g) => String(g).toLowerCase().includes(w)));
+  // Whole words, or a genre word OPENING with the query word. Raw substring matching dragged
+  // unrelated genres into every short query: "art" sat inside "Cartoon" and sold cartoons as art,
+  // "sex" sat inside " Essex " style accidents. Equality keeps "Foot fetish" reachable by "fetish";
+  // the prefix arm keeps ordinary morphology ("comedy" finding "Comedies") without the substrings.
+  return words.some((w) => genres.some((g) => {
+    const low = String(g).toLowerCase();
+    const gw = low.match(/[a-z]+/g) || [];
+    return gw.indexOf(w) >= 0 || gw.some((x) => x.indexOf(w) === 0);
+  }));
 }
 
 /** A title that starts with the word beats a later match; a popular title beats an obscure one. */
@@ -2795,6 +2815,25 @@ function audioPlanFor(source, lang) {
  */
 const donorProbe = new Map(); // url -> { at, durationMs, audioCodec }
 const DONOR_PROBE_TTL_MS = 30 * 60 * 1000;
+// The map keyed by URL grew for the life of the process: every donor a night ever touched stayed
+// resident. Expired rows are dropped on every write, and a hard cap evicts oldest-first, so a
+// long-running hub holds a bounded set. Eviction only ever discards a measurement the TTL would
+// have thrown away next; nothing in the audio-mix path reads past this map.
+const DONOR_PROBE_MAX = 4000;
+function donorProbeEvict() {
+  const now = Date.now();
+  for (const [url, entry] of donorProbe) {
+    if (now - entry.at >= DONOR_PROBE_TTL_MS) donorProbe.delete(url);
+  }
+  if (donorProbe.size <= DONOR_PROBE_MAX) return;
+  const oldestFirst = [...donorProbe.entries()].sort((a, b) => a[1].at - b[1].at);
+  let excess = donorProbe.size - DONOR_PROBE_MAX;
+  for (const row of oldestFirst) {
+    if (excess <= 0) break;
+    donorProbe.delete(row[0]);
+    excess--;
+  }
+}
 // A dub that runs within this fraction of the film's length is treated as the same cut. Real rips
 // differ by a few seconds of logo and credit padding, not by minutes.
 // An audio donor only has to line up with the picture, not be the same release. Five minutes of
@@ -2836,6 +2875,7 @@ function probeDonorUrl(url, headers, timeoutMs) {
         const durationMs = Math.round((Number(dm[1]) * 3600 + Number(dm[2]) * 60 + Number(dm[3])) * 1000);
         const entry = { at: Date.now(), durationMs, audioCodec: am ? am[1].toLowerCase() : null };
         donorProbe.set(url, entry);
+        donorProbeEvict();
         clearTimeout(timer);
         finish(entry);
       }

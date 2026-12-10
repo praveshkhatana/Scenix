@@ -132,16 +132,27 @@ const ADULT_GENRE = [
   'Hairy', 'Solo Female', 'Solo Male',
 ];
 
-/** True when any genre shares a whole word with an adult genre — "Foot fetish" trips on "fetish". */
+/** True when a genre is adult material.
+ *
+ * Two readings sit behind this and the records must agree on both. A single-word shelf label matches on
+ * whole words, so "Foot fetish" trips on "fetish" and "Drama" never trips on a shorter word inside it.
+ * A multi-word label matches as a PHRASE, because splitting "Step Fantasy" into words made every plain
+ * "Fantasy" film adult — a mythological epic is not a fetish shelf just because it shares a word.
+ */
 function adultGenreHit(genres) {
-  const words = new Set();
+  const gl = (Array.isArray(genres) ? genres : []).map((g) => String(g).toLowerCase());
   for (const term of ADULT_GENRE) {
-    for (const w of String(term).toLowerCase().match(/[a-z]+/g) || []) words.add(w);
+    const t = String(term).toLowerCase();
+    for (const g of gl) {
+      if (t.indexOf(' ') >= 0) {
+        if (g.indexOf(t) >= 0) return true;
+        continue;
+      }
+      const gw = g.match(/[a-z]+/g) || [];
+      if (gw.indexOf(t) >= 0) return true;
+    }
   }
-  return (Array.isArray(genres) ? genres : []).some((g) => {
-    const gw = String(g).toLowerCase().match(/[a-z]+/g) || [];
-    return gw.some((w) => words.has(w));
-  });
+  return false;
 }
 // Prefix match (no trailing \b) so "pornodb", "porn-tube", "porno" and "xxxx" all read as adult. A normal
 // title almost never begins a word with any of these, so widening here does not sweep in ordinary dramas.
@@ -150,7 +161,7 @@ function adultGenreHit(genres) {
 // Pussy Filled With Dick", "She Takes 5 Creampies" — which carried no certificate, no adult genre tag
 // and no \b-porn identity, so they surfaced tier-2 to profiles that never enabled adult content.
 // \b-wrapped so "assassin"/"class"/"sexting" never trip.
-const ADULT_WORDS = /\b(xxx|nsfw|hentai|erotic|erotica|adult only|blue film|18\+ only|porn|pussy|dick|cock|fuck|fucking|creampie|cum|anal|blowjob|titjob|handjob|footjob|orgasm|cumshot|milf|sph|interracial|hardcore|taboo|lesbian|gay|bisexual|striptease|fetish|bondage|threesome|swallow|bareback|deepthroat|doggystyle)/i;
+const ADULT_WORDS = /(xxx|nsfw|hentai|erotic|erotica|adult only|blue film|18\+ only|porn|pussy|dick|cock|fuck|fucking|creampie|cum|anal|blowjob|titjob|handjob|footjob|orgasm|cumshot|milf|sph|interracial|hardcore|taboo|lesbian|gay|bisexual|striptease|fetish|bondage|threesome|swallow|bareback|deepthroat|doggystyle)\b/i;
 const PRIVATE_DIR = /^(private|adult|xxx|18\+|explicit)\b/i; // a media/ folder named like this
 
 // A search whose own words mark it adult. The query raises the floor for the whole result set, so the
@@ -158,7 +169,7 @@ const PRIVATE_DIR = /^(private|adult|xxx|18\+|explicit)\b/i; // a media/ folder 
 // Shelf vocabulary belongs here too: a profile that switched adult content on searching "milf" or
 // "fetish" intends adult material, and the widened floor keeps that intent for the whole result set
 // (non-adult profiles still drop everything the ceiling hides). \b-wrapped as before.
-const ADULT_QUERY = /\b(xxx|xnx|nsfw|hentai|erotic|erotica|blue film|18\+|adult|sex|porn)|\b(milf|fetish|hardcore|softcore|lesbian|gay|bisexual|anal|creampie|pussy|dick|fuck|blowjob|bondage|threesome|striptease|lingerie|orgasm|interracial|bareback|doggystyle|deepthroat)\b/i;
+const ADULT_QUERY = /(xxx|xnx|nsfw|hentai|erotic|erotica|blue film|18\+|adult|sex|porn)\b|(milf|fetish|hardcore|softcore|lesbian|gay|bisexual|anal|creampie|pussy|dick|fuck|blowjob|bondage|threesome|striptease|lingerie|orgasm|interracial|bareback|doggystyle|deepthroat)\b/i;
 function isAdultQuery(q) { return ADULT_QUERY.test(String(q || '')); }
 
 /* ------------------------------------------------------------------ "unknown is safe, not scary"
@@ -493,7 +504,7 @@ async function fromOMDb(imdbId) {
     cert: body.Rated, // the certificate field; "Not Rated" and "" mean nothing was stated
     genres,
     runtimeMs: Number.isFinite(runtime) && runtime > 0 ? runtime * 60000 : null,
-    adultFlag: genres.some((g) => ADULT_GENRE.includes(g)),
+    adultFlag: adultGenreHit(genres),
     type: body.Type === 'series' ? 'series' : 'movie',
   };
 }
@@ -583,7 +594,7 @@ function scoreRecord(rec) {
     if (step) rated.push({ ...step, country });
   }
   const genres = Array.isArray(rec.genres) ? rec.genres : [];
-  const adult = Boolean(rec.adultFlag) || genres.some((g) => ADULT_GENRE.includes(g));
+  const adult = Boolean(rec.adultFlag) || adultGenreHit(genres);
   const unknownBoards = rated.filter((r) => r.unknownBoard).length;
   if (adult) { // an explicit adult flag outrates any board
     return { tier: TIER3.tier, minAge: TIER3.minAge, maturity: displayCert(certs, rated), unrated: false, boards: rated.length, unknownBoards };
