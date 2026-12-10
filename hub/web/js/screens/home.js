@@ -395,8 +395,8 @@ export function screen(ctx) {
     }
     const rows = [{ id: 'all', title: 'All', card: 'poster', items: [...all.values()] }, ...available];
     const route = ctx.route();
-    const tileWidth = Number(token('pack', 'gameTileWidth', 192));
-    const tileHeight = Number(token('pack', 'gameTileHeight', 256));
+    const tileWidth = Number(token('pack', 'tileWidth', 192));
+    const tileHeight = Number(token('pack', 'tileHeight', 256));
     root.style.setProperty('--focused-home-card-ratio', String(tileWidth / tileHeight || 0.75));
     const tabs = el('div', { class: 'focused-home-tabs', role: 'tablist',
       'aria-label': 'Home shelves', 'aria-orientation': 'horizontal', 'data-nav': 'h' });

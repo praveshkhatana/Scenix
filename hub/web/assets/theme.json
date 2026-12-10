@@ -235,6 +235,17 @@
     "radius": 10
   },
   "pack": {
+    "consoleBg": "#07090D",
+    "consoleStage": "#0B0D11",
+    "consoleSurface": "#151A22",
+    "consoleInk": "#F3F6FA",
+    "consoleInk2": "#C2CBD6",
+    "consoleInk3": "#8A94A2",
+    "consoleLineStrong": "#DDE4EC",
+    "consoleBrand": "#2E7DFF",
+    "ratingStar": "#F2C33A",
+    "statusBad": "#FF6B6B",
+    "statusWarn": "#FFD60A",
     "name": "Classic",
     "hero": "full",
     "heroAlign": "left",
