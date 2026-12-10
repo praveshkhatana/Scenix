@@ -1087,7 +1087,7 @@ body.booted .pwrap .avatar .a {
 .modal { position: fixed; inset: 0; z-index: 70; background: var(--modal-scrim); display: grid; place-content: center; justify-items: center; }
 /* The corner X every modal grows: a pointer device has no Back key, and a finger has nowhere to
    press one. The min sizes keep the target at 44 px even where --s shrinks it below that. */
-.modal > .mclose { position: fixed; top: calc(16px * var(--s) + env(safe-area-inset-top, 0px)); right: calc(16px * var(--s) + env(safe-area-inset-right, 0px); inline-size: calc(44px * var(--s)); block-size: calc(44px * var(--s)); min-inline-size: 44px; min-block-size: 44px; border-radius: 50%; border: 1px solid var(--border); background: var(--surface2); color: var(--ink); font-size: calc(22px * var(--s)); line-height: 1; padding: 0; cursor: pointer; display: grid; place-content: center; }
+.modal > .mclose { position: fixed; top: calc(16px * var(--s) + env(safe-area-inset-top, 0px)); right: calc(16px * var(--s) + env(safe-area-inset-right, 0px)); inline-size: calc(44px * var(--s)); block-size: calc(44px * var(--s)); min-inline-size: 44px; min-block-size: 44px; border-radius: 50%; border: 1px solid var(--border); background: var(--surface2); color: var(--ink); font-size: calc(22px * var(--s)); line-height: 1; padding: 0; cursor: pointer; display: grid; place-content: center; }
 .mbox { width: var(--modal-w); background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-modal); padding: calc(44px * var(--s)) calc(48px * var(--s)); text-align: center; }
 /* A dialog arrives rather than popping: the scrim darkens while the box lifts into place, the same
    entrance language the panes and sheets use — opacity and transform only. The PIN box's shake is a
