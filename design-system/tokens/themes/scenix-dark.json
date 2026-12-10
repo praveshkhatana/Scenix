@@ -170,7 +170,10 @@
       "focus": "ring",
       "focusColor": "#FFFFFF",
       "motion": "rise",
-      "detail": "backdrop"
+      "detail": "backdrop",
+      "tileWidth": 192,
+      "tileHeight": 256,
+      "tileGap": 18
     }
   }
 }

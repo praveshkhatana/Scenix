@@ -188,8 +188,8 @@
       "ps5HomeHeight": 780,
       "railHeight": 300,
       "railBottom": 150,
-      "tileWidth": 150,
-      "tileHeight": 225,
+      "tileWidth": 192,
+      "tileHeight": 256,
       "rows": "landscape",
       "card": "glass",
       "focus": "glow",
@@ -200,7 +200,8 @@
       "cardNewLabel": "badge",
       "searchBadges": "show",
       "stage": "off",
-      "rank": "outline"
+      "rank": "outline",
+      "tileGap": 18
     }
   }
 }

@@ -55,10 +55,37 @@ object TvKeypad {
         // type.keyHeight the key face, all on the 1920x1080 canvas. This sheet used to invent fixed
         // cells of its own, so a pack that ships small keys still drew this one's. The historic
         // values stay as fallbacks for a pack that names nothing.
-        private val keyGlyphPx = theme.px(theme.token("type", "key", 48.0).toFloat())
-        private val keyWordPx = theme.px(theme.token("type", "button", 26.0).toFloat())
-        private val keyCellPx = theme.px(theme.token("type", "keyWidth", 128.0).toFloat())
-        private val keyRowPx = theme.px(theme.token("type", "keyHeight", 128.0).toFloat())
+        //
+        // At an enlarged interface scale those faces no longer fit: ten keys across the widest row
+        // outgrow the card, and the stacked rows outgrow the screen, which clipped the last keys off
+        // the edge at 130% and 150%. [fit] is one factor, measured against the real display and
+        // applied to every length in the sheet equally — the pack keeps its proportions and the
+        // sheet always fits. It stays 1.0 whenever the screen can hold the sheet exactly as the
+        // pack measured it.
+        private val fit: Float = measureFit()
+
+        private fun measureFit(): Float {
+            val scale = theme.px(1f).coerceAtLeast(1)
+            val screenW = activity.resources.displayMetrics.widthPixels.toFloat() / scale
+            val screenH = activity.resources.displayMetrics.heightPixels.toFloat() / scale
+            val keyW = theme.token("type", "keyWidth", 128.0).toFloat()
+            val keyH = theme.token("type", "keyHeight", 128.0).toFloat()
+            // The widest row (ten keys with their margins) plus the card's side margins and padding.
+            val demandW = 10 * (keyW + 6f) + 2 * 90f + 2 * 28f
+            // Card padding, title, readout, five glyph rows and the controls row, in canvas pixels.
+            val demandH = 46f + 40f + 99f + 5 * (keyH + 6f) + (keyH + 16f)
+            // Below 0.6 a glyph stops being comfortably readable, so that is the floor; past fitting
+            // the sheet, shrinking further gains no space and only costs legibility.
+            return minOf(1f, screenW / demandW, screenH / demandH).coerceAtLeast(0.6f)
+        }
+
+        /** Every length in the sheet passes through here: the pack's measure, then the fit factor. */
+        private fun fp(designPx: Float): Int = (theme.px(designPx) * fit).toInt()
+
+        private val keyGlyphPx = fp(theme.token("type", "key", 48.0).toFloat())
+        private val keyWordPx = fp(theme.token("type", "button", 26.0).toFloat())
+        private val keyCellPx = fp(theme.token("type", "keyWidth", 128.0).toFloat())
+        private val keyRowPx = fp(theme.token("type", "keyHeight", 128.0).toFloat())
 
         fun show() {
             root = KeypadRoot(activity) { dismiss() }
@@ -68,16 +95,16 @@ object TvKeypad {
             val card = LinearLayout(activity).apply {
                 orientation = LinearLayout.VERTICAL
                 background = Views.rounded(theme.surface, theme.radius("button", 12f), theme.px(1f), theme.line)
-                setPadding(theme.px(28f), theme.px(22f), theme.px(28f), theme.px(24f))
+                setPadding(fp(28f), fp(22f), fp(28f), fp(24f))
             }
-            card.addView(Views.text(app, "h3", 26f, theme.ink, title.ifBlank { "Type" }, bold = true))
+            card.addView(Views.text(app, "h3", 26f * fit, theme.ink, title.ifBlank { "Type" }, bold = true))
 
-            readout = Views.text(app, "li", 30f, theme.ink, render(), maxLines = 1)
+            readout = Views.text(app, "li", 30f * fit, theme.ink, render(), maxLines = 1)
             readout.background = Views.rounded(theme.surface2, theme.radius("button", 8f), theme.px(1f), theme.line)
-            readout.setPadding(theme.px(18f), theme.px(14f), theme.px(18f), theme.px(14f))
+            readout.setPadding(fp(18f), fp(14f), fp(18f), fp(14f))
             card.addView(readout, LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = theme.px(14f); bottomMargin = theme.px(18f) })
+            ).apply { topMargin = fp(14f); bottomMargin = fp(18f) })
 
             // Rows of the pack's own key faces rather than cells stretched to the sheet width: the
             // pack publishes the size a key should be, and a glyph row centred on those faces keeps
@@ -92,7 +119,7 @@ object TvKeypad {
                 spec.forEach { c -> addKey(row, labelFor(c), cell = true) { type(c) } }
                 card.addView(row, LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-                ).apply { topMargin = theme.px(6f) })
+                ).apply { topMargin = fp(6f) })
             }
 
             val controls = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
@@ -110,11 +137,11 @@ object TvKeypad {
             addKey(controls, "Cancel", weight = 1.2f) { dismiss() }
             card.addView(controls, LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = theme.px(16f) })
+            ).apply { topMargin = fp(16f) })
 
             root.addView(card, FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { gravity = Gravity.CENTER; marginStart = theme.px(90f); marginEnd = theme.px(90f) })
+            ).apply { gravity = Gravity.CENTER; marginStart = fp(90f); marginEnd = fp(90f) })
 
             (activity.window.decorView as ViewGroup).addView(
                 root, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
@@ -163,7 +190,7 @@ object TvKeypad {
                     gravity = Gravity.CENTER
                     setTextSize(TypedValue.COMPLEX_UNIT_PX, keyGlyphPx.toFloat())
                 } else {
-                    setPadding(theme.px(6f), 0, theme.px(6f), 0)
+                    setPadding(fp(6f), 0, fp(6f), 0)
                     setTextSize(TypedValue.COMPLEX_UNIT_PX, keyWordPx.toFloat())
                 }
                 // Single glyphs must not be widened by Android's default button letter spacing.
@@ -175,7 +202,7 @@ object TvKeypad {
             } else {
                 LinearLayout.LayoutParams(0, keyRowPx, weight)
             }
-            lp.marginStart = theme.px(3f); lp.marginEnd = theme.px(3f)
+            lp.marginStart = fp(3f); lp.marginEnd = fp(3f)
             row.addView(b, lp)
             root.keys += b
             if (label.length == 1 && label[0].isLetter()) letterKeys += b to label[0]

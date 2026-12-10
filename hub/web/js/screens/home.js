@@ -443,6 +443,13 @@ export function screen(ctx) {
       const render = cardFor(row);
       list = el('div', { class: 'cards focused-home-cards poster', role: 'tabpanel',
         id: 'focused-home-rail', 'aria-labelledby': tabs.children[next].id, 'data-nav': 'h' });
+      // Parity with the native console rail: these tiles ARE the pack's tiles. The stylesheet used
+      // to take the width from cards.poster and divide it by the tile ratio, which drew every
+      // focused card at 3.2x the native face at any zoom — enormous at 150%, tiny next to the
+      // television's own rail at 100%. Both dimensions now come straight from the pack vocabulary,
+      // scaled by --s like every other length in the shell.
+      list.style.setProperty('--card-w', `calc(${tileWidth}px * var(--s))`);
+      list.style.setProperty('--card-h', `calc(${tileHeight}px * var(--s))`);
       for (const [index, item] of items.entries()) list.appendChild(render(item, {
         index, row, usePosterArt: true, cardActions: ctx.cardActions,
         open: (card) => {

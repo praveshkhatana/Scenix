@@ -634,6 +634,15 @@ export { wireNavScroll };
 
 function mountModal(node, onClose) {
   const wrap = el('div', { class: 'modal' }, node);
+  // The remote closes with Back; the mouse and the finger get the same answer where their hands
+  // already are — a click on the scrim behind the card, and an X pinned to the corner of the
+  // screen. Neither steals focus from the card, and both travel through the same closeTopModal,
+  // so every modal in the app answers all three devices identically.
+  wrap.addEventListener('click', (e) => { if (e.target === wrap) closeTopModal(); });
+  const close = el('button', { class: 'mclose', type: 'button', 'aria-label': 'Close', text: '\u00d7',
+    onclick: (e) => { e.stopPropagation(); closeTopModal(); } });
+  focus.focusable(close);
+  wrap.appendChild(close);
   focus.focusable(wrap);
   layer().appendChild(wrap);
   // input.js keeps a stack of handlers, topmost first, each a plain (event, key) => consumed function.

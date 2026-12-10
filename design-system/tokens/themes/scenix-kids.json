@@ -254,7 +254,10 @@
       "featuredMarker": "rim",
       "kidsHomeHeight": 682,
       "focusColor": "#FDDB6F",
-      "tileSquare": 1
+      "tileSquare": 1,
+      "tileWidth": 192,
+      "tileHeight": 256,
+      "tileGap": 18
     }
   }
 }

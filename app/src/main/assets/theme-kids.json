@@ -287,12 +287,12 @@
     "dimAmount": 0.58
   },
   "detail": {
-    "maxSources": 6.0,
+    "maxSources": 6,
     "_note": "how many ranked sources the detail screen lists; the rest live in the player's Source menu"
   },
   "preview": {
-    "enabled": 0.0,
-    "delayMs": 1500.0,
+    "enabled": 0,
+    "delayMs": 1500,
     "_note": "Apple pack keeps the hero artwork-led until Hub previews are title-scoped and reliable; this avoids a live video surface competing with remote navigation"
   },
   "hero": {
@@ -340,6 +340,9 @@
     "featuredMarker": "rim",
     "kidsHomeHeight": 682,
     "focusColor": "#FDDB6F",
-    "tileSquare": 1
+    "tileSquare": 1,
+    "tileWidth": 192,
+    "tileHeight": 256,
+    "tileGap": 18
   }
 }

@@ -224,11 +224,11 @@
     "dimAmount": 0.54
   },
   "detail": {
-    "maxSources": 6.0
+    "maxSources": 6
   },
   "preview": {
-    "enabled": 0.0,
-    "delayMs": 1500.0,
+    "enabled": 0,
+    "delayMs": 1500,
     "_note": "The PS5-like stage stays a sampled still: it preserves the console-like calm and leaves render budget for remote focus."
   },
   "hero": {
@@ -272,8 +272,8 @@
     "ps5HomeHeight": 780,
     "railHeight": 300,
     "railBottom": 150,
-    "tileWidth": 150,
-    "tileHeight": 225,
+    "tileWidth": 192,
+    "tileHeight": 256,
     "rows": "landscape",
     "card": "glass",
     "focus": "glow",
@@ -284,6 +284,7 @@
     "cardNewLabel": "badge",
     "searchBadges": "show",
     "stage": "off",
-    "rank": "outline"
+    "rank": "outline",
+    "tileGap": 18
   }
 }

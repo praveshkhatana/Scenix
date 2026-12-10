@@ -215,12 +215,12 @@
     "rowHeight": 68
   },
   "detail": {
-    "maxSources": 6.0,
+    "maxSources": 6,
     "_note": "how many ranked sources the detail screen lists; the rest live in the player's Source menu"
   },
   "preview": {
-    "enabled": 1.0,
-    "delayMs": 1500.0,
+    "enabled": 1,
+    "delayMs": 1500,
     "_note": "the billboard artwork turns into a muted looping trailer after this long under the eye; set enabled to 0 to keep it a still picture"
   },
   "hero": {
@@ -255,6 +255,9 @@
     "focus": "ring",
     "focusColor": "#FFFFFF",
     "motion": "rise",
-    "detail": "backdrop"
+    "detail": "backdrop",
+    "tileWidth": 192,
+    "tileHeight": 256,
+    "tileGap": 18
   }
 }

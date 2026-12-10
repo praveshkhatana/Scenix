@@ -189,7 +189,10 @@
       "searchBadges": "hide",
       "rank": "compact",
       "stage": "focus",
-      "featuredMarker": "bar"
+      "featuredMarker": "bar",
+      "tileWidth": 192,
+      "tileHeight": 256,
+      "tileGap": 18
     }
   }
 }

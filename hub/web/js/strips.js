@@ -65,6 +65,23 @@ export function wireStrip(scroller) {
   const onScroll = () => refresh();
   scroller.addEventListener('scroll', onScroll, { passive: true });
 
+  // A mouse wheel held over a horizontal strip belongs to the strip. A trackpad already sends
+  // deltaX and is left alone; a wheel sends deltaY, and letting it scroll the page underneath
+  // strands the controls this strip exists to show. At either end of the strip the page keeps
+  // scrolling, so the wheel never traps the viewer inside one rail.
+  const onWheel = (e) => {
+    const max = scroller.scrollWidth - scroller.clientWidth;
+    if (max <= EDGE) return;
+    if (e.shiftKey) return;
+    if (Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
+    if (!e.deltaY) return;
+    const next = scroller.scrollLeft + e.deltaY;
+    if ((next < 0 && scroller.scrollLeft <= EDGE) || (next > max && scroller.scrollLeft >= max - EDGE)) return;
+    e.preventDefault();
+    scroller.scrollLeft = Math.max(0, Math.min(max, next));
+  };
+  scroller.addEventListener('wheel', onWheel, { passive: false });
+
   let ro = null;
   if (typeof ResizeObserver === 'function') {
     ro = new ResizeObserver(refresh);
@@ -87,6 +104,7 @@ export function wireStrip(scroller) {
     refresh,
     dispose() {
       scroller.removeEventListener('scroll', onScroll);
+      scroller.removeEventListener('wheel', onWheel);
       if (ro) ro.disconnect(); else removeEventListener('resize', onScroll);
       if (mo) mo.disconnect();
     },

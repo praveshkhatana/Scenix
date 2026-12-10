@@ -79,6 +79,9 @@
   <x:String x:Key="scenix-dark.pack.rows">poster</x:String>
   <Color x:Key="scenix-dark.pack.statusBad">#FFFF6B6B</Color>
   <Color x:Key="scenix-dark.pack.statusWarn">#FFFFD60A</Color>
+  <x:Double x:Key="scenix-dark.pack.tileGap">18</x:Double>
+  <x:Double x:Key="scenix-dark.pack.tileHeight">256</x:Double>
+  <x:Double x:Key="scenix-dark.pack.tileWidth">192</x:Double>
   <x:Double x:Key="scenix-dark.player.autoplayCountdownMs">7000</x:Double>
   <x:Double x:Key="scenix-dark.player.backBufferMs">30000</x:Double>
   <x:Double x:Key="scenix-dark.player.controlsHideMs">6000</x:Double>
@@ -231,6 +234,9 @@
   <x:String x:Key="scenix-ember.pack.rows">poster</x:String>
   <Color x:Key="scenix-ember.pack.statusBad">#FFFF6B6B</Color>
   <Color x:Key="scenix-ember.pack.statusWarn">#FFFFD60A</Color>
+  <x:Double x:Key="scenix-ember.pack.tileGap">18</x:Double>
+  <x:Double x:Key="scenix-ember.pack.tileHeight">256</x:Double>
+  <x:Double x:Key="scenix-ember.pack.tileWidth">192</x:Double>
   <x:Double x:Key="scenix-ember.player.autoplayCountdownMs">7000</x:Double>
   <x:Double x:Key="scenix-ember.player.backBufferMs">30000</x:Double>
   <x:Double x:Key="scenix-ember.player.controlsHideMs">6000</x:Double>
@@ -401,6 +407,9 @@
   <x:String x:Key="scenix-apple.pack.stage">focus</x:String>
   <Color x:Key="scenix-apple.pack.statusBad">#FFFF6B6B</Color>
   <Color x:Key="scenix-apple.pack.statusWarn">#FFFFD60A</Color>
+  <x:Double x:Key="scenix-apple.pack.tileGap">18</x:Double>
+  <x:Double x:Key="scenix-apple.pack.tileHeight">256</x:Double>
+  <x:Double x:Key="scenix-apple.pack.tileWidth">192</x:Double>
   <x:Double x:Key="scenix-apple.player.autoplayCountdownMs">7000</x:Double>
   <x:Double x:Key="scenix-apple.player.backBufferMs">30000</x:Double>
   <x:Double x:Key="scenix-apple.player.controlsHideMs">6000</x:Double>
@@ -581,8 +590,9 @@
   <x:String x:Key="scenix-ps5.pack.stage">off</x:String>
   <Color x:Key="scenix-ps5.pack.statusBad">#FFFF6B6B</Color>
   <Color x:Key="scenix-ps5.pack.statusWarn">#FFFFD60A</Color>
-  <x:Double x:Key="scenix-ps5.pack.tileHeight">225</x:Double>
-  <x:Double x:Key="scenix-ps5.pack.tileWidth">150</x:Double>
+  <x:Double x:Key="scenix-ps5.pack.tileGap">18</x:Double>
+  <x:Double x:Key="scenix-ps5.pack.tileHeight">256</x:Double>
+  <x:Double x:Key="scenix-ps5.pack.tileWidth">192</x:Double>
   <x:Double x:Key="scenix-ps5.player.autoplayCountdownMs">7000</x:Double>
   <x:Double x:Key="scenix-ps5.player.backBufferMs">30000</x:Double>
   <x:Double x:Key="scenix-ps5.player.controlsHideMs">6000</x:Double>
@@ -784,7 +794,10 @@
   <x:String x:Key="scenix-kids.pack.stage">off</x:String>
   <Color x:Key="scenix-kids.pack.statusBad">#FFFF6B6B</Color>
   <Color x:Key="scenix-kids.pack.statusWarn">#FFFFD60A</Color>
+  <x:Double x:Key="scenix-kids.pack.tileGap">18</x:Double>
+  <x:Double x:Key="scenix-kids.pack.tileHeight">256</x:Double>
   <x:Double x:Key="scenix-kids.pack.tileSquare">1</x:Double>
+  <x:Double x:Key="scenix-kids.pack.tileWidth">192</x:Double>
   <x:Double x:Key="scenix-kids.player.autoplayCountdownMs">7000</x:Double>
   <x:Double x:Key="scenix-kids.player.backBufferMs">30000</x:Double>
   <x:Double x:Key="scenix-kids.player.controlsHideMs">6000</x:Double>

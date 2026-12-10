@@ -616,7 +616,8 @@ ul { list-style: none; }
 .exp .r[aria-pressed="true"], .rate .r[aria-pressed="true"] {
   background: var(--brand); border-color: var(--brand); color: var(--on-brand, #000);
 }
-.card.foc .exp, .card.dwell .exp, .card:hover .exp { pointer-events: auto; }
+.card.foc .exp, .card.dwell .exp { pointer-events: auto; }
+@media (hover: hover) { .card:hover .exp { pointer-events: auto; } }
 .exp .r.w { background: #fff; border-color: #fff; color: #000; }
 .exp .r .ico { width: calc(22px * var(--s)); height: calc(22px * var(--s)); }
 
@@ -1084,6 +1085,9 @@ body.booted .pwrap .avatar .a {
 .avatar-ghost.fly { opacity: 0; }
 
 .modal { position: fixed; inset: 0; z-index: 70; background: var(--modal-scrim); display: grid; place-content: center; justify-items: center; }
+/* The corner X every modal grows: a pointer device has no Back key, and a finger has nowhere to
+   press one. The min sizes keep the target at 44 px even where --s shrinks it below that. */
+.modal > .mclose { position: fixed; top: calc(16px * var(--s) + env(safe-area-inset-top, 0px)); right: calc(16px * var(--s) + env(safe-area-inset-right, 0px); inline-size: calc(44px * var(--s)); block-size: calc(44px * var(--s)); min-inline-size: 44px; min-block-size: 44px; border-radius: 50%; border: 1px solid var(--border); background: var(--surface2); color: var(--ink); font-size: calc(22px * var(--s)); line-height: 1; padding: 0; cursor: pointer; display: grid; place-content: center; }
 .mbox { width: var(--modal-w); background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-modal); padding: calc(44px * var(--s)) calc(48px * var(--s)); text-align: center; }
 /* A dialog arrives rather than popping: the scrim darkens while the box lifts into place, the same
    entrance language the panes and sheets use — opacity and transform only. The PIN box's shake is a
@@ -1143,7 +1147,8 @@ body.booted .pwrap .avatar .a {
   font-size: var(--t-meta); font-weight: 700;
 }
 .page-back .ico { width: calc(16px * var(--s)); height: calc(16px * var(--s)); }
-.page-back:hover, .page-back.foc { color: var(--ink); background: var(--surface3); }
+.page-back.foc { color: var(--ink); background: var(--surface3); }
+@media (hover: hover) { .page-back:hover { color: var(--ink); background: var(--surface3); } }
 @media (hover: none) and (pointer: coarse) {
   .page-back { min-height: 44px; padding-inline: 18px; }
 }
@@ -1335,7 +1340,7 @@ body.kids .card.foc { box-shadow: 0 0 0 var(--ring-w) var(--focus-ring), 0 0 0 c
   border-radius: calc(12px * var(--s)); font-weight: 600;
   transition: background var(--focus-ms) ease, color var(--focus-ms) ease, transform var(--focus-ms) ease, box-shadow var(--focus-ms) ease;
 }
-.mbox.pin .key:hover { background: var(--surface3); }
+@media (hover: hover) { .mbox.pin .key:hover { background: var(--surface3); } }
 .mbox.pin .key.sm { font-size: calc(18px * var(--s)); letter-spacing: .1em; text-transform: uppercase; color: var(--ink2); }
 .mbox.pin .key.foc {
   background: #fff; color: #101010; transform: translateY(calc(-2px * var(--s)));

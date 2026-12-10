@@ -170,7 +170,10 @@
       "focus": "lift",
       "focusColor": "#F59E0B",
       "motion": "rise",
-      "detail": "split"
+      "detail": "split",
+      "tileWidth": 192,
+      "tileHeight": 256,
+      "tileGap": 18
     }
   }
 }
