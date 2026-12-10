@@ -15,7 +15,7 @@ repository, the CI security pipeline, release artifacts, and the add-on trust mo
 | Node.js runtime | 18 or newer (the hub uses Node built-ins and has no npm dependencies) |
 | Android platform | Android 11 / API 30 is the target device; `minSdk` is 26 |
 
-The app currently reports `versionName 0.2-p81` / `versionCode 87`. Until a release is cut, treat
+The app currently reports `versionName 0.2-p81` / `versionCode 88`. Until a release is cut, treat
 branch builds as development artifacts rather than production releases.
 
 ## Reporting a vulnerability

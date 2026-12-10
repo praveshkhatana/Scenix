@@ -1,15 +1,15 @@
 # Android artifact safety
 
-Production is `com.scenix.tv`, version `0.2-p5` / versionCode `5`. It deliberately succeeds the
-already deployed `0.2-p4` / versionCode `4` and must keep increasing on every production release.
+Production is `com.scenix.tv`, version `0.2-p81` / versionCode `88`. It deliberately succeeds the
+already deployed `0.2-p81` / versionCode `87` and must keep increasing on every production release.
 
 Debug and QA are separate applications:
 
 | Variant | Application id | Version label |
 | --- | --- | --- |
-| `debug` | `com.scenix.tv.debug` | `0.2-p5-debug` |
-| `qa` | `com.scenix.tv.qa` | `0.2-p5-qa` |
-| `release` | `com.scenix.tv` | `0.2-p5` |
+| `debug` | `com.scenix.tv.debug` | `0.2-p81-debug` |
+| `qa` | `com.scenix.tv.qa` | `0.2-p81-qa` |
+| `release` | `com.scenix.tv` | `0.2-p81` |
 
 Build the side-by-side QA artifact with:
 
@@ -37,10 +37,10 @@ can emit an unsigned or debug-key APK. Before treating a signed release as an up
 compare it against the version code presently installed:
 
 ```sh
-bash scripts/verify-android-artifact.sh app/build/outputs/apk/release/app-release.apk production 4
+bash scripts/verify-android-artifact.sh app/build/outputs/apk/release/app-release.apk production 87
 ```
 
-Replace `4` with the actual installed production version code. The verifier refuses a matching or
+Replace `87` with the actual installed production version code. The verifier refuses a matching or
 lower version code, so it cannot endorse downgrade-style installation.
 
 Those four properties are read by Gradle, not by the Android tooling, so keeping them in
