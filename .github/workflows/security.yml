@@ -73,6 +73,13 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
+          # The autobuild and the manual fallback below both resolve the whole Gradle
+          # classpath; without a warm cache a cold runner pays for every artifact over
+          # the network, which is exactly when Maven Central answers 429.
+          cache: gradle
+          cache-dependency-path: |
+            app/*.gradle*
+            app/gradle/wrapper/gradle-wrapper.properties
 
       - name: Set up Android SDK
         if: matrix.language == 'java-kotlin'

@@ -2,6 +2,11 @@
 // app/build/outputs/apk/debug/app-debug.apk.
 pluginManagement {
     repositories {
+        // GitHub-hosted runners get HTTP 429 from repo.maven.apache.org often enough to
+        // fail tagged builds outright (three releases did). Google hosts a read-only
+        // mirror of Maven Central that does not rate-limit; trying it first turns the
+        // flaky host into a fallback instead of a prerequisite.
+        maven { url 'https://maven-central.storage-download.googleapis.com/maven2/' }
         google()
         mavenCentral()
         maven { url 'https://maven.mozilla.org/maven2/' }
@@ -11,6 +16,9 @@ pluginManagement {
 dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
     repositories {
+        // Same 429 story as pluginManagement above: the mirror first, the rate-limited
+        // original kept as a fallback so a mirror gap can still resolve.
+        maven { url 'https://maven-central.storage-download.googleapis.com/maven2/' }
         google()
         mavenCentral()
         maven { url 'https://maven.mozilla.org/maven2/' }
