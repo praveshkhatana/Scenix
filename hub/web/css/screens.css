@@ -140,7 +140,7 @@
    the people, the household's own rating, and the copies to choose from.
    ========================================================================== */
 
-.detail-hero { height: calc(760px * var(--s)); }
+.detail-hero { height: calc(760px * var(--s)); max-height: 62svh; }
 .detail-hero .scrim { z-index: 2; pointer-events: none; }
 
 /* Keep the reading area after the trailer and artwork in the paint order. The fade follows the

@@ -1249,10 +1249,16 @@ class YouTubeActivity : Activity() {
         else resources.displayMetrics.widthPixels - app.theme.gutter * 2
     }
 
-    private fun feedTilePx(): Pair<Int, Int> = app.theme.tubeTilePx(
-        resources.displayMetrics.widthPixels,
-        (feedContentWidth() - app.theme.tubeTileGapPx()).coerceAtLeast(1),
-    )
+    /* The profile's tube-card percent sizes the tile after the theme has spoken: 100 leaves the
+       authored geometry untouched, 150 grows it for a far couch, and the rail re-fits around it. */
+    private fun feedTilePx(): Pair<Int, Int> {
+        val pct = app.prefs.tubeCardPercent() / 100f
+        val (width, height) = app.theme.tubeTilePx(
+            resources.displayMetrics.widthPixels,
+            (feedContentWidth() - app.theme.tubeTileGapPx()).coerceAtLeast(1),
+        )
+        return Pair(Math.round(width * pct), Math.round(height * pct))
+    }
 
     private fun columns(): Int = TubeCardLayout.columns(
         feedContentWidth(), feedTilePx().first, app.theme.tubeTileGapPx(),

@@ -69,6 +69,9 @@ class Prefs(context: Context) {
         val zoomKey = appearanceKey(profileId, "text_scale")
         val zoom = appearance.optDouble("textScale", Double.NaN)
         if (zoom in 1.0..1.5) edit.putFloat(zoomKey, zoom.toFloat()) else edit.remove(zoomKey)
+        val tubeKey = appearanceKey(profileId, "tube_card_percent")
+        val tube = appearance.optInt("tubeCardScale", 100)
+        if (tube in 100..150) edit.putInt(tubeKey, tube) else edit.remove(tubeKey)
     }
 
     fun setAdminSession(token: String, origin: String, expiresAt: Long) {
@@ -301,6 +304,16 @@ class Prefs(context: Context) {
     fun uiZoom(profileId: String? = appearanceProfile()): Float {
         val legacy = sp.getFloat("ui_zoom", 1f)
         return if (profileId.isNullOrBlank()) legacy else sp.getFloat(appearanceKey(profileId, "text_scale"), legacy)
+    }
+
+    /**
+     * Percent-sized tube cards for the profile's viewer: 100 keeps the theme's authored geometry, up to
+     * 150 for a far couch. The hub sanitizer owns the band; the rails multiply tile geometry by it.
+     */
+    fun tubeCardPercent(profileId: String? = appearanceProfile()): Int {
+        val legacy = sp.getInt("tube_card_percent", 100)
+        return if (profileId.isNullOrBlank()) legacy
+            else sp.getInt(appearanceKey(profileId, "tube_card_percent"), legacy)
     }
 
     // ---- subtitles ---------------------------------------------------------------------------

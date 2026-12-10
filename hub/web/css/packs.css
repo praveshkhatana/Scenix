@@ -652,6 +652,9 @@
 }
 :root[data-web-pack="curated"][data-theme="scenix-ps5"][data-home-layout="ps5"] .billboard {
   height: var(--pack-ps5-home-height, var(--pack-hero-height, var(--billboard-h)));
+  /* Scaling lifts the poster with everything else, but a hero taller than half the glass pushes the
+     rails below the fold; the cap keeps the chooser visible at Size 150 without shrinking the art. */
+  max-height: 56svh;
   background: transparent;
 }
 :root[data-web-pack="curated"][data-theme="scenix-ps5"] .billboard .scrim {
@@ -746,6 +749,9 @@
 /* Focused hub: its poster strip is a stable chooser, never a timer-driven billboard. */
 .screen.home[data-home-hero="focused-hub"] .home-billboard {
   height: var(--pack-ps5-home-height, var(--pack-hero-height, var(--billboard-h)));
+  /* Scaling lifts the poster with everything else, but a hero taller than half the glass pushes the
+     rails below the fold; the cap keeps the chooser visible at Size 150 without shrinking the art. */
+  max-height: 56svh;
   background: transparent;
 }
 .screen.home[data-home-hero="focused-hub"] .home-billboard .bb {

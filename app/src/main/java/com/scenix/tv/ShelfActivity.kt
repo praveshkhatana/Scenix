@@ -1535,9 +1535,12 @@ class ShelfActivity : Activity() {
         )
     }
 
-    private fun tubeTileSize(): Pair<Int, Int> = app.theme.tubeTilePx(
-        resources.displayMetrics.widthPixels,
-    )
+    /* Same percent as the feed screen: one profile knob, every tube rail obeys it. */
+    private fun tubeTileSize(): Pair<Int, Int> {
+        val pct = app.prefs.tubeCardPercent() / 100f
+        val (width, height) = app.theme.tubeTilePx(resources.displayMetrics.widthPixels)
+        return Pair(Math.round(width * pct), Math.round(height * pct))
+    }
 
     private fun fitTubeRail(tube: Boolean) {
         val host = railHost ?: return
