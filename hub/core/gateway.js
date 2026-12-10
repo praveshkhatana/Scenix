@@ -48,7 +48,8 @@ const readahead = require('./readahead');
  * port can still be an engine that will never answer a file list, and the built-in engine is what saves
  * that installation instead of inheriting it.
  */
-const REQUESTED_MODE = String(process.env.GATEWAY || 'auto').toLowerCase();
+const GATEWAY_MODES = ['off', 'http', 'auto']; // the only values GATEWAY accepts (checked at startup)
+const REQUESTED_MODE = String(process.env.GATEWAY || 'auto').trim().toLowerCase();
 // Every caller downstream speaks in terms of "may I use an engine", so `auto` resolves into `http` here and
 // the distinction survives only as ENGINE_KIND, which is what /healthz shows an operator.
 const MODE = (REQUESTED_MODE === 'http' || REQUESTED_MODE === 'auto') ? 'http' : REQUESTED_MODE;
@@ -64,6 +65,12 @@ let ELIB = /^https:/i.test(ENGINE) ? https : http;
 let ENGINE_KIND = ENGINE_MODE ? 'external' : null;
 /** Same format as the hub's own lines, so `grep 'PROXY TTFB' hub.log` reads across both files. */
 const log = (...a) => console.log(new Date().toISOString(), ...a);
+
+// A mistyped GATEWAY used to fall through and behave like "off" without saying so, quietly disabling
+// every torrent path. Name the offending value and the accepted set at startup instead of degrading.
+if (!GATEWAY_MODES.includes(REQUESTED_MODE)) {
+  log('GATEWAY BAD VALUE', 'GATEWAY="' + REQUESTED_MODE + '"', 'accepted=' + GATEWAY_MODES.join(', '));
+}
 // Only needed when the engine is reached through something other than its own address.
 const PUBLIC_ENGINE = process.env.TORR_PUBLIC_URL ? String(process.env.TORR_PUBLIC_URL).replace(/\/+$/, '') : '';
 

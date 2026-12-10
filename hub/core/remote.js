@@ -48,8 +48,8 @@ function code6() {
 function prune() {
   const at = Date.now();
   for (const [token, s] of sessions) {
-    if (s.closed && at - s.closedAt > 60_000) sessions.delete(token);
-    else if (s.expiresAt <= at) sessions.delete(token);
+    if (s.closed && at - s.closedAt > 60_000) { sessions.delete(token); noteGone(token, 'closed'); }
+    else if (s.expiresAt <= at) { sessions.delete(token); noteGone(token, 'expired'); }
   }
 }
 
@@ -59,9 +59,31 @@ function find(token) {
   return sessions.get(token) || null;
 }
 
-/** A closed/expired answer is a state of the channel, not a server error the page should retry. */
-function gone(res, send, message) {
-  return send(res, 410, { ok: false, error: message, closed: true });
+// 410 vs 404: a token the hub issued and then removed for good (the TV closed it, or its TTL elapsed)
+// is permanently gone and answers 410; a token the hub never issued is unknown and answers 404. The
+// old code answered both with 404 + expired:true, so a phone could not tell a typo from a dead session.
+// Removed sessions leave a short tombstone so the answer can still tell them apart.
+const GONE_TOMBSTONE_MS = 10 * 60 * 1000;
+const goneTokens = new Map(); // token -> { reason: 'closed' | 'expired', until }
+
+function noteGone(token, reason) {
+  goneTokens.set(String(token).trim().toLowerCase(), { reason, until: Date.now() + GONE_TOMBSTONE_MS });
+}
+
+/** The answer for a session the hub issued and has since removed for good: 410 Gone, never 404. */
+function goneBody(reason) {
+  return reason === 'closed'
+    ? { ok: false, error: 'the TV closed the remote', closed: true }
+    : { ok: false, error: 'the remote session expired', expired: true };
+}
+
+/** Why a known token is gone, or null when the hub never issued it (or forgot it). */
+function goneReason(token) {
+  const key = String(token || '').trim().toLowerCase();
+  const g = goneTokens.get(key);
+  if (!g) return null;
+  if (g.until <= Date.now()) { goneTokens.delete(key); return null; }
+  return g.reason;
 }
 
 function cleanEvents(raw) {
@@ -101,7 +123,7 @@ function register(body) {
     // The oldest idle session is the one a person stopped looking at; evict it rather than
     // refusing to open Settings on a new screen.
     const oldest = [...sessions.entries()].sort((a, b) => a[1].tvSeenAt - b[1].tvSeenAt)[0];
-    if (oldest) sessions.delete(oldest[0]);
+    if (oldest) { sessions.delete(oldest[0]); noteGone(oldest[0], 'expired'); }
   }
   const at = Date.now();
   const prior = sessions.get(token);
@@ -127,8 +149,13 @@ function register(body) {
 
 function events(token, after) {
   const s = find(token);
-  if (!s) return { status: 404, body: { ok: false, error: 'no such remote session', expired: true } };
-  if (s.closed) return { status: 410, body: { ok: false, error: 'the TV closed the remote', closed: true } };
+  if (!s) {
+    // Gone for good (closed or TTL-expired, then pruned) answers 410; a token never issued answers 404.
+    const reason = goneReason(token);
+    return reason ? { status: 410, body: goneBody(reason) }
+      : { status: 404, body: { ok: false, error: 'no such remote session' } };
+  }
+  if (s.closed) return { status: 410, body: goneBody('closed') };
   const at = Date.now();
   // A TV that is still on Settings keeps its QR valid for as long as the screen is open.
   s.tvSeenAt = at;
@@ -151,8 +178,13 @@ function events(token, after) {
 function sendEvents(body) {
   const token = String((body && body.token) || '').trim().toLowerCase();
   const s = find(token);
-  if (!s) return { status: 404, body: { ok: false, error: 'no such remote session', expired: true } };
-  if (s.closed) return { status: 410, body: { ok: false, error: 'the TV closed the remote', closed: true } };
+  if (!s) {
+    // Gone for good (closed or TTL-expired, then pruned) answers 410; a token never issued answers 404.
+    const reason = goneReason(token);
+    return reason ? { status: 410, body: goneBody(reason) }
+      : { status: 404, body: { ok: false, error: 'no such remote session' } };
+  }
+  if (s.closed) return { status: 410, body: goneBody('closed') };
   const incoming = cleanEvents(body && body.events);
   if (!incoming) return { status: 400, body: { ok: false, error: 'send 1-20 key or text events' } };
   const at = Date.now();
@@ -167,8 +199,13 @@ function sendEvents(body) {
 
 function state(token) {
   const s = find(token);
-  if (!s) return { status: 404, body: { ok: false, error: 'no such remote session', expired: true } };
-  if (s.closed) return { status: 410, body: { ok: false, error: 'the TV closed the remote', closed: true } };
+  if (!s) {
+    // Gone for good (closed or TTL-expired, then pruned) answers 410; a token never issued answers 404.
+    const reason = goneReason(token);
+    return reason ? { status: 410, body: goneBody(reason) }
+      : { status: 404, body: { ok: false, error: 'no such remote session' } };
+  }
+  if (s.closed) return { status: 410, body: goneBody('closed') };
   const at = Date.now();
   s.phoneSeenAt = at;
   return {

@@ -142,14 +142,15 @@ function probeUrl(url, timeoutMs = PROBE_TIMEOUT_MS) {
     function verdict(res, body) {
       const ctype = String(res.headers['content-type'] || '').toLowerCase();
       const looksLikeManifest = /#EXTM3U|#EXTINF/i.test(body);
-      const len = Number(res.headers['content-length'] || 0);
       if (wantManifest(url)) {
         if (looksLikeManifest || /mpegurl|octet-stream|json/.test(ctype)) return finish({ ok: true });
         return finish({ ok: false, error: 'answered 200 but is not a manifest' });
       }
       if (/^text\/html/i.test(ctype) && !looksLikeManifest) return finish({ ok: false, error: 'html page, not a stream' });
-      if (len > 0 || body.length > 0) return finish({ ok: true });
-      return finish({ ok: true }); // 200 with a chunked body: the player will know within a second
+      // Healthy means evidence, not a status code: a 200 counts only when the payload itself shows a
+      // media content type or a stream signature. A bare 200 without evidence is reported dead.
+      if (hasStreamEvidence(ctype, body)) return finish({ ok: true });
+      return finish({ ok: false, error: 'answered 200 without stream evidence' });
     };
 
     walk(url, MAX_REDIRECTS);
@@ -158,6 +159,17 @@ function probeUrl(url, timeoutMs = PROBE_TIMEOUT_MS) {
 
 function wantManifest(url) {
   return /\.m3u8(\?|$)/i.test(String(url));
+}
+
+/**
+ * Payload evidence a live feed carries: a media MIME type, or the leading bytes of a known container.
+ * MPEG-TS opens with the 0x47 sync byte; MP4 spells ftyp within its first bytes; FLV/OGG/RIFF/ID3 are
+ * literal tags. A 200 carrying none of this is a parked page or an empty bucket, not a channel.
+ */
+function hasStreamEvidence(ctype, body) {
+  if (/video\/|audio\/|mpegurl|mp2t|octet-stream/i.test(ctype)) return true;
+  if (body.charCodeAt(0) === 0x47) return true; // MPEG-TS sync byte
+  return /^(?:.{0,8}ftyp|FLV|OggS|RIFF|ID3)/.test(body.slice(0, 16));
 }
 
 /**
