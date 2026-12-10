@@ -253,14 +253,14 @@ jobs:
         working-directory: app
         run: |
           chmod +x gradlew
-          ./gradlew lintDebug assembleDebug --no-daemon --stacktrace
+          ./gradlew lintLiteDebug assembleLiteDebug --no-daemon --stacktrace
 
       - name: Upload debug APK
         if: steps.app.outputs.present == 'true'
         uses: actions/upload-artifact@v7
         with:
           name: scenix-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          path: app/build/outputs/apk/lite/debug/*.apk
           if-no-files-found: warn
           retention-days: 14
 
@@ -269,7 +269,7 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: scenix-lint-report
-          path: app/build/reports/lint-results-debug.*
+          path: app/build/reports/lint-results-liteDebug.*
           if-no-files-found: ignore
           retention-days: 14
 

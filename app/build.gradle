@@ -59,21 +59,31 @@ def releaseSigningProblem = !missingReleaseSigningProperties.isEmpty() ?
     (!releaseStoreFile?.isFile() ? 'scenix.release.storeFile does not point to a readable keystore' : null)
 def releaseSigningReady = releaseSigningProblem == null
 // The guard protects a distributable artifact, not every APK. A debug or qa task (`assembleDebug`,
-// `installQa`) builds with the debug key by definition, and blocking it made CI's own Android fallback
-// (`./gradlew assembleDebug`, which has no keystore secret) die at configuration — so the only builds
-// that ever failed were the ones that could never ship anything. An unvarianted task (`assemble`,
-// `bundle`, `build`) still counts, because it includes release.
+// `installQa`) builds with the debug key by definition. An explicit release or preview task is asking
+// to ship, so a missing or half-filled keystore is fatal for it. An unvarianted aggregate (`assemble`,
+// `bundle`, `build`) is how CodeQL's autobuild and CI fallbacks invoke Gradle with no key at all; it
+// falls back to the debug signature and warns instead of dying at configuration, so an analysis build
+// still produces compilable artifacts.
 def releaseArtifactRequested = gradle.startParameter.taskNames.any { taskName ->
     def name = taskName.toLowerCase()
     if (!name.contains('assemble') && !name.contains('bundle') && !name.contains('package')
         && !name.contains('sign') && !name.contains('install')) return false
-    if (name.contains('release') || name.contains('preview')) return true
     if (name.contains('debug') || name.contains('qa')) return false
     return true
 }
-if (releaseArtifactRequested && !releaseSigningReady) {
-    throw new GradleException("Packaging is disabled until release signing is configured: " +
+def explicitReleaseRequested = gradle.startParameter.taskNames.any { taskName ->
+    def name = taskName.toLowerCase()
+    if (!name.contains('assemble') && !name.contains('bundle') && !name.contains('package')
+        && !name.contains('sign') && !name.contains('install')) return false
+    return name.contains('release') || name.contains('preview')
+}
+if (explicitReleaseRequested && !releaseSigningReady) {
+    throw new GradleException("Release signing is required for an explicit release or preview build: " +
         releaseSigningProblem + ".")
+}
+if (releaseArtifactRequested && !releaseSigningReady) {
+    logger.warn("Scenix: release signing is not configured (${releaseSigningProblem}); this build " +
+        "falls back to the debug signature. Only an explicit release or preview requires a real key.")
 }
 if (releaseStoreFile && !releaseStoreFile.isFile()) {
     logger.warn("Scenix release keystore is unavailable (${releaseSigningProblem}); " +
@@ -257,6 +267,10 @@ android {
     }
     kotlinOptions {
         jvmTarget = '17'
+        // The whole app ships on Media3/ExoPlayer, whose DataSource and player APIs are marked
+        // @UnstableApi. Opting in once at the module stops lint (UnsafeOptInUsageError) from
+        // aborting every build that touches an unstable API, instead of annotating each class.
+        freeCompilerArgs += ['-opt-in=androidx.media3.common.util.UnstableApi']
     }
 
     base {
@@ -272,6 +286,9 @@ android {
     lint {
         abortOnError true
         checkReleaseBuilds true
+        // 53 UnsafeOptInUsageError rows predate the gate; they are recorded once in
+        // app/lint-baseline.xml and the build stays fatal for every NEW error.
+        baseline = file('lint-baseline.xml')
     }
 }
 

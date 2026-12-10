@@ -14,10 +14,10 @@ useDefault = true
 # unit test likewise asserts redaction against a deliberately fake credential.
 [[rules]]
 id = "generic-api-key"
-  [[rules.allowlist]]
+  [[rules.allowlists]]
     description = "Generated design-token exports are build artefacts, not secrets."
     paths = ['''design-system/generated/''']
-  [[rules.allowlist]]
+  [[rules.allowlists]]
     description = "Fake credential the addon-config redaction unit test asserts on."
     regexes = ['''LTnw9dKpQe1fZ4mY''']
 
@@ -25,6 +25,6 @@ id = "generic-api-key"
 # design; every YouTube app ships the same string, so it is not a household secret.
 [[rules]]
 id = "gcp-api-key"
-  [[rules.allowlist]]
+  [[rules.allowlists]]
     description = "Public Innertube key embedded in every YouTube client."
     regexes = ['''AIzaSyAO_FJ2SlqU8Q4STEHLGCil7_Y9_11ZcW8''']
