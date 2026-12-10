@@ -20,6 +20,9 @@ id = "generic-api-key"
   [[rules.allowlists]]
     description = "Fake credential the addon-config redaction unit test asserts on."
     regexes = ['''LTnw9dKpQe1fZ4mY''']
+  [[rules.allowlists]]
+    description = "Public Innertube key embedded in every YouTube client (same string the generic rule flags)."
+    regexes = ['''AIzaSyAO_FJ2SlqU8Q4STEHLGCil7_Y9_11ZcW8''']
 
 # The Innertube key compiled into the official Android YouTube client is public by
 # design; every YouTube app ships the same string, so it is not a household secret.
