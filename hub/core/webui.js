@@ -40,7 +40,10 @@ const TEXTUAL = new Set(['.html', '.js', '.mjs', '.css', '.json', '.svg', '.txt'
 const MAX_BYTES = 4 * 1024 * 1024;
 
 function resolveFile(urlPath) {
-  const rel = urlPath === '/'
+  // `/ui/` is the folder the interface loads its own code from, so people bookmark it as the app's
+  // address. Serving the bare folder as a 404 sent them to a JSON error instead of the interface; the
+  // folder root and `/` are the same boot page.
+  const rel = urlPath === '/' || urlPath === '/ui' || urlPath === '/ui/'
     ? 'index.html'
     : (urlPath === '/remote' || urlPath === '/remote/')
       ? 'remote.html'
