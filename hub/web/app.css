@@ -733,7 +733,7 @@ body.native-live, html.native-live { background: transparent; }
 .rate { color: var(--match); font-size: calc(19px * var(--s)); padding: 0 calc(10px * var(--s)); }
 /* Overlay reaction and quick-play discs ride on arbitrary artwork and measured 39 px under a fingertip
    (kids rail at 1920); the touch minimum wins wherever the scaled size falls under it. */
-.card .rate .r, .card button.r, .exp .r, .feature-acts .rate .r {
+.card .rate .r, .card button.r, .exp .r, .feature-acts .rate .r, .feature-acts button.r, .bb-btns button.r {
   min-inline-size: max(calc(40px * var(--s)), 44px);
   min-block-size: max(calc(40px * var(--s)), 44px);
 }
