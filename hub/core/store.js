@@ -521,9 +521,29 @@ class Store {
    * putting it back on the next boot.
    */
   setProfiles(list) {
+    this._snapshotProfiles();
     writeJsonAtomic(this.profilesFile, list);
     this._profiles = null;
     return list;
+  }
+
+  /**
+   * Keep ten generations of the living profiles file under data/backups before any whole-list write.
+   * A household's names, ages and bands exist in exactly one place on a box; when a rewrite went wrong
+   * the cost was permanent. Ten rotated snapshots make that cost ten seconds instead.
+   */
+  _snapshotProfiles() {
+    try {
+      if (!fs.existsSync(this.profilesFile)) return;
+      const dir = path.join(this.dataDir, 'backups');
+      fs.mkdirSync(dir, { recursive: true });
+      const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+      fs.copyFileSync(this.profilesFile, path.join(dir, 'profiles-' + stamp + '.json'));
+      const keep = fs.readdirSync(dir).filter((n) => /^profiles-\d{4}-\d{2}-\d{2}T/.test(n)).sort();
+      for (const dead of keep.slice(0, Math.max(0, keep.length - 10))) {
+        fs.unlinkSync(path.join(dir, dead));
+      }
+    } catch { /* a box without room for ten copies still keeps serving */ }
   }
 
   /**
@@ -604,6 +624,7 @@ class Store {
     const out = clist.filter((p) => String(p.id) !== String(id));
     out.push(next);
     try {
+      this._snapshotProfiles();
       writeJsonAtomic(this.profilesFile, out);
     } catch (e) {
       return { error: e.message };
