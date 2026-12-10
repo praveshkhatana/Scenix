@@ -34,6 +34,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 let target = null;
 for (let i = 0; i < 60 && !target; i++) {
   await wait(300);
+  // nosemgrep — loopback Chrome debugging port; plaintext HTTP is intentional on 127.0.0.1.
   try { target = ((await (await fetch(`http://127.0.0.1:${PORT}/json/list`)).json()).find((t) => t.type === 'page')); } catch {}
 }
 if (!target) { chrome.kill('SIGKILL'); console.error('no page target'); process.exit(1); }

@@ -1,0 +1,30 @@
+# Scenix gitleaks configuration.
+#
+# Every built-in rule stays in force ([extend] useDefault). Below we forgive only the
+# false positives this repository produces on purpose, so the secret scan reports real
+# leaks instead of compiled artefacts and widely published public keys.
+title = "Scenix gitleaks configuration"
+
+[extend]
+useDefault = true
+
+# Generated platform token exports (the Windows XAML and its siblings) carry numeric
+# sizes, radii and base64-shaped design values that the generic high-entropy rules read
+# as credentials. They are build artefacts, not household secrets. The addon-config
+# unit test likewise asserts redaction against a deliberately fake credential.
+[[rules]]
+id = "generic-api-key"
+  [[rules.allowlist]]
+    description = "Generated design-token exports are build artefacts, not secrets."
+    paths = ['''design-system/generated/''']
+  [[rules.allowlist]]
+    description = "Fake credential the addon-config redaction unit test asserts on."
+    regexes = ['''LTnw9dKpQe1fZ4mY''']
+
+# The Innertube key compiled into the official Android YouTube client is public by
+# design; every YouTube app ships the same string, so it is not a household secret.
+[[rules]]
+id = "gcp-api-key"
+  [[rules.allowlist]]
+    description = "Public Innertube key embedded in every YouTube client."
+    regexes = ['''AIzaSyAO_FJ2SlqU8Q4STEHLGCil7_Y9_11ZcW8''']

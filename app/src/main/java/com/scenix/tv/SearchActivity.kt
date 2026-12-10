@@ -375,6 +375,13 @@ class SearchActivity : Activity(), PhoneRemote.TextTarget {
                 // what the shelves and the detail page already do for the same race.
                 status.text = "Searching…"
                 val retry = Runnable {
+                    retrySearch = null
+                    if (!isFinishing && !isDestroyed && query.toString().trim() == q) runSearch(q, 2)
+                }
+                retrySearch = retry
+                handler.postDelayed(retry, 900)
+                return@search
+            }
             completedQuery = q
             hideSearchSkeleton()
             status.text = when {

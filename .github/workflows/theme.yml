@@ -67,7 +67,7 @@ jobs:
 
           # Golden coverage: tolerate the recorded pre-existing baseline; fail only if it worsens.
           echo "::group::Golden coverage (design-system/tools/coverage.mjs --strict)"
-          cov_out="$(node design-system/tools/coverage.mjs --strict 2>&1)"
+          cov_out="$(node design-system/tools/coverage.mjs --strict 2>&1 || true)"
           printf '%s\n' "$cov_out"
           if ! printf '%s' "$cov_out" | grep -q 'goldens missing'; then
             echo "::error title=Cohesion gate::coverage.mjs produced no summary (possible crash)"

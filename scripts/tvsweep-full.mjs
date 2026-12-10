@@ -46,6 +46,7 @@ async function pageProbe() {
   if (!pid) return { canvas: '', frames: 0, dom: '', err: 'dead' };
   try { execSync(`adb -s ${DEV} forward tcp:9224 localabstract:webview_devtools_remote_${pid}`, { stdio: 'ignore' }); } catch (e) {}
   let targets;
+  // nosemgrep — loopback DevTools endpoint; plaintext HTTP is intentional on 127.0.0.1.
   try { targets = await (await fetch('http://127.0.0.1:9224/json')).json(); } catch (e) { return { canvas: '', frames: 0, dom: 0, err: 'cdp:' + e.code }; }
   const page = targets.find((t) => t.type === 'page');
   if (!page) return { canvas: '', frames: 0, dom: 0, err: 'no-target' };
