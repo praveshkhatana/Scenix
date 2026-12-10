@@ -77,7 +77,9 @@ function realFile(abs) {
  */
 function serve(req, res, urlPath) {
   if (req.method !== 'GET' && req.method !== 'HEAD') return false;
-  if (!(urlPath === '/' || urlPath === '/remote' || urlPath === '/remote/' || urlPath.startsWith('/ui/'))) return false;
+  // Bare `/ui` is the folder name without its slash; bookmarks use it as often as the slashed form, so
+  // the gate admits it and resolveFile hands it the same boot page the slash gets.
+  if (!(urlPath === '/' || urlPath === '/ui' || urlPath === '/remote' || urlPath === '/remote/' || urlPath.startsWith('/ui/'))) return false;
   const file = resolveFile(urlPath);
   if (!file) return false;
   const real = realFile(file);
