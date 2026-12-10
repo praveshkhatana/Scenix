@@ -155,7 +155,10 @@ const PRIVATE_DIR = /^(private|adult|xxx|18\+|explicit)\b/i; // a media/ folder 
 
 // A search whose own words mark it adult. The query raises the floor for the whole result set, so the
 // household switch gates every hit — not only the ones that happen to carry an adult label themselves.
-const ADULT_QUERY = /\b(xxx|xnx|nsfw|hentai|erotic|erotica|blue film|18\+|adult|sex|porn)/i;
+// Shelf vocabulary belongs here too: a profile that switched adult content on searching "milf" or
+// "fetish" intends adult material, and the widened floor keeps that intent for the whole result set
+// (non-adult profiles still drop everything the ceiling hides). \b-wrapped as before.
+const ADULT_QUERY = /\b(xxx|xnx|nsfw|hentai|erotic|erotica|blue film|18\+|adult|sex|porn)|\b(milf|fetish|hardcore|softcore|lesbian|gay|bisexual|anal|creampie|pussy|dick|fuck|blowjob|bondage|threesome|striptease|lingerie|orgasm|interracial|bareback|doggystyle|deepthroat)\b/i;
 function isAdultQuery(q) { return ADULT_QUERY.test(String(q || '')); }
 
 /* ------------------------------------------------------------------ "unknown is safe, not scary"

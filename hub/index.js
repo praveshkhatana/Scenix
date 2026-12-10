@@ -1484,11 +1484,28 @@ function titleMatches(title, q) {
  * `prefs` is the profile's resolved preferences (core/prefs.js), used to boost titles that
  * match the user's preferred audio language and region. See core/ranking.js.
  */
+/** Provider ids that name their own adultness ("onlyporn", "porn-tube", "xxxclub", "adult-*"). */
+const ADULT_PROVIDER_ID = /(?:^|[-:])(xxx|xnx|nsfw|porn|hentai|erotic|adult|sex)\w*/i;
+
 function searchLibrary(items, q, prefs, languageHeader = '') {
   const first = String(q || '').trim().toLowerCase().split(/\s+/)[0] || '';
+  const words = String(q || '').trim().toLowerCase().split(/\s+/).filter((w) => w.length >= 3);
   return items
-    .filter((it) => titleMatches(it.title, q))
+    .filter((it) => titleMatches(it.title, q) || genreWordMatch(it, words))
     .sort((a, b) => relevance(b, first, prefs, languageHeader) - relevance(a, first, prefs, languageHeader));
+}
+
+/**
+ * Adult shelf words ("milf", "anal", "lesbian", "threesome") ride on GENRES, not titles: a profile
+ * that switched adult content on must be able to FIND them by word. Title matching alone hid every
+ * catalogue that labels its shelf by genre only (xxxclub/porn-tube publish genre tags, never the
+ * word inside the title), so those items were unreachable from search even on adult profiles. The
+ * tier ceiling still decides who sees them: xxxEnabled profiles keep tier 3, everyone else drops it.
+ */
+function genreWordMatch(it, words) {
+  if (!words.length) return false;
+  const genres = Array.isArray(it.genres) ? it.genres : [];
+  return words.some((w) => genres.some((g) => String(g).toLowerCase().includes(w)));
 }
 
 /** A title that starts with the word beats a later match; a popular title beats an obscure one. */
@@ -8107,23 +8124,49 @@ async function handle(req, res) {
       // Two sources of answers, one pipeline: what the hub already carries (instant, offline) and any
       // addon whose catalog declares a search extra. Both then pass the same profile rules.
       const all = searchLibrary(await ctx.library(), q, ctx.prefs, ctx.languageHeader);
+      // Adult profiles that switched the shelf on must be able to FIND adult content: tube addons
+      // commonly publish no `search` extra and no genre tags, so neither the title filter nor the
+      // genre filter can ever reach them. When the query itself is adult intent AND the profile
+      // allows adults, seed the search with the first page of each adult addon's own catalog — the
+      // same curated order the rows show — and let the tier ceiling gate everyone else.
+      const allowAdultSeed = ratings.isAdultQuery(q)
+        && Boolean(((ctx.prefs && ctx.prefs.xxxEnabled) || (profile && profile.xxxEnabled)));
+      let seeded = 0;
       for (const p of registry.providers) {
         if (typeof p.catalog !== 'function') continue;
         let cats = [];
         try {
           cats = (typeof p.catalogs === 'function' ? await p.catalogs() : []) || [];
         } catch (e) { /* skip */ }
+        const adultProvider = ADULT_PROVIDER_ID.test(String(p.id || ''));
         for (const c of cats) {
-          if (!(c.extra || []).includes('search')) continue;
-          all.push(...(await ctx.catalog(p.id, c.id, { search: q }, SEARCH_BUDGET_MS)));
+          if ((c.extra || []).includes('search')) {
+            all.push(...(await ctx.catalog(p.id, c.id, { search: q }, SEARCH_BUDGET_MS)));
+            continue;
+          }
+          if (allowAdultSeed && adultProvider && seeded < 48) {
+            const page = (await ctx.catalog(p.id, c.id).catch(() => [])) || [];
+            const take = page.slice(0, 12);
+            all.push(...take);
+            seeded += take.length;
+          }
         }
       }
+      const seenIds = new Set();
+      const candidates = all.filter((it) => it && it.identity
+        && (seenIds.has(it.identity) ? false : (seenIds.add(it.identity), true)));
       // An adult-intent query gates the WHOLE result set, not merely the tiles that carry an adult
       // label of their own: tag every candidate so the heuristic floors it to tier 3 and the
       // profile's existing xxxEnabled ceiling drops what the viewer has not allowed. Underscore
       // fields never reach the wire (scrub), so this only lives as far as the rating step.
-      if (ratings.isAdultQuery(q)) for (const it of all) it._queryAdult = true;
-      const items = generalItems('search', await pipeline(all, ctx)).slice(0, SEARCH_MAX);
+      if (ratings.isAdultQuery(q)) for (const it of candidates) it._queryAdult = true;
+      // generalItems('search',…) hard-drops every tier-3 tile, which silenced adult content for the
+      // very profiles that switched it on: the pipeline rules already gate tier 3 by the profile
+      // ceiling, so search only repeats that gate here and keeps tier-3 for adult-enabled profiles.
+      const adultVisible = Boolean(((ctx.prefs && ctx.prefs.xxxEnabled) || (profile && profile.xxxEnabled)));
+      const kept = await pipeline(candidates, ctx);
+      const items = (adultVisible ? kept : kept.filter((it) => Number(it && it.tier) !== 3))
+        .slice(0, SEARCH_MAX);
       // A search hit the viewer can see is a tile the next tap will ask for by identity. If search
       // results are the one place the tile cache was not filled, a first tap on a fresh result is
       // cold: the addon meta has to beat the route budget from scratch, and "not found" appears
