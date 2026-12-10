@@ -2,17 +2,22 @@ package com.scenix.tv
 
 import android.app.Activity
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.text.Editable
+import android.text.TextWatcher
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
+import android.view.inputmethod.EditorInfo
+import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -30,14 +35,16 @@ import com.scenix.tv.core.LetterPad
 import com.scenix.tv.core.Screens
 import com.scenix.tv.core.TvKeypad
 import com.scenix.tv.core.Views
+import com.scenix.tv.sdk.ThemeScreenContract
 
 /**
- * Native search: a remote keyboard and the hub's own index, with no WebView in between.
+ * Native search: the hub's own index reached through one keyboard, with no WebView in between.
  *
- * The layout follows the same grammar as Home. Letters are real focus stops on the left, results are
- * poster cards on the right, and the query line is the only text on screen that changes while typing.
- * A search request goes out after a short pause, never on every key, and a stale answer (the viewer
- * kept typing) is dropped by generation.
+ * One keyboard model serves this page (template.search): a remote-only set types on the single
+ * on-screen keypad — the query plate is a read-out whose OK opens that keypad — while touch hardware
+ * raises the OS keyboard. Exactly one is ever on screen; the letter grid that used to stand beside
+ * the keypad is gone. A search request goes out after a short pause, never on every key, and a stale
+ * answer (the viewer kept typing) is dropped by generation.
  */
 class SearchActivity : Activity(), PhoneRemote.TextTarget {
 
@@ -50,11 +57,13 @@ class SearchActivity : Activity(), PhoneRemote.TextTarget {
     private lateinit var resultHeading: TextView
     private lateinit var emptyResults: TextView
     private lateinit var recentSearches: LinearLayout
-    /** The pack's shared letter plate grid — see [LetterPad]. */
+    /** The pack's shared query buffer and field grammar — see [LetterPad]. No plates are mounted here. */
     private lateinit var pad: LetterPad
+    /** The focusable query surface on screen: the read-out plate on a remote, the real field on touch. */
+    private lateinit var queryShell: View
     private val api by lazy { BrowseApi(applicationContext, (application as ScenixApp).prefs) }
     private val handler = Handler(Looper.getMainLooper())
-    /** The pad owns the letters; this screen reads them, it does not keep a second copy. */
+    /** One buffer for every writer — keypad, OS keyboard, phone, deep link — not a copy per surface. */
     private val query: StringBuilder get() = pad.query
     private var searchGen = 0
     private var completedQuery: String? = null
@@ -62,6 +71,24 @@ class SearchActivity : Activity(), PhoneRemote.TextTarget {
     private lateinit var contentRoot: View
     /** A thin first answer is retried once; the pending retry is kept here so typing can cancel it. */
     private var retrySearch: Runnable? = null
+
+    /**
+     * Whether this device is remote-only, resolved from the search template's own keyboard model
+     * (template.search → keyboard): a touch screen is a pad or phone and raises the OS keyboard, a
+     * remote-only set raises the single on-screen keypad. Exactly one of the two is ever mounted —
+     * never stacked, which is what the old letter grid beside the keypad sheet amounted to. A device
+     * class the contract names nowhere keeps the keypad, because a remote-only set is the floor this
+     * page is built for.
+     */
+    private val remoteTarget: Boolean by lazy {
+        val klass = if (packageManager.hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN)) "phone" else "tv"
+        val onScreen = runCatching {
+            ThemeScreenContract.search.presentation.getJSONObject("keyboard")
+                .getJSONObject("on-screen").getJSONArray("for")
+        }.getOrNull()
+        val onScreenServes = onScreen != null && (0 until onScreen.length()).any { onScreen.optString(it) == klass }
+        klass == "tv" || onScreenServes
+    }
 
     private val searchNow = Runnable { runSearch() }
 
@@ -80,15 +107,15 @@ class SearchActivity : Activity(), PhoneRemote.TextTarget {
         profileId = intent?.getStringExtra(EXTRA_PROFILE).orEmpty()
         if (profileId.isBlank()) { finish(); return }
         // A phone can hand a finished query to the television's search, so the owner types on a
-        // real keyboard instead of hunting letters with the D-pad.
+        // real keyboard instead of stepping through the on-screen keypad.
         val seededQuery = intent?.getStringExtra(EXTRA_QUERY).orEmpty().trim()
 
-        // Built first: the query field, the plates and this screen's debounce all hang off it, and an
-        // edit anywhere — a plate, the remote sheet, a phone keyboard — reports through the same path.
+        // Built first: the query field and this screen's debounce hang off it, and an edit anywhere —
+        // the keypad, the OS keyboard, a phone — reports through the same path.
         pad = LetterPad(this, app, onChange = {
             renderQuery()
             scheduleSearch()
-        })
+        }, plates = false)
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -99,12 +126,11 @@ class SearchActivity : Activity(), PhoneRemote.TextTarget {
         }
         root.addView(topBar(), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, app.theme.px(88f)))
 
-        // A real search field anchors the screen.  The old bare line plus a keyboard in one corner
-        // read as unfinished because the results area had no relationship to the query.
-        // Same field, same plate, same focus grammar as every other search surface in the app: the
-        // component builds it, this page only decides where it sits and what OK opens.
-        queryView = pad.newQueryField(this)
-        val queryShell = pad.queryShell(this, queryView, { openKeypad() })
+        // One query surface, one keyboard. A remote-only device gets the read-out plate whose OK opens
+        // the single on-screen keypad; touch hardware gets a real field whose tap raises the OS
+        // keyboard. Both come from the same field grammar; this page only decides which one stands.
+        queryView = if (remoteTarget) pad.newQueryField(this) else touchField()
+        queryShell = if (remoteTarget) pad.queryShell(this, queryView, { openKeypad() }) else queryView
         root.addView(queryShell, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, app.theme.px(78f)
         ).apply {
@@ -114,13 +140,13 @@ class SearchActivity : Activity(), PhoneRemote.TextTarget {
         })
 
         val content = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
+            orientation = LinearLayout.VERTICAL
             setPadding(app.theme.gutter, 0, app.theme.gutter, app.theme.px(32f))
         }
-        // The component supplies the plates; this page decides only where they stand.
-        pad.root.setPadding(0, app.theme.px(10f), 0, app.theme.px(12f))
-        content.addView(pad.root, LinearLayout.LayoutParams(app.theme.px(700f), ViewGroup.LayoutParams.MATCH_PARENT))
-        content.addView(resultsPane(), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
+        // No letter grid beside the results any more: the one keyboard is the whole typing surface.
+        content.addView(resultsPane(), LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
+        ))
         root.addView(content, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f).apply {
             topMargin = app.theme.px(20f)
         })
@@ -130,14 +156,14 @@ class SearchActivity : Activity(), PhoneRemote.TextTarget {
 
         Motion.enter(app.theme, root)
         if (seededQuery.isNotBlank()) {
-            query.append(seededQuery.take(48))
+            query.append(seededQuery.take(LetterPad.MAX_QUERY))
             scheduleSearch()
         } else {
             renderRecents()
         }
         renderQuery()
-        queryView.postDelayed({
-            pad.firstKey()?.requestFocus()
+        queryShell.postDelayed({
+            if (!isFinishing && !isDestroyed) queryShell.requestFocus()
         }, 120)
     }
 
@@ -168,7 +194,7 @@ class SearchActivity : Activity(), PhoneRemote.TextTarget {
     private fun resultsPane(): View {
         val pane = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(app.theme.px(36f), app.theme.px(10f), 0, 0)
+            setPadding(0, 0, 0, 0)
         }
         resultHeading = Views.text(app, "li", 26f, wallInk, "Search the catalogue", bold = true)
         resultHeading.setPadding(0, 0, 0, app.theme.px(12f))
@@ -201,7 +227,8 @@ class SearchActivity : Activity(), PhoneRemote.TextTarget {
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
         ))
         emptyResults = Views.text(app, "sub", 22f, wallFaint,
-            "Choose letters to find a movie or series", gravity = Gravity.CENTER, maxLines = 2)
+            if (remoteTarget) "Press OK on the field to type a title" else "Type a title to search",
+            gravity = Gravity.CENTER, maxLines = 2)
         emptyResults.setPadding(app.theme.px(32f), 0, app.theme.px(32f), 0)
         resultHost.addView(emptyResults, FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
@@ -228,6 +255,13 @@ class SearchActivity : Activity(), PhoneRemote.TextTarget {
     }
 
     private fun renderQuery() {
+        if (!remoteTarget) {
+            // The OS keyboard owns what is typed here; repaint only what arrived from elsewhere
+            // (a recents tap, the phone, a deep link) so the field never fights the user's cursor.
+            val wanted = query.toString()
+            if (queryView.text?.toString().orEmpty() != wanted) queryView.setText(wanted)
+            return
+        }
         if (query.isEmpty()) {
             queryView.text = "Type a title…"
             queryView.setTextColor(wallFaint)
@@ -238,9 +272,42 @@ class SearchActivity : Activity(), PhoneRemote.TextTarget {
     }
 
     /**
-     * Type the whole query in one go on the shared remote keypad — the same sheet every other value in
-     * this app is entered with. The letter grid stays where it is for one-press searches; the keypad is
-     * for the title already in mind, which the grid made laborious and the soft keyboard impossible.
+     * The touch variant of the query surface (template.search gives touch hardware the OS keyboard):
+     * a real field, so a tap raises the system keyboard and the page simply resizes beneath it. What
+     * the field holds is the same one buffer every writer uses — the keypad, a phone, a deep link —
+     * so every edit still reports through the one path above.
+     */
+    private fun touchField(): EditText = EditText(this).apply {
+        isSingleLine = true
+        setTextColor(wallInk)
+        setHintTextColor(wallFaint)
+        setHint("Type a title…")
+        background = Views.rounded(app.theme.surface2, app.theme.radius("field", 14f))
+        setPadding(app.theme.px(24f), 0, app.theme.px(24f), 0)
+        setTextSize(TypedValue.COMPLEX_UNIT_PX, app.theme.px(38f).toFloat())
+        showSoftInputOnFocus = true
+        imeOptions = EditorInfo.IME_ACTION_SEARCH
+        setOnEditorActionListener { _, actionId, _ ->
+            if (actionId == EditorInfo.IME_ACTION_SEARCH || actionId == EditorInfo.IME_ACTION_DONE) {
+                // The field submits: flush the debounced search now instead of waiting out the pause.
+                handler.removeCallbacks(searchNow)
+                runSearch()
+                true
+            } else {
+                false
+            }
+        }
+        addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+            override fun afterTextChanged(s: Editable?) { pad.setQuery(s?.toString().orEmpty()) }
+        })
+    }
+
+    /**
+     * The single on-screen keypad this screen owns (template.search keyboard.on-screen): the query
+     * plate's OK opens it, the D-pad walks its keys and OK presses one key, BACK closes it and leaves
+     * the query underneath untouched. No firmware keyboard is ever raised over the page.
      */
     private fun openKeypad() {
         TvKeypad.prompt(this, app, "Search", query.toString()) { text ->
@@ -334,8 +401,10 @@ class SearchActivity : Activity(), PhoneRemote.TextTarget {
             results.visibility = View.INVISIBLE
             emptyResults.visibility = View.VISIBLE
             resultHeading.text = "Search the catalogue"
-            emptyResults.text = if (q.isEmpty()) "Choose letters to find a movie or series" else "One more letter to search"
-            status.text = if (q.isEmpty()) "Type a title" else "One more letter…"
+            emptyResults.text = if (q.isEmpty())
+                if (remoteTarget) "Press OK on the field to type a title" else "Type a title to search"
+            else "One more character to search"
+            status.text = if (q.isEmpty()) "Type a title" else "One more character…"
             if (q.isEmpty()) renderRecents()
             return
         }
@@ -365,7 +434,7 @@ class SearchActivity : Activity(), PhoneRemote.TextTarget {
                 results.adapter = null
                 results.visibility = View.INVISIBLE
                 emptyResults.visibility = View.VISIBLE
-                emptyResults.text = "The hub did not answer this search. Choose a letter again to ask it."
+                emptyResults.text = "The hub did not answer this search. Ask it again."
                 status.text = error
                 return@search
             }
@@ -435,7 +504,7 @@ class SearchActivity : Activity(), PhoneRemote.TextTarget {
         for (term in recent) add(term) { pad.setQuery(term) }
         add("Clear search history") {
             app.prefs.clearRecentSearches(profileId)
-            pad.firstKey()?.requestFocus()
+            queryShell.requestFocus()
             renderRecents()
         }
     }

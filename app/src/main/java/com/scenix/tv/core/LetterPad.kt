@@ -36,6 +36,11 @@ class LetterPad(
     val query: StringBuilder = StringBuilder(),
     /** Fired after any edit, so a host can run its own live search against [query]. */
     private val onChange: () -> Unit = {},
+    /**
+     * Mount the plate grid. A screen that owns one keyboard elsewhere (native search mounts the
+     * on-sheet keypad alone) leaves this off and keeps only the buffer and field grammar.
+     */
+    val plates: Boolean = true,
 ) {
 
     /** Text standing on the pack's wall — the same token rule every wall-borne label uses. */
@@ -80,7 +85,7 @@ class LetterPad(
     }
 
     init {
-        buildRows(activity)
+        if (plates) buildRows(activity)
     }
 
     /** The plate to focus when a surface opens: the top-left letter, exactly as native search does. */
