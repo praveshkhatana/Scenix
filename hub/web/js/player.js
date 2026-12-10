@@ -441,6 +441,13 @@ class VideoBackend {
     };
     return inRanges(v.buffered) || (v.seekable.length > 0 && v.seekable.end(v.seekable.length - 1) > 1 && inRanges(v.seekable));
   }
+  /**
+   * Whether this response can land at that spot without asking the hub again. A re-muxed stream can be
+   * restarted anywhere; a proxied one reports a single seekable position and can only land where its
+   * ranges already reach. The controller asks this before it writes `currentTime`, because a write the
+   * element silently refuses is how a seek used to snap back and leave the cover up.
+   */
+  canLandHere(ms) { return this.rewindable || this.reachable(ms); }
   seek(ms) {
     const at = Math.max(0, Math.round(ms));
     if (!this.rewindable || this.reachable(at)) {
@@ -610,6 +617,30 @@ export function createPlayer() {
       const key = copyKey(source);
       return key && !c.tried.includes(key) && !source.unsupported;
     });
+  }
+
+  /* A seek the current response cannot land on. A proxied copy reports one seekable position; writing
+     `currentTime` there snaps the picture back and leaves the cover up. The way out is the hub: ask it
+     to re-open the copy it already chose, started at the position the viewer aimed at. A drag queues
+     one re-open on a trailing timer, and a newer drag supersedes the one in flight - the same guard
+     `loadVersion` gives a stale stream. */
+  let relaunchTimer = null;
+  let relaunchGen = 0;
+
+  async function relaunchAt(gen, ms) {
+    if (disposed || gen !== relaunchGen || !c.session) return;
+    const wasPlaying = c.state().playing;
+    const picked = c.target && c.target.picked;
+    // The same copy, named by its label the way the hub matches it. Audio and subtitle picks are left
+    // to _negotiate's defaults so whatever the viewer is hearing now carries over.
+    const target = await c._negotiate(api.switchSource, Object.assign({}, c.session, {
+      source: picked ? { id: picked.id, label: picked.label, provider: picked.provider } : null,
+      positionMs: ms,
+    }));
+    if (gen !== relaunchGen || !target) return;
+    // The re-opened stream starts playing on arrival; honour the intent the viewer had before aiming.
+    if (!wasPlaying) { wanted = false; backend.pause(); }
+    bus.emit('position', Object.assign(c.state(), { positionMs: ms }));
   }
 
   const c = {
@@ -802,7 +833,23 @@ export function createPlayer() {
       if (st.playing) c.pause(); else c.play();
       bus.emit('position', st);
     },
-    seek(ms) { wanted = true; backend.seek(Math.max(0, ms)); bus.emit('position', Object.assign(c.state(), { positionMs: ms })); },
+    seek(ms) {
+      wanted = true;
+      const at = Math.max(0, Math.round(ms));
+      // A stream that can land there is moved directly. One that cannot - a proxied copy reporting a
+      // single seekable position - is re-opened by the hub at that point instead of being handed a
+      // `currentTime` write it would silently refuse.
+      if (backend.name !== 'video' || backend.canLandHere(at)) {
+        backend.seek(at);
+        bus.emit('position', Object.assign(c.state(), { positionMs: at }));
+        return;
+      }
+      if (relaunchTimer) clearTimeout(relaunchTimer);
+      relaunchTimer = setTimeout(() => {
+        relaunchTimer = null;
+        void relaunchAt(++relaunchGen, at);
+      }, 420);
+    },
     seekBy(deltaMs) {
       const st = c.state();
       const to = Math.max(0, Math.min(st.durationMs || Infinity, st.positionMs + deltaMs));
@@ -906,9 +953,15 @@ export function createPlayer() {
     /** Tell the native caption renderer how tall our control bar currently is. */
     subMargin(px) { return typeof backend.setSubMargin === 'function' ? backend.setSubMargin(px) : false; },
 
-    stop() { c.ended = false; requestVersion++; backend.stop(); },
+    stop() {
+      c.ended = false;
+      requestVersion++;
+      if (relaunchTimer) { clearTimeout(relaunchTimer); relaunchTimer = null; }
+      backend.stop();
+    },
     dispose() {
       disposed = true;
+      if (relaunchTimer) { clearTimeout(relaunchTimer); relaunchTimer = null; }
       if (stallWatch) clearInterval(stallWatch);
       stallWatch = null;
       backend.stop();

@@ -28,6 +28,11 @@ const ICONS = {
   // The television's player carries a picture-size glyph beside Quality; this is the same mark, so the
   // row of icons reads the same on both clients.
   expand: '<path d="M9 4H4v5M15 20h5v-5"/><path d="M4 20l7-7M20 4l-7 7"/>',
+  // Fullscreen and its way out, for the browser player's bar. The picture-size mark above pulls the
+  // corners toward the middle; these two push them out and bring them back, so the pair never reads as
+  // one control.
+  fullscreen: '<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>',
+  fullscreenExit: '<path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/>',
   sliders: '<path d="M4 8h9M17 8h3M4 16h3M11 16h9"/><circle cx="15" cy="8" r="2"/><circle cx="9" cy="16" r="2"/>',
   lock: '<rect x="4.5" y="10.5" width="15" height="9.5" rx="2.2"/><path d="M8 10.5V7a4 4 0 0 1 8 0v3.5"/>',
   kids: '<circle cx="12" cy="8.5" r="4.2"/><path d="M4.5 20a7.5 7.5 0 0 1 15 0"/>',

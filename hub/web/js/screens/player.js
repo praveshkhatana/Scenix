@@ -216,6 +216,33 @@ export function screen(ctx, identity) {
     const v = btnAspect.querySelector('.val');
     if (v) v.textContent = ASPECTS[0][1];
   }
+  /* Fullscreen is the browser player's counterpart to the television's picture control: the same kind of
+     icon button on the bar, riding beside Picture size where the native row keeps its picture affordance.
+     The native shell is already the whole screen, so the button exists only where pressing it can do
+     something. The television has no fullscreen key to match - its key dispatch has none - so this adds
+     no shortcut either; the browser's own Escape leaves fullscreen. */
+  const canFullscreen = !native && typeof document.body.requestFullscreen === 'function';
+  const btnFullscreen = canFullscreen ? tool('fullscreen', 'Fullscreen', () => {
+    if (document.fullscreenElement) {
+      if (document.exitFullscreen) void document.exitFullscreen().catch(() => {});
+    } else {
+      // The whole body is the player: the film lives in #video-host behind the stage, and the chrome,
+      // sheets and dialogs live in front of it. Projecting any one piece would strand the others, so
+      // the button projects the page.
+      void document.body.requestFullscreen().catch(() => {});
+    }
+  }) : null;
+  function paintFullscreen() {
+    if (!btnFullscreen) return;
+    const on = !!document.fullscreenElement;
+    const svg = btnFullscreen.querySelector('svg');
+    const lbl = btnFullscreen.querySelector('span');
+    if (svg) svg.replaceWith(icon(on ? 'fullscreenExit' : 'fullscreen'));
+    if (lbl) lbl.textContent = on ? 'Exit fullscreen' : 'Fullscreen';
+    btnFullscreen.title = on ? 'Exit fullscreen' : 'Fullscreen';
+    btnFullscreen.setAttribute('aria-label', btnFullscreen.title);
+  }
+  if (btnFullscreen) document.addEventListener('fullscreenchange', paintFullscreen);
   const btnEp = (isSeries && !isLiveFeed) ? tool('list', 'Episodes', () => openMenu('episodes', btnEp)) : null;
 
   /* Two rows and no panel: where the programme is (elapsed, the line, what is left) and what you can do to it
@@ -276,6 +303,17 @@ export function screen(ctx, identity) {
     }
     control.dataset.control = key;
     transport.appendChild(control);
+    // The browser's fullscreen button rides with the picture control, where the native row keeps its
+    // picture affordance.
+    if (key === 'PICTURE_SIZE' && btnFullscreen && !btnFullscreen.isConnected) {
+      btnFullscreen.dataset.control = 'FULLSCREEN';
+      transport.appendChild(btnFullscreen);
+    }
+  }
+  // A theme row without a picture slot still gets the button: the row simply ends with it.
+  if (btnFullscreen && !btnFullscreen.isConnected) {
+    btnFullscreen.dataset.control = 'FULLSCREEN';
+    transport.appendChild(btnFullscreen);
   }
   const bar = el('div', { class: 'ply-bar' }, liveMark, times, hintLine,
     el('div', { class: 'ply-controls' }, transport, clockLine));
@@ -373,6 +411,9 @@ export function screen(ctx, identity) {
   const loadText = el('div', { class: 'ply-loadtext' });
   function showLoading(text, pct) {
     if (waitingForTap) return;
+    // The loading surface is only worth drawing where it can be seen: a re-ask after the failure card
+    // was dismissed must bring the cover back, not write into a hidden slot.
+    center.hidden = false;
     if (!center.contains(loadBar)) {
       center.textContent = '';
       center.appendChild(loadLogo);
@@ -506,6 +547,10 @@ export function screen(ctx, identity) {
 
   function setPlayIcon() {
     const playing = player.state().playing;
+    const label = playing ? 'Pause' : 'Play';
+    // Already wearing the right glyph: the position tick asks this every half second, and rebuilding the
+    // icon for an answer that has not changed is waste.
+    if (btnPlay.getAttribute('aria-label') === label) return;
     // Only the triangle is a solid shape; the pause bars are two strokes, and `.ico.solid` switches the
     // stroke off — asking for solid here would paint a pause that cannot be seen.
     const ico = icon(playing ? 'pause' : 'play', { solid: !playing });
@@ -514,7 +559,6 @@ export function screen(ctx, identity) {
     const worn = btnPlay.querySelector('.ico');
     if (worn) worn.replaceWith(ico);
     else btnPlay.insertBefore(ico, btnPlay.firstChild);
-    const label = playing ? 'Pause' : 'Play';
     const lbl = btnPlay.querySelector('.lbl');
     if (lbl) lbl.textContent = label;
     btnPlay.setAttribute('aria-label', label);
@@ -950,6 +994,9 @@ export function screen(ctx, identity) {
   offs.push(player.on('position', () => {
     drawPosition(); drawNext(); tickSkip();
     const st = player.state();
+    // A pause that did not come from the play button - a seek re-open honouring the viewer's paused
+    // intent, or the shell stopping the picture on its own - still owes the button its true glyph.
+    if (!st.playing) setPlayIcon();
     const now = performance.now();
     const position = Math.round(st.positionMs);
     if (trackedPosition && st.playing && (native || st.videoWidth > 0)) {
@@ -1015,6 +1062,16 @@ export function screen(ctx, identity) {
   // If the copy came back on its own while the question was still on screen, the question is moot.
   offs.push(player.on('healed', () => { center.hidden = true; asking = false; refreshStatus(); }));
   offs.push(player.on('stuck', (d) => drawStuck(d)));
+  /* One error UI. The failure card is a dialog mounted over the film through the app's modal system:
+     Back and Escape dismiss it the way every other dialog here is dismissed, and its buttons take the
+     ring while it is open. `errorDialog` remembers what is up so a second failure replaces it instead
+     of stacking a second card on the first. */
+  let errorDialog = null;
+  function closeErrorDialog() {
+    if (!errorDialog) return;
+    ctx.closeModals();
+    errorDialog = null;
+  }
   offs.push(player.on('error', (e) => {
     waitingForTap = e?.code === 'autoplay';
     root.classList.toggle('awaiting-play', waitingForTap);
@@ -1038,12 +1095,21 @@ export function screen(ctx, identity) {
     // to wait and re-ask the same address; only a copy that died after it began, or that this browser
     // cannot decode at all, is worth sending the viewer off to look for another.
     const waiting = !!(e && e.waiting);
-    // The television's unplayable panel: what the copy is doing, one line about why, and the four ways out
-    // as chips - Try again, Next copy, Quality, Back - with a sentence that says what the two middle ones
-    // are for. A wall of big buttons over the film reads as an alarm; this reads as a decision.
-    const box = el('div', { class: 'ply-panel' });
-    box.appendChild(el('div', { class: 'big',
-      text: waiting ? 'This copy is still being prepared' : 'This copy would not play' }));
+    /* The television's failure card, carried over as the app's own dialog: one centred card over a scrim,
+       mounted through ctx.mountModal so Back and Escape dismiss it the way every other dialog here is
+       dismissed, and so the ring belongs to it while it is open. One shape, one error UI - the status
+       line under the picture no longer repeats the news. The primary way out is Try again, focused,
+       exactly where the television focuses it. A live channel has no "another copy": it has another
+       channel, so its card offers what the television's card offers - Try again, Next channel, Back. */
+    const heading = waiting ? 'This copy is still being prepared'
+      : (isLiveFeed ? 'This channel is off the air' : 'This copy would not play');
+    closeErrorDialog();
+    center.hidden = true;
+    setStatus('', null);
+    const box = el('div', {
+      class: 'mbox ply-panel', role: 'dialog', 'aria-modal': 'true', 'aria-label': heading,
+    });
+    box.appendChild(el('div', { class: 'big', text: heading }));
     /* Which thing failed, named the way the television's card names it: for a channel, the number and name
        the viewer put into the remote; for a copy, the copy it was being watched in. A card that only says
        "cannot play" leaves the viewer guessing which of four things broke. */
@@ -1068,31 +1134,28 @@ export function screen(ctx, identity) {
     if (verdicts.length > 3) {
       box.appendChild(el('div', { class: 'why', text: `· and ${verdicts.length - 3} more this hub tried` }));
     }
-    // A live channel has no "another copy": it has another channel. The remote's left/right already zap,
-    // and the failure card must offer the same thing instead of sending the viewer to a source picker that
-    // does not exist on a live feed.
     if (isLiveFeed) {
       box.appendChild(el('div', { class: 'btns' },
-        chip('Next channel', true, () => ctx.zap(1)),
-        chip('Previous channel', false, () => ctx.zap(-1)),
-        chip('Back', false, () => ctx.back())));
-      center.appendChild(box);
-      setStatus('This channel is not answering', 'bad');
-      focus.focusDefault(box.querySelector('button'));
-      return;
+        chip('Try again', true, () => { closeErrorDialog(); player.retry(); }),
+        chip('Next channel', false, () => { closeErrorDialog(); ctx.zap(1); }),
+        chip('Back', false, () => { closeErrorDialog(); ctx.back(); })));
+    } else {
+      const again = chip('Try again', true, () => { closeErrorDialog(); player.retry(); });
+      const nextCopy = chip('Next copy', false, () => { closeErrorDialog(); void player.switchTo({ exclude: player.tried }); });
+      const qualityChip = chip('Quality', false, () => { closeErrorDialog(); openMenu('quality', qualityChip); });
+      const home = chip('Back', false, () => { closeErrorDialog(); ctx.back(); });
+      box.appendChild(el('div', { class: 'btns' }, again, nextCopy, qualityChip, home));
+      box.appendChild(el('div', { class: 'note',
+        text: 'Try again, or let the hub pick another copy with Next copy.' }));
     }
-    const again = chip('Try again', true, () => player.retry());
-    const nextCopy = chip('Next copy', false, () => player.switchTo({ exclude: player.tried })
-      .then(() => { center.hidden = true; }));
-    const quality = chip('Quality', false, () => { center.hidden = true; openMenu('quality', quality); });
-    const home = chip('Back', false, () => ctx.back());
-    box.appendChild(el('div', { class: 'btns' }, again, nextCopy, quality, home));
-    box.appendChild(el('div', { class: 'note',
-      text: 'Try again, or let the hub pick another copy with Next copy.' }));
-    center.appendChild(box);
-    // A copy still gathering its first bytes is not a failure, and a red status line says otherwise.
-    setStatus((e && e.message) || 'Playback failed', waiting ? 'wait' : 'bad');
-    focus.focusDefault(again);
+    errorDialog = ctx.mountModal(box, () => {
+      errorDialog = null;
+      // Whatever dismissed the card, the ring lands back on the transport instead of nowhere.
+      if (chromeVisible()) focus.focusDefault(btnPlay);
+    });
+    // Clicking the scrim away is the mouse's equivalent of the Back key.
+    errorDialog.addEventListener('click', (ev) => { if (ev.target === errorDialog) closeErrorDialog(); });
+    focus.focusDefault(box.querySelector('button'));
   }));
   offs.push(player.on('ended', () => {
     setPlayIcon();
@@ -1375,6 +1438,11 @@ export function screen(ctx, identity) {
     if (zapTimer) { clearTimeout(zapTimer); zapTimer = null; }
     if (ghostTimer) clearTimeout(ghostTimer);
     document.getElementById('video-host')?.classList.remove('fill', 'zoom');
+    if (btnFullscreen) document.removeEventListener('fullscreenchange', paintFullscreen);
+    // Leaving the player leaves fullscreen with it: the next screen is browsed, not projected.
+    if (document.fullscreenElement === document.body && document.exitFullscreen) {
+      void document.exitFullscreen().catch(() => {});
+    }
     player.stop();
     player.dispose();
     setFeatureVisible(false);
