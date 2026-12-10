@@ -3,7 +3,9 @@ const RANKED_TYPES = new Set(['movie', 'series', 'channel']);
 
 module.exports = {
   id: 'top10',
-  title: 'Top 10 in this house',
+  // The row ranks what THIS person watched: the store keeps one progress map per profile, so the
+  // title says whose ten it is instead of pretending the house shares one memory.
+  title: 'Top 10 you watched',
   // `rank` is a card kind both clients understand: the web drawer numbers the tiles (js/plugins.js
   // registerRow('top10')), and the native BrowseActivity adapter paints the numeral when row.card is
   // 'rank'. The item order IS the rank — position is the signal, on every surface.
