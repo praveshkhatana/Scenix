@@ -1,13 +1,9 @@
 {
   "version": 1,
-  "themes": ["ps5.json", "netflix.json", "glass.json", "dark.json", "kids.json", "midnight.json", "ember.json", "apple.json"],
+  "themes": ["dark.json", "ember.json", "apple.json", "ps5.json", "kids.json"],
   "layouts": [
-    "layout/home.ps5.json",
-    "layout/home.netflix.json",
     "layout/home.glass.json",
     "layout/home.kids.json",
-    "layout/detail.ps5.json",
-    "layout/detail.netflix.json",
     "layout/detail.glass.json",
     "layout/detail.kids.json",
     "layout/settings.glass.json",
