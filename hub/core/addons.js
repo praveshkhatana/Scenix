@@ -1859,6 +1859,16 @@ function remoteIdFor(identity, addonId) {
 }
 
 /**
+ * Percent-encode ONE url segment the way the reference protocol transports ids: every segment
+ * travels encoded (`:` -> %3A, `/` -> %2F), so an id that IS a full URL — tube catalogues publish
+ * video-page links — survives the round trip. Sent raw, an Express addon answers `Cannot GET` for
+ * exactly the ids its own catalogue handed us, and the title looks permanently dead.
+ */
+function seg(value) {
+  return encodeURIComponent(String(value == null ? '' : value));
+}
+
+/**
  * Whether this addon can say anything about this identity at all. Namespaces are shared only for
  * `imdb:` and `yt:`; a `<publisherId>:<id>` identity belongs to whoever published it, so a live
  * channel tile is never asked of a movie addon (that used to cost a pointless 404 per tile).
@@ -2038,12 +2048,13 @@ class External {
   }
 
   streamPath(identity) {
-    return this.url + '/stream/' + this.typeFor(identity) + '/' + remoteIdFor(identity, this.id) + '.json';
+    return this.url + '/stream/' + seg(this.typeFor(identity)) + '/'
+      + seg(remoteIdFor(identity, this.id)) + '.json';
   }
 
   metaPath(identity, type) {
-    return this.url + '/meta/' + (type || this.typeFor(identity)) + '/'
-      + remoteIdFor(identity, this.id) + '.json';
+    return this.url + '/meta/' + seg(type || this.typeFor(identity)) + '/'
+      + seg(remoteIdFor(identity, this.id)) + '.json';
   }
 
   /**
@@ -2102,7 +2113,7 @@ class External {
       }
     }
     const qs = parts.length ? parts.join('&') : 'default';
-    const url = this.url + '/catalog/' + cat.type + '/' + cat.remoteId + '/' + qs + '.json';
+    const url = this.url + '/catalog/' + seg(cat.type) + '/' + seg(cat.remoteId) + '/' + qs + '.json';
     const body = await this.fetchJson(url, { wait, staleOk: true, tag: this.id });
     const metas = body && Array.isArray(body.metas) ? body.metas : [];
     const items = metas.map((m) => this.toItem(m, cat.type)).filter(Boolean);
@@ -2303,7 +2314,7 @@ class External {
     // An explicitly numbered filename is required before any row from that answer can be considered.
     const remote = remoteIdFor(identity, this.id);
     const cacheTypes = /^imdb:tt\d+$/i.test(identity) ? ['series', 'movie'] : ['series'];
-    const paths = cacheTypes.map(type => this.url + '/stream/' + type + '/' + remote + '.json');
+    const paths = cacheTypes.map(type => this.url + '/stream/' + seg(type) + '/' + seg(remote) + '.json');
     if (episodeAddress && addressableBy(episodeAddress, this.id)) paths.unshift(this.streamPath(episodeAddress));
     const streams = paths.flatMap((url) => {
       const hit = this.cacheEntry(url);
@@ -2455,7 +2466,7 @@ class External {
     const rid = remoteIdFor(identity, this.id);
     const raw = [];
     for (const lang of langs) {
-      const url = this.url + '/subtitles/' + type + '/' + rid + '/' + lang + '.json';
+      const url = this.url + '/subtitles/' + seg(type) + '/' + seg(rid) + '/' + seg(lang) + '.json';
       const body = await this.fetchJson(url,
         { wait: true, staleOk: true, timeoutMs: META_WAIT_MS, tag: this.id, ok404: true });
       for (const s of (body && Array.isArray(body.subtitles) ? body.subtitles : [])) {

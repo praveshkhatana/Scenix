@@ -1484,8 +1484,11 @@ function titleMatches(title, q) {
  * `prefs` is the profile's resolved preferences (core/prefs.js), used to boost titles that
  * match the user's preferred audio language and region. See core/ranking.js.
  */
-/** Provider ids that name their own adultness ("onlyporn", "porn-tube", "xxxclub", "adult-*"). */
-const ADULT_PROVIDER_ID = /(?:^|[-:])(xxx|xnx|nsfw|porn|hentai|erotic|adult|sex)\w*/i;
+/** Provider ids that name their own adultness ("onlyporn", "porn-tube", "xxxclub", "adult-*").
+ * Containment, not a leading boundary: joined names like "onlyporn" hide the token behind a letter
+ * ("only"+"porn"), and a boundary check would miss exactly the addon this rule exists for. The token
+ * set is distinctive enough that ordinary addon ids do not collide with it. */
+const ADULT_PROVIDER_ID = /(xxx|xnx|nsfw|porn|hentai|erotic|adult|sex)/i;
 
 function searchLibrary(items, q, prefs, languageHeader = '') {
   const first = String(q || '').trim().toLowerCase().split(/\s+/)[0] || '';
