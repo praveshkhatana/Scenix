@@ -595,7 +595,11 @@
 :root[data-web-pack="curated"][data-theme="scenix-kids"] .feature-card:nth-child(1) { background: var(--theme-color-card-tint, var(--surface)); }
 :root[data-web-pack="curated"][data-theme="scenix-kids"] .feature-card:nth-child(1) .feature-wash { background: linear-gradient(180deg, var(--theme-color-modal-dim, var(--scrim)), transparent 48%, var(--theme-color-modal-dim, var(--scrim))); }
 :root[data-web-pack="curated"][data-theme="scenix-kids"] .feature-card:nth-child(2) .feature-wash { background: linear-gradient(90deg, var(--theme-color-hero-plate-l, var(--surface)) 0%, color-mix(in srgb, var(--theme-color-hero-plate-l, var(--surface)) 39%, transparent) 52%, transparent 92%); }
-:root[data-web-pack="curated"][data-theme="scenix-kids"] .feature-copy { top: calc(28px * var(--s)); left: calc(30px * var(--s)); color: var(--theme-color-ink-on-card, var(--ink1)); }
+/* The first feature card sits over arbitrary artwork, so its copy cannot borrow the dark canvas ink:
+   on a dark plate the dark-on-dark title vanished at 1920 (observed with an adult profile wearing the
+   kids pack). Light key ink over the dimmed wash reads on any plate; the second card keeps its light
+   plate wash and therefore its dark plate ink below. */
+:root[data-web-pack="curated"][data-theme="scenix-kids"] .feature-copy { top: calc(28px * var(--s)); left: calc(30px * var(--s)); color: var(--theme-color-key-ink, #fff); }
 :root[data-web-pack="curated"][data-theme="scenix-kids"] .feature-card:nth-child(2) .feature-copy { max-width: 55%; color: var(--theme-color-plate-ink, var(--ink)); }
 :root[data-web-pack="curated"][data-theme="scenix-kids"] .feature-meta { color: inherit; opacity: .82; }
 :root[data-web-pack="curated"][data-theme="scenix-kids"] .feature-play { left: calc(26px * var(--s)); bottom: calc(22px * var(--s)); color: var(--theme-color-key-ink, var(--ink1)); }
