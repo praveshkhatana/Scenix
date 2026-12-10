@@ -9,7 +9,8 @@
  *
  * An external addon is any service that speaks the community manifest protocol over plain JSON:
  *   GET /manifest.json
- *   GET /catalog/<type>/<id>/<extra>.json      extra = 'default' | 'search=…' | 'skip=…' | 'genre=…'
+ *   GET /catalog/<type>/<id>.json               no extras: the segment is omitted, as the reference client does
+ *   GET /catalog/<type>/<id>/<extra>.json       extra = 'search=…' | 'skip=…' | 'genre=…'
  *   GET /meta/<type>/<id>.json
  *   GET /stream/<type>/<id>.json               streams[] -> our sources[]
  *   GET /subtitles/<type>/<id>/<lang>.json     subtitles[] -> /app/v1/subs
@@ -2032,9 +2033,16 @@ class External {
       remoteId: c.id,
       // A catalog only answers ?search= if it says so (older manifests use a boolean flag). The
       // protocol spells an extra as { name, isRequired }; `key` was a guess that matched nothing.
+      // Older-generation manifests sometimes declare extras ONLY in the short form
+      // (extraRequired / extraSupported), so those names are folded in as well — dropping them
+      // silently steals search and genre capability from exactly those addons.
       extra: (Array.isArray(c.extra)
         ? c.extra.map((e) => (typeof e === 'string' ? e : e && (e.name || e.key)))
-        : c.extra || []).filter(Boolean).concat(body.search === true ? ['search'] : []),
+        : c.extra || []).filter(Boolean)
+        .concat(Array.isArray(c.extraSupported) ? c.extraSupported : [])
+        .concat(Array.isArray(c.extraRequired) ? c.extraRequired : [])
+        .filter(Boolean)
+        .concat(body.search === true ? ['search'] : []),
       // The values an addon will actually answer for, kept because it is the only honest list of what
       // genres exist here. A shelf that guesses a genre no addon publishes stays empty forever, and a
       // warm-up that hardcodes genres breaks the moment someone installs an addon with different ones.
@@ -2112,8 +2120,10 @@ class External {
         }
       }
     }
-    const qs = parts.length ? parts.join('&') : 'default';
-    const url = this.url + '/catalog/' + seg(cat.type) + '/' + seg(cat.remoteId) + '/' + qs + '.json';
+    // No extras means no extras SEGMENT: the reference client omits the path piece entirely, and a
+    // strict router 404s on a literal "default" placeholder.
+    const tail = parts.length ? '/' + parts.join('&') : '';
+    const url = this.url + '/catalog/' + seg(cat.type) + '/' + seg(cat.remoteId) + tail + '.json';
     const body = await this.fetchJson(url, { wait, staleOk: true, tag: this.id });
     const metas = body && Array.isArray(body.metas) ? body.metas : [];
     const items = metas.map((m) => this.toItem(m, cat.type)).filter(Boolean);
@@ -3138,8 +3148,8 @@ async function discoverAddons({ query = '', limit = MAX_DISCOVER } = {}) {
     await addon.ensureManifest();
     for (const cat of (addon.cats || []).filter((c) => c.type === 'addon')) {
       const searchable = (cat.extra || []).includes('search');
-      const qs = query && searchable ? 'search=' + encodeURIComponent(query) : 'default';
-      const url = addon.url + '/catalog/addon/' + cat.remoteId + '/' + qs + '.json';
+      const tail = query && searchable ? '/search=' + encodeURIComponent(query) : '';
+      const url = addon.url + '/catalog/addon/' + cat.remoteId + tail + '.json';
       asks.push(addon.fetchJson(url, { wait: true, staleOk: true, tag: addon.id })
         .then((body) => ({ addon, body }))
         .catch(() => ({ addon, body: null })));

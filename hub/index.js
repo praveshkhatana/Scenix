@@ -1547,12 +1547,15 @@ function genreWordMatch(it, words) {
   }));
 }
 
-/** A title that starts with the word beats a later match; a popular title beats an obscure one. */
+/** A title that starts with the word beats a later match; a popular title beats an obscure one.
+ * A whole-word genre hit earns a small rank contribution too, so a genuine genre query ("horror")
+ * outranks an incidental title match instead of losing to it. */
 function relevance(it, first, prefs, languageHeader = '') {
   const title = String(it.title || '').toLowerCase();
   const base = (title.startsWith(first) ? 4 : 0)
     + (it.inCinemas ? 1 : 0)
-    + Math.min(3, (Number(it.match) || 0) / 40);
+    + Math.min(3, (Number(it.match) || 0) / 40)
+    + (first && genreWordMatch(it, [first]) ? 1 : 0);
   // Language/region preference boost, scaled to sit within the existing relevance range
   // so it can tip close ties without overriding a strong title-match signal. Carrying the
   // request language header lets the same region fallback apply when the profile sets no
@@ -8205,8 +8208,12 @@ async function handle(req, res) {
         let cats = [];
         try {
           cats = (typeof p.catalogs === 'function' ? await p.catalogs() : []) || [];
-        } catch (e) { /* skip */ }
-        const adultProvider = ADULT_PROVIDER_ID.test(String(p.id || ''));
+        } catch (e) { log('SEARCH CATALOGS FAIL', p.id, e && e.message); }
+        // An addon can declare its adultness in its own manifest instead of relying on its id
+        // spelling: behaviorHints.adult seeds the same way an id that names itself does.
+        const adultProvider = ADULT_PROVIDER_ID.test(String(p.id || ''))
+          || Boolean(p.legacy && p.legacy.manifest && p.legacy.manifest.behaviorHints
+            && p.legacy.manifest.behaviorHints.adult);
         for (const c of cats) {
           if ((c.extra || []).includes('search')) {
             all.push(...(await ctx.catalog(p.id, c.id, { search: q }, SEARCH_BUDGET_MS)));
