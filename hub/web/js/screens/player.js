@@ -87,8 +87,13 @@ export function screen(ctx, identity) {
   // A hand-off that carries an episode window but not its label still has to say which episode is playing.
   const subtitle = el('div', { class: 'ps',
     text: spec.subtitle || (spec.season && spec.episode ? episodeLabel(spec.season, spec.episode) : '') });
-  const cert = maturityLabel(spec);
-  const advisories = Array.isArray(spec.advisories) ? spec.advisories : [];
+  // The certificate and its chip line render only on evidence: a rating tier guessed from the title is
+  // not a fact about the item. ratingEvidence travels with the hand-off (app.js) and arrives with the
+  // hub's meta answers; without it the player says nothing about maturity instead of inventing a warning.
+  const evidenced = (rec) => !!rec && !!rec.ratingEvidence
+    && Array.isArray(rec.advisories) && rec.advisories.length > 0;
+  const cert = evidenced(spec) ? maturityLabel(spec) : '';
+  const advisories = evidenced(spec) ? spec.advisories : [];
   // A channel says so beside its own name too, not only in the transport mark that fades with the bar —
   // the same habit as the native player's red LIVE badge. If the hub names the feed later (a deep link or
   // a zap played by identity), the target handler inserts this where a card's certificate sits.
@@ -119,11 +124,11 @@ export function screen(ctx, identity) {
     const cached = ((session.home && session.home.rows) || [])
       .flatMap((r) => r.items || [])
       .find((x) => x.identity === identity);
-    const fills = (rec) => !!rec && ((!spec.title && rec.title) || (!cert && !!maturityLabel(rec)));
+    const fills = (rec) => !!rec && ((!spec.title && rec.title) || (!cert && evidenced(rec)));
     const fill = (rec) => {
       if (!rec) return;
       if (!spec.title && rec.title) title.textContent = spec.title = rec.title;
-      if (!cert) {
+      if (!cert && evidenced(rec)) {
         const word = maturityLabel(rec);
         if (word) {
           const badge = content.querySelector('.pccert');

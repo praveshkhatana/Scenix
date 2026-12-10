@@ -118,6 +118,8 @@ const ctx = {
       logo: item.logo || '', poster: item.poster || '', backdrop: item.backdrop || '',
       maturity: item.maturity || '', minAge: item.minAge || 0,
       advisories: Array.isArray(item.advisories) ? item.advisories : [],
+      // The maturity badge and its chips render only on evidence; carry the flag so the hand-off keeps it.
+      ratingEvidence: !!item.ratingEvidence,
     }, opts || {});
     navigate('play', item.identity);
   },
