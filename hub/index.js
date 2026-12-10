@@ -940,6 +940,12 @@ function invalidateLibraryMemo() { sharedLib = { promise: null, at: 0 }; }
 
 function makeCtx(profile, metaBudget, languageHeader = '') {
   const memo = { metadata: new Map() };
+  /**
+   * The resume position a card is allowed to show. The record stays in the store even while the
+   * dark-red switch is closed, but a profile that turned the shelf off is not handed a way back
+   * into it: the resume chip, and with it the footprint, disappears from every surface at once.
+   */
+  function adultProgress(it) { return adultGate(ctx, it); }
   const ctx = {
     profile,
     store,
@@ -1074,7 +1080,7 @@ function makeCtx(profile, metaBudget, languageHeader = '') {
         // the one that starts. The tile's identity stays the show: rows, dedupe and Continue all depend
         // on that.
         if (item.type === 'series') {
-          item.progress = store.progressFor(ctx.profile.id, item.identity);
+          item.progress = adultProgress(item);
           item.inList = store.inList(ctx.profile.id, item.identity);
           const ep = episodeOf(item, requestedEpisode?.season, requestedEpisode?.episode);
           if (ep) item.streamId = episodeStreamId(item, ep);
@@ -1110,7 +1116,7 @@ function makeCtx(profile, metaBudget, languageHeader = '') {
       if (item) {
         return {
           ...item,
-          progress: store.progressFor(ctx.profile.id, item.identity),
+          progress: adultProgress(item),
           inList: store.inList(ctx.profile.id, item.identity),
         };
       }
@@ -1200,6 +1206,18 @@ function ruleDropBody(identity, drops) {
   };
 }
 
+/**
+ * The resume position a card may show. A tier-3 title whose dark-red switch is closed keeps its
+ * record in the store but shows no way back into it, so history, resume chips and Continue all
+ * forget it at once on every surface, on every client.
+ */
+function adultGate(ctx, it) {
+  if (!it) return null;
+  const open = Boolean((ctx.prefs && ctx.prefs.xxxEnabled) || (ctx.profile && ctx.profile.xxxEnabled));
+  if (!open && Number(ratings.know(String(it.identity), it).tier) === 3) return null;
+  return ctx.store.progressFor(ctx.profile.id, it.identity);
+}
+
 async function pipeline(items, ctx, drops, { prewarm = true, manageLive = false } = {}) {
   const deduped = merge.dedupe(items, registry.priorities);
   store.touchItems(deduped);
@@ -1239,7 +1257,7 @@ async function pipeline(items, ctx, drops, { prewarm = true, manageLive = false 
       }
     }
     if (!it) continue;
-    it.progress = ctx.store.progressFor(ctx.profile.id, it.identity);
+    it.progress = adultGate(ctx, it);
     // Whether THIS profile has saved it. One in-memory set lookup per item — every card, row and
     // detail page on every screen (app and browser) can then speak the truth about My List.
     it.inList = ctx.store.inList(ctx.profile.id, it.identity);
@@ -1513,10 +1531,11 @@ function titleMatches(title, q) {
  * match the user's preferred audio language and region. See core/ranking.js.
  */
 /** Provider ids that name their own adultness ("onlyporn", "porn-tube", "xxxclub", "adult-*").
- * Containment, not a leading boundary: joined names like "onlyporn" hide the token behind a letter
- * ("only"+"porn"), and a boundary check would miss exactly the addon this rule exists for. The token
- * set is distinctive enough that ordinary addon ids do not collide with it. */
-const ADULT_PROVIDER_ID = /(xxx|xnx|nsfw|porn|hentai|erotic|adult|sex)/i;
+ * The pattern lives in core/ratings.js because the addon list needs the same test: one source of
+ * truth, two readers. Containment, not a leading boundary: joined names like "onlyporn" hide the
+ * token behind a letter ("only"+"porn"), and a boundary check would miss exactly the addon this
+ * rule exists for. The token set is distinctive enough that ordinary addon ids do not collide. */
+const ADULT_PROVIDER_ID = ratings.ADULT_TOKEN_RE;
 
 function searchLibrary(items, q, prefs, languageHeader = '') {
   const first = String(q || '').trim().toLowerCase().split(/\s+/)[0] || '';
@@ -3086,6 +3105,19 @@ function codecFromName(name) {
   return null;
 }
 
+/** The codec a URL states, when neither a probe nor the release name did. Tube CDNs bake it into the
+ *  path ("-480p-av1.mp4", ".../hevc/..."), and for those copies the address is the only witness the
+ *  hub gets before the player opens it. Without it an AV1 copy sailed past the decoder gate with an
+ *  unstated codec and handed the TV a picture it cannot decode: sound, black screen. */
+function codecFromUrl(url) {
+  const u = String(url || '').toLowerCase();
+  if (/(?:^|[\/\-_.])(av0?1)(?:$|[\/\-_.])/ .test(u)) return 'av1';
+  if (/(?:^|[\/\-_.])(hevc|h265|x265)(?:$|[\/\-_.])/ .test(u)) return 'hevc';
+  if (/(?:^|[\/\-_.])(vp9|vp09)(?:$|[\/\-_.])/ .test(u)) return 'vp9';
+  if (/(?:^|[\/\-_.])(h264|avc1?)(?:$|[\/\-_.])/ .test(u)) return 'h264';
+  return null;
+}
+
 const LABEL_NOISE = new Set([
   '480p', '720p', '1080p', '1440p', '2160p', '4k', 'uhd', 'hdr', 'hdr10', 'sdr', 'dv', 'dolby',
   'vision', 'atmos', 'hindi', 'english', 'tamil', 'telugu', 'malayalam', 'kannada', 'bengali',
@@ -4074,7 +4106,7 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
   for (const s of sources) {
     if (!s || s.videoCodec) continue;
     const name = (s.probe && s.probe.fileName) || s.label || '';
-    const codec = codecFromName(name);
+    const codec = codecFromName(name) || codecFromUrl(s.url);
     if (codec) s.videoCodec = codec;
   }
   // What the engine knows about this copy already. Both the seat order and the fit arithmetic ask
@@ -9044,6 +9076,17 @@ async function handle(req, res) {
         if (patchPrefs[key]) patchPrefs[key] = { ...previous[key], ...patchPrefs[key] };
       }
       const saved = store.patchProfile(current.id, { prefs: { ...previous, ...patchPrefs } });
+      // Turning the shelf off ERASES this viewer's dark-red footprint instead of merely hiding it:
+      // the stored records are deleted, so no row, resume chip or history list can bring one back
+      // while the switch stays off. Turning it on again starts that history clean, which is the
+      // promise the switch makes to the person who tightens it.
+      if (patchPrefs.xxxEnabled === false && previous.xxxEnabled === true) {
+        const removed = store.purgeProgress(current.id, (identity) => {
+          const known = ratings.know(String(identity), itemCache.get(String(identity)) || { identity: String(identity) });
+          return Number(known && known.tier) === 3;
+        });
+        if (removed) log('PREFS ADULT PURGE', current.id, removed + ' records');
+      }
       return send(res, 200, {
         profile: current.id,
         prefs: toWire(prefs.resolve(saved || current)),

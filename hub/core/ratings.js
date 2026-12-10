@@ -169,7 +169,13 @@ const PRIVATE_DIR = /^(private|adult|xxx|18\+|explicit)\b/i; // a media/ folder 
 // Shelf vocabulary belongs here too: a profile that switched adult content on searching "milf" or
 // "fetish" intends adult material, and the widened floor keeps that intent for the whole result set
 // (non-adult profiles still drop everything the ceiling hides). \b-wrapped as before.
-const ADULT_QUERY = /(xxx|xnx|nsfw|hentai|erotic|erotica|blue film|18\+|adult|sex|porn)\b|(milf|fetish|hardcore|softcore|lesbian|gay|bisexual|anal|creampie|pussy|dick|fuck|blowjob|bondage|threesome|striptease|lingerie|orgasm|interracial|bareback|doggystyle|deepthroat)\b/i;
+// Two tests in one pattern, because queries and ids lie in different ways. Distinctive tokens are
+// matched by CONTAINMENT: people type brands glued together ("pornhub", "xxxclub"), and a boundary
+// there misses the word the query is literally made of. Common short words stay on a BOUNDARY:
+// "analysis" contains "anal" and "gallery" contains "gay", and neither is an adult query.
+const ADULT_CONTAIN = /(xxx|xnx|nsfw|porn|hentai|erotic|erotica|milf|fetish|hardcore|softcore|creampie|pussy|dick|fuck|blowjob|bondage|threesome|striptease|lingerie|orgasm|interracial|bareback|doggystyle|deepthroat|18\+)/i;
+const ADULT_BOUND = /\b(lesbian|gay|bisexual|anal|adult|sex|blue film)\b/i;
+const ADULT_QUERY = new RegExp(ADULT_CONTAIN.source + '|' + ADULT_BOUND.source, 'i');
 function isAdultQuery(q) { return ADULT_QUERY.test(String(q || '')); }
 
 /* ------------------------------------------------------------------ "unknown is safe, not scary"
@@ -822,6 +828,11 @@ function recomputeAll() {
 // host (which imports the registry, which imports the rules — a circle).
 let addonStamp = 0;
 let addonIds = [];
+/** Id tokens that name their own adultness. ONE pattern, two readers: the addon list below and the
+ *  provider-id check in the hub. Containment, not a leading boundary: joined names like "onlyporn"
+ *  hide the token behind a letter ("only"+"porn"), and a boundary check would miss exactly the addon
+ *  this exists for. The token set is distinctive enough that ordinary addon ids do not collide. */
+const ADULT_TOKEN_RE = /(xxx|xnx|nsfw|porn|hentai|erotic|adult|sex)/i;
 function adultAddonIds() {
   try {
     const st = fs.statSync(ADDONS_FILE);
@@ -829,7 +840,11 @@ function adultAddonIds() {
       addonStamp = st.mtimeMs;
       const list = JSON.parse(fs.readFileSync(ADDONS_FILE, 'utf8'));
       const arr = Array.isArray(list) ? list : (list && list.addons) || [];
-      addonIds = arr.filter((e) => e && e.adult === true).map((e) => String(e.id));
+      // An addon whose OWN id names adulthood is adult even when its stored record forgot the flag:
+      // the id is the publisher's certificate, and without it an unlabeled tube addon leaked its
+      // catalogue into profiles that keep the dark-red switch closed.
+      addonIds = arr.filter((e) => e && (e.adult === true || ADULT_TOKEN_RE.test(String(e.id || ''))))
+        .map((e) => String(e.id));
     }
     return addonIds;
   } catch (e) {
@@ -900,6 +915,16 @@ function know(identity, item, opts = {}) {
   if (!Array.isArray(opts.adultAddons)) opts = { ...opts, adultAddons: adultAddonIds() };
   const rec = peek(identity);
   const facts = rec ? scored(rec) : null;
+  // An identity minted by an addon whose own record names it adult is dark-red wherever it was found:
+  // the namespace is the certificate the addon itself published, so a metadata-only lookup that lost
+  // the genre tags cannot quietly demote it and a shielded profile stays shielded.
+  const ns = String(identity || '').split(':')[0];
+  if (Array.isArray(opts.adultAddons) && opts.adultAddons.indexOf(ns) >= 0) {
+    return {
+      tier: TIER3.tier, minAge: TIER3.minAge, maturity: (facts && facts.maturity) || null,
+      from: 'provider namespace', defaulted: false, record: rec,
+    };
+  }
   if (facts && !facts.unrated && facts.tier != null) {
     // A board answered. Strictest board wins, and nothing here guesses.
     return {
@@ -957,6 +982,7 @@ function status() {
 module.exports = {
   LADDER, UNRATED, TIER3, ADULT_GENRE, PRIVATE_DIR, YOUNG_GENRES, ADULT_HINT_GENRES, AGE_WORDS, BOARD_LETTERS,
   LADDER_VERSION,
+  ADULT_TOKEN_RE,
   lookup, lookupWithin, peek, know, heuristic, inferTier, status, ladderFor, imdbIdOf, adultAddonIds, isAdultQuery, ADULT_QUERY,
   scoreRecord, recomputeAll, ingest, unionRecord, flush: writeNow,
   SHARED_VOCAB, normCert, BOARD_SCOPE, HOME_BOARDS,

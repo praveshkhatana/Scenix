@@ -266,26 +266,36 @@ class Store {
     return { positionMs, durationMs, at: updatedAt };
   }
 
-  /** Rank recent, meaningful playback by distinct household viewers. Return only title identities. */
+  /**
+   * Rank recent, meaningful playback for ONE profile. A title watched on somebody else's profile does
+   * not climb this person's Top 10: the household shares the box, not each other's histories. A
+   * protected profile contributes only while it is viewing its own row, exactly as before.
+   */
   topWatchedIdentities(profileId, now = Date.now(), limit = 30) {
     const ranked = new Map();
-    for (const profile of this.profiles()) {
-      // A protected profile contributes only while that profile is viewing its own row.
-      if (String(profile.id) !== String(profileId) && profile.pinRequired) continue;
-      for (const [identity, entry] of Object.entries(this.progress[String(profile.id)] || {})) {
-        if (!entry) continue;
-        const at = lastWatchedAt(entry);
-        if (!Number.isFinite(at) || at <= 0 || at < now - TOP_WATCH_WINDOW_MS) continue;
-        const title = ranked.get(identity) || { identity, viewers: 0, latest: 0 };
-        title.viewers++;
-        title.latest = Math.max(title.latest, at);
-        ranked.set(identity, title);
-      }
+    for (const [identity, entry] of Object.entries(this.progress[String(profileId)] || {})) {
+      if (!entry) continue;
+      const at = lastWatchedAt(entry);
+      if (!Number.isFinite(at) || at <= 0 || at < now - TOP_WATCH_WINDOW_MS) continue;
+      ranked.set(identity, { identity, latest: at });
     }
     return [...ranked.values()]
-      .sort((a, b) => b.viewers - a.viewers || b.latest - a.latest || a.identity.localeCompare(b.identity))
+      .sort((a, b) => b.latest - a.latest || a.identity.localeCompare(b.identity))
       .slice(0, limit)
       .map(({ identity }) => identity);
+  }
+
+  /** Drop every stored record for one profile that `dropFn` refuses to keep, e.g. the dark-red
+   *  footprint a profile erased by turning its adult switch off. Returns how many went. */
+  purgeProgress(profileId, dropFn) {
+    const bucket = this.progress[String(profileId)];
+    if (!bucket || typeof dropFn !== 'function') return 0;
+    let removed = 0;
+    for (const identity of Object.keys(bucket)) {
+      if (dropFn(identity, bucket[identity])) { delete bucket[identity]; removed++; }
+    }
+    if (removed) this._markDirty('progress');
+    return removed;
   }
 
   /**
