@@ -68,6 +68,65 @@ function canPlayVideo(codec) {
   return list.includes(codecFamily(codec));
 }
 
+/*
+ * Whether an address answers with something a <video> element can open. The element reports every
+ * unusable body as the same bare code 4 with readyState 0, so the address is asked what it is before
+ * the element commits to it: one ranged GET, cancelled unread. Only a proven non-media body is
+ * refused — a timeout, a network error, or a cross-origin address this page may not read attaches
+ * anyway, because a <video src> owes no CORS favour and a cold copy simply holds the connection.
+ */
+// Ten seconds is generous for a same-origin header: the hub answered a buffered range in 5ms when
+// measured, so anything still silent after ten seconds is a cold hold the element should inherit,
+// not a verdict the probe gets to make.
+const PROBE_MEDIA_TIMEOUT_MS = 10000;
+const MEDIA_CT = /^(video\/|audio\/|application\/(ogg|octet-stream|mp4|quicktime|x-matroska|webm))/;
+const JUNK_CT = /^(text\/|application\/(json|xml|html|xhtml)\b)/;
+
+async function probeMedia(url) {
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), PROBE_MEDIA_TIMEOUT_MS);
+  let res = null;
+  try {
+    res = await fetch(url, { method: 'GET', headers: { range: 'bytes=0-0' }, cache: 'no-store', signal: ctl.signal });
+  } catch (e) {
+    clearTimeout(timer);
+    // Network, CORS, or our own timeout: unproven, not refused. The element takes it from here.
+    return { ok: true, unverified: true };
+  }
+  clearTimeout(timer);
+  const status = res.status;
+  const ct = String(res.headers.get('content-type') || '').trim().toLowerCase();
+  let warmHint = 0;
+  if (!res.ok || JUNK_CT.test(ct) || (ct && !MEDIA_CT.test(ct))) {
+    // Read the little body only when the answer is already suspect: a 503 from the hub carries its own
+    // retry hint, and a JSON or HTML body is the proof this is not media at all.
+    let warming = status === 503;
+    try {
+      const j = await res.clone().json();
+      if (j && typeof j === 'object') {
+        if (j.warming === true) warming = true;
+        const hint = Number(j.retryAfterMs);
+        if (Number.isFinite(hint) && hint > 0) warmHint = hint;
+        if (typeof j.error === 'string' && j.error) {
+          try { await res.body.cancel(); } catch (e2) { /* best-effort */ }
+          return { ok: false, status, contentType: ct, warming, retryAfterMs: warmHint, message: j.error };
+        }
+      }
+    } catch (e) { /* not JSON: the content type already told the story */ }
+    try { await res.body.cancel(); } catch (e) { /* cancelling is best-effort */ }
+    if (status === 503 || status === 502 || status === 504 || status === 429) {
+      return { ok: false, status, contentType: ct, warming: true, retryAfterMs: warmHint, message: 'The hub is not serving this copy yet' };
+    }
+    if (status === 404 || status === 410) return { ok: false, status, contentType: ct, message: 'This stream address is no longer served' };
+    if (JUNK_CT.test(ct) || (ct && !MEDIA_CT.test(ct))) {
+      return { ok: false, status, contentType: ct, message: 'The stream answered ' + (ct.split(';')[0] || ('HTTP ' + status)) + ', not media' };
+    }
+    return { ok: false, status, contentType: ct, message: 'The stream address answered ' + status };
+  }
+  try { await res.body.cancel(); } catch (e) { /* cancelling is best-effort */ }
+  return { ok: true, status, contentType: ct };
+}
+
 /* ------------------------------------------------------------------ events */
 
 function emitter() {
@@ -368,7 +427,6 @@ class VideoBackend {
   load(target, opts) {
     const url = this.channelSource(target);
     if (!url) { this.emit('error', { code: 'no-url', message: 'The hub gave no stream address' }); return; }
-    const v = this.video;
     const version = ++this.loadVersion;
     this.clearResumeSeek();
     this.everDecoded = false;
@@ -386,6 +444,49 @@ class VideoBackend {
       this.srcUrl = this.at(this.baseUrl, at);
       this.baseMs = at;
     } else if (at > 1) this.seekAfterLoad(at);
+    this.attach(version);
+  }
+
+  /**
+   * Put the address on the element only after proving it answers with media. Measured on a live play:
+   * the hub's buffer address answered while the copy was still warming, the element attached the body,
+   * parsed nothing, and reported the bare code 4 with readyState 0 — the same face as a codec this
+   * browser cannot draw, with neither able to tell the other apart. A probe that meets no media does
+   * not spend the seat on the element: it says so, and the retry it names re-asks the hub, because
+   * re-attaching the same address meets the same body.
+   */
+  async attach(version) {
+    const v = this.video;
+    /* A confirmed play answer can still meet a buffer that is not ready: the hub answers 503 while it
+       pre-buffers the first seconds. That is genuine warming, and warming gets patience — the hub's own
+       hint, honoured and capped at eight seconds, for up to twenty-four seconds of asking. Measured on
+       the live hub a pre-buffer reached thirteen megabytes in about twenty seconds, so a poll inside
+       this window attaches the moment the copy can carry the picture instead of carding the viewer.
+       A body that is provably not media is refused at once; a timeout or an address the page may not
+       read attaches anyway, because the element tolerates a cold hold and <video src> owes no CORS. */
+    const WARM_POLL_BUDGET_MS = 24000;
+    let verdict = await probeMedia(this.srcUrl);
+    const asked = Date.now();
+    while (!verdict.ok && verdict.warming && Date.now() - asked < WARM_POLL_BUDGET_MS) {
+      const hint = Number(verdict.retryAfterMs);
+      const wait = Number.isFinite(hint) && hint > 0 ? Math.min(8000, Math.max(500, hint)) : 2000;
+      await new Promise((r) => setTimeout(r, wait));
+      if (version !== this.loadVersion) return; // a newer load superseded this one while it waited
+      verdict = await probeMedia(this.srcUrl);
+    }
+    if (version !== this.loadVersion) return;
+    // The wait the element will be judged on starts when bytes were promised, not when the probe began.
+    this.srcAt = Date.now();
+    if (!verdict.ok) {
+      this.emit('error', {
+        code: verdict.warming ? 'warming' : 'non-media',
+        message: verdict.message,
+        waiting: true,
+        retryAfterMs: Number(verdict.retryAfterMs) || 0,
+        renegotiate: true,
+      });
+      return;
+    }
     v.src = this.srcUrl;
     v.load();
     this.play(version);
@@ -578,6 +679,9 @@ export function createPlayer() {
     if (name === 'error' && data?.code === 'autoplay') wanted = false;
     // Decode or transport failures can be a property of the copy. Try the hub's next copy at the
     // current playhead before interrupting the viewer with a source picker.
+    // A probe that met no media is the hub not being ready, not the copy refusing: the retry owed to
+    // the viewer asks the hub the same question again instead of re-attaching a stale address.
+    if (name === 'error' && data && data.renegotiate === true) needRenegotiate = true;
     if (name === 'error' && !swapping && wanted && backend.name === 'video'
         && ['2', '3', '4'].includes(data.code) && canSwitchAutomatically()) {
       automaticSwitches++;
@@ -606,6 +710,9 @@ export function createPlayer() {
   // True while the hub is choosing a copy. An "ended" that arrives in this window belongs to the copy we are
   // leaving, not the one arriving, and healing it would reload the wrong thing.
   let swapping = false;
+  // Set when a backend probe meets a body that is not media: the retry owed to the viewer re-asks the
+  // hub instead of re-attaching the address that already proved useless once.
+  let needRenegotiate = false;
   let disposed = false;
   let requestVersion = 0;
   let automaticSwitches = 0;
@@ -732,6 +839,12 @@ export function createPlayer() {
       // hub was still working. Only a warming answer consumes an ask — a terminal refusal breaks out
       // at once, unchanged.
       const PREPARE_TRIES = 14;
+      // Backoff seeded from the hub's own hint and doubled to an eight-second ceiling: measured on the
+      // live hub, a cold copy kept answering "warming" for over ninety seconds, and a fixed four-second
+      // cap spent all fourteen asks inside fifty-two of them while the hub was still working. The loop
+      // is entered per press, so every new press starts from the seed again — the backoff never outlives
+      // the answer that earned it.
+      let backoffMs = 0;
       for (let attempt = 0; attempt < PREPARE_TRIES; attempt++) {
         try {
           target = await fn(body);
@@ -743,8 +856,10 @@ export function createPlayer() {
             && (!e.body?.error || /prepar|^warming$/i.test(e.body.error)));
           if (waiting && attempt < PREPARE_TRIES - 1) {
             const hint = Number(e.body?.retryAfterMs);
-            const wait = Number.isFinite(hint) && hint > 0
-              ? Math.max(500, Math.min(4000, hint)) : 1500;
+            const seeded = Number.isFinite(hint) && hint > 0 ? Math.max(500, Math.min(8000, hint)) : 1500;
+            if (!backoffMs) backoffMs = seeded;
+            const wait = backoffMs;
+            backoffMs = Math.min(8000, backoffMs * 2);
             bus.emit('preparing', { attempt: attempt + 1, retryAfterMs: wait, reason: e.body && e.body.error });
             await new Promise((r) => setTimeout(r, wait));
             if (!isCurrent()) return null;
@@ -778,6 +893,20 @@ export function createPlayer() {
         });
         return null;
       }
+      /* A copy this browser has already told us it cannot draw is not a seat worth taking. Measured: an
+         H.265 copy answered the play with 200 and a buffer address, the element refused it with code 4
+         without reaching one frame, and the viewer got a failure card for a file the hub could have
+         swapped. Hand the exclusion back once and let the hub rank again; when nothing else exists the
+         copy is kept and the status line says plainly that only the TV app draws it. */
+      const pickedCodec = target.videoCodec || (target.picked && target.picked.videoCodec) || null;
+      if (!spec._codecSkipped && backend.name === 'video' && !(target.remux && target.remux.transcode)
+          && pickedCodec && !canPlayVideo(pickedCodec)) {
+        const ex = Array.isArray(spec.exclude) ? spec.exclude.slice() : [];
+        const sk = copyKey(target.picked);
+        if (sk && !ex.includes(sk)) ex.push(sk);
+        return c._negotiate(fn, Object.assign({}, spec, { exclude: ex, _codecSkipped: true }));
+      }
+
       c.target = target;
       const pickedKey = copyKey(target.picked);
       if (pickedKey && !c.tried.includes(pickedKey)) c.tried.push(pickedKey);
@@ -823,6 +952,14 @@ export function createPlayer() {
       // restart here; the only honest meaning of *try again* is to ask the hub the same question again,
       // and asking is cheap because the hub keeps working on that torrent in the background meanwhile.
       if (!c.target && c.session) { void c._negotiate(api.play, c.session); return; }
+      // The element met a body that was not media: the address went stale while the probe judged it, so
+      // the retry asks the hub afresh — re-attaching the same address meets the same body.
+      if (needRenegotiate && c.session) {
+        needRenegotiate = false;
+        bus.emit('retrying', {});
+        void c._negotiate(api.play, c.session);
+        return;
+      }
       if (backend.retry) backend.retry();
       else if (c.target) backend.load(c.target, { positionMs: c.state().positionMs });
       // The screen owns its own failure card; it clears when the re-ask starts producing anything.
@@ -1025,7 +1162,7 @@ export function createPlayer() {
 
   // A new copy is a clean slate: no reload has been spent on this one and no question has been asked about it.
   bus.on('error', () => { swapping = false; });
-  bus.on('target', () => { wanted = true; starving = false; stall.reset(); });
+  bus.on('target', () => { wanted = true; starving = false; needRenegotiate = false; stall.reset(); });
 
   stallWatch = setInterval(() => stall.tick(), 1000);
   return c;

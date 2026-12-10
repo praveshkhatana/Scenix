@@ -201,6 +201,64 @@ function engineStatus(hash, timeoutMs) {
     : enginePost('/torrents', { action: 'get', hash }, timeoutMs);
 }
 
+/*
+ * The engine's own list, answered from memory.
+ *
+ * Two callers ask what the engine holds right now: the ranking wants the residents it already carries
+ * ranked above strangers, and a press must not re-add a magnet the engine is already feeding. Measured
+ * on the household hub: a fresh engine answers the list in 0.18 s with 936 entries, and under the weight
+ * of re-pressed titles the same question hangs past 8 s — which is how a healthy engine got pronounced
+ * dead between two probes. So the list is asked at most once per LIST_CACHE_MS and every other question
+ * inside that window is answered from that one answer, whoever asked first paying the trip.
+ * GATEWAY_LIST_CACHE_MS tunes it; 45 s outlives any walk and dies before any engine outage matters.
+ */
+const LIST_CACHE_MS = Number(process.env.GATEWAY_LIST_CACHE_MS || 45e3);
+const listCache = { at: 0, entry: null, inFlight: null };
+
+/**
+ * The engine's list as a plain array of entries, or null when the engine did not answer in time.
+ * Concurrent callers share one in-flight question. A failed trip leaves the previous answer in place,
+ * aged, so the next caller tries again instead of being fed a stale certainty forever.
+ */
+async function engineEntries(timeoutMs) {
+  if (!ENGINE) return null;
+  const now = Date.now();
+  if (listCache.entry && now - listCache.at < LIST_CACHE_MS) return listCache.entry;
+  if (!listCache.inFlight) {
+    const to = timeoutMs || PROBE_TIMEOUT_MS * 2;
+    const run = (async () => {
+      // MatriX answers the question on POST /torrents; the current release moved it to GET /api/torrents.
+      const r = DIALECT === 'modern'
+        ? await engineGet('/api/torrents', to)
+        : await enginePost('/torrents', { action: 'list' }, to);
+      if (!r || !r.json) return null;
+      const arr = Array.isArray(r.json.torrents) ? r.json.torrents
+        : (Array.isArray(r.json) ? r.json : []);
+      listCache.at = Date.now();
+      listCache.entry = arr;
+      return arr;
+    })();
+    listCache.inFlight = run;
+    try {
+      return await run;
+    } finally {
+      if (listCache.inFlight === run) listCache.inFlight = null;
+    }
+  }
+  return listCache.inFlight;
+}
+
+/**
+ * Whether the engine's list says it already carries this torrent. False when the list did not answer:
+ * unknown never reads as "yes", because skipping an add on a guess is how a torrent that was never
+ * added ends up never played.
+ */
+async function engineHolds(hash) {
+  const arr = await engineEntries();
+  if (!arr) return false;
+  return arr.some((t) => String(t.hash || t.infoHash || '').toLowerCase() === String(hash).toLowerCase());
+}
+
 /**
  * What this engine already holds, in one shape regardless of dialect.
  *
@@ -209,15 +267,13 @@ function engineStatus(hash, timeoutMs) {
  * engine this question. Measured here: the hub queued nine dead copies of a title (peers=0, metadata never
  * arriving) while the very same TorrServer held another release of it at 409 peers, because nothing in the
  * play path consulted the engine about what it already knew. Exposed as `resident()` for the walk to rank
- * against; the hub decides, this only reports.
+ * against; the hub decides, this only reports. The question itself is answered from the short-lived memory
+ * in engineEntries: a ranking that runs per press and a press that re-runs per retry would otherwise spend
+ * a fresh list trip each, and the list is the slowest question an engine under load has.
  */
 async function resident(timeoutMs, episode) {
   if (!ENGINE) return [];
-  const r = DIALECT === 'modern'
-    ? await engineGet('/api/torrents', timeoutMs || PROBE_TIMEOUT_MS)
-    : await enginePost('/torrents', { action: 'list' }, timeoutMs || PROBE_TIMEOUT_MS);
-  const arr = (r && r.json && Array.isArray(r.json.torrents)) ? r.json.torrents
-    : (Array.isArray(r.json) ? r.json : []);
+  const arr = (await engineEntries(timeoutMs)) || [];
   return arr.map((t) => {
     const files = filesOf(t);
     const exactFile = episode ? pickFile(files, episode, true) : null;
@@ -491,7 +547,7 @@ function isCold(hash) {
   return c;
 }
 
-setInterval(() => {
+setInterval(async () => {
   const now = Date.now();
   // Both side-maps only ever get NEW entries: `prepared` grows one per title this box has ever
   // touched (six-hour TTLs are checked on read, never swept) and `cold` expires only if the same
@@ -504,7 +560,14 @@ setInterval(() => {
   for (const [h, c] of cold) if (c.until < now) cold.delete(h);
   for (const [hash, w] of warm) {
     if (w.until < now) { warm.delete(hash); continue; }
-    engineAdd(w.link, 3000);
+    // Why the re-add is conditional: a torrent the engine still lists is carried whether or not it is
+    // re-added, and the re-add of a carried torrent is its slowest question — measured holding the socket
+    // open for thirty against a four-millisecond get — repeated for every warm copy every two minutes,
+    // which is the storm the engine's growing list was measured under. The list says whether the engine
+    // still carries it; the read below is the activity that keeps it warm. An engine that did not answer
+    // the list gets the add exactly as before.
+    const held = await engineHolds(hash);
+    if (!held) engineAdd(w.link, 3000);
     // A viewer mid-film already has a reader on this torrent, and a second reader at offset 0 makes the
     // engine's sequential cache jump backwards — the player then starves at a point it had already
     // passed. Their own connection is the heartbeat, so `add` alone is enough while they watch.
@@ -665,6 +728,14 @@ async function prepareTorrent(source, hash, ckey, want, exact, pending) {
       }
     })();
   };
+  // Our memory of having asked is not the engine's memory of holding. Measured: the same magnets re-added
+  // every two minutes while the engine's list grew past nine hundred entries, and the re-add of a torrent
+  // the engine already carries is its slowest question — measured holding the socket open for thirty while
+  // `get` answered about it in four milliseconds. The engine's own list answers whether it still feeds this
+  // hash, so a re-press inside the cache window costs one memory lookup instead of an add. Only "no", or
+  // "the list did not answer", fires one: skipping on a guess is how a torrent never added ends up never
+  // played.
+  if (!known) known = await engineHolds(hash);
   if (!known) fireAdd();
 
   // The engine's clock, not the press's: this is where the metadata actually lands, and a Play press
@@ -1148,6 +1219,13 @@ function adoptEngine(url, kind, dialect) {
   DIALECT = kind ? nextDialect : 'matrix';
   ELIB = /^https:/i.test(ENGINE) ? https : http;
   ENGINE_KIND = kind;
+  if (changed) {
+    // The cached list belonged to the engine being replaced. Carrying it across the swap would let the
+    // next press skip an add this engine never agreed to, and the heartbeat would read a list somebody
+    // else answered.
+    listCache.at = 0;
+    listCache.entry = null;
+  }
   // A copy prepared against the old address cannot be played by the new one: the metadata the engine loaded
   // and the `/play/{hash}/{fileId}` URL both live in that process. Without this, the first press after a
   // switch reuses a prepared entry pointing at an engine that is gone, every read returns zero bytes, and

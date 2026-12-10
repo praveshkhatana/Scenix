@@ -981,6 +981,8 @@ export function screen(ctx, identity) {
   offs.push(player.on('ready', () => {
     if (!playingSince) playingSince = Date.now();
     autoMoves = 0;
+    // Metadata arrived: whatever card was up described a copy that is now answering, so it comes down.
+    closeErrorDialog();
     loadFill.style.width = '100%';
     armBufferNote();
     const st = player.state();
@@ -1115,7 +1117,13 @@ export function screen(ctx, identity) {
        nothing else to offer or the hops ran out. A waiting copy and a live feed keep their own cards. */
     if (!waiting && !isLiveFeed && autoMoves < 2 && Array.isArray(player.tried) && player.tried.length > 0) {
       autoMoves += 1;
-      setStatus('That copy refused to play - asking the hub for another one...', 'wait');
+      /* Naming the refusal when the copy's own codec says why: a viewer told "that copy refused" hunts
+         for a broken stream, and is told the truth instead — this decoder cannot draw it. */
+      const pk = (player.target && player.target.picked) || {};
+      const cc = (player.target && player.target.videoCodec) || pk.videoCodec || '';
+      setStatus(cc
+        ? `This browser cannot draw ${codecName(cc) || String(cc).toUpperCase()} - asking the hub for another copy...`
+        : 'That copy refused to play - asking the hub for another one...', 'wait');
       void player.switchTo({ exclude: player.tried });
       return;
     }

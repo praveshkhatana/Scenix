@@ -3558,6 +3558,60 @@ async function pickAndPlay(identity, profile, wanted, type, opts = {}) {
   return answer;
 }
 
+/*
+ * The warming memo — one honest "not ready yet", replayed instead of re-walked.
+ *
+ * Measured on the household hub: while a title was not ready, the player re-pressed /app/v1/play every
+ * retryAfterMs (observed at 1 s), and every press re-walked the title and re-asked the engine, so one
+ * warming answer became a storm of identical questions — part of what drove the engine's list to hang
+ * under load. The last warming answer per press shape is kept in memory and replayed for at least the
+ * retryAfterMs it advertised: the same body, the same honesty, zero engine seconds. Only `warming` is
+ * memorised, and only for the wait it asked for; a playable 200 or a 404 is a claim about the title
+ * rather than about time, so it clears the memo and the next press walks again.
+ */
+const warmingMemo = new Map();
+const WARMING_MEMO_MAX = 256;
+
+/**
+ * Everything about a press that can change its answer. positionMs and fast are deliberately out: they
+ * describe where the viewer is and how impatient they are, not which copies exist.
+ */
+function playMemoKey(body, profile) {
+  return JSON.stringify([
+    String(body.identity || ''), String(body.type || ''), String((profile && profile.id) || ''),
+    String(body.provider || ''),
+    body.source ? String(body.source.id || body.source.label || body.source.provider || '') : '',
+    body.season == null ? '' : String(body.season),
+    body.episode == null ? '' : String(body.episode),
+    String(body.container || ''),
+    Array.isArray(body.codecs) ? body.codecs.join(',') : String(body.codecs || ''),
+    String(body.quality || ''),
+    Array.isArray(body.exclude) ? body.exclude.join('|') : String(body.exclude || ''),
+    String(body.audio || ''), String(body.sub || ''),
+  ]);
+}
+
+function playMemoGet(key) {
+  const hit = warmingMemo.get(key);
+  if (!hit) return null;
+  if (Date.now() >= hit.until) { warmingMemo.delete(key); return null; }
+  return hit;
+}
+
+function playMemoSet(key, picked) {
+  const body = picked && picked.body;
+  const retry = Number(body && body.retryAfterMs) || 0;
+  if (picked && picked.status === 503 && body && body.warming && retry > 0) {
+    warmingMemo.set(key, { status: picked.status, body, until: Date.now() + retry });
+    while (warmingMemo.size > WARMING_MEMO_MAX) warmingMemo.delete(warmingMemo.keys().next().value);
+    log('PLAY WARMING MEMO', String(body.identity || ''), 'kept for ' + retry + 'ms');
+  } else {
+    // A definitive answer supersedes any earlier wait: the next press must walk again rather than
+    // replay a "not ready yet" the title has already outgrown.
+    warmingMemo.delete(key);
+  }
+}
+
 /**
  * Run the ranking over a gate's own rows, in this process, without touching anything outside it.
  *
@@ -4511,7 +4565,10 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
       recentEpisodeOpens.set(rotationKey, recent);
       while (recentEpisodeOpens.size > 256) recentEpisodeOpens.delete(recentEpisodeOpens.keys().next().value);
     }
-    gateway.prewarm(queue.filter((s) => s?.kind === 'torrent').map((s) => {
+    // Hand the walk queue over exactly as the walk will see it: prewarm already skips every seat that
+    // is not a torrent, and magnetOf answers null for them, so a filter here would only hide seats
+    // from the warm without changing what it warms.
+    gateway.prewarm(queue.map((s) => {
       const magnet = magnetOf(kept.streamId || identity, s);
       return magnet ? Object.assign({}, s, { url: magnet }) : s;
     }), ep ? { season: ep.season, episode: ep.episode } : null, {
@@ -5694,9 +5751,7 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
       if (m.bytes === 0) {
         deadMeasured = true;
         noteNoByte({ hash: r.hash, fileId: r.fileId }, m.ms);
-      } else if (m.ms >= 3000 && (m.windows || []).length >= 2) {
-        noteNoByte({ hash: r.hash, fileId: r.fileId }, m.ms);
-      }
+      } else if (m.ms >= 3000 && (m.windows || []).length >= 2) noteNoByte({ hash: r.hash, fileId: r.fileId }, m.ms);
       o.warming = true;
       o.measuredBytes = 0;
       o.neededMbps = Number.isFinite(needs) ? Number(needs.toFixed(2)) : null;
@@ -9145,6 +9200,12 @@ async function handle(req, res) {
         return got.error ? send(res, got.status || 400, { error: got.error })
           : send(res, 200, { seats: got.seats, order: got.order.map((s) => labelOf(s)) });
       }
+      // One honest "not ready yet" answered from memory for as long as it asked the player to wait:
+      // the player re-presses every retryAfterMs, and a re-walk per press is what turned one warming
+      // title into a storm of identical questions against the engine. See the warming memo above.
+      const memoKey = playMemoKey(body, profile);
+      const memo = playMemoGet(memoKey);
+      if (memo) return send(res, memo.status, memo.body);
       const picked = await pickAndPlay(body.identity, profile,
         body.source || (body.provider ? { provider: body.provider } : null), body.type,
         { exclude: body.exclude, reprobe: body.reprobe === true, clientOrigin: origin(req),
@@ -9166,6 +9227,7 @@ async function handle(req, res) {
           // sheet is pinned to. Stored per title on the hub, so it survives an app restart and needs no
           // second copy of the ladder on either client. `auto` clears it.
           quality: body.quality });
+      playMemoSet(memoKey, picked);
       return send(res, picked.status, picked.body);
     }
 

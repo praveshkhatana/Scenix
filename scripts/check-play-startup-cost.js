@@ -40,10 +40,30 @@ const server = http.createServer((req, res) => {
   req.on('data', (c) => { body += c; });
   req.on('end', async () => {
     if (req.method !== 'POST') { // the hub checks the engine is alive with one GET /
+      // A MatriX-era engine has no /api routes at all. Answering them with the hello JSON taught the
+      // hub's dialect probe that this was a modern REST engine, so every add and every poll was
+      // rerouted through /api/* where nothing below listens -- and the warm timed out with no file
+      // list. 404 is what the real engine answers for those paths, and the probe needs exactly that
+      // to keep the matrix dialect on a matrix engine.
+      if (req.url.startsWith('/api/')) {
+        res.writeHead(404, { 'content-type': 'application/json' });
+        return res.end('{}');
+      }
       res.writeHead(200, { 'content-type': 'application/json' });
       return res.end('{"version":"fake-torrserver"}');
     }
     const q = JSON.parse(body || '{}');
+    if (q.action === 'list') {
+      // The real MatriX engine answers {action:'list'} with 200 + JSON, and the hub probes with it to
+      // tell engines apart. An unknown action used to fall through to a 400, which the probe reads as
+      // "not a matrix engine at all". Answer with the hashes this fake has been told about: an empty
+      // engine answers an empty list, never a rejection of the question itself.
+      const entries = Object.keys(engine.seen || {}).map((h) => ({
+        hash: h, name: 'fake-torrent', torrent_size: 500e6, total_peers: 12, stat_string: 'Torrent working',
+      }));
+      res.writeHead(200, { 'content-type': 'application/json' });
+      return res.end(JSON.stringify(entries));
+    }
     if (q.action === 'get' && engine.hang.has(String(q.hash || ''))) {
       // Busy engine: the question is accepted and nothing comes back. The hub may hang up; this
       // server simply never answers, which is what a stalled TorrServer looks like from the outside.
