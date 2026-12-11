@@ -715,6 +715,12 @@ body.native-live, html.native-live { background: transparent; }
 .trk .buf { position: absolute; inset: 0; transform-origin: left center; transform: scaleX(0); background: rgba(255, 255, 255, .45); border-radius: inherit; }
 .trk .pl { position: absolute; inset: 0; transform-origin: left center; transform: scaleX(0); background: var(--brand); border-radius: inherit; }
 .trk .kn { position: absolute; top: 50%; width: calc(22px * var(--s)); height: calc(22px * var(--s)); border-radius: 50%; background: #fff; transform: translate(-50%, -50%); box-shadow: 0 0 0 calc(4px * var(--s)) color-mix(in srgb, var(--brand) 85%, transparent); }
+/* The minute-mark layer: hairlines at every twenty minutes, a wider brighter one on every hour. It
+   rides above the fills and below the knob, takes no pointer, and is only ever drawn for a title that
+   has a real length. The whites sit on the track's own translucent base, so every theme reads them. */
+.trk .tk { position: absolute; inset: 0; pointer-events: none; }
+.trk .tk i { position: absolute; top: 0; bottom: 0; width: calc(2px * var(--s)); border-radius: calc(1px * var(--s)); background: rgba(255, 255, 255, .38); transform: translateX(-50%); }
+.trk .tk i.maj { width: calc(3px * var(--s)); background: rgba(255, 255, 255, .72); }
 .trk.foc { box-shadow: 0 0 0 var(--ring-w) var(--focus-ring); }
 .times { display: flex; justify-content: space-between; color: var(--ink1); font-size: calc(19px * var(--s)); margin: calc(12px * var(--s)) 0 calc(22px * var(--s)); }
 .ctl { display: flex; align-items: center; gap: calc(10px * var(--s)); flex-wrap: wrap; }
@@ -819,6 +825,12 @@ body.native-live, html.native-live { background: transparent; }
   border-radius: var(--theme-radius-list-item, var(--r-panel)); font-size: var(--t-panel-row);
 }
 .panel .prow .sub { display: block; font-size: var(--t-panel-note); color: var(--ink2); margin-top: calc(2px * var(--s)); }
+/* The swarm count on a quality row, coloured by how much of the copy is alive: the match green when it
+   is well shared, the warning amber on a handful, the muted ink when nobody has it right now. Every
+   token is repacked per theme, so all three stay legible on the panel's dark scrim in any pack. */
+.panel .prow .sub .seeds-strong { color: var(--match); font-weight: 700; }
+.panel .prow .sub .seeds-few { color: var(--warn); font-weight: 700; }
+.panel .prow .sub .seeds-none { color: var(--ink3); }
 .panel .prow .val { margin-left: auto; color: var(--kids); font-weight: 700; font-size: var(--t-panel-note); flex: none; }
 .panel .prow.on { background: rgba(255, 255, 255, .14); }
 .panel .prow.on .lbl::before { content: ""; }
@@ -1581,9 +1593,9 @@ body.kids .card.foc { box-shadow: 0 0 0 var(--ring-w) var(--focus-ring), 0 0 0 c
   background: #fff; transition: transform 160ms ease;
 }
 .sw.on i { transform: translateX(calc(32px * var(--s))); background: var(--on-brand); }
-.chg .sw, .chrow .sw { width: calc(46px * var(--s)); height: calc(24px * var(--s)); }
-.chg .sw i, .chrow .sw i { top: calc(3px * var(--s)); left: calc(3px * var(--s)); width: calc(18px * var(--s)); height: calc(18px * var(--s)); }
-.chg .sw.on i, .chrow .sw.on i { transform: translateX(calc(22px * var(--s))); background: var(--on-brand); }
+.chg .sw { width: calc(46px * var(--s)); height: calc(24px * var(--s)); }
+.chg .sw i { top: calc(3px * var(--s)); left: calc(3px * var(--s)); width: calc(18px * var(--s)); height: calc(18px * var(--s)); }
+.chg .sw.on i { transform: translateX(calc(22px * var(--s))); background: var(--on-brand); }
 
 .search-empty {
   min-height: calc(360px * var(--s)); display: flex; flex-direction: column; justify-content: center;

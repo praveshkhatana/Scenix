@@ -148,12 +148,16 @@ export function screen(ctx, identity) {
 
   const buf = el('i', { class: 'buf' });
   const fill = el('i', { class: 'pl' });
+  // A decorative layer of minute marks, drawn once per duration: a faint tick every twenty minutes and
+  // a stronger one on every hour. It sits above the fills and below the knob, never takes a pointer,
+  // and empties whenever the title has no length — a live channel has nothing to mark.
+  const ticks = el('i', { class: 'tk', 'aria-hidden': 'true' });
   const knob = el('i', { class: 'kn' });
   const trk = themeSlot(root, 'timeline', el('div', {
     class: 'trk', role: 'slider', 'aria-label': 'Seek',
     'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-valuenow': 0,
     dataset: { component: 'molecule.seek-bar' },
-  }, buf, fill, knob));
+  }, buf, fill, ticks, knob));
   const tLeft = el('span', { text: '0:00' });
   const tRight = el('span', { text: '' });
   const pbtn = (name, cls, label, press, ico = name) => {
@@ -578,6 +582,21 @@ export function screen(ctx, identity) {
 
   let live = false;   // a channel has no position to scrub to
 
+  /* The minute-mark layer: a faint tick every twenty minutes and a stronger one on every hour. It is
+     redrawn only when the duration changes, so the per-frame redraw never touches it, and marks stop
+     before the end of the track — the last stretch of an hour does not earn a tick of its own. */
+  let tickFor = -1;
+  function drawTicks(total) {
+    ticks.textContent = '';
+    const step = 20 * 60 * 1000;
+    for (let t = step; t < total; t += step) {
+      const mark = el('i');
+      if (t % 3600000 === 0) mark.className = 'maj';
+      mark.style.left = `${((t / total) * 100).toFixed(3)}%`;
+      ticks.appendChild(mark);
+    }
+  }
+
   function drawPosition() {
     const st = player.state();
     const total = Number(st.durationMs) || 0;
@@ -591,6 +610,8 @@ export function screen(ctx, identity) {
       fill.style.transform = 'scaleX(0)';
       buf.style.transform = 'scaleX(1)';
       knob.style.left = '0%';
+      // No length, no marks: the layer empties and stays empty for as long as the feed has no duration.
+      if (tickFor !== 0) { ticks.textContent = ''; tickFor = 0; }
       /* A film or an episode whose length the hub has not measured yet is not live — it has simply not
          started, and a torrent being probed can take a dozen seconds. Saying "Live" there sends a person
          looking for a broadcast that is not happening. A real channel has no line at all: the marker above
@@ -599,6 +620,7 @@ export function screen(ctx, identity) {
       tRight.textContent = '';
       return;
     }
+    if (total !== tickFor) { drawTicks(total); tickFor = total; }
     const p = Math.max(0, Math.min(1, pos / total));
     fill.style.transform = `scaleX(${p})`;
     buf.style.transform = `scaleX(${Math.max(0, Math.min(1, buffered / total))})`;
@@ -727,8 +749,11 @@ export function screen(ctx, identity) {
    * current value right-aligned (the sheet), and `chev` says the row opens something rather than choosing.
    */
   function row(label, sub, on, fn, opts = {}) {
+    // `sub` is normally a plain string; a quality row hands it a composed node so part of the note can
+    // carry its own colour. Either way it sits in the same `.sub` slot, so focus and layout do not move.
+    const subEl = sub instanceof Node ? sub : (sub ? el('span', { class: 'sub', text: sub }) : null);
     const b = el('button', { class: `prow${on ? ' on' : ''}`, type: 'button', onclick: () => fn() },
-      el('span', { class: 'lbl' }, el('span', { text: label }), sub ? el('span', { class: 'sub', text: sub }) : null));
+      el('span', { class: 'lbl' }, el('span', { text: label }), subEl));
     if (opts.val) b.appendChild(el('span', { class: 'val', text: opts.val }));
     else if (on) b.appendChild(el('span', { class: 'val tick' }, icon('check')));
     if (opts.chev) b.appendChild(el('span', { class: 'chev' }, icon('chevRight')));
@@ -887,13 +912,28 @@ export function screen(ctx, identity) {
         // viewer may want to gamble - but it is dimmed and labelled, because pretending it is as good as the
         // others is how someone ends up re-choosing the broken link five times in a row.
         const bad = player.isFailed(s);
+        // Dead or empty marks from the hub, when it sends them: the copy stays selectable, dimmed and
+        // named. Absent marks say nothing - silence is not a verdict.
+        const dead = s.dead === true || s.empty === true;
         const bits = [s.provider, s.quality && qualityWord(s.quality), s.sizeBytes ? fmtSize(s.sizeBytes) : null,
-          s.seeders != null ? `${s.seeders} seeding` : null, bad ? 'stalled here before' : null].filter(Boolean).join(' · ');
-        const r = row(s.label || s.quality || 'copy', bits,
+          s.mislabeled === true ? 'may be a different title' : null,
+          bad ? 'stalled here before' : null, dead ? 'not answering' : null].filter(Boolean);
+        // The swarm count is its own coloured fragment: the match green on a well-shared copy, the
+        // warning amber on a handful, the muted ink on none. A missing count renders nothing at all.
+        const n = Number(s.seeders);
+        const hasSeeds = s.seeders != null && Number.isFinite(n);
+        const seedCls = n >= 5 ? 'seeds-strong' : (n >= 1 ? 'seeds-few' : 'seeds-none');
+        let sub = null;
+        if (bits.length || hasSeeds) {
+          sub = el('span', { class: 'sub' });
+          if (bits.length) sub.appendChild(document.createTextNode(bits.join(' · ') + (hasSeeds ? ' · ' : '')));
+          if (hasSeeds) sub.appendChild(el('span', { class: `seeds ${seedCls}`, text: `${n} seeds` }));
+        }
+        const r = row(s.label || s.quality || 'copy', sub,
           !!(player.target && player.target.picked && String(player.target.picked.id) === String(s.id)),
           () => { player.pinned = true; player.setQuality(s.id).then(() => { paintChips(); menuDone(); refreshStatus(); },
             () => { panel.appendChild(el('div', { class: 'note', text: 'That copy could not be opened. The hub kept the one that works.' })); }); });
-        if (bad) r.classList.add('dim');
+        if (bad || dead) r.classList.add('dim');
         panel.appendChild(r);
       }
       panel.appendChild(el('div', { class: 'note', text: 'Switching quality re-opens the title from the new copy, a few seconds in.' }));

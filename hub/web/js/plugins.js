@@ -316,8 +316,9 @@ function card(item, ctx, { art: artSrc, ratio, rank, progress, extra } = {}) {
   // frame from the film. The name sits on the art itself, hidden until the tile is focused (always on
   // for a ranked tile), so a viewer can read what they are pointing at without a caption below the rail.
   // When the hub knows the title's own lettering, that logo is drawn instead of the typed name; a broken
-  // image removes itself and the typed title comes back.
-  if (item.logo) {
+  // image removes itself and the typed title comes back. The overlay never doubles the art: a portrait
+  // tile that fell back to its logo already draws the lettering as the picture itself.
+  if (item.logo && artSrc !== item.logo) {
     const logo = el('img', { class: 'clogo', src: item.logo, alt: item.title || '', loading: 'lazy', decoding: 'async' });
     logo.addEventListener('error', () => { logo.remove(); a.classList.remove('has-logo'); });
     a.classList.add('has-logo');
@@ -359,11 +360,17 @@ registerCard('continue', (item, ctx) => {
   });
 });
 
-/* 2:3 poster — the default shelf shape, and the fallback for anything the hub invents later. */
+/* 2:3 poster — the default shelf shape, and the fallback for anything the hub invents later.
+   The art priority matches the console's own ruling: a wide tile leads with the backdrop; a
+   portrait tile leads with the poster, and a portrait tile with no poster puts the title's own
+   lettering on the plate before a stretched backdrop does. */
 registerCard('poster', (item, ctx) => {
   const landscape = !ctx.usePosterArt && ctx.row && ctx.row.id !== 'search' &&
     token('pack', 'rows', 'poster') === 'landscape';
-  return card(item, ctx, { art: (landscape && item.backdrop) || item.poster || item.backdrop });
+  const art = landscape
+    ? (item.backdrop || item.poster)
+    : (item.poster || item.logo || item.backdrop);
+  return card(item, ctx, { art });
 });
 
 /* The billboard's own row. If a hub ever renders `hero` as a shelf it reads as a wide still, not a

@@ -4,8 +4,9 @@
  * Movies and Series used to route to the search screen pre-loaded with their hub row: a heading, a text
  * field, and one long grid — the layout for typing, standing in for the layout for browsing. Netflix opens
  * a category as rails you walk. The hub already ships each section as one flat row (/app/v1/row/movies);
- * this page splits that same payload by its own genre tags into shelves. No new endpoint, nothing invented:
- * every rail is titles the hub actually delivered, grouped by metadata it already sent.
+ * this page splits that same payload into shelves: by genre, by the mood wording the hub's own shelf
+ * already uses, and a closing rail that carries whatever no other rail took. No new endpoint, nothing
+ * invented: every rail is titles the hub actually delivered, grouped by metadata it already sent.
  */
 
 import { api } from '/ui/js/api.js';
@@ -75,8 +76,8 @@ export function screen(ctx, arg) {
     if (!items.length) return;
 
     // Group once by the genre tags the hub already carries, and keep only genres this section has real
-    // depth in — three Action titles is not an Action shelf. Titles with no genre still ride the rails
-    // of the genres they do have; a shelf below four names would just repeat the poster wall.
+    // depth in — three Action titles is not an Action shelf. A shelf below four names would just repeat
+    // the poster wall; the closing rail below catches everything the kept shelves leave out.
     const byGenre = new Map();
     for (const it of items) {
       for (const g of (it.genres || [])) {
@@ -90,15 +91,67 @@ export function screen(ctx, arg) {
       .sort((a, b) => b[1].length - a[1].length)
       .slice(0, GENRE_SHELVES);
 
+    // The same genre tags, named the way the hub's own mood shelf names them — the wording already ships
+    // from rows/moodboard.js, so no phrase here is invented on this page. At most two mood rails, so a
+    // catalogue does not grow a second rail beside every genre rail it already has.
+    const moodWords = [
+      ['comedy', 'In the mood for a laugh'],
+      ['action', 'In the mood for action'],
+      ['mystery', 'A mystery to get lost in'],
+      ['thriller', 'In the mood for suspense'],
+      ['romance', 'In the mood for romance'],
+      ['sci-fi', 'Explore more sci-fi'],
+    ];
+    const moodHit = (genre, word) => {
+      const g = String(genre || '').toLowerCase();
+      return !!g && (g === word || g.includes(word) || word.includes(g));
+    };
+
+    /* Identities a rail has taken responsibility for. A rail carrying a search word reaches its
+       overflow through the header, so its whole list counts as carried; a rail without one only
+       carries the titles it visibly shows, and the rest fall to the closing rail. */
+    const carried = new Set();
+    const carry = (list, whole) => {
+      for (const it of whole ? list : list.slice(0, PER_SHELF)) carried.add(it.identity);
+    };
+
     let index = 0;
     const added = items.filter((it) => it.addedAt).sort((a, b) => Number(b.addedAt) - Number(a.addedAt));
     if (added.length >= 4) {
       buildRow({ id: `${kind}-recent`, title: `New on ${label}`, card: 'poster',
         items: added.slice(0, PER_SHELF), total: added.length }, index++);
+      carry(added, false);
+    }
+    // The hub's own cinema flag, when the payload carries one: a rail of what is still on the big
+    // screen. A payload without the flag simply never grows this rail.
+    const cinemas = items.filter((it) => it.inCinemas === true);
+    if (cinemas.length >= 4) {
+      buildRow({ id: `${kind}-cinemas`, title: 'In cinemas', card: 'poster',
+        items: cinemas.slice(0, PER_SHELF), total: cinemas.length }, index++);
+      carry(cinemas, false);
     }
     for (const [g, list] of genres) {
       buildRow({ id: `${kind}-${g}`, q: g, title: g, card: 'poster',
         items: list.slice(0, PER_SHELF), total: list.length }, index++);
+      carry(list, true);
+    }
+    const moodHits = [];
+    for (const [word, phrase] of moodWords) {
+      const hits = items.filter((it) => (it.genres || []).some((g) => moodHit(g, word)));
+      if (hits.length >= 4) moodHits.push([word, phrase, hits]);
+    }
+    moodHits.sort((a, b) => b[2].length - a[2].length);
+    for (const [word, phrase, hits] of moodHits.slice(0, 2)) {
+      buildRow({ id: `${kind}-mood-${word}`, title: phrase, card: 'poster',
+        items: hits.slice(0, PER_SHELF), total: hits.length }, index++);
+      carry(hits, false);
+    }
+    // The closing rail: titles that landed in none of the rails above — no genre tags at all, or tags
+    // too thin for a shelf of their own. Fewer than a shelf deserves, but not invisible.
+    const left = items.filter((it) => !carried.has(it.identity));
+    if (left.length) {
+      buildRow({ id: `${kind}-more`, title: kind === 'series' ? 'More shows' : 'More titles',
+        card: 'poster', items: left.slice(0, PER_SHELF), total: left.length }, index++);
     }
     root.__defaultFocus = () => shelves.querySelector('.card') || head.querySelector('h1');
   }
