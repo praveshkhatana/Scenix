@@ -1263,10 +1263,14 @@ async function boot() {
      back, the swipe-back gesture landing on the picker entry the gate pushed into history. `setProfile`
      already remembers who chose (localStorage `scenix.profile`); this is where that memory is honoured,
      so a reload resumes the person instead of pushing them back through the row of faces. A profile that
-     asks for a PIN is deliberately not restored: the gate stays in front of a locked person. */
+     asks for a PIN is deliberately not restored: the gate stays in front of a locked person — but the
+     walk back to the row of faces is not repeated for them either: the pad opens for that person below,
+     and one entry finishes the reload. */
+  let autoUnlock = null;
   if (!wanted && !state.session.profile) {
     const remembered = state.profileById(state.lastProfileId());
     if (remembered && !state.isLocked(remembered)) await setProfile(remembered);
+    else if (remembered) autoUnlock = remembered;
   }
   const gated = route.name === 'home' || GATE_SCREENS.indexOf(route.name) >= 0;
   const needsProfilePicker = gated && !state.session.profile && !wanted;
@@ -1277,7 +1281,14 @@ async function boot() {
   if (needsProfilePicker) await navigate('profiles');
 
   await hideBoot();
-  if (needsProfilePicker) return;
+  if (needsProfilePicker) {
+    /* The reload landed on the gate with the person already remembered. Their PIN pad opens over the
+       row instead of the viewer having to find the face and type the digits again; a refusal or a
+       dismissal leaves the row as it was, and the viewer chooses from it. Once the gate is passed the
+       row was only the staging ground for it — step off onto the route the reload was resuming. */
+    if (!autoUnlock || !await unlock(autoUnlock)) return;
+    routeStack.pop();
+  }
 
   if (wanted && !state.session.profile) {
     const p = state.profileById(wanted);

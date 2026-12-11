@@ -1115,10 +1115,19 @@ export function createPlayer() {
      is connect that rule to the real playhead and to the hub's way of re-opening a copy it already chose. */
   bus.on('buffering', (d) => { starving = !!(d && d.buffering); });
 
+  /* A projection — the page filling the screen, or the element's own player taking the picture — can
+     park the inline clock without the stream dying, and a heal spent mid-projection re-opens the
+     address underneath it, so the picture then resumes from whatever the element still holds. While
+     the projection is up the rule is held quiet; a genuine freeze is healed the moment the page owns
+     the picture again. */
+  const projected = () => !!(document.fullscreenElement || document.webkitFullscreenElement);
   stall = createWatchdog({
     // Starving while still wanted counts as playing: that is the situation worth healing. A deliberate pause
     // does not, and neither does a title that has finished.
-    state: () => Object.assign({}, c.state(), { playing: !!c.state().playing || (wanted && starving) }),
+    state: () => {
+      const live = !!c.state().playing || (wanted && starving);
+      return Object.assign({}, c.state(), { playing: live && !projected() });
+    },
     heal: () => {
       // One silent heal per copy per film, and what it spends itself on matters. A copy the hub has
       // watched fail to carry its own bitrate does not get better by being reopened — the hub says so in

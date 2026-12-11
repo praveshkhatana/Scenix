@@ -40,7 +40,16 @@ export function screen(ctx) {
   if (!refreshed) {
     refreshed = true;
     refreshProfiles()
-      .then(() => { if (location.hash.startsWith('#/profiles')) ctx.reload(); })
+      .then(() => {
+        /* The answer can land late — after the viewer has already chosen, or with the PIN pad open
+           over this screen. Remounting then tears the pad down mid-digit and reads as the page
+           refreshing itself, so it repaints only while the row is still what is on screen and nothing
+           is open over it. The fresh list is in the session either way; the next door opening paints
+           it. */
+        if (!location.hash.startsWith('#/profiles')) return;
+        if (document.querySelector('#layer .modal')) return;
+        ctx.reload();
+      })
       .catch(() => {});
   }
   const wrap = el('div', { class: 'screen pwrap' });

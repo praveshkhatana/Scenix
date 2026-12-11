@@ -228,17 +228,24 @@ export function screen(ctx, identity) {
      mobile. The television has no fullscreen key to match - its key dispatch has none - so this adds
      no shortcut either; the browser's own Escape leaves fullscreen. */
   const fsVideo = () => document.querySelector('#video-host video');
-  const docFullscreen = typeof document.body.requestFullscreen === 'function';
+  const docFullscreen = typeof document.body.requestFullscreen === 'function' && document.fullscreenEnabled !== false;
   const iosVideoFullscreen = /iPad|iPhone|iPod/.test(navigator.userAgent);
   const canFullscreen = !native && (docFullscreen || iosVideoFullscreen);
   const fsActive = () => !!(document.fullscreenElement || document.webkitFullscreenElement);
+  /* The element's own player comes first on the iOS family. It is the platform's projector: it turns
+     with the device, carries the position already reached into the projection, and keeps the one media
+     pipeline running — the same element and the same address throughout, nothing re-opened. Page-level
+     requestFullscreen exists on newer iOS as well, but there it projects an empty page shell around a
+     small inline picture, which reads as a button that does nothing. Everywhere else the page is
+     projected whole, chrome and films included. */
   function enterFullscreen() {
+    const v = fsVideo();
+    if (iosVideoFullscreen && v && typeof v.webkitEnterFullscreen === 'function') {
+      try { v.webkitEnterFullscreen(); return; } catch (e) { /* fall through to the page */ }
+    }
     if (docFullscreen) void document.body.requestFullscreen().catch(() => {});
-    else {
-      const v = fsVideo();
-      if (v && typeof v.webkitEnterFullscreen === 'function') {
-        try { v.webkitEnterFullscreen(); } catch { /* already projecting */ }
-      }
+    else if (v && typeof v.webkitEnterFullscreen === 'function') {
+      try { v.webkitEnterFullscreen(); } catch { /* already projecting */ }
     }
   }
   function exitFullscreen() {
@@ -258,6 +265,11 @@ export function screen(ctx, identity) {
     // the button projects the page - except on the video-backed path, which projects the picture.
     else enterFullscreen();
   }) : null;
+  /* Handing the picture back can leave the inline element parked: the platform player releases the
+     media when it closes, and the page's clock does not always start again with it. If the film was
+     playing when the projection began and no pause arrived in between, it resumes the moment the page
+     owns the picture again. */
+  let resumeOnExit = false;
   function paintFullscreen() {
     if (!btnFullscreen) return;
     const on = fsActive();
@@ -267,6 +279,10 @@ export function screen(ctx, identity) {
     if (lbl) lbl.textContent = on ? 'Exit fullscreen' : 'Fullscreen';
     btnFullscreen.title = on ? 'Exit fullscreen' : 'Fullscreen';
     btnFullscreen.setAttribute('aria-label', btnFullscreen.title);
+    if (on) { resumeOnExit = !!player.state().playing; return; }
+    const v = fsVideo();
+    if (resumeOnExit && v && v.paused) void v.play().catch(() => {});
+    resumeOnExit = false;
   }
   if (btnFullscreen) {
     document.addEventListener('fullscreenchange', paintFullscreen);
@@ -1593,6 +1609,16 @@ export function screen(ctx, identity) {
     keyboardPlayback = false;
     if (!native) root.classList.add('ply-pointer');
     show();
+    // A browser that refuses sound-on-arrival parks the film behind a Play control. On a phone the
+    // next touch is the gesture that was missing, so it is the one that starts the film — the same
+    // press the Play control would have taken.
+    if (waitingForTap) {
+      waitingForTap = false;
+      root.classList.remove('awaiting-play');
+      center.hidden = true;
+      player.play();
+      setPlayIcon();
+    }
   });
   root.__dispose = () => {
     clearTimeout(idle);
