@@ -844,11 +844,64 @@ class SettingsActivity : Activity(), PhoneRemote.TextTarget {
         addRow("Video quality", qualityLabel(p.optString("qualityCap", "auto")), "Highest allowed resolution") {
             showQualityPicker()
         }
+        // Web parity: the web settings page carries three source limits for a profile whose stored
+        // preferences answer the key. They sit in this group because they are this person's own
+        // limits, saved through the same per-profile lane as the language and quality above.
+        if (p.has("maxSizeGB") && !p.isNull("maxSizeGB")) {
+            val gbNow = p.optInt("maxSizeGB", 0)
+            addRow("Largest file", gbLabel(gbNow), "Bigger copies are skipped for this person") {
+                showGbPicker(gbNow)
+            }
+        }
+        if (p.has("maxBitrateMbps") && !p.isNull("maxBitrateMbps")) {
+            val mbpsNow = p.optInt("maxBitrateMbps", 0)
+            addRow("Bitrate ceiling", bitrateLabel(mbpsNow), "Streams over this bitrate are skipped") {
+                showBitratePicker(mbpsNow)
+            }
+        }
+        if (p.has("preferAdaptive") && !p.isNull("preferAdaptive")) {
+            val adaptiveNow = p.optBoolean("preferAdaptive", false)
+            addRow("Prefer adaptive streaming", if (adaptiveNow) "On" else "Off",
+                "Let the hub choose adaptive copies when both exist") {
+                write(JSONObject().put("preferAdaptive", !adaptiveNow))
+            }
+        }
         if (profileLiveAllowed) addRow("Live TV channels", "This person's channels", "Channels and order", chevron = true) {
             startActivity(
                 Intent(this, LiveChannelsActivity::class.java)
                     .putExtra(LiveChannelsActivity.EXTRA_PROFILE, profileId)
             )
+        }
+    }
+
+    private fun gbLabel(gigabytes: Int): String =
+        if (gigabytes <= 0) "Use quality default" else "$gigabytes GB"
+
+    private fun bitrateLabel(megabitsPerSecond: Int): String =
+        if (megabitsPerSecond <= 0) "Use quality default" else "$megabitsPerSecond Mbps"
+
+    /** Size ladder with a stored off-ladder value appended, the same honesty the web row keeps. */
+    private fun showGbPicker(current: Int) {
+        val values = mutableListOf(0, 2, 4, 6, 8, 12, 16, 24, 40)
+        if (current > 0 && current !in values) {
+            values.add(current)
+            values.sort()
+        }
+        showPicker("Largest file", values.map { it.toString() to gbLabel(it) }, current.toString()) { value ->
+            val n = value.toIntOrNull() ?: return@showPicker
+            write(JSONObject().put("maxSizeGB", n))
+        }
+    }
+
+    private fun showBitratePicker(current: Int) {
+        val values = mutableListOf(0, 3, 5, 8, 12, 20, 40)
+        if (current > 0 && current !in values) {
+            values.add(current)
+            values.sort()
+        }
+        showPicker("Bitrate ceiling", values.map { it.toString() to bitrateLabel(it) }, current.toString()) { value ->
+            val n = value.toIntOrNull() ?: return@showPicker
+            write(JSONObject().put("maxBitrateMbps", n))
         }
     }
 
@@ -1268,6 +1321,17 @@ class SettingsActivity : Activity(), PhoneRemote.TextTarget {
         if (adminOn) {
             addRow("Change PIN", "", "The current PIN is needed", chevron = true) {
                 changePin()
+            }
+        }
+        // Web parity: the web settings page carries the adult-shelf switch under its advanced section
+        // for every profile whose stored preferences answer the key. The hub forces a kid profile off,
+        // so the row is hidden there exactly as the people screen hides the late-night shelf.
+        val stored = prefs
+        if (profileKind != "kids" && stored != null && stored.has("xxxEnabled") && !stored.isNull("xxxEnabled")) {
+            val on = stored.optBoolean("xxxEnabled")
+            addRow("Adult titles", if (on) "On" else "Off",
+                "Titles marked for adults join this person's shelves") {
+                writeAdultTitles(!on, null)
             }
         }
         // The design-system catalogue is not a household control, so it is not on this page any more,
@@ -1798,6 +1862,34 @@ class SettingsActivity : Activity(), PhoneRemote.TextTarget {
             status.text = "Saved"
             paint()
             rows.postDelayed({ status.text = "" }, 2500)
+        }
+    }
+
+    /**
+     * Turn the adult shelf for this profile. Turning it on is an adult act on the hub: when the
+     * household has adult PINs, a wrong or missing number comes back as a refusal, and the same call
+     * carries `pinCurrent` the second time round — the same lane the people screen drives.
+     */
+    private fun writeAdultTitles(want: Boolean, pin: String?) {
+        status.text = "Saving…"
+        val patch = JSONObject().put("xxxEnabled", want)
+        if (!pin.isNullOrBlank()) patch.put("pinCurrent", pin)
+        api.savePrefs(profileId, patch) { saved, error ->
+            if (isFinishing || isDestroyed) return@savePrefs
+            when {
+                saved != null -> {
+                    prefs = saved
+                    status.text = if (want) "Adult titles are on for this profile" else "Adult titles are off"
+                    paint()
+                    rows.postDelayed({ status.text = "" }, 2500)
+                }
+                error != null && pin.isNullOrBlank() && error.contains("adult PIN", true) ->
+                    showPinPad("An adult PIN is needed",
+                        "Turning adult titles on proves an adult owns this profile", gate = false) { entered ->
+                        writeAdultTitles(want, entered)
+                    }
+                else -> status.text = error ?: "The hub would not take that change"
+            }
         }
     }
 

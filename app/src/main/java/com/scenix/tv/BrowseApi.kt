@@ -808,6 +808,18 @@ class BrowseApi(private val context: Context, private val prefs: Prefs) {
     }
 
     /**
+     * `GET /app/v1/progress` — the playhead the hub already holds for one identity on one profile.
+     * A screen that opens a title without carrying a position asks here once, so a resume a list
+     * forgot still picks up where the household left it. Short timeout by design: the answer is a
+     * courtesy, and a slow hub must never hold a play hostage.
+     */
+    fun fetchProgress(profileId: String, identity: String, done: (answer: JSONObject?, error: String?) -> Unit) {
+        val query = "identity=" + enc(identity) +
+            if (profileId.isBlank()) "" else "&profile=" + enc(profileId)
+        request("/app/v1/progress", query, "GET", null, 3000) { root, _, error -> done(root, error) }
+    }
+
+    /**
      * "Remove from Continue watching": the tile leaves Home, the position stays. Pressing the title
      * again posts progress and the row re-arms by itself (hub core/store.js).
      */

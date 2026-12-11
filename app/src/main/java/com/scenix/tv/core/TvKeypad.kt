@@ -3,6 +3,7 @@ package com.scenix.tv.core
 import android.app.Activity
 import android.content.Context
 import android.graphics.Color
+import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.KeyEvent
@@ -40,6 +41,8 @@ object TvKeypad {
         private val theme = app.theme
         private val buffer = StringBuilder(start)
         private var shifted = false
+        // The shift key itself, kept so an armed shift can be drawn as armed.
+        private var shiftKey: Button? = null
         private lateinit var root: KeypadRoot
         private lateinit var readout: TextView
         private val letterKeys = ArrayList<Pair<Button, Char>>()
@@ -62,6 +65,11 @@ object TvKeypad {
         // applied to every length in the sheet equally — the pack keeps its proportions and the
         // sheet always fits. It stays 1.0 whenever the screen can hold the sheet exactly as the
         // pack measured it.
+        // The five glyph rows, spelled once here so [measureFit] measures the row that is really the
+        // widest: the punctuation row carries thirteen keys, and a fit computed against ten clips
+        // its last keys off the card at every interface scale.
+        private val rowSpecs = listOf("1234567890", "qwertyuiop", "asdfghjkl", "zxcvbnm", ".:/_-?,@#=")
+
         private val fit: Float = measureFit()
 
         private fun measureFit(): Float {
@@ -70,8 +78,9 @@ object TvKeypad {
             val screenH = activity.resources.displayMetrics.heightPixels.toFloat() / scale
             val keyW = theme.token("type", "keyWidth", 128.0).toFloat()
             val keyH = theme.token("type", "keyHeight", 128.0).toFloat()
-            // The widest row (ten keys with their margins) plus the card's side margins and padding.
-            val demandW = 10 * (keyW + 6f) + 2 * 90f + 2 * 28f
+            // The widest row actually built (thirteen keys with their margins) plus the card's side
+            // margins and padding.
+            val demandW = rowSpecs.maxOf { it.length } * (keyW + 6f) + 2 * 90f + 2 * 28f
             // Card padding, title, readout, five glyph rows and the controls row, in canvas pixels.
             val demandH = 46f + 40f + 99f + 5 * (keyH + 6f) + (keyH + 16f)
             // Below 0.6 a glyph stops being comfortably readable, so that is the floor; past fitting
@@ -100,6 +109,9 @@ object TvKeypad {
             card.addView(Views.text(app, "h3", 26f * fit, theme.ink, title.ifBlank { "Type" }, bold = true))
 
             readout = Views.text(app, "li", 30f * fit, theme.ink, render(), maxLines = 1)
+            // A pasted hub address or debrid token is longer than the readout; trail it off the end
+            // rather than letting a long value wrap the sheet taller than [measureFit] budgeted for.
+            readout.ellipsize = TextUtils.TruncateAt.END
             readout.background = Views.rounded(theme.surface2, theme.radius("button", 8f), theme.px(1f), theme.line)
             readout.setPadding(fp(18f), fp(14f), fp(18f), fp(14f))
             card.addView(readout, LinearLayout.LayoutParams(
@@ -111,7 +123,7 @@ object TvKeypad {
             // the keypad readable on every screen instead of smearing ten keys across the canvas.
             // The last row is not decoration — a hub address and an access
             // token are both untypeable without dot, colon, slash and dash.
-            for (spec in listOf("1234567890", "qwertyuiop", "asdfghjkl", "zxcvbnm", ".:/_-?,@#=")) {
+            for (spec in rowSpecs) {
                 val row = LinearLayout(activity).apply {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER
@@ -123,7 +135,8 @@ object TvKeypad {
             }
 
             val controls = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
-            addKey(controls, "Aa", weight = 1f) { shifted = !shifted; relabel() }
+            shiftKey = addKey(controls, "Aa", weight = 1f) { shifted = !shifted; relabel() }
+            paintShiftKey()
             addKey(controls, "Space", weight = 1.8f) { buffer.append(' '); notice = null; paintReadout() }
             // An add-on address or a debrid token is long enough that pecking it one key at a time is a
             // punishment, and the value is usually already on the device clipboard. Offer it as one key.
@@ -176,7 +189,7 @@ object TvKeypad {
             cell: Boolean = false,
             accent: Boolean = false,
             action: () -> Unit,
-        ) {
+        ): Button {
             val b = Button(activity).apply {
                 text = label
                 isAllCaps = false
@@ -207,6 +220,7 @@ object TvKeypad {
             root.keys += b
             if (label.length == 1 && label[0].isLetter()) letterKeys += b to label[0]
             if (firstKey == null) firstKey = b
+            return b
         }
 
         /** Typing keeps the shift state one keystroke deep, exactly like a phone keyboard. */
@@ -219,6 +233,21 @@ object TvKeypad {
 
         private fun relabel() {
             letterKeys.forEach { (b, c) -> b.text = labelFor(c) }
+            paintShiftKey()
+        }
+
+        /**
+         * The shift key wears the brand face while it is armed. One keystroke of shift is invisible
+         * until a letter lands, so the armed state is drawn on the key itself — the affordance every
+         * phone keyboard gives its shift, and the only reliable answer on a screen nobody can warn
+         * before a capital arrives.
+         */
+        private fun paintShiftKey() {
+            val b = shiftKey ?: return
+            b.setTextColor(if (shifted) theme.onBrand else theme.ink)
+            b.background = Views.rounded(
+                if (shifted) theme.brand else theme.surface2,
+                theme.radius("button", 8f), theme.px(1f), theme.line)
         }
 
         /** The note outranks the value while it stands: "Clipboard is empty" is the useful answer. */

@@ -132,6 +132,125 @@ class SystemActivity : Activity() {
             showMinSize(minSize)
         }
 
+        // Web parity: the web settings page keeps these rows under its advanced disclosure and gates
+        // the group on the household settings doc answering the playback key. This screen edits that
+        // same doc, so the same rows appear here and save the moment a value is chosen.
+        val pb = s.optJSONObject("playback")
+        if (pb != null) {
+            val ad = s.optJSONObject("adaptive") ?: JSONObject()
+            val heightLabel: (Int) -> String = { v ->
+                when { v <= 0 -> "Hub default"; v >= 2160 -> "2160p / 4K"; else -> "${v}p" }
+            }
+            val mbLabel: (Int) -> String = { v -> if (v <= 0) "Hub default" else "$v MB" }
+            val secLabel: (Int) -> String = { v -> if (v <= 0) "Hub default" else "$v s" }
+            val preLabel: (Int) -> String = { v -> if (v <= 0) "Start at once" else "$v s" }
+            val sustainLabel: (Int) -> String = { v -> when (v) {
+                2000 -> "2.0 s"; 4000 -> "4.0 s"; 6000 -> "6.0 s"; 10000 -> "10.0 s"
+                else -> if (v <= 0) "Hub default" else "$v ms"
+            } }
+            val windowsLabel: (Int) -> String = { v -> when {
+                v <= 0 -> "Hub default"; v == 1 -> "One slow stretch"; else -> "$v slow stretches"
+            } }
+
+            section("Playback smoothness",
+                "What the hub does with the bytes of a film so it does not stop halfway.")
+
+            val ladderOn = ad.optBoolean("enabled")
+            addRow("Build an adaptive quality ladder", if (ladderOn) "On" else "Off",
+                "Transcode toward a ladder so quality can follow the connection") {
+                commit(if (ladderOn) "Adaptive ladder is off" else "Adaptive ladder is on") { st ->
+                    (st.optJSONObject("adaptive") ?: JSONObject().also { st.put("adaptive", it) })
+                        .put("enabled", !ladderOn)
+                }
+            }
+            val maxHeight = ad.optInt("maxHeight", 1080)
+            addRow("Ladder top quality", heightLabel(maxHeight),
+                "The highest rung the adaptive ladder may reach") {
+                showPicker("Ladder top quality",
+                    listOf(720, 1080, 1440, 2160).map { it.toString() to heightLabel(it) },
+                    maxHeight.toString()) { value ->
+                    val n = value.toIntOrNull() ?: return@showPicker
+                    commit("Saved") { st ->
+                        (st.optJSONObject("adaptive") ?: JSONObject().also { st.put("adaptive", it) })
+                            .put("maxHeight", n)
+                    }
+                }
+            }
+            val readAhead = pb.optBoolean("readAhead", true)
+            addRow("Hold a window of the film in memory", if (readAhead) "On" else "Off",
+                "Reads ahead into hub memory so a bursting copy keeps playing") {
+                commit(if (readAhead) "Read-ahead is off" else "Read-ahead is on") { st ->
+                    (st.optJSONObject("playback") ?: JSONObject().also { st.put("playback", it) })
+                        .put("readAhead", !readAhead)
+                }
+            }
+            val readAheadMb = pb.optInt("readAheadMB", 0)
+            addRow("How much of the film to hold", mbLabel(readAheadMb),
+                "The cushion kept in memory; a larger one survives a longer pause") {
+                showPicker("How much of the film to hold",
+                    listOf(32, 64, 96, 128, 256).map { it.toString() to mbLabel(it) },
+                    readAheadMb.toString()) { value ->
+                    val n = value.toIntOrNull() ?: return@showPicker
+                    commit("Saved") { st ->
+                        (st.optJSONObject("playback") ?: JSONObject().also { st.put("playback", it) })
+                            .put("readAheadMB", n)
+                    }
+                }
+            }
+            val readAheadSec = pb.optInt("readAheadSec", 0)
+            addRow("…or how many seconds of picture", secLabel(readAheadSec),
+                "Instead of megabytes, hold a fixed number of seconds") {
+                showPicker("…or how many seconds of picture",
+                    listOf(30, 60, 90, 120, 180).map { it.toString() to secLabel(it) },
+                    readAheadSec.toString()) { value ->
+                    val n = value.toIntOrNull() ?: return@showPicker
+                    commit("Saved") { st ->
+                        (st.optJSONObject("playback") ?: JSONObject().also { st.put("playback", it) })
+                            .put("readAheadSec", n)
+                    }
+                }
+            }
+            val preBuffer = pb.optInt("preBufferSec", 0)
+            addRow("Buffer before the first frame", preLabel(preBuffer),
+                "Seconds gathered before playback begins") {
+                showPicker("Buffer before the first frame",
+                    listOf(0, 5, 10, 15, 25, 40).map { it.toString() to preLabel(it) },
+                    preBuffer.toString()) { value ->
+                    val n = value.toIntOrNull() ?: return@showPicker
+                    commit("Saved") { st ->
+                        (st.optJSONObject("playback") ?: JSONObject().also { st.put("playback", it) })
+                            .put("preBufferSec", n)
+                    }
+                }
+            }
+            val sustainMs = pb.optInt("sustainBudgetMs", 0)
+            addRow("How long to test a copy's speed", sustainLabel(sustainMs),
+                "Milliseconds spent proving a copy sustains before trusting it") {
+                showPicker("How long to test a copy's speed",
+                    listOf(2000, 4000, 6000, 10000).map { it.toString() to sustainLabel(it) },
+                    sustainMs.toString()) { value ->
+                    val n = value.toIntOrNull() ?: return@showPicker
+                    commit("Saved") { st ->
+                        (st.optJSONObject("playback") ?: JSONObject().also { st.put("playback", it) })
+                            .put("sustainBudgetMs", n)
+                    }
+                }
+            }
+            val starved = pb.optInt("starvedWindows", 0)
+            addRow("Move to a smaller copy after", windowsLabel(starved),
+                "Slow stretches tolerated before switching to a lighter copy") {
+                showPicker("Move to a smaller copy after",
+                    listOf(1, 2, 3, 4).map { it.toString() to windowsLabel(it) },
+                    starved.toString()) { value ->
+                    val n = value.toIntOrNull() ?: return@showPicker
+                    commit("Saved") { st ->
+                        (st.optJSONObject("playback") ?: JSONObject().also { st.put("playback", it) })
+                            .put("starvedWindows", n)
+                    }
+                }
+            }
+        }
+
         val bands = addons?.optString("sizeFilter").orEmpty()
         if (bands.isNotBlank()) {
             rows.addView(Views.text(app, "meta", 17f, app.theme.ink3,

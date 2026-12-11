@@ -1,8 +1,11 @@
 <!-- Startup colours only: the running app reads every token from assets/theme.json (core/Theme.kt).
-     These exist so the window background is right before the first frame is drawn. -->
+     These exist so the window background is right before the first frame is drawn, which means they
+     must agree with the pack the app opens on. The default pack is scenix-ps5 (core/Theme.DEFAULT_ID),
+     so these mirror assets/theme-ps5.json rather than the Apple pack, whose black flashed for one frame
+     ahead of the console's deep navy. -->
 <resources>
-    <color name="bg">#FF000000</color>
-    <color name="surface">#FF0B0B0F</color>
-    <color name="brand">#FFF2F3F5</color>
-    <color name="ink">#FFFFFFFF</color>
+    <color name="bg">#FF020814</color>
+    <color name="surface">#FF071225</color>
+    <color name="brand">#FF2D8CFF</color>
+    <color name="ink">#FFF5FAFF</color>
 </resources>

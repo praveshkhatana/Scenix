@@ -1288,8 +1288,57 @@ class PlayerActivity : Activity() {
         if (tubeVideoId.isBlank()) requestSubs(spec)
         // Read the household's ordered audio languages as user data, in parallel with asking for the copy.
         loadAudioPreference()
-        resolvePlay(spec, positionMs, WARM_TRIES, null, cause = "play")
+        // A launch path that arrives with no playhead asks the hub once per identity for the position
+        // it already holds, so a resume a list forgot still starts where the household left off.
+        if (positionMs <= 0L && resumeEligible(spec)) {
+            seedResume(spec) { seed -> resolvePlay(spec, seed, WARM_TRIES, null, cause = "play") }
+        } else {
+            resolvePlay(spec, positionMs, WARM_TRIES, null, cause = "play")
+        }
         if (live) prefetchLiveChannels()
+    }
+
+    // ---- resume seed (the position the hub already holds, read once per identity) ---------------
+
+    /** Positions fetched for identities this screen already asked about; a press never pays twice. */
+    private val resumeSeeds = mutableMapOf<String, Long>()
+
+    /** Presses waiting on the one in-flight read for each identity. */
+    private val resumeWaiters = mutableMapOf<String, ArrayList<(Long) -> Unit>>()
+
+    /** Channels and live planes carry their own position story; only movies and series ask the hub. */
+    private fun resumeEligible(s: PlaySpec): Boolean =
+        tubeVideoId.isBlank() && (s.type == "movie" || s.type == "series")
+
+    /**
+     * One polite read of the position the hub holds for [s] before a play that arrived with none.
+     * A failure, an empty record, or a series entry parked on another episode seeds zero and the play
+     * continues silently: the seed is a courtesy, never a gate.
+     */
+    private fun seedResume(s: PlaySpec, onSeed: (Long) -> Unit) {
+        val identity = s.identity
+        if (identity.isBlank()) {
+            onSeed(0L)
+            return
+        }
+        resumeSeeds[identity]?.let { onSeed(it); return }
+        val waiters = resumeWaiters.getOrPut(identity) { ArrayList() }
+        waiters.add(onSeed)
+        if (waiters.size > 1) return
+        api.fetchProgress(profileId, identity) { root, error ->
+            var seed = 0L
+            val progress = root?.optJSONObject("progress")
+            if (error == null && root?.optBoolean("ok") == true && progress != null) {
+                val stored = progress.optLong("positionMs", 0L)
+                // A series resume is only truthful for the episode it was saved against; an entry
+                // with no episode field answers for whatever book it stands in, and is trusted.
+                val episodeMatches = s.type != "series" || progress.isNull("episode") ||
+                    (s.episode > 0 && progress.optInt("episode") == s.episode)
+                if (stored > 0L && episodeMatches) seed = stored
+            }
+            resumeSeeds[identity] = seed
+            (resumeWaiters.remove(identity) ?: arrayListOf()).forEach { it(seed) }
+        }
     }
 
     // ---- audio preference (the household's ordered list, as user data) -------------------------
@@ -2448,10 +2497,13 @@ class PlayerActivity : Activity() {
         val answerTitle = str(reply, "title")
         // The same belonging, stated by name: the pressed title, or that name with the hub's own
         // subtitle behind a colon (see titleBelongsHere). The identity guard above stays strict.
+        // A name belonging nowhere is a label problem, not another film: addon copies routinely carry
+        // variant labels, so the pressed name stays on screen and the picture plays. Traced, never fatal.
+        var titleOffBook = false
         if (expected != null && !live && answerTitle.isNotBlank() && expected.title.isNotBlank() &&
             !titleBelongsHere(answerTitle, expected.title)) {
-            showError("The hub answered a different title. Nothing was started.")
-            return
+            titleOffBook = true
+            Log.i(TAG, "title guard: answer \"$answerTitle\" does not belong to \"${expected.title}\" — playing anyway")
         }
         // Control and delivery origins are distinct: fixture/standalone answer control calls through
         // loopback but can return direct public HLS. The controlled startup applies only to a
@@ -2473,7 +2525,10 @@ class PlayerActivity : Activity() {
         // Staged here, folded into [durationMs] below once the title/episode check has
         // decided whether this answer opens a new book or continues this one.
         val statedDurationMs = reply.optLong("durationMs", 0L)
-        displayTitle = str(reply, "title").ifBlank { spec?.title.orEmpty() }
+        // When the answer's name belonged nowhere (traced above), the pressed name wins: a variant
+        // label from an addon must not replace the title the viewer chose.
+        displayTitle = if (titleOffBook) spec?.title.orEmpty()
+        else str(reply, "title").ifBlank { spec?.title.orEmpty() }
         nextEpisode = reply.optJSONObject("nextEpisode")
         // SponsorBlock: look up sponsor segments for this video so viewers can skip ads.
         if (!live) {
