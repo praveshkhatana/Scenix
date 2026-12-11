@@ -1114,3 +1114,92 @@
     color: var(--ink);
   }
 }
+
+/* ==========================================================================
+   Late shell pass — a ring for every hand, and the bar under the thumb.
+
+   A household testing the phone reported three things: overlaps, a highlight that did not answer
+   a finger, and a menu that was hard to use. The overlap work landed in the tiers above. What is
+   left here is input parity and reach, gated to the phone tier this file already authors
+   (max-width 900 px), so televisions, desktop windows, and tablets in landscape keep exactly the
+   geometry the packs drew.
+   ========================================================================== */
+
+/* ---- the ring is not a mouse privilege ----
+   The layer near the top of this file draws a :focus-visible ring only where a fine pointer
+   reports itself, which left phones and tablets with no ring at all for a connected keyboard, a
+   switch control, or any browser that declines to call a tap a focus event. The same declaration
+   driven by the same theme tokens is drawn for everyone; the fine-pointer block above is left
+   standing and simply agrees with it. */
+:where(button, a, input, select, textarea, [data-f], [role="button"]):focus-visible {
+  outline: max(2px, var(--ring-w, 2px)) solid var(--focus-ring, var(--brand));
+  outline-offset: 2px;
+}
+.modal :where(button, a, input, select, textarea, [data-f], [role="button"]):focus-visible {
+  outline-offset: 4px;
+}
+
+/* ---- the bar moves under the thumb ----
+   Eight destinations across 390 px is why the bar grew a scrolling strip; the strip works, but a
+   menu at the top of a phone is a menu at the far end of the reach. The bar becomes a dock at the
+   foot of the screen, the way a streaming app carries its destinations under the thumb. Only the
+   screens that carry the bar are reached: playback, detail, settings, gallery, and the gate screens
+   hide it outright, so the dock never competes with a player control or a back arrow. The id prefix
+   outranks the pack rules and the phone rules above, so the wordmark, the gradient wash, and the
+   top anchoring are replaced here rather than fought with. The inline display that js/app.js writes
+   on the bar is untouched — CSS restyles, it does not re-show or re-hide. */
+@media (max-width: 900px) {
+  #stage > .nav {
+    position: fixed;
+    top: auto;
+    bottom: 0;
+    left: 0;
+    right: 0;
+    height: calc(56px + env(safe-area-inset-bottom, 0px));
+    align-items: center;
+    gap: 6px;
+    padding: 0 max(10px, env(safe-area-inset-right, 0px)) 0 max(10px, env(safe-area-inset-left, 0px));
+    background: color-mix(in srgb, var(--bg) 90%, transparent);
+    border-top: 1px solid var(--line);
+    -webkit-backdrop-filter: blur(16px) saturate(1.3);
+            backdrop-filter: blur(16px) saturate(1.3);
+  }
+  /* The wordmark is a luxury at this width: the Home tab is one press away and the destinations
+     keep every pixel the mark spent. */
+  #stage > .nav .brand { display: none; }
+  /* The scrolling strip takes the whole bar. The profile chip rides outside it — js/app.js docks it
+     beside the bar on narrow screens, the same slot the kids pack uses — so nothing has to be
+     scrolled to be reached. */
+  #stage > .nav .nav-items { flex: 1 1 auto; min-width: 0; max-width: none; }
+  #stage > .nav .avatar-chip { flex: none; }
+  /* Content clears the dock. The scroller gains trailing room instead of a patch per screen, and
+     the toast lifts above the bar so a confirmation is never drawn behind it. */
+  .screen {
+    padding-bottom: calc(60px + env(safe-area-inset-bottom, 0px));
+    scroll-padding-top: calc(12px + env(safe-area-inset-top, 0px));
+    scroll-padding-bottom: calc(60px + env(safe-area-inset-bottom, 0px));
+  }
+  .toast { bottom: calc(72px + env(safe-area-inset-bottom, 0px)); }
+  /* The top of a screen no longer hides a bar, so the reservations that were made for one come
+     down to the notch itself. Chromeless screens keep their own heads; this only trims the shared
+     measurements the bar used to justify. */
+  .page-head { padding-top: calc(16px + env(safe-area-inset-top, 0px)); }
+  .search-shell { padding-top: calc(12px + env(safe-area-inset-top, 0px)); }
+}
+
+/* ---- late touch floors ----
+   The settings switch is 64 by 32 canvas px and the change switch 46 by 24: a thumb target of
+   about thirty by seventeen device px at phone scale. The drawing stays as authored; an invisible
+   surround brings the hit area to the floor the coarse-pointer tier above already promises. */
+@media (pointer: coarse) and (max-width: 1440px) {
+  .sw, .li .sw, .chg .sw { position: relative; }
+  .sw::after {
+    content: '';
+    position: absolute;
+    left: -6px;
+    right: -6px;
+    top: 50%;
+    height: var(--touch-min, 44px);
+    transform: translateY(-50%);
+  }
+}

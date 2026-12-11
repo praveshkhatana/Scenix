@@ -486,12 +486,19 @@ function buildNav() {
   const profile = tabs.querySelector('.avatar-chip');
   navStrip = wireStrip(tabs);
   const dockProfile = () => {
-    // Kids gives the avatar a dedicated slot outside its masked horizontal tabs.
-    const docked = document.documentElement.dataset.nav === 'kids';
+    // Kids gives the avatar a dedicated slot outside its masked horizontal tabs. A phone does the
+    // same for a different reason: the bar is a dock under the thumb there, and the profile riding
+    // outside the scrolling strip keeps every destination reachable without a hunt and the person
+    // one press from the right end of the bar.
+    const narrow = window.matchMedia('(max-width: 900px)').matches;
+    const docked = document.documentElement.dataset.nav === 'kids' || narrow;
     if (docked && profile.parentNode !== nav) nav.appendChild(profile);
     else if (!docked && profile.parentNode !== tabs) tabs.prepend(profile);
   };
   dockProfile();
+  const narrowBar = window.matchMedia('(max-width: 900px)');
+  if (narrowBar.addEventListener) narrowBar.addEventListener('change', dockProfile);
+  else if (narrowBar.addListener) narrowBar.addListener(dockProfile);
   navProfileObserver?.disconnect();
   navProfileObserver = new MutationObserver(dockProfile);
   navProfileObserver.observe(document.documentElement, {
@@ -1095,6 +1102,36 @@ function bridgeShellKeys() {
   });
 }
 
+/* ---------------------------------------------------------- hands and rings */
+
+/*
+  The drawn ring answers every hand. The remote moves it with the D-pad and a mouse moves it by
+  hovering, but a finger does neither: the tap travels on and the ring stays where it was, so the
+  press reads as unanswered. Pressing down places the ring on whatever the finger is about to
+  activate, and a keyboard tab is copied onto the drawn ring so Tab and the D-pad agree on where
+  "here" is. Neither listener steals the event: the click proceeds untouched and the ring only
+  follows a hand that is already committed to the press.
+*/
+let pointerParityWired = false;
+function wirePointerParity() {
+  if (pointerParityWired) return;
+  pointerParityWired = true;
+  document.addEventListener('pointerdown', (e) => {
+    if (e.pointerType === 'mouse' || e.button > 0) return;
+    const node = e.target && e.target.closest ? e.target.closest('[data-f]') : null;
+    // The scrim of a dialog is itself a focus stop; ringing the whole screen for a tap that is
+    // about to dismiss the dialog would be noise, so the ring stays on whatever opened it.
+    if (!node || (node.classList && node.classList.contains('modal'))) return;
+    if (focus.getFocus() !== node) focus.setFocus(node, { scroll: false, source: 'pointer' });
+  }, { passive: true });
+  document.addEventListener('focusin', (e) => {
+    const t = e.target;
+    if (!t || !t.closest) return;
+    const node = t.closest('[data-f]');
+    if (node && focus.getFocus() !== node) focus.setFocus(node, { scroll: false, source: 'key' });
+  });
+}
+
 /* ------------------------------------------------------------------- boot */
 
 function bootNote(text, retry) {
@@ -1182,6 +1219,7 @@ async function boot() {
     },
   });
   bridgeShellKeys();
+  wirePointerParity();
   initImmichIdle(ctx, () => !state.shell() && !modals.length && state.session.profile?.kind === 'adult'
     && !['play', 'games', 'detail', ...GATE_SCREENS].includes(ctx.route().name));
 

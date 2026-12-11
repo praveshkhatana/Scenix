@@ -69,10 +69,21 @@
   transition: transform var(--mo-lift-ms) var(--mo-out), box-shadow var(--mo-lift-ms) var(--mo-out);
   will-change: transform;
 }
-.card.foc, .tile.foc, .card:hover, .tile:hover {
+.card.foc, .tile.foc {
   transform: translateY(var(--mo-lift)) scale(var(--mo-grow));
   box-shadow: 0 18px 40px rgb(0 0 0 / .42), 0 0 0 calc(2px * var(--s)) var(--focus-color, var(--brand));
   z-index: 2;
+}
+/* A finger leaves its :hover behind on the card it last pressed, so the lift and the ring stayed
+   lit long after the tap had travelled on — the screen looked stuck on one card. The hover half
+   belongs to the only input that can hover without holding it: a fine pointer. The drawn ring for
+   the focused card (.foc) is untouched, so every device still sees where it is. */
+@media (hover: hover) and (pointer: fine) {
+  .card:hover, .tile:hover {
+    transform: translateY(var(--mo-lift)) scale(var(--mo-grow));
+    box-shadow: 0 18px 40px rgb(0 0 0 / .42), 0 0 0 calc(2px * var(--s)) var(--focus-color, var(--brand));
+    z-index: 2;
+  }
 }
 /* The lift must not fight the entrance spring: once a card is focused the
    transition owns it, so the entrance animation is released early. */
