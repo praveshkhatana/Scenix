@@ -134,6 +134,20 @@ const trailers = require('./core/trailers');
 // Phone remote: an in-memory key/text queue the TV polls while Settings is open. The phone carries
 // only the session token from the QR; see core/remote.js for the endpoint contract.
 const remote = require('./core/remote');
+// Remote sessions survive a restart: the QR the TV drew keeps working across a hub bounce, and the
+// phone's token stops answering 404 after an update reboot. Writes are debounced inside the module;
+// a bad day for the disk is not a bad day for the remote, so every failure here is silent.
+remote.configurePersist(() => {
+  try {
+    fs.mkdirSync(store.dataDir, { recursive: true });
+    fs.writeFileSync(path.join(store.dataDir, 'remote-sessions.json'), JSON.stringify(remote.serialize()));
+  } catch (e) { /* ignore */ }
+});
+try {
+  const saved = JSON.parse(fs.readFileSync(path.join(store.dataDir, 'remote-sessions.json'), 'utf8'));
+  const kept = remote.restore(saved);
+  if (kept) console.log(new Date().toISOString(), 'REMOTE SESSIONS RESTORED', kept);
+} catch (e) { /* no file yet, or a corrupt one: sessions start empty */ }
 const ratings = require('./core/ratings');
 const castApi = require('./core/cast');
 const probe = require('./core/probe');

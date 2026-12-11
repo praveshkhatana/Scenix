@@ -39,6 +39,19 @@ const KEYS = new Set([
 /** @type {Map<string, {token:string, code:string, createdAt:number, expiresAt:number, tvSeenAt:number, phoneSeenAt:number, seq:number, events:Array, closed:boolean}>} */
 const sessions = new Map();
 
+/* Sessions lived in memory only, so every hub restart killed the QR the TV was drawing and left the
+ * phone's token answering 404 until somebody re-paired. The host installs a writer below; the module
+ * stays free of filesystem choices and simply says "something changed worth saving". */
+let persist = null;
+let saveTimer = null;
+function touch() {
+  if (!persist || saveTimer) return;
+  saveTimer = setTimeout(() => {
+    saveTimer = null;
+    try { persist(); } catch (e) { /* a failed save is not worth a dead session */ }
+  }, 250);
+}
+
 function code6() {
   let out = '';
   for (let i = 0; i < 6; i++) out += CODE_ALPHABET[crypto.randomInt(CODE_ALPHABET.length)];
@@ -141,6 +154,7 @@ function register(body) {
     closedAt: 0,
   };
   sessions.set(token, session);
+  touch();
   return {
     status: 200,
     body: { ok: true, token, code, expiresAt: session.expiresAt, ttlMs: TTL_MS },
@@ -194,6 +208,7 @@ function sendEvents(body) {
     s.events.push({ seq: s.seq, ...e });
   }
   if (s.events.length > MAX_EVENTS) s.events.splice(0, s.events.length - MAX_EVENTS);
+  touch();
   return { status: 200, body: { ok: true, last: s.seq } };
 }
 
@@ -230,6 +245,7 @@ function close(body) {
   s.closed = true;
   s.closedAt = Date.now();
   s.events = [];
+  touch();
   return { status: 200, body: { ok: true } };
 }
 
@@ -291,10 +307,60 @@ async function handle(req, res, path, url, send, readBody, authorized) {
   return false;
 }
 
+/** Hand the host a writer; it is called (debounced) after any change worth keeping. */
+function configurePersist(fn) {
+  persist = typeof fn === 'function' ? fn : null;
+}
+
+/** Everything a restart should bring back: live sessions, newest state included. Closed ones are
+ * left behind on purpose - their phones should hear 404 again, not a resurrection nobody asked for. */
+function serialize() {
+  prune();
+  return [...sessions.values()]
+    .filter((s) => !s.closed)
+    .map((s) => ({ ...s, events: s.events.map((e) => ({ ...e })) }));
+}
+
+/** Restore saved sessions, dropping anything the clock has already buried. Returns the count kept. */
+function restore(list) {
+  if (!Array.isArray(list)) return 0;
+  const at = Date.now();
+  let kept = 0;
+  for (const s of list) {
+    if (!s || !TOKEN_RE.test(String(s.token || ''))) continue;
+    const expiresAt = Number(s.expiresAt);
+    if (!Number.isFinite(expiresAt) || expiresAt <= at) continue;
+    const events = Array.isArray(s.events)
+      ? s.events
+        .filter((e) => e && typeof e === 'object'
+          && (e.type === 'key' ? KEYS.has(String(e.key || '').toUpperCase())
+            : e.type === 'text' && typeof e.text === 'string'))
+        .slice(-MAX_EVENTS)
+      : [];
+    sessions.set(String(s.token), {
+      token: String(s.token),
+      code: CODE_RE.test(String(s.code || '')) ? String(s.code) : code6(),
+      createdAt: Number(s.createdAt) || at,
+      expiresAt,
+      tvSeenAt: Number(s.tvSeenAt) || at,
+      phoneSeenAt: Number(s.phoneSeenAt) || 0,
+      seq: Number(s.seq) || 0,
+      events,
+      closed: false,
+      closedAt: 0,
+    });
+    kept += 1;
+  }
+  return kept;
+}
+
 module.exports = {
   handle,
   // Exposed for the static gate and for a future route test; no other module mutates these.
   _sessions: sessions,
   TTL_MS,
   CODE_ALPHABET,
+  configurePersist,
+  serialize,
+  restore,
 };
