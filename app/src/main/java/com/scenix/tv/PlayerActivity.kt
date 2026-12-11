@@ -20,6 +20,9 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.text.SpannableStringBuilder
+import android.text.Spanned
+import android.text.style.ForegroundColorSpan
 import android.util.Base64
 import android.util.Log
 import android.util.TypedValue
@@ -4905,7 +4908,7 @@ class PlayerActivity : Activity() {
         // A real ladder is one copy with several rungs. Choosing a rung must not ask the hub for
         // another copy: that is how a "quality" change lands on a different cut. When the answer is
         // a ladder, the top rows are its own rungs and the copy list moves below a heading.
-        val rungs = ladderRungs()
+        val rungs = ladderRungsDetailed()
         val currentKey = answer?.optJSONObject("picked")?.let { sourceKey(it) }.orEmpty()
         if (sourceFailureNote.isNotBlank()) parent.addView(noteRow(sourceFailureNote))
         val others = sourceCatalog.values.toList()
@@ -4915,8 +4918,10 @@ class PlayerActivity : Activity() {
             parent.addView(menuRow("Auto", "follow the link", forcedRungHeight == 0) {
                 chooseRung(0)
             })
-            for (h in rungs) {
-                parent.addView(menuRow("${h}p", if (h == rungs.first()) "top rung" else "lighter", h == current && forcedRungHeight > 0) {
+            val topHeight = rungs.first().height
+            for (rung in rungs) {
+                val h = rung.height
+                parent.addView(menuRow("${h}p", withPeerCount(if (h == topHeight) "top rung" else "lighter", rung.seeders), h == current && forcedRungHeight > 0) {
                     chooseRung(h)
                 })
             }
@@ -4952,7 +4957,7 @@ class PlayerActivity : Activity() {
             }
             val note = (if (hint.isNotBlank()) "$hint · " else "") +
                 (if (unsupported) "not on this TV · " else "") + sourceNote(src) + playNote
-            parent.addView(menuRow(sourceWords(src), note, picked, enabled = !unsupported) {
+            parent.addView(menuRow(sourceWords(src), withPeerCount(note, peerCount(src)), picked, enabled = !unsupported) {
                 switchTo(src)
             })
         }
@@ -4982,17 +4987,67 @@ class PlayerActivity : Activity() {
         return ""
     }
 
-    /** The rungs the hub says this ladder has, highest first, as pixels. */
-    private fun ladderRungs(): List<Int> {
+    /**
+     * The peer count an option states, or null when it states none. The field is additive and read
+     * defensively: an older answer lacks it, some carry a JSON null, and a negative count is not a
+     * statement. Unknown stays unknown and is never rendered as a zero — the same rule [deadHint]
+     * states for swarms.
+     */
+    private fun peerCount(option: JSONObject?): Int? {
+        if (option == null || !option.has("seeders") || option.isNull("seeders")) return null
+        val count = when (val value = option.opt("seeders")) {
+            is Number -> value.toInt()
+            is String -> value.trim().toIntOrNull()
+            else -> null
+        }
+        return count?.takeIf { it >= 0 }
+    }
+
+    /**
+     * [base] with a coloured peer-count fragment appended inside the same row text: the healthy tone
+     * at or above [PEER_GREEN_MIN], the warn tone below it, the bad tone at a stated zero. A null
+     * count appends nothing, so an older answer renders exactly the row it always rendered.
+     */
+    private fun withPeerCount(base: String, seeders: Int?): CharSequence {
+        if (seeders == null) return base
+        val tone = when {
+            seeders >= PEER_GREEN_MIN -> theme.statusGood
+            seeders >= 1 -> theme.statusWarn
+            else -> theme.statusBad
+        }
+        val fragment = SpannableStringBuilder("${seeders} ${if (seeders == 1) "seed" else "seeds"}")
+        fragment.setSpan(ForegroundColorSpan(tone), 0, fragment.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        if (base.isBlank()) return fragment
+        return StringBuilder(base).append(" · ").append(fragment)
+    }
+
+    /** One rung of the hub's ladder: its height in pixels, and the peer count the rung states, if any. */
+    private class LadderRung(val height: Int, val seeders: Int?)
+
+    /**
+     * The rungs the hub says this ladder has, highest first. Older answers carry each variant as a
+     * bare "1080p" string; a newer answer may carry an object with the height text and a stated
+     * seeders count. Both shapes parse here, and a rung that states no count keeps a null seeders.
+     */
+    private fun ladderRungsDetailed(): List<LadderRung> {
         val adaptive = answer?.optJSONObject("ladder") ?: answer?.optJSONObject("adaptive")
         val arr = adaptive?.optJSONArray("variants") ?: return emptyList()
-        val out = ArrayList<Int>(arr.length())
+        val out = ArrayList<LadderRung>(arr.length())
         for (i in 0 until arr.length()) {
-            val m = Regex("(\\d{3,4})").find(arr.optString(i)) ?: continue
+            val element = arr.opt(i)
+            val obj = element as? JSONObject
+            var text = ""
+            if (obj != null) {
+                for (field in listOf("band", "label", "quality", "resolution", "url")) {
+                    text = str(obj, field)
+                    if (text.isNotBlank()) break
+                }
+            } else text = element as? String ?: continue
+            val m = Regex("(\\d{3,4})").find(text) ?: continue
             val h = m.groupValues[1].toIntOrNull() ?: continue
-            if (h > 0 && !out.contains(h)) out.add(h)
+            if (h > 0 && out.none { it.height == h }) out.add(LadderRung(h, peerCount(obj)))
         }
-        return out.sortedDescending()
+        return out.sortedByDescending { it.height }
     }
 
     /**
@@ -5334,7 +5389,7 @@ class PlayerActivity : Activity() {
 
     private fun menuRow(
         label: String,
-        value: String,
+        value: CharSequence,
         selected: Boolean,
         enabled: Boolean = true,
         action: () -> Unit,
@@ -5357,7 +5412,7 @@ class PlayerActivity : Activity() {
             "$tick  $label", bold = selected, maxLines = 1,
         )
         row.addView(l, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        if (value.isNotBlank()) {
+        if (value.toString().isNotBlank()) {
             row.addView(Views.text(app, "panelNote", 18f, playerInk3, value, maxLines = 1, gravity = Gravity.END))
         }
         Focus.attach(row, null, app, radius, scale = false, elevate = false,
@@ -7505,6 +7560,13 @@ class PlayerActivity : Activity() {
         private const val MAX_FAILOVERS = 3
         /** How many times the live wall is asked for after it answers empty. */
         private const val LIVE_RING_TRIES = 3
+
+        /**
+         * The peer count at which a stated swarm earns the healthy tone in the quality sheet. The
+         * seat-ordering bounds in [SeatLiveness] rank copies for picking, not colours, so the
+         * rendering band lives with the menu code that draws it.
+         */
+        private const val PEER_GREEN_MIN = 5
         private val SPEEDS = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f)
 
         private val LANG_NAMES = mapOf(

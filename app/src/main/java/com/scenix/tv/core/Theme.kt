@@ -62,15 +62,19 @@ class Theme private constructor(
     val brand get() = color("brand", "#E50914")
 
     /**
-     * Colours that state a fact rather than a mood: the star beside a rating, and the two tones the
-     * player uses for "this copy is not what you asked for". They are tokens so a pack may restate
-     * them, and the defaults are the values every screen has always drawn, so a pack that says nothing
-     * keeps today's picture. The star has one owner now: the shelves and the cinema chrome used to
-     * carry two different golds because neither screen could name the colour.
+     * Colours that state a fact rather than a mood: the star beside a rating, the two tones the
+     * player uses for "this copy is not what you asked for", and the healthy end of a stated swarm.
+     * They are tokens so a pack may restate them, and the defaults are the values every screen has
+     * always drawn, so a pack that says nothing keeps today's picture. The star has one owner now:
+     * the shelves and the cinema chrome used to carry two different golds because neither screen
+     * could name the colour.
      */
     val ratingStar get() = color("ratingStar", "#F2C33A")
     val statusBad get() = color("statusBad", "#FF6B6B")
     val statusWarn get() = color("statusWarn", "#FFD60A")
+    /** The quality sheet colours a stated peer count with this trio — good, warn, bad — so a pack
+     *  restates the whole scale in one place instead of each row picking its own hue. */
+    val statusGood get() = color("statusGood", "#4CD964")
     /** Text/icon colour that stays readable on the brand. Chooses whichever of black/white has the
      *  higher WCAG contrast against the brand, so a mid-luminance brand (Ember amber, PS5 blue) no
      *  longer forces an unreadable white label; dark and very light brands keep their current pick. */

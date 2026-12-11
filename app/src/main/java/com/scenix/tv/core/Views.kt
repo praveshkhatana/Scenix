@@ -17,7 +17,7 @@ object Views {
         typeToken: String,
         fallbackSizePx: Float,
         color: Int,
-        value: String,
+        value: CharSequence, // may carry coloured spans, e.g. a peer-count fragment in a menu row
         bold: Boolean = false,
         gravity: Int = Gravity.START,
         maxLines: Int = 1,
