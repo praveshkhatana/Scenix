@@ -157,14 +157,20 @@ function hash(...parts) {
   return crypto.createHash('sha1').update(parts.map((p) => String(p == null ? '' : p)).join('\n')).digest('hex');
 }
 
-/** The headers change the answer (a Referer-gated CDN), so they are part of the key. */
+/** The headers change the answer (a Referer-gated CDN), so they are part of the key.
+ *  The query is NOT: a file host mints a fresh signed link on every press against the same file, and
+ *  keying on the token made every press re-probe what was measured seconds ago — measured 0.7-0.8 s of
+ *  probe time on each warm press for a file already probed. Path plus headers identify the file; the
+ *  token only identifies the visit. Stored entries keep their original url, so serving still redirects
+ *  through the link that was actually measured. */
 function keyFor(url, headers) {
+  const base = String(url || '').split('?')[0].split('#')[0];
   const h = Object.entries(headers || {})
     .filter(([k]) => !/^host|connection|range|accept-encoding$/i.test(k))
     .map(([k, v]) => k.toLowerCase() + ':' + v)
     .sort()
     .join(';');
-  return hash(url, h).slice(0, 16);
+  return hash(base, h).slice(0, 16);
 }
 
 /**
