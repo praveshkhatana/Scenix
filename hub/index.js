@@ -3811,6 +3811,33 @@ const WARM_BUDGET_MAX = 256;
 const PLAY_WARM_BUDGET_MS = Number(process.env.PLAY_WARM_BUDGET_MS || 30000);
 const PLAY_WARM_STRIKE_MAX = Number(process.env.PLAY_WARM_STRIKE_MAX || 4);
 
+// Direct addon links are signed and unique per press, so a per-url memory never meets the next press:
+// the copy that went silent two minutes ago looks brand new now. Silence is a fact about the HOST, not
+// about one url — remember it there for a few minutes, escalating with repeats, and let the picker skip
+// it while other copies stand. Dead-host bookkeeping elsewhere covers 4xx refusals; this covers hosts
+// that answer headers and then say nothing, which is the EETHA-shaped failure.
+const quietHost = new Map(); // host -> { until, strikes }
+const QUIET_HOST_STEP_MS = 3 * 60 * 1000;
+const QUIET_HOST_MAX_MS = 15 * 60 * 1000;
+function hostKeyOf(url) {
+  try { return new URL(String(url || '')).host; } catch (e) { return ''; }
+}
+function markQuietHost(url) {
+  const h = hostKeyOf(url);
+  if (!h) return;
+  const cur = quietHost.get(h);
+  const strikes = (cur && cur.until > Date.now() ? cur.strikes : 0) + 1;
+  quietHost.set(h, { until: Date.now() + Math.min(QUIET_HOST_MAX_MS, strikes * QUIET_HOST_STEP_MS), strikes });
+}
+function quietHostFor(url) {
+  const h = hostKeyOf(url);
+  if (!h) return null;
+  const s = quietHost.get(h);
+  if (!s) return null;
+  if (s.until < Date.now()) { quietHost.delete(h); return null; }
+  return s;
+}
+
 function warmBudgetNote(key, identity) {
   const w = warmBudget.get(key) || { strikes: 0, first: Date.now(), spent: false };
   w.strikes += 1;
@@ -5399,6 +5426,19 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
         && /^https?:\/\//i.test(String(o.url || ''));
       if (directOn) {
         const who = { url: o.url, headers: o.headers || {} };
+        // A host that stayed silent on recent presses is skipped while others stand; the last copy
+        // still gets its chance because "quiet" is a guess about a host, not a verdict on this file.
+        if (queue.length > 1) {
+          const quiet = quietHostFor(o.url);
+          if (quiet) {
+            tried.push(labelOf(cand) + ': its host went quiet on ' + quiet.strikes
+              + ' recent press' + (quiet.strikes > 1 ? 'es' : '') + ' — skipped while others stand');
+            o.checked = true;
+            o.slow = true;
+            slowGateway = slowGateway || { o, cand };
+            continue;
+          }
+        }
         const shunned = readahead.slowFor(who);
         if (shunned && queue.length > 1) {
           tried.push(labelOf(cand) + ': starved a viewer '
@@ -5503,6 +5543,7 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
           // Headers answered and then silence: a host that is throttling us or a link that has gone
           // stale mid-play. Ask the next copy, and remember this one as a fallback.
           tried.push(labelOf(cand) + ': no byte of it arrived in ' + md.ms + 'ms (host silent)');
+          markQuietHost(o.url);
           o.checked = true;
           o.measuredBytes = 0;
           slowGateway = slowGateway || { o, cand };
@@ -9584,6 +9625,19 @@ async function handle(req, res) {
           // of the mid-playback control: one press, same position, different picture level.
           quality: body.quality });
       return send(res, picked.status, picked.body);
+    }
+
+    // Read the stored position for one identity on one profile. The POST below writes; this answers.
+    // A screen that opens a title without carrying a position can ask here instead of starting a
+    // finished-but-half-watched film from zero — the saved truth lives on the hub, not in whichever
+    // list the press happened to come from.
+    if (path === '/app/v1/progress' && req.method === 'GET') {
+      const identity = String(u.searchParams.get('identity') || '').trim();
+      if (!identity) return send(res, 400, { error: 'identity required' });
+      const profile = contentProfile(u.searchParams.get('profile') || u.searchParams.get('profileId'), res);
+      if (!profile) return;
+      const entry = store.progressFor(profile.id, identity);
+      return send(res, 200, { ok: true, identity, progress: entry });
     }
 
     if (path === '/app/v1/progress' && req.method === 'POST') {
