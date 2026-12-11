@@ -700,7 +700,13 @@ class Copy {
     // A copy that has never handed over a single byte is warming, not starving: the engine is still
     // handshaking with the swarm, and the reader we leave open is exactly what warms it. Starvation is
     // the other thing — bytes came, the picture was moving, and then they stopped carrying it.
-    if (measured && this.everBytes && Number.isFinite(need) && need > 0) {
+    // A screen that is reading — or read within the last minute — is the only voter here. The hub's own
+    // pre-play fill (measurement cushions, pre-buffer priming) runs with no reader attached, and scoring
+    // those warmup windows scored a copy that was simply still starting: two quiet windows during a fill
+    // carried a slowRun that the picker and the player then read as "this copy is slow", which is how a
+    // cold press that goes on to serve the picture perfectly got downgraded on the NEXT press.
+    const watched = this.readers.size > 0 || Date.now() - (this.lastReadAt || 0) < 60000;
+    if (measured && this.everBytes && watched && Number.isFinite(need) && need > 0) {
       // The bar here is the copy's own bitrate, not the picker's headroom: a copy feeding exactly its
       // bitrate is watchable, and one under it is eating the cushion.
       // A copy that was once too slow and then started carrying the picture is not too slow any more.
