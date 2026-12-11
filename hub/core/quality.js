@@ -236,8 +236,13 @@ function tiersOffered(sources) {
     if (!s || s.link) continue;
     const band = s.band || describe(s).band;
     if (!band) continue; // an unstated size stays unstated rather than becoming a menu entry
-    const e = seen.get(band) || { band, name: bandName(band), rank: rankOf(band), count: 0 };
+    const e = seen.get(band) || { band, name: bandName(band), rank: rankOf(band), count: 0, seeders: null };
     e.count += 1;
+    // The most peers any copy in this band has stated — the one number a menu can honestly print
+    // beside the tier. Unknown on every copy stays unknown (null), never summed into 0: the same
+    // discipline `peersOf` and `withinTierCompare` already keep.
+    const p = peersOf(s);
+    if (p !== null && (e.seeders === null || p > e.seeders)) e.seeders = p;
     seen.set(band, e);
   }
   return [...seen.values()].sort((a, b) => b.rank - a.rank || a.band.localeCompare(b.band));

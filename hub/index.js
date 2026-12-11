@@ -168,6 +168,31 @@ const hubupdate = require('./core/update');
 const settings = require('./core/settings');
 const langdb = require('./core/langdb');
 const avatars = require('./core/avatars');
+/*
+ * Avatar endpoint health — a burst of failures from the generated-face service used to be invisible
+ * in the hub log: every request answered its own error and moved on. Count the failures and speak up
+ * once per threshold crossing (every tenth failure, or the first of a burst after a quiet minute)
+ * instead of per request; a success quietly re-baselines the count so the next burst starts clean.
+ * Logging only - no response shape changes, no UI change.
+ */
+const avatarHealth = { n: 0, reported: 0, reportedAt: 0 };
+const AVATAR_LOG_EVERY = 10;
+const AVATAR_LOG_GAP_MS = 60000;
+function noteAvatarOutcome(ok, route, disabled) {
+  if (ok) {
+    avatarHealth.reported = avatarHealth.n;
+    avatarHealth.reportedAt = Date.now();
+    return;
+  }
+  avatarHealth.n += 1;
+  const sinceLast = avatarHealth.n - avatarHealth.reported;
+  const quietAgain = Date.now() - avatarHealth.reportedAt >= AVATAR_LOG_GAP_MS;
+  if (sinceLast >= AVATAR_LOG_EVERY || (quietAgain && sinceLast > 0)) {
+    log('AVATAR ENDPOINT FAILURE', route, 'status=' + (disabled ? 503 : 502), 'recent=' + sinceLast);
+    avatarHealth.reported = avatarHealth.n;
+    avatarHealth.reportedAt = Date.now();
+  }
+}
 const discovery = require('./core/discovery');
 const gamesApi = require('./core/games');
 const maturityRule = require('./rules/maturity');
@@ -3495,6 +3520,24 @@ function recallRate(who) {
   if (hit.epoch !== gateway.engineGeneration()) { rateMemory.delete(k); return null; }
   return hit;
 }
+/*
+ * Honest copy-health flags for the quality menu - payload only: nothing is reordered, dropped or
+ * renamed here. `dead` says the ranking has already marked this copy down (a host that refused bytes,
+ * or a zero-seeder copy while probing is on). `empty` says the addon's own count states nobody is
+ * sharing this torrent, so there is nothing to fetch from that swarm right now. A count the addon
+ * never stated stays false rather than guessed: unknown is not empty, the same discipline `peersOf`
+ * keeps. Clients grey out what they are told; the hub only tells.
+ */
+function markCopyHealth(rows) {
+  for (const s of rows || []) {
+    if (!s || typeof s !== 'object') continue;
+    const seeders = Number(s.seeders);
+    s.dead = s.status === 'down' || s.deadSwarm === true;
+    s.empty = s.kind === 'torrent' && Number.isFinite(seeders) && seeders === 0;
+  }
+  return rows;
+}
+
 function listAlternatives(candidates, source, title, ep = null) {
   const others = candidates.filter((s) => s !== source);
   // A copy whose parenthetical names a different title, or whose own SxxEyy is another episode,
@@ -3527,6 +3570,9 @@ function listAlternatives(candidates, source, title, ep = null) {
       // logs `PLAY ENGINE HELD shelf=N engine=N usable=N`, which is where tonight's numbers come from.
       peers: qualityCore.peersOf(s),
     });
+    // Copy health stated once, here, so every surface carrying these rows can grey out what the
+    // ranking already knows is dead or empty. Flags only - the order above is untouched.
+    markCopyHealth([o]);
     // The picker needs to say which copy speaks the household's language before anyone presses it.
     // Measured tracks only - a filename claim ("Hindi Dub") is not evidence, same rule as hasAudioTrack.
     const langs = (Array.isArray(o.audioTracks) ? o.audioTracks : [])
@@ -3731,12 +3777,50 @@ function playMemoSet(key, picked) {
   if (picked && picked.status === 503 && body && body.warming && retry > 0) {
     warmingMemo.set(key, { status: picked.status, body, until: Date.now() + retry });
     while (warmingMemo.size > WARMING_MEMO_MAX) warmingMemo.delete(warmingMemo.keys().next().value);
+    warmBudgetNote(key, String((body && body.identity) || ''));
     log('PLAY WARMING MEMO', String(body.identity || ''), 'kept for ' + retry + 'ms');
   } else {
     // A definitive answer supersedes any earlier wait: the next press must walk again rather than
-    // replay a "not ready yet" the title has already outgrown.
+    // replay a "not ready yet" the title has already outgrown. The patience accounting resets with it.
     warmingMemo.delete(key);
+    warmBudget.delete(key);
   }
+}
+
+/*
+ * The warming budget — how much "not ready yet" one press shape may be handed before the hub must
+ * settle for an honest degraded seat instead of another silent wait.
+ *
+ * The lesson from the cold titles that never woke: the player re-pressed on every retryAfterMs, the
+ * hub answered warming each time, and the viewer's own patience ran out before the swarm did — the
+ * screen went quiet with the title still unanswered. Every walked warming answer spends one strike
+ * against this press shape; once the strikes or the elapsed time pass the budget, the next press
+ * converts a would-be warming answer into the PLAY_FLOOR policy applied to patience itself: seat the
+ * best copy that exists, marked degraded at its measured rate, so the viewer judges a real picture
+ * instead of watching the same spinner. Memo replays never reach the walk, so they never spend a
+ * strike; only walked presses do. A definitive answer (200 or 404) clears the accounting above.
+ */
+const warmBudget = new Map();
+const WARM_BUDGET_MAX = 256;
+const PLAY_WARM_BUDGET_MS = Number(process.env.PLAY_WARM_BUDGET_MS || 30000);
+const PLAY_WARM_STRIKE_MAX = Number(process.env.PLAY_WARM_STRIKE_MAX || 4);
+
+function warmBudgetNote(key, identity) {
+  const w = warmBudget.get(key) || { strikes: 0, first: Date.now(), spent: false };
+  w.strikes += 1;
+  if (!w.spent && (w.strikes >= PLAY_WARM_STRIKE_MAX
+      || Date.now() - w.first >= PLAY_WARM_BUDGET_MS)) {
+    w.spent = true;
+    log('PLAY WARMING BUDGET SPENT', identity, 'strikes=' + w.strikes);
+  }
+  warmBudget.set(key, w);
+  while (warmBudget.size > WARM_BUDGET_MAX) warmBudget.delete(warmBudget.keys().next().value);
+  return w;
+}
+
+function warmBudgetSpent(key) {
+  const w = warmBudget.get(key);
+  return !!(w && w.spent);
 }
 
 /**
@@ -6180,6 +6264,35 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
         + (Number.isFinite(fbNeed) ? fbNeed.toFixed(1) : '?') + ' Mbps this file needs');
       log('PLAY FLOOR SEAT', identity, labelOf(source), 'mbps=' + seatMbps.toFixed(2),
         'floor=' + floorMbps, 'kbps=' + verdict.measuredKbps, 'tried=' + tried.length);
+    } else if (opts.warmSpent === true && pool.length) {
+      // The warming budget for this press shape is spent: the wait itself has become the answer. The
+      // floor said no copy earns a promise today; patience now says show one anyway. Seat the best
+      // copy that exists - highest measured rate first, then the most peers - marked degraded at
+      // whatever rate was measured, so the viewer judges a real picture instead of watching the same
+      // spinner until their own client gives up. Never above the floor: a copy at or above it took the
+      // seat branch above, and an unspent budget still answers the clean warming 503 below.
+      let seat = null;
+      for (const x of pool) {
+        if (!seat) { seat = x; continue; }
+        const vx = Number(x.o && x.o.measuredMbps), vs = Number(seat.o && seat.o.measuredMbps);
+        const fx = Number.isFinite(vx), fs = Number.isFinite(vs);
+        if (fx !== fs) { if (fx) seat = x; continue; }
+        if (fx && vx > vs) { seat = x; continue; }
+        const px = seedersOf(x.cand), ps = seedersOf(seat.cand);
+        if (px > ps) { seat = x; }
+      }
+      const seatMbps = Number(seat.o.measuredMbps);
+      out = seat.o;
+      source = seat.cand;
+      out.degraded = true;
+      if (Number.isFinite(seatMbps)) out.measuredKbps = Math.round(seatMbps * 1000);
+      tried.push(labelOf(source) + ': warmed as long as this press shape\'s budget allows - seated'
+        + (Number.isFinite(seatMbps) ? ' degraded at ' + seatMbps.toFixed(2) + ' Mbps'
+            : ' degraded with no measured rate')
+        + '; the warming budget is spent');
+      log('PLAY WARMING SPENT', identity, labelOf(source),
+        'mbps=' + (Number.isFinite(seatMbps) ? seatMbps.toFixed(2) : 'none'),
+        'tried=' + tried.length);
     } else if (!warming && !verdict.serve && rates.some((v) => Number.isFinite(v))) {
       // Something was measured and nothing reached the floor. The old answer was a 404 error card;
       // the floor makes that a lie of emphasis — a cold swarm is often warm in a minute, so the
@@ -8677,6 +8790,9 @@ async function handle(req, res) {
         // actually offer plus the one this viewer pinned it to. A label then means the same thing on the web
         // sheet and on the TV, and neither client guesses at a release name.
         attachQuality(kept.sources || []);
+        // The same honest health flags the alternatives carry, on the sheet's own rows: the quality
+        // menu greys out what the ranking has already marked down or empty. Payload only.
+        markCopyHealth(kept.sources || []);
         const tiers = qualityCore.tiersOffered(kept.sources || []);
         const pinned = store.qualityFor(profile.id, qualityCore.titleKey(identity));
         kept.qualityChoice = {
@@ -9146,7 +9262,9 @@ async function handle(req, res) {
         wait: ask, // only an explicit refresh waits on the image host
         seed: u.searchParams.get('seed') || '',
       });
-      avatars.warm(); // whatever is missing lands in the background, never in this request
+      // Whatever is missing lands in the background, never in this request; a background failure is
+      // counted like any other, so a face service that is quietly down becomes visible in the log.
+      Promise.resolve(avatars.warm()).catch(() => noteAvatarOutcome(false, 'warm-background', false));
       return send(res, 200, { characters: list });
     }
     m = /^\/app\/v1\/avatars\/character\/([a-z0-9-]+)$/.exec(path);
@@ -9159,7 +9277,11 @@ async function handle(req, res) {
     m = /^\/app\/v1\/avatars\/proxy\/(.+)$/.exec(path);
     if (m) {
       const got = await avatars.proxy(m[1], u.searchParams.toString());
-      if (got.error) return send(res, got.disabled ? 503 : 502, { error: got.error });
+      if (got.error) {
+        noteAvatarOutcome(false, 'proxy', got.disabled === true);
+        return send(res, got.disabled ? 503 : 502, { error: got.error });
+      }
+      noteAvatarOutcome(true, 'proxy');
       res.writeHead(200, { ...corsHeaders(), 'content-type': got.type, 'cache-control': 'public, max-age=86400' });
       return res.end(got.buf);
     }
@@ -9401,9 +9523,13 @@ async function handle(req, res) {
       const memoKey = playMemoKey(body, profile);
       const memo = playMemoGet(memoKey);
       if (memo) return send(res, memo.status, memo.body);
+      // Patience already spent on this exact press shape: the walk below may turn a would-be warming
+      // answer into an honest degraded seat. See the warming budget above.
+      const warmSpent = warmBudgetSpent(memoKey);
       const picked = await pickAndPlay(body.identity, profile,
         body.source || (body.provider ? { provider: body.provider } : null), body.type,
         { exclude: body.exclude, reprobe: body.reprobe === true, clientOrigin: origin(req),
+          warmSpent,
           season: body.season, episode: body.episode,
           container: body.container, nativeHls: body.nativeHls === true,
           audio: body.audio, sub: body.sub, audioMix: body.audioMix,
