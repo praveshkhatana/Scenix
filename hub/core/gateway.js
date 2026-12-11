@@ -190,10 +190,16 @@ function hashOf(source) {
 let DIALECT = 'matrix';
 const engineStreamPath = (hash, fileId) =>
   (DIALECT === 'modern' ? '/api/stream/' : '/play/') + hash + '/' + fileId;
-function engineAdd(link, timeoutMs) {
-  return DIALECT === 'modern'
-    ? enginePost('/api/torrents', { link }, timeoutMs)
-    : enginePost('/torrents', { action: 'add', link, save_to_db: true }, timeoutMs);
+async function engineAdd(link, timeoutMs) {
+  const r = DIALECT === 'modern'
+    ? await enginePost('/api/torrents', { link }, timeoutMs)
+    : await enginePost('/torrents', { action: 'add', link, save_to_db: true }, timeoutMs);
+  // The engine now carries a torrent the cached list never saw. Dropping the list here means the next
+  // resident() or engineHolds() question pays one fresh trip instead of ranking against yesterday's
+  // memory - which is how a just-added copy stayed invisible to the warm loop for the whole cache
+  // window. A failed add leaves the cache alone.
+  if (r && r.json) { listCache.at = 0; listCache.entry = null; }
+  return r;
 }
 function engineStatus(hash, timeoutMs) {
   return DIALECT === 'modern'
