@@ -420,9 +420,16 @@ function pushUpstreamCommit(origin, message) {
     // is machine-local scratch, not part of an install, so leave it behind; hub/data itself stays, because
     // section 2 asserts that settings, addons and a published APK survive an update.
     const hubSrc = path.join(ROOT, 'hub');
+    // hub/data/apk holds published releases, which are machine-local scratch, not part of a fresh
+    // checkout: copying them made this "fresh install" lie about itself and the ?apk=1 route
+    // answered 200 where a true fresh install has nothing published.
     cpSync(hubSrc, path.join(installDir, 'hub'), {
       recursive: true,
-      filter: (src) => !/[/\\]engine-cache([/\\]|$)/.test(path.relative(hubSrc, src)),
+      filter: (src) => {
+        const rel = path.relative(hubSrc, src);
+        return !/[/\\]engine-cache([/\\]|$)/.test(rel)
+          && !/^data[/\\]apk([/\\]|$)/.test(rel);
+      },
     });
     writeFileSync(path.join(installDir, 'VERSION'), versionText);
     const dataB = path.join(installDir, 'hub', 'data');
