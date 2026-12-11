@@ -394,6 +394,20 @@ function typeOf(category) {
   return Number(category) === 208 ? 'series' : 'movie';
 }
 
+/**
+ * The index numbers its categories, and the 500 band is the adult shelf — every
+ * subcategory inside it is porn regardless of what the upload's own name says.
+ * Mapping that band onto an 'Adult' genre lets the tier ladder floor these rows
+ * exactly like an addon that admits it is adult: a profile that keeps the dark-red
+ * switch closed stops seeing them, and one that opens it sees them like anything
+ * else. Without this the band travelled unnamed and slipped under the ceiling on
+ * its title alone.
+ */
+function genresFor(category) {
+  const n = Number(category);
+  return Number.isFinite(n) && n >= 500 && n < 600 ? ['Adult'] : [];
+}
+
 function sourceFor(entry) {
   return {
     // Transport word: a swarm copy, not a direct file. `_addon` routes play() back here.
@@ -432,7 +446,7 @@ function itemFor(entry) {
     maturity: null,
     durationMs: null,
     languages: [],
-    genres: [],
+    genres: genresFor(entry.row.category),
     addedAt: null,
     releasedAt: null,
     inCinemas: false,
