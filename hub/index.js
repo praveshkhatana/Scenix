@@ -428,6 +428,7 @@ function invalidateCaches() {
   invalidateLibraryMemo();
   healthCache = null;
   healthCacheAt = 0;
+  suggestDirty = true; // an add-on toggled: its names join or leave the suggestion index
 }
 
 /**
@@ -951,7 +952,10 @@ function rememberItems(items) {
     itemCache.delete(first.value);
     changed = true;
   }
-  if (changed) scheduleItemCacheSave();
+  if (changed) {
+    scheduleItemCacheSave();
+    suggestDirty = true; // the name index is derived from these tiles; let it rebuild lazily
+  }
 }
 
 function cachedItem(identity) {
@@ -959,6 +963,135 @@ function cachedItem(identity) {
   // Art is normalised on the way out as well as on merge: entries written before the hub stopped
   // publishing TMDB `original` URLs keep their over-sized art in the cache file.
   return it ? merge.normalizeArt(JSON.parse(JSON.stringify(it))) : null;
+}
+
+// ---- name suggestions -----------------------------------------------------------------------------
+//
+// Typing a title should offer names, not only the viewer's past searches. Every tile the hub has
+// resolved already lives in the item cache above, so a prefix answer is assembled from memory:
+// one sorted array, a binary search for the first name that starts with the prefix, then a short
+// forward scan. Nothing here touches the network - the point is that the suggestion lands while
+// the finger is still on the key.
+const SUGGEST_MAX = Number(process.env.SUGGEST_MAX || 8);
+const SUGGEST_SCAN_MAX = Number(process.env.SUGGEST_SCAN_MAX || 64);
+const SUGGEST_INDEX_TTL_MS = Number(process.env.SUGGEST_INDEX_TTL_MS || 30000);
+let suggestIndex = { at: 0, entries: [] };
+let suggestDirty = true;
+
+/** Identities of add-ons the operator switched off keep their cached tiles, but not their names. */
+function disabledAddonPrefixes() {
+  const out = new Set();
+  try {
+    const file = path.join(process.env.DATA_DIR || path.join(__dirname, 'data'), 'addons.json');
+    const list = JSON.parse(fs.readFileSync(file, 'utf8'));
+    for (const a of Array.isArray(list) ? list : []) {
+      if (a && a.id && a.enabled === false) out.add(String(a.id));
+    }
+  } catch (e) { /* an unreadable list keeps every prefix: suggestions stay generous, never empty */ }
+  return out;
+}
+
+function rebuildSuggestIndex() {
+  const disabled = disabledAddonPrefixes();
+  const byIdentity = new Map();
+  for (const [, it] of itemCache) {
+    if (!it || !it.identity) continue;
+    const name = String(it.title || it.name || '').trim();
+    if (!name) continue;
+    const identity = String(it.identity);
+    const colon = identity.indexOf(':');
+    if (colon > 0 && disabled.has(identity.slice(0, colon))) continue;
+    if (it.type === 'genre') continue; // shelf rows, not titles
+    byIdentity.set(identity, {
+      id: identity,
+      name,
+      type: String(it.type || 'movie'),
+      poster: String(it.poster || ''),
+      adult: Number(it.tier) === 3,
+      lower: name.toLowerCase(),
+    });
+  }
+  // The ratings file remembers titles (and what the age heuristics decided) for identities the
+  // tile cache never saw. Its records fill gaps; a shared identity is already answered by the tile.
+  try {
+    const file = path.join(process.env.DATA_DIR || path.join(__dirname, 'data'), 'ratings.json');
+    const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
+    const records = raw && typeof raw === 'object' ? raw.ratings : null;
+    if (records && typeof records === 'object') {
+      for (const [identity, rec] of Object.entries(records)) {
+        if (!rec || byIdentity.has(String(identity))) continue;
+        const name = String(rec.title || '').trim();
+        if (!name) continue;
+        byIdentity.set(String(identity), {
+          id: String(identity),
+          name,
+          type: String(rec.type || 'movie'),
+          poster: '',
+          adult: rec.adultFlag === true || Number(rec.tier) === 3,
+          lower: name.toLowerCase(),
+        });
+      }
+    }
+  } catch (e) { /* the ratings file is optional; its absence costs nothing */ }
+  const seenNames = new Set();
+  const entries = [];
+  for (const e of [...byIdentity.values()].sort((a, b) => (a.lower < b.lower ? -1 : a.lower > b.lower ? 1 : 0))) {
+    // Two add-ons can publish the same title under two identities. The viewer should see one name.
+    if (seenNames.has(e.lower)) continue;
+    seenNames.add(e.lower);
+    entries.push(e);
+  }
+  suggestIndex = { at: Date.now(), entries };
+  suggestDirty = false;
+}
+
+function ensureSuggestIndex() {
+  if (suggestDirty || Date.now() - suggestIndex.at >= SUGGEST_INDEX_TTL_MS) rebuildSuggestIndex();
+}
+
+/**
+ * Up to SUGGEST_MAX names for a typed prefix, honouring the profile's adult ceiling. Names that
+ * START with the prefix come first (sorted order makes them contiguous); when too few remain, names
+ * that merely CONTAIN it fill the rest, so a middle fragment like "eet" still completes a title.
+ */
+function suggestNames(prefix, allowAdult) {
+  ensureSuggestIndex();
+  const q = String(prefix || '').trim().toLowerCase();
+  const entries = suggestIndex.entries;
+  if (!q || !entries.length) return [];
+  const chosen = [];
+  const taken = new Set();
+  const keep = (e) => {
+    if (taken.has(e.id)) return false;
+    taken.add(e.id);
+    chosen.push({ id: e.id, name: e.name, type: e.type, ...(e.poster ? { poster: e.poster } : {}) });
+    return chosen.length >= SUGGEST_MAX;
+  };
+  // Phase 1: the contiguous run of names that begin with the prefix, found by binary search.
+  let lo = 0, hi = entries.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (entries[mid].lower < q) lo = mid + 1; else hi = mid;
+  }
+  for (let i = lo; i < entries.length && chosen.length < SUGGEST_MAX; i++) {
+    const e = entries[i];
+    if (!e.lower.startsWith(q)) break;
+    if (e.adult && !allowAdult) continue;
+    if (keep(e)) break;
+  }
+  // Phase 2: a middle fragment. Only reached when the prefix run was too short; the scan is
+  // bounded so a pathological pile of near-duplicates cannot cost more than SUGGEST_SCAN_MAX hits.
+  if (chosen.length < SUGGEST_MAX) {
+    let scanned = 0;
+    for (const e of entries) {
+      if (chosen.length >= SUGGEST_MAX) break;
+      if (e.adult && !allowAdult) continue;
+      if (e.lower.indexOf(q) < 0) continue;
+      if (++scanned > SUGGEST_SCAN_MAX * 8) break;
+      keep(e);
+    }
+  }
+  return chosen;
 }
 
 // ---- the row context (what a row's build(ctx) gets) -----------------------------------------------
@@ -8650,6 +8783,16 @@ async function handle(req, res) {
           ? live.status()
           : { playlist: null, channels: 0, lastError: null },
       });
+    }
+
+    // Name completion while typing: a prefix of a title, answered from the tile cache already in
+    // memory. No add-on is contacted, so the answer lands while the finger is still on the key.
+    if (path === '/app/v1/search/suggest') {
+      const q = u.searchParams.get('q') || '';
+      const profile = contentProfile(u.searchParams.get('profile') || u.searchParams.get('profileId'), res);
+      if (!profile) return;
+      const allowAdult = Boolean(prefs.resolve(profile).xxxEnabled || profile.xxxEnabled);
+      return send(res, 200, suggestNames(q, allowAdult));
     }
 
     if (path === '/app/v1/search') {
