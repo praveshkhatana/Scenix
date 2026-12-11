@@ -280,21 +280,29 @@ export function screen(ctx) {
     }));
   }
 
-  (async () => {
+  async function boot() {
     try {
       const s = await api.settings();
       const setting = (s && s.settings) || s || {};
       categories = Array.isArray(setting.categories) ? setting.categories.map((c) => Object.assign({}, c)) : [];
       options = Array.isArray(s && s.catalogOptions) ? s.catalogOptions : [];
+      const stale = foot.querySelector('.row-err');
+      if (stale) stale.remove();
       paint();
       focus.focusDefault(builder.querySelector('.li') || list.querySelector('.li'));
     } catch (e) {
-      head.appendChild(el('p', {
-        class: 'note',
-        text: 'The hub did not answer. Try again from Settings.',
-      }));
+      // A hub that did not answer still gets a standing screen: the frame is drawn empty, and the retry
+      // lives here instead of sending the owner back through Settings to find this page again.
+      paint();
+      if (!foot.querySelector('.row-err')) {
+        const retry = el('button', { class: 'btn ghost', type: 'button', onclick: () => boot() }, 'Try again');
+        focus.focusable(retry);
+        foot.appendChild(el('div', { class: 'row-err' },
+          el('span', { text: 'The hub did not answer. Saved shelves appear here once it does.' }), retry));
+      }
     }
-  })();
+  }
+  boot();
 
   root.__defaultFocus = () => builder.querySelector('.li') || list.querySelector('.li');
   root.__dispose = () => {};

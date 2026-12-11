@@ -119,7 +119,7 @@ export function screen(ctx, channelId) {
       status.textContent = view === 'watchLater' ? 'Save a video to find it here.'
         : view === 'history' ? 'Videos appear here after 30 seconds of playback.'
           : 'No videos are available yet.';
-      if (view === 'videos') content.appendChild(button('Try again', load));
+      if (view === 'videos') content.appendChild(button('Try again', () => load()));
     }
     drawVideos(selected);
   }
@@ -169,7 +169,7 @@ export function screen(ctx, channelId) {
       if (dead || request !== revision || (background && data)) return;
       status.textContent = 'ScenixTube could not load.';
       clear(content);
-      content.appendChild(button('Try again', load));
+      content.appendChild(button('Try again', () => load()));
     }
   }
 

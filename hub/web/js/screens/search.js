@@ -154,9 +154,11 @@ export function screen(ctx, arg) {
     results.scrollTop = 0;
     // The ring is on the pad while a person is still choosing letters — but when the pause says the word
     // is finished and the hub answers back, the ring steps into the results on its own: Down from there
-    // continues exactly where typing left off, which is how Netflix search carries you across. On a
-    // pointer device, where there is no pad to stand on, the first result has always been the default.
-    if (items.length && (autoStep || !tv) && root.isConnected) {
+    // continues exactly where typing left off, which is how Netflix search carries you across. Desktop
+    // web keeps its long-standing land-on-the-first-result; phones and tablets keep whatever the finger
+    // last touched — a settled repaint must not yank the ring or the scroll out of a tapping hand.
+    const finePointer = matchMedia('(hover: hover) and (pointer: fine)').matches;
+    if (items.length && (tv ? autoStep : finePointer) && root.isConnected) {
       autoStep = false;
       const first = grid.querySelector('.card');
       if (first) focus.focusDefault(first);

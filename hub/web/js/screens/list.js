@@ -28,17 +28,20 @@ export function screen(ctx) {
     el('h1', { text: 'My list' }),
     el('p', { class: 'sub', text: 'Loading…' }));
   const grid = el('div', { class: 'grid' });
+  const findSomething = el('button', { class: 'btn white big', type: 'button', text: 'Find something',
+    onclick: () => ctx.navigate('search') });
+  focus.focusable(findSomething);
   const empty = el('div', { class: 'list-empty' },
     el('div', { class: 'big', text: 'Nothing saved yet' }),
     el('p', { text: 'Press + on a poster you want to come back to, and it waits here for this profile.' }),
-    el('button', { class: 'btn white big', type: 'button', text: 'Find something',
-      onclick: () => ctx.navigate('search') }));
+    findSomething);
   empty.hidden = true;
   root.appendChild(head);
   root.appendChild(grid);
   root.appendChild(empty);
 
   let dead = false;
+  let painted = false;
   const sub = head.querySelector('.sub');
 
   async function load() {
@@ -69,9 +72,15 @@ export function screen(ctx) {
   }
 
   function paint(items) {
+    // Remember where the ring stands before the grid comes down: saving or removing from a card repaints
+    // this list, and a repaint must not teleport the viewer back to the first tile.
+    const held = focus.getFocus();
+    const heldCard = held && held.closest ? held.closest('.card') : null;
+    const heldIndex = heldCard ? Array.prototype.indexOf.call(grid.children, heldCard) : -1;
     clear(grid);
     empty.hidden = items.length > 0;
     const render = cardFor({ card: 'poster', id: 'list' });
+    const nodes = [];
     items.forEach((it, i) => {
       const node = render(it, {
         index: i,
@@ -84,9 +93,12 @@ export function screen(ctx) {
         explore: null,
       });
       node.style.setProperty('--i', String(i));
+      nodes.push(node);
       grid.appendChild(node);
     });
-    if (items.length) focus.focusDefault(grid.querySelector('.card'));
+    if (!items.length) return;
+    if (!painted) { painted = true; focus.focusDefault(nodes[0]); return; }
+    if (heldIndex >= 0) focus.focusDefault(nodes[Math.min(heldIndex, nodes.length - 1)]);
   }
 
   root.__defaultFocus = () => grid.querySelector('.card') || empty.querySelector('.btn');

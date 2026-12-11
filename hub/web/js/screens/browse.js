@@ -13,6 +13,7 @@ import { api } from '/ui/js/api.js';
 import { pageBack } from '/ui/js/components/page-back.js';
 import { el } from '/ui/js/dom.js';
 import { rowFor, lazyMount, dropMountedRows } from '/ui/js/plugins.js';
+import * as focus from '/ui/js/focus.js';
 import { session } from '/ui/js/state.js';
 
 const GENRE_SHELVES = 6;   // the six genres this section actually has most of
@@ -35,6 +36,18 @@ export function screen(ctx, arg) {
 
   let dead = false;
   root.__dispose = () => { dead = true; dropMountedRows(root); };
+
+  /**
+   * The hub did not answer, or has not answered yet: say so plainly and leave a retry on the page. A
+   * screen that only prints an apology makes the viewer reload the whole app to get one request retried.
+   */
+  function showFailure(text) {
+    head.querySelector('.sub').textContent = text;
+    if (shelves.querySelector('.row-err')) return;
+    const retry = el('button', { class: 'btn ghost', type: 'button', onclick: () => load() }, 'Try again');
+    focus.focusable(retry);
+    shelves.appendChild(el('div', { class: 'row-err' }, el('span', { text }), retry));
+  }
 
   /**
    * One shelf. A synthetic row (id, title, items, total) is indistinguishable from a hub row at this
@@ -63,10 +76,12 @@ export function screen(ctx, arg) {
     const profile = session.profile && session.profile.id;
     const r = await api.row(kind, profile).catch(() => null);
     if (dead || !root.isConnected) return;
+    const stale = shelves.querySelector('.row-err');
+    if (stale) stale.remove();
     if (!r) {
       // A hub that has just started is still building its biggest rows. "Nothing in this section" is a
       // promise the screen cannot make about a request that merely did not answer in time.
-      head.querySelector('.sub').textContent = 'The hub is still warming up — open this again in a moment.';
+      showFailure('The hub is still warming up — open this again in a moment.');
       return;
     }
     const items = ((r && r.items) || []).filter((it) => it && it.identity);
@@ -153,11 +168,14 @@ export function screen(ctx, arg) {
       buildRow({ id: `${kind}-more`, title: kind === 'series' ? 'More shows' : 'More titles',
         card: 'poster', items: left.slice(0, PER_SHELF), total: left.length }, index++);
     }
-    root.__defaultFocus = () => shelves.querySelector('.card') || head.querySelector('h1');
+    // The heading is not a ring stop (no data-f): prefer the retry control when a failure left one, and
+    // otherwise let focusDefault fall back to the first real candidate instead of lighting a heading that
+    // keyboard navigation cannot leave.
+    root.__defaultFocus = () => shelves.querySelector('.card') || shelves.querySelector('.row-err .btn') || null;
   }
 
   load().catch(() => {
-    if (!dead && root.isConnected) head.querySelector('.sub').textContent = 'The hub is not answering right now.';
+    if (!dead && root.isConnected) showFailure('The hub is not answering right now.');
   });
   return root;
 }

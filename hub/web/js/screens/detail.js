@@ -75,6 +75,29 @@ export function screen(ctx, identity, route) {
     if (!loading.isConnected) root.appendChild(loading);
   }
 
+  // A rejected /meta must land somewhere honest: keep the branded furniture, drop the spinning bar, and
+  // offer the one control that matters — try again.
+  let failed = false;
+  function paintError() {
+    failed = true;
+    loading.remove();
+    hero.textContent = '';
+    body.textContent = '';
+    const retry = el('button', { class: 'btn white big', type: 'button' }, 'Try again');
+    retry.onclick = () => {
+      const stale = root.querySelector('.detail-load-error');
+      if (stale) stale.remove();
+      failed = false;
+      paintLoading();
+      load();
+    };
+    focus.focusable(retry);
+    root.appendChild(el('div', { class: 'detail-load-error', role: 'alert' },
+      el('div', { class: 'dl-mark', text: 'Scenix' }),
+      el('p', { class: 'dl-text', text: 'This title did not load. The hub may be restarting — trying again is usually enough.' }),
+      retry));
+  }
+
   /* -------------------------------------------------------------------- paint */
 
   function paint() {
@@ -217,7 +240,7 @@ export function screen(ctx, identity, route) {
     }) : null;
     const reactions = feature('detailRate') ? reactionControl(item, { label: item.title || 'this title' }) : null;
     const infoBtn = el('button', { class: 'round detail-utility', type: 'button', dataset: { act: 'info' },
-      'aria-label': 'About this title', onclick: () => showRecord() }, icon('info'));
+      'aria-label': 'About this title', onclick: () => showRecord(infoBtn) }, icon('info'));
     for (const button of [trailerBtn, infoBtn, ...(reactions?.querySelectorAll('.r') || [])]) {
       if (button) focus.focusable(button);
     }
@@ -548,7 +571,7 @@ export function screen(ctx, identity, route) {
    * What the hub really returned, on request. When a poster is missing or a copy is listed as unavailable,
    * this is the difference between a bug report and a guess.
    */
-  function showRecord() {
+  function showRecord(trigger) {
     const rows = [];
     const add = (k, v) => { if (v !== undefined && v !== null && v !== '') rows.push(el('div', { class: 'li' }, el('span', { text: k }), el('span', { class: 'lv', text: String(v) }))); };
     add('Title', item.title);
@@ -571,7 +594,9 @@ export function screen(ctx, identity, route) {
     add('Stream id', item.streamId);
     const box = el('div', { class: 'mbox' }, el('h2', { text: 'What this hub knows' }),
       el('p', { text: 'Straight from /app/v1/meta — the record your addons contributed.' }), ...rows);
-    ctx.mountModal(box, () => focus.setFocus(playBtn, { scroll: false }));
+    // Hand the ring back to whoever opened this record: the About button on touch devices, the Play
+    // button as the historical fallback.
+    ctx.mountModal(box, () => focus.setFocus(trigger && trigger.isConnected ? trigger : playBtn, { scroll: false }));
     focus.focusDefault(box.querySelector('.li'));
   }
 
@@ -642,6 +667,7 @@ export function screen(ctx, identity, route) {
 
   const offs = [];
   let handler = null;
+  let dead = false;
 
   /* A tile's Trailer button does not send the viewer to a different page, it sends them here already asked
      for the clip (`#/detail/<id>?trailer=1`). Quiet when there is none: the page they wanted is up. */
@@ -656,7 +682,17 @@ export function screen(ctx, identity, route) {
     const pid = session.profile && session.profile.id;
     // Asked for beside the record so the first paint can already quote the hub's shelves. Arriving from
     // home, where that payload is cached, this costs nothing extra.
-    const [, r] = await Promise.all([ensureShelves(), api.meta(identity, pid)]);
+    let r = null;
+    try {
+      [, r] = await Promise.all([ensureShelves(), api.meta(identity, pid)]);
+    } catch (e) {
+      // Without a catch here the branded loader stood forever: nothing downstream ever ran, so the bar
+      // kept animating against a request that had already failed.
+      if (dead || !root.isConnected) return;
+      paintError();
+      return;
+    }
+    if (dead || !root.isConnected) return;
     item = (r && r.item) || r || {};
     if (!item.identity) item.identity = identity;
     rememberMeta(item);
@@ -680,8 +716,11 @@ export function screen(ctx, identity, route) {
     load();
   }
 
-  root.__defaultFocus = () => root.querySelector('.detail-actions .btn');
+  root.__defaultFocus = () => (failed
+    ? root.querySelector('.detail-load-error .btn')
+    : root.querySelector('.detail-actions .btn'));
   root.__dispose = () => {
+    dead = true;
     stopPreview();
     if (handler) popHandler(handler);
     dropMountedRows(root);
