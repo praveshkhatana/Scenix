@@ -1150,7 +1150,9 @@ function createSegCache(opts) {
     stats,
     release,
     shutdown,
-    cfg: Object.assign({}, cfg),
+    // A function, not a frozen snapshot: the caller (hub/index.js) reads live settings at log time,
+    // mirroring readahead.cfg() so both caches answer the same way.
+    cfg: () => Object.assign({}, cfg),
     __test: {
       tickOnce,
       evictNow: evictIfNeeded,
