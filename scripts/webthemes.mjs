@@ -1,16 +1,17 @@
 #!/usr/bin/env node
 /*
- * scripts/webthemes.mjs — the web client draws the television's packs, from the television's file.
+ * scripts/webthemes.mjs — one owner for the theme packs: the television's, copied to the web client.
  *
- * The two clients used to carry their own copy of every theme, and the copies drifted until the same pack
- * name meant two different interfaces: the TV's Scene pack shows 16:9 rails with names under the art while
- * the browser showed tall posters, the TV's PS5 pack opens on a hero rail the browser had never heard of.
- * One owner fixes that — `app/src/main/assets/theme*.json` is what the TV runs, so the web assets are
- * generated from them byte for byte. Theme assets carry layout and performance policy as well as
- * colors, so a browser-side overlay would make the same named pack mean a different experience.
+ * The web client must draw exactly what the television runs. The two clients used to carry their own copy
+ * of every theme, and the copies drifted until the same pack name meant two different interfaces. One owner
+ * fixes that: this script reads the television's theme catalog (`app/src/main/assets/themes.json`), copies
+ * every pack it lists byte-for-byte into `hub/web/assets/`, and copies the catalog itself alongside them.
+ * Each pack is parsed once before it is written, so a malformed television asset cannot slip into the web
+ * bundle. Theme packs carry layout and performance policy as well as colors, so a browser-side overlay
+ * would let the same named pack mean a different experience; copying the bytes keeps one definition.
  *
- *   node scripts/webthemes.mjs            regenerate hub/web/assets/theme*.json + themes.json
- *   node scripts/webthemes.mjs --check    fail (exit 1) if the web assets have drifted
+ *   node scripts/webthemes.mjs            copy every pack + the catalog into hub/web/assets
+ *   node scripts/webthemes.mjs --check    exit 1 if the web assets have drifted from the television's
  *
  */
 import fs from 'node:fs';
@@ -53,8 +54,8 @@ function main() {
       drift.push(asset);
       if (!check) fs.writeFileSync(file, bytes);
     }
-    // The fallback file the shell loads before the hub answers is the catalog's default pack. The hub's
-    // shipped default is "Clean"; the TV's own base pack is `theme.json`, so that stays the fallback.
+    // `theme.json` is the pack the web shell loads before the hub answers (TOKEN_PATH in
+    // hub/web/js/theme.js), so copying it byte-for-byte is what keeps that first-paint fallback in sync.
   }
   const catalogFile = path.join(DEST, 'themes.json');
   const haveCatalog = fs.existsSync(catalogFile) ? fs.readFileSync(catalogFile) : null;
