@@ -39,6 +39,72 @@ export const CURATED_WEB_PACKS = Object.freeze({
   'scenix-kids':    { homeLayout: 'kids', hero: 'full', rows: 'poster', card: 'below', focus: 'glow', nav: 'kids' },
 });
 
+/*
+ * Platform adapter (Phase 1 of design-contracts/THEME-PLATFORM.md): one theme pack feeds every
+ * surface. The television keeps its authored behaviour; the browser derives its interaction profile
+ * from the platform it is actually running on. A pack MAY carry a `platforms` block (theme-kit is
+ * the SSOT; theme-kit/tools/platform-adapter.mjs validates and compiles it); an absent block
+ * inherits the documented defaults below untouched. The platform gate checks that this mirrored
+ * table equals the contract, so the runtime can never drift from the SSOT silently.
+ *
+ * Detection is coarse on purpose: a coarse pointer, or touch with a phone-sized viewport, is a
+ * handheld; everything else here is a pointer surface. The 760px breakpoint matches computeScale's.
+ */
+/* platform-defaults:start */
+export const PLATFORM_ADAPTER_DEFAULTS = {
+  "web-desktop": { "interaction": "pointer", "nav": "rail", "density": "comfortable" },
+  "web-mobile": { "interaction": "touch", "nav": "bottom-bar", "density": "compact" }
+};
+/* platform-defaults:end */
+
+const MOBILE_VIEWPORT_PX = 760;
+
+function isPlainRecord(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function detectWebPlatform() {
+  if (typeof window === 'undefined') return 'web-desktop';
+  const coarse = !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
+  const touchAtSmallSize = (navigator.maxTouchPoints || 0) > 0 && window.innerWidth <= MOBILE_VIEWPORT_PX;
+  return coarse || touchAtSmallSize ? 'web-mobile' : 'web-desktop';
+}
+
+/**
+ * Resolve the platform this document runs on and its effective configuration: the mirrored default
+ * for that platform, refined by the pack's optional `platforms` block. The facts travel as data
+ * attributes on <html> — data-platform, data-interaction, data-nav-form, data-density — so styles
+ * and screens adapt through one channel. data-nav stays the pack's navigation STYLE, so the
+ * platform's navigation FORM gets its own data-nav-form attribute.
+ */
+export function platformConfig(tokens) {
+  const platform = detectWebPlatform();
+  const base = PLATFORM_ADAPTER_DEFAULTS[platform] || {};
+  const declared = isPlainRecord(tokens && tokens.platforms) ? tokens.platforms[platform] : null;
+  const config = { platform, ...base };
+  if (isPlainRecord(declared)) {
+    for (const key of ['interaction', 'nav', 'density']) {
+      if (typeof declared[key] === 'string' && declared[key]) config[key] = declared[key];
+    }
+  }
+  return config;
+}
+
+let platformHints = null;
+
+function applyPlatformHints(tokens) {
+  const config = platformConfig(tokens);
+  platformHints = config;
+  root.dataset.platform = config.platform;
+  root.dataset.interaction = config.interaction;
+  root.dataset.navForm = config.nav;
+  root.dataset.density = config.density;
+}
+
+export function currentPlatformHints() {
+  return platformHints;
+}
+
 /* group + key -> the CSS custom property it drives. Lengths are multiplied by --s. */
 const COLOR_VARS = {
   bg: '--bg', surface: '--surface', surface2: '--surface2', surface3: '--surface3', line: '--line',
@@ -447,6 +513,7 @@ function applyTheme({ next, layout, revision: fingerprint = '', requested }) {
   root.dataset.requestedTheme = requested || T.id || 'scenix-dark';
   applyTokens();
   applyPack(layout);
+  applyPlatformHints(T);
   computeScale();
 }
 
@@ -480,6 +547,11 @@ export async function load() {
   const shared = await readSharedTheme();
   householdTheme = shared || { next: await readTheme(TOKEN_PATH) || T, layout: 'classic' };
   applyTheme(householdTheme);
-  window.addEventListener('resize', computeScale);
+  /* Crossing the phone breakpoint flips the interaction profile, so the resize listener keeps the
+   * platform hints as fresh as the scale factor. */
+  window.addEventListener('resize', () => {
+    computeScale();
+    applyPlatformHints(T);
+  });
   return T;
 }

@@ -385,3 +385,33 @@ hub/                    # serves packs and the gallery; no theme logic
 The Glass and Kids packs are the first proof: both are complete, both are fast on the
 reference panel, and both are currently the strongest argument for finishing this model —
 their layouts should become data next, not more Kotlin.
+
+## 10. Platform dimension (Phase 1, landed)
+
+One theme pack now carries an optional `platforms` dimension so the same tokens drive the
+television, the desktop browser and the phone browser without forks.
+
+- Contract: `theme-kit/schema/platform-adapter.schema.json` — platforms `tv`, `web-desktop`,
+  `web-mobile`; behaviour vocabularies `interaction` (dpad/pointer/touch), `nav`
+  (rail/topbar/drawer/bottom-bar), `density` (comfortable/compact); layout templates
+  (home/detail/settings/player/search); composition-node vocabulary; documented defaults and
+  data-driven contradiction rules.
+- Compiler + gate: `theme-kit/tools/platform-adapter.mjs` expands `basedOn` chains, merges
+  declared blocks over defaults, validates every pack (targets implication, vocabularies,
+  component ids, contradictions, layout/nav agreement, asset parity against the registry,
+  runtime mirror of the defaults) and emits per-platform effective token maps.
+  CI entry: `scripts/check-theme-platforms.mjs`, wired into `.github/workflows/theme.yml`.
+- Pack schema: `theme.schema.json` gained the `platforms` property; `scenix-kids` ships the
+  worked example (explicit tv/web-desktop blocks equal to the defaults, web-mobile with a
+  touch bottom-bar home layout). Packs without the block are untouched by construction.
+- Runtime: `hub/web/js/theme.js` detects the platform (coarse pointer, or touch with a
+  phone-sized viewport) and sets `data-platform`, `data-interaction`, `data-nav-form`,
+  `data-density` on `<html>`; `data-nav` remains the pack's navigation style.
+- Proof: emitting the tv maps before and after the change is byte-identical for all six
+  packs; web-desktop likewise; web-mobile differs only for `scenix-kids` (the declared
+  override). Native needs no change: `Theme.kt` ignores unknown top-level keys.
+
+Remains Phase 2: regenerate shipped assets from the kit through the compiler (keeping the
+android/web byte-parity chain), render layout overrides into renderer IR, map `ios`/`ipados`/
+`macos` targets onto their platforms, and ship the block into device assets once the parity
+gate covers them.

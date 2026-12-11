@@ -1,0 +1,44 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://scenix.local/theme-kit/schema/platform-adapter.schema.json",
+  "title": "Scenix platform adapter contract",
+  "description": "The platform dimension of a theme pack: which surfaces exist, the vocabulary each surface is described with, the documented defaults a pack inherits when it declares nothing, and the contradiction rules the adapter gate enforces. Phase 1 of design-contracts/THEME-PLATFORM.md: one pack feeds every surface; the television keeps its authored behaviour.",
+  "platforms": ["tv", "web-desktop", "web-mobile"],
+  "vocabularies": {
+    "interaction": ["dpad", "pointer", "touch"],
+    "nav": ["rail", "topbar", "drawer", "bottom-bar"],
+    "density": ["comfortable", "compact"],
+    "nodeTypes": ["stack", "column", "row", "grid"],
+    "safeZones": ["tv", "mobile", "any"]
+  },
+  "targetPlatforms": {
+    "android-tv": ["tv"],
+    "web": ["web-desktop", "web-mobile"],
+    "ios": [],
+    "ipados": [],
+    "macos": []
+  },
+  "defaults": {
+    "tv": { "interaction": "dpad", "nav": "rail", "density": "comfortable" },
+    "web-desktop": { "interaction": "pointer", "nav": "rail", "density": "comfortable" },
+    "web-mobile": { "interaction": "touch", "nav": "bottom-bar", "density": "compact" }
+  },
+  "layoutTemplates": ["home", "detail", "settings", "player", "search"],
+  "tokenGroups": ["color", "space", "radius", "type", "focus", "anim", "player", "pack", "features"],
+  "exampleComponentIds": ["organism.wall", "organism.hero.cards", "organism.chip.row"],
+  "contradictions": [
+    {
+      "id": "dpad-bottom-bar",
+      "match": { "interaction": "dpad", "nav": "bottom-bar" },
+      "why": "A finger-sized bottom bar cannot be steered by a remote alone; a d-pad surface navigates with a rail or a top bar."
+    }
+  ],
+  "structuralRules": [
+    "A platform block may only be declared for a platform implied by the pack targets.",
+    "layout.<template>.nav must equal the platform behaviour nav when both are declared.",
+    "Composition nodes may only reference component ids from components/index.json or exampleComponentIds.",
+    "Platform token overrides may only touch known token groups.",
+    "Safe zones are limited to the safeZones vocabulary.",
+    "Unknown fields inside a platform block, layout override or token override are violations."
+  ]
+}

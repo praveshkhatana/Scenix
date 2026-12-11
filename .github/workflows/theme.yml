@@ -65,6 +65,9 @@ jobs:
           run_gate "Colour rule (scripts/check-theme-colours.mjs)" \
             node scripts/check-theme-colours.mjs
 
+          run_gate "Platform adapter coverage (scripts/check-theme-platforms.mjs)" \
+            node scripts/check-theme-platforms.mjs
+
           # Golden coverage: tolerate the recorded pre-existing baseline; fail only if it worsens.
           echo "::group::Golden coverage (design-system/tools/coverage.mjs --strict)"
           cov_out="$(node design-system/tools/coverage.mjs --strict 2>&1 || true)"

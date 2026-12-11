@@ -296,6 +296,43 @@ follow-ups; the kit currently carries six token fixtures and six layout examples
 this pass. There is no compiler/IR here yet, so the gallery reads manifests directly rather than a
 validated `theme.ir.json`.
 
+## Platform adaptation
+
+Every pack can carry an optional `platforms` block so one theme feeds every surface without
+copies. The platform dimension is defined in `schema/platform-adapter.schema.json` and
+compiled/validated by `tools/platform-adapter.mjs` (zero dependencies, Node only):
+
+```bash
+node theme-kit/tools/platform-adapter.mjs gate                 # validate every pack + parity
+node theme-kit/tools/platform-adapter.mjs emit --platform tv   # effective maps for one platform
+```
+
+Platforms are `tv`, `web-desktop`, `web-mobile`. A platform with no block inherits the
+documented defaults untouched:
+
+| platform | interaction | nav | density |
+|---|---|---|---|
+| tv | dpad | rail | comfortable |
+| web-desktop | pointer | rail | comfortable |
+| web-mobile | touch | bottom-bar | compact |
+
+A block may refine `interaction`, `nav`, `density`, add per-template `layout` overrides
+(`home`, `detail`, `settings`, `player`, `search`) and platform-local `tokens` overrides.
+Unspecified fields always fall back to the defaults above, so a partial block never changes
+the other platforms. The gate fails on unknown platform keys, declared platforms the pack's
+`targets` do not imply, contradictory combinations (see the contract's `contradictions`
+list), layout/nav disagreements and unknown component ids.
+
+The browser runtime (`hub/web/js/theme.js`) detects the platform it runs on (a coarse
+pointer, or touch at a phone-sized viewport) and publishes the effective configuration as
+data attributes on `<html>`: `data-platform`, `data-interaction`, `data-nav-form`,
+`data-density`. It reads a pack's `platforms` block when present; when absent it uses the
+same defaults the contract records, and the gate proves the two stay equal. `scenix-kids`
+ships the worked example: a touch-oriented home layout with a bottom bar on `web-mobile`.
+
+Shipped device assets do not carry the block yet (Phase 2 regenerates them from the kit via
+the compiler); native ignores unknown top-level keys, so today's devices are unaffected.
+
 ## Licence
 
 MIT, matching the repository. The packs derive from Scenix's own token assets; no third-party marks

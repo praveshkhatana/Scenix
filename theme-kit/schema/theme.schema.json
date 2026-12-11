@@ -78,6 +78,18 @@
         "pattern": "^[a-z][a-z0-9-]*(\\.[a-z][a-z0-9-]*)+$"
       }
     },
+    "platforms": {
+      "type": "object",
+      "description": "Optional platform dimension (Phase 1 of design-contracts/THEME-PLATFORM.md). Keys are platform ids from schema/platform-adapter.schema.json; an absent platform inherits the documented defaults untouched. A block refines interaction, nav, density, per-template layout overrides and token overrides for that platform only.",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "propertyNames": { "enum": ["tv", "web-desktop", "web-mobile"] },
+      "properties": {
+        "tv": { "$ref": "#/$defs/platformBlock" },
+        "web-desktop": { "$ref": "#/$defs/platformBlock" },
+        "web-mobile": { "$ref": "#/$defs/platformBlock" }
+      }
+    },
     "tokens": {
       "type": "object",
       "additionalProperties": false,
@@ -239,6 +251,77 @@
         "hash": {
           "type": "string",
           "pattern": "^sha256:[a-f0-9]{64}$"
+        }
+      }
+    },
+    "platformBlock": {
+      "type": "object",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "description": "Refinement for one platform. Every field is optional; unspecified fields inherit the platform default recorded in schema/platform-adapter.schema.json.",
+      "properties": {
+        "interaction": { "enum": ["dpad", "pointer", "touch"] },
+        "nav": { "enum": ["rail", "topbar", "drawer", "bottom-bar"] },
+        "density": { "enum": ["comfortable", "compact"] },
+        "layout": {
+          "type": "object",
+          "additionalProperties": false,
+          "minProperties": 1,
+          "description": "Functional layout differences, keyed by template.",
+          "propertyNames": { "enum": ["home", "detail", "settings", "player", "search"] },
+          "properties": {
+            "home": { "$ref": "#/$defs/layoutOverride" },
+            "detail": { "$ref": "#/$defs/layoutOverride" },
+            "settings": { "$ref": "#/$defs/layoutOverride" },
+            "player": { "$ref": "#/$defs/layoutOverride" },
+            "search": { "$ref": "#/$defs/layoutOverride" }
+          }
+        },
+        "tokens": {
+          "type": "object",
+          "additionalProperties": false,
+          "minProperties": 1,
+          "description": "Token overrides merged over the inherited pack tokens for this platform only.",
+          "properties": {
+            "color": { "$ref": "#/$defs/tokenGroup" },
+            "space": { "$ref": "#/$defs/tokenGroup" },
+            "radius": { "$ref": "#/$defs/tokenGroup" },
+            "type": { "$ref": "#/$defs/tokenGroup" },
+            "focus": { "$ref": "#/$defs/tokenGroup" },
+            "anim": { "$ref": "#/$defs/tokenGroup" },
+            "player": { "$ref": "#/$defs/tokenGroup" },
+            "pack": { "$ref": "#/$defs/tokenGroup" },
+            "features": { "$ref": "#/$defs/featuresGroup" }
+          }
+        }
+      }
+    },
+    "layoutOverride": {
+      "type": "object",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "description": "Functional layout difference for one template on one platform. nav must equal the platform behaviour nav when both are declared.",
+      "properties": {
+        "nav": { "enum": ["rail", "topbar", "drawer", "bottom-bar"] },
+        "structure": { "$ref": "#/$defs/compositionNode" }
+      }
+    },
+    "compositionNode": {
+      "type": "object",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "description": "Recursive composition node referencing a component id from components/index.json. safe marks the zones a node may appear in; repeat binds a collection such as @rows.",
+      "properties": {
+        "type": { "enum": ["stack", "column", "row", "grid"] },
+        "component": { "type": "string", "pattern": "^[a-z][a-zA-Z0-9.]*$" },
+        "safe": { "enum": ["tv", "mobile", "any"] },
+        "repeat": { "type": "string", "pattern": "^@[a-zA-Z0-9]+$" },
+        "gap": { "type": "string" },
+        "props": { "type": "object", "additionalProperties": true },
+        "children": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/compositionNode" }
         }
       }
     }

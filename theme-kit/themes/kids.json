@@ -20,6 +20,44 @@
     }
   },
   "fallbacks": {},
+  "platforms": {
+    "tv": {
+      "interaction": "dpad",
+      "nav": "rail",
+      "density": "comfortable"
+    },
+    "web-desktop": {
+      "interaction": "pointer",
+      "nav": "rail",
+      "density": "comfortable"
+    },
+    "web-mobile": {
+      "interaction": "touch",
+      "nav": "bottom-bar",
+      "density": "compact",
+      "layout": {
+        "home": {
+          "nav": "bottom-bar",
+          "structure": {
+            "type": "stack",
+            "children": [
+              { "component": "organism.wall", "safe": "any" },
+              {
+                "type": "column",
+                "safe": "mobile",
+                "gap": "space.rowGap",
+                "children": [
+                  { "component": "organism.hero.cards", "props": { "items": "@hero", "max": 1, "variant": "kids-stage", "height": "pack.kidsHeroH", "tapTargets": "large" } },
+                  { "component": "organism.chip.row", "props": { "items": "@chips", "max": 6, "variant": "solid", "scroll": "inline", "height": "space.kidsChipH", "tapTargets": "large" } },
+                  { "component": "organism.rail", "repeat": "@rows", "props": { "variant": "poster", "caption": "below", "focus": "pack.focus", "gap": "space.cardGap", "tilesPerRow": 3, "tapTargets": "large" } }
+                ]
+              }
+            ]
+          }
+        }
+      }
+    }
+  },
   "tokens": {
     "color": {
       "bg": "#FBD364",

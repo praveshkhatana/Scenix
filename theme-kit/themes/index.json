@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "themes": ["dark.json", "ember.json", "apple.json", "ps5.json", "kids.json"],
+  "themes": ["dark.json", "ember.json", "apple.json", "ps5.json", "kids.json", "glass.json"],
   "layouts": [
     "layout/home.glass.json",
     "layout/home.kids.json",
