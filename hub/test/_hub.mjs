@@ -265,6 +265,11 @@ export async function bootHub({ env = {}, timeoutMs = 20000, deadlineMs = 60000,
         PROBE_ENABLED: '0',
         GATEWAY: 'off',
         LOG_REQUESTS: '0',
+        // Native providers mount in every gate (the addons mirror enables them at boot). Community
+        // Index would otherwise reach the real internet from every search-bearing test; a dead
+        // endpoint keeps that mount hermetic and fails over in milliseconds. Gates that exercise
+        // the provider pass COMMUNITY_INDEX_ENDPOINTS themselves (caller env wins over this).
+        COMMUNITY_INDEX_ENDPOINTS: process.env.COMMUNITY_INDEX_ENDPOINTS || 'http://127.0.0.1:1',
       }, seedEnv, env),
       stdio: ['ignore', 'pipe', 'pipe'],
     });

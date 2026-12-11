@@ -106,7 +106,8 @@ const UA = process.env.ADDON_UA || 'Mozilla/5.0 (Linux; Android 11) AppleWebKit/
 // Seed install: what a brand-new hub ships with, before anyone configures anything. The list lives in
 // addons.example.json so the legal defaults are reviewable in one place, and so an owner can see exactly
 // what a fresh box starts with. It contains only catalogues, subtitle search, watch links and the native
-// providers already in this tree: no torrent index and no credential.
+// providers already in this tree — Community Index among them for public torrent search — and no
+// paid account and no credential.
 //
 // The file is a SEED, not the owner's list. readEntries() reads data/addons.json; only when that file is
 // absent does init() build the first list from here. Existing hubs keep their own file, including any

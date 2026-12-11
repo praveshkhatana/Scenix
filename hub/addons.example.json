@@ -6,8 +6,9 @@
     "The external entries are catalogues, subtitle search and watch-link services. The native",
     "entries are code that already ships in providers/: Local Files reads the owner's own media",
     "folder, Public Domain Movies is the bundled legal shelf, Live TV needs the owner's playlist,",
-    "and Kids YouTube reads its curated channel allow-list. No torrent index, paid account,",
-    "credential or personal data belongs in this list.",
+    "Kids YouTube reads its curated channel allow-list, and Community Index searches public",
+    "torrent indexes through JSON mirrors. No paid account, credential or personal data",
+    "belongs in this list.",
     "",
     "This is also a valid data/addons.json if an owner deliberately wants to pin it, but the",
     "normal path is to leave data/addons.json alone and edit this file only when changing what a",
@@ -59,6 +60,12 @@
     {
       "id": "kids-yt",
       "name": "Curated kids YouTube",
+      "native": true,
+      "enabled": true
+    },
+    {
+      "id": "community-index",
+      "name": "Community Index",
       "native": true,
       "enabled": true
     }
