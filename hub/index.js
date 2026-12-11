@@ -3546,12 +3546,20 @@ function markCopyHealth(rows) {
 
 function listAlternatives(candidates, source, title, ep = null) {
   const others = candidates.filter((s) => s !== source);
+  // Entries that are links to a watch service rather than files — the same predicate play() uses to
+  // refuse them (`link === true || kind === 'link'`). Add-ons dress those up as streams ("Join the
+  // Discord server", "Donation needed.", "Watch on X"); beside real copies in Quality they read as
+  // one more quality choice, which they are not. Kept out while real files remain; when a title has
+  // nothing but links the list stays whole, so the "watch it on X" option is never hidden away —
+  // the ranking rule already seats those last.
+  const files = others.filter((s) => !(s.link === true || s.kind === 'link'));
+  const base = files.length ? files : others;
   // A copy whose parenthetical names a different title, or whose own SxxEyy is another episode,
   // is not a quality choice — it is a different programme. Keep them out of Quality while any
   // honest copy remains; if every copy is odd, keep the list (flagged) rather than empty it.
-  const honest = others.filter((s) => !labelNamesOtherTitle(releaseLabelOf(s), title)
+  const honest = base.filter((s) => !labelNamesOtherTitle(releaseLabelOf(s), title)
     && episodeInLabel(releaseLabelOf(s), ep));
-  const pool = honest.length ? honest : others;
+  const pool = honest.length ? honest : base;
   const flagged = pool.map((s) => (
     // The episode number in the file's own name outranks an unfamiliar house name on it.
     nameIsntTheTitle(releaseLabelOf(s), title) && !statesTheEpisode(releaseLabelOf(s), ep)

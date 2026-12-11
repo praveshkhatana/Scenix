@@ -190,6 +190,13 @@ function startAddon(portHint, routes) {
         // count, and an add-on that mounted but answered nothing is indistinguishable from a rule that
         // removed everything, since both arrive as a 404 about copies.
         ADDON_ALLOW_PRIVATE: '1', GATEWAY: 'off', PLAY_DEBUG: '1',
+        // Measured 2026-12-11: the native aggregator ships a working default API base and answered even
+        // this fictional id with four adaptive copies ("720p ..." x4). Those copies are not torrents, so
+        // the kids rule leaves them standing, the play legitimately returned 200, and the rule marker
+        // below never surfaced. Point the aggregator at a dead host so this gate measures the rule,
+        // not the internet. The product behaviour is correct as shipped — a child may well be offered
+        // the aggregator's copies of a torrent-only title; only the measurement needs the silence.
+        FRAMEXTV_API: 'http://127.0.0.1:1',
       },
     });
 
