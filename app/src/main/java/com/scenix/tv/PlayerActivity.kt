@@ -251,6 +251,10 @@ class PlayerActivity : Activity() {
     private var remuxSeek: Runnable? = null
     /** The target of a seek still waiting for its remux; repeated presses accumulate from it. */
     private var pendingSeekTarget = -1L
+    /** Latest position a user seek has asked for; coalesced and applied after a quiet period. */
+    private var pendingUserSeekMs = -1L
+    /** Runnable that applies the coalesced user seek once the quiet period elapses. */
+    private var userSeekRunnable: Runnable? = null
     /** Why the last manual copy did not start; shown at the top of Quality until one does. */
     private var sourceFailureNote = ""
     private var displayTitle = ""
@@ -653,6 +657,9 @@ class PlayerActivity : Activity() {
         undoRunnable?.let { handler.removeCallbacks(it) }
         statusClear?.let { handler.removeCallbacks(it) }
         handler.removeCallbacks(hideRunnable)
+        userSeekRunnable?.let { handler.removeCallbacks(it) }
+        userSeekRunnable = null
+        pendingUserSeekMs = -1L
         // A suggestion query still in flight belongs to a screen that no longer exists; the generation
         // bump makes its answer discard itself instead of painting tiles on a finished activity.
         resetTubeNextRail()
@@ -5564,6 +5571,8 @@ class PlayerActivity : Activity() {
     private fun togglePlay() {
         val p = player ?: return
         if (p.playbackState == Player.STATE_ENDED) {
+            // One-shot reset on replay: the state machine guarantees exactly one transition from
+            // ENDED, so a coalescer is unnecessary here and the direct seek is clearer.
             p.seekTo(0)
             p.playWhenReady = true
             hideNextCard()
@@ -5711,6 +5720,28 @@ class PlayerActivity : Activity() {
     private fun volumeWords(): String =
         if (muted || volume <= 0.001f) "Muted" else "Volume ${Math.round(volume * 100f)}%"
 
+    /**
+     * Coalesce a user-initiated seek: store the newest target, supersede any pending one, and apply
+     * the latest position after a short quiet period (350 ms). Rapid repeated seeks — remote
+     * fast-forward/rewind holds, scrubber drags, intro/ad skips — therefore reach the player once,
+     * at the latest requested position, rather than stacking overlapping re-buffers and stalls.
+     */
+    private fun requestSeek(positionMs: Long) {
+        pendingUserSeekMs = positionMs
+        userSeekRunnable?.let { handler.removeCallbacks(it) }
+        val run = Runnable {
+            userSeekRunnable = null
+            val pos = pendingUserSeekMs
+            pendingUserSeekMs = -1L
+            val p = player ?: return@Runnable
+            if (isFinishing || isDestroyed) return@Runnable
+            p.seekTo(pos)
+            updatePosition()
+        }
+        userSeekRunnable = run
+        handler.postDelayed(run, 350L)
+    }
+
     private fun seekBy(deltaMs: Long) {
         if (live) return
         val p = player ?: return
@@ -5737,10 +5768,10 @@ class PlayerActivity : Activity() {
             armHide()
             return
         }
-        p.seekTo(mediaPosition(target))
-        updatePosition()
+        // Visual feedback fires immediately; the seek itself is coalesced by [requestSeek].
         showScrubTarget(target)
         armHide()
+        requestSeek(mediaPosition(target))
     }
 
     /** True when the running URL is the hub's ffmpeg remux, which cannot be seeked by byte range. */
@@ -6630,9 +6661,8 @@ class PlayerActivity : Activity() {
             return
         }
         currentSponsorSegment = segment
-        player?.seekTo(mediaPosition(segment.second))
+        requestSeek(mediaPosition(segment.second))
         hideSponsorChip()
-        updatePosition()
         announce("Skipped ad (${((segment.second - segment.first) / 1000).toInt()}s)")
     }
 
@@ -7002,9 +7032,8 @@ class PlayerActivity : Activity() {
 
     private fun skipIntro() {
         if (introEndMs <= 0L) return
-        player?.seekTo(mediaPosition(introEndMs))
+        requestSeek(mediaPosition(introEndMs))
         hideSkip()
-        updatePosition()
     }
 
     private fun hideSkip() {
@@ -7261,7 +7290,7 @@ class PlayerActivity : Activity() {
                     return true
                 }
                 KeyEvent.KEYCODE_MEDIA_PREVIOUS, KeyEvent.KEYCODE_CHANNEL_DOWN -> {
-                    if (live) zap(-1) else { player?.seekTo(0); updatePosition() }
+                    if (live) zap(-1) else requestSeek(0)
                     return true
                 }
                 KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT -> {
