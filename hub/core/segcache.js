@@ -58,6 +58,7 @@ const https = require('https');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const segstore = require('./segstore');
 
 const MB = 1024 * 1024;
 
@@ -117,12 +118,20 @@ function createSegCache(opts) {
   // policy and the redundancy policy telling the same story.
   cfg.stallKibPs = num(process.env.SEGCACHE_STALL_KIBPS, num(opts.stallKibPs, cfg.floorMbps * 128));
 
+  // TIER-F recall: a content-addressed segment pool shared across sessions, so a second viewing of
+  // the same title is served from this box instead of the swarm. OFF unless the operator asks for it:
+  // with SEGCACHE_RECALL unset and no opts.recall, nothing below this line ever runs and today's
+  // behaviour is unchanged, byte for byte. SEGCACHE_MEM_CHUNKS likewise defaults to the former
+  // hardcoded constant, so a standalone box on small hardware can cap its read-through memory.
+  cfg.recall = process.env.SEGCACHE_RECALL === '1' || opts.recall === true;
+  cfg.storeMaxBytes = num(process.env.SEGCACHE_STORE_MAX_MB, num(opts.storeMaxMb, 1024)) * MB;
+  cfg.memChunks = Math.max(1, Math.round(num(process.env.SEGCACHE_MEM_CHUNKS, num(opts.memChunks, 12))));
+
   const PER_CAND_INFLIGHT = 2;
   const GLOBAL_INFLIGHT = 6;
   const URGENT_AHEAD = 2;
   const HEAD_START_CHUNKS = 8; // the ranked-best seat rides first until it has carried this much more
   const MAX_PARTIALS = 6;
-  const MEM_CHUNKS = 12;
   const MANIFEST_FLUSH_MS = 2000;
   const TICK_MS = 500;
 
@@ -175,6 +184,76 @@ function createSegCache(opts) {
     throw new Error('segcache dir unusable: ' + e.message);
   }
   sweepOrphans();
+
+  // ---------------------------------------------------------------- recall pool (TIER-F)
+
+  // Created only when the knob is on. A pool that cannot initialise costs recall, never playback:
+  // sessions keep their own directories and behave exactly as they did before the knob existed.
+  let store = null;
+  if (cfg.recall) {
+    try {
+      store = segstore.createSegStore({
+        dir: path.join(cfg.dir, 'store'),
+        maxBytes: cfg.storeMaxBytes,
+        log: (tag, ...rest) => log(tag, ...rest),
+      });
+      const st = store.stats();
+      log('SEGS STORE READY', 'cap=' + Math.round(cfg.storeMaxBytes / MB) + 'MB',
+        'entries=' + st.entries.length, 'bytes=' + (st.bytes / MB).toFixed(1) + 'MB');
+    } catch (e) {
+      store = null;
+      log('SEGS STORE FAIL', e && e.message ? e.message : String(e), 'recall disabled, sessions unaffected');
+    }
+  }
+
+  // The content identity of a session's preferred copy. An engine seat is content-addressed by its
+  // info hash, so its key is honest by construction; an http seat keeps its URL spine (query and
+  // fragment stripped, because a signed query dies with the press while the path names the file).
+  function contentKeyOf(s) {
+    const c = s.candidates[0];
+    if (!c) return null;
+    if (c.hash != null && c.fileId != null) return 'h:' + c.hash + ':' + c.fileId;
+    if (c.url) return 'u:' + sha256Hex(Buffer.from(String(c.url).split('#')[0].split('?')[0])).slice(0, 32);
+    return null;
+  }
+
+  // Seed a freshly opened session from the pool. The session keeps its own directory for anything it
+  // fetches itself; the pool only fills gaps, and a live seed pins its entry so eviction cannot pull
+  // bytes out from under a reader mid-film.
+  function seedFromStore(s) {
+    if (!store || !s.contentKey) return;
+    let hit = null;
+    try { hit = store.lookup(s.contentKey); } catch (e) { return; }
+    if (!hit) return;
+    if (hit.chunkBytes !== cfg.chunkBytes) return; // the pool was filled at another chunk size
+    if (s.fileSize != null && Number(hit.fileSize) > 0 && Number(hit.fileSize) !== s.fileSize) return;
+    if (s.fileSize == null && Number(hit.fileSize) > 0) s.fileSize = Number(hit.fileSize);
+    let seeded = 0;
+    for (const ent of hit.chunks) {
+      const n = ent[0];
+      const cur = s.chunks.get(n);
+      if (cur && (cur.state === 'ok' || cur.state === 'eof')) continue;
+      s.chunks.set(n, { state: 'ok', sha: ent[1].sha, bytes: ent[1].bytes, from: 'recall', src: 'store', notBefore: 0, attempts: [] });
+      seeded++;
+    }
+    if (!seeded) return;
+    s.storeKey = s.contentKey;
+    s.storePinned = true;
+    try { store.pin(s.contentKey); } catch (e) { /* pinning is best-effort */ }
+    s.anyChunk = true;
+    s.stats.recalledChunks = seeded;
+    if (s.fileSize != null) {
+      const total = Math.ceil(s.fileSize / cfg.chunkBytes);
+      let allOk = total > 0;
+      for (let n = 0; n < total; n++) {
+        const rec = s.chunks.get(n);
+        if (!rec || rec.state !== 'ok') { allOk = false; break; }
+      }
+      if (allOk) { s.ended = true; s.endOffset = s.fileSize; }
+    }
+    log('SEGS RECALL', s.token.slice(0, 8), 'seeded=' + seeded + ' chunks from pool',
+      'key=' + String(s.contentKey).slice(0, 24));
+  }
 
   // ---------------------------------------------------------------- tokens and candidates
 
@@ -277,7 +356,7 @@ function createSegCache(opts) {
       racing: spec.racing !== false,
       diskTracked: 0,
       stats: {
-        openedAt: Date.now(), servedBytes: 0, chunksWon: {},
+        openedAt: Date.now(), servedBytes: 0, chunksWon: {}, recalledChunks: 0,
         switches: 0, stalls: 0, warmErrors: 0, loserDiscards: 0,
         lastSwitchAt: null, doneLogged: false,
       },
@@ -288,6 +367,10 @@ function createSegCache(opts) {
     };
     sessions.set(token, s);
     hydrate(s);
+    if (cfg.recall && store) {
+      s.contentKey = contentKeyOf(s);
+      seedFromStore(s);
+    }
     if (onWatched && primary.hash) {
       try { onWatched(primary.hash, primary.fileId); } catch (e) { /* watching is best-effort */ }
     }
@@ -401,6 +484,12 @@ function createSegCache(opts) {
     s.stats.chunksWon[fromKey] = (s.stats.chunksWon[fromKey] || 0) + 1;
     const cand = s.candidates.find((c) => c.key === fromKey);
     if (cand) cand.won += buf.length;
+    // Mirror into the recall pool: this box now owns these bytes for the NEXT press too. Best-effort -
+    // the session already holds its own copy, so a failed mirror costs recall, never playback.
+    if (cfg.recall && store && s.contentKey) {
+      try { store.putChunk(s.contentKey, n, buf, { fileSize: s.fileSize, chunkBytes: cfg.chunkBytes }); }
+      catch (e) { /* the pool forgives; the session does not need it */ }
+    }
     refineEstimate(s, buf.length);
     s.manifestDirty = true;
     wake(s);
@@ -758,10 +847,15 @@ function createSegCache(opts) {
       s.mem.set(n, b); // refresh the little LRU
       return b;
     }
-    let b;
-    try { b = fs.readFileSync(chunkPath(s, n, 'ok')); } catch (e) { return null; }
+    let b = null;
+    if (s.storeKey) {
+      try { b = store.readChunk(s.storeKey, n); } catch (e) { b = null; }
+    }
+    if (!b) {
+      try { b = fs.readFileSync(chunkPath(s, n, 'ok')); } catch (e) { return null; }
+    }
     s.mem.set(n, b);
-    while (s.mem.size > MEM_CHUNKS) s.mem.delete(s.mem.keys().next().value);
+    while (s.mem.size > cfg.memChunks) s.mem.delete(s.mem.keys().next().value);
     return b;
   }
 
@@ -1039,6 +1133,9 @@ function createSegCache(opts) {
   // ---------------------------------------------------------------- lifecycle
 
   function release(s, reason) {
+    if (s.storePinned && store) {
+      try { store.unpin(s.storeKey); } catch (e) { /* unpinning is best-effort */ }
+    }
     if (!s.stats.doneLogged) {
       s.stats.doneLogged = true;
       const durationMs = Date.now() - s.stats.openedAt;
@@ -1127,6 +1224,7 @@ function createSegCache(opts) {
       cursor: s.cursor,
       chunksOk: Array.from(s.chunks.values()).filter((r) => r.state === 'ok').length,
       servedBytes: s.stats.servedBytes,
+      recalledChunks: s.stats.recalledChunks || 0,
       chunksWon: countsByLabel(s),
       switches: s.stats.switches,
       stalls: s.stats.stalls,
