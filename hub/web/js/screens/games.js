@@ -58,6 +58,23 @@ export function screen(ctx) {
       el('span', { class: 'gl-pad', text: g.pad ? 'Controller ready' : 'Remote & keys' }),
       status);
     bar.appendChild(back);
+    /* The bar carries the game's name, how it can be played, its opening status and the way out. On a phone
+       that row is wider than the screen: the name yields first, the rest wrap onto their own lines, and the
+       Back control keeps its size so it is never squeezed into a sliver. */
+    bar.style.flexWrap = 'wrap';
+    const title = bar.querySelector('.gl-title');
+    if (title) {
+      title.style.flex = '1 1 auto';
+      title.style.minWidth = '0';
+      title.style.overflow = 'hidden';
+      title.style.textOverflow = 'ellipsis';
+      title.style.whiteSpace = 'nowrap';
+    }
+    for (const part of ['.gl-pad', '.gl-status']) {
+      const part_node = bar.querySelector(part);
+      if (part_node) { part_node.style.flex = '0 1 auto'; part_node.style.minWidth = '0'; }
+    }
+    back.style.flex = '0 0 auto';
 
     // The frame cannot tell its parent that the game inside refused to start — it is a different origin —
     // so the escapes are offered instead of waiting for an error event that never comes.

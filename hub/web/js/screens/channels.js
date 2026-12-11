@@ -233,6 +233,13 @@ export function screen(ctx) {
         const logo = el('span', { class: 'chlogo' },
           el('img', { src: c.logo, alt: '', loading: 'lazy', decoding: 'async' }));
         b.insertBefore(logo, b.firstChild);
+        /* The artwork is dropped into a row that was built for text alone. On a phone the name then fights
+           the logo for the same width: the logo keeps its size and never grows, the name yields first, and
+           the row is allowed to shrink so nothing spills past the plate. */
+        logo.style.flex = '0 0 auto';
+        const text = b.querySelector('.ltext');
+        if (text) { text.style.flex = '1 1 auto'; text.style.minWidth = '0'; }
+        b.style.minWidth = '0';
       }
     }
     clear(foot);

@@ -79,6 +79,19 @@ export function screen(ctx) {
     el('span', { class: 'mgo' }, icon('sliders')));
     node.__profile = p;
     node.__index = i;
+    /* The row is one plate holding a face, a name and the way out. A long profile name then competes with
+       the face and the arrow for the same width: the face and the arrow keep their size, the name yields
+       first, and the row is allowed to shrink so nothing spills past the plate. */
+    node.style.minWidth = '0';
+    face.style.flex = '0 0 auto';
+    const body = node.querySelector('.mbody');
+    if (body) { body.style.flex = '1 1 auto'; body.style.minWidth = '0'; }
+    const name = node.querySelector('.mnm');
+    if (name) { name.style.overflow = 'hidden'; name.style.textOverflow = 'ellipsis'; name.style.whiteSpace = 'nowrap'; }
+    const badges = node.querySelector('.pills');
+    if (badges) badges.style.flexWrap = 'wrap';
+    const go = node.querySelector('.mgo');
+    if (go) go.style.flex = '0 0 auto';
     node.onclick = () => openPerson(p, node);
     focus.focusable(node);
     return node;

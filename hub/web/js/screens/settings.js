@@ -95,7 +95,40 @@ export function screen(ctx) {
     root.dataset.settingsFamily = tokens().pack?.homeLayout || 'classic';
     railStrip.refresh();
     if (rail.children[current]) railStrip.reveal(rail.children[current]);
+    resyncRows();
   }
+
+  /* A settings plate keeps the name on one side and the hub's answer on the other. On a phone that split is
+     a squeeze: a long name shoves the value off the plate and the note is cut down to a stub. Below the
+     compact threshold the same plate stacks instead - the name and its note keep the full width and the value
+     drops underneath them, inside the same tile. The control itself does not change, so the ring walks the
+     same rows and OK still answers the same thing. */
+  function stackRow(row) {
+    const narrow = compact.matches;
+    const text = row.querySelector('.ltext');
+    const lv = row.querySelector('.lv');
+    const note = row.querySelector('.note');
+    row.style.flexWrap = narrow ? 'wrap' : '';
+    if (text) { text.style.flex = narrow ? '1 1 100%' : ''; text.style.minWidth = '0'; }
+    if (lv) { lv.style.marginInlineStart = narrow ? '0' : ''; lv.style.alignSelf = narrow ? 'flex-start' : ''; }
+    if (note) note.style.whiteSpace = narrow ? 'normal' : '';
+  }
+  function resyncRows() {
+    for (const row of root.querySelectorAll('.li')) stackRow(row);
+  }
+  // Sections are repainted whenever the hub answers, and some panes finish loading well after the first
+  // frame. Stacking therefore follows rows as they appear instead of happening once, so a late row never
+  // lands on the squeezed layout.
+  const rowWatcher = new MutationObserver((records) => {
+    for (const record of records) {
+      for (const node of record.addedNodes) {
+        if (!node || node.nodeType !== 1) continue;
+        if (node.classList && node.classList.contains('li')) stackRow(node);
+        if (node.querySelectorAll) for (const inner of node.querySelectorAll('.li')) stackRow(inner);
+      }
+    }
+  });
+  rowWatcher.observe(pane, { childList: true, subtree: true });
 
   syncSettingsLayout();
   compact.addEventListener('change', syncSettingsLayout);
@@ -2757,6 +2790,7 @@ export function screen(ctx) {
   root.__dispose = () => {
     compact.removeEventListener('change', syncSettingsLayout);
     root.removeEventListener('focusin', syncDOMFocus);
+    rowWatcher.disconnect();
     // The focus engine keeps global listeners. Both its rail subscription and the screen's Back-key
     // handler must leave together; replacing one disposer with the other leaks Settings into later routes.
     railStrip.dispose();

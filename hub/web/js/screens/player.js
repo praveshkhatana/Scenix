@@ -816,6 +816,12 @@ export function screen(ctx, identity) {
     panel.textContent = '';
     panel.hidden = false;
     panelScrim.hidden = false;
+    /* A sheet is capped in height by the theme, and a quality ladder carrying a band per source is longer
+       than any viewport. The sheet therefore scrolls inside itself and never hands the gesture to the page
+       behind it; walking the rows with the ring is unchanged either way. */
+    panel.style.overflowY = 'auto';
+    panel.style.overscrollBehavior = 'contain';
+    panel.style.webkitOverflowScrolling = 'touch';
     // The slide is something that happens *to* a laid-out panel: un-hiding it and adding the open class
     // in the same breath lets the browser skip straight to the end state and show no motion at all.
     requestAnimationFrame(() => panel.classList.add('open'));
@@ -976,7 +982,15 @@ export function screen(ctx, identity) {
     // nothing re-opened it in the meantime.
     if (panelTimer) clearTimeout(panelTimer);
     panelTimer = setTimeout(() => {
-      if (!openKind) { panel.hidden = true; panelScrim.hidden = true; panel.textContent = ''; }
+      if (openKind) return;
+      panel.hidden = true;
+      panelScrim.hidden = true;
+      panel.textContent = '';
+      // The scroll allowance belongs to an open sheet only: a stale one would leave the closed panel
+      // scrollable for the next viewer to trip over.
+      panel.style.overflowY = '';
+      panel.style.overscrollBehavior = '';
+      panel.style.webkitOverflowScrolling = '';
     }, PANEL_MS);
     // The ring goes back to whoever opened the panel: a control that was just closed is a dead key, and
     // the viewer pressing Back expects the bar they came from, not the top of the page.
@@ -1373,14 +1387,71 @@ export function screen(ctx, identity) {
   // The scrubber is only a control when there is a position to scrub to.
   if (!isLiveFeed) {
     focus.focusable(trk);
-    // On the bar itself the D-pad scrubs; a press lands on the point that was pointed at, which is the only
-    // way to move without a keyboard.
-    trk.addEventListener('click', (e) => {
+    /* Scrubbing by pointer. A press lands on the point that was pointed at, and a finger or mouse that keeps
+       holding drags the picture along the line. A tap-only bar makes a phone viewer aim at a thin strip
+       over and over and never shows where they are going; a held drag is the gesture a set-top box already
+       answers, and the throttled drag below keeps the picture from chasing every move event. */
+    let scrubbing = false;
+    let lastScrubAt = 0;
+    let lastGhostAt = 0;
+    const SCRUB_MS = 120;
+    const GHOST_MS = 250;
+    const scrubReady = () => {
       const r = trk.getBoundingClientRect();
       const st = player.state();
-      if (!r.width || live || !st.durationMs) return;
-      player.seek(Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * st.durationMs);
+      return !!r.width && !live && !openKind && Number(st.durationMs) > 0;
+    };
+    const ratioAt = (ev) => {
+      const r = trk.getBoundingClientRect();
+      return r.width ? Math.max(0, Math.min(1, (ev.clientX - r.left) / r.width)) : 0;
+    };
+    const scrubTo = (ratio, soft) => {
+      const st = player.state();
+      if (!Number(st.durationMs)) return;
+      const now = Date.now();
+      // Dragging fires tens of moves a second; the picture needs a handful, and the lift always lands.
+      if (soft && now - lastScrubAt < SCRUB_MS) return;
+      lastScrubAt = now;
+      player.seek(Math.max(0, Math.min(1, ratio)) * Number(st.durationMs));
+      if (!soft || now - lastGhostAt > GHOST_MS) { lastGhostAt = now; showGhost(); }
+    };
+    trk.addEventListener('pointerdown', (e) => {
+      if (!scrubReady() || (e.button != null && e.button !== 0)) return;
+      scrubbing = true;
+      lastScrubAt = 0;
+      // Holding the pointer keeps the drag alive even when the finger slips off the thin line.
+      try { trk.setPointerCapture(e.pointerId); } catch { /* a stale pointer is not fatal */ }
+      scrubTo(ratioAt(e), false);
+    });
+    trk.addEventListener('pointermove', (e) => { if (scrubbing) scrubTo(ratioAt(e), true); });
+    const endScrub = (e) => {
+      if (!scrubbing) return;
+      scrubbing = false;
+      try { trk.releasePointerCapture(e.pointerId); } catch { /* already released */ }
+      scrubTo(ratioAt(e), false);
+      lastScrubAt = Date.now();
+    };
+    trk.addEventListener('pointerup', endScrub);
+    trk.addEventListener('pointercancel', endScrub);
+    // A drag that scrolls the page instead of the picture is a dead gesture on a phone.
+    trk.style.touchAction = 'none';
+    trk.style.userSelect = 'none';
+    /* A click with no coordinates is the remote pressing OK on the bar, not a pointer: reading one would
+       throw the ring at 0:00. A click that follows a drag is the same answer the drag already gave. */
+    trk.addEventListener('click', (e) => {
+      if (!e.detail || Date.now() - lastScrubAt < SCRUB_MS * 2 || !scrubReady()) return;
+      scrubTo(ratioAt(e), false);
+    });
+    /* Home and End are the two keys a keyboard viewer looks for on a slider. Neither costs the navigator
+       anything while the bar holds the ring, and both are answered here rather than by the page. */
+    trk.addEventListener('keydown', (e) => {
+      const st = player.state();
+      if (!Number(st.durationMs) || openKind) return;
+      if (e.key !== 'Home' && e.key !== 'End') return;
+      player.seek(e.key === 'Home' ? 0 : Number(st.durationMs));
       showGhost();
+      e.preventDefault();
+      e.stopPropagation();
     });
   }
 

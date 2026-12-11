@@ -59,6 +59,14 @@ export function screen(ctx) {
    * screen, because the number it produced described where the card had been, not where it was going to be.
    */
   function centre(node) {
+    /* A phone parks the row and slides nothing, so a transform written here is thrown away and the card the
+       ring stands on can sit half off the screen with its Edit pill outside the picture. The same centring is
+       asked of the row's own scroll instead, which a phone can always answer. */
+    if (window.matchMedia('(max-width: 760px)').matches) {
+      grid.style.transform = '';
+      try { node.scrollIntoView({ block: 'nearest', inline: 'center' }); } catch { /* a row that will not scroll */ }
+      return;
+    }
     const half = node.offsetLeft + node.offsetWidth / 2;
     tx = (window.innerWidth / 2) - grid.offsetLeft - half;
     grid.style.transform = `translateX(${tx}px)`;

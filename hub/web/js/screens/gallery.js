@@ -10,8 +10,20 @@ function button(label, press, kind = 'secondary', leading = 'none') {
   return focus.focusable(scenixButton({ label, kind, leading, press }));
 }
 
+let fieldSeq = 0;
 function field(title, control) {
-  return el('label', { class: 'immich-field' }, el('span', { text: title }), control);
+  /* An explicit pairing outlives any later reshuffle of the row: the question and the control stay tied to
+     each other even if the wrapper is moved, cloned or rebuilt. */
+  const id = `immich-field-${++fieldSeq}`;
+  control.id = id;
+  const label = el('label', { class: 'immich-field', for: id }, el('span', { text: title }), control);
+  /* Putting the question beside the control squeezes both on a phone: the question keeps the full width and
+     the control drops beneath it, at the width the screen can actually show. */
+  if (window.matchMedia('(max-width: 760px)').matches) {
+    label.style.flexDirection = 'column';
+    label.style.alignItems = 'stretch';
+  }
+  return label;
 }
 
 function choice(options, value, label) {
@@ -110,6 +122,11 @@ export function screen(ctx) {
   }
 
   function movies() {
+    /* Repainting the grid destroys the tile the ring stood on, so a viewer who asked for more photos would
+       lose their place and be dropped at the top. The tile that held the ring is found again by its own key
+       once the new grid is on the floor. */
+    const held = body.querySelector('.immich-tile.foc')?.dataset?.focusKey
+      || (document.activeElement?.dataset?.focusKey ?? null);
     const grid = el('div', { class: 'immich-grid', 'aria-label': 'Gallery media' }, items.map(tile));
     const more = next ? button('Load more', (event) => {
       event.currentTarget.disabled = true;
@@ -117,6 +134,10 @@ export function screen(ctx) {
     }) : null;
     body.replaceChildren(grid);
     if (more) body.appendChild(more);
+    if (held) {
+      const again = [...grid.querySelectorAll('.immich-tile')].find((node) => node.dataset.focusKey === held);
+      if (again) focus.focusDefault(again);
+    }
   }
 
   function draw() {
@@ -176,6 +197,11 @@ export function screen(ctx) {
       const sourceField = field('Screensaver album', source);
       const idle = choice([2, 5, 10, 30].map((n) => [String(n), n + ' minutes']), String(saved.idleMinutes), 'Start after');
       const video = focus.focusable(el('input', { type: 'checkbox', checked: saved.screensaverVideo, 'aria-label': 'Include video clips' }));
+      /* A stock box is a small target for a finger. Growing it here means the row can be tapped without
+         aiming, and the words around it do not change. */
+      video.style.width = '22px';
+      video.style.height = '22px';
+      video.style.flex = '0 0 auto';
       const output = el('p', { class: 'immich-form-status', role: 'status' });
       const apply = button('Save', async () => {
         apply.disabled = true;
