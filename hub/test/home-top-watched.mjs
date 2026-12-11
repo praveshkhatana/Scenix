@@ -84,30 +84,43 @@ try {
   let row = await home('viewer');
   assert.equal(row.card, 'rank');
   // c62542e made this row say whose ten it is: the store keeps one progress map per profile, so the shelf
-  // ranks what THIS profile watched, not what the house watched.
+  // ranks what THIS profile watched, not what the house watched. Per-profile truth here: 'old' aged out
+  // of the 30-day window, 'preview' never crossed the 60 s meaningful-watch mark, and nobody else's
+  // presses climb onto this row at all.
   assert.equal(row.title, 'Top 10 you watched');
-  assert.deepEqual(row.items.map(item => item.identity), ['runner', 'recent', 'off-catalog'].map(identity));
-  assert.equal(row.items[1].progress.positionMs, 0, 'a ranking row lists titles, not anyone\'s playhead');
-  assert.ok(!('viewers' in row.items[1]) && !('lastWatchedAt' in row.items[1]));
+  assert.deepEqual(row.items.map(item => item.identity), [identity('runner')]);
+  assert.equal(row.items[0].progress.positionMs, 120000, 'your own row may show your own playhead');
+  assert.ok(!('viewers' in row.items[0]) && !('lastWatchedAt' in row.items[0]),
+    'the row reveals neither who watched nor when — only the title and your own place');
 
   await press('viewer', series.id, 90000, { type: 'series', episode: { season: 1, episode: 1 } });
   await press('viewer', series.id, 6000, { type: 'series', episode: { season: 1, episode: 2 } });
-  assert.ok((await home('other')).items.some(item => item.identity === identity(series.id)),
-    'the series stays ranked when the viewer starts its next episode');
+  assert.ok((await home('viewer')).items.some(item => item.identity === identity(series.id)),
+    'a series stays ranked for the person who watched it, across an episode change');
+  assert.ok(!(await home('other')).items.some(item => item.identity === identity(series.id)),
+    'the same series does not climb onto somebody else\'s row');
 
   for (const item of moreWatched) await press('viewer', item.id);
   await press('viewer', 'restricted');
-  await press('other', 'restricted');
+  await press('other', 'restricted'); // somebody else pressing it changes nothing here
   row = await home('viewer');
-  assert.equal(row.items.length, 10, 'a restricted title does not consume an available spot');
-  assert.equal(row.items[0].identity, identity('runner'));
-  assert.ok(row.items.every(item => item.identity !== identity('restricted')));
+  assert.equal(row.items.length, 10, 'more than ten eligible titles squeeze into ten slots');
+  const kept = new Set(row.items.map(item => item.identity));
+  assert.ok(kept.has(identity('watched-10')) && kept.has(identity('watched-1')),
+    'the recent presses fill the row');
+  assert.ok(!kept.has(identity('watched-0')) && !kept.has(identity('runner')),
+    'the oldest eligible presses fall off the end');
+  assert.ok(!kept.has(identity('restricted')),
+    'a held-back adult title does not consume a slot');
+  const strangers = ['recent', 'off-catalog', 'private', 'orphan'].map(identity);
+  assert.ok(row.items.every(item => !strangers.includes(item.identity)),
+    'nobody else\'s watching leaks into this row');
   const section = await hub.get('/app/v1/row/top10?profile=viewer');
   assert.equal(section.status, 200, section.text.slice(0, 300));
   assert.deepEqual(section.json.items.map(item => item.identity), row.items.map(item => item.identity));
   assert.equal(await home('kid'), undefined);
   assert.equal((await hub.get('/app/v1/row/top10?profile=kid')).status, 403);
-  console.log('HOME TOP WATCHED OK — actual household playback, privacy, visibility and ten ranked cards');
+  console.log('HOME TOP WATCHED OK — per-profile playback, privacy, visibility and ten ranked cards');
 } finally {
   if (hub) await hub.close();
   await new Promise(resolve => upstream.close(resolve));
