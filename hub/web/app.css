@@ -1573,6 +1573,18 @@ body.kids .card.foc { box-shadow: 0 0 0 var(--ring-w) var(--focus-ring), 0 0 0 c
   font-size: var(--t-chip);
 }
 .sugbtn.foc { background: #fff; color: #000; }
+/* Name-completion rows: one thumbnail and one title in a single focusable row. The poster is
+   optional — posterImg removes a picture that fails and the name carries the row on its own. */
+.sug.names { flex-direction: column; align-items: stretch; }
+.sug-row {
+  display: flex; align-items: center; gap: calc(10px * var(--s)); width: 100%;
+  padding: calc(7px * var(--s)) calc(12px * var(--s)); text-align: left;
+}
+.sug-thumb {
+  width: calc(36px * var(--s)); height: calc(52px * var(--s)); object-fit: cover; flex: none;
+  border-radius: calc(6px * var(--s)); background: var(--surface);
+}
+.sug-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 @media (max-width: 900px) {
   .screen.search { overflow-y: auto; display: block; }

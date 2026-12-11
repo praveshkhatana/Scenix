@@ -13,7 +13,7 @@
  * "Explore all" path: it loads the whole shelf into the same results pane.
  */
 
-import { el, clear } from '/ui/js/dom.js';
+import { el, clear, posterImg } from '/ui/js/dom.js';
 import { pageBack } from '/ui/js/components/page-back.js';
 import * as focus from '/ui/js/focus.js';
 import { api, apiBase } from '/ui/js/api.js';
@@ -32,6 +32,10 @@ const SEARCH_PRESENTATION = SCREEN_CONTRACT.presentation || {};
 const SEARCH_INPUT = SEARCH_PRESENTATION.input || {};
 const SEARCH_RECENTS = SEARCH_PRESENTATION.recents || {};
 const DEBOUNCE_MS = Number(SEARCH_INPUT.debounceMs) > 0 ? Number(SEARCH_INPUT.debounceMs) : 280;
+// Name completion answers from the hub's memory, so it may run on a shorter fuse than the search
+// itself: the name is on screen while the finger is still moving toward the next letter.
+const SUGGEST_DEBOUNCE_MS = Number(SEARCH_INPUT.suggestDebounceMs) > 0
+  ? Number(SEARCH_INPUT.suggestDebounceMs) : 120;
 const RECENTS_MAX = Number(SEARCH_RECENTS.max) > 0 ? Number(SEARCH_RECENTS.max) : 6;
 const RECENT_KEY = 'scenix.search.recent';
 
@@ -73,7 +77,7 @@ export function screen(ctx, arg) {
     placeholder: rowId ? 'Type to search instead' : 'Search this hub',
     glyph: 'search',
     native: !tv,
-    onChange: () => { if (ready) schedule(); },
+    onChange: () => { if (ready) { schedule(); scheduleSuggest(); } },
     onCommit: () => { if (timers) { clearTimeout(timers); timers = null; } runSearch(); },
   });
 
@@ -99,6 +103,8 @@ export function screen(ctx, arg) {
   let cardStyle = 'poster';
   let timers = null;
   let shelfLabel = '';
+  let suggestSeq = 0;
+  let suggestTimer = null;
 
   function paintSuggestions() {
     clear(suggestions);
@@ -132,6 +138,42 @@ export function screen(ctx, arg) {
       list.appendChild(b);
     }
     suggestions.appendChild(list);
+  }
+
+  /* Titles the hub can already complete from its own cache, drawn the way a streaming box draws
+     them: a thumbnail and a name, one press away from searching. A missing poster leaves the row
+     intact — posterImg drops the picture and keeps the name. */
+  function paintNameSuggestions(hits) {
+    clear(suggestions);
+    suggestions.appendChild(el('div', { class: 'search-history-head' },
+      el('p', { class: 'note', text: 'Suggestions' })));
+    const list = el('div', { class: 'sug names' });
+    for (const hit of hits) {
+      const row = el('button', { class: 'sugbtn sug-row', type: 'button' });
+      row.appendChild(posterImg(hit.poster, '', 'sug-thumb'));
+      row.appendChild(el('span', { class: 'sug-name', text: String(hit.name || '') }));
+      focus.focusable(row);
+      row.onclick = () => setQuery(String(hit.name || ''));
+      list.appendChild(row);
+    }
+    suggestions.appendChild(list);
+  }
+
+  function scheduleSuggest() {
+    if (suggestTimer) clearTimeout(suggestTimer);
+    suggestTimer = setTimeout(() => { suggestTimer = null; fetchSuggestions(); }, SUGGEST_DEBOUNCE_MS);
+  }
+
+  async function fetchSuggestions() {
+    const mine = ++suggestSeq;
+    const q = String(entry.value || '').trim();
+    if (!q) { paintSuggestions(); return; } // an emptied field owes the recent words again
+    try {
+      const hits = await api.suggest(q, profile.id || '');
+      if (mine !== suggestSeq || !root.isConnected) return;
+      if (Array.isArray(hits) && hits.length) paintNameSuggestions(hits);
+      else paintSuggestions();
+    } catch (e) { /* a miss leaves the recent words standing; the field still works */ }
   }
 
   function paint() {
@@ -168,6 +210,10 @@ export function screen(ctx, arg) {
   let itemRowId = null;
   async function runSearch(save = true) {
     const mine = ++seq;
+    // A committed search owns the pane: any completion still in flight is dropped so the recent
+    // words painted below stand until the next keystroke earns a new set of names.
+    suggestSeq++;
+    if (suggestTimer) { clearTimeout(suggestTimer); suggestTimer = null; }
     const q = String(entry.value || '').trim();
     if (!q) {
       items = [];
@@ -201,6 +247,9 @@ export function screen(ctx, arg) {
     ready = false;
     if (timers) clearTimeout(timers);
     timers = null;
+    if (suggestTimer) clearTimeout(suggestTimer);
+    suggestTimer = null;
+    suggestSeq++;
     entry.set(word);
     ready = true;
     return runSearch(save);
@@ -280,7 +329,9 @@ export function screen(ctx, arg) {
   root.__dispose = () => {
     if (tv) { setTypingTarget(null); if (backLane) popHandler(backLane); }
     if (timers) clearTimeout(timers);
+    if (suggestTimer) clearTimeout(suggestTimer);
     seq++;
+    suggestSeq++;
   };
   return root;
 }

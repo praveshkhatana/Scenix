@@ -164,6 +164,9 @@ export const api = {
   home: (profile) => request(`/app/v1/home?profile=${encodeURIComponent(profile)}`, { timeout: 10000 }),
   row: (rowId, profile) => request(`/app/v1/row/${encodeURIComponent(rowId)}?profile=${encodeURIComponent(profile)}`, { timeout: 8000 }),
   search: (q, profile) => request(`/app/v1/search?q=${encodeURIComponent(q)}&profile=${encodeURIComponent(profile)}`, { timeout: 8000 }),
+  // Name completion while typing: the hub answers a title prefix from its own tile cache, so the
+  // suggestion lands while the finger is still on the key. The same profile rules gate the names.
+  suggest: (q, profile) => request(`/app/v1/search/suggest?q=${encodeURIComponent(q)}&profile=${encodeURIComponent(profile)}`, { timeout: 5000 }),
   meta: (identity, profile) => request(`/app/v1/meta/${encodeURIComponent(identity)}${profile ? `?profile=${encodeURIComponent(profile)}` : ''}`, { timeout: 8000 }),
   trailer: (identity, profile) => request(`/app/v1/trailer/${encodeURIComponent(identity)}?profile=${encodeURIComponent(profile)}`, { timeout: 8000 }),
   subs: (identity, profile, langs) => request(`/app/v1/subs/${encodeURIComponent(identity)}?profile=${encodeURIComponent(profile)}&langs=${encodeURIComponent(langs || '')}`, { timeout: 8000 }),
