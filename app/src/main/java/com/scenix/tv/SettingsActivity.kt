@@ -3211,7 +3211,7 @@ class SettingsActivity : Activity(), PhoneRemote.TextTarget {
         ).apply { topMargin = app.theme.px(4f) })
         rail.addView(
             Views.text(app, "meta", 13f, app.theme.ink3,
-                "Scan to control this TV and type from your phone.",
+                "CONNECT YOUR PHONE — scan to control this TV and type from it.",
                 gravity = Gravity.CENTER, maxLines = 2),
             LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,

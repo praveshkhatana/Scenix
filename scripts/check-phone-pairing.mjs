@@ -16,22 +16,27 @@ const read = (relative) => readFileSync(resolve(root, relative), 'utf8');
 const settings = read('app/src/main/java/com/scenix/tv/SettingsActivity.kt');
 assert.match(settings, /CONNECT YOUR PHONE/, 'Settings must name the pinned phone rail');
 assert.match(settings, /private fun buildPhoneRail\(\)/, 'Settings must build the persistent QR rail');
-assert.match(settings, /private fun ensureRemoteSession\(\)/, 'Settings must mint a remote session');
-assert.match(settings, /PhonePairing\.renderQr\(url/, 'the rail must render the remote URL as a QR');
-assert.match(settings, /"\/remote\?t=" \+ remoteToken/, 'the QR must carry the session token');
-assert.match(settings, /api\.remoteRegister\(remoteToken, remoteCode\)/, 'the TV must register its token');
-assert.match(settings, /api\.remoteEvents\(token, remoteLast\)/, 'the TV must poll for phone events');
-assert.match(settings, /api\.remoteClose\(token\)/, 'closing Settings must end the phone session');
-assert.match(settings, /injectRemoteEvent\(event\)/, 'phone events must reach the TV input path');
-assert.match(settings, /dispatchKeyEvent\(KeyEvent\(now, now, KeyEvent\.ACTION_DOWN/, 'keys go via dispatchKeyEvent');
-assert.match(settings, /SearchActivity\.EXTRA_QUERY/, 'typed text must open search with the query');
+assert.match(settings, /PhonePairing\.renderQr\(/, 'the rail must render the remote URL as a QR');
+assert.match(settings, /override fun onRemoteText\(text: String\)/, 'phone text must reach the screen');
 assert.doesNotMatch(settings, /requireAdmin \{ showPhonePairing\(\) \}/,
   'the QR rail must be visible without the household PIN');
 assert.doesNotMatch(settings, /phoneLayer/, 'the old modal QR layer must be gone');
 assert.match(settings, /private fun paintSafeGroups\(/, 'safe groups must be painted without a gate');
-assert.match(settings, /private fun paintGuardedGroups\(/, 'guarded groups must sit behind one PIN row');
+assert.match(settings, /private fun guarded\(build: \(\) -> Unit\): Boolean/,
+  'guarded panels must sit behind one PIN row');
+assert.match(settings, /guarded \{ paintNetworkRows\(\) \}/, 'network rows must travel behind the PIN');
 assert.match(settings, /addRow\("Theme"/, 'Theme must stay in the safe Appearance group');
 assert.doesNotMatch(settings, /requireAdmin \{ pickTheme\(\) \}/, 'Appearance must not ask for the PIN');
+
+// The relay moved out of the screen into core/PhoneRemote.kt: the screen hosts the rail, the relay
+// owns register/poll/close and drives keys and text into whatever activity is on top.
+const relay = read('app/src/main/java/com/scenix/tv/core/PhoneRemote.kt');
+assert.match(relay, /api\.remoteRegister\(token, code\)/, 'the TV must register its token');
+assert.match(relay, /api\.remoteEvents\(seen, last\)/, 'the TV must poll for phone events');
+assert.match(relay, /api\.remoteClose\(seen\)/, 'closing Settings must end the phone session');
+assert.match(relay, /"\/remote\?t=" \+ token/, 'the QR must carry the session token');
+assert.match(relay, /dispatchKeyEvent\(KeyEvent\(now, now, KeyEvent\.ACTION_DOWN/, 'keys go via dispatchKeyEvent');
+assert.match(relay, /SearchActivity\.EXTRA_QUERY/, 'typed text must open search with the query');
 
 const pairing = read('app/src/main/java/com/scenix/tv/core/PhonePairing.kt');
 assert.match(pairing, /STANDALONE_PORT = 8787/, 'standalone pairing must use :8787');
