@@ -123,7 +123,11 @@ const ok = (m) => { group++; console.log('  ok  ' + m); };
     // the cap lookup entirely — that is why naming the household changed the row count before I pinned it here.
     profiles: [{ id: PROFILE_ID, name: 'Gate Quality', kind: 'adult', age: 18, languages: [],
       prefs: { qualityCap: '4k', maxSizeGB: 12 } }],
-    env: { ADDONS_FILE: file, ADDON_ALLOW_PRIVATE: '1', PLAY_DEBUG: '1', GATEWAY: 'off' },
+    env: { ADDONS_FILE: file, ADDON_ALLOW_PRIVATE: '1', PLAY_DEBUG: '1', GATEWAY: 'off',
+      // Measured 2026-12-11: the native aggregator's default API base answered this real-looking id with
+      // four adaptive copies of its own, so the meta sheet listed eight rows where the fixture seeds five
+      // (four under the ceiling). This gate counts the fixture's copies; the aggregator must stay silent.
+      FRAMEXTV_API: 'http://127.0.0.1:1' },
   });
   const press = async (extra = {}) => {
     const answer = await hub.post('/app/v1/play', {

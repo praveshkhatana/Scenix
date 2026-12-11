@@ -392,7 +392,7 @@ internal class GlassHomeLayout(
     }
 
     /** Theme content rule (deviation D6): the frost chips are equal-width ~228px and the hub's
-     * conversational shelf names ("Top 10 in this house") truncate mid-word at ~228px. The chip
+     * conversational shelf names ("Top 10 you watched") truncate mid-word at ~228px. The chip
      * keeps its leading promise and drops the conversational tail; it still names the shelf it
      * jumps to — content adaptation, not a layout excuse (deviation log D6). */
     private fun chipLabel(raw: String): String {

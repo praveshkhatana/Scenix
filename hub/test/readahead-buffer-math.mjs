@@ -20,9 +20,13 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
 import { die, fetchRaw, finish, fixtureBytes, startOrigin } from './_hub.mjs';
 
-const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..', '..');
+// fileURLToPath, not URL.pathname: on Windows pathname keeps a leading slash ("/D:/..."), so the
+// relative walk below resolved against the drive root and produced "D:\D:\projects\..." (measured
+// 2026-12-11 running the suite from the repo root).
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const MB = 1024 * 1024;
 
 // DATA_DIR has to be decided before the cores are imported: they choose their state files at load time.

@@ -72,7 +72,7 @@ try {
     assert.equal(response.status, 200, response.text.slice(0, 300));
   };
 
-  assert.equal(await home('viewer'), undefined, 'no watched titles means no household shelf');
+  assert.equal(await home('viewer'), undefined, 'no watched titles means no top10 shelf');
   assert.deepEqual((await home('locked')).items.map(item => item.identity), [identity('private')]);
   await press('viewer', 'old'); // A repeated heartbeat does not make an old watch recent.
   await press('viewer', 'preview', 5000);
@@ -83,9 +83,11 @@ try {
   await press('other', 'recent', 800000);
   let row = await home('viewer');
   assert.equal(row.card, 'rank');
-  assert.equal(row.title, 'Top 10 in this house');
+  // c62542e made this row say whose ten it is: the store keeps one progress map per profile, so the shelf
+  // ranks what THIS profile watched, not what the house watched.
+  assert.equal(row.title, 'Top 10 you watched');
   assert.deepEqual(row.items.map(item => item.identity), ['runner', 'recent', 'off-catalog'].map(identity));
-  assert.equal(row.items[1].progress.positionMs, 0, 'a household ranking does not share personal playheads');
+  assert.equal(row.items[1].progress.positionMs, 0, 'a ranking row lists titles, not anyone\'s playhead');
   assert.ok(!('viewers' in row.items[1]) && !('lastWatchedAt' in row.items[1]));
 
   await press('viewer', series.id, 90000, { type: 'series', episode: { season: 1, episode: 1 } });
