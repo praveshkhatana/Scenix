@@ -1196,10 +1196,18 @@ export function describePlayback(player, extra = {}) {
   }
 
   if (t.slow && t.neededMbps && t.measuredMbps !== undefined) {
-    return {
-      tone: 'warn',
-      text: `This link is delivering ${t.measuredMbps} Mbps and the file needs ${t.neededMbps} — another copy may play smoother`,
-    };
+    // A rate of 0 Mbps at the start of a copy is usually the handshake window before bytes flow, not a
+    // verdict on the link. Speaking over a picture that is already moving taught viewers to distrust the
+    // line ("it says 0 and yet the film plays"). Only warn when the screen is actually suffering —
+    // buffering, stalled, or frozen before the first frame — and let a smooth ride stay silent.
+    const suffering = Boolean(extra.buffering || extra.stalled || st.buffering)
+      || (st.playing === false && !st.positionMs);
+    if (suffering) {
+      return {
+        tone: 'warn',
+        text: `This link is delivering ${t.measuredMbps} Mbps and the file needs ${t.neededMbps} — another copy may play smoother`,
+      };
+    }
   }
   if (t.status === 'slow' || t.status === 'warming') {
     return { tone: 'warn', text: 'The hub is still warming this copy — the first minute may stutter' };
