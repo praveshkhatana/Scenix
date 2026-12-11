@@ -1240,14 +1240,52 @@ async function sustain(copy, opts = {}) {
   copy.sliding = true;   // keep the reader running: pausing it mid-sample hides the swarm's real rate
   if (!serving) copy.anchor = at;
   const alreadyHeld = copy.held();
+  // A copy this hub measured moments ago and already holds a real cushion for is not cold. Re-sampling it
+  // from zero threw away the paid-for fill and made every warm press pay the whole measurement budget
+  // again — measured: a second press eight seconds after the first still spent 3.9 s measuring a copy
+  // whose head was already in RAM, and picked a worse copy while doing it. Answer from the cushion
+  // instead; the reader that follows keeps scoring it live, and a copy that went quiet since is caught
+  // by the last-valid-window check below rather than by paying twice.
+  const warmStop = Math.max(PREBUFFER_MIN_BYTES, Math.min(c.preMB, 16 * MB));
+  if (!serving && copy.everBytes && !copy.starved && !copy.eof && !copy.error
+      && alreadyHeld >= warmStop && Date.now() - (copy.lastUsed || 0) < 60000) {
+    const prior = copy.lastValidWindow();
+    return {
+      mbps: prior ? Math.round(prior.mbps * 100) / 100 : null,
+      short: false,
+      avgMbps: null,
+      real: false,
+      cached: true,
+      bytes: 0,
+      ms: Math.max(1, Date.now() - t0),
+      bufferedMB: Math.round((alreadyHeld / MB) * 10) / 10,
+      windows: [],
+    };
+  }
   // Bytes we already hold stay held: they were paid for a moment ago and the player is about to want them.
   // What this sample measures is what arrives from here on.
   if (serving || (copy.base <= at && (copy.pos === copy.base || at < copy.pos))) copy.ensureReader(copy.pos);
   else copy.seekTo(at);
   const startPos = copy.pos;
   const deadline = t0 + budgetMs;
-  await copy.waitFor(() => Date.now() - t0 >= deadline || (!copy.isActive() && copy.windows.length > wBase),
-    budgetMs + 80);
+  // Stop early when the copy has already answered the only question this press cares about: is it
+  // carrying its own bitrate into a cushion thick enough to start? The rest of the budget exists to
+  // watch a curve decay over tens of megabytes; a copy clearing its own bitrate with a banked cushion
+  // has passed that test, and the reader that follows keeps scoring it live. One full window counts as
+  // an honest verdict here only because the bar is the copy's own bitrate, not the picker's headroom.
+  const bar = Number.isFinite(need) && need > 0 ? need * c.starvedFloor : 0;
+  const saturated = () => {
+    if (Date.now() - t0 < c.windowMs || copy.held() < warmStop) return false;
+    let worst = null;
+    for (const w of copy.windows.slice(wBase)) {
+      if (w.valid && (worst === null || w.mbps < worst)) worst = w.mbps;
+    }
+    return worst !== null && worst >= bar;
+  };
+  await copy.waitFor(() => Date.now() - t0 >= deadline
+    || (!copy.isActive() && copy.windows.length > wBase)
+    || saturated(), budgetMs + 80);
+  const earlyExit = Date.now() - t0 < deadline;
   // Close whatever window is still open so a sample taken over 4 s always reports both of its halves.
   // A short final window counts: a Play press that spent a second on the host's time-to-first-byte has
   // less than a full window left to judge, and answering "no rate to judge" for a copy that is visibly
@@ -1269,7 +1307,10 @@ async function sustain(copy, opts = {}) {
   // and a sample that only ever saw the head called a torrent with a dead swarm 14 Mbps — the picture
   // then froze 30 seconds in. A verdict has to be able to see the collapse, so it needs more than one
   // window of the thing it is judging.
-  const real = worst !== null && validWindows >= 2;
+  // Two windows is the standing rule for "measured". A copy that banked a full cushion while clearing
+  // its own bitrate inside one complete window earned the same verdict early; calling that sample
+  // "short" would throw a fast copy away and make the walk try its neighbour instead.
+  const real = worst !== null && (validWindows >= 2 || (earlyExit && worst >= bar));
   const cushion = Math.max(alreadyHeld, copy.held());
   return {
     mbps: real ? worst : avg,
