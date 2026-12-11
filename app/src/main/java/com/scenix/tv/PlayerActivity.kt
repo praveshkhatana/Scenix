@@ -1192,6 +1192,23 @@ class PlayerActivity : Activity() {
         return na.isNotEmpty() && nb.isNotEmpty() && na == nb
     }
 
+    /**
+     * Whether an answer title belongs to the title this screen opened. The pressed name must be
+     * intact; some hubs answer that name with their own subtitle glued on behind a colon, which
+     * labels the same picture rather than naming another one. Case and surrounding whitespace
+     * are ignored; anything that is neither the pressed name nor the pressed name with a
+     * ": ..." tail stays a mismatch.
+     */
+    private fun titleBelongsHere(answerTitle: String, expectedTitle: String): Boolean {
+        if (sameTitle(answerTitle, expectedTitle)) return true
+        val expected = expectedTitle.trim()
+        val answer = answerTitle.trim()
+        if (expected.isEmpty() || answer.length <= expected.length) return false
+        if (!answer.startsWith(expected, ignoreCase = true)) return false
+        if (answer[expected.length] != ':') return false
+        return answer.substring(expected.length + 1).trim().isNotEmpty()
+    }
+
     private fun open(spec: PlaySpec, positionMs: Long) {
         saveProgress(force = true)
         // End the old picture NOW. Leaving the previous episode decoding means its sound plays under
@@ -2426,8 +2443,10 @@ class PlayerActivity : Activity() {
             return
         }
         val answerTitle = str(reply, "title")
+        // The same belonging, stated by name: the pressed title, or that name with the hub's own
+        // subtitle behind a colon (see titleBelongsHere). The identity guard above stays strict.
         if (expected != null && !live && answerTitle.isNotBlank() && expected.title.isNotBlank() &&
-            !sameTitle(answerTitle, expected.title)) {
+            !titleBelongsHere(answerTitle, expected.title)) {
             showError("The hub answered a different title. Nothing was started.")
             return
         }
