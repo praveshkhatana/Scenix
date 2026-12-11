@@ -126,6 +126,11 @@ jobs:
           set -euo pipefail
           node scripts/check-update-path.mjs
 
+      - name: Verify segment cache gate
+        run: |
+          set -euo pipefail
+          node scripts/check-segcache.js
+
       - name: Write release notes
         env:
           APP_NAME: ${{ steps.ver.outputs.app_name }}
