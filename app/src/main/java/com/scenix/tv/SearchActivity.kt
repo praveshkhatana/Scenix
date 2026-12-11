@@ -471,9 +471,18 @@ class SearchActivity : Activity(), PhoneRemote.TextTarget {
      * the query underneath untouched. No firmware keyboard is ever raised over the page.
      */
     private fun openKeypad() {
-        TvKeypad.prompt(this, app, "Search", query.toString()) { text ->
-            pad.setQuery(text.trim())
-        }
+        TvKeypad.prompt(this, app, "Search", query.toString(),
+            onResult = { text -> pad.setQuery(text.trim()) },
+            suggest = ::loadCompletions)
+    }
+
+    /**
+     * Names for the completion column: the hub answers a prefix from the tile cache it already holds,
+     * so the answer lands while the finger is still on the key. The sheet debounces the keystrokes
+     * and drops stale answers; this only carries one question and one answer.
+     */
+    private fun loadCompletions(prefix: String, done: (List<TvKeypad.Suggestion>) -> Unit) {
+        api.suggest(profileId, prefix) { hits, _ -> done(hits) }
     }
 
     /**

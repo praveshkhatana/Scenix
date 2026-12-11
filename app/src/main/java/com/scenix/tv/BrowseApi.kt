@@ -10,6 +10,7 @@ import com.scenix.tv.core.HubEndpoint
 import com.scenix.tv.core.Item
 import com.scenix.tv.core.LibraryChanges
 import com.scenix.tv.core.Prefs
+import com.scenix.tv.core.TvKeypad
 import com.scenix.tv.core.s
 import com.scenix.tv.core.stringList
 import org.json.JSONArray
@@ -561,6 +562,31 @@ class BrowseApi(private val context: Context, private val prefs: Prefs) {
         }
     }
 
+    /**
+     * Name completion while typing: `GET /app/v1/search/suggest?q=&profile=`. The hub answers from
+     * the tile cache it already holds, never from an add-on, so the answer lands while the finger is
+     * still on the key. The list is bare, so it arrives wrapped by [request] and reads back here.
+     */
+    fun suggest(profileId: String, query: String, done: (List<TvKeypad.Suggestion>, String?) -> Unit) {
+        request(
+            "/app/v1/search/suggest",
+            "q=" + enc(query) + "&profile=" + enc(profileId),
+            "GET", null, 6000,
+        ) { root, _, error ->
+            val arr = root?.optJSONArray("items")
+            val hits = ArrayList<TvKeypad.Suggestion>()
+            if (arr != null) {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val name = obj.optString("name")
+                    if (name.isBlank()) continue
+                    hits.add(TvKeypad.Suggestion(obj.optString("id"), name))
+                }
+            }
+            done(hits, error)
+        }
+    }
+
     /** A real genre shelf: crime films, not titles whose name contains the word "crime". */
     fun genre(profileId: String, genre: String, done: (items: List<Item>?, error: String?) -> Unit) {
         request(
@@ -955,8 +981,18 @@ class BrowseApi(private val context: Context, private val prefs: Prefs) {
                         root = try {
                             JSONObject(text)
                         } catch (t: Throwable) {
-                            Log.w(TAG, "native $path answered non-JSON", t)
-                            null
+                            // A bare-array answer — the name-completion endpoint answers exactly one —
+                            // is wrapped so every caller keeps a single object shape; the array reads
+                            // back through the same `items` key the search endpoint uses.
+                            val wrapped = try {
+                                val holder = JSONObject()
+                                holder.put("items", JSONArray(text))
+                                holder
+                            } catch (t2: Throwable) {
+                                null
+                            }
+                            if (wrapped == null) Log.w(TAG, "native $path answered non-JSON", t)
+                            wrapped
                         }
                     }
                     if (status !in 200..299) {

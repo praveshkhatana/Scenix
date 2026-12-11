@@ -3,6 +3,8 @@ package com.scenix.tv.core
 import android.app.Activity
 import android.content.Context
 import android.graphics.Color
+import android.os.Handler
+import android.os.Looper
 import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Gravity
@@ -26,8 +28,29 @@ import kotlin.math.abs
  */
 object TvKeypad {
 
+    /** One completion offered beside the keys: the name a press would type, and where it came from. */
+    data class Suggestion(val id: String, val name: String)
+
+    /** The sheet as every caller has always drawn it: a centred overlay, no completion column. */
     fun prompt(activity: Activity, app: AppContext, title: String, initial: String, onResult: (String) -> Unit) {
-        Sheet(activity, app, title, initial, onResult).show()
+        prompt(activity, app, title, initial, onResult, null)
+    }
+
+    /**
+     * [suggest], when given, feeds the completion column: called with the value typed so far and
+     * answered with the names to offer. The sheet debounces the calls itself, so one implementation
+     * serves every keystroke. Callers that omit it keep the sheet exactly as it was — the column
+     * exists only where a loader arrives.
+     */
+    fun prompt(
+        activity: Activity,
+        app: AppContext,
+        title: String,
+        initial: String,
+        onResult: (String) -> Unit,
+        suggest: ((String, (List<Suggestion>) -> Unit) -> Unit)?,
+    ) {
+        Sheet(activity, app, title, initial, onResult, suggest).show()
     }
 
     /** The overlay owns its own lifecycle, so no host screen has to change anything but the call. */
@@ -37,6 +60,7 @@ object TvKeypad {
         private val title: String,
         start: String,
         private val onResult: (String) -> Unit,
+        private val suggestLoader: ((String, (List<Suggestion>) -> Unit) -> Unit)? = null,
     ) {
         private val theme = app.theme
         private val buffer = StringBuilder(start)
@@ -54,6 +78,16 @@ object TvKeypad {
          */
         private var notice: String? = null
 
+        // Completion state. The column exists only when a loader was given, and one generation drops
+        // an answer that lands after the viewer has typed on past the question it answered.
+        private val bottomSheet = suggestLoader != null
+        private val suggestHandler = Handler(Looper.getMainLooper())
+        private var suggestPoll: Runnable? = null
+        private var suggestGen = 0
+        private var suggestColumn: LinearLayout? = null
+        private var suggestHeaderView: TextView? = null
+        private val suggestionRowsMax = 8
+
         // The pack measures its own keys: type.key is the glyph size and type.keyWidth /
         // type.keyHeight the key face, all on the 1920x1080 canvas. This sheet used to invent fixed
         // cells of its own, so a pack that ships small keys still drew this one's. The historic
@@ -70,6 +104,11 @@ object TvKeypad {
         // its last keys off the card at every interface scale.
         private val rowSpecs = listOf("1234567890", "qwertyuiop", "asdfghjkl", "zxcvbnm", ".:/_-?,@#=")
 
+        // The completion column beside the keys, in canvas pixels: wide enough for a title at the
+        // packed word size, and counted into the width demand so the fit factor shrinks the keys to
+        // make room instead of clipping the column off the card.
+        private val suggestColumnW = 400f
+
         private val fit: Float = measureFit()
 
         private fun measureFit(): Float {
@@ -79,13 +118,18 @@ object TvKeypad {
             val keyW = theme.token("type", "keyWidth", 128.0).toFloat()
             val keyH = theme.token("type", "keyHeight", 128.0).toFloat()
             // The widest row actually built (thirteen keys with their margins) plus the card's side
-            // margins and padding.
-            val demandW = rowSpecs.maxOf { it.length } * (keyW + 6f) + 2 * 90f + 2 * 28f
+            // margins and padding; with a completion column beside the keys, the column and the gap
+            // before it join the demand, so the fit factor accounts for both.
+            val demandW = rowSpecs.maxOf { it.length } * (keyW + 6f) + 2 * 90f + 2 * 28f +
+                if (bottomSheet) suggestColumnW + 20f else 0f
             // Card padding, title, readout, five glyph rows and the controls row, in canvas pixels.
             val demandH = 46f + 40f + 99f + 5 * (keyH + 6f) + (keyH + 16f)
-            // Below 0.6 a glyph stops being comfortably readable, so that is the floor; past fitting
-            // the sheet, shrinking further gains no space and only costs legibility.
-            return minOf(1f, screenW / demandW, screenH / demandH).coerceAtLeast(0.6f)
+            // A bottom sheet leaves the top of the screen to what it covers — the results the viewer
+            // is searching for — so the keys give up that height first. Below 0.6 a glyph stops being
+            // comfortably readable, so that is the floor; past fitting the sheet, shrinking further
+            // gains no space and only costs legibility.
+            val hBudget = if (bottomSheet) screenH * 0.66f else screenH
+            return minOf(1f, screenW / demandW, hBudget / demandH).coerceAtLeast(0.6f)
         }
 
         /** Every length in the sheet passes through here: the pack's measure, then the fit factor. */
@@ -98,15 +142,24 @@ object TvKeypad {
 
         fun show() {
             root = KeypadRoot(activity) { dismiss() }
-            // Translucent version of the pack's own background, so context stays visible underneath.
-            root.setBackgroundColor(Color.argb(236, Color.red(theme.bg), Color.green(theme.bg), Color.blue(theme.bg)))
+            // A completion sheet stands over the page it searches, so the wall above its card is
+            // transparent and the results underneath stay readable; a plain prompt keeps the
+            // translucent version of the pack's own background, so context stays visible.
+            root.setBackgroundColor(if (bottomSheet) Color.TRANSPARENT
+                else Color.argb(236, Color.red(theme.bg), Color.green(theme.bg), Color.blue(theme.bg)))
 
             val card = LinearLayout(activity).apply {
                 orientation = LinearLayout.VERTICAL
                 background = Views.rounded(theme.surface, theme.radius("button", 12f), theme.px(1f), theme.line)
                 setPadding(fp(28f), fp(22f), fp(28f), fp(24f))
             }
-            card.addView(Views.text(app, "h3", 26f * fit, theme.ink, title.ifBlank { "Type" }, bold = true))
+            // Everything the keys need lives in one column: the card itself on a plain prompt, or a
+            // column inside the horizontal body when completions stand beside the keyboard.
+            val keyboard: LinearLayout = if (bottomSheet) LinearLayout(activity).apply {
+                orientation = LinearLayout.VERTICAL
+            } else card
+
+            keyboard.addView(Views.text(app, "h3", 26f * fit, theme.ink, title.ifBlank { "Type" }, bold = true))
 
             readout = Views.text(app, "li", 30f * fit, theme.ink, render(), maxLines = 1)
             // A pasted hub address or debrid token is longer than the readout; trail it off the end
@@ -114,7 +167,7 @@ object TvKeypad {
             readout.ellipsize = TextUtils.TruncateAt.END
             readout.background = Views.rounded(theme.surface2, theme.radius("button", 8f), theme.px(1f), theme.line)
             readout.setPadding(fp(18f), fp(14f), fp(18f), fp(14f))
-            card.addView(readout, LinearLayout.LayoutParams(
+            keyboard.addView(readout, LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
             ).apply { topMargin = fp(14f); bottomMargin = fp(18f) })
 
@@ -129,7 +182,7 @@ object TvKeypad {
                     gravity = Gravity.CENTER
                 }
                 spec.forEach { c -> addKey(row, labelFor(c), cell = true) { type(c) } }
-                card.addView(row, LinearLayout.LayoutParams(
+                keyboard.addView(row, LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
                 ).apply { topMargin = fp(6f) })
             }
@@ -137,24 +190,43 @@ object TvKeypad {
             val controls = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
             shiftKey = addKey(controls, "Aa", weight = 1f) { shifted = !shifted; relabel() }
             paintShiftKey()
-            addKey(controls, "Space", weight = 1.8f) { buffer.append(' '); notice = null; paintReadout() }
+            addKey(controls, "Space", weight = 1.8f) {
+                buffer.append(' '); notice = null; paintReadout(); refreshSuggestions()
+            }
             // An add-on address or a debrid token is long enough that pecking it one key at a time is a
             // punishment, and the value is usually already on the device clipboard. Offer it as one key.
             addKey(controls, "Paste", weight = 1.3f) { paste() }
             addKey(controls, "Delete", weight = 1.4f) {
                 if (buffer.isNotEmpty()) {
-                    buffer.deleteCharAt(buffer.length - 1); notice = null; paintReadout()
+                    buffer.deleteCharAt(buffer.length - 1); notice = null; paintReadout(); refreshSuggestions()
                 }
             }
             addKey(controls, "Done", weight = 1.4f, accent = true) { commit() }
             addKey(controls, "Cancel", weight = 1.2f) { dismiss() }
-            card.addView(controls, LinearLayout.LayoutParams(
+            keyboard.addView(controls, LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
             ).apply { topMargin = fp(16f) })
 
+            if (bottomSheet) {
+                val body = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
+                // The keyboard takes whatever width is left after the fixed completion column.
+                body.addView(keyboard, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                body.addView(buildSuggestColumn(), LinearLayout.LayoutParams(
+                    fp(suggestColumnW), ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { marginStart = fp(20f) })
+                card.addView(body, LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                ))
+            }
+
             root.addView(card, FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { gravity = Gravity.CENTER; marginStart = fp(90f); marginEnd = fp(90f) })
+            ).apply {
+                // The completion sheet anchors to the bottom of the screen — a bottom sheet — and
+                // leaves the top of the screen to the page it searches; a plain prompt stays centred.
+                gravity = if (bottomSheet) Gravity.BOTTOM else Gravity.CENTER
+                marginStart = fp(90f); marginEnd = fp(90f)
+            })
 
             (activity.window.decorView as ViewGroup).addView(
                 root, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
@@ -168,6 +240,9 @@ object TvKeypad {
                     if (!activity.isFinishing && !activity.isDestroyed) firstKey?.requestFocus()
                 }
             })
+            // Open on a value already typed — a saved query re-opened for editing — and offer its
+            // completions right away, instead of waiting for the first keypress.
+            if (bottomSheet && buffer.isNotBlank()) refreshSuggestions()
         }
 
         private fun labelFor(c: Char): String =
@@ -229,6 +304,7 @@ object TvKeypad {
             if (shifted) { shifted = false; relabel() }
             notice = null
             paintReadout()
+            refreshSuggestions()
         }
 
         private fun relabel() {
@@ -283,9 +359,95 @@ object TvKeypad {
             buffer.append(text)
             notice = null
             paintReadout()
+            refreshSuggestions()
+        }
+
+        /** The completion column: a quiet heading standing over the names the hub offers. */
+        private fun buildSuggestColumn(): LinearLayout {
+            val column = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+            suggestHeaderView = Views.text(app, "li", 22f * fit, theme.ink2, "Suggestions")
+            column.addView(suggestHeaderView!!, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = fp(10f) })
+            suggestColumn = column
+            return column
+        }
+
+        /**
+         * Completions lag the fingers by one short pause: a burst of keys costs one question to the
+         * hub, and an answer that lands after the value has moved on is dropped by generation. An
+         * empty value clears the column and asks nothing.
+         */
+        private fun refreshSuggestions() {
+            val loader = suggestLoader ?: return
+            suggestPoll?.let { suggestHandler.removeCallbacks(it) }
+            val value = buffer.toString().trim()
+            if (value.isEmpty()) {
+                suggestGen++
+                paintSuggestions(emptyList())
+                return
+            }
+            val mine = ++suggestGen
+            val poll = Runnable {
+                suggestPoll = null
+                loader(value) { hits -> if (mine == suggestGen) paintSuggestions(hits) }
+            }
+            suggestPoll = poll
+            suggestHandler.postDelayed(poll, 140L)
+        }
+
+        /**
+         * Draws the offered names beside the keys. The heading stands over an empty column only while
+         * names are coming; with none, it hides and the keyboard keeps the sheet to itself. Rows join
+         * the sheet's focusable population, so the D-pad walks them with the keys.
+         */
+        private fun paintSuggestions(hits: List<Suggestion>) {
+            val column = suggestColumn ?: return
+            column.removeViews(1, column.childCount - 1)
+            suggestHeaderView?.visibility = if (hits.isEmpty()) View.GONE else View.VISIBLE
+            for (hit in hits.take(suggestionRowsMax)) {
+                val name = hit.name.trim()
+                if (name.isEmpty()) continue
+                val b = Button(activity).apply {
+                    text = name
+                    isAllCaps = false
+                    minWidth = 0
+                    minimumWidth = 0
+                    setTextColor(theme.ink)
+                    background = Views.rounded(theme.surface2, theme.radius("button", 8f), theme.px(1f), theme.line)
+                    setPadding(fp(12f), 0, fp(12f), 0)
+                    setTextSize(TypedValue.COMPLEX_UNIT_PX, keyWordPx.toFloat())
+                    isSingleLine = true
+                    ellipsize = TextUtils.TruncateAt.END
+                    gravity = Gravity.CENTER_VERTICAL
+                    layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, fp(76f)
+                    ).apply { topMargin = fp(6f) }
+                }
+                Focus.attach(b, b, app, theme.radius("button", 8f), scale = false, elevate = false,
+                    onClick = { pick(hit) })
+                column.addView(b)
+                root.keys += b
+            }
+            // A repaint while the ring stood on a removed name would drop it; put the ring back on
+            // the first key rather than leaving the sheet unfocused.
+            if (root.keys.none { it.isFocused }) firstKey?.requestFocus()
+        }
+
+        /** Choosing a name is the typed value: the buffer takes it whole, and the sheet answers it. */
+        private fun pick(hit: Suggestion) {
+            buffer.setLength(0)
+            buffer.append(hit.name)
+            notice = null
+            paintReadout()
+            dismiss()
+            onResult(hit.name)
         }
 
         private fun dismiss() {
+            suggestPoll?.let { suggestHandler.removeCallbacks(it) }
+            suggestPoll = null
+            suggestGen++
             (root.parent as? ViewGroup)?.removeView(root)
         }
     }
