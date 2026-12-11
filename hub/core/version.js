@@ -20,5 +20,5 @@ function versionFileValue(field) {
 }
 
 module.exports = {
-  HUB_VERSION: process.env.HUB_VERSION || versionFileValue('hubVersion') || '0.1.7',
+  HUB_VERSION: process.env.HUB_VERSION || versionFileValue('hubVersion') || '0.1.8',
 };
