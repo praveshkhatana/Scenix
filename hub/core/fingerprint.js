@@ -73,12 +73,17 @@ async function duration(url, headers, timeoutMs = TIMEOUT_MS) {
   return entry;
 }
 
-/** 4% is the same tolerance the audio-donor fit uses: a different edit, not a few seconds of logos. */
+/**
+ * 7% admits a legitimate shorter or longer cut - a telecine that trims logos and credits, or a
+ * director's cut. Measured live: a 163-minute screeners copy of a 172-minute film was refused at 4%
+ * and left the title with nothing playable at all. A genuinely different edit normally departs by well
+ * over ten percent, so 7% still catches the wrong film while letting the honest cut through.
+ */
 function matches(expectedMs, actualMs) {
   const expected = Number(expectedMs);
   const actual = Number(actualMs);
   if (!(expected > 0) || !(actual > 0)) return true; // no opinion, not a refusal
-  return Math.abs(actual - expected) <= expected * 0.04;
+  return Math.abs(actual - expected) <= expected * 0.07;
 }
 
 module.exports = { duration, matches, status: () => ({ entries: cache.size, bin: FFPROBE_BIN }) };
