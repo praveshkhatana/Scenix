@@ -1734,6 +1734,11 @@ function sourcesFromStreams(addonId, body, identity) {
   const index = new Map();
   for (const entry of (body && Array.isArray(body.streams) ? body.streams : [])) {
     const t = parseStream(entry);
+    // An add-on answering with an error instead of streams ("MediaFusion public rate-limit exceeded")
+    // carries no url, no info-hash and no magnet: nothing to play, nothing to measure. Dropping the
+    // empty husk here keeps it out of the list, out of the picker, and out of any progress identity,
+    // so a rate-limit message can never pose as a title again.
+    if (!t.url && !t.infoHash && !t.magnet && !t.link) continue;
     if (t.sizeBytes != null && t.sizeBytes < minSizeBytes()) continue;
     const key = 'stream:' + crypto.createHash('sha256').update(JSON.stringify([
       t.kind, t.infoHash ? String(t.infoHash).toLowerCase() : t.magnet || t.url,

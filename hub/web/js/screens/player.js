@@ -223,22 +223,44 @@ export function screen(ctx, identity) {
   /* Fullscreen is the browser player's counterpart to the television's picture control: the same kind of
      icon button on the bar, riding beside Picture size where the native row keeps its picture affordance.
      The native shell is already the whole screen, so the button exists only where pressing it can do
-     something. The television has no fullscreen key to match - its key dispatch has none - so this adds
+     something. Phones whose browser lacks Element.requestFullscreen (older iOS Safari) get the same
+     button backed by the video element's own webkit fullscreen, so the affordance never vanishes on
+     mobile. The television has no fullscreen key to match - its key dispatch has none - so this adds
      no shortcut either; the browser's own Escape leaves fullscreen. */
-  const canFullscreen = !native && typeof document.body.requestFullscreen === 'function';
-  const btnFullscreen = canFullscreen ? tool('fullscreen', 'Fullscreen', () => {
+  const fsVideo = () => document.querySelector('#video-host video');
+  const docFullscreen = typeof document.body.requestFullscreen === 'function';
+  const iosVideoFullscreen = /iPad|iPhone|iPod/.test(navigator.userAgent);
+  const canFullscreen = !native && (docFullscreen || iosVideoFullscreen);
+  const fsActive = () => !!(document.fullscreenElement || document.webkitFullscreenElement);
+  function enterFullscreen() {
+    if (docFullscreen) void document.body.requestFullscreen().catch(() => {});
+    else {
+      const v = fsVideo();
+      if (v && typeof v.webkitEnterFullscreen === 'function') {
+        try { v.webkitEnterFullscreen(); } catch { /* already projecting */ }
+      }
+    }
+  }
+  function exitFullscreen() {
     if (document.fullscreenElement) {
       if (document.exitFullscreen) void document.exitFullscreen().catch(() => {});
-    } else {
-      // The whole body is the player: the film lives in #video-host behind the stage, and the chrome,
-      // sheets and dialogs live in front of it. Projecting any one piece would strand the others, so
-      // the button projects the page.
-      void document.body.requestFullscreen().catch(() => {});
+    } else if (document.webkitFullscreenElement) {
+      const v = fsVideo();
+      if (v && typeof v.webkitExitFullscreen === 'function') {
+        try { v.webkitExitFullscreen(); } catch { /* ignore */ }
+      }
     }
+  }
+  const btnFullscreen = canFullscreen ? tool('fullscreen', 'Fullscreen', () => {
+    if (fsActive()) exitFullscreen();
+    // The whole body is the player: the film lives in #video-host behind the stage, and the chrome,
+    // sheets and dialogs live in front of it. Projecting any one piece would strand the others, so
+    // the button projects the page - except on the video-backed path, which projects the picture.
+    else enterFullscreen();
   }) : null;
   function paintFullscreen() {
     if (!btnFullscreen) return;
-    const on = !!document.fullscreenElement;
+    const on = fsActive();
     const svg = btnFullscreen.querySelector('svg');
     const lbl = btnFullscreen.querySelector('span');
     if (svg) svg.replaceWith(icon(on ? 'fullscreenExit' : 'fullscreen'));
@@ -246,7 +268,26 @@ export function screen(ctx, identity) {
     btnFullscreen.title = on ? 'Exit fullscreen' : 'Fullscreen';
     btnFullscreen.setAttribute('aria-label', btnFullscreen.title);
   }
-  if (btnFullscreen) document.addEventListener('fullscreenchange', paintFullscreen);
+  if (btnFullscreen) {
+    document.addEventListener('fullscreenchange', paintFullscreen);
+    document.addEventListener('webkitbeginfullscreen', paintFullscreen);
+    document.addEventListener('webkitendfullscreen', paintFullscreen);
+  }
+  /* Turning the phone sideways projects the player by itself, and turning it back stands the page down
+     again - but only while we were the ones who rotated it, so a manual Exit sticks. */
+  const landscapeQuery = !native && typeof window.matchMedia === 'function'
+    ? window.matchMedia('(orientation: landscape)') : null;
+  let rotatedByUs = false;
+  function onOrientation() {
+    if (!landscapeQuery || !canFullscreen) return;
+    const v = fsVideo();
+    const playing = !!(v && !v.paused && v.readyState >= 2);
+    const active = fsActive();
+    if (landscapeQuery.matches && playing && !active) { enterFullscreen(); rotatedByUs = true; }
+    else if (!landscapeQuery.matches && active && rotatedByUs) { exitFullscreen(); rotatedByUs = false; }
+    if (!landscapeQuery.matches) rotatedByUs = false;
+  }
+  if (landscapeQuery) landscapeQuery.addEventListener('change', onOrientation);
   const btnEp = (isSeries && !isLiveFeed) ? tool('list', 'Episodes', () => openMenu('episodes', btnEp)) : null;
 
   /* Two rows and no panel: where the programme is (elapsed, the line, what is left) and what you can do to it
@@ -1570,9 +1611,15 @@ export function screen(ctx, identity) {
     if (zapTimer) { clearTimeout(zapTimer); zapTimer = null; }
     if (ghostTimer) clearTimeout(ghostTimer);
     document.getElementById('video-host')?.classList.remove('fill', 'zoom');
-    if (btnFullscreen) document.removeEventListener('fullscreenchange', paintFullscreen);
+    if (btnFullscreen) {
+      document.removeEventListener('fullscreenchange', paintFullscreen);
+      document.removeEventListener('webkitbeginfullscreen', paintFullscreen);
+      document.removeEventListener('webkitendfullscreen', paintFullscreen);
+    }
+    if (landscapeQuery) landscapeQuery.removeEventListener('change', onOrientation);
+    rotatedByUs = false;
     // Leaving the player leaves fullscreen with it: the next screen is browsed, not projected.
-    if (document.fullscreenElement === document.body && document.exitFullscreen) {
+    if ((document.fullscreenElement === document.body || document.webkitFullscreenElement) && document.exitFullscreen) {
       void document.exitFullscreen().catch(() => {});
     }
     player.stop();
