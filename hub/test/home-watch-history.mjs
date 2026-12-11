@@ -35,6 +35,13 @@ try {
     seedFiles: { 'addons.json': { addons: [{ id: addonId, url: addonUrl, enabled: true }] } },
   });
   const identity = addonId + ':' + watched.id;
+  // The "because" row is built from titles similar to the one just watched: the seed resolves through the
+  // library, and the similarity pool ranks the cached library plus genre shelves. Warming the library with
+  // the fixture's own catalogue before the first home() call gives that pool something to rank; assembled
+  // from nothing, the row came back empty and was dropped.
+  for (const item of [watched, ...catalog]) {
+    await hub.get('/app/v1/meta/' + encodeURIComponent(addonId + ':' + item.id) + '?type=movie&profile=viewer');
+  }
   const home = async (profile, language) => {
     const result = await hub.get('/app/v1/home?profile=' + profile, { 'Accept-Language': language });
     assert.equal(result.status, 200, result.text.slice(0, 300));
@@ -48,6 +55,13 @@ try {
   const card = rows.continue.items.find(item => item.identity === identity);
   assert.equal(card.progress.positionMs, 12000);
   assert.equal(card.progress.durationMs, 120000);
+  // Under a loaded machine the similarity pool can finish assembling after the awaited meta fetches, so the
+  // "because" row may still be empty on the first answer. Poll briefly instead of assuming one home() call
+  // already contains it — the same bounded wait the tube catalog gate uses for its row.
+  for (let i = 0; i < 30 && !(rows.because && rows.because.items.length); i++) {
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    rows = await home('viewer', 'en-IN');
+  }
   assert.match(rows.because.title, /The evening comedy/);
   assert.ok(rows.because.items.every(item => item.identity !== identity));
   assert.match(rows.moodboard.title, /a laugh/);

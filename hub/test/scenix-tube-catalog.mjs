@@ -1,18 +1,24 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { bootHub } from './_hub.mjs';
 
 const dir = mkdtempSync(join(tmpdir(), 'scenix-tube-catalog-'));
-const bin = join(dir, 'yt-dlp');
 const video = 'abcdefghijk';
 const second = 'lmnopqrstuv';
 const unlisted = 'abcdefghij2';
 const channel = 'UCabcdefghijklmnopqrstuvwxyz'.slice(0, 24);
-writeFileSync(bin, `#!/usr/bin/env node
-const args = process.argv.slice(2);
+
+// One argv contract on every platform: the last argument is the target, `--flat-playlist` selects the
+// channel listing, anything else prints one playable URL. What differs is how a platform lets a process
+// reach that script. Here an extension-less shebang file cannot be started by execFile (ENOENT), a `.cmd`
+// wrapper comes back EINVAL and a `.js` EFTYPE, so Windows gets a real executable compiled with the C#
+// compiler that ships with the operating system: it bakes in this machine's node and forwards every
+// argument verbatim, quoting each one itself. POSIX keeps the shebang, which that kernel executes directly.
+const fixtureBody = `const args = process.argv.slice(2);
 const target = args.at(-1);
 if (args.includes('--flat-playlist') && target.endsWith('@fixture/videos')) {
   console.log(JSON.stringify({channel: 'Fixture kids creator', channel_id: '${channel}', entries: [
@@ -28,7 +34,65 @@ if (args.includes('--flat-playlist') && target.endsWith('@fixture/videos')) {
 } else {
   console.log('https://example.com/fixture.mp4');
 }
-`, { mode: 0o700 });
+`;
+
+let bin;
+if (process.platform === 'win32') {
+  const compilers = [
+    'C:\\Windows\\Microsoft.NET\\Framework64\\v4.0.30319\\csc.exe',
+    'C:\\Windows\\Microsoft.NET\\Framework\\v4.0.30319\\csc.exe',
+  ];
+  const csc = compilers.find((p) => existsSync(p));
+  if (!csc) {
+    console.log(`SKIP scenix-tube-catalog — no C# compiler found to build the Windows launcher (${compilers.join(', ')}), install the .NET Framework or set YT_BIN to a runnable binary to run this check`);
+    process.exit(0);
+  }
+  bin = join(dir, 'yt-dlp.exe');
+  const cli = join(dir, 'yt-dlp-cli.cjs');
+  writeFileSync(cli, fixtureBody);
+  // C# string literal escape: double backslashes, escape embedded quotes.
+  const lit = (s) => '"' + String(s).replace(/\\/g, '\\\\').replace(/"/g, '\\"') + '"';
+  writeFileSync(join(dir, 'shim.cs'), `using System;
+using System.Diagnostics;
+class YtDlpLauncher {
+  static string Quote(string s) {
+    string o = "\\"";
+    int bs = 0;
+    foreach (char c in s) {
+      if (c == '\\\\') { bs++; continue; }
+      if (c == '"') { o += new string('\\\\', bs + 1) + "\\""; bs = 0; continue; }
+      o += new string('\\\\', bs) + c;
+      bs = 0;
+    }
+    return o + new string('\\\\', bs) + "\\"";
+  }
+  static int Main(string[] argv) {
+    ProcessStartInfo psi = new ProcessStartInfo(${lit(process.execPath)});
+    string a = Quote(${lit(cli)});
+    foreach (string x in argv) a += " " + Quote(x);
+    psi.Arguments = a;
+    psi.UseShellExecute = false;
+    psi.RedirectStandardOutput = true;
+    psi.RedirectStandardError = true;
+    using (Process p = Process.Start(psi)) {
+      p.StandardOutput.BaseStream.CopyTo(Console.OpenStandardOutput());
+      p.StandardError.BaseStream.CopyTo(Console.OpenStandardError());
+      p.WaitForExit();
+      return p.ExitCode;
+    }
+  }
+}
+`);
+  const built = spawnSync(csc, ['/nologo', '/r:System.dll', '/out:' + bin, join(dir, 'shim.cs')],
+    { encoding: 'utf8', timeout: 60000 });
+  if (built.status !== 0 || !existsSync(bin)) {
+    console.log(`SKIP scenix-tube-catalog — the C# compiler could not build the Windows launcher (exit ${built.status}): ${(built.stderr || built.stdout || '').trim().slice(0, 300)}, set YT_BIN to a runnable binary to run this check`);
+    process.exit(0);
+  }
+} else {
+  bin = join(dir, 'yt-dlp');
+  writeFileSync(bin, `#!/usr/bin/env node\n${fixtureBody}`, { mode: 0o700 });
+}
 
 let hub;
 try {

@@ -436,9 +436,11 @@ function meta_for(id, type) {
   return { id, type: type || 'movie', ...m, poster: '', background: '' };
 }
 
+// The repository ships no media (hub/media/ is gitignored), and fixtureFile() above already stands in with
+// a deterministic pattern of the requested size when the file is absent — exiting here made every checkout
+// without local media fail before that fallback could run. Warn once and let the pattern stand in instead.
 if (!fs.existsSync(FILE)) {
-  console.error('fake engine: fixture media not found at ' + FILE);
-  process.exit(2);
+  console.error('fake engine: fixture media not found at ' + FILE + ' — standing in with the deterministic pattern');
 }
 
 // `--engine-port 0` means "bind a free loopback port and tell whoever launched me which one". That is the

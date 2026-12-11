@@ -149,7 +149,11 @@ test('links by phone, confines the grant to the profile, reads subscriptions, re
   const listing = ROOT + '/subscriptions?profile=adult';
   assert.equal((await f.request(listing)).body.videos[0].title, 'An upload');
   const file = path.join(f.dataDir, 'tube-accounts.json');
-  assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+  // libuv synthesises POSIX mode bits from Windows file attributes: chmod 0600/0400 both land as 0666 on
+  // win32, so the write-time intent (core/tube-account.js writes with mode 0o600) can only be asserted here
+  // where the OS actually stores permissions.
+  const expectedMode = process.platform === 'win32' ? 0o666 : 0o600;
+  assert.equal(fs.statSync(file).mode & 0o777, expectedMode);
   assert.match(fs.readFileSync(file, 'utf8'), /fixture-refresh-token/);
   f.advance(3_550_000);
   const reloaded = create({ dataDir: f.dataDir, env });

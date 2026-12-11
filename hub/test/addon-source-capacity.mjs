@@ -18,6 +18,9 @@ const searches = [];
 let recoveryInFlight = 0;
 let peakRecovery = 0;
 const addon = http.createServer(async (req, res) => {
+  // Permanent trace: which paths the hub actually asks this fixture for, and what each answered. A 404 on
+  // any path marks the addon host down for the failure cooldown, which takes later fetches with it.
+  res.on('finish', () => console.log('[capacity-fixture] ' + req.method + ' ' + req.url + ' -> ' + res.statusCode));
   let body;
   if (req.url === '/manifest.json') {
     body = { id: 'fixture.capacity', version: '1.0.0', name: 'Fixture Capacity',
@@ -38,6 +41,10 @@ const addon = http.createServer(async (req, res) => {
       recoveryInFlight--;
     }
     body = { metas: [meta] };
+  } else if (req.url === '/catalog/movie/fixture.json') {
+    // The hub asks the bare catalog path as well; a 404 here marked the addon host down for 60 s and took
+    // every later fetch with it, so the detail probe never reached the stream route.
+    body = { metas: [] };
   } else if (req.url === `/meta/movie/${id}.json`) {
     body = { meta };
   } else if (req.url === `/stream/movie/${id}.json`) {

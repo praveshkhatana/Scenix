@@ -79,9 +79,15 @@ async function main() {
     assert.equal(served.status, 200, 'a file inside the media root is served');
     assert.deepEqual(served.body, bytes, 'with its real bytes');
 
-    const outside = encodeURIComponent('file:///etc/hosts');
-    const refused = await hub.get(`/app/v1/proxy?u=${outside}`);
-    assert.equal(refused.status, 403, `/etc/hosts may not be readable through the proxy (got ${refused.status})`);
+    // On Windows a drive-less file url (`file:///etc/hosts`) dies inside fileURLToPath itself
+    // (ERR_INVALID_FILE_URL_PATH — "/etc/hosts" is not absolute on win32), so the hub answers 400 before
+    // the root check ever runs. Asking for a Windows-native path outside the root exercises the very same
+    // rule the POSIX branch proves, and the refusal text stays identical on both platforms.
+    const outsideTarget = process.platform === 'win32'
+      ? 'file:///C:/Windows/System32/drivers/etc/hosts'
+      : 'file:///etc/hosts';
+    const refused = await hub.get(`/app/v1/proxy?u=${encodeURIComponent(outsideTarget)}`);
+    assert.equal(refused.status, 403, `${outsideTarget} may not be readable through the proxy (got ${refused.status})`);
     assert.match(String(refused.json?.error), /outside every media root/, 'and the refusal says why');
 
     const traversal = encodeURIComponent('file://' + path.join(mediaDir, '..', '..', 'etc', 'passwd'));

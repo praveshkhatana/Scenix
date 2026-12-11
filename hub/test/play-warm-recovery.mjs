@@ -93,8 +93,15 @@ try {
 
   hasPieces = true;
   for (const send of pending) send();
-  await wait(150);
-  const recovered = await hub.post('/app/v1/play', watch);
+  // The first 503 planted a warming memo that replays its own body until retryAfterMs elapses, while the
+  // episode itself became ready the moment these pieces flushed. Press again on the memo's own schedule
+  // until the hub answers definitively — a replayed 503 is no longer a verdict about the copy.
+  let recovered;
+  for (let attempt = 0; ; attempt++) {
+    recovered = await hub.post('/app/v1/play', watch);
+    if (!recovered.json?.warming || attempt >= 40) break;
+    await wait(Math.max(300, Number(recovered.json.retryAfterMs) || 1000));
+  }
   assert.equal(recovered.status, 200, recovered.text);
   assert.equal(recovered.json.picked.band, '720p', '4K is a ceiling and an available 720p copy can play');
   assert.equal(recovered.json.episode.episode, 1);

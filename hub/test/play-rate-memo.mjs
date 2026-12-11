@@ -77,13 +77,32 @@ async function main() {
     label: 'play-rate-memo',
     profiles: [PROFILE],
     seedFiles: {
-      'addons.json': [{ id: 'community.fixture', name: 'Fixture add-on',
-        url: `http://127.0.0.1:${ADDON_PORT}/manifest.json`, enabled: true, priority: 10,
-        provenance: { kind: 'manual' } }],
+      // Seeding this addon alone is not exclusive: boot paths keep looking for the shipped external sources
+      // and a press wanders onto their copies instead of the engine seat (seen intermittently even with the
+      // env below). The capacity gate's pattern is the dependable one — every external and every native that
+      // could answer the press is present in the installed list with `enabled: false`, so nothing is missing
+      // to be filled in and nothing is left standing to serve a stranger copy. The fixture stays on.
+      'addons.json': { addons: [
+        { id: 'community.fixture', name: 'Fixture add-on',
+          url: `http://127.0.0.1:${ADDON_PORT}/manifest.json`, enabled: true, priority: 10,
+          provenance: { kind: 'manual' } },
+        ...['cinemeta', 'opensubtitles', 'watchhub'].map((id, i) =>
+          ({ id, name: id, url: `https://${id}.example.invalid/manifest.json`, enabled: false, priority: 40 + i })),
+        ...['local-files', 'public-domain', 'live-tv', 'kids-yt', 'framextv', 'community-index', 'igc', 'audio-pack']
+          .map((id) => ({ id, name: id, native: true, enabled: false })),
+      ] },
     },
     env: {
       GATEWAY: 'http', TORR_URL: `http://127.0.0.1:${ENGINE_PORT}`, ADDON_ALLOW_PRIVATE: '1',
       PLAY_DEBUG: '1', LOG_REQUESTS: '', PLAY_RATE_MEMORY_MS: '600000',
+      // The engine list is cached for 45 s by default; the walk asks it BEFORE the add lands, so with the
+      // default window every later "does the engine still hold it?" question reads the stale empty answer and
+      // the memo is never consulted (engine=0 in every HELD line). One millisecond re-asks per question, which
+      // is cheap against a fixture engine on loopback.
+      GATEWAY_LIST_CACHE_MS: '1',
+      // Truthy but whitespace-only: seedAddons() splits on commas, trims, and filters, yielding an empty
+      // external list. Kept alongside the disabled entries as a second lock on the same door.
+      SEED_ADDON_URLS: ' ',
     },
   });
 
