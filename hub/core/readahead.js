@@ -1246,7 +1246,10 @@ async function sustain(copy, opts = {}) {
   // whose head was already in RAM, and picked a worse copy while doing it. Answer from the cushion
   // instead; the reader that follows keeps scoring it live, and a copy that went quiet since is caught
   // by the last-valid-window check below rather than by paying twice.
-  const warmStop = Math.max(PREBUFFER_MIN_BYTES, Math.min(c.preMB, 16 * MB));
+  // Four megabytes is enough banked cushion to honour a warm press from RAM: a few seconds of a typical
+  // bitrate, and the reader that follows keeps scoring the copy live. Sixteen demanded a fill no free
+  // host reliably reaches before the budget ends, so warm presses kept paying a full measurement.
+  const warmStop = Math.max(4 * MB, Math.min(c.preMB, 16 * MB));
   if (!serving && copy.everBytes && !copy.starved && !copy.eof && !copy.error
       && alreadyHeld >= warmStop && Date.now() - (copy.lastUsed || 0) < 60000) {
     const prior = copy.lastValidWindow();
