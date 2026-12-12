@@ -186,7 +186,7 @@
 
 /* Hover reveals the decisions a tile carries, for the one input that can hover without pressing.
    Nothing moves: the strip appears inside the tile's own edges, so a sweeping mouse cannot reflow a row. */
-@media (hover: hover) {
+@media (hover: hover) and (pointer: fine) {
   .card:hover .cap,
   .card:hover .exp { opacity: 1; transition-delay: 0ms; }
   .bb-thumb:hover { opacity: 1; }
