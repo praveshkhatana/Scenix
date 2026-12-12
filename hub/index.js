@@ -1302,6 +1302,17 @@ function makeCtx(profile, metaBudget, languageHeader = '') {
       }
       return item;
     },
+
+    /** Tiles this hub has already resolved, for a section whose live walk came back thin.
+     *  The item cache outlives restarts, so an upstream rate-limit window at midnight does not
+     *  blank the Movies and Series tabs: the tiles the viewer has seen remain answerable. */
+    cachedTiles(type) {
+      const out = [];
+      for (const [, it] of itemCache) {
+        if (it && it.type === type && it.identity && it.poster) out.push(cachedItem(it.identity));
+      }
+      return out.filter(Boolean);
+    },
   };
   return ctx;
 }

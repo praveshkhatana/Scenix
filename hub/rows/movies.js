@@ -19,9 +19,22 @@ module.exports = {
 
   async build(ctx) {
     const items = await ctx.library();
-    return items
-      .filter((it) => it.type === 'movie')
+    const live = items.filter((it) => it.type === 'movie');
+    // An upstream rate-limit window can leave the live walk with almost nothing. The tiles this
+    // hub already resolved stay answerable from cache, so the section degrades to a real library
+    // instead of a blank tab. Cached legs join below the live ones, deduped by identity, and the
+    // placeholder an addon publishes while it is throttled is never offered as a film.
+    const THIN = 20;
+    let out = live;
+    if (live.length < THIN && typeof ctx.cachedTiles === 'function') {
+      const seen = new Set(out.map((it) => it.identity));
+      const fill = ctx.cachedTiles('movie').filter((it) => !seen.has(it.identity)
+        && !/rate.?limit/i.test(String(it.title || '')));
+      out = out.concat(fill);
+    }
+    return out
       .sort((a, b) => (Number(b.releasedAt) || 0) - (Number(a.releasedAt) || 0)
-        || String(a.title || '').localeCompare(String(b.title || '')));
+        || String(a.title || '').localeCompare(String(b.title || '')))
+      .slice(0, this.max);
   },
 };
