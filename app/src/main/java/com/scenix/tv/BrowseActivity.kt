@@ -1901,6 +1901,10 @@ class BrowseActivity : Activity() {
         heroItem = slides.firstOrNull()
         stage?.show(heroItem?.backdrop ?: heroItem?.poster
             ?: shelves.firstOrNull()?.items?.firstOrNull()?.backdrop)
+        // The ring's stop, taken while its view is still attached: the swap below recycles every
+        // holder, and the keep-place path hands focus back from this descriptor when the swap
+        // leaves the ring nowhere.
+        val carriedSeed = if (keepPlace) captureFocusSeed() else null
         val adapter = BrowseAdapter(heroItem, ArrayList(shelves))
         browseAdapter = adapter
         list.adapter = adapter
@@ -1920,6 +1924,13 @@ class BrowseActivity : Activity() {
         if (keepPlace) {
             // A background answer redrawd the page; it does not move the ring. The viewer keeps the row
             // they had scrolled to and the tile their thumb was already on.
+            //
+            // The swap above recycled the holder the ring lived on, so this promise needs keeping
+            // in code, not only in words: when the swap left no focus behind, hand the ring back to
+            // the stop the viewer stood on moments ago instead of returning a ringless page.
+            if (currentFocus == null) {
+                restoreHomeFocus(carriedSeed, android.os.SystemClock.elapsedRealtime())
+            }
             return
         }
         // Home opens on the billboard's Play button, the way a streaming service does: it is always
@@ -2018,6 +2029,13 @@ class BrowseActivity : Activity() {
             leftRail?.setEntries(railEntries())
             immichIdle.resume()
         }
+        // Every route out of Home — Detail, the player, Settings, profiles, search, sections —
+        // pauses this activity, and every one of them owes the viewer the ring they left with.
+        // The framework keeps it only while the view under it survives; the save made in
+        // [onPause] and the restore below make that promise hold on every theme and device.
+        val seed = departureSeed
+        departureSeed = null
+        restoreHomeFocus(seed, android.os.SystemClock.elapsedRealtime())
     }
 
     override fun onUserInteraction() {
@@ -2026,6 +2044,10 @@ class BrowseActivity : Activity() {
     }
 
     override fun onPause() {
+        // Save the ring's stop before this page leaves the screen, named by identity so a later
+        // redraw can still find it. Saved here rather than in each caller because every route out
+        // of Home passes through this one method.
+        departureSeed = captureFocusSeed()
         immichIdle.pause()
         libraryWatcher.pause()
         super.onPause()
@@ -2034,6 +2056,171 @@ class BrowseActivity : Activity() {
     override fun onDestroy() {
         clock.removeCallbacks(rotateHero)
         super.onDestroy()
+    }
+
+    // -------------------------------------------------------------------------
+    // The ring carried across a pause
+    //
+    // Two things routinely take the ring away on the way back to Home, and neither is a theme
+    // matter: a refresh that relaid the page underneath the viewer recycles every holder, so the
+    // focused view is detached and the framework has nothing to hand back; and a device that
+    // simply drops the window's focus on a return trip leaves the remote holding nothing at all.
+    // Both defects live on the path every pack shares, which is why Dark and Ember showed them
+    // alike. The remedy is one save/restore pair that names the spot by identity — a row id plus
+    // a tile identity, a slide index, or a labelled stop — never by a pack-private view id, so
+    // every theme family restores the same way.
+    // -------------------------------------------------------------------------
+
+    /** Where the ring stood when this page left the screen, described by identity. */
+    private var departureSeed: FocusSeed? = null
+
+    /**
+     * Describe where the ring stands right now, by identity rather than by view. Null when
+     * nothing holds focus, so a later resume knows there was no spot to bring back.
+     */
+    private fun captureFocusSeed(): FocusSeed? {
+        val held = currentFocus ?: return null
+        if (isInside(topBarView, held)) return FocusSeed.Stop(labelOf(held))
+        val rail = leftRail
+        if (rail != null && rail.isOpen && isInside(rail, held)) return FocusSeed.Stop(labelOf(held))
+        val adapter = browseAdapter ?: return null
+        val heroAt = if (adapter.heroRoot != null) 0 else -1
+        for (i in 0 until list.childCount) {
+            val child = list.getChildAt(i)
+            if (child == null || !isInside(child, held)) continue
+            val pos = list.getChildAdapterPosition(child)
+            if (pos == RecyclerView.NO_POSITION) continue
+            if (heroAt >= 0 && pos == heroAt) return FocusSeed.Billboard(heroPos)
+            val row = adapter.shelfRows().getOrNull(pos - if (heroAt >= 0) 1 else 0) ?: continue
+            val holder = list.findViewHolderForAdapterPosition(pos) as? ShelfHolder ?: continue
+            return FocusSeed.Tile(row.id, tileUnder(holder.rail, held))
+        }
+        return null
+    }
+
+    /**
+     * The identity of the tile under [view] inside a row rail; empty when the tile is a row
+     * affordance — a See all tile — that carries no identity of its own.
+     */
+    private fun tileUnder(rail: RecyclerView, view: View): String {
+        for (i in 0 until rail.childCount) {
+            val tile = rail.getChildAt(i)
+            if (tile == null || !isInside(tile, view)) continue
+            val card = rail.getChildViewHolder(tile) as? ShelfCardHolder
+            return card?.item?.identity.orEmpty()
+        }
+        return ""
+    }
+
+    /**
+     * The accessible name of a stop: its content description, or the text it displays. Both belong
+     * to the pack's own vocabulary and never to a view id, so a saved label still finds its stop
+     * after the chrome has been redrawn.
+     */
+    private fun labelOf(view: View): String =
+        view.contentDescription?.toString()?.trim()?.takeIf { it.isNotEmpty() }
+            ?: (view as? TextView)?.text?.toString()?.trim().orEmpty()
+
+    /**
+     * Put the ring back on [seed]'s stop. True when this attempt landed focus, so the caller
+     * stops; false when the page no longer holds anything that matches, and the caller either
+     * retries or falls through to the defined default.
+     */
+    private fun applyFocusSeed(seed: FocusSeed): Boolean = when (seed) {
+        is FocusSeed.Billboard -> {
+            // The surface picks its own entry stop per family, exactly as a cold open does.
+            focusFeatured(seed.position.coerceIn(0, maxOf(0, slides.lastIndex)))
+            val hero = browseAdapter?.heroRoot
+            val held = currentFocus
+            hero != null && held != null && isInside(hero, held)
+        }
+        is FocusSeed.Stop -> findStop(seed.label)?.requestFocus() == true
+        is FocusSeed.Tile -> focusTile(seed)
+    }
+
+    /**
+     * Bring the ring back to a saved tile. The row is scrolled into view first, then the tile is
+     * found by identity inside the row's rail; a tile parked outside the rail's viewport is
+     * reached by scrolling its slot into view for the next attempt.
+     */
+    private fun focusTile(seed: FocusSeed.Tile): Boolean {
+        val adapter = browseAdapter ?: return false
+        val at = adapter.shelfRows().indexOfFirst { it.id == seed.rowId }
+        if (at < 0) return false
+        val pos = at + (if (adapter.heroRoot != null) 1 else 0)
+        list.scrollToPosition(pos)
+        val holder = list.findViewHolderForAdapterPosition(pos) as? ShelfHolder ?: return false
+        val rail = holder.rail
+        if (seed.identity.isEmpty()) {
+            // The saved tile was a row affordance with no identity of its own; its first tile
+            // stands in for it, the same stand-in a vanished row gets in [rowHidden].
+            val first = rail.takeIf { it.childCount > 0 }?.getChildAt(0)
+            return first?.requestFocus() == true
+        }
+        for (i in 0 until rail.childCount) {
+            val tile = rail.getChildAt(i)
+            if (tile == null) continue
+            val card = rail.getChildViewHolder(tile) as? ShelfCardHolder
+            if (card?.item?.identity == seed.identity) return tile.requestFocus()
+        }
+        val slot = (rail.adapter as? ShelfAdapter)?.slotOf(seed.identity) ?: return false
+        rail.scrollToPosition(slot)
+        return false
+    }
+
+    /**
+     * Find a chrome stop by its accessible label, searching the top bar first and then the left
+     * rail. Falls back to the pack's named anchor, so a resume never leaves the ring nowhere.
+     */
+    private fun findStop(label: String): View? {
+        if (label.isNotEmpty()) {
+            findByLabel(topBarView, label)?.let { return it }
+            findByLabel(leftRail, label)?.let { return it }
+        }
+        return navAnchor
+    }
+
+    private fun findByLabel(root: View?, label: String): View? {
+        if (root == null) return null
+        val described = root.contentDescription?.toString()?.trim()
+        val shownText = (root as? TextView)?.text?.toString()?.trim()
+        if (root.isFocusable && (described == label || shownText == label)) return root
+        if (root is ViewGroup) {
+            for (i in 0 until root.childCount) {
+                findByLabel(root.getChildAt(i), label)?.let { return it }
+            }
+        }
+        return null
+    }
+
+    /**
+     * Give the ring back after this page returns to the front. Mirrors the fresh-load defence in
+     * [present]: retry while a relaid page settles, yield the moment the remote answers again,
+     * and land on the defined default — the billboard's own entry stop — when the saved spot is
+     * gone, so a resumed page never leaves the remote holding nothing.
+     */
+    private fun restoreHomeFocus(seed: FocusSeed?, startedAt: Long, tries: Int = 0) {
+        if (isFinishing || isDestroyed || !::list.isInitialized) return
+        if (lastKeyAt > startedAt) return
+        val held = currentFocus
+        if (seed == null && held != null) return
+        if (seed != null && applyFocusSeed(seed)) return
+        if (tries < 10) {
+            list.postDelayed({ restoreHomeFocus(seed, startedAt, tries + 1) }, 60)
+            return
+        }
+        if (currentFocus == null) landOnDefaultHome()
+    }
+
+    /** The defined default landing: the same stop a cold open of Home reaches. */
+    private fun landOnDefaultHome() {
+        val adapter = browseAdapter
+        if (adapter?.focusFirstSlide() == true) return
+        val target = adapter?.heroPlay ?: firstFocusable(list)
+        if (target?.isInTouchMode == true && !target.isFocusableInTouchMode) {
+            target.isFocusableInTouchMode = true
+        }
+        if (target?.requestFocus() != true) navAnchor?.requestFocus()
     }
 
     private fun firstFocusable(parent: ViewGroup): View? {
@@ -2542,4 +2729,23 @@ class BrowseActivity : Activity() {
             return super.onRequestFocusInDescendants(direction, previouslyFocusedRect)
         }
     }
+}
+
+/**
+ * Where the ring stood when this page left the screen, described by identity rather than by view.
+ * Detail, the player, Settings and the section pages all pause this activity, and the framework
+ * hands focus back only while the view under it survives: a refresh that relaid the page recycled
+ * it, and a device that dropped the window's focus cleared it outright. Naming the spot
+ * semantically — a row id plus a tile identity, a slide index, or a labelled stop — lets every
+ * theme family restore the same way, because none of these names is a pack-private view id.
+ */
+private sealed interface FocusSeed {
+    /** A tile inside one shelf row: [rowId] finds the row, [identity] the tile within it. */
+    data class Tile(val rowId: String, val identity: String) : FocusSeed
+
+    /** The featured billboard, restored to the slide the viewer left on. */
+    data class Billboard(val position: Int) : FocusSeed
+
+    /** A stop on the top bar or the left rail, named by its accessible label. */
+    data class Stop(val label: String) : FocusSeed
 }

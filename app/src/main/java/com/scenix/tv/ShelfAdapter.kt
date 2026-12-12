@@ -159,6 +159,13 @@ internal class ShelfAdapter(
     /** The row this rail is showing, for a caller that wants to know whether a rebind is needed. */
     fun currentRow(): BrowseRow = row
 
+    /**
+     * The rail position of one identity in this row, or -1 when the row no longer carries it.
+     * A focus restore uses this to scroll an out-of-view tile back into the viewport before the
+     * next attempt looks for it again.
+     */
+    fun slotOf(identity: String): Int = shown.indexOfFirst { it.identity == identity }
+
     // Which overlays THIS row can ever ask for, worked out from the row once instead of per tile as it
     // slides in. Overlay views are lazy (see [createCard]) because most tiles in the shipped packs show
     // none of them — but building a chip inside the frame that is already scrolling a rail in just
