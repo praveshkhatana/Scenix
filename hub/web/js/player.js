@@ -821,6 +821,15 @@ export function createPlayer() {
     async start(spec) {
       wanted = true;
       const startVersion = ++requestVersion;
+      ++relaunchGen;
+      clearTimeout(relaunchTimer);
+      relaunchTimer = null;
+      needRenegotiate = false;
+      swapping = true;
+      c.target = null;
+      c.session = null;
+      pendingPosition = spec.positionMs ?? 0;
+      seekIssued = false;
       if (spec.positionMs == null && spec.profile && ['movie', 'series'].includes(spec.type)) {
         const saved = await api.savedProgress(spec.profile, spec.identity).catch(() => null);
         if (disposed || startVersion !== requestVersion) return null;
@@ -831,8 +840,10 @@ export function createPlayer() {
           spec = { ...spec, positionMs: progress.positionMs };
         }
       }
+      // A new title or episode with no matching saved progress starts at its own origin.
+      spec = { ...spec, positionMs: spec.positionMs ?? 0 };
       c.session = spec;
-      pendingPosition = spec.positionMs > 0 ? spec.positionMs : null;
+      pendingPosition = spec.positionMs;
       seekIssued = false;
       c.tried = [];
       c.failed = [];
@@ -1019,7 +1030,7 @@ export function createPlayer() {
       if (needRenegotiate && c.session) {
         needRenegotiate = false;
         bus.emit('retrying', {});
-        void c._negotiate(api.play, c.session);
+        void c._negotiate(api.play, { ...c.session, positionMs: c.state().positionMs });
         return;
       }
       if (backend.retry) backend.retry();
