@@ -37,9 +37,14 @@ const KEY = { Up: ['ArrowUp', 38], Down: ['ArrowDown', 40], Left: ['ArrowLeft', 
   Right: ['ArrowRight', 39], Enter: ['Enter', 13], Escape: ['Escape', 27],
   Backspace: ['Backspace', 8], Menu: ['ContextMenu', 93], Tab: ['Tab', 9] };
 
+// /tmp is not an absolute path on Windows, so Edge rejects the profile directory and never opens
+// the debugging port. The mac/linux default stays; win32 falls back to the per-user temp directory.
+const PROFILE_DIR = process.platform === 'win32'
+  ? (process.env.TEMP || process.cwd()) + '\\scenix-cdp'
+  : '/tmp/scenix-cdp';
 const chrome = spawn(CHROME, ['--headless=new', '--disable-gpu', '--hide-scrollbars',
   '--no-first-run', `--window-size=${opts.size}`, `--remote-debugging-port=${PORT}`,
-  '--user-data-dir=/tmp/scenix-cdp', 'about:blank'], { stdio: 'ignore' });
+  `--user-data-dir=${PROFILE_DIR}`, 'about:blank'], { stdio: 'ignore' });
 
 let ws, nextId = 1;
 const pending = new Map();
@@ -53,7 +58,11 @@ const evl = async (expression) => {
   // awaitPromise the CDP call hands back the Promise handle itself and the caller sees an empty
   // object instead of the measurement, so the honest value is awaited here.
   const r = await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
-  return r.result?.value ?? r.exceptionDetails?.text ?? null;
+  if (r.exceptionDetails) {
+    const d = r.exceptionDetails;
+    return 'UNCAUGHT ' + JSON.stringify({ text: d.text, desc: d.exception && d.exception.description, val: d.exception && d.exception.value }).slice(0, 400);
+  }
+  return r.result?.value ?? null;
 };
 
 async function main() {
