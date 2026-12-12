@@ -64,6 +64,9 @@ const GLYPHS = {
   photo: '<rect x="3.6" y="5.2" width="16.8" height="13.6" rx="2.4"/><circle cx="9" cy="9.8" r="1.6"/><path d="M4.6 17.6 9.4 12.8l3.6 3.6 2.6-2.6 4.2 4.2"/>',
   // The drawer's own handle: three lines, the one gesture everyone already knows.
   menu: '<path d="M4 7.2h16M4 12h16M4 16.8h16"/>',
+  // The fold control's left-pointing chevron, mirroring the table's own right-pointing one: the
+  // shared table carries no left variant, and assuming one would leave the folded rail silent.
+  chevLeft: '<path d="M15 5l-7 7 7 7"/>',
 };
 
 function glyph(name) {
@@ -233,7 +236,7 @@ function applyCollapse() {
   collapseBtn.setAttribute('aria-label', label);
   collapseBtn.title = label;
   clear(collapseBtn);
-  collapseBtn.appendChild(icon(collapsed ? 'chevLeft' : 'chevRight'));
+  collapseBtn.appendChild(destMark(collapsed ? 'chevLeft' : 'chevRight'));
   collapseBtn.appendChild(el('span', { class: 'wl-clabel', text: label }));
   try { localStorage.setItem(COLLAPSE_KEY, collapsed ? '1' : '0'); } catch (e) { /* a preference only */ }
 }
