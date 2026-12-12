@@ -265,6 +265,14 @@ const ALT_MAX = Number(process.env.ALT_MAX || 60);
 // seats while five working torrent copies waited untried below. Seats only decide how far down the
 // ranking a press may reach; the clock still decides how many it can actually afford.
 const PLAY_MAX_TRIES = Number(process.env.PLAY_MAX_TRIES || 6);
+// Wave 312: when a press's walk dies having buffered nothing, how many UNTRIED non-torrent spare seats
+// the walk may still admit and measure before it gives up. readyToOpen() is torrent-only by design - it
+// means "the engine can already open this" - so an HLS or direct spare below cold torrent seats is never
+// swapped in, and the press spends its whole budget proving swarms dry while a warmer copy one rank
+// lower stands unasked. Bounded and additive: it rescues seats the ranking already placed; it
+// re-orders nothing and changes no locked constant. See the rescue pass in pickMeasured.
+const PLAY_RESCUE_SEATS = Number(process.env.PLAY_RESCUE_SEATS || 2);
+const PLAY_RESCUE_MS = Number(process.env.PLAY_RESCUE_MS || 6000);
 // Wall-clock the whole picker walk may spend before it answers. The walk is also what gives a torrent
 // its first 256 KB, so on a title whose HTTP copies are all dead this is the time it takes the engine
 // to prove a swarm works - 5 s was measured too tight for one engine mint plus proof.
@@ -1349,7 +1357,7 @@ function ruleDropBody(identity, drops) {
   const rule = by && by.rule ? by.rule : true;
   const words = {
     'language-allowlist': 'this title is not in the languages this profile allows',
-    'maturity': 'this title is above the age this profile allows',
+    'maturity': "adult title - above this profile's age allowance; raise the profile age in Settings, or open the title on an older profile",
     'kids-allowlist': 'this title is not on the kids list for this profile',
     'size-cap': 'no copy of this title fits the file-size limit this profile uses',
     'live-lineup': 'this channel is hidden by the Live TV lineup',
@@ -5169,6 +5177,11 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
   // the rest of the Play budget for bytes. Each cold alias must not spend another 2.5 seconds.
   const episodeMetadataDeadline = verifiedEpisodes.length ? Date.now() + 4000 : null;
   const tried = [];
+  // Wave 312: which seats this press has already questioned, by identity. The rescue pass below must
+  // not spend the same seconds proving the same copy twice, so every seat the walk enters is marked
+  // here and the rescue skips anything already marked.
+  const walkedIds = new Set();
+  const seatKey = (s) => String((s && s.id != null) ? s.id : labelOf(s) || '');
   // A torrent only becomes an address the TV can open through a P2P gateway or a paid resolver. With
   // both off, a torrent seat is a press this hub cannot finish, and a magnet is not a stream: the
   // walk must not spend its seconds on copies whose only possible answer is a "warming" that will
@@ -5343,6 +5356,7 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
     }
     const cand = queue[seat];
     clock.counts.tries++;
+    walkedIds.add(seatKey(cand));
     const addon = addonOf(cand);
     if (!addon || typeof addon.play !== 'function') continue;
     // A short zero-byte sample cannot rule out an open reader. Keep it eligible until the full
@@ -5718,6 +5732,7 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
           o.neededMbps = needDirect ? Number(needDirect.toFixed(2)) : null;
           o.measuredMbps = Number(gotD.toFixed(2));
           o.measuredBytes = md.bytes || 0;
+          readahead.noteFreshFail({ url: o.url }, { mbps: gotD, error: null, needMbps: needDirect });
           if (explicit) {
             // The viewer chose the sharper copy. Report the measurement, but do not quietly play a
             // different one; the player's own buffer is allowed to prove the measurement wrong.
@@ -5761,6 +5776,7 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
           // stale mid-play. Ask the next copy, and remember this one as a fallback.
           tried.push(labelOf(cand) + ': no byte of it arrived in ' + md.ms + 'ms (host silent)');
           markQuietHost(o.url);
+          readahead.noteFreshFail({ url: o.url }, { mbps: 0, error: 'host silent', needMbps: needDirect });
           o.checked = true;
           o.measuredBytes = 0;
           slowGateway = slowGateway || { o, cand };
@@ -6230,6 +6246,8 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
       if (m.bytes === 0) {
         deadMeasured = true;
         noteNoByte({ hash: r.hash, fileId: r.fileId }, m.ms);
+        readahead.noteFreshFail({ hash: r.hash, fileId: r.fileId },
+          { mbps: 0, error: 'no byte in ' + m.ms + 'ms', needMbps: needs });
       } else if (m.ms >= 3000 && (m.windows || []).length >= 2) noteNoByte({ hash: r.hash, fileId: r.fileId }, m.ms);
       o.warming = true;
       o.measuredBytes = 0;
@@ -6289,6 +6307,8 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
       if (m.bytes === 0) {
         deadMeasured = true;
         noteNoByte({ hash: r.hash, fileId: r.fileId }, m.ms);
+        readahead.noteFreshFail({ hash: r.hash, fileId: r.fileId },
+          { mbps: 0, error: 'no byte in ' + m.ms + 'ms', needMbps: needs });
       }
       o.slow = true;
       o.neededMbps = Number(needs.toFixed(2));
@@ -6313,6 +6333,98 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
       if (m.cached) o.cached = true;
     }
     out = o; source = cand; break;
+  }
+  // Wave 312: the walk ended with nothing buffered and every seat it walked was cold. readyToOpen() is
+  // torrent-only by design ("the engine can already open this"), so an HLS or direct spare sitting below
+  // the cold torrent seats is never swapped in, and the press answers a bare 503 while a warmer copy one
+  // rank lower stands unasked. Rescue: admit up to PLAY_RESCUE_SEATS untried NON-torrent spares, measure
+  // each within PLAY_RESCUE_MS, and serve the first that clears the same bar the walk uses. Bounded and
+  // additive: it rescues seats the ranking already placed; it re-orders nothing, honours every guard the
+  // walk uses (seats already questioned, quiet hosts, slow shuns), and never runs when the viewer chose
+  // a copy or the budget is already spent.
+  if (!out && !explicit && !walkTimedOut && spare.length && deadline - Date.now() > 2500) {
+    let rescueAttempts = 0;
+    for (let si = 0; si < spare.length && rescueAttempts < PLAY_RESCUE_SEATS; si++) {
+      const left = deadline - Date.now();
+      if (left < 1500) break;
+      const cand = spare[si];
+      if (!cand || walkedIds.has(seatKey(cand))) continue;
+      const kind = String(cand.kind || '').toLowerCase();
+      if (kind === 'torrent' || kind === 'link') continue; // the engine-held seats are what just failed
+      const addon = addonOf(cand);
+      if (!addon || typeof addon.play !== 'function') continue;
+      walkedIds.add(seatKey(cand));
+      rescueAttempts++;
+      let ro;
+      try {
+        ro = await clock.time('mint', () => mintCopy(cand, addon, deadline));
+      } catch (e) {
+        tried.push(labelOf(cand) + ': rescue could not mint it (' + ((e && e.message) || e) + ')');
+        continue;
+      }
+      if (!ro || !ro.url) {
+        tried.push(labelOf(cand) + ': rescue found no play target');
+        continue;
+      }
+      const needR = ranking.estimateMbps(cand, kept);
+      const md = await clock.time('measure', () => readahead.cushionUrl(ro.url, ro.headers || {}, {
+        needMbps: needR,
+        at: 0,
+        leftMs: Math.max(1000, Math.min(left - 600, PLAY_RESCUE_MS)),
+      }));
+      const gotR = md && Number.isFinite(md.mbps) ? md.mbps : null;
+      const realR = !!md && !!md.real && gotR != null;
+      if (md && md.cached) {
+        log('PLAY RESCUED', identity, labelOf(cand), 'bufferedMB=' + md.bufferedMB, 'note=cushion');
+        ro.checked = true;
+        ro.cached = true;
+        ro.cushioned = true;
+        ro.neededMbps = Number.isFinite(needR) ? Number(needR.toFixed(2)) : null;
+        if (gotR != null) ro.measuredMbps = Number(gotR.toFixed(2));
+        out = ro;
+        source = cand;
+        tried.push(labelOf(cand) + ': rescued from the spare seats - its bytes were already buffered');
+        break;
+      }
+      if (realR && gotR >= needR * speedBar) {
+        readahead.clearSlowFor({ url: ro.url });
+        log('PLAY RESCUED', identity, labelOf(cand), 'mbps=' + gotR.toFixed(1),
+          'need=' + (needR == null ? '?' : needR.toFixed(1)), 'tried=' + tried.length);
+        ro.checked = true;
+        ro.cushioned = true;
+        ro.neededMbps = Number.isFinite(needR) ? Number(needR.toFixed(2)) : null;
+        ro.measuredMbps = Number(gotR.toFixed(2));
+        out = ro;
+        source = cand;
+        tried.push(labelOf(cand) + ': rescued from the spare seats at ' + gotR.toFixed(1) + ' Mbps');
+        break;
+      }
+      if (realR) {
+        // Measured, but under the bar this file lives on: remember it so the next press seats it lower,
+        // and try the next untried spare instead of serving a copy the walk would have called slow.
+        readahead.noteFreshFail({ url: ro.url }, { mbps: gotR, error: null, needMbps: needR });
+        tried.push(labelOf(cand) + ': rescue measured ' + gotR.toFixed(1) + ' Mbps over ' + md.ms
+          + 'ms' + (needR ? ' against ~' + needR.toFixed(1) + ' Mbps this file needs' : '') + ' - too slow');
+        continue;
+      }
+      // Zero bytes or a sample too short to rate. Remember the silence, keep the copy as a fallback,
+      // and let the walk's own fallback verdict speak for it.
+      if (md && md.bytes === 0) {
+        markQuietHost(ro.url);
+        readahead.noteFreshFail({ url: ro.url },
+          { mbps: 0, error: 'no byte in ' + md.ms + 'ms', needMbps: needR });
+      }
+      ro.checked = true;
+      ro.measuredBytes = md ? md.bytes || 0 : 0;
+      ro.neededMbps = Number.isFinite(needR) ? Number(needR.toFixed(2)) : null;
+      if (gotR != null) ro.measuredMbps = Number(gotR.toFixed(2));
+      slowGateway = slowGateway || { o: ro, cand };
+      tried.push(labelOf(cand) + ': rescue '
+        + (md && md.bytes > 0 ? 'carried bytes but no rate' : 'heard nothing'));
+    }
+    if (rescueAttempts > 0 && !out) {
+      log('PLAY RESCUE EXHAUSTED', identity, 'seats=' + rescueAttempts, 'tried=' + tried.length);
+    }
   }
   clock.mark('walk', Date.now() - walkAt);
 
@@ -6348,7 +6460,7 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
   if (!out && !fallback && cuesWaiting) {
     return { status: 503, body: {
       error: 'this copy is still preparing its seek index', code: 'container-preparing',
-      warming: true, retryAfterMs: 1000, identity, tried, quality: qualityBody(clock.quality),
+      warming: true, retryable: true, retryAfterMs: 1000, identity, tried, quality: qualityBody(clock.quality),
     } };
   }
   const fallbackCanPlay = priced && Number(priced.f.o.measuredMbps) >= 0.35;
@@ -6575,6 +6687,7 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
       return { status: 503, body: {
         error: 'warming',
         warming: true,
+        retryable: true,
         retryAfterMs: PLAY_RETRY_AFTER_MS,
         floorMbps,
         bestMbps: rates.reduce((m, v) => (Number.isFinite(v) && v > m ? v : m), 0),
@@ -6610,7 +6723,7 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
     log('PLAY FAIL', identity, tried.join(' | '));
     if (!explicit && (deferredHls || (walkTimedOut && hasTorrentFallback))) {
       return { status: 503, body: {
-        error: 'warming', warming: true, retryAfterMs: PLAY_RETRY_AFTER_MS, identity, tried,
+        error: 'warming', warming: true, retryable: true, retryAfterMs: PLAY_RETRY_AFTER_MS, identity, tried,
         quality: qualityBody(clock.quality), detail: 'the hub is still checking the other copies',
       } };
     }
@@ -6622,7 +6735,7 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
       && tried.every((t) => /no play target|nothing better/i.test(t))) {
       addons.forgetStreams(identity);
       return { status: 503, body: {
-        error: 'warming', warming: true, retryAfterMs: 1500, identity, tried,
+        error: 'warming', warming: true, retryable: true, retryAfterMs: 1500, identity, tried,
         quality: qualityBody(clock.quality),
         detail: 'the copies this hub was told about had no address behind them; asking the addons again',
       } };
@@ -6654,7 +6767,7 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
       /timeout|no answer|silence|stream read failed|ECONN|socket|closed|measured down/i.test(t));
     if (silenceOnly) {
       return { status: 503, body: {
-        error: 'warming', warming: true, retryAfterMs: 2500, identity, tried,
+        error: 'warming', warming: true, retryable: true, retryAfterMs: 2500, identity, tried,
         quality: qualityBody(clock.quality),
         detail: 'every copy answered too slowly to measure; they stay candidates, not verdicts'
           + (clock.quality && clock.quality.applied
@@ -6767,7 +6880,7 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
       body: {
         identity, title: kept.title || null, tried,
         error: 'no copy of this is ready to stream from the hub yet',
-        warming: true, retryAfterMs: PLAY_RETRY_AFTER_MS,
+        warming: true, retryable: true, retryAfterMs: PLAY_RETRY_AFTER_MS,
         magnet: out.url,
         alternatives: listAlternatives(candidates, source, kept.title, ep),
       },
@@ -6864,7 +6977,7 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
           body: {
             identity, title: kept.title || null, tried,
             error: 'this copy is still being prepared',
-            warming: true, retryAfterMs: PLAY_RETRY_AFTER_MS,
+            warming: true, retryable: true, retryAfterMs: PLAY_RETRY_AFTER_MS,
             alternatives: listAlternatives(candidates, source, kept.title, ep),
           },
         };
@@ -9149,7 +9262,13 @@ async function handle(req, res) {
       if (!profile) return;
       // A title hidden from this profile does not have a trailer either.
       const seen = await visibleTo(identity, profile, u.searchParams.get('type'));
-      if (!seen.ok) return send(res, 403, { identity, droppedByRule: true, tier: seen.tier, minAge: seen.minAge });
+      if (!seen.ok) return send(res, 403, {
+        identity, droppedByRule: true, error: 'dropped by rule', tier: seen.tier, minAge: seen.minAge,
+        detail: (Number.isFinite(seen.minAge)
+          ? 'this title is above the age this profile allows (this profile allows ' + seen.minAge + '+)'
+          : 'a hub rule hides this title for this profile')
+          + ' - raise the profile age in Settings, or open the title on an older profile',
+      });
       // Already looked up once? Then the record carries the title, and no addon needs to be asked.
       let known = trailers.peek(identity);
       if (!known || !known.title) {
@@ -9196,7 +9315,13 @@ async function handle(req, res) {
       const profile = contentProfile(u.searchParams.get('profile') || u.searchParams.get('profileId'), res);
       if (!profile) return;
       const seen = await visibleTo(identity, profile, u.searchParams.get('type'));
-      if (!seen.ok) return send(res, 403, { identity, droppedByRule: true, tier: seen.tier, minAge: seen.minAge });
+      if (!seen.ok) return send(res, 403, {
+        identity, droppedByRule: true, error: 'dropped by rule', tier: seen.tier, minAge: seen.minAge,
+        detail: (Number.isFinite(seen.minAge)
+          ? 'this title is above the age this profile allows (this profile allows ' + seen.minAge + '+)'
+          : 'a hub rule hides this title for this profile')
+          + ' - raise the profile age in Settings, or open the title on an older profile',
+      });
       const want = String(u.searchParams.get('lang') || prefs.resolve(profile).audioLanguages.join(','))
         .split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
       const found = [];

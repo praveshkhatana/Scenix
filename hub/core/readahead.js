@@ -1006,6 +1006,48 @@ function deadHostFor(who) {
 }
 
 /**
+ * One recent measured failure per copy, for the ranking to sit a JUST-failed copy below its
+ * neighbours without retiring it (wave 312). The distinctions this preserves: `deadHost` is a fact
+ * about a HOST ("every link on it refused bytes") and `slow` is a shun window; this is a fact about
+ * ONE copy — "this press measured it and it moved nothing (or barely moved)". A debrid link that
+ * hiccupped once is still the fastest answer in the house tomorrow, and a cold swarm may be warm by
+ * the next press, so the memo expires on its own and never claims `down` by itself. The play walk
+ * writes it at its dead/zero-byte measurements; rules/source_ranking.js and rows/hero.js read it as
+ * a soft demotion. Pure in-memory, no network — callers may peek it on render paths.
+ */
+const freshFail = new Map(); // key -> { at, mbps, error, needMbps }
+const FRESH_FAIL_WINDOW_MS = 10 * 60 * 1000;
+function noteFreshFail(who, info) {
+  const k = keyOf(who);
+  if (!k) return;
+  freshFail.set(k, {
+    at: Date.now(),
+    mbps: info && Number.isFinite(info.mbps) ? info.mbps : null,
+    error: info && info.error ? String(info.error) : null,
+    needMbps: info && Number.isFinite(info.needMbps) ? info.needMbps : null,
+  });
+  if (freshFail.size > 400) {
+    const cutoff = Date.now() - FRESH_FAIL_WINDOW_MS;
+    for (const [key, hit] of freshFail) if (hit.at < cutoff) freshFail.delete(key);
+    while (freshFail.size > 400) {
+      let oldest = null;
+      for (const [key, hit] of freshFail) if (!oldest || hit.at < oldest[1].at) oldest = [key, hit];
+      if (!oldest) break;
+      freshFail.delete(oldest[0]);
+    }
+  }
+}
+function freshFailFor(who, withinMs) {
+  const k = keyOf(who);
+  const hit = k ? freshFail.get(k) : null;
+  if (!hit) return null;
+  const ttl = Number(withinMs) > 0 ? Number(withinMs) : FRESH_FAIL_WINDOW_MS;
+  if (Date.now() - hit.at > ttl) { freshFail.delete(k); return null; }
+  return hit;
+}
+function clearFreshFailFor(who) { const k = keyOf(who); if (k) freshFail.delete(k); }
+
+/**
  * The HTTP status a read failure names ("HTTP 404"), when the host actually spoke — as opposed to our
  * own silence ("no bytes yet", timeouts), which is warming and stays warming.
  */
@@ -2066,7 +2108,7 @@ async function cushionUrl(url, headers, opts = {}) {
 
 module.exports = {
   cfg, acquire, get, drop, dropSiblings, noteNeed, isSlow, clearSlow, keyOf, slowFor, clearSlowFor,
-  markDeadHost, deadHostFor, originRefusal, noBytesFor,
+  markDeadHost, deadHostFor, noteFreshFail, freshFailFor, clearFreshFailFor, originRefusal, noBytesFor,
   sustain, preBuffer, prime, serve, status, wrapInput, parseWho, setSelfOrigin, engineUrlOf, live,
   statsFor, cushionUrl,
 };

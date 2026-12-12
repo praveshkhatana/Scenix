@@ -62,6 +62,7 @@ const W = {
   audioFirst: 900,    // stated in the profile's first-choice language
   audioFallback: 300, // stated in a later language on the profile's list: still proof, still beats a claim
   audioStatedWrong: -450, // stated, and proven not to be a language this profile watches
+  freshFail: -800, // wave 312: this press watched THIS copy deliver nothing moments ago - see 9c below
   // A dead swarm is not a slow copy, it is a copy that never starts. Every other preference in this table
   // is a matter of degree; this one disqualifies, and the picker's own walk down the list then hands the
   // viewer the live copy instead. It sits ABOVE `audioFirst` on purpose: a Hindi copy nobody is seeding
@@ -647,6 +648,23 @@ module.exports = {
               + ' answered HTTP ' + host.status + ' when the hub asked it for bytes'
               + ' - every link on that host is in the same cold water');
           }
+        }
+        // 9c. What THIS press already watched this exact copy do (wave 312). The play walk writes a
+        // fresh-fail memo into the readahead when it measures zero bytes or a rate under the file's own
+        // need; the memo expires on its own, so this demotes without retiring: the copy just proved
+        // silent sits below the copies this press has not questioned, and by the next press it has aged
+        // out. Additive weight only — the cache-hit and debrid margins above are untouched — and it
+        // never flips `status` on its own: a dead host still says `down`, a silent copy stays ranked.
+        const ff = readahead.freshFailFor(s.hash || s.fileId != null
+          ? { hash: s.hash, fileId: s.fileId }
+          : (s.url ? { url: s.url } : (s.infoHash ? { url: s.infoHash } : null)));
+        if (ff && status !== 'down') {
+          score += W.freshFail;
+          why.push('measured just now by the play walk: '
+            + (Number.isFinite(ff.mbps) ? (ff.mbps <= 0 ? 'not one byte arrived' : 'only ' + ff.mbps.toFixed(1) + ' Mbps')
+              : (ff.error || 'it answered nothing'))
+            + (Number.isFinite(ff.needMbps) ? ' against the ~' + ff.needMbps.toFixed(1) + ' Mbps this file needs' : '')
+            + ' - seated below the copies this press has not questioned yet');
         }
         s.status = status;
         s.tagline = taglineFor(s, item, langs, prefs, s.kind === 'torrent' && s.seeders === 0);

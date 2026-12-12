@@ -97,6 +97,47 @@ const SUB_SNIFF_TTL_MS = TTL_MS; // a sniffed truth rides the addon TTL
 const SUB_SNIFF_UNKNOWN_TTL_MS = boundedInteger(process.env.SUB_SNIFF_UNKNOWN_TTL_MS, 5 * 60 * 1000, 10000, 6 * 60 * 60 * 1000);
 /** How soon after a failed manifest another ask may try again. A floor so a dead upstream is not hammered. */
 const MANIFEST_RETRY_MS = Number(process.env.ADDON_MANIFEST_RETRY_MS || 30000);
+
+// Wave 312: bound simultaneous upstream fetches across every addon instance. Boot mounts dozens of
+// providers and each fans out manifest + catalogs + stream warm simultaneously; on a loaded LAN that
+// fan-out is the timeout storm the play press pays for (a warm seat waits on a cold addon socket).
+// Excess requests queue briefly instead of piling onto the wire. Cache hits, per-key inflight dedupe,
+// rate memories and cooldowns are untouched - this only shapes what reaches the network.
+const MAX_CONCURRENT_UPSTREAM = boundedInteger(process.env.ADDON_MAX_CONCURRENCY, 8, 1, 64);
+let upstreamInFlight = 0;
+const upstreamWaiters = [];
+function withUpstreamSlot(run) {
+  return new Promise((resolve, reject) => {
+    const next = () => {
+      upstreamInFlight++;
+      Promise.resolve()
+        .then(run)
+        .then(resolve, reject)
+        .then(() => {
+          upstreamInFlight--;
+          const waiter = upstreamWaiters.shift();
+          if (waiter) waiter();
+        });
+    };
+    if (upstreamInFlight < MAX_CONCURRENT_UPSTREAM) next();
+    else upstreamWaiters.push(next);
+  });
+}
+
+// One log line per (kind, endpoint, message) per window instead of one per failed fetch: a boot storm
+// produces hundreds of identical ETIMEDOUT lines and the hunt log drowns in its own repetition. The
+// accounting below (rate-limited, failing, upstream-failure notes) still sees every failure.
+const failLogSeen = new Map();
+const FAIL_LOG_WINDOW_MS = 45 * 1000;
+function logSampled(kind, ...parts) {
+  const sig = kind + '|' + parts.map((p) => String(p)).join('|');
+  const now = Date.now();
+  for (const [k, v] of failLogSeen) if (now - v.at > FAIL_LOG_WINDOW_MS) failLogSeen.delete(k);
+  const seen = failLogSeen.get(sig);
+  if (seen) { seen.n++; return; }
+  failLogSeen.set(sig, { at: now, n: 1 });
+  log(kind, ...parts);
+}
 // How many copies a picker shows, and how small a file has to be before it stops looking like a film.
 // Both are the owner's setting (settings.addons), read per request; the env vars only seed it at install
 // time. The names these shipped under were borrowed from someone else's protocol and are honoured for one
@@ -707,7 +748,7 @@ function get(url, timeoutMs = FETCH_TIMEOUT_MS, ok404 = false, options = {}) {
     });
   };
 
-  return fetchOne(initialUrl, 0);
+  return withUpstreamSlot(() => fetchOne(initialUrl, 0));
 }
 
 /**
@@ -790,7 +831,7 @@ function getStream(url, { timeoutMs = FETCH_TIMEOUT_MS, headers, redirectPolicy,
     });
   };
 
-  return fetchOne(initialUrl, 0);
+  return withUpstreamSlot(() => fetchOne(initialUrl, 0));
 }
 
 // ---- subtitle format sniff (a filename is a claim; the file's first bytes are the truth) -------------
@@ -943,7 +984,7 @@ function getHeadText(url, { timeoutMs = SUB_SNIFF_TIMEOUT_MS, maxBytes = SUB_SNI
     });
   };
 
-  return fetchOne(initialUrl, 0);
+  return withUpstreamSlot(() => fetchOne(initialUrl, 0));
 }
 
 const subFormatCache = new Map(); // policy + url -> { format, at }
@@ -1297,7 +1338,7 @@ function getJson(url, {
         // A connect failure often arrives as an AggregateError with no message at all; a blank log line
         // is exactly how one of these hunts went blind, so name the failure by whatever it does carry.
         const msg = e.message || e.code || e.name || String(e);
-        if (tag) log('ADDON UPSTREAM FAIL', tag, publicEndpoint(url), msg);
+        if (tag) logSampled('ADDON UPSTREAM FAIL', tag, publicEndpoint(url), msg);
         if (e.status === 429) noteRateLimited(host, e.retryAfter); else noteFailing(url);
         // Count it against the source, so a press can say "this source is not answering" instead of
         // blaming the copy the viewer happened to pick. A 404 is not a failure: the addon answered and
@@ -2073,8 +2114,15 @@ class External {
     if (this.manifest) return true;
     const now = Date.now();
     if (this.nextManifestTry && now < this.nextManifestTry) return false;
-    this.nextManifestTry = now + MANIFEST_RETRY_MS;
-    return !!(await this.loadManifest({ wait: true }));
+    // Wave 312: the first retry keeps the flat 30 s cadence, but a press that keeps finding this
+    // manifest unreachable backs off exponentially (capped at 5 minutes) instead of joining every other
+    // dead upstream in the same 30 s fan-out. A successful load resets the ladder.
+    const attempts = (this.manifestTries = (this.manifestTries || 0) + 1);
+    const backoffMs = Math.min(MANIFEST_RETRY_MS * Math.pow(2, Math.min(attempts - 1, 4)), 5 * 60 * 1000);
+    this.nextManifestTry = now + backoffMs;
+    const ok = !!(await this.loadManifest({ wait: true }));
+    if (ok) this.manifestTries = 0;
+    return ok;
   }
 
   async loadManifest({ wait = false, force = false } = {}) {
@@ -2162,7 +2210,11 @@ class External {
       }
       if (this.has('stream')) this.warmStreams(fresh);
     };
-    tick().catch((e) => { this.lastError = e.message; });
+    // Wave 312: stagger the first tick per provider instead of firing every provider's boot fetch in
+    // the same millisecond; the interval itself keeps the 6 h cadence.
+    const bootJitterMs = Math.floor(Math.random() * Math.min(TTL_MS, 60000));
+    const bootTimer = setTimeout(() => tick().catch((e) => { this.lastError = e.message; }), bootJitterMs);
+    if (bootTimer.unref) bootTimer.unref();
     this.timer = setInterval(() => tick().catch(() => {}), TTL_MS);
     if (this.timer.unref) this.timer.unref();
   }

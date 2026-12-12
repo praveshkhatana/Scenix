@@ -36,6 +36,9 @@
  */
 const ratings = require('../core/ratings');
 const trailers = require('../core/trailers');
+// Wave 312: the play walk leaves a per-copy memo of what it just measured (pure in-memory peeks, no
+// network on this path - the billboard contract above still holds).
+const readahead = require('../core/readahead');
 
 const DAY = 86400000;
 
@@ -48,6 +51,7 @@ const W = {
   trailer: 14,          // it can preview itself while the viewer reads the title
   playable: 12,         // a billboard you cannot press Play on is a poster, not a billboard
   nonTorrent: 6,        // ...and a copy this TV can start without a stream engine is worth more
+  coldTorrentOnly: 30,  // wave 312: every copy is a torrent this box has just watched deliver nothing
   matchMax: 20,         // the addons' own popularity/rating signal, capped so it never rules alone
   languageFit: 22,      // a title we know this house watches beats one whose language was never stated
   broadlyWatchable: 8,  // a certificate that says everyone/teen: safe to put in front of the household
@@ -99,6 +103,23 @@ function score(it, ctx) {
     s += W.playable;
     if (sources.some((x) => x.kind !== 'torrent')) s += W.nonTorrent;
   }
+
+  // Wave 312: a billboard whose every copy is a torrent this box has just watched deliver nothing is a
+  // poster with a Play button on it - pressed on web it did nothing while warmer copies sat lower. The
+  // play walk leaves a fresh-fail memo per measured copy and the cushion remembers ever-bytes; both are
+  // pure memory peeks. A title on cold torrents only is pushed below any title with a warmer or
+  // non-torrent copy. Additive subtraction: every weight above is untouched, and a title with nothing
+  // measured yet is not punished for the absence of evidence - it is only pushed down once evidence of
+  // silence exists.
+  if (sources.length && sources.every((x) => x.kind === 'torrent') && sources.every((x) => {
+    const who = (x.hash || x.fileId != null) ? { hash: x.hash, fileId: x.fileId } : { url: x.url || x.infoHash };
+    const nb = readahead.noBytesFor(who);
+    if (nb && nb.everBytes) return false; // this box has watched it carry bytes before
+    const ff = readahead.freshFailFor(who);
+    if (ff && Number.isFinite(ff.mbps) && ff.mbps > 0
+      && (!Number.isFinite(ff.needMbps) || ff.mbps >= ff.needMbps)) return false; // measured good enough
+    return true; // never seen carrying bytes, or just measured silent
+  })) s -= W.coldTorrentOnly;
 
   if (Number.isFinite(it.match)) s += Math.min(W.matchMax, Math.max(0, it.match) / 5);
 

@@ -1,5 +1,8 @@
 'use strict';
-const RANKED_TYPES = new Set(['movie', 'series', 'channel']);
+// Wave 312: this row is "top TEN YOU WATCHED" — titles, not places. Channel-kind items (the `norm:*`
+// live feeds) rode into it and took slots meant for films and shows, so they are excluded here. The
+// row shrinks honestly when fewer real titles remain; it never pads the count back up.
+const RANKED_TYPES = new Set(['movie', 'series']);
 
 module.exports = {
   id: 'top10',
@@ -29,6 +32,7 @@ module.exports = {
       const item = await ctx.metaOnly(id, null, 240).catch(() => null);
       if (item) known.set(id, item);
     }));
-    return ids.map((id) => known.get(id)).filter((item) => item && RANKED_TYPES.has(item.type));
+    return ids.map((id) => known.get(id)).filter((item) => item && RANKED_TYPES.has(item.type)
+      && !String(item.identity || '').startsWith('norm:'));
   },
 };
