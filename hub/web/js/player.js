@@ -79,7 +79,9 @@ function canPlayVideo(codec) {
 // measured, so anything still silent after ten seconds is a cold hold the element should inherit,
 // not a verdict the probe gets to make.
 const PROBE_MEDIA_TIMEOUT_MS = 10000;
-const MEDIA_CT = /^(video\/|audio\/|application\/(ogg|octet-stream|mp4|quicktime|x-matroska|webm))/;
+/* Playlist manifests answer as media too: a live seat is a playlist address by design, so scoring an
+   m3u8 answer "not media" carded viewers on a channel the hub was serving just fine. */
+const MEDIA_CT = /^(video\/|audio\/|application\/(ogg|octet-stream|mp4|quicktime|x-matroska|webm|vnd\.apple\.mpegurl|x-mpegurl))/;
 const JUNK_CT = /^(text\/|application\/(json|xml|html|xhtml)\b)/;
 
 async function probeMedia(url) {
@@ -389,7 +391,13 @@ class VideoBackend {
    */
   channelSource(target) {
     const plain = streamUrl(target);
-    if (this.nativeHls || target.remuxed) return plain;
+    /* canPlayType over-claims: measured on this fleet's Edge, it answers truthy for
+       application/vnd.apple.mpegurl, so nativeHls read true and the playlist went to the element plain.
+       The probe then met a 206 manifest and scored it "not media", while the remux endpoint streamed the
+       same channel at 7.6 Mbps. Chromium-family engines therefore take the remux seat for playlists;
+       engines with a real HLS decoder (Safari) keep the plain address. */
+    const chromiumFamily = /chrome|chromium|edg/i.test(navigator.userAgent);
+    if (target.remuxed || (this.nativeHls && !chromiumFamily)) return plain;
     const isPlaylist = String(target.kind || '') === 'hls'
       || /\.m3u8(\?|#|$)/i.test(plain)
       || /\.m3u8(\?|#|$)/i.test(String(target.url || ''));

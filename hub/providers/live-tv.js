@@ -287,6 +287,11 @@ function withMirrors(list) {
 
 const feedCache = new Map(); // identity -> { url, at }
 const FEED_CACHE_MS = 60 * 1000;
+/* Ceiling for the freshness sweep inside play(): the hub mints a copy under a seconds-scale budget, so an
+   unbounded sweep (four parallel feeds plus four sequential siblings, 3.5s each) could outlive the mint
+   and the press would hear "no play target" from a channel that exists. Measured: 17.5s worst case
+   against a 3s metadata budget, and every live channel carded as warming while the feeds merely lagged. */
+const PROBE_BUDGET_MS = 2500;
 
 function slug(s) {
   return s.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 48);
@@ -951,10 +956,15 @@ module.exports = {
       return feedFor(ordered.find((c) => c.url === cached.url));
     }
     const candidates = ordered.slice(0, 4);
-    const verdicts = await Promise.all(candidates.map(async (c) => {
+    // Race the sweep against a short deadline so the mint always receives a copy in time (PROBE_BUDGET_MS).
+    const probeDeadline = Date.now() + PROBE_BUDGET_MS;
+    const probeOnce = async (c) => {
+      const left = probeDeadline - Date.now();
+      if (left <= 0) return false;
       const headers = { 'User-Agent': UA, Referer: new URL(c.url).origin + '/' };
-      return { c, ok: await feedAlive(c.url, headers) };
-    }));
+      return feedAlive(c.url, headers, Math.min(3500, left));
+    };
+    const verdicts = await Promise.all(candidates.map(async (c) => ({ c, ok: await probeOnce(c) })));
     const hit = verdicts.find((v) => v.ok);
     if (hit) {
       feedCache.set(identity, { url: hit.c.url, at: Date.now() });
@@ -964,8 +974,7 @@ module.exports = {
     // Same channel under a different listing (HD dead, SD alive) is still that channel; a real TV
     // app downgrades quality rather than telling the viewer the channel does not exist.
     for (const c of nameSiblings(item.title).slice(0, 4)) {
-      const headers = { 'User-Agent': UA, Referer: new URL(c.url).origin + '/' };
-      if (await feedAlive(c.url, headers)) {
+      if (await probeOnce(c)) {
         feedCache.set(identity, { url: c.url, at: Date.now() });
         liveHealth.report(identity, true, c.url, null);
         return feedFor(c);
