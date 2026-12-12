@@ -729,7 +729,10 @@ function get(port, p) {
         status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks),
       }));
     });
-    req.setTimeout(8000, () => req.destroy(new Error('timed out reading ' + p)));
+    /* The first answer to /app/v1/hub/update?check=1 can legitimately take tens of seconds: the hub
+       fetches origin and warms its catalogs before the route answers. Measured 19.4s cold on a loaded
+       machine while an 8s socket timeout turned a healthy hub into a failed gate. */
+    req.setTimeout(45000, () => req.destroy(new Error('timed out reading ' + p)));
     req.on('error', reject);
   });
 }
