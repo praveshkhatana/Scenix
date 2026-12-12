@@ -83,6 +83,13 @@ export function screen(ctx) {
 
   function choose(profile, node) {
     if (busy || !profile) return;
+    /* The session already carries this person: pressing their face again enters instead of asking the PIN
+       a second time. The lock guards the door into the household, not the walk back to a seat already
+       taken. Without this, an evicted tab restored onto the row makes every tap pay the pad again. */
+    if (session.profile && String(session.profile.id) === String(profile.id)) {
+      ctx.navigate('home');
+      return;
+    }
     if (isLocked(profile)) {
       busy = true;
       ctx.askPin(profile).then((ok) => {

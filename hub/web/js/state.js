@@ -13,6 +13,7 @@ const LS = {
   profile: 'scenix.profile',
   list: 'scenix.list',
   kidsAck: 'scenix.kids.ack',
+  unlock: 'scenix.unlock',
 };
 
 export const session = {
@@ -68,6 +69,31 @@ export function setProfile(p) {
 
 export function lastProfileId() {
   try { return localStorage.getItem(LS.profile) || ''; } catch (e) { return ''; }
+}
+
+/* ---- The grace a pinned answer earns --------------------------------------
+ * A phone browser evicts and restores tabs on its own, and the restored address is whatever history last
+ * held — often the row of faces, because the gate writes that address there before asking. Remembering only
+ * who was chosen cannot resume a pinned person: the reload lands locked and the row asks again, which reads
+ * as the page refreshing itself. The stamp records that the PIN behind a person was answered moments ago,
+ * so a reload resumes that person instead of asking again. Ten minutes survives an eviction cycle and an
+ * interrupted watch; after it, the pad guards the profile again. Written and read behind the same walls as
+ * the profile memory: a browser that refuses storage simply gets no grace. */
+const UNLOCK_GRACE_MS = 10 * 60 * 1000;
+
+export function markUnlock(id) {
+  try { localStorage.setItem(LS.unlock, `${id}:${Date.now()}`); } catch (e) { /* private mode */ }
+}
+
+export function recentlyUnlocked(id) {
+  try {
+    const raw = localStorage.getItem(LS.unlock) || '';
+    const at = String(raw).lastIndexOf(':');
+    if (at <= 0) return false;
+    if (String(raw.slice(0, at)) !== String(id)) return false;
+    const ts = Number(raw.slice(at + 1));
+    return Number.isFinite(ts) && Date.now() - ts < UNLOCK_GRACE_MS;
+  } catch (e) { return false; }
 }
 
 export function adultProfilesExist() {

@@ -1064,6 +1064,9 @@ async function switchProfile(profile, node) {
     ghost?.remove();
     return;
   }
+  // Whatever door led here — a pad answered above, or a face that never needed one — the person is now
+  // seated: stamp the grace so an eviction and restore resume them instead of asking again.
+  state.markUnlock(profile.id);
   await navigate('home');
   if (mark) land(mark, document.querySelector('.nav .brand .brand-mark'));
   if (!ghost) return;
@@ -1082,7 +1085,12 @@ async function switchProfile(profile, node) {
 async function unlock(p) {
   if (!p) return false;
   if (state.isLocked(p) && !await askPin(p)) return false;
-  return setProfile(p);
+  const ok = await setProfile(p);
+  /* The stamp records that the PIN behind this door was answered, so a tab the phone's OS evicted and
+     brought back — landing on whichever address history last held, often the row — resumes the person
+     instead of asking again. See the grace note in js/state.js. */
+  if (ok) state.markUnlock(p.id);
+  return ok;
 }
 export { unlock };
 
@@ -1270,6 +1278,10 @@ async function boot() {
   if (!wanted && !state.session.profile) {
     const remembered = state.profileById(state.lastProfileId());
     if (remembered && !state.isLocked(remembered)) await setProfile(remembered);
+    /* The PIN behind a pinned person was answered moments ago and the OS evicted the tab since: the
+       reload resumes that person without the pad. The row is a staging ground, not a wall to climb
+       again — this is the path an evicted tab comes back through. */
+    else if (remembered && state.recentlyUnlocked(remembered.id)) await setProfile(remembered);
     else if (remembered) autoUnlock = remembered;
   }
   const gated = route.name === 'home' || GATE_SCREENS.indexOf(route.name) >= 0;
@@ -1285,9 +1297,24 @@ async function boot() {
     /* The reload landed on the gate with the person already remembered. Their PIN pad opens over the
        row instead of the viewer having to find the face and type the digits again; a refusal or a
        dismissal leaves the row as it was, and the viewer chooses from it. Once the gate is passed the
-       row was only the staging ground for it — step off onto the route the reload was resuming. */
-    if (!autoUnlock || !await unlock(autoUnlock)) return;
-    routeStack.pop();
+       row was only the staging ground for it — step off onto Home, not onto the address the reload
+       happened to land on: when that address is the row itself (the gate's own history entry, which an
+       evicted tab comes back wearing), falling through re-mounts the row and the answer just given buys
+       nothing visible. A throw here must not take the shell down with it either: the row stays, and the
+       viewer is told why the pad did not finish. */
+    let passed = false;
+    try { passed = !!autoUnlock && !!(await unlock(autoUnlock)); }
+    catch (e) {
+      console.error('[scenix] the pad could not finish', e);
+      toast('Could not unlock automatically. Choose the profile to try again.');
+    }
+    if (!passed) return;
+    /* Step off the staging row only when it is in fact what is on top of the stack. */
+    const top = routeStack[routeStack.length - 1];
+    if (top && top.name === 'profiles') routeStack.pop();
+    document.body.classList.toggle('kids', state.isKids(state.session.profile));
+    await navigate('home');
+    return;
   }
 
   if (wanted && !state.session.profile) {
