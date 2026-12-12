@@ -183,6 +183,10 @@ ul { list-style: none; }
 /* Scrollbars are noise on a TV and on a laptop alike; the rows and screens scroll themselves. */
 ::-webkit-scrollbar { width: 0; height: 0; }
 * { scrollbar-width: none; }
+/* The browser's own selection blue and caret belong to no design system. The household's highlight
+   inverts the page — light ink on dark — and the caret carries the same ink downward from here. */
+::selection { background: var(--ink); color: var(--bg); }
+html { caret-color: var(--ink); }
 
 /* ==========================================================================
    Boot + fatal states
@@ -1903,10 +1907,15 @@ body.kids .card.foc { box-shadow: 0 0 0 var(--ring-w) var(--focus-ring), 0 0 0 c
    the page alone: no column reserved, nothing shifted when the rail arrives. */
 .wl-rail { display: none; }
 
-/* Persistent rail: a fixed column under the bar. The stage reserves the same width, so every screen
-   clears the rail without knowing it is there. The reservation snaps rather than animates — a page
+/* Persistent rail: a fixed column under the bar. One alignment contract binds rail, stage, hero and
+   rows: the screen begins at the rail's right edge. The reservation lives on the screen, not on the
+   stage — a screen is absolutely placed, and an absolute child's insets are measured against the
+   stage's padding box, which already includes the padding area, so padding on the stage never moved
+   a screen and the rail used to stand over a full-width page, swallowing the hero's left edge.
+   Moving `left` here moves the scrollport, the billboard, the hero and every row in one step, so no
+   content can sit under the rail at any width. The reservation snaps rather than animates — a page
    sliding sideways while its rail grows is the one motion nobody asked for. */
-html[data-rail-mode="persist"][data-rail="on"] #stage { padding-left: var(--wl-col); }
+html[data-rail-mode="persist"][data-rail="on"] .screen { left: var(--wl-col); }
 html[data-rail-mode="persist"][data-rail="on"] .wl-rail {
   position: fixed; left: 0; top: var(--chrome-top); bottom: 0; z-index: 36;
   width: var(--wl-col);

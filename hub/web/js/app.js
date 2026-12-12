@@ -350,16 +350,10 @@ async function mount(route, _pushed) {
     prev.querySelectorAll('[data-f]').forEach((n) => { n.removeAttribute('data-f'); n.removeAttribute('tabindex'); });
     setTimeout(() => { if (prev.parentNode === s) s.removeChild(prev); }, 220);
   }
-  if (nav.parentNode !== s) s.appendChild(nav);
-  s.appendChild(node);
-  if (lingering) {
-    prev.querySelectorAll('[data-f]').forEach((n) => { n.removeAttribute('data-f'); n.removeAttribute('tabindex'); });
-    prev.style.pointerEvents = 'none';
-    setTimeout(() => { if (prev.parentNode === s) s.removeChild(prev); }, 700);
-  }
-  mounted = node;
-  wireNavScroll(node);
-
+  // The rail's decision is taken before the screen touches the stage, not after it: mounting first
+  // and deciding afterwards paints one frame of a full-width page that then jumps sideways when the
+  // reserved column arrives. Deciding here means the screen's very first frame already carries its
+  // own inset, so rail and page land in a single paint and nothing shifts on load.
   const chromeless = ['play', 'detail', 'settings', 'gallery'].includes(route.name) || GATE_SCREENS.includes(route.name);
   // `utility` and `none` are explicit Home contracts: their composition supplies its own real
   // navigation stops, so leaving the host bar in place would create the duplicate Apple-like
@@ -372,6 +366,16 @@ async function mount(route, _pushed) {
   // The rail obeys the bar's own rule: a chromeless screen, or a Home that owns its navigation,
   // stands down both at once, and the reserved column goes back to the page.
   railSetVisible(barShows);
+  if (nav.parentNode !== s) s.appendChild(nav);
+  s.appendChild(node);
+  if (lingering) {
+    prev.querySelectorAll('[data-f]').forEach((n) => { n.removeAttribute('data-f'); n.removeAttribute('tabindex'); });
+    prev.style.pointerEvents = 'none';
+    setTimeout(() => { if (prev.parentNode === s) s.removeChild(prev); }, 700);
+  }
+  mounted = node;
+  wireNavScroll(node);
+
   setNavActive(route);
   syncSectionTabs();
   // The build mark goes at the foot of Home, where the household actually looks at the interface. Each
