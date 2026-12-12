@@ -3064,7 +3064,43 @@ function resumeOffset(source, item, positionMs) {
   if (!(pos > 0) || !(dur > 0) || !(size > 0)) return 0;
   return Math.max(0, Math.min(size - 1, Math.floor(size * (pos / dur))));
 }
-void resumeOffset; // kept for the day a pre-roll is placed by playhead again; the play path pre-rolls the head (see pickAndPlay)
+
+// One-off size lookup for the hosts that never announce a file size. A resume has to place its cushion on a
+// byte, and a byte only exists once the file length is known; plenty of direct hosts answer with no size in
+// their metadata and no content-length up front. This spends a single one-byte ranged read to pull the total
+// out of the content-range header (falling back to content-length when the host ignores the range), caches it
+// per URL for a minute so a switch does not pay twice, and returns 0 on any doubt so the caller degrades to a
+// head roll rather than guessing wrong. Only ever called when there is a real position to honour.
+const sizeDiscovery = new Map();
+async function discoverSizeBytes(url, headers, timeoutMs) {
+  const raw = String(url || '');
+  if (!/^https?:\/\//i.test(raw)) return 0;
+  const hit = sizeDiscovery.get(raw);
+  if (hit && Date.now() - hit.at < 60000) return hit.sizeBytes;
+  let sizeBytes = 0;
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), Number(timeoutMs) || 2500);
+  try {
+    const res = await fetch(raw, {
+      method: 'GET',
+      headers: Object.assign({}, headers || {}, { range: 'bytes=0-0' }),
+      signal: ctrl.signal,
+    });
+    const cr = res.headers.get('content-range');
+    if (cr) {
+      const m = /\/(\d+)\s*$/.exec(String(cr)); // "bytes 0-0/<total>"
+      if (m) sizeBytes = Number(m[1]);
+    }
+    if (!(sizeBytes > 0)) {
+      const cl = Number(res.headers.get('content-length'));
+      if (Number.isFinite(cl) && cl > 0) sizeBytes = cl;
+    }
+    try { if (res.body && res.body.cancel) await res.body.cancel(); } catch { /* socket frees anyway */ }
+  } catch { /* timeout, refusal or a non-network error: leave the size unknown */ }
+  finally { clearTimeout(timer); }
+  sizeDiscovery.set(raw, { sizeBytes, at: Date.now() });
+  return sizeBytes;
+}
 
 /**
  * What a source says about one language. `fromTracks` is the file's own measurement; `fromClaims` is the
@@ -5613,16 +5649,35 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
           slowGateway = slowGateway || { o, cand };
           continue;
         }
+        // Anchor the cushion where this press actually reads. A cold press (no position, or at the front)
+        // rolls the head, exactly as before. A resume or a mid-film switch pre-rolls the byte the viewer sits
+        // on: the player still parses the container from byte 0, but that read is a bounded probe the cushion
+        // answers off-book without moving the window, and the picture read that follows lands on a playhead
+        // already filled in this box's RAM instead of a cold hop to the host. Rolling only the head left the
+        // playhead cold, so every resume and every seek paid the host's time-to-first-byte again — the
+        // unevenness this press is meant to remove. Same arithmetic the audio-mix cushion further down runs,
+        // and the resumeOffset helper kept for exactly this purpose.
+        let resumeAt = resumeOffset(
+          { sizeBytes: Number(cand.sizeBytes) || Number(o.sizeBytes)
+            || Number(o.probe && o.probe.sizeBytes) || 0 },
+          { durationMs: Number(kept.durationMs) || Number(o.probe && o.probe.durationMs) || 0 },
+          opts.positionMs,
+        );
+        // Metadata rarely carries a direct host's file size, so when there is a real position and the size is
+        // still unknown, spend one tiny ranged read to learn it before placing the cushion on the playhead.
+        if (!(resumeAt > 0) && Number(opts.positionMs) > 0) {
+          const discovered = await discoverSizeBytes(o.url, o.headers, 2500);
+          if (discovered > 0) {
+            resumeAt = resumeOffset(
+              { sizeBytes: discovered },
+              { durationMs: Number(kept.durationMs) || Number(o.probe && o.probe.durationMs) || 0 },
+              opts.positionMs,
+            );
+          }
+        }
         const cushion = () => readahead.cushionUrl(o.url, o.headers || {}, {
           needMbps: needDirect,
-          // Measure and pre-roll the HEAD of the file, even resuming mid-film. A resume looks as if it
-          // wants the byte the viewer sits on — computed from size over runtime, the same arithmetic the
-          // ranking uses — but the player opens a new instance for the copy this press chose and parses the
-          // container from byte 0 before it seeks anywhere. Measured tonight: the hub pre-rolled 2.9 MB at
-          // 1.27 MB, the screen asked for byte 0 forty milliseconds later, the cushion threw the pre-roll
-          // away in a seek, and that repeat cost the first frame. The head is always wanted; the resume
-          // seek follows once the header is read, and by then the fill is running anyway.
-          at: 0,
+          at: resumeAt,
           leftMs: deadline - Date.now(),
         });
         const md = await clock.time('measure', cushion);
@@ -6011,15 +6066,19 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
     });
     if (buf) {
       readahead.noteNeed({ hash: r.hash, fileId: r.fileId }, needs);
+      // Anchor the cushion where this press reads: the head for a cold press, the resume byte for a resume
+      // or a mid-film switch. Same reasoning as the direct path above and the audio-mix cushion below — the
+      // container parse is a bounded probe answered off-book, so the playhead window survives intact.
+      const resumeAtT = resumeOffset(
+        { sizeBytes: Number(r.fileSize) || Number(r.sizeBytes) || Number(cand.sizeBytes) || 0 },
+        { durationMs: Number(kept.durationMs) || 0 },
+        opts.positionMs,
+      );
       const susAt = Date.now();
       windowsPaid++;
       m = await readahead.sustain(buf, {
         needMbps: needs,
-        // The head of the file, not the byte the resume sits on: the same lesson the direct path
-        // above documents at length — the player opens this copy at byte 0 and parses the container
-        // before it seeks anywhere, so a pre-roll at the resume point gets thrown away in a seek and
-        // that repeat costs the first frame.
-        at: 0,
+        at: resumeAtT,
         // A fair share of the time that is left, not all of it: three copies inside eleven seconds means
         // the copy tested third must not be judged on a 1.5 s glance while the first had four. The reader
         // is left open either way, so a copy passed over keeps warming in the background and the next
