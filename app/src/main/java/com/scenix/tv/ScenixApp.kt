@@ -62,8 +62,16 @@ class ScenixApp : Application() {
         PerfProbe.arm(this)
         // The remote needs to know which screen is in front (keys are dispatched into it) and whether
         // the app has any screen at all (a backgrounded TV closes the pairing honestly).
+        val catalog = BrowseApi(this, prefs)
+        val visibility = java.util.WeakHashMap<Activity, Long>()
         registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
             override fun onActivityResumed(activity: Activity) {
+                val profile = activity.intent?.getStringExtra("profile")
+                if (profile != null && visibility[activity]?.let { it != catalog.visibilityRevision(profile) } == true) {
+                    activity.window.decorView.visibility = android.view.View.INVISIBLE
+                    activity.recreate()
+                    return
+                }
                 phoneRemote.noteResumed(activity)
                 PerfProbe.install(activity)
             }
@@ -75,7 +83,11 @@ class ScenixApp : Application() {
                 // the log behind the next screen's traffic.
                 PerfProbe.dumpSummary()
             }
-            override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) = Unit
+            override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {
+                if (activity is BrowseActivity || activity is ShelfActivity || activity is DetailActivity || activity is SearchActivity) {
+                    activity.intent?.getStringExtra("profile")?.let { visibility[activity] = catalog.visibilityRevision(it) }
+                }
+            }
             override fun onActivityDestroyed(activity: Activity) = Unit
             override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) = Unit
         })

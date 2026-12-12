@@ -37,10 +37,10 @@ class LetterPad(
     /** Fired after any edit, so a host can run its own live search against [query]. */
     private val onChange: () -> Unit = {},
     /**
-     * Mount the plate grid. A screen that owns one keyboard elsewhere (native search mounts the
-     * on-sheet keypad alone) leaves this off and keeps only the buffer and field grammar.
+     * A touch device only needs the buffer and query field.
      */
     val plates: Boolean = true,
+    private val compact: Boolean = false,
 ) {
 
     /** Text standing on the pack's wall — the same token rule every wall-borne label uses. */
@@ -163,7 +163,9 @@ class LetterPad(
     }
 
     private fun buildRows(activity: Activity) {
-        for (row in ROWS) {
+        val rows = if (compact) ROWS + listOf(listOf("1", "2", "3", "4", "5", "6", "7"),
+            listOf("8", "9", "0", "-", "'", ".", "&")) else ROWS
+        for (row in rows) {
             val line = LinearLayout(activity).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
@@ -189,12 +191,20 @@ class LetterPad(
                     glowInset = app.theme.focusGlowInsetSm, control = true,
                     onFocus = { focused -> paintKey(focused) },
                 )
-                line.addView(key, LinearLayout.LayoutParams(app.theme.px(88f), app.theme.px(64f)).apply {
-                    if (label != row.first()) marginStart = app.theme.px(8f)
-                })
+                val keyParams = if (compact) LinearLayout.LayoutParams(0, app.theme.px(50f), 1f)
+                    else LinearLayout.LayoutParams(app.theme.px(88f), app.theme.px(64f))
+                if (label != row.first()) keyParams.marginStart = app.theme.px(if (compact) 4f else 8f)
+                line.addView(key, keyParams)
             }
-            root.addView(line, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, app.theme.px(72f)))
+            root.addView(line, LinearLayout.LayoutParams(
+                if (compact) ViewGroup.LayoutParams.MATCH_PARENT else ViewGroup.LayoutParams.WRAP_CONTENT,
+                app.theme.px(if (compact) 56f else 72f)))
         }
+    }
+
+    fun lastKeyInRow(index: Int): View? {
+        val row = root.getChildAt(index.coerceIn(0, root.childCount - 1)) as? ViewGroup ?: return null
+        return row.getChildAt(row.childCount - 1)
     }
 
     companion object {

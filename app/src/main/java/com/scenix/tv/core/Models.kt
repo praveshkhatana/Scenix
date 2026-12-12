@@ -327,6 +327,7 @@ data class Item(
     val seen: Boolean = false,
     val isTubeVideo: Boolean = false,
     val tubeAlternateVideoIds: List<String> = emptyList(),
+    val adultContent: Boolean = false,
 ) {
     /** Artwork to draw for a card of this item, given the card's aspect. */
     fun artFor(wide: Boolean): String? =
@@ -354,6 +355,7 @@ data class Item(
             rating = ratingValue(o.opt("rating")),
             ratingSource = ratingSource(o.opt("rating")),
             maturity = s(o, "maturity", ""),
+            adultContent = o.optBoolean("adultContent") || o.optInt("tier") == 3,
             durationMs = o.optLong("durationMs", 0L),
             languages = strList(o.optJSONArray("languages")),
             genres = strList(o.optJSONArray("genres")),

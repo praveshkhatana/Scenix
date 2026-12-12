@@ -2353,6 +2353,8 @@ class External {
           .filter((e) => e.season && e.episode)
           .sort((a, b) => a.season - b.season || a.episode - b.episode)
         : null,
+      _adultContent: meta.adult === true || meta.behaviorHints?.adult === true
+        || this.manifest?.behaviorHints?.adult === true,
       _addons: [this.id],
     };
     // A catalog tile almost never states a language, but a /meta/ response does — and this box has

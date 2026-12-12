@@ -7,6 +7,7 @@ import { api, apiBase, adminSessionActive } from '/ui/js/api.js';
 import { hubBuild, buildLabel } from '/ui/js/build.js';
 import { backendName } from '/ui/js/player.js';
 import { refreshSharedTheme, tokens, setTextScale, textScale } from '/ui/js/theme.js';
+import { clearRecentSearches } from './search.js';
 import { session, openExternal } from '/ui/js/state.js';
 import { langList } from '/ui/js/format.js';
 import { withAdultProof } from '/ui/js/profileedit.js';
@@ -379,7 +380,14 @@ export function screen(ctx) {
       if (patch.appearance) {
         ok = ok && Object.entries(patch.appearance).every(([key, value]) => saved?.prefs?.appearance?.[key] === value);
       }
-      if (ok) { Object.assign(prefs, saved?.prefs || patch); ctx.toast('Saved for this profile'); }
+      if (ok) {
+        Object.assign(prefs, saved?.prefs || patch);
+        if ('xxxEnabled' in patch) {
+          session.home = null;
+          if (!prefs.xxxEnabled) clearRecentSearches(profile.id);
+        }
+        ctx.toast('Saved for this profile');
+      }
       else if (patch.appearance) ctx.toast('The Hub did not confirm this profile’s appearance');
     } catch (e) {
       ok = false;

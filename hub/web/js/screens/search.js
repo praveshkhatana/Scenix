@@ -39,6 +39,14 @@ const SUGGEST_DEBOUNCE_MS = Number(SEARCH_INPUT.suggestDebounceMs) > 0
 const RECENTS_MAX = Number(SEARCH_RECENTS.max) > 0 ? Number(SEARCH_RECENTS.max) : 6;
 const RECENT_KEY = 'scenix.search.recent';
 
+function recentKey(profileId) {
+  return `${RECENT_KEY}.${encodeURIComponent(apiBase())}.${encodeURIComponent(profileId || 'default')}`;
+}
+
+export function clearRecentSearches(profileId) {
+  try { localStorage.removeItem(recentKey(profileId)); } catch { /* private storage */ }
+}
+
 function recent(key) {
   try {
     const raw = localStorage.getItem(key);
@@ -59,7 +67,7 @@ export function screen(ctx, arg) {
   const tv = !!window.Scenix;
   const root = el('div', { class: 'screen search' });
   const profile = ctx.profile || {};
-  const historyKey = `${RECENT_KEY}.${encodeURIComponent(apiBase())}.${encodeURIComponent(profile.id || 'default')}`;
+  const historyKey = recentKey(profile.id);
   const rowId = typeof arg === 'string' && arg.startsWith('row:') ? arg.slice(4) : null;
 
   const rail = el('div', { class: 'search-rail' });
@@ -222,13 +230,13 @@ export function screen(ctx, arg) {
       return;
     }
     itemRowId = null;
-    if (save) remember(historyKey, q);
     paintSuggestions();
     status.textContent = `Asking the hub about “${q}”…`;
     try {
       const r = await api.search(q, profile.id || '');
       if (mine !== seq) return;
       items = (r && Array.isArray(r.items)) ? r.items : [];
+      if (save && items.length) remember(historyKey, q);
       cardStyle = 'poster';
       status.textContent = items.length
         ? `${items.length} title${items.length > 1 ? 's' : ''} match “${q}”.`

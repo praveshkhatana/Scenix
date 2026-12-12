@@ -436,22 +436,23 @@ class VideoBackend {
     const url = this.channelSource(target);
     if (!url) { this.emit('error', { code: 'no-url', message: 'The hub gave no stream address' }); return; }
     const version = ++this.loadVersion;
+    this.playWhenReady = opts.playWhenReady !== false;
     this.clearResumeSeek();
     this.everDecoded = false;
     this.audioSelection = target.remuxed ? null
       : target.audioTracks?.find((track) => track.id === opts.audio) || null;
     // The hub knows how long the title is; a growing guess from the element is worse than that number.
     this.durationMs = Number(target.durationMs) || 0;
-    this.baseMs = 0;
+    this.baseMs = Number(target.ladder?.startMs ?? target.remux?.startMs) || 0;
     const at = Math.max(0, Number(opts.positionMs) || 0);
     this.baseUrl = url; // the address with no offset written onto it yet
     this.srcUrl = url;  // by default this response starts at the beginning of the title
     this.srcAt = Date.now();
     this.rewindable = /\/app\/v1\/remux([?]|$)/.test(url); // only this endpoint takes a start time
-    if (at > 1500 && this.rewindable) {
+    if (this.rewindable) {
       this.srcUrl = this.at(this.baseUrl, at);
       this.baseMs = at;
-    } else if (at > 1) this.seekAfterLoad(at);
+    } else if (at > this.baseMs) this.seekAfterLoad(at);
     this.attach(version);
   }
 
@@ -497,17 +498,18 @@ class VideoBackend {
     }
     v.src = this.srcUrl;
     v.load();
-    this.play(version);
+    if (this.playWhenReady) this.play(version);
   }
 
   play(version = this.loadVersion) {
+    this.playWhenReady = true;
     this.video.play()?.catch((error) => {
       if (version === this.loadVersion && error?.name === 'NotAllowedError') {
         this.emit('error', { code: 'autoplay', message: 'Press play to start' });
       }
     });
   }
-  pause() { this.video.pause(); }
+  pause() { this.playWhenReady = false; this.video.pause(); }
   /**
    * Ask the same address again. A cold copy is not a broken one: what the hub said was "the swarm has not
    * given me this file yet", and the honest answer is to wait a moment and re-ask where we left off rather
@@ -666,7 +668,7 @@ class VideoBackend {
     const out = {
       positionMs: real(v.currentTime),
       bufferedMs: real(buffered), // an absolute title position, same as the native backend reports
-      durationMs: this.durationMs || ((v.duration && isFinite(v.duration) ? v.duration : 0) * 1000),
+      durationMs: this.durationMs || (Number.isFinite(v.duration) && v.duration > 0 ? real(v.duration) : 0),
       playing: !v.paused && !v.ended,
       videoWidth: v.videoWidth, videoHeight: v.videoHeight,
     };
@@ -732,6 +734,10 @@ export function createPlayer() {
         return;
       }
     }
+    if (name === 'position' && pendingPosition != null) {
+      if (seekIssued && Math.abs((data?.positionMs ?? -Infinity) - pendingPosition) < 1500) pendingPosition = null;
+      else data = { ...data, positionMs: pendingPosition };
+    }
     bus.emit(name, data);
   }
 
@@ -765,18 +771,20 @@ export function createPlayer() {
      to re-open the copy it already chose, started at the position the viewer aimed at. A drag queues
      one re-open on a trailing timer, and a newer drag supersedes the one in flight - the same guard
      `loadVersion` gives a stale stream. */
+  let pendingPosition = null;
+  let seekIssued = false;
   let relaunchTimer = null;
   let relaunchGen = 0;
 
   async function relaunchAt(gen, ms) {
     if (disposed || gen !== relaunchGen || !c.session) return;
-    const wasPlaying = c.state().playing;
+    const wasPlaying = wanted;
     const picked = c.target && c.target.picked;
     // The same copy, named by its label the way the hub matches it. Audio and subtitle picks are left
     // to _negotiate's defaults so whatever the viewer is hearing now carries over.
     const target = await c._negotiate(api.switchSource, Object.assign({}, c.session, {
       source: picked ? { id: picked.id, label: picked.label, provider: picked.provider } : null,
-      positionMs: ms,
+      positionMs: ms, reprobe: false, seekUnindexed: true,
     }));
     if (gen !== relaunchGen || !target) return;
     // The re-opened stream starts playing on arrival; honour the intent the viewer had before aiming.
@@ -811,7 +819,21 @@ export function createPlayer() {
     /* ---- negotiation: the hub picks (or re-picks) a copy for this backend ---- */
 
     async start(spec) {
+      wanted = true;
+      const startVersion = ++requestVersion;
+      if (spec.positionMs == null && spec.profile && ['movie', 'series'].includes(spec.type)) {
+        const saved = await api.savedProgress(spec.profile, spec.identity).catch(() => null);
+        if (disposed || startVersion !== requestVersion) return null;
+        const progress = saved?.progress;
+        if (progress?.positionMs > 0 && (spec.type !== 'series' ||
+            (Number(spec.season) === Number(progress.episode?.season) &&
+             Number(spec.episode) === Number(progress.episode?.episode)))) {
+          spec = { ...spec, positionMs: progress.positionMs };
+        }
+      }
       c.session = spec;
+      pendingPosition = spec.positionMs > 0 ? spec.positionMs : null;
+      seekIssued = false;
       c.tried = [];
       c.failed = [];
       automaticSwitches = 0;
@@ -828,6 +850,7 @@ export function createPlayer() {
       if (!c.session) return null;
       return c._negotiate(api.switchSource, Object.assign({}, c.session, {
         source: source ? { id: source.id, label: source.label, provider: source.provider } : null,
+        followPlayhead: true,
         exclude,
         positionMs: c.target ? c.state().positionMs : c.session.positionMs,
         audio: null,
@@ -859,6 +882,7 @@ export function createPlayer() {
         audioMix: spec.audioMix !== undefined ? spec.audioMix : (c.audioMix || undefined),
         positionMs: spec.positionMs ?? c.state().positionMs,
         reprobe: spec.reprobe,
+        seekUnindexed: spec.seekUnindexed,
       };
       for (const k of ['exclude', 'audio', 'sub', 'type', 'season', 'episode', 'source', 'audioMix']) {
         if (body[k] === undefined || body[k] === null || body[k] === '') delete body[k];
@@ -958,18 +982,22 @@ export function createPlayer() {
       c.audioMix = target.audioMix || null;
       bus.emit('tracks', { audio: c.audioTracks, text: c.textTracks, from: 'hub' });
 
-      const pos = body.positionMs || 0;
+      const pos = spec.followPlayhead && pendingPosition == null
+        ? Math.max(body.positionMs || 0, backend.state().positionMs || 0) : body.positionMs || 0;
+      pendingPosition = pos > 0 ? pos : null;
+      seekIssued = false;
       const subsForBackend = (c.hubSubs || []).filter((s) => s.src).map((s) => ({
         url: s.src, language: s.language, label: s.label, id: s.id,
       }));
       backend.load(target, {
-        positionMs: pos,
+        positionMs: pos, playWhenReady: wanted,
         title: target.title || spec.title || '',
         type: spec.type || 'movie',
         season: spec.season, episode: spec.episode,
         audio: c.selectedAudio, sub: c.selectedSub,
         subs: subsForBackend,
       });
+      seekIssued = true;
       if (c.rate !== 1) backend.setRate(c.rate);
       swapping = false;
       bus.emit('target', target);
@@ -1005,21 +1033,27 @@ export function createPlayer() {
       bus.emit('position', st);
     },
     seek(ms) {
-      wanted = true;
       const at = Math.max(0, Math.round(ms));
+      const generation = ++relaunchGen;
+      ++requestVersion;
+      swapping = false;
+      clearTimeout(relaunchTimer);
+      pendingPosition = at;
+      seekIssued = false;
+      bus.emit('position', c.state());
       // A stream that can land there is moved directly. One that cannot - a proxied copy reporting a
       // single seekable position - is re-opened by the hub at that point instead of being handed a
       // `currentTime` write it would silently refuse.
       if (backend.name !== 'video' || backend.canLandHere(at)) {
         backend.seek(at);
+        seekIssued = true;
         bus.emit('position', Object.assign(c.state(), { positionMs: at }));
         return;
       }
-      if (relaunchTimer) clearTimeout(relaunchTimer);
       relaunchTimer = setTimeout(() => {
         relaunchTimer = null;
-        void relaunchAt(++relaunchGen, at);
-      }, 420);
+        void relaunchAt(generation, at);
+      }, 100);
     },
     seekBy(deltaMs) {
       const st = c.state();
@@ -1076,7 +1110,7 @@ export function createPlayer() {
       }
       const src = (c.sources || []).find((s) => String(s.id) === String(sourceIdOrAuto));
       if (!src) return Promise.reject(new Error('unknown source ' + sourceIdOrAuto));
-      return c.switchTo({ source: src, exclude: c.tried.filter((x) => x !== src.id && x !== src.label) });
+      return c.switchTo({ source: src, reprobe: false, exclude: c.tried.filter((x) => x !== src.id && x !== src.label) });
     },
 
     /** Subtitle files from /app/v1/subs, fetched and converted for the browser path. */
@@ -1127,7 +1161,10 @@ export function createPlayer() {
       return c.switchTo({ exclude: c.tried.slice() });
     },
 
-    state() { return backend.state(); },
+    state() {
+      const state = backend.state();
+      return pendingPosition == null ? state : { ...state, positionMs: pendingPosition };
+    },
     tracks() {
       return {
         audio: c.audioTracks,
@@ -1224,7 +1261,7 @@ export function createPlayer() {
 
   // A new copy is a clean slate: no reload has been spent on this one and no question has been asked about it.
   bus.on('error', () => { swapping = false; });
-  bus.on('target', () => { wanted = true; starving = false; needRenegotiate = false; stall.reset(); });
+  bus.on('target', () => { starving = false; needRenegotiate = false; stall.reset(); });
 
   stallWatch = setInterval(() => stall.tick(), 1000);
   return c;

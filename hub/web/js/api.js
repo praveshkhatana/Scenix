@@ -175,6 +175,7 @@ export const api = {
   // aborted by the client and shown as "the hub did not answer".
   play: (body) => request('/app/v1/play', { method: 'POST', body, timeout: 30000 }),
   switchSource: (body) => request('/app/v1/switch', { method: 'POST', body, timeout: 30000 }),
+  savedProgress: (profile, identity) => request(`/app/v1/progress?profile=${encodeURIComponent(profile)}&identity=${encodeURIComponent(identity)}`, { timeout: 2500 }),
   progress: (body) => request('/app/v1/progress', { method: 'POST', body, timeout: 6000, keepalive: true }),
   tube: (profile) => request(`/app/v1/tube?profile=${encodeURIComponent(profile)}`, { timeout: 6000 }),
   setTubeWatchLater: (profile, identity, add, seed = false) => request('/app/v1/tube/library', {

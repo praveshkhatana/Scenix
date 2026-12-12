@@ -140,8 +140,10 @@ class BrowseApi(private val context: Context, private val prefs: Prefs) {
         done: (rows: List<BrowseRow>?, error: String?) -> Unit,
     ) {
         val started = android.os.SystemClock.elapsedRealtime()
+        val key = feedKey(profileId, tab)
         request("/app/v1/home", "profile=" + enc(profileId), "GET", null, 20000) { root, _, error ->
             val ms = android.os.SystemClock.elapsedRealtime() - started
+            if (key != feedKey(profileId, tab)) return@request
             val rows = root?.let { parse(it) }
             Log.i(
                 TAG, "shelf-perf: home-fetch ms=$ms page=${tab.ifBlank { "home" }} rows=" +
@@ -149,7 +151,7 @@ class BrowseApi(private val context: Context, private val prefs: Prefs) {
                     " err=${error ?: "none"}"
             )
             if (root != null && rows != null && rows.any { it.items.isNotEmpty() }) {
-                feed.remember(feedKey(profileId, tab), root)
+                rememberViewerFeed(key, root)
             }
             done(rows, error)
         }
@@ -160,9 +162,18 @@ class BrowseApi(private val context: Context, private val prefs: Prefs) {
     /** The TV's own memory of the shelf sets its screens have shown. */
     private val feed = FeedMemory(context)
 
+    /** Only reuse a shelf offline if its backend explicitly built it with adult access disabled. */
+    private fun rememberViewerFeed(key: String, body: JSONObject) {
+        if (body.opt("xxxEnabled") == false) feed.remember(key, body)
+    }
+
     /** Scope remembered shelves to the current backend. */
+    private val visibilityPrefs = context.getSharedPreferences("profile-visibility", Context.MODE_PRIVATE)
+    internal fun visibilityRevision(profileId: String): Long =
+        visibilityPrefs.getLong(HubEndpoint.base(context) + "|" + profileId, 0L)
+
     private fun feedKey(profileId: String, tab: String): String =
-        listOf(HubEndpoint.base(context), profileId, tab).joinToString("\u0000")
+        listOf("v2", HubEndpoint.base(context), profileId, visibilityRevision(profileId).toString(), tab).joinToString("\u0000")
 
     /**
      * The shelves this page had on screen last time, answered synchronously from memory — a cold run
@@ -234,6 +245,7 @@ class BrowseApi(private val context: Context, private val prefs: Prefs) {
      */
     fun liveChannels(profileId: String, manage: Boolean = false, done: (wall: LiveWall?, error: String?) -> Unit) {
         val query = "profile=" + enc(profileId) + if (manage) "&manage=1" else ""
+        val key = feedKey(profileId, "live")
         request("/app/v1/live/channels", query, "GET", null, 20000) { root, status, error ->
             if (root == null) { done(null, error); return@request }
             if (status == 404) { done(null, null); return@request }   // a hub too old to have this route
@@ -241,7 +253,8 @@ class BrowseApi(private val context: Context, private val prefs: Prefs) {
                 done(null, error ?: "Live TV is not for this profile")
                 return@request
             }
-            feed.remember(feedKey(profileId, "live"), root)
+            if (key != feedKey(profileId, "live")) return@request
+            rememberViewerFeed(key, root)
             done(wallOf(root), error)
         }
     }
@@ -296,9 +309,11 @@ class BrowseApi(private val context: Context, private val prefs: Prefs) {
 
     /** One section row (Movies, Series), as a native grid instead of a WebView browse page. */
     fun row(profileId: String, rowId: String, done: (title: String, items: List<Item>?, error: String?) -> Unit) {
+        val key = feedKey(profileId, "row:$rowId")
         request("/app/v1/row/" + enc(rowId), "profile=" + enc(profileId), "GET", null, 20000) { root, _, error ->
+            if (key != feedKey(profileId, "row:$rowId")) return@request
             if (root == null) { done(rowId, null, error); return@request }
-            feed.remember(feedKey(profileId, "row:$rowId"), root)
+            rememberViewerFeed(key, root)
             done(
                 s(root, "title", rowId),
                 Item.list(root.optJSONArray("items")),
@@ -546,7 +561,13 @@ class BrowseApi(private val context: Context, private val prefs: Prefs) {
     fun savePrefs(profileId: String, patch: JSONObject, done: (prefs: JSONObject?, error: String?) -> Unit) {
         val body = JSONObject(patch.toString()).put("profile", profileId)
         request("/app/v1/prefs", "", "POST", body, 12000) { root, _, error ->
-            done(root?.optJSONObject("prefs"), error)
+            val saved = root?.optJSONObject("prefs")
+            if (saved != null && patch.has("xxxEnabled")) {
+                visibilityPrefs.edit().putLong(HubEndpoint.base(context) + "|" + profileId, visibilityRevision(profileId) + 1).apply()
+                if (!saved.optBoolean("xxxEnabled")) prefs.clearRecentSearches(profileId)
+                LibraryChanges.committed(libraryViewer(profileId))
+            }
+            done(saved, error)
         }
     }
 
@@ -924,7 +945,9 @@ class BrowseApi(private val context: Context, private val prefs: Prefs) {
         pairedHub: Pair<String, String>? = null,
         done: (JSONObject?, Int, String?) -> Unit,
     ) {
-        pool.execute {
+        // A pause, explicit rewind, and the next resume read must reach the hub in that order.
+        val executor = if (path == "/app/v1/progress" || path.startsWith("/app/v1/progress/")) progressRequests else pool
+        executor.execute {
             var root: JSONObject? = null
             var status = 0
             var error: String? = null
@@ -1052,6 +1075,9 @@ class BrowseApi(private val context: Context, private val prefs: Prefs) {
     private data class TubeProfileSession(val scope: String, val token: String, val expiresAt: Long)
 
     private companion object {
+        private val progressRequests = Executors.newSingleThreadExecutor { r ->
+            Thread(r, "scenix-progress").apply { isDaemon = true }
+        }
         private const val TUBE_ACCOUNT = "/app/v1/tube/account"
         @Volatile private var tubeProfileSession: TubeProfileSession? = null
         const val TAG = "ScenixBrowse"

@@ -1416,12 +1416,9 @@ export function screen(ctx, identity) {
         chip('Back', false, () => { closeErrorDialog(); ctx.back(); })));
     } else {
       const again = chip('Try again', true, () => { closeErrorDialog(); player.retry(); });
-      const nextCopy = chip('Next copy', false, () => { closeErrorDialog(); void player.switchTo({ exclude: player.tried }); });
       const qualityChip = chip('Quality', false, () => { closeErrorDialog(); openMenu('quality', qualityChip); });
       const home = chip('Back', false, () => { closeErrorDialog(); ctx.back(); });
-      box.appendChild(el('div', { class: 'btns' }, again, nextCopy, qualityChip, home));
-      box.appendChild(el('div', { class: 'note',
-        text: 'Try again, or let the hub pick another copy with Next copy.' }));
+      box.appendChild(el('div', { class: 'btns' }, again, qualityChip, home));
     }
     errorDialog = ctx.mountModal(box, () => {
       errorDialog = null;

@@ -1604,7 +1604,7 @@ class LocalHub private constructor(context: Context) {
             }
         } else if (adultContentEnabled) items else items.filterNot(::isAdultContent)
 
-    private fun adultContentEnabled(profileId: String?): Boolean =
+    internal fun adultContentEnabled(profileId: String?): Boolean =
         profileId?.let { readProfilePrefs(it).optBoolean("xxxEnabled", false) } ?: false
 
     /**
@@ -1790,13 +1790,13 @@ class LocalHub private constructor(context: Context) {
         val profileId = s(body, "profile", "").ifBlank { s(body, "profileId", "") }.takeIf { it.isNotBlank() }
         val age = kidsCeiling(profileId)
         val type = s(body, "type", "").ifBlank { knownType(identity) ?: "movie" }
-        if (age >= 0) {
+        if (age >= 0 || !adultContentEnabled(profileId)) {
             val item = when {
                 identity.startsWith("local:") -> localItems().firstOrNull { it.identity == identity }
                 type == "channel" || identity.startsWith("live:") -> channelItems().firstOrNull { it.identity == identity }
                 else -> seedFromLibrary(identity) ?: catalogItem(identity, type)
             }
-            if (item == null || !KidsContentPolicy.allows(item, age)) {
+            if (item == null || gatedFor(listOf(item), profileId).isEmpty()) {
                 return JSONObject().put("error", "This title is unavailable for this profile")
                     .put("droppedByRule", true)
             }
@@ -2467,6 +2467,17 @@ class LocalHub private constructor(context: Context) {
         val target = profileList().firstOrNull { s(it, "id", "") == who }
         if (target != null && s(target, "kind", "").equals("kids", true)) merged.put("xxxEnabled", false)
         writeProfilePrefs(who, merged)
+        if (patch.has("xxxEnabled") && !merged.optBoolean("xxxEnabled")) {
+            val progress = readJson(progressFile)
+            val bucket = progress.optJSONObject(who)
+            if (bucket != null) {
+                val hidden = bucket.keys().asSequence().filter {
+                    bucket.optJSONObject(it)?.optBoolean("adultContent") == true || !visibleRecord(who, it)
+                }.toList()
+                hidden.forEach(bucket::remove)
+                if (hidden.isNotEmpty()) writeJson(progressFile, progress)
+            }
+        }
         JSONObject().put("profile", who).put("prefs", wirePrefs(who))
     }
 
@@ -2921,10 +2932,20 @@ class LocalHub private constructor(context: Context) {
         return out
     }
 
+    fun readProgressJson(profileId: String?, identity: String): JSONObject = synchronized(lock) {
+        val who = profileId ?: "default"
+        val entry = readJson(progressFile).optJSONObject(who)?.optJSONObject(identity)
+        val allowed = visibleRecord(who, identity) && (entry?.optBoolean("adultContent") != true || adultContentEnabled(who))
+        JSONObject().put("ok", true).put("identity", identity)
+            .put("progress", if (allowed) entry ?: JSONObject.NULL else JSONObject.NULL)
+    }
+
     fun progressJson(body: JSONObject): JSONObject = synchronized(lock) {
         val who = s(body, "profile", "default").ifBlank { "default" }
         val identity = s(body, "identity", "")
         if (identity.isBlank()) return JSONObject().put("error", "identity required")
+        val media = seedFromLibrary(identity) ?: body.optJSONObject("item")?.let(Item::from)
+        if (!visibleRecord(who, identity, media ?: Item(identity = identity, title = body.optString("title")))) return JSONObject().put("error", "Title unavailable for this profile")
         val root = readJson(progressFile)
         val forWho = root.optJSONObject(who) ?: JSONObject()
         val previous = forWho.optJSONObject(identity)
@@ -2945,6 +2966,7 @@ class LocalHub private constructor(context: Context) {
         val next = JSONObject().put("positionMs", position).put("watchedMs", watched)
             .put("durationMs", duration).put("episode", entry ?: JSONObject.NULL)
             .put("updatedAt", System.currentTimeMillis())
+        if (media?.let(::isAdultContent) == true || previous?.optBoolean("adultContent") == true) next.put("adultContent", true)
         val dismissedAt = previous?.optLong("dismissedAt") ?: 0L
         if (dismissedAt > 0L && !switchedEpisode && position <= oldPosition) next.put("dismissedAt", dismissedAt)
         forWho.put(identity, next)
@@ -3017,7 +3039,8 @@ class LocalHub private constructor(context: Context) {
 
     fun listJson(profileId: String?): JSONObject = synchronized(lock) {
         val who = profileId?.ifBlank { "default" } ?: "default"
-        JSONObject().put("profile", who).put("ids", readJson(listFile).optJSONArray(who) ?: JSONArray())
+        val visible = ids(readJson(listFile).optJSONArray(who)).filter { visibleRecord(who, it) }
+        JSONObject().put("profile", who).put("ids", JSONArray(visible))
     }
 
     fun listPostJson(body: JSONObject): JSONObject = synchronized(lock) {
@@ -3028,6 +3051,7 @@ class LocalHub private constructor(context: Context) {
         val ids = root.optJSONArray(who) ?: JSONArray()
         val was = indexOfIdentity(ids, identity) >= 0
         val on = if (body.has("add")) body.optBoolean("add") else !was
+        if (on && !visibleRecord(who, identity)) return JSONObject().put("error", "Title unavailable for this profile")
         if (on) {
             if (!was) ids.put(0, identity)
         } else if (was) {
@@ -3035,11 +3059,11 @@ class LocalHub private constructor(context: Context) {
             for (i in 0 until ids.length()) if (i != indexOfIdentity(ids, identity)) next.put(ids.optString(i))
             root.put(who, next)
             writeJson(listFile, root)
-            return JSONObject().put("ok", true).put("identity", identity).put("inList", false).put("ids", next)
+            return JSONObject().put("ok", true).put("identity", identity).put("inList", false).put("ids", listJson(who).getJSONArray("ids"))
         }
         root.put(who, ids)
         writeJson(listFile, root)
-        JSONObject().put("ok", true).put("identity", identity).put("inList", on).put("ids", ids)
+        JSONObject().put("ok", true).put("identity", identity).put("inList", on).put("ids", listJson(who).getJSONArray("ids"))
     }
 
     private fun indexOfIdentity(ids: JSONArray, identity: String): Int {
@@ -3262,19 +3286,20 @@ class LocalHub private constructor(context: Context) {
      * row identity/tags say adult. Kids profiles must never see these; adult profiles only see
      * them when `xxxEnabled` is switched on in household settings.
      */
+    private val explicitSource = Regex("porn|xxx|hentai|nsfw|erotica", RegexOption.IGNORE_CASE)
+    private val explicitLabel = Regex("""\b(porn\w*|xxx|hentai|nsfw|hardcore|creampie\w*|blowjob\w*|explicit sex|adult only|late night|latenight)\b""", RegexOption.IGNORE_CASE)
+
     private fun isAdultContent(it: Item): Boolean {
-        val m = it.maturity.trim().lowercase()
-        if (m.isNotEmpty() && m != "null") {
-            if (listOf("r", "nc-17", "tv-ma", "xxx", "18+", "adult").any { m.contains(it) }) return true
-            Regex("(\\d{1,2})\\s*(\\+|plus)?").find(m)?.groupValues?.getOrNull(1)?.toIntOrNull()?.let {
-                if (it >= 18) return true
-            }
-        }
-        val t = it.title.lowercase()
-        return t.contains("xxx") || t.contains("adult") || t.contains("latenight") || t.contains("late night")
+        if (it.adultContent || explicitSource.containsMatchIn(it.identity.substringBefore(':'))) return true
+        if (it.maturity.trim().uppercase() in setOf("R", "NC-17", "TV-MA", "XXX", "18+", "ADULT", "X")) return true
+        return it.genres.any { isAdultGroupName(it) || it.equals("Erotic", true) || explicitLabel.containsMatchIn(it) }
+            || explicitLabel.containsMatchIn(it.title) || explicitLabel.containsMatchIn(it.overview)
     }
 
-    // ---- addon answers -> the shared item model -------------------------------------------------
+    private fun visibleRecord(profile: String?, identity: String, supplied: Item? = null): Boolean {
+        val item = seedFromLibrary(identity) ?: supplied ?: Item(identity = identity)
+        return gatedFor(listOf(item), profile).isNotEmpty()
+    }
 
     private fun itemsFromMetas(metas: JSONArray, am: AddonManifest, type: String): List<Item> {
         val out = ArrayList<Item>()
@@ -3312,6 +3337,8 @@ class LocalHub private constructor(context: Context) {
         } else emptyList()
         return JSONObject()
             .put("identity", identityFor(remote, am.spec.id))
+            .put("adultContent", m.optBoolean("adult") || m.optJSONObject("behaviorHints")?.optBoolean("adult") == true ||
+                am.body.optJSONObject("behaviorHints")?.optBoolean("adult") == true || explicitSource.containsMatchIn(am.spec.id))
             .put("type", t)
             .put("title", s(m, "name", s(m, "title", "")))
             .put("year", year)
@@ -3453,6 +3480,7 @@ class LocalHub private constructor(context: Context) {
 
     private fun itemJson(i: Item): JSONObject = JSONObject()
         .put("identity", i.identity).put("type", i.type).put("title", i.title).put("year", i.year)
+        .put("adultContent", isAdultContent(i))
         .put("poster", i.poster ?: "").put("backdrop", i.backdrop ?: "").put("logo", i.logo ?: "")
         .put("match", i.match).put("maturity", i.maturity).put("durationMs", i.durationMs)
         .put("rating", if (i.rating > 0) i.rating else JSONObject.NULL)
@@ -4104,6 +4132,7 @@ class LocalHub private constructor(context: Context) {
                 backdrop = keep.backdrop ?: it.backdrop,
                 logo = keep.logo ?: it.logo,
                 maturity = keep.maturity.ifBlank { it.maturity },
+                adultContent = keep.adultContent || it.adultContent,
                 type = if (keep.type == "movie" && it.type != "movie") it.type else keep.type,
                 year = if (keep.year != 0) keep.year else it.year,
                 match = if (keep.match != 0) keep.match else it.match,

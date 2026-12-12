@@ -169,6 +169,8 @@ function dedupe(items, priorities = {}) {
     // Which addons touched this identity. Internal (`_` fields never cross the wire), and the only
     // way a row or a rule can ask "did an installed addon contribute this tile?" without naming addons.
     const ids = [...(it._addons || []), ...(it.sources || []).map((s) => s && s._addon).filter(Boolean)];
+    if (it._queryAdult === true) keep._queryAdult = true;
+    if (it.adult === true || it.adultFlag === true || it._adultContent === true || Number(it.tier) === 3) keep._adultContent = true;
     keep._addons = [...new Set([...(keep._addons || []), ...ids])];
   }
   const list = [...out.values()];

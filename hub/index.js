@@ -951,6 +951,7 @@ function rememberItems(items) {
     // episode list never shrinks. Measured live: this overwrite is how a restart restored the thin
     // record and the first open after it said "Season 1 - 1 episode" again.
     const old = itemCache.get(it.identity);
+    if (old?._adultContent || Number(old?.tier) === 3) it._adultContent = true;
     if (old && Array.isArray(old.episodes) && old.episodes.length > (it.episodes || []).length)
       it.episodes = merge.unionEpisodes(it.episodes, old.episodes);
     if (old?._verifiedEpisodeSources) it._verifiedEpisodeSources = old._verifiedEpisodeSources;
@@ -1006,6 +1007,8 @@ function disabledAddonPrefixes() {
 function rebuildSuggestIndex() {
   const disabled = disabledAddonPrefixes();
   const byIdentity = new Map();
+  const adultAddons = ratings.adultAddonIds();
+  const ratingOf = (id, item) => ratings.know(id, item, { adultAddons, recordVote: false });
   for (const [, it] of itemCache) {
     if (!it || !it.identity) continue;
     const name = String(it.title || it.name || '').trim();
@@ -1019,7 +1022,7 @@ function rebuildSuggestIndex() {
       name,
       type: String(it.type || 'movie'),
       poster: String(it.poster || ''),
-      adult: Number(it.tier) === 3,
+      rating: ratingOf(identity, it),
       lower: name.toLowerCase(),
     });
   }
@@ -1039,7 +1042,7 @@ function rebuildSuggestIndex() {
           name,
           type: String(rec.type || 'movie'),
           poster: '',
-          adult: rec.adultFlag === true || Number(rec.tier) === 3,
+          rating: ratingOf(identity, { ...rec, identity, type: rec.type || 'movie' }),
           lower: name.toLowerCase(),
         });
       }
@@ -1066,11 +1069,16 @@ function ensureSuggestIndex() {
  * START with the prefix come first (sorted order makes them contiguous); when too few remain, names
  * that merely CONTAIN it fill the rest, so a middle fragment like "eet" still completes a title.
  */
-function suggestNames(prefix, allowAdult) {
+function suggestNames(prefix, profile) {
   ensureSuggestIndex();
   const q = String(prefix || '').trim().toLowerCase();
   const entries = suggestIndex.entries;
-  if (!q || !entries.length) return [];
+  const allowAdult = prefs.resolve(profile).xxxEnabled;
+  const kids = profile.kind === 'kids';
+  const ceiling = maturityRule.ceilingOf(profile);
+  const visible = ({ rating }) => (allowAdult || rating.tier < 3)
+    && (!kids || (rating.minAge <= ceiling && (!rating.defaulted || rating.inferred)));
+  if (!q || !entries.length || (!allowAdult && ratings.isAdultQuery(q))) return [];
   const chosen = [];
   const taken = new Set();
   const keep = (e) => {
@@ -1088,7 +1096,7 @@ function suggestNames(prefix, allowAdult) {
   for (let i = lo; i < entries.length && chosen.length < SUGGEST_MAX; i++) {
     const e = entries[i];
     if (!e.lower.startsWith(q)) break;
-    if (e.adult && !allowAdult) continue;
+    if (!visible(e)) continue;
     if (keep(e)) break;
   }
   // Phase 2: a middle fragment. Only reached when the prefix run was too short; the scan is
@@ -1097,7 +1105,7 @@ function suggestNames(prefix, allowAdult) {
     let scanned = 0;
     for (const e of entries) {
       if (chosen.length >= SUGGEST_MAX) break;
-      if (e.adult && !allowAdult) continue;
+      if (!visible(e)) continue;
       if (e.lower.indexOf(q) < 0) continue;
       if (++scanned > SUGGEST_SCAN_MAX * 8) break;
       keep(e);
@@ -1407,10 +1415,22 @@ function ruleDropBody(identity, drops) {
  */
 function adultGate(ctx, it) {
   if (!it) return null;
-  const open = Boolean((ctx.prefs && ctx.prefs.xxxEnabled) || (ctx.profile && ctx.profile.xxxEnabled));
-  if (!open && Number(ratings.know(String(it.identity), it).tier) === 3) return null;
+  if (!ctx.prefs.xxxEnabled && hiddenIdentity(ctx.profile, it.identity, it)) return null;
   return ctx.store.progressFor(ctx.profile.id, it.identity);
 }
+// Legacy history and list entries may only carry an identity. Reuse the catalog's maturity evidence.
+function hiddenIdentity(profile, identity, record) {
+  if (prefs.resolve(profile).xxxEnabled) return false;
+  const item = itemCache.get(String(identity)) || { ...record, identity: String(identity) };
+  const rating = ratings.know(String(identity), item, { recordVote: false });
+  return Number(record?.tier) === 3 || rating.tier === 3
+    || (profile.kind === 'kids' && (rating.minAge > maturityRule.ceilingOf(profile)
+      || (rating.defaulted && !rating.inferred && item.type !== 'channel')));
+}
+function visibleList(profile) {
+  return store.myListIds(profile.id, 400).filter((id) => !hiddenIdentity(profile, id));
+}
+
 
 async function pipeline(items, ctx, drops, { prewarm = true, manageLive = false } = {}) {
   const deduped = merge.dedupe(items, registry.priorities);
@@ -1419,6 +1439,8 @@ async function pipeline(items, ctx, drops, { prewarm = true, manageLive = false 
   if (prewarm) warmStreams(deduped.slice(0, addons.limits.WARM_STREAMS).map((it) => it.identity));
   const kept = [];
   for (const start of deduped) {
+    const remembered = itemCache.get(String(start.identity));
+    if (remembered?._adultContent || Number(remembered?.tier) === 3) start._adultContent = true;
     if ((start.type === 'channel' || start.live) && !liveRow.visibleChannel(start, ctx.profile, manageLive)) {
       if (drops) drops.push({ identity: start.identity, rule: 'live-lineup' });
       continue;
@@ -2150,7 +2172,7 @@ function localRoots() {
   const roots = [];
   for (const mod of Object.values(registry.byId || {})) {
     for (const dir of (mod && mod.rootDirs) || []) {
-      try { roots.push(fs.realpathSync(dir)); } catch (e) { /* a missing root grants nothing */ }
+      try { roots.push(fs.realpathSync.native(dir)); } catch (e) { /* a missing root grants nothing */ }
     }
   }
   return [...new Set(roots)];
@@ -2188,7 +2210,7 @@ async function resolveLocalMediaPath(target) {
   } catch (e) {
     return { status: 404, error: 'no such file' };
   }
-  const inside = localRoots().some((root) => real === root || real.startsWith(root + path.sep));
+  const inside = localRoots().some((root) => real === root || real.startsWith(root.endsWith(path.sep) ? root : root + path.sep));
   if (!inside) return { status: 403, error: 'this file is outside every media root' };
   let stat;
   try {
@@ -7547,7 +7569,7 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
   const gatewayCopy = out.mode === 'gateway' && out.torrent;
   const browserCopy = container === 'mp4' && !gatewayCopy && (!hubRelative || localInput)
     && out.kind !== 'hls' && canRemux
-    && (out.needsTranscode || needsBrowserContainer);
+    && (out.needsTranscode || needsBrowserContainer || opts.seekUnindexed === true);
   // Media3's HLS MPEG-TS extractor exposes only the first PID of each codec. Remux an alternate
   // same-codec track so the TV decoder receives the language it has been asked to play.
   const firstOfCodec = chosenAudio && out.audioTracks.find((track) => track.codec === chosenAudio.codec);
@@ -8771,6 +8793,7 @@ async function handle(req, res) {
       const arranged = arrangeHome(filled);
       await taste.decorate(ctx, arranged.flatMap((r) => r.items));
       return send(res, 200, {
+        xxxEnabled: ctx.prefs.xxxEnabled,
         rows: arranged.map(({ previewLimit, ...row }) => ({ ...row, items: shelfItems(row.items) })),
       });
     }
@@ -8894,6 +8917,7 @@ async function handle(req, res) {
         : row.title;
       return send(res, 200, {
         id: row.id, title, card: row.card, order: row.order, scope: row.scope || 'all',
+        xxxEnabled: ctx.prefs.xxxEnabled,
         items: shelfItems(items),
       });
     }
@@ -8957,6 +8981,7 @@ async function handle(req, res) {
           };
         };
       return send(res, 200, {
+        xxxEnabled: ctx.prefs.xxxEnabled,
         channels: items.map(projectChannel),
         ...(manage ? { editable: wall.map(projectChannel) } : {}),
         lineup: { only, order, hidden: hiddenLocal, groupsHidden },
@@ -8981,8 +9006,7 @@ async function handle(req, res) {
       const q = u.searchParams.get('q') || '';
       const profile = contentProfile(u.searchParams.get('profile') || u.searchParams.get('profileId'), res);
       if (!profile) return;
-      const allowAdult = Boolean(prefs.resolve(profile).xxxEnabled || profile.xxxEnabled);
-      return send(res, 200, suggestNames(q, allowAdult));
+      return send(res, 200, suggestNames(q, profile));
     }
 
     if (path === '/app/v1/search') {
@@ -8990,63 +9014,40 @@ async function handle(req, res) {
       const profile = contentProfile(u.searchParams.get('profile') || u.searchParams.get('profileId'), res);
       if (!profile) return;
       const ctx = makeCtx(profile, HEALTH_BUDGET_MS, req.headers['accept-language']);
+      const allowAdult = ctx.prefs.xxxEnabled;
+      if (!allowAdult && ratings.isAdultQuery(q)) return send(res, 200, { q, items: [] });
       // Two sources of answers, one pipeline: what the hub already carries (instant, offline) and any
       // addon whose catalog declares a search extra. Both then pass the same profile rules.
-      const all = searchLibrary(await ctx.library(), q, ctx.prefs, ctx.languageHeader);
-      // Adult profiles that switched the shelf on must be able to FIND adult content: tube addons
-      // commonly publish no `search` extra and no genre tags, so neither the title filter nor the
-      // genre filter can ever reach them. When the query itself is adult intent AND the profile
-      // allows adults, seed the search with the first page of each adult addon's own catalog — the
-      // same curated order the rows show — and let the tier ceiling gate everyone else.
-      const allowAdultSeed = ratings.isAdultQuery(q)
-        && Boolean(((ctx.prefs && ctx.prefs.xxxEnabled) || (profile && profile.xxxEnabled)));
-      let seeded = 0;
-      for (const p of registry.providers) {
-        if (typeof p.catalog !== 'function') continue;
-        let cats = [];
-        try {
-          cats = (typeof p.catalogs === 'function' ? await p.catalogs() : []) || [];
-        } catch (e) { log('SEARCH CATALOGS FAIL', p.id, e && e.message); }
-        // An addon can declare its adultness in its own manifest instead of relying on its id
-        // spelling: behaviorHints.adult seeds the same way an id that names itself does.
-        const adultProvider = ADULT_PROVIDER_ID.test(String(p.id || ''))
-          || Boolean(p.legacy && p.legacy.manifest && p.legacy.manifest.behaviorHints
-            && p.legacy.manifest.behaviorHints.adult);
-        for (const c of cats) {
-          if ((c.extra || []).includes('search')) {
-            all.push(...(await ctx.catalog(p.id, c.id, { search: q }, SEARCH_BUDGET_MS)));
-            continue;
-          }
-          if (allowAdultSeed && adultProvider && seeded < 48) {
-            const page = (await ctx.catalog(p.id, c.id).catch(() => [])) || [];
-            const take = page.slice(0, 12);
-            all.push(...take);
-            seeded += take.length;
-          }
-        }
-      }
-      const seenIds = new Set();
-      const candidates = all.filter((it) => it && it.identity
-        && (seenIds.has(it.identity) ? false : (seenIds.add(it.identity), true)));
-      // An adult-intent query gates the WHOLE result set, not merely the tiles that carry an adult
-      // label of their own: tag every candidate so the heuristic floors it to tier 3 and the
-      // profile's existing xxxEnabled ceiling drops what the viewer has not allowed. Underscore
-      // fields never reach the wire (scrub), so this only lives as far as the rating step.
-      if (ratings.isAdultQuery(q)) for (const it of candidates) it._queryAdult = true;
-      // generalItems('search',…) hard-drops every tier-3 tile, which silenced adult content for the
-      // very profiles that switched it on: the pipeline rules already gate tier 3 by the profile
-      // ceiling, so search only repeats that gate here and keeps tier-3 for adult-enabled profiles.
-      const adultVisible = Boolean(((ctx.prefs && ctx.prefs.xxxEnabled) || (profile && profile.xxxEnabled)));
+      const local = ctx.library().then(items => searchLibrary(items, q, ctx.prefs, ctx.languageHeader));
+      const pages = registry.providers.map(async (provider) => {
+        if (typeof provider.catalog !== 'function') return [];
+        const adult = ADULT_PROVIDER_ID.test(String(provider.id || ''))
+          || provider.legacy?.manifest?.behaviorHints?.adult === true;
+        if (adult && !allowAdult) return [];
+        const catalogs = await withBudget(Promise.resolve().then(() => provider.catalogs?.()), CATALOG_BUDGET_MS, [], 'search catalogs');
+        return Promise.all((catalogs || []).map(async catalog => {
+          const searchable = (catalog.extra || []).includes('search');
+          if (!searchable && !(adult && ratings.isAdultQuery(q))) return { items: [] };
+          const found = await ctx.catalog(provider.id, catalog.id, searchable ? { search: q } : {}, SEARCH_BUDGET_MS);
+          const items = Array.isArray(found) ? (adult ? found.map(it => ({ ...it, _adultContent: true })) : found) : [];
+          return searchable ? { items } : { seed: true, items: items.slice(0, 12) };
+        }));
+      });
+      const [matches, providers] = await Promise.all([local, Promise.all(pages)]);
+      const results = providers.flat();
+      const seeds = results.filter(page => page.seed).flatMap(page => page.items).slice(0, 48);
+      const candidates = [...matches, ...results.filter(page => !page.seed).flatMap(page => page.items), ...seeds];
       const kept = await pipeline(candidates, ctx);
-      const items = (adultVisible ? kept : kept.filter((it) => Number(it && it.tier) !== 3))
-        .slice(0, SEARCH_MAX);
+      const items = kept.slice(0, SEARCH_MAX);
       // A search hit the viewer can see is a tile the next tap will ask for by identity. If search
       // results are the one place the tile cache was not filled, a first tap on a fresh result is
       // cold: the addon meta has to beat the route budget from scratch, and "not found" appears
       // where a result card was on screen a second ago.
       rememberItems(items);
       await taste.decorate(ctx, items);
-      return send(res, 200, { q, items: shelfItems(items) });
+      const viewer = store.profileById(profile.id);
+      const visible = viewer ? items.filter(it => !hiddenIdentity(viewer, it.identity, it)) : [];
+      return send(res, 200, { q, items: shelfItems(visible) });
     }
 
     if (path === '/app/v1/genre') {
@@ -9867,11 +9868,8 @@ async function handle(req, res) {
       // the stored records are deleted, so no row, resume chip or history list can bring one back
       // while the switch stays off. Turning it on again starts that history clean, which is the
       // promise the switch makes to the person who tightens it.
-      if (patchPrefs.xxxEnabled === false && previous.xxxEnabled === true) {
-        const removed = store.purgeProgress(current.id, (identity) => {
-          const known = ratings.know(String(identity), itemCache.get(String(identity)) || { identity: String(identity) });
-          return Number(known && known.tier) === 3;
-        });
+      if (patchPrefs.xxxEnabled === false) {
+        const removed = store.purgeProgress(current.id, (identity, record) => hiddenIdentity(saved, identity, record));
         if (removed) log('PREFS ADULT PURGE', current.id, removed + ' records');
       }
       return send(res, 200, {
@@ -9981,7 +9979,7 @@ async function handle(req, res) {
       if (!profile) return;
       const picked = await pickAndPlay(body.identity, profile,
         body.source || (body.provider ? { provider: body.provider } : null), body.type,
-        { exclude: body.exclude, reprobe: body.reprobe !== false, clientOrigin: origin(req),
+        { exclude: body.exclude, reprobe: body.reprobe !== false, clientOrigin: origin(req), seekUnindexed: body.seekUnindexed === true,
           season: body.season, episode: body.episode,
           container: body.container, nativeHls: body.nativeHls === true,
           audio: body.audio, sub: body.sub, audioMix: body.audioMix,
@@ -10008,6 +10006,7 @@ async function handle(req, res) {
       const profile = contentProfile(u.searchParams.get('profile') || u.searchParams.get('profileId'), res);
       if (!profile) return;
       const entry = store.progressFor(profile.id, identity);
+      if (hiddenIdentity(profile, identity, entry)) return send(res, 200, { ok: true, identity, progress: null });
       return send(res, 200, { ok: true, identity, progress: entry });
     }
 
@@ -10029,7 +10028,7 @@ async function handle(req, res) {
         return send(res, 403, { error: 'not stored: the adult switch is off for this profile', identity: body.identity, tier: 3 });
       }
       if (item && !itemCache.has(String(body.identity))) rememberItems([item]);
-      const progress = store.setProgress(profile.id, body.identity, body);
+      const progress = store.setProgress(profile.id, body.identity, { ...body, tier: known.tier });
       // The answer carries what the hub is doing with the bytes of the film this profile is watching:
       // the rate the swarm is really delivering against the bitrate the copy needs, and how many seconds
       // of picture are sitting in RAM in front of the screen. A client that asks every
@@ -10090,24 +10089,31 @@ async function handle(req, res) {
     // My List, on the hub: the living room's list IS the bedroom's list and the browser's list.
     // GET answers the whole array (the app caches it per profile), POST adds or removes.
     if (path === '/app/v1/list' && req.method === 'GET') {
-      const who = u.searchParams.get('profile') || u.searchParams.get('profileId') || 'default';
-      return send(res, 200, { profile: who, ids: store.myListIds(who, 400) });
+      const profile = contentProfile(u.searchParams.get('profile') || u.searchParams.get('profileId'), res);
+      if (!profile) return;
+      return send(res, 200, { profile: profile.id, ids: visibleList(profile) });
     }
     if (path === '/app/v1/list' && req.method === 'POST') {
       const body = await readBody(req);
       if (!body || !body.identity) return send(res, 400, { error: 'identity required' });
-      const who = body.profile || body.profileId || 'default';
+      const profile = contentProfile(body.profile || body.profileId, res);
+      if (!profile) return;
+      const who = profile.id;
       const on = body.add === undefined ? !store.inList(who, body.identity) : Boolean(body.add);
+      if (on && hiddenIdentity(profile, body.identity, body)) return send(res, 403, { error: 'Title unavailable for this profile' });
       if (on) store.listAdd(who, body.identity); else store.listRemove(who, body.identity);
       return send(res, 200, { ok: true, identity: body.identity, inList: on,
-        ids: store.myListIds(who, 400) });
+        ids: visibleList(profile) });
     }
 
     // Reactions and seen state, per profile. "Like"/"love" feed the taste fingerprint; "dislike"
     // subtracts; "seen" keeps a watched title out of the mood board while it stays on My List.
     if (path === '/app/v1/reaction' && req.method === 'GET') {
       const who = u.searchParams.get('profile') || u.searchParams.get('profileId') || 'default';
-      return send(res, 200, { profile: who, reactions: store.reactionsFor(who) });
+      const profile = contentProfile(who, res);
+      if (!profile) return;
+      const reactions = Object.fromEntries(Object.entries(store.reactionsFor(who)).filter(([id]) => !hiddenIdentity(profile, id)));
+      return send(res, 200, { profile: profile.id, reactions });
     }
     if (path === '/app/v1/reaction' && req.method === 'POST') {
       const body = await readBody(req);

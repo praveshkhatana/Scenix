@@ -158,7 +158,8 @@ class LocalServer private constructor(
             path.startsWith("/app/v1/row/") -> {
                 // Unwrapped, exactly as a hub answers one row: `{id, title, card, items}`.
                 val rowId = decode(path.removePrefix("/app/v1/row/"))
-                val row = hub.rowJson(rowId, profileId)
+                val adultAccess = hub.adultContentEnabled(profileId)
+                val row = hub.rowJson(rowId, profileId)?.put("xxxEnabled", adultAccess)
                 if (row == null) res.json(404, JSONObject().put("error", "no such row").put("rowId", rowId))
                 else res.json(200, row)
             }
@@ -200,8 +201,10 @@ class LocalServer private constructor(
                 else res.json(200, shelf)
             }
 
-            path == "/app/v1/live/channels" && method == "GET" ->
-                res.json(200, hub.liveChannelsJson(profileId, query["manage"] == "1"))
+            path == "/app/v1/live/channels" && method == "GET" -> {
+                val adultAccess = hub.adultContentEnabled(profileId)
+                res.json(200, hub.liveChannelsJson(profileId, query["manage"] == "1").put("xxxEnabled", adultAccess))
+            }
 
             path == "/app/v1/community-addon-directory" && method == "GET" ->
                 res.json(200, hub.communityDirectoryJson(query["type"], query["q"]))
@@ -256,7 +259,12 @@ class LocalServer private constructor(
                 }
             }
 
-            path == "/app/v1/progress" -> {
+            path == "/app/v1/progress" && method == "GET" -> {
+                val identity = query["identity"].orEmpty()
+                if (identity.isBlank()) res.json(400, JSONObject().put("error", "identity required"))
+                else res.json(200, hub.readProgressJson(profileId, identity))
+            }
+            path == "/app/v1/progress" && method == "POST" -> {
                 val o = parse(body)
                 if (o == null) res.json(400, JSONObject().put("error", "body must be JSON"))
                 else res.json(200, hub.progressJson(o))

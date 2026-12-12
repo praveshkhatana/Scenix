@@ -1919,6 +1919,7 @@ class DetailActivity : Activity() {
                 .putExtra(PlayerActivity.EXTRA_SEASON, season)
                 .putExtra(PlayerActivity.EXTRA_EPISODE, episode)
                 .putExtra(PlayerActivity.EXTRA_POSITION_MS, position)
+                .putExtra(PlayerActivity.EXTRA_FROM_START, fromStart)
                 .putExtra(PlayerActivity.EXTRA_MATURITY, s(record, "maturity", ""))
                 .putExtra(PlayerActivity.EXTRA_POSTER, s(record, "poster", ""))
                 .putExtra(PlayerActivity.EXTRA_BACKDROP, s(record, "backdrop", ""))

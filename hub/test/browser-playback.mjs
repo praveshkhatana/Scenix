@@ -21,8 +21,8 @@ try {
       '-f', 'lavfi', '-i', audio, '-t', '3', '-c:v', videoCodec, '-c:a', audioCodec, join(tmp, name)]);
     assert.equal(made.status, 0, made.stderr?.toString());
   }
-  makeFixture('browser-fixture.ts', 'mpeg2video', 'mp2');
-  makeFixture('browser-fixture.mp4', 'libx264', 'aac');
+  makeFixture('browser-fixture-ts.ts', 'mpeg2video', 'mp2');
+  makeFixture('browser-fixture-mp4.mp4', 'libx264', 'aac');
 
   hub = await bootHub({
     label: 'browser playback',
@@ -38,6 +38,9 @@ try {
   const mp4 = await play('mp4', 'mp4');
   assert.equal(mp4.status, 200, mp4.text);
   assert.equal(mp4.json.remuxed, false, 'compatible MP4 plays directly');
+  const range = await fetch(mp4.json.url, { headers: { Range: 'bytes=0-15' } });
+  assert.equal(range.status, 206, 'a library file can be read from its registered media root');
+  assert.equal((await range.arrayBuffer()).byteLength, 16);
   const native = await play('ts', 'any');
   assert.equal(native.status, 200, native.text);
   assert.equal(native.json.remuxed, false, 'native TS is passed through');

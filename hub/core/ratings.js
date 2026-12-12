@@ -882,6 +882,8 @@ function heuristic(item, opts = {}) {
   // An adult search ("porn", "xxx") raises the floor for every result it returns, so the household switch
   // gates the whole result set — not only the items that happen to carry an adult label. The search route
   // sets this; a query that is not adult leaves it unset and this stays inert.
+  if (item._adultContent === true || item.adult === true || item.adultFlag === true || Number(item.tier) === 3)
+    return { ...TIER3, because: 'addon marked adult' };
   if (item._queryAdult === true) return { ...TIER3, because: 'an adult search' };
   const addonsMarked = Array.isArray(opts.adultAddons) ? opts.adultAddons : [];
   const from = Array.isArray(item._addons) ? item._addons : [];
@@ -889,14 +891,15 @@ function heuristic(item, opts = {}) {
   // names itself porn-tube / pornodb / xxx / hentai, and that label beats any genre list. Scanning the source
   // (not only the title) stops an obviously-adult catalogue from sliding down to the tier-2 floor that
   // ignores the household's xxxEnabled switch — the leak where porn shows in a profile that turned it off.
-  if (ADULT_WORDS.test(`${item.identity || ''} ${from.join(' ')}`)) {
+  if (ADULT_TOKEN_RE.test(String(item.identity || '').split(':')[0]) || from.some((id) => ADULT_TOKEN_RE.test(id))
+      || ADULT_WORDS.test(`${item.identity || ''} ${from.join(' ')}`)) {
     return { ...TIER3, because: 'an adult catalogue (source says so)' };
   }
   if (from.some((id) => addonsMarked.includes(id))) return { ...TIER3, because: 'addon marked adult' };
   const genres = Array.isArray(item.genres) ? item.genres : [];
   if (adultGenreHit(genres)) return { ...TIER3, because: 'genre says adult' };
   if (genres.some((g) => PRIVATE_DIR.test(String(g)))) return { ...TIER3, because: 'a private folder in media/' };
-  const text = `${item.title || ''} ${item.description || ''}`;
+  const text = `${item.title || ''} ${item.description || item.overview || ''}`;
   if (ADULT_WORDS.test(text)) return { ...TIER3, because: 'the title says so' };
   const stated = ladderFor(item.maturity); // some addon does state a certificate: use it
   if (stated) return { tier: stated.tier, minAge: stated.minAge, because: 'certificate ' + stated.cert };
@@ -1000,14 +1003,18 @@ function know(identity, item, opts = {}) {
       from: 'provider namespace', defaulted: false, record: rec,
     };
   }
-  if (providerProved(ns)) {
+  const sharedId = ['imdb', 'tmdb', 'norm'].includes(ns);
+  if (!sharedId && providerProved(ns)) {
     return {
       tier: TIER3.tier, minAge: TIER3.minAge, maturity: (facts && facts.maturity) || null,
       from: 'provider catalogue proved adult', defaulted: false, record: rec,
     };
   }
   // Every other verdict votes for its publisher, so the learning above keeps feeding on real traffic.
-  const settle = (res) => { voteProvider(ns, res.tier === TIER3.tier); return res; };
+  const settle = (res) => { if (!sharedId && opts.recordVote !== false) voteProvider(ns, res.tier === TIER3.tier); return res; };
+  const h = heuristic(item, opts);
+  if (h?.tier === 3 && (h.because !== 'the title says so' || !facts || facts.unrated)) return settle({ tier: h.tier, minAge: h.minAge, maturity: facts?.maturity || null,
+    from: h.because, defaulted: false, record: rec });
   if (facts && !facts.unrated && facts.tier != null) {
     // A board answered. Strictest board wins, and nothing here guesses.
     return settle({
@@ -1015,7 +1022,6 @@ function know(identity, item, opts = {}) {
       from: 'ratings', defaulted: false, boards: facts.boards, record: rec,
     });
   }
-  const h = heuristic(item, opts);
   if (h) return settle({ tier: h.tier, minAge: h.minAge, maturity: (facts && facts.maturity) || null, from: h.because, defaulted: false, record: rec });
   const inf = inferTier(item);
   if (inf) {

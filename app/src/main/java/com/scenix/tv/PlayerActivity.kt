@@ -248,11 +248,13 @@ class PlayerActivity : Activity() {
     private var chromeUp = true
     private var captionFraction = 0.29f
     /** One pending remux re-open per seek gesture; a held key must not spawn a stream per repeat. */
-    private var remuxSeek: Runnable? = null
+    private var seekApplied = false
+    private var landingCheck: Runnable? = null
+    private var retriedLanding = false
     /** The target of a seek still waiting for its remux; repeated presses accumulate from it. */
     private var pendingSeekTarget = -1L
     /** Latest position a user seek has asked for; coalesced and applied after a quiet period. */
-    private var pendingUserSeekMs = -1L
+    private var seekGeneration = 0
     /** Runnable that applies the coalesced user seek once the quiet period elapses. */
     private var userSeekRunnable: Runnable? = null
     /** Why the last manual copy did not start; shown at the top of Quality until one does. */
@@ -422,7 +424,7 @@ class PlayerActivity : Activity() {
         }
         // Max of the committed intent and the live clock: during a stall the clock can still read 0
         // (a restart in flight), and restarting there would drop the viewer back to the beginning.
-        val pos = maxOf(lastIntentPositionMs, filmPosition(p))
+        val pos = playhead(p)
         // A freeze that began with a thin cushion is a copy losing the rate race, not a hiccup on a copy
         // that is keeping pace. The second twelve-second reload of the same starved stream is twelve more
         // seconds of loading card, so a copy that ran dry gets one retry before the viewer is moved.
@@ -629,7 +631,8 @@ class PlayerActivity : Activity() {
             showChromePreview()
             return
         }
-        open(spec, intent?.getLongExtra(EXTRA_POSITION_MS, 0L) ?: 0L)
+        open(spec, intent?.getLongExtra(EXTRA_POSITION_MS, 0L) ?: 0L,
+            resume = intent?.getBooleanExtra(EXTRA_FROM_START, false) != true)
         if (live || spec.type == "channel" || spec.type == "live") prefetchLiveChannels()
         ticker = object : Runnable {
             override fun run() {
@@ -668,8 +671,9 @@ class PlayerActivity : Activity() {
         statusClear?.let { handler.removeCallbacks(it) }
         handler.removeCallbacks(hideRunnable)
         userSeekRunnable?.let { handler.removeCallbacks(it) }
+        landingCheck?.let(handler::removeCallbacks)
         userSeekRunnable = null
-        pendingUserSeekMs = -1L
+        seekGeneration++
         // A suggestion query still in flight belongs to a screen that no longer exists; the generation
         // bump makes its answer discard itself instead of painting tiles on a finished activity.
         resetTubeNextRail()
@@ -1229,7 +1233,7 @@ class PlayerActivity : Activity() {
         return answer.substring(expected.length + 1).trim().isNotEmpty()
     }
 
-    private fun open(spec: PlaySpec, positionMs: Long) {
+    private fun open(spec: PlaySpec, positionMs: Long, resume: Boolean = true) {
         saveProgress(force = true)
         // End the old picture NOW. Leaving the previous episode decoding means its sound plays under
         // "Preparing this copy…", and its STATE_READY keeps pictureLive() true — so when the NEW title
@@ -1238,6 +1242,17 @@ class PlayerActivity : Activity() {
         player?.let {
             try { it.stop(); it.clearMediaItems() } catch (e: Exception) { /* already gone */ }
         }
+        requestGen++
+        seekGeneration++
+        landingCheck?.let(handler::removeCallbacks)
+        landingCheck = null
+        retriedLanding = false
+        userSeekRunnable?.let(handler::removeCallbacks)
+        userSeekRunnable = null
+        pendingSeekTarget = -1L
+        seekApplied = false
+        lastIntentPositionMs = positionMs.coerceAtLeast(0)
+        loadedSpec = null
         this.spec = spec
         answer = null
         live = spec.type == "channel" || spec.type == "live"
@@ -1307,8 +1322,14 @@ class PlayerActivity : Activity() {
         loadAudioPreference()
         // A launch path that arrives with no playhead asks the hub once per identity for the position
         // it already holds, so a resume a list forgot still starts where the household left off.
-        if (positionMs <= 0L && resumeEligible(spec)) {
-            seedResume(spec) { seed -> resolvePlay(spec, seed, WARM_TRIES, null, cause = "play") }
+        if (resume && positionMs <= 0L && resumeEligible(spec)) {
+            val generation = requestGen
+            seedResume(spec) { seed ->
+                if (generation == requestGen && !isFinishing && !isDestroyed) {
+                    lastIntentPositionMs = seed
+                    resolvePlay(spec, seed, WARM_TRIES, null, cause = "play")
+                }
+            }
         } else {
             resolvePlay(spec, positionMs, WARM_TRIES, null, cause = "play")
         }
@@ -1316,12 +1337,6 @@ class PlayerActivity : Activity() {
     }
 
     // ---- resume seed (the position the hub already holds, read once per identity) ---------------
-
-    /** Positions fetched for identities this screen already asked about; a press never pays twice. */
-    private val resumeSeeds = mutableMapOf<String, Long>()
-
-    /** Presses waiting on the one in-flight read for each identity. */
-    private val resumeWaiters = mutableMapOf<String, ArrayList<(Long) -> Unit>>()
 
     /** Channels and live planes carry their own position story; only movies and series ask the hub. */
     private fun resumeEligible(s: PlaySpec): Boolean =
@@ -1333,28 +1348,12 @@ class PlayerActivity : Activity() {
      * continues silently: the seed is a courtesy, never a gate.
      */
     private fun seedResume(s: PlaySpec, onSeed: (Long) -> Unit) {
-        val identity = s.identity
-        if (identity.isBlank()) {
-            onSeed(0L)
-            return
-        }
-        resumeSeeds[identity]?.let { onSeed(it); return }
-        val waiters = resumeWaiters.getOrPut(identity) { ArrayList() }
-        waiters.add(onSeed)
-        if (waiters.size > 1) return
-        api.fetchProgress(profileId, identity) { root, error ->
-            var seed = 0L
+        api.fetchProgress(profileId, s.identity) { root, _ ->
             val progress = root?.optJSONObject("progress")
-            if (error == null && root?.optBoolean("ok") == true && progress != null) {
-                val stored = progress.optLong("positionMs", 0L)
-                // A series resume is only truthful for the episode it was saved against; an entry
-                // with no episode field answers for whatever book it stands in, and is trusted.
-                val episodeMatches = s.type != "series" || progress.isNull("episode") ||
-                    (s.episode > 0 && progress.optInt("episode") == s.episode)
-                if (stored > 0L && episodeMatches) seed = stored
-            }
-            resumeSeeds[identity] = seed
-            (resumeWaiters.remove(identity) ?: arrayListOf()).forEach { it(seed) }
+            val saved = progress?.optJSONObject("episode")
+            val sameEpisode = s.type != "series" || (s.season > 0 && s.episode > 0 &&
+                saved?.optInt("season") == s.season && saved.optInt("episode") == s.episode)
+            onSeed(if (sameEpisode) progress?.optLong("positionMs")?.coerceAtLeast(0L) ?: 0L else 0L)
         }
     }
 
@@ -1817,7 +1816,7 @@ class PlayerActivity : Activity() {
     /** Reopen the requested level at the current playhead, with the rendered copy ready to resume. */
     private fun chooseTubeRung(id: String) {
         val spec = spec ?: return
-        val pos = maxOf(lastIntentPositionMs, player?.let { filmPosition(it) } ?: 0L)
+        val pos = playhead()
         tubeRescue = tubeRendered ?: tubeRescue
         tube.preferredQuality = if (id.equals("auto", true)) null else id
         failovers = 0
@@ -2488,8 +2487,20 @@ class PlayerActivity : Activity() {
     }
 
     /** The answer is good: turn it into a MediaItem and start. Used for play, switch and retry. */
-    private fun start(reply: JSONObject, positionMs: Long, playWhenReady: Boolean) {
-        pendingSeekTarget = -1L
+    private fun start(source: JSONObject, positionMs: Long, playWhenReady: Boolean) {
+        val intended = pendingSeekTarget.takeIf { it >= 0 } ?: positionMs.coerceAtLeast(0)
+        val uri = Uri.parse(str(source, "url"))
+        val reply = if (uri.path == "/app/v1/remux" && source.optJSONObject("remux")?.optLong("startMs") != intended) {
+            val builder = uri.buildUpon().clearQuery()
+            for (key in uri.queryParameterNames) if (key != "start") {
+                for (value in uri.getQueryParameters(key)) builder.appendQueryParameter(key, value)
+            }
+            JSONObject(source.toString()).apply {
+                put("url", builder.appendQueryParameter("start", intended.toString()).build().toString())
+                put("remux", (optJSONObject("remux") ?: JSONObject()).put("startMs", intended))
+            }
+        } else source
+        seekApplied = false
         bufferingSince = 0L
         ranDry = false
         lastLiveCushionMs = -1L
@@ -2502,7 +2513,7 @@ class PlayerActivity : Activity() {
         // figure (the player clock reads 0 before its first frame); [lastIntentPositionMs] is the
         // floor the capped start below is measured against, so a restart never falls behind the
         // viewer's last committed playhead.
-        lastIntentPositionMs = positionMs.coerceAtLeast(0L)
+        lastIntentPositionMs = intended
         firstByteNeedMbps = com.scenix.tv.core.StallBudget.needOf(str(reply, "url"))
             ?: reply.optJSONObject("prebuffer")?.optDouble("neededMbps")?.takeIf { it > 0.0 }
         firstByteDeadlineMs = com.scenix.tv.core.StallBudget.firstByteMs(firstByteNeedMbps)
@@ -2767,9 +2778,9 @@ class PlayerActivity : Activity() {
         // A resume point at or past the end of the copy (progress written from a longer alternate cut)
         // must not land the first frame inside STATE_ENDED and fire the next-episode countdown on a
         // "resume" nobody watched.
-        val startAt = maxOf(positionMs, lastIntentPositionMs)
-        val capped = if (durationMs > 0 && startAt >= durationMs - 10_000)
-            (durationMs - 20_000).coerceAtLeast(0L) else startAt
+        val capped = if (statedDurationMs > 0) lastIntentPositionMs.coerceAtMost(statedDurationMs - 1)
+            else lastIntentPositionMs
+        pendingSeekTarget = if (!live && capped > 0L) capped else -1L
         val mediaStart = if (live) C.TIME_UNSET
             else (capped - timelineOffsetMs).coerceAtLeast(0L)
         if (textTrackBlocked) {
@@ -2799,6 +2810,7 @@ class PlayerActivity : Activity() {
         tubeRendered = null
         tubeRenderedHeight = 0
         attachItem(p, item, reply, mediaStart)
+        seekApplied = true
         // The copy is attached now, so this is the press the first frame will belong to.
         pictureShownCause = pictureAskedCause
         // A source switch, an episode roll and a failover all reuse the same ExoPlayer; re-asserting
@@ -3206,7 +3218,7 @@ class PlayerActivity : Activity() {
     private fun reloadWithSubs(subId: String) {
         val reply = answer ?: return
         val p = player ?: return
-        val pos = maxOf(lastIntentPositionMs, filmPosition(p))
+        val pos = playhead(p)
         val playing = p.playWhenReady
         pendingSub = subId
         pendingAudio = selectedAudioId
@@ -3312,7 +3324,7 @@ class PlayerActivity : Activity() {
                 b.clearOverridesOfType(C.TRACK_TYPE_TEXT)
                 p.trackSelectionParameters = b.build()
                 pendingSub = null
-                val pos = maxOf(lastIntentPositionMs, filmPosition(p))
+                val pos = playhead(p)
                 sameCopyRetries++
                 quietOrCenter("Subtitles are broken in this copy — playing without them…")
                 val gen = requestGen
@@ -3342,7 +3354,7 @@ class PlayerActivity : Activity() {
                 selectedAudioId = alt
                 pendingAudio = alt
                 audioApplied = false
-                val pos = maxOf(lastIntentPositionMs, player?.let { filmPosition(it) } ?: 0L)
+                val pos = playhead()
                 quietOrCenter("This copy's " + codecName(codec).ifBlank { "audio" }
                     + " won't play here — switching audio track…")
                 val gen = requestGen
@@ -3356,7 +3368,7 @@ class PlayerActivity : Activity() {
         }
         val waiting = name.contains("TIMEOUT") || name.contains("IO_NETWORK") ||
             name.contains("IO_UNSPECIFIED") || name.contains("BEHIND_LIVE_WINDOW")
-        val pos = maxOf(lastIntentPositionMs, player?.let { filmPosition(it) } ?: 0L)
+        val pos = playhead()
         if (waiting && sameCopyRetries < 2 && tubeRescue == null) {
             // A cold copy is not a broken file. Two silent reloads at the same playhead, with a little
             // more room each time, are cheaper than throwing away a copy that is still filling.
@@ -3391,7 +3403,7 @@ class PlayerActivity : Activity() {
         // copy button clears the flag when they want the hub to choose.
         if (strictSource && !live) {
             showError(
-                "The copy you picked is not starting. Try again, pick another copy in Quality, or press Next copy to let the hub choose.",
+                "The copy you picked is not starting. Try again, pick another copy in Quality, or choose Use Auto.",
                 "That copy isn't starting",
             )
             return
@@ -3446,8 +3458,7 @@ class PlayerActivity : Activity() {
         failovers++
         clearError()
         quietOrCenter("Trying another copy…")
-        val pos = maxOf(lastIntentPositionMs,
-            if (positionMs > 0L) positionMs else player?.let { filmPosition(it) } ?: 0L)
+        val pos = pendingSeekTarget.takeIf { it >= 0L } ?: positionMs.takeIf { it > 0L } ?: playhead()
         askSwitch(bodyFor(spec, pos, chosen, exclude), pos,
             playWhenReady = true, warmTries = 4, automatic = true, cause = "source")
         return true
@@ -3464,7 +3475,7 @@ class PlayerActivity : Activity() {
         // "Next copy") ends here. A ScenixTube clip must never spend that press on the hub: its next copy
         // is the next entry of the ladder this screen resolved, at the playhead the viewer is on.
         if (tubeVideoId.isNotBlank()) {
-            val pos = maxOf(lastIntentPositionMs, player?.let { filmPosition(it) } ?: 0L)
+            val pos = playhead()
             if (openNextTubeCopy(pos, if (preferLower) "this copy is falling behind" else "this copy failed")) {
                 return
             }
@@ -3479,12 +3490,12 @@ class PlayerActivity : Activity() {
         // the honest "it cannot" branch; its Next copy button deliberately clears the strict flag.
         if (strictSource && !live) {
             showError(
-                "The copy you picked is not starting. Pick another copy in Quality, or press Next copy to let the hub choose.",
+                "The copy you picked is not starting. Pick another copy in Quality, or choose Use Auto.",
                 "That copy isn't starting",
             )
             return
         }
-        val pos = maxOf(lastIntentPositionMs, player?.let { filmPosition(it) } ?: 0L)
+        val pos = playhead()
         // A stalled copy never raised an ExoPlayer error, but this screen HAS tried it: record it, or
         // the switch below asks the hub for the same top-ranked copy, stalls again, and the cycle
         // spends the whole episode — this path never consulted MAX_FAILOVERS at all.
@@ -3617,6 +3628,10 @@ class PlayerActivity : Activity() {
                             reply = reply,
                         )
                     }
+                } else if (quiet && pendingSeekTarget >= 0) {
+                    pendingSourceKey = ""
+                    player?.pause()
+                    showError("This copy could not open at the selected time. Choose Use Auto to try another copy.", "Unable to seek on this copy")
                 } else {
                     val staying = currentSourceLabel.ifBlank { "the current copy" }
                     val why = humaniseError(str(reply, "error"))
@@ -3634,7 +3649,9 @@ class PlayerActivity : Activity() {
             val pickedKey = picked?.let { sourceKey(it) }.orEmpty()
             val wantedKey = pendingSourceKey
             pendingSourceKey = ""
-            start(reply, positionMs, playWhenReady)
+            val keepClock = cause == "quality" && pictureLive()
+            val resumeAt = if (keepClock) playhead() else positionMs
+            start(reply, resumeAt, if (keepClock) player?.playWhenReady ?: playWhenReady else playWhenReady)
             if (automatic) {
                 // "Auto" means the hub owns the copy again; no manual checkmark should sit on the
                 // row it happened to choose this time.
@@ -4016,6 +4033,20 @@ class PlayerActivity : Activity() {
             override fun onSheetClosed(kind: SheetKind?) = armHide()
         })
         transport.mount(titleRow, transportRow())
+        seekLine.setOnTouchListener { view, event ->
+            val duration = player?.let(::fullDuration) ?: 0L
+            if (live || duration <= 0L || view.width == 0) return@setOnTouchListener false
+            when (event.actionMasked) {
+                android.view.MotionEvent.ACTION_DOWN, android.view.MotionEvent.ACTION_MOVE,
+                android.view.MotionEvent.ACTION_UP -> {
+                    val ratio = (event.x / view.width).coerceIn(0f, 1f)
+                    seekToFilm((ratio * duration).toLong(), event.actionMasked == android.view.MotionEvent.ACTION_UP)
+                    true
+                }
+                android.view.MotionEvent.ACTION_CANCEL -> { seekToFilm(playhead()); true }
+                else -> false
+            }
+        }
         overlay.addView(transport.view, FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
         ).apply { gravity = Gravity.BOTTOM })
@@ -4459,7 +4490,7 @@ class PlayerActivity : Activity() {
 
     private fun reloadAudio(mix: Boolean, language: String? = null, from: String? = null) {
         val spec = spec ?: return
-        val pos = maxOf(lastIntentPositionMs, player?.let { filmPosition(it) } ?: 0L)
+        val pos = playhead()
         mixDisabled = !mix
         audioChosen = false
         selectedAudioId = null
@@ -4991,7 +5022,7 @@ class PlayerActivity : Activity() {
         val currentKey = answer?.optJSONObject("picked")?.let { sourceKey(it) }.orEmpty()
         if (sourceFailureNote.isNotBlank()) parent.addView(noteRow(sourceFailureNote))
         val others = sourceCatalog.values.toList()
-        val automatic = chosenSourceKey.isEmpty()
+        val automatic = !strictSource
         if (rungs.isNotEmpty()) {
             val current = if (forcedRungHeight > 0) forcedRungHeight else selectedVideoHeight()
             parent.addView(menuRow("Auto", "follow the link", forcedRungHeight == 0) {
@@ -5007,7 +5038,7 @@ class PlayerActivity : Activity() {
             if (others.isNotEmpty()) parent.addView(noteRow("Other copies"))
         } else {
             parent.addView(menuRow("Auto", "best copy the hub can feed", automatic) {
-                switchTo(null)
+                if (automatic) closeMenu() else switchTo(null)
             })
         }
         if (rungs.isNotEmpty() && others.isNotEmpty()) {
@@ -5037,7 +5068,7 @@ class PlayerActivity : Activity() {
             val note = (if (hint.isNotBlank()) "$hint · " else "") +
                 (if (unsupported) "not on this TV · " else "") + sourceNote(src) + playNote
             parent.addView(menuRow(sourceWords(src), withPeerCount(note, peerCount(src)), picked, enabled = !unsupported) {
-                switchTo(src)
+                if (key == currentKey && strictSource) closeMenu() else switchTo(src)
             })
         }
         if (others.isEmpty() && rungs.isEmpty()) {
@@ -5562,7 +5593,7 @@ class PlayerActivity : Activity() {
     private fun switchTo(src: JSONObject?, atMs: Long = -1L, quiet: Boolean = false) {
         val spec = spec ?: return
         val pos = if (atMs >= 0L) atMs
-            else maxOf(lastIntentPositionMs, player?.let { filmPosition(it) } ?: 0L)
+            else playhead()
         val playing = player?.playWhenReady ?: true
         pendingSourceKey = src?.let { sourceKey(it) } ?: ""
         closeMenu()
@@ -5574,11 +5605,17 @@ class PlayerActivity : Activity() {
                 .put("provider", str(it, "provider"))
         }
         // A null source is the viewer asking the hub to choose again, not naming a copy.
-        val manualPick = src != null
+        val manualPick = if (quiet) strictSource else src != null
+        src?.let { exclude.remove(playbackSourceKey(it)) }
         if (!quiet) showCenter(if (manualPick) "Switching copy…" else "Letting the hub choose…", true)
+        val body = bodyFor(spec, pos, source, exclude).put("reprobe", false)
+        if (quiet && !isRemuxed() && (retriedLanding || player?.isCurrentMediaItemSeekable == false)) {
+            body.put("container", "mp4").put("seekUnindexed", true)
+        }
         askSwitch(
-            bodyFor(spec, pos, source, exclude), pos,
-            playWhenReady = playing, warmTries = 5, automatic = !manualPick, quiet = quiet, cause = "source",
+            body, pos,
+            playWhenReady = playing, warmTries = 5, automatic = !manualPick, quiet = quiet,
+            cause = if (quiet) "seek" else "quality",
         )
     }
 
@@ -5589,10 +5626,7 @@ class PlayerActivity : Activity() {
     private fun togglePlay() {
         val p = player ?: return
         if (p.playbackState == Player.STATE_ENDED) {
-            // One-shot reset on replay: the state machine guarantees exactly one transition from
-            // ENDED, so a coalescer is unnecessary here and the direct seek is clearer.
-            p.seekTo(0)
-            lastIntentPositionMs = 0L
+            seekToFilm(0)
             p.playWhenReady = true
             hideNextCard()
             hideUndo()
@@ -5739,66 +5773,56 @@ class PlayerActivity : Activity() {
     private fun volumeWords(): String =
         if (muted || volume <= 0.001f) "Muted" else "Volume ${Math.round(volume * 100f)}%"
 
-    /**
-     * Coalesce a user-initiated seek: store the newest target, supersede any pending one, and apply
-     * the latest position after a short quiet period (350 ms). Rapid repeated seeks — remote
-     * fast-forward/rewind holds, scrubber drags, intro/ad skips — therefore reach the player once,
-     * at the latest requested position, rather than stacking overlapping re-buffers and stalls.
-     */
-    private fun requestSeek(positionMs: Long) {
-        pendingUserSeekMs = positionMs
-        userSeekRunnable?.let { handler.removeCallbacks(it) }
-        val run = Runnable {
-            userSeekRunnable = null
-            val pos = pendingUserSeekMs
-            pendingUserSeekMs = -1L
-            val p = player ?: return@Runnable
-            if (isFinishing || isDestroyed) return@Runnable
-            p.seekTo(pos)
-            // The committed target is banked in film time ([pos] arrives as media time); it protects
-            // the position through any restart that races this seek.
-            lastIntentPositionMs = (pos + timelineOffsetMs).coerceAtLeast(0L)
-            updatePosition()
-        }
-        userSeekRunnable = run
-        handler.postDelayed(run, 350L)
+    /** Film position to display and save while a new seek is landing. */
+    private fun playhead(p: Player? = player): Long {
+        if (pendingSeekTarget >= 0) return pendingSeekTarget
+        return if (p != null && p.playbackState == Player.STATE_READY) filmPosition(p)
+            else lastIntentPositionMs
     }
 
-    private fun seekBy(deltaMs: Long) {
-        if (live) return
+    private fun seekBy(deltaMs: Long) = seekToFilm(playhead() + deltaMs)
+
+    private fun seekToFilm(positionMs: Long, commit: Boolean = true) {
         val p = player ?: return
-        val lower = timelineOffsetMs
-        val upper = if (durationMs > 0) maxOf(durationMs, lower) else Long.MAX_VALUE
-        // Base on the committed intent, not the live clock: during a recovery stall the clock can
-        // read 0, and a press from there would compute a target near the beginning instead of the
-        // position the viewer is actually at.
-        val base = if (pendingSeekTarget >= 0L) pendingSeekTarget
-            else maxOf(lastIntentPositionMs, filmPosition(p))
-        val target = (base + deltaMs).coerceIn(lower, upper)
-        // A progressive remux is generated as it runs: it has no seek index and no known total,
-        // so media3 can only restart it at the front. Ask the hub for a new remux at the target
-        // instead; the answer carries that start so the timeline stays in film time.
-        if (isRemuxed()) {
-            pendingSeekTarget = target
-            lastIntentPositionMs = target
-            showScrubTarget(target)
-            remuxSeek?.let { handler.removeCallbacks(it) }
-            val run = Runnable {
-                remuxSeek = null
-                if (!isFinishing && !isDestroyed) {
-                    showCenter("Seeking…", true)
-                    switchTo(answer?.optJSONObject("picked"), atMs = target, quiet = true)
-                }
-            }
-            remuxSeek = run
-            handler.postDelayed(run, 320L)
-            armHide()
-            return
-        }
-        // Visual feedback fires immediately; the seek itself is coalesced by [requestSeek].
+        if (live || loadedSpec != spec || answer == null) return
+        val duration = fullDuration(p)
+        val target = positionMs.coerceIn(0, if (duration > 0) duration - 1 else Long.MAX_VALUE)
+        pendingSeekTarget = target
+        lastIntentPositionMs = target
+        seekApplied = false
+        val generation = ++seekGeneration
+        landingCheck?.let(handler::removeCallbacks)
+        landingCheck = null
+        retriedLanding = false
+        requestGen++ // An older seek or quality reply must not replace this position.
+        handler.removeCallbacks(stallCheck)
+        handler.removeCallbacks(deadCopyCheck)
+        userSeekRunnable?.let(handler::removeCallbacks)
+        userSeekRunnable = null
         showScrubTarget(target)
+        updatePosition()
         armHide()
-        requestSeek(mediaPosition(target))
+        if (!commit) return
+        val run = Runnable {
+            userSeekRunnable = null
+            if (generation != seekGeneration || isFinishing || isDestroyed) return@Runnable
+            val source = answer ?: return@Runnable
+            val uri = Uri.parse(str(source, "url"))
+            val local = target - timelineOffsetMs
+            val inWindow = local >= 0 && (p.duration <= 0 || local < p.duration)
+            if (uri.path == "/app/v1/remux") {
+                start(source, target, p.playWhenReady)
+            } else if (inWindow && (p.isCurrentMediaItemSeekable ||
+                    (!isRemuxed() && p.playbackState != Player.STATE_READY))) {
+                p.seekTo(local)
+                seekApplied = true
+                updatePosition()
+            } else {
+                switchTo(source.optJSONObject("picked"), atMs = target, quiet = true)
+            }
+        }
+        userSeekRunnable = run
+        handler.postDelayed(run, 90L)
     }
 
     /** True when the running URL is the hub's ffmpeg remux, which cannot be seeked by byte range. */
@@ -5857,7 +5881,31 @@ class PlayerActivity : Activity() {
     private fun updatePosition() {
         val p = player ?: return
         val dur = fullDuration(p)
-        val pos = filmPosition(p)
+        val observed = filmPosition(p)
+        if (seekApplied && pendingSeekTarget >= 0 && p.playbackState == Player.STATE_READY &&
+            kotlin.math.abs(observed - pendingSeekTarget) <= 1500L) {
+            pendingSeekTarget = -1L
+            landingCheck?.let(handler::removeCallbacks)
+            landingCheck = null
+        } else if (seekApplied && pendingSeekTarget >= 0L && p.playbackState == Player.STATE_READY && landingCheck == null) {
+            // Some unindexed files accept a start position but report READY at zero.
+            val current = answer
+            val generation = seekGeneration
+            val check = Runnable {
+                landingCheck = null
+                val target = pendingSeekTarget
+                if (target < 0 || generation != seekGeneration || current !== answer || isFinishing || isDestroyed ||
+                    p.playbackState != Player.STATE_READY || kotlin.math.abs(filmPosition(p) - target) <= 1500L) return@Runnable
+                seekApplied = false
+                if (retriedLanding) failoverToNext() else {
+                    retriedLanding = true
+                    switchTo(current?.optJSONObject("picked"), atMs = target, quiet = true)
+                }
+            }
+            landingCheck = check
+            handler.postDelayed(check, 900L)
+        }
+        val pos = playhead(p)
         // While the picture is moving the clock is the truth: bank it as the committed intent so a
         // later recovery never restarts below where the viewer got to. Before the first frame the
         // clock can read 0, so that sample never writes the intent. Live is a timeshift, skipped.
@@ -6297,17 +6345,17 @@ class PlayerActivity : Activity() {
             strictSource = false
             clearError()
             zap(1)
-        } else chip("Next copy") {
+        } else if (strictSource) chip("Use Auto") {
             strictSource = false
             failoverToNext()
-        }
+        } else null
         val quality = if (live) null else chip("Quality") {
             clearError()
             transport.chip("quality")?.let { openMenu(SheetKind.QUALITY, it) }
         }
         val back = chip("Back") { finishToDetail() }
         row.addView(retry, wrap())
-        row.addView(other, wrap().withStart(theme.px(12f)))
+        other?.let { row.addView(it, wrap().withStart(theme.px(12f))) }
         quality?.let { row.addView(it, wrap().withStart(theme.px(12f))) }
         row.addView(back, wrap().withStart(theme.px(12f)))
         card.addView(row, LinearLayout.LayoutParams(
@@ -6377,14 +6425,14 @@ class PlayerActivity : Activity() {
     private fun failureFootnote(): String = when {
         live -> "This channel is set aside for this evening: zapping walks the others first."
         tried.size > 0 -> "${tried.size} ${if (tried.size == 1) "copy" else "copies"} already tried, and the hub is not asked for them again."
-        else -> "Try again, or let the hub pick another copy with Next copy."
+        else -> "Try again to check available sources."
     }
 
     private fun retryCurrent() {
         clearError()
         hideNextCard()
         val spec = spec ?: return
-        val pos = maxOf(lastIntentPositionMs, player?.let { filmPosition(it) } ?: 0L)
+        val pos = playhead()
         tried.clear()
         failovers = 0
         sameCopyRetries = 0
@@ -6684,7 +6732,7 @@ class PlayerActivity : Activity() {
     }
 
     private fun skipAd() {
-        val now = mediaPosition(player?.currentPosition ?: 0L)
+        val now = playhead()
         val segment = sponsorSegments.firstOrNull { (start, end) -> now >= start && now <= end }
             ?: sponsorSegments.firstOrNull { (start, end) -> start > now && start - now <= 5_000 }
         if (segment == null) {
@@ -6692,7 +6740,7 @@ class PlayerActivity : Activity() {
             return
         }
         currentSponsorSegment = segment
-        requestSeek(mediaPosition(segment.second))
+        seekToFilm(segment.second)
         hideSponsorChip()
         announce("Skipped ad (${((segment.second - segment.first) / 1000).toInt()}s)")
     }
@@ -7063,7 +7111,7 @@ class PlayerActivity : Activity() {
 
     private fun skipIntro() {
         if (introEndMs <= 0L) return
-        requestSeek(mediaPosition(introEndMs))
+        seekToFilm(introEndMs)
         hideSkip()
     }
 
@@ -7105,7 +7153,7 @@ class PlayerActivity : Activity() {
             return
         }
         val p = player ?: return
-        val pos = filmPosition(p)
+        val pos = playhead(p)
         if (pos <= 0L) {
             // The first ready callback can land at 0:00. Sample again on the next tick so a short
             // watch gets into the profile as soon as the playhead actually begins moving.
@@ -7321,7 +7369,7 @@ class PlayerActivity : Activity() {
                     return true
                 }
                 KeyEvent.KEYCODE_MEDIA_PREVIOUS, KeyEvent.KEYCODE_CHANNEL_DOWN -> {
-                    if (live) zap(-1) else requestSeek(0)
+                    if (live) zap(-1) else seekToFilm(0)
                     return true
                 }
                 KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT -> {
@@ -7595,6 +7643,7 @@ class PlayerActivity : Activity() {
         const val EXTRA_TITLE = "title"
         const val EXTRA_SEASON = "season"
         const val EXTRA_EPISODE = "episode"
+        const val EXTRA_FROM_START = "fromStart"
         const val EXTRA_POSITION_MS = "positionMs"
         const val EXTRA_MATURITY = "maturity"
         const val EXTRA_POSTER = "poster"

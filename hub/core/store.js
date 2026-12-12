@@ -128,6 +128,7 @@ class Store {
     const p = (this.progress[String(profileId)] || {})[String(identity)];
     return p
       ? { positionMs: p.positionMs || 0, watchedMs: p.watchedMs || 0, durationMs: p.durationMs || 0,
+          ...(p.tier === 3 ? { tier: 3 } : {}),
         episode: p.episode || null }
       : { positionMs: 0, watchedMs: 0, durationMs: 0, episode: null };
   }
@@ -162,6 +163,7 @@ class Store {
       || watchedMs > (changedEpisode ? 0 : cur.watchedMs || 0);
     const next = {
       positionMs,
+      ...(patch.tier === 3 || cur.tier === 3 ? { tier: 3 } : {}),
       watchedMs,
       durationMs: time(patch.durationMs, 0) || (!changedEpisode && cur.durationMs) || 0,
       // The picture level picked for this title survives every heartbeat that says nothing about it.
