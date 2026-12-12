@@ -1245,7 +1245,7 @@ class LocalHub private constructor(context: Context) {
 
     /** Where this box keeps the last home page that had content, one file per profile. */
     private fun homeSnapshotFile(profileId: String?): File =
-        File(File(data, "home"), slugOf(profileId.orEmpty().ifBlank { "default" }) + ".json")
+        File(File(data, "home-v2"), slugOf(profileId.orEmpty().ifBlank { "default" }) + ".json")
 
     /**
      * The snapshot is written off the request thread and without ceremony: a home page that answered is

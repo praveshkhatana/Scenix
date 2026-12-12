@@ -280,7 +280,7 @@ class Prefs(context: Context) {
     }
 
     fun recentSearches(profileId: String): List<String> {
-        val raw = sp.getString("recent_searches_$profileId", null) ?: return emptyList()
+        val raw = sp.getString("visible_searches_$profileId", null) ?: return emptyList()
         val entries = runCatching { org.json.JSONArray(raw) }.getOrNull() ?: return emptyList()
         return (0 until entries.length()).mapNotNull { entries.optString(it).takeIf(String::isNotBlank) }
     }
@@ -289,11 +289,11 @@ class Prefs(context: Context) {
         val text = query.trim()
         if (profileId.isBlank() || text.length < 2) return
         val recent = listOf(text) + recentSearches(profileId).filterNot { it.equals(text, ignoreCase = true) }
-        sp.edit().putString("recent_searches_$profileId", org.json.JSONArray(recent.take(5)).toString()).apply()
+        sp.edit().putString("visible_searches_$profileId", org.json.JSONArray(recent.take(5)).toString()).apply()
     }
 
     fun clearRecentSearches(profileId: String) {
-        sp.edit().remove("recent_searches_$profileId").apply()
+        sp.edit().remove("visible_searches_$profileId").remove("recent_searches_$profileId").apply()
     }
 
     /**

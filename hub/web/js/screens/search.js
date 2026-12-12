@@ -37,14 +37,17 @@ const DEBOUNCE_MS = Number(SEARCH_INPUT.debounceMs) > 0 ? Number(SEARCH_INPUT.de
 const SUGGEST_DEBOUNCE_MS = Number(SEARCH_INPUT.suggestDebounceMs) > 0
   ? Number(SEARCH_INPUT.suggestDebounceMs) : 120;
 const RECENTS_MAX = Number(SEARCH_RECENTS.max) > 0 ? Number(SEARCH_RECENTS.max) : 6;
-const RECENT_KEY = 'scenix.search.recent';
+const RECENT_KEY = 'scenix.search.visible.v2';
 
 function recentKey(profileId) {
   return `${RECENT_KEY}.${encodeURIComponent(apiBase())}.${encodeURIComponent(profileId || 'default')}`;
 }
 
 export function clearRecentSearches(profileId) {
-  try { localStorage.removeItem(recentKey(profileId)); } catch { /* private storage */ }
+  try {
+    localStorage.removeItem(recentKey(profileId));
+    localStorage.removeItem(`scenix.search.recent.${encodeURIComponent(apiBase())}.${encodeURIComponent(profileId || 'default')}`);
+  } catch { /* private storage */ }
 }
 
 function recent(key) {
