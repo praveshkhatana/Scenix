@@ -1966,3 +1966,66 @@ html[data-rail-mode="drawer"][data-rail="on"] .wl-collapse { display: none; }
 @media (prefers-reduced-motion: reduce) {
   .wl-scrim, .wl-rail { transition: none; }
 }
+
+/* ==========================================================================
+   Player steals, wave 313: hover-scrub preview, behind-live chips, volume
+   feedback. Only the new classes live here; every tone is a token the packs
+   already carry, so both themes render them unchanged. Each floating bit is
+   hidden with the `hidden` attribute and its display forced, because a
+   transition can otherwise paint one frame of a half-shown bubble.
+   ========================================================================== */
+
+.ply-tip[hidden], .ply-behind[hidden], .ply-volflash[hidden] { display: none !important; }
+
+/* The hover bubble: fixed to the viewport because it is portalled to the body, never takes a
+   pointer of its own, and names the time under a mouse or pen wherever it stands. */
+.ply-tip {
+  position: fixed; z-index: 60; pointer-events: none;
+  padding: calc(5px * var(--s)) calc(12px * var(--s));
+  border-radius: var(--r-badge);
+  background: var(--panel-scrim); border: 1px solid var(--border);
+  color: var(--ink1); font-size: var(--t-meta); font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Behind-live: the distance chip and the way to the edge, floating above the transport. Only feeds
+   whose backend reports a seekable edge ever unhide this pair. */
+.ply-behind {
+  position: absolute; left: 50%; transform: translateX(-50%);
+  bottom: calc(178px * var(--s)); z-index: 9;
+  display: flex; align-items: center; gap: calc(12px * var(--s));
+}
+
+/* The volume confirmation: above the slot the scrub preview owns, saying what the adjustment just
+   did, and left to fade by its own timer. */
+.ply-volflash {
+  position: absolute; left: 50%; transform: translateX(-50%);
+  bottom: calc(232px * var(--s)); z-index: 10;
+  padding: calc(6px * var(--s)) calc(16px * var(--s));
+  border-radius: var(--r-badge);
+  background: var(--panel-scrim); border: 1px solid var(--border);
+  color: var(--ink1); font-size: var(--t-meta); font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+/* The volume row inside the settings sheet: a label, a real range input tuned to the theme, and the
+   percentage it stands for. The row exists only where the backend carries a volume. */
+.panel .pvol {
+  display: flex; align-items: center; gap: calc(14px * var(--s));
+  min-height: var(--panel-row-h); padding: calc(10px * var(--s)) calc(14px * var(--s));
+  border-radius: var(--theme-radius-list-item, var(--r-panel));
+}
+.panel .pvol .pvol-lbl { font-size: var(--t-panel-row); color: var(--ink1); flex: none; }
+.panel .pvol .pvol-val {
+  margin-left: auto; color: var(--ink2); font-weight: 700;
+  font-size: var(--t-panel-note); flex: none; font-variant-numeric: tabular-nums;
+}
+.panel .pvol .pvol-slider {
+  flex: 1; min-width: calc(120px * var(--s)); accent-color: var(--brand); cursor: pointer;
+}
+.panel .pvol .pvol-slider.foc {
+  box-shadow: 0 0 0 var(--ring-w) var(--focus-ring); border-radius: var(--r-badge);
+}
+.panel .pvol .pvol-slider:focus-visible {
+  outline: calc(2px * var(--s)) solid var(--focus-ring); outline-offset: calc(3px * var(--s));
+}

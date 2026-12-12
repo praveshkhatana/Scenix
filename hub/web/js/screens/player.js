@@ -410,6 +410,142 @@ export function screen(ctx, identity) {
   const nextUp = themeSlot(root, 'cards', el('div', { class: 'nextup ply-fade' }));
   nextUp.hidden = true;
 
+  /* Behind-live: a channel carried through the hub carries a seekable window, and a viewer who joins
+     late sits behind its edge. The chip names the distance and offers the edge itself. It exists only
+     where the backend reports a seekable end - the shell reports none, and a chip claiming a wall that
+     is not there would be worse than no chip at all. */
+  function deltaWord(ms) {
+    const s = Math.round(Math.abs(ms) / 1000);
+    if (s < 60) return `${s}s`;
+    const m = Math.floor(s / 60);
+    const r = s % 60;
+    return r ? `${m}m ${r}s` : `${m}m`;
+  }
+  let behindText = null;
+  const goLiveNow = () => {
+    const st = player.state();
+    const edge = Number(st.seekableEndMs) || 0;
+    const pos = Number(st.positionMs) || 0;
+    // Land one second inside the reported edge: the remuxed edge is the last produced fragment, not a
+    // promise, so pressing exactly the wall can leave the chip standing.
+    if (edge > 0) player.seek(Math.max(pos, edge - 1000));
+    behindWrap.hidden = true;
+  };
+  const behindWrap = el('div', { class: 'ply-behind ply-fade', hidden: true },
+    focus.focusable(scenixButton({
+      label: 'Behind live', kind: 'secondary', className: 'ply-chip', press: goLiveNow,
+      content: [(behindText = el('span', { text: 'Behind live' }))],
+    })),
+    focus.focusable(scenixButton({
+      label: 'Go live', kind: 'primary', className: 'ply-chip go', press: goLiveNow,
+      content: [el('span', { text: 'Go live' })],
+    })));
+  root.appendChild(behindWrap);
+
+  function updateBehind() {
+    if (!isLiveFeed) { behindWrap.hidden = true; return; }
+    const st = player.state();
+    const edge = Number(st.seekableEndMs) || 0;
+    const lag = edge > 0 ? edge - (Number(st.positionMs) || 0) : 0;
+    if (edge > 0 && lag > 3000) {
+      behindWrap.hidden = false;
+      if (behindText) behindText.textContent = `Behind live +${deltaWord(lag)}`;
+    } else {
+      behindWrap.hidden = true;
+    }
+  }
+
+  /* Hover-scrub: a mouse or pen pointed along the timeline previews the time under the cursor. The
+     bubble is portalled to the body so it floats above every piece of chrome, never takes a pointer of
+     its own, and is removed when this screen is disposed. Touch never arms it. */
+  const tip = el('div', { class: 'ply-tip', 'aria-hidden': 'true', hidden: true });
+  document.body.appendChild(tip);
+  const finePointer = !native && typeof window.matchMedia === 'function'
+    && window.matchMedia('(hover: hover) and (pointer: fine)').matches;
+  let tipOn = false;
+  function hideTip() {
+    if (!tipOn) return;
+    tipOn = false;
+    tip.hidden = true;
+  }
+  function moveTip(ev) {
+    if (!finePointer || (ev.pointerType !== 'mouse' && ev.pointerType !== 'pen')) return;
+    const st = player.state();
+    const total = Number(st.durationMs) || 0;
+    if (!total || isLiveFeed) { hideTip(); return; }
+    const rect = trk.getBoundingClientRect();
+    if (!rect.width) { hideTip(); return; }
+    const ratio = Math.max(0, Math.min(1, (ev.clientX - rect.left) / rect.width));
+    tip.textContent = clock(Math.round(total * ratio));
+    tip.hidden = false;
+    tipOn = true;
+    const w = tip.offsetWidth || 0;
+    const h = tip.offsetHeight || 0;
+    const x = Math.max(8, Math.min(window.innerWidth - w - 8, ev.clientX - w / 2));
+    const y = Math.max(8, rect.top - h - 10);
+    tip.style.left = `${Math.round(x)}px`;
+    tip.style.top = `${Math.round(y)}px`;
+  }
+  trk.addEventListener('pointermove', moveTip);
+  trk.addEventListener('pointerleave', hideTip);
+  trk.addEventListener('pointerdown', hideTip);
+
+  /* The volume indicator: every adjustment - key or slider - confirms itself for a moment and fades,
+     the way a receiver's on-screen display does. Nothing is stored; the next opening of the sheet
+     reads the element's live value. */
+  const volFlash = el('div', { class: 'ply-volflash', hidden: true });
+  root.appendChild(volFlash);
+  let volFlashTimer = null;
+  function flashVolume() {
+    const now = player.volume();
+    if (!now) return;
+    volFlash.textContent = `Volume ${Math.round(now.volume * 100)}%${now.muted ? ' · muted' : ''}`;
+    volFlash.hidden = false;
+    if (volFlashTimer) clearTimeout(volFlashTimer);
+    volFlashTimer = setTimeout(() => { volFlash.hidden = true; volFlashTimer = null; }, 1200);
+  }
+
+  /* One volume row for the settings sheet: a real range input, because the page's own key router hands
+     a focused input straight to the page - arrow keys adjust it natively, and this row keeps the keys
+     the router cannot reach: minus, plus, and Escape to leave the sheet. It is rebuilt from the
+     element's live value every time the sheet opens, so nothing is remembered that the element does
+     not already carry. */
+  function volumeRow(current) {
+    const wrap = el('div', { class: 'pvol' });
+    wrap.appendChild(el('span', { class: 'pvol-lbl', text: 'Volume' }));
+    const start = Math.round(((current && current.volume != null ? current.volume : 1)) * 100);
+    const pct = el('span', { class: 'pvol-val', text: `${start}%` });
+    const slider = el('input', {
+      class: 'pvol-slider', type: 'range', min: '0', max: '100', step: '1',
+      value: String(start), 'aria-label': 'Volume',
+    });
+    slider.addEventListener('input', () => {
+      player.setVolume(Number(slider.value) / 100);
+      pct.textContent = `${slider.value}%`;
+      flashVolume();
+    });
+    slider.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); backOut(); return; }
+      const k = e.key;
+      // Arrows, Home and End belong to the range itself; only the signs and Escape are ours.
+      if (k !== '+' && k !== '=' && k !== '-' && k !== '_') return;
+      e.preventDefault();
+      e.stopPropagation();
+      const now = player.volume();
+      if (!now) return;
+      const up = k === '+' || k === '=';
+      player.setVolume(Math.min(1, Math.max(0, now.volume + (up ? 0.05 : -0.05))));
+      const v = Math.round(((player.volume() || { volume: 1 }).volume) * 100);
+      slider.value = String(v);
+      pct.textContent = `${v}%`;
+      flashVolume();
+    });
+    wrap.appendChild(slider);
+    wrap.appendChild(pct);
+    focus.focusable(slider);
+    return wrap;
+  }
+
   /* The set-top-box habit on a live feed: when a zap lands, the channel's number and name flash up in the
      top-left and fade out on their own, so the viewer knows which feed answered without the chrome in the
      way. `session.zapping` (js/state.js, set by the router for every channel play) names the feed this
@@ -660,6 +796,8 @@ export function screen(ctx, identity) {
     const pos = Number(st.positionMs) || 0;
     const buffered = Number(st.bufferedMs) || 0;
     live = total <= 0;
+    // Recomputed on every tick, so the chip disappears the moment the feed catches up to its edge.
+    updateBehind();
     trk.setAttribute('aria-disabled', String(live || isLiveFeed));
     if (live) {
       trk.setAttribute('aria-valuenow', '0');
@@ -853,6 +991,7 @@ export function screen(ctx, identity) {
   }
 
   function openMenu(kind, opener) {
+    hideTip();   // a sheet rising over the bar must not leave a hover bubble stranded above it
     // A card owns the screen until the viewer answers it: a sheet opened behind one is two panels stacked,
     // and only one of them has the way out. The loading surface is not a card — the transport still works
     // while the hub is fetching the first seconds.
@@ -884,6 +1023,10 @@ export function screen(ctx, identity) {
     requestAnimationFrame(() => panel.classList.add('open'));
     if (kind === 'all') {
       panelHeading('sliders', 'Playback settings');
+      // Volume is a property of the browser's element, not of the hub: the row exists only where the
+      // backend answers for it, and the shell's sheet simply omits it.
+      const vol = player.volume();
+      if (vol) panel.appendChild(volumeRow(vol));
       const nAudio = (player.audioTracks || []).length;
       panel.appendChild(row('Audio', nAudio ? `${nAudio} track${nAudio === 1 ? '' : 's'}` : null,
         false, () => openMenu('audio'), { val: audioLabel(), chev: true }));
@@ -1422,6 +1565,22 @@ export function screen(ctx, identity) {
       if (!live && st.durationMs) player.seek(Math.floor(st.durationMs * (Number(key) / 10)));
       return true;
     }
+    // Volume: hardware keys arrive as VolumeUp/VolumeDown in the browser, and the signs are the
+    // desktop habit. Answered only where the backend carries a volume; everywhere else the keys fall
+    // through to whatever sits behind this screen, and a typing field above never reaches here anyway.
+    if (key === 'VolumeUp' || key === 'VolumeDown' || key === 'VolumeMute'
+        || key === '+' || key === '=' || key === '-' || key === '_') {
+      const vol = player.volume();
+      if (!vol) return false;
+      if (key === 'VolumeMute') {
+        player.setMuted(!vol.muted);
+      } else {
+        const up = key === 'VolumeUp' || key === '+' || key === '=';
+        player.setVolume(Math.min(1, Math.max(0, vol.volume + (up ? 0.05 : -0.05))));
+      }
+      flashVolume();
+      return true;
+    }
     return false;
   };
   pushHandler(handler);
@@ -1636,6 +1795,8 @@ export function screen(ctx, identity) {
     if (panelTimer) { clearTimeout(panelTimer); panelTimer = null; }
     if (zapTimer) { clearTimeout(zapTimer); zapTimer = null; }
     if (ghostTimer) clearTimeout(ghostTimer);
+    if (volFlashTimer) clearTimeout(volFlashTimer);
+    tip.remove();   // the hover bubble lives on the body, outside this screen's own tree
     document.getElementById('video-host')?.classList.remove('fill', 'zoom');
     if (btnFullscreen) {
       document.removeEventListener('fullscreenchange', paintFullscreen);

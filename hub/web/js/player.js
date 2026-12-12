@@ -633,6 +633,21 @@ class VideoBackend {
     }
   }
 
+  // The volume surface for the overlay row. Unlike position these keys ride on the element itself, so
+  // they exist here and nowhere else; the native backend deliberately does not grow them, which is how
+  // the screen learns to hide the row instead of faking one.
+  volume() {
+    return { volume: this.video.volume, muted: this.video.muted };
+  }
+
+  setVolume(value) {
+    this.video.volume = Math.min(1, Math.max(0, Number(value) || 0));
+  }
+
+  setMuted(on) {
+    this.video.muted = !!on;
+  }
+
   state() {
     const v = this.video;
     let buffered = 0;
@@ -640,13 +655,24 @@ class VideoBackend {
       for (let i = 0; i < v.buffered.length; i++) buffered = Math.max(buffered, v.buffered.end(i));
     } catch (e) { /* ignore */ }
     const real = (sec) => Math.round((sec || 0) * 1000) + this.baseMs;
-    return {
+    const out = {
       positionMs: real(v.currentTime),
       bufferedMs: real(buffered), // an absolute title position, same as the native backend reports
       durationMs: this.durationMs || ((v.duration && isFinite(v.duration) ? v.duration : 0) * 1000),
       playing: !v.paused && !v.ended,
       videoWidth: v.videoWidth, videoHeight: v.videoHeight,
     };
+    // The far end of the seekable range is how far behind the live edge a viewer can be told about. A
+    // remuxed live stream only exposes the fragments already produced, so callers must treat this as an
+    // approximation; a plain file reports no range at all. Sent only when it says something, leaving the
+    // payload byte-identical to before for everyone else.
+    try {
+      if (v.seekable && v.seekable.length) {
+        const end = real(v.seekable.end(v.seekable.length - 1));
+        if (end > 0) out.seekableEndMs = end;
+      }
+    } catch (e) { /* ignore */ }
+    return out;
   }
 
   dispose() {
@@ -993,6 +1019,25 @@ export function createPlayer() {
       c.seek(to);
     },
     setSpeed(x) { c.rate = x; backend.setRate(x); bus.emit('speed', x); },
+    // Volume. The native shell's merge() copies only a fixed set of fields, so unless the live backend
+    // implements these the screen receives null and hides the row rather than pretending to control it.
+    volume() {
+      return typeof backend.volume === 'function' ? backend.volume() : null;
+    },
+    setVolume(value) {
+      if (typeof backend.setVolume !== 'function') return null;
+      backend.setVolume(value);
+      const now = typeof backend.volume === 'function' ? backend.volume() : null;
+      bus.emit('volume', now);
+      return now;
+    },
+    setMuted(on) {
+      if (typeof backend.setMuted !== 'function') return null;
+      backend.setMuted(on);
+      const now = typeof backend.volume === 'function' ? backend.volume() : null;
+      bus.emit('volume', now);
+      return now;
+    },
     setAudio(id) {
       const language = c.audioTracks.find((track) => track.id === id)?.language;
       const ok = backend.setAudio(id, language);

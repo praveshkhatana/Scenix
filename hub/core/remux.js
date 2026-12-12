@@ -210,7 +210,13 @@ function addHttpInput(args, target, headers, streamOpening = false) {
     return;
   }
   if (headers && Object.keys(headers).length) args.push('-headers', headerLine(headers));
-  args.push('-protocol_whitelist', 'http,https', '-i', target);
+  // ffmpeg names the handshake under an https URL a separate `tls` protocol, and a manifest can pull
+  // its segments through `crypto`. A whitelist of only http,https therefore refused every https input
+  // outright — live channels died here with "Protocol 'tls' not on whitelist" before one byte moved.
+  // The engine-proxy branch above already ships https,tls,tcp; this borrows that set plus crypto for
+  // encrypted playlists. A plain http target keeps http,tcp, which covers the old behaviour.
+  const proto = /^https:/i.test(String(target)) ? 'https,tls,crypto,tcp' : 'http,tcp';
+  args.push('-protocol_whitelist', proto, '-i', target);
 }
 
 /** `a:1`, `1`, or a media.js track id -> the container stream index, or null. */
@@ -292,15 +298,24 @@ function baseArgs(p, plan, format) {
     const durMs = Math.max(0, Number(p.durMs) || 0);
     if (durMs > 0) args.push('-t', (durMs / 1000).toFixed(3));
     args.push(...videoCodec);
-    if (plan === 'copy') args.push('-c:a', 'copy');
-    else if (plan === 'aac') args.push('-c:a', 'aac', '-b:a', AUDIO_KBPS);
+    if (plan === 'copy') {
+      args.push('-c:a', 'copy');
+      // MPEG-TS deliveries (live channels, any m3u8 source) carry AAC in ADTS framing, and the MP4
+      // muxer refuses ADTS outright ("Malformed AAC bitstream"). This filter rewrites each packet's
+      // header to ASC. It rejects every codec but aac, so it rides only playlist inputs; engine and
+      // library copies keep their old argument list, byte for byte.
+      if (!p.hlsInput && !p.localFormat && /\.m3u8([?#]|$)/i.test(String(p.url))) args.push('-bsf:a', 'aac_adtstoasc');
+    } else if (plan === 'aac') args.push('-c:a', 'aac', '-b:a', AUDIO_KBPS);
     else args.push('-an');
     if (p.subIdx != null) args.push('-c:s', 'mov_text');
     args.push('-movflags', 'frag_keyframe+empty_moov+default_base_moof', '-f', 'mp4', 'pipe:1');
   } else {
     args.push(...videoCodec);
-    if (plan === 'copy') args.push('-c:a', 'copy');
-    else if (plan === 'aac') args.push('-c:a', 'aac', '-b:a', AUDIO_KBPS);
+    if (plan === 'copy') {
+      args.push('-c:a', 'copy');
+      // Same ADTS-to-ASC rewrite for the HLS output path: its fmp4 segments go through the same muxer.
+      if (!p.hlsInput && !p.localFormat && /\.m3u8([?#]|$)/i.test(String(p.url))) args.push('-bsf:a', 'aac_adtstoasc');
+    } else if (plan === 'aac') args.push('-c:a', 'aac', '-b:a', AUDIO_KBPS);
     else args.push('-an');
     if (p.subIdx != null) args.push('-c:s', 'mov_text');
     args.push(
