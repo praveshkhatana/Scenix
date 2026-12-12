@@ -465,6 +465,24 @@ ul { list-style: none; }
 .badge.mt { color: var(--match); }
 .badge.mat { border-color: var(--mat-border); }
 
+/* Watched state: the hub attaches progress to every item, so a card can honestly say this profile has
+   already seen the title. Token colour only — every pack keeps it legible on artwork. */
+.badge.watched { color: var(--ink); }
+/* The rating badge carries a hover tooltip: which board scored it, and what it scored. It hangs under
+   the badge, inside the card's own edges (the artwork clips), and only a pointer that can hover without
+   pressing ever reveals it. */
+.bset .badge.has-tip { position: relative; }
+.badge .tip {
+  position: absolute; top: calc(100% + calc(7px * var(--s))); right: 0;
+  padding: calc(6px * var(--s)) calc(10px * var(--s));
+  background: var(--surface2); border: 1px solid var(--line); border-radius: var(--r-badge);
+  font-size: var(--t-meta); font-weight: 600; color: var(--ink1); white-space: nowrap;
+  opacity: 0; pointer-events: none; transition: opacity 140ms ease; z-index: 4;
+}
+@media (hover: hover) and (pointer: fine) {
+  .badge.has-tip:hover .tip { opacity: 1; }
+}
+
 .matbox { border: 1px solid var(--mat-border); padding: calc(1px * var(--s)) calc(12px * var(--s)); font-size: calc(19px * var(--s)); border-radius: var(--r-badge); }
 .hdbadge { border: 1px solid var(--mat-border); border-radius: var(--r-badge); padding: calc(2px * var(--s)) calc(8px * var(--s)); font-size: var(--t-badge); font-weight: 700; color: var(--hd-ink); }
 .mt { color: var(--match); font-weight: 700; }
@@ -620,7 +638,7 @@ ul { list-style: none; }
   background: var(--brand); border-color: var(--brand); color: var(--on-brand, #000);
 }
 .card.foc .exp, .card.dwell .exp { pointer-events: auto; }
-@media (hover: hover) { .card:hover .exp { pointer-events: auto; } }
+@media (hover: hover) and (pointer: fine) { .card:hover .exp { pointer-events: auto; } }
 .exp .r.w { background: #fff; border-color: #fff; color: #000; }
 .exp .r .ico { width: calc(22px * var(--s)); height: calc(22px * var(--s)); }
 
@@ -705,6 +723,19 @@ body.native-live, html.native-live { background: transparent; }
 .ply-status.bad { border-color: color-mix(in srgb, var(--live) 60%, transparent); color: color-mix(in srgb, var(--live) 72%, var(--ink)); }
 .ply-status .spin { width: calc(22px * var(--s)); height: calc(22px * var(--s)); border-radius: 50%; border: calc(3px * var(--s)) solid rgba(255, 255, 255, .25); border-top-color: #fff; animation: spin 900ms linear infinite; flex: none; }
 @keyframes spin { to { transform: rotate(360deg); } }
+
+/* A dismissable warning, toned like the player's honesty line above: tokens only, so dark and ember both
+   stay legible. Persistent until answered — "Not now" hides it for a month, "Don't show again" forever;
+   the dismissal is remembered per profile by js/ui-microinteractions.js. */
+.ui-notice {
+  display: flex; align-items: center; gap: calc(14px * var(--s)); flex-wrap: wrap;
+  margin: 0 0 calc(18px * var(--s));
+  padding: calc(12px * var(--s)) calc(16px * var(--s));
+  border: 1px solid color-mix(in srgb, var(--warn) 55%, var(--line));
+  border-radius: var(--r-badge); background: var(--surface);
+  font-size: var(--t-meta); color: var(--ink1);
+}
+.ui-notice .msg { flex: 1; min-width: 220px; }
 
 .ply-bar {
   position: absolute; left: var(--gutter); right: var(--gutter); bottom: calc(54px * var(--s)); z-index: 6;
@@ -1169,7 +1200,7 @@ body.booted .pwrap .avatar .a {
 }
 .page-back .ico { width: calc(16px * var(--s)); height: calc(16px * var(--s)); }
 .page-back.foc { color: var(--ink); background: var(--surface3); }
-@media (hover: hover) { .page-back:hover { color: var(--ink); background: var(--surface3); } }
+@media (hover: hover) and (pointer: fine) { .page-back:hover { color: var(--ink); background: var(--surface3); } }
 @media (hover: none) and (pointer: coarse) {
   .page-back { min-height: 44px; padding-inline: 18px; }
 }
@@ -1356,7 +1387,7 @@ body.kids .card.foc { box-shadow: 0 0 0 var(--ring-w) var(--focus-ring), 0 0 0 c
   border-radius: calc(12px * var(--s)); font-weight: 600;
   transition: background var(--focus-ms) ease, color var(--focus-ms) ease, transform var(--focus-ms) ease, box-shadow var(--focus-ms) ease;
 }
-@media (hover: hover) { .mbox.pin .key:hover { background: var(--surface3); } }
+@media (hover: hover) and (pointer: fine) { .mbox.pin .key:hover { background: var(--surface3); } }
 .mbox.pin .key.sm { font-size: calc(18px * var(--s)); letter-spacing: .1em; text-transform: uppercase; color: var(--ink2); }
 .mbox.pin .key.foc {
   background: #fff; color: #101010; transform: translateY(calc(-2px * var(--s)));
@@ -1777,3 +1808,152 @@ body.kids .card.foc { box-shadow: 0 0 0 var(--ring-w) var(--focus-ring), 0 0 0 c
   It is removed rather than corrected: every real defect it was reaching for is measured and fixed in the
   shell sheet.
 */
+
+/* ==========================================================================
+   Pointer-modality hygiene
+   Every hover affordance in this sheet is gated behind `(hover: hover) and (pointer: fine)`, matching
+   the lift rules in css/motion.css: a finger must never leave a stuck hover state behind, and a hybrid
+   machine whose primary input is a finger keeps the resting look. The reset below is belt-and-braces —
+   it returns these shared controls to their resting paint on coarse-pointer screens even if a later rule
+   forgets its gate.
+   ========================================================================== */
+@media (hover: none) and (pointer: coarse) {
+  .chip:hover { background: var(--chip-bg); border-color: var(--border); }
+  .page-back:hover { color: var(--ink2); background: var(--surface2); }
+  .mbox.pin .key:hover { background: var(--surface2); }
+  .badge.has-tip .tip { opacity: 0; }
+}
+
+/* ==========================================================================
+   The web left rail — one door list, two layouts (Wave 312)
+   js/nav-rail.js owns the door list; this block owns how it stands. A wide view with a fine pointer
+   gets the persistent rail: a reserved column at the left of the stage that folds to an icon strip on
+   demand, while the strip's redundant destinations stand down and the wordmark and profile chip stay
+   in the bar. Narrow or touch views get the same rail as a drawer behind a hamburger. The layout
+   switch is the one media query the module mirrors on <html>, so the script and the sheet cannot
+   settle on different worlds. Row focus speaks the app's language everywhere except the rail itself,
+   where the focused row is the television's white pill: a halo on a dark column reads as decoration,
+   a filled pill reads as where you are.
+   ========================================================================== */
+
+:root {
+  /* The reserved column keeps its width folded or unfolded, so pressing the fold never moves the page. */
+  --wl-col: calc(288px * var(--s));
+  --wl-col-folded: calc(76px * var(--s));
+  --wl-row-h: calc(56px * var(--s));
+  --wl-drawer-w: clamp(264px, 78vw, 344px);
+}
+
+/* Furniture every row shares, in both layouts. The tap floor is the phone's own 44 px, not a scaled
+   unit: a thumb does not shrink with the viewport. */
+.wl-rows { display: flex; flex-direction: column; gap: calc(6px * var(--s)); flex: 0 0 auto; }
+.wl-item {
+  display: flex; align-items: center; gap: calc(14px * var(--s));
+  width: 100%; min-height: var(--wl-row-h); min-width: 44px;
+  padding: 0 calc(14px * var(--s));
+  border: 0; border-radius: var(--r-key); background: transparent;
+  color: var(--ink1); font: inherit; font-size: var(--t-nav); font-weight: 600;
+  text-align: left; cursor: pointer; user-select: none; -webkit-user-select: none;
+}
+.wl-item .ico { width: calc(24px * var(--s)); height: calc(24px * var(--s)); min-width: 20px; min-height: 20px; flex: none; opacity: .88; }
+.wl-item[hidden] { display: none; }
+/* The lit door carries heavier lettering and a tinted well — never a second halo arguing with the ring. */
+.wl-item.on { color: #fff; font-weight: 700; background: color-mix(in srgb, var(--ink1) 12%, transparent); }
+.wl-item.on .ico { opacity: 1; }
+/* The focused row is the host-owned white pill, the one place a filled shape beats an outline. */
+.wl-item.foc {
+  background: #fff; color: #000; font-weight: 700;
+  box-shadow: 0 calc(6px * var(--s)) calc(18px * var(--s)) rgba(0, 0, 0, .5);
+}
+.wl-item.foc .ico { opacity: 1; }
+
+/* The hamburger and the fold control are ordinary icon buttons, and the ring is the app's ring. */
+.wl-open {
+  display: none; align-items: center; justify-content: center;
+  inline-size: calc(44px * var(--s)); block-size: calc(44px * var(--s));
+  min-inline-size: 44px; min-block-size: 44px;
+  margin-right: calc(10px * var(--s));
+  border: 0; border-radius: var(--r-key); background: transparent; color: var(--ink1); cursor: pointer;
+}
+.wl-open .ico { inline-size: 26px; block-size: 26px; }
+.wl-open.foc { box-shadow: 0 0 0 var(--ring-w) var(--focus-ring); }
+.wl-collapse {
+  margin-top: auto;
+  display: flex; align-items: center; gap: calc(12px * var(--s));
+  width: 100%; min-height: 44px; padding: 0 calc(10px * var(--s));
+  border: 0; border-radius: var(--r-key); background: transparent;
+  color: var(--ink2); font: inherit; font-size: var(--t-meta); cursor: pointer; user-select: none;
+}
+.wl-collapse:hover { color: var(--ink1); }
+.wl-collapse.foc { box-shadow: 0 0 0 var(--ring-w) var(--focus-ring); color: #fff; }
+.wl-collapse .ico { inline-size: 20px; block-size: 20px; }
+
+/* The scrim belongs to the drawer only. Opacity alone would leave a closed drawer's rows focusable,
+   so the panel hides with visibility too and the engine's own visibility test drops its rows from
+   every candidate pool; the delayed visibility flip keeps the slide-out motion honest. */
+.wl-scrim {
+  position: fixed; inset: 0; z-index: 55;
+  background: rgba(0, 0, 0, .55);
+  opacity: 0; pointer-events: none;
+  transition: opacity 240ms var(--fade-up-ease);
+}
+.wl-scrim.open { opacity: 1; pointer-events: auto; }
+
+/* Nothing is painted until its layout claims it, so a first paint before the rail's decision shows
+   the page alone: no column reserved, nothing shifted when the rail arrives. */
+.wl-rail { display: none; }
+
+/* Persistent rail: a fixed column under the bar. The stage reserves the same width, so every screen
+   clears the rail without knowing it is there. The reservation snaps rather than animates — a page
+   sliding sideways while its rail grows is the one motion nobody asked for. */
+html[data-rail-mode="persist"][data-rail="on"] #stage { padding-left: var(--wl-col); }
+html[data-rail-mode="persist"][data-rail="on"] .wl-rail {
+  position: fixed; left: 0; top: var(--chrome-top); bottom: 0; z-index: 36;
+  width: var(--wl-col);
+  display: flex; flex-direction: column;
+  padding: calc(18px * var(--s)) calc(14px * var(--s)) calc(14px * var(--s));
+  overflow-y: auto; overscroll-behavior: contain;
+  background: color-mix(in srgb, var(--surface) 55%, var(--bg));
+  transition: width 220ms var(--fade-up-ease);
+}
+/* Folded: the reservation keeps its width, the rail narrows inside it, labels give way to marks with
+   the name kept as a tooltip. Nothing on the page moves, because the reservation never changed. */
+html[data-rail-mode="persist"][data-rail="on"] .wl-rail.collapsed {
+  width: var(--wl-col-folded);
+  padding-inline: calc(8px * var(--s));
+}
+html[data-rail-mode="persist"][data-rail="on"] .wl-rail.collapsed .wl-label { display: none; }
+html[data-rail-mode="persist"][data-rail="on"] .wl-rail.collapsed .wl-item { justify-content: center; padding-inline: 0; }
+html[data-rail-mode="persist"][data-rail="on"] .wl-rail.collapsed .wl-clabel { display: none; }
+/* Beside a standing rail the strip's destinations are echoes; the wordmark and the profile chip stay. */
+html[data-rail-mode="persist"][data-rail="on"] .nav-item { display: none; }
+
+/* Drawer: narrow or touch views. The same rows ride behind a hamburger at finger height, the device's
+   safe areas respected, with one authored motion — the slide — and nothing else animated. */
+html[data-rail-mode="drawer"][data-rail="on"] .wl-open { display: inline-flex; }
+html[data-rail-mode="drawer"][data-rail="on"] .wl-rail {
+  position: fixed; left: 0; top: 0; bottom: 0; z-index: 56;
+  width: var(--wl-drawer-w);
+  display: flex; flex-direction: column;
+  padding:
+    calc(20px + env(safe-area-inset-top, 0px))
+    calc(16px + env(safe-area-inset-right, 0px))
+    calc(20px + env(safe-area-inset-bottom, 0px))
+    calc(16px + env(safe-area-inset-left, 0px));
+  overflow-y: auto; overscroll-behavior: contain;
+  background: var(--surface);
+  box-shadow: calc(18px * var(--s)) 0 calc(50px * var(--s)) rgba(0, 0, 0, .55);
+  visibility: hidden;
+  transform: translateX(-103%);
+  transition: transform 240ms var(--fade-up-ease), visibility 0s linear 240ms;
+}
+html[data-rail-mode="drawer"][data-rail="on"] .wl-rail.open {
+  visibility: visible; transform: none;
+  transition: transform 240ms var(--fade-up-ease), visibility 0s;
+}
+html[data-rail-mode="drawer"][data-rail="on"] .wl-item { min-height: 48px; }
+html[data-rail-mode="drawer"][data-rail="on"] .wl-collapse { display: none; }
+
+@media (prefers-reduced-motion: reduce) {
+  .wl-scrim, .wl-rail { transition: none; }
+}

@@ -24,6 +24,8 @@ import { initials } from '/ui/js/format.js';
 import { paintAvatar } from '/ui/js/avatars.js';
 import { wireStrip } from '/ui/js/strips.js';
 import { forgetGallerySession, initImmichIdle } from '/ui/js/immich.js';
+import { DESTINATIONS, initRail, railHideDestination, railSetActive,
+  railSetSections, railSetVisible } from '/ui/js/nav-rail.js';
 
 /* Screens are plugins too: the route table is the only place that knows a screen exists. */
 const SCREENS = {
@@ -365,7 +367,11 @@ async function mount(route, _pushed) {
   // retains the durable app bar and its normal browser/remote scope.
   const homeOwnsNavigation = route.name === 'home'
     && (node.dataset.homeNavigation === 'utility' || node.dataset.homeNavigation === 'none');
-  nav.style.display = chromeless || homeOwnsNavigation ? 'none' : 'flex';
+  const barShows = !(chromeless || homeOwnsNavigation);
+  nav.style.display = barShows ? 'flex' : 'none';
+  // The rail obeys the bar's own rule: a chromeless screen, or a Home that owns its navigation,
+  // stands down both at once, and the reserved column goes back to the page.
+  railSetVisible(barShows);
   setNavActive(route);
   syncSectionTabs();
   // The build mark goes at the foot of Home, where the household actually looks at the interface. Each
@@ -456,30 +462,26 @@ function buildNav() {
   // The profile sits immediately after the wordmark, the way a household expects to reach it: one
   // Right from the brand, not a walk past every menu item and a geometry jump into the hero. The whole
   // bar is one horizontal group, so Left/Right never leave it for a card below.
-  // The sections between Home and Search are the three kinds of thing this app plays — films, shows,
-  // the live wall — plus the list the viewer saved. Movies and Series open the browse page, which turns
-  // the hub's section row into shelves; Live TV opens the channel wall itself, not a grid that merely
-  // names it. syncSectionTabs pulls any tab the hub cannot fill.
+  // One door list, one order: the strip renders js/nav-rail.js's DESTINATIONS, the same list the left
+  // rail draws, so the two surfaces cannot disagree about what exists or where it stands. The profile
+  // door is the chip and is skipped here; Movies and Series open the browse page, which turns the
+  // hub's section row into shelves, and Live TV opens the channel wall itself. syncSectionTabs pulls
+  // any door the hub cannot fill from both surfaces.
+  const strip = el('div', { class: 'nav-items' },
+    el('button', {
+      class: 'avatar-chip', type: 'button', 'aria-label': 'Switch profile', title: 'Switch profile',
+      onclick: () => navigate('profiles'),
+    }, el('span', { class: 'ini' })));
+  for (const d of DESTINATIONS) {
+    if (d.key === 'profiles') continue;   // the chip is the profile door on every surface
+    strip.appendChild(item(d.key, d.label, d.route, d.arg));
+  }
   nav = el('nav', { class: 'nav', 'data-nav': 'h', 'aria-label': 'Main navigation' },
     el('button', { class: 'brand', type: 'button', 'aria-label': 'Scenix home', onclick: () => navigate('home') },
       el('span', { class: 'brand-mark' })),
-    el('div', { class: 'nav-items' },
-      el('button', {
-        class: 'avatar-chip', type: 'button', 'aria-label': 'Switch profile', title: 'Switch profile',
-        onclick: () => navigate('profiles'),
-      }, el('span', { class: 'ini' })),
-      item('home', 'Home', 'home'),
-      item('movies', 'Movies', 'browse', 'movies'),
-      item('series', 'Series', 'browse', 'series'),
-      item('tube', 'ScenixTube', 'tube'),
-      item('games', 'Games', 'games'),
-      item('live', 'Live TV', 'channels'),
-      item('list', 'My list', 'list'),
-      item('gallery', 'Gallery', 'gallery'),
-      item('search', 'Search', 'search'),
-      item('settings', 'Settings', 'settings')));
+    strip);
   for (const n of nav.querySelectorAll('.nav-item, .brand, .avatar-chip')) focus.focusable(n);
-  // On a phone this bar is wider than the screen — eight destinations, five of them visible. js/strips.js
+  // On a phone this bar is wider than the screen — ten destinations, five of them visible. js/strips.js
   // reports whether the strip overflows and where its end is: that is what lets the edge fade show up only
   // when something is actually behind it, and what keeps the lit tab from sitting flush against the edge.
   const tabs = nav.querySelector('.nav-items');
@@ -548,6 +550,8 @@ function hideNavItem(name) {
   if (!nav || name === 'home' || name === 'profiles') return;
   const b = nav.querySelector(`.nav-item[data-tab="${name}"]`);
   if (b) b.remove();
+  // A door the bundle cannot draw leaves the rail with the strip; one list, one answer.
+  railHideDestination(name);
 }
 
 /**
@@ -581,8 +585,9 @@ function syncSectionTabs() {
     const b = nav.querySelector(`.nav-item[data-tab="${tab}"]`);
     if (b) b.hidden = !show;
   }
-  // Pulling a destination changes what the strip has off its edge.
+  // Pulling a destination changes what the strip has off its edge, and what the rail may offer.
   if (navStrip) navStrip.refresh();
+  railSetSections(on);
 }
 
 /* The lit tab is the one the viewer came from, not merely a bar item that shares a route: three of
@@ -607,6 +612,9 @@ function setNavActive(route) {
     if (active) n.setAttribute('aria-current', 'page');
     else n.removeAttribute('aria-current');
   }
+  // The rail lights its row from the same tab key, through the same choke point. The profile door
+  // lights here too — the strip never could, because the chip is not a strip item.
+  railSetActive(tab);
   // The lit tab is the one fact in the bar the viewer is using to know where they are. If it is off the
   // edge on a phone — which it was, with Settings as the active route at 390 px — bring it into view.
   if (navStrip) { navStrip.refresh(); navStrip.reveal(nav.querySelector('.nav-item.on')); }
@@ -1212,6 +1220,9 @@ async function boot() {
   await loadTheme();
   initVideo();
   buildNav();
+  // The rail is built before the first route mounts, so the layout mode and the hidden state are
+  // settled while the splash still covers the page and nothing on screen ever shifts.
+  initRail({ navigate, nav });
   // Ask now which screens actually exist, rather than finding out when someone presses OK on a dead key.
   // Loading them costs nothing: visiting one screen loads its module anyway.
   for (const name of Object.keys(SCREENS)) {

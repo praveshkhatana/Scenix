@@ -3,7 +3,8 @@
   "version": 1,
   "kind": "widget",
   "platforms": [
-    "android-tv"
+    "android-tv",
+    "web"
   ],
   "purpose": "The host overlay menu on the left edge: Profile, Search, Home, Movies, Series, then Games and Live TV only when installed, then Settings. It slides over the page and returns focus to the tile it was opened from.",
   "source": {
@@ -77,7 +78,8 @@
   "platformDeltas": {
     "ios": "A sheet or drawer rather than a TV overlay; same row order, safe-area inset, swipe-back.",
     "windows": "Left rail can be persistent at >=1440px; keyboard focus order identical.",
-    "apple-tv": "Same overlay; focus lift on the row, same scrim."
+    "apple-tv": "Same overlay; focus lift on the row, same scrim.",
+    "web": "Persistent left rail at >=1100px with a fine pointer, folding to an icon strip on demand; a drawer behind the bar's hamburger below that or on touch. Same door list, order, and focus law as android-tv; the reserved column keeps the page from shifting under the fold."
   },
   "a11y": {
     "role": "navigation",
