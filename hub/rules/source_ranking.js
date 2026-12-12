@@ -36,6 +36,9 @@ const probe = require('../core/probe');
 const readahead = require('../core/readahead');
 const settings = require('../core/settings');
 const qual = require('../core/quality');
+// Account-free speed signals (core/debridge.js): cached-hash intelligence and debrid-backed
+// instance recognition. Their margins are configured by DEBRIDGE_* environment variables.
+const debridge = require('../core/debridge');
 
 /** Weights live here, in one block, so "make quality matter more" is a two-character change. */
 /** Below this many peers a torrent cannot deliver a film in real time; see `starvedSwarm` in the table. */
@@ -373,6 +376,15 @@ module.exports = {
     // at all, because "the name says nothing" is not evidence of a bad copy.
     const bestGrade = item.sources.reduce((m, s) => (s.gradeRank > m ? s.gradeRank : m), 0);
 
+    // Account-free speed signals (step 4b below). "Thin local copies" means nothing the household
+    // already relies on is trustworthy: no direct http(s) stream and no torrent with a healthy
+    // swarm. Sources from debrid-backed add-ons do not count as local strength - otherwise the
+    // very instances this layer wants to prefer would cancel the preference.
+    const strongLocal = item.sources.some((s) => s._addonDebridBacked !== true && (
+      ((s._torrent || s.kind === 'torrent') && Number.isFinite(Number(s.seeders)) && Number(s.seeders) >= STARVED_SEEDERS)
+      || (!(s._torrent || s.kind === 'torrent') && /^https?:\/\//i.test(String(s._url || s.url || s.link || '')))));
+    const localWeak = !strongLocal;
+
     const scored = item.sources.map((s) => {
       let score = 0;
       const why = [];
@@ -450,6 +462,20 @@ module.exports = {
         }
       } else {
         why.push('audio: not stated');
+      }
+
+      // 4b. account-free speed signals (core/debridge.js). Two margins, never hard rules: a hash
+      // any connected service says is already cached (including this debrid account's own positive
+      // cache), and a debrid-backed instance standing in for thin local copies. The hard
+      // constraints above - language, size cap, bitrate ceiling - still dominate both.
+      const cacheKnown = s._cacheKnown === true || debridge.accountKnows(s);
+      if (cacheKnown && debridge.cacheBonus() > 0) {
+        score += debridge.cacheBonus();
+        why.push('hash is cached by a debrid service - instant start expected');
+      }
+      if (localWeak && s._addonDebridBacked === true && debridge.backedBonus() > 0) {
+        score += debridge.backedBonus();
+        why.push('debrid-backed instance, and local copies are thin');
       }
 
       // 5. quality: the level this profile asked for first, then down the ladder when it is not there.

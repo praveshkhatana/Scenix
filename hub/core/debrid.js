@@ -326,6 +326,31 @@ function missPut(key, reason) {
   prune(Date.now());
 }
 
+/**
+ * Positive-cache peek for the account-free layer (core/debridge.js): true when this account has
+ * already resolved this magnet's hash or this exact hoster URL. Read-only; performs no network.
+ */
+function knownCached(source) {
+  try {
+    const magnet = magnetOf(source);
+    const hash = magnet && hashOf(magnet);
+    if (hash) {
+      for (const key of cache.keys()) {
+        if (key.startsWith('magnet:' + hash)) return true;
+      }
+    }
+    const raw = String((source && (source.url || source.link)) || '').trim();
+    if (raw) {
+      if (cache.has('url:' + raw)) return true;
+      const lower = raw.toLowerCase();
+      if (lower !== raw && cache.has('url:' + lower)) return true;
+    }
+    return false;
+  } catch (e) {
+    return false;
+  }
+}
+
 /* ------------------------------------------------------------------ helpers */
 
 function sleep(ms) { return new Promise((resolve) => setTimeout(resolve, Math.max(0, ms))); }
@@ -563,6 +588,7 @@ module.exports = {
   resolve,
   unrestrict,
   resolveMagnet,
+  knownCached,
   isHosterUrl,
   isPublicHttp,
   // The one-seam self-test: a caller can pass a provider object and a fake http helper without a token

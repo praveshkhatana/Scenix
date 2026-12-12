@@ -125,6 +125,9 @@ const channelItems = liveRow.channelItems;
 // Optional: a paid resolver, off unless the owner configures a provider and a token. It is tried before
 // the gateway and is never a hard dependency of the play path.
 const debrid = require('./core/debrid');
+// Account-free speed path: cached-hash intelligence and debrid-backed instance recognition.
+// Off unless DEBRIDGE_* environment variables are set; see core/debridge.js.
+const debridge = require('./core/debridge');
 const addons = require('./core/addons');
 const reviewedAddons = require('./core/reviewed-addons');
 const communityDirectory = require('./core/community-directory');
@@ -182,6 +185,7 @@ const hubupdate = require('./core/update');
 const settings = require('./core/settings');
 const langdb = require('./core/langdb');
 const avatars = require('./core/avatars');
+const thumbcache = require('./core/thumbcache');
 /*
  * Avatar endpoint health — a burst of failures from the generated-face service used to be invisible
  * in the hub log: every request answered its own error and moved on. Count the failures and speak up
@@ -1314,6 +1318,9 @@ async function contributeSources(item, owner) {
     );
     if (extra && extra.length) item.sources.push(...extra);
   }
+  // Account-free speed signals before ranking: stamp _cacheKnown on copies whose info hash any
+  // configured service says is cached. A silent no-op while DEBRIDGE_CACHE_URL is unset.
+  await debridge.decorateSources(item.sources);
   item.sources = merge.rankSources(item.sources, registry.priorities);
 }
 
@@ -9686,6 +9693,10 @@ async function handle(req, res) {
     }
 
     if (path === '/app/v1/proxy') return await proxyStream(req, res, u);
+    // Cached artwork: one copy per picture on this hub, resized to the variant the caller displays.
+    // Screens point their `<img>` at this instead of the publisher's master so a cold household shelf
+    // costs one trip to the CDN per image, not one per client. See core/thumbcache.js.
+    if (path === '/app/v1/thumb' && req.method === 'GET') return thumbcache.serve(req, res, u, corsHeaders());
     // A direct internet copy this hub is cushioning for the screen. The player reads this address rather
     // than the host that published the file; see bufferStream.
     if (path === '/app/v1/buffer') return await bufferStream(req, res, u);

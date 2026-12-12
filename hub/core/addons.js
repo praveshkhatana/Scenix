@@ -34,6 +34,9 @@ const { URL, URLSearchParams } = require('url');
 
 const settings = require('./settings');
 const langdb = require('./langdb');
+// Account-free speed path (core/debridge.js): recognises installed add-ons whose mount URL
+// declares a debrid backing, so their sources can be preferred when local copies are thin.
+const debridge = require('./debridge');
 // Aliased `qual`: `quality` is the name of the per-stream quality string inside parseStream, and a module
 // that shadows itself there would read as a string where a table is meant.
 const qual = require('./quality');
@@ -1732,6 +1735,11 @@ function parseStream(entry) {
 function sourcesFromStreams(addonId, body, identity) {
   const sources = [];
   const index = new Map();
+  // One lookup per call: does this add-on's installed record declare a debrid backing? The stamp
+  // lets the ranking rule prefer these sources when the household's own copies are thin.
+  let installedRecord = null;
+  try { installedRecord = installed.get(addonId) || null; } catch (e) { installedRecord = null; }
+  const debridBacked = debridge.isDebridBackedEntry(installedRecord);
   for (const entry of (body && Array.isArray(body.streams) ? body.streams : [])) {
     const t = parseStream(entry);
     // An add-on answering with an error instead of streams ("MediaFusion public rate-limit exceeded")
@@ -1765,6 +1773,7 @@ function sourcesFromStreams(addonId, body, identity) {
       // picker needs the real one: a copy nobody is seeding is not a slow stream, it is a dead one.
       seeders: Number.isFinite(t.seeders) ? t.seeders : null,
       _addon: addonId,
+      ...(debridBacked ? { _addonDebridBacked: true } : {}),
       _streamKey: key,
       _streamId: identity,
       // The signed HTTP links remain in the add-on index. A torrent's immutable, add-on-supplied

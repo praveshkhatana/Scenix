@@ -37,6 +37,24 @@ const CONNECT_ATTEMPT_TIMEOUT_MS = 1000;
 // IDs exposed by the stock service. A primary's reply can temporarily omit a working provider.
 const EPISODE_PROVIDER_POOL = ['musketeer', 'royal_champion', 'balloon', 'executioner'];
 
+// Relay unwrap (FrameXTV finding): upstream sometimes hands back Cloudflare Workers URLs
+// (*.workers.dev carrying origin=/ref=/url= query parameters) whose job is CORS and referrer
+// dressing only. When the origin answers directly the worker hop is pure latency, so the inner
+// URL is used instead. FRAMEXTV_SKIP_PROXY=0 restores the wrapped URL everywhere.
+const SKIP_RELAY = process.env.FRAMEXTV_SKIP_PROXY !== '0';
+const WORKERS_DEV_RE = /\.workers\.dev$/i;
+
+function unwrapRelayUrl(raw) {
+  const text = String(raw || '');
+  if (!SKIP_RELAY || !text) return text;
+  let u;
+  try { u = new URL(text); } catch (e) { return text; }
+  if (!WORKERS_DEV_RE.test(u.hostname)) return text;
+  const inner = u.searchParams.get('url');
+  if (!inner || !/^https?:\/\//i.test(inner)) return text;
+  return inner;
+}
+
 const log = (...a) => console.log(new Date().toISOString(), ...a);
 
 const LANG_WORDS = {
@@ -332,7 +350,7 @@ function mapSources(raw, key, selectedProvider = null) {
       audioOnly: false,
       _langs: langs,
       audioLangs: langs,
-      _url: s.url,
+      _url: unwrapRelayUrl(s.url),
       _streamKey: key,
       _framexGroup: raw.provider || selectedProvider || null,
       ...(selectedProvider ? { _framexProvider: selectedProvider } : {}),
@@ -578,7 +596,7 @@ async function play(identity, source, { cached = false } = {}) {
   const got = await streamForKey(streamId, !cached, provider);
   if (!got || !got.raw) return null;
   const list = Array.isArray(got.raw.sources) ? got.raw.sources : [];
-  let raw = source ? list.find((s) => s && s.url === source._url) : list[0];
+  let raw = source ? list.find((s) => s && unwrapRelayUrl(s.url) === source._url) : list[0];
   if (!raw && source?._renditionKey) {
     const matches = list.filter((s) => s && renditionKey(s) === source._renditionKey);
     if (matches.length === 1) raw = matches[0];
@@ -590,10 +608,11 @@ async function play(identity, source, { cached = false } = {}) {
     if (!expectedIdentity || reportedImdbIdentity(got.raw) !== expectedIdentity) return null;
     if (releaseLabel(raw) !== source._releaseLabel) return null;
   }
-  const expiresAt = parseExpiry(raw.url);
+  const directUrl = unwrapRelayUrl(raw.url);
+  const expiresAt = parseExpiry(directUrl);
   if (cached && expiresAt && expiresAt <= Date.now() + 10000) return play(identity, source);
   return {
-    url: raw.url,
+    url: directUrl,
     headers: {},
     kind: raw.type === 'hls' ? 'hls' : 'http',
     expiresAt,
