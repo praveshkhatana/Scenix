@@ -1281,7 +1281,10 @@ async function sustain(copy, opts = {}) {
   const wBase = copy.windows.length;
   copy.sliding = true;   // keep the reader running: pausing it mid-sample hides the swarm's real rate
   if (!serving) copy.anchor = at;
-  const alreadyHeld = copy.held();
+  // The buffer is one contiguous byte interval. Bytes behind the playhead
+  // cannot establish that the requested part of the title is ready.
+  const ahead = () => at >= copy.base && at < copy.pos ? copy.pos - at : 0;
+  const alreadyHeld = ahead();
   // A copy this hub measured moments ago and already holds a real cushion for is not cold. Re-sampling it
   // from zero threw away the paid-for fill and made every warm press pay the whole measurement budget
   // again — measured: a second press eight seconds after the first still spent 3.9 s measuring a copy
@@ -1294,6 +1297,7 @@ async function sustain(copy, opts = {}) {
   const warmStop = Math.max(4 * MB, Math.min(c.preMB, 16 * MB));
   if (!serving && copy.everBytes && !copy.starved && !copy.eof && !copy.error
       && alreadyHeld >= warmStop && Date.now() - (copy.lastUsed || 0) < 60000) {
+    copy.sliding = false;
     const prior = copy.lastValidWindow();
     return {
       mbps: prior ? Math.round(prior.mbps * 100) / 100 : null,
@@ -1309,7 +1313,7 @@ async function sustain(copy, opts = {}) {
   }
   // Bytes we already hold stay held: they were paid for a moment ago and the player is about to want them.
   // What this sample measures is what arrives from here on.
-  if (serving || (copy.base <= at && (copy.pos === copy.base || at < copy.pos))) copy.ensureReader(copy.pos);
+  if (serving || (copy.base <= at && (at === copy.base || at < copy.pos))) copy.ensureReader(copy.pos);
   else copy.seekTo(at);
   const startPos = copy.pos;
   const deadline = t0 + budgetMs;
@@ -1320,17 +1324,17 @@ async function sustain(copy, opts = {}) {
   // an honest verdict here only because the bar is the copy's own bitrate, not the picker's headroom.
   const bar = Number.isFinite(need) && need > 0 ? need * c.starvedFloor : 0;
   const saturated = () => {
-    if (Date.now() - t0 < c.windowMs || copy.held() < warmStop) return false;
+    if (Date.now() - t0 < c.windowMs || ahead() < warmStop) return false;
     let worst = null;
     for (const w of copy.windows.slice(wBase)) {
       if (w.valid && (worst === null || w.mbps < worst)) worst = w.mbps;
     }
     return worst !== null && worst >= bar;
   };
-  await copy.waitFor(() => Date.now() - t0 >= deadline
+  await copy.waitFor(() => Date.now() >= deadline
     || (!copy.isActive() && copy.windows.length > wBase)
     || saturated(), budgetMs + 80);
-  const earlyExit = Date.now() - t0 < deadline;
+  const earlyExit = Date.now() < deadline;
   // Close whatever window is still open so a sample taken over 4 s always reports both of its halves.
   // A short final window counts: a Play press that spent a second on the host's time-to-first-byte has
   // less than a full window left to judge, and answering "no rate to judge" for a copy that is visibly
@@ -1356,7 +1360,7 @@ async function sustain(copy, opts = {}) {
   // its own bitrate inside one complete window earned the same verdict early; calling that sample
   // "short" would throw a fast copy away and make the walk try its neighbour instead.
   const real = worst !== null && (validWindows >= 2 || (earlyExit && worst >= bar));
-  const cushion = Math.max(alreadyHeld, copy.held());
+  const cushion = ahead();
   return {
     mbps: real ? worst : avg,
     // Bytes arrived but the sample was too short to be a rate: unproven, not proven fast and not proven
@@ -1369,7 +1373,7 @@ async function sustain(copy, opts = {}) {
     cached: !real && cushion > 0 && cushion >= Math.min(copy.bound(c), Math.max(c.preMB, 8 * MB)),
     bytes,
     ms,
-    bufferedMB: Math.round((copy.held() / MB) * 10) / 10,
+    bufferedMB: Math.round((cushion / MB) * 10) / 10,
     windows: sample.slice(-4).map((w) => ({
       ms: w.ms, mbps: Math.round(w.mbps * 10) / 10, valid: w.valid,
     })),

@@ -415,6 +415,23 @@ class PlayerActivity : Activity() {
      * A copy that is still filling is not a copy that failed. The watchdog waits before spending the
      * retry/failover budget; an ExoPlayer error still gets its own two soft reloads first.
      */
+    private fun usableAlternative(src: JSONObject): Boolean =
+        playbackSourceKey(src).isNotBlank() && !src.optBoolean("unsupported", false) && deadHint(src).isBlank()
+
+    private fun canRotate(list: JSONArray? = alternatives): Boolean =
+        !live && !strictSource && tubeVideoId.isBlank() && failovers < MAX_FAILOVERS &&
+            list != null && (0 until list.length()).any { i ->
+                list.optJSONObject(i)?.let { usableAlternative(it) &&
+                    playbackSourceKey(it) != playbackSourceKey(answer?.optJSONObject("picked")) } == true
+            }
+
+    // ExoPlayer need not emit another BUFFERING edge when a seek replaces a pending load.
+    private fun ensureBufferWatch(p: ExoPlayer) {
+        if (p.playbackState != Player.STATE_BUFFERING || bufferingSince != 0L || recoveryScheduled) return
+        bufferingSince = System.currentTimeMillis()
+        handler.postDelayed(stallCheck, if (canRotate()) 8_000L else STALL_AFTER_MS)
+    }
+
     private val stallCheck = Runnable {
         if (isFinishing || isDestroyed || tubeUploadResolving) return@Runnable
         val p = player ?: return@Runnable
@@ -428,7 +445,7 @@ class PlayerActivity : Activity() {
         // A freeze that began with a thin cushion is a copy losing the rate race, not a hiccup on a copy
         // that is keeping pace. The second twelve-second reload of the same starved stream is twelve more
         // seconds of loading card, so a copy that ran dry gets one retry before the viewer is moved.
-        if (sameCopyRetries < (if (ranDry) 1 else 2)) {
+        if (!canRotate() && sameCopyRetries < (if (ranDry) 1 else 2)) {
             sameCopyRetries++
             showCenter("Still loading this copy…", true)
             // Gen-guarded like every HTTP path: a switch or an episode jump that resolved while this
@@ -460,7 +477,7 @@ class PlayerActivity : Activity() {
      * This check ends that wait at the deadline the copy's own stated bitrate sets (see [StallBudget]).
      */
     private val deadCopyCheck = Runnable {
-        if (isFinishing || isDestroyed || readyForThisSource || tubeUploadResolving) return@Runnable
+        if (isFinishing || isDestroyed || recoveryScheduled || readyForThisSource || tubeUploadResolving) return@Runnable
         val p = player ?: return@Runnable
         if (p.playbackState != Player.STATE_BUFFERING) return@Runnable
         if (live || strictSource || failovers >= MAX_FAILOVERS) return@Runnable
@@ -837,7 +854,7 @@ class PlayerActivity : Activity() {
                         // earned the patience the stall clock gives it.
                         ranDry = lastLiveFallingTicks >= CUSHION_FALL_TICKS - 2 ||
                             (lastLiveCushionMs in 0L until CUSHION_FLOOR_MS)
-                        if (lastLiveFallingTicks >= CUSHION_FALL_TICKS - 2 && !live && !recoveryScheduled
+                        if (lastLiveFallingTicks >= CUSHION_FALL_TICKS - 2 && canRotate() && !recoveryScheduled
                             && cushionSwitches < CUSHION_SWITCHES_MAX
                         ) {
                             cushionSwitches++
@@ -856,10 +873,10 @@ class PlayerActivity : Activity() {
                             // talking (see [StallBudget]); after that another copy costs less than patience.
                             handler.postDelayed(
                                 deadCopyCheck,
-                                maxOf(250L, sourceStartedAt + firstByteDeadlineMs - System.currentTimeMillis()),
+                                maxOf(250L, sourceStartedAt + (if (canRotate()) minOf(firstByteDeadlineMs, 8_000L) else firstByteDeadlineMs) - System.currentTimeMillis()),
                             )
                         } else {
-                            handler.postDelayed(stallCheck, STALL_AFTER_MS)
+                            handler.postDelayed(stallCheck, if (canRotate()) 8_000L else STALL_AFTER_MS)
                         }
                     }
                     updatePlayLabel()
@@ -1007,6 +1024,7 @@ class PlayerActivity : Activity() {
         body.put("torrentClient", true)
         if (engineFreeMB >= 0L) body.put("engineFreeMB", engineFreeMB)
         if (source != null) body.put("source", source)
+        else if (!live && tubeVideoId.isBlank()) body.put("quality", "auto")
         if (exclude.isNotEmpty()) body.put("exclude", JSONArray(exclude.toList()))
         // The donor is on by default; the Audio menu's "Original audio" turns it off for this title.
         if (mixDisabled) body.put("audioMix", false)
@@ -1596,7 +1614,7 @@ class PlayerActivity : Activity() {
      * patience at all" — the tube re-resolution passes it deliberately. A zero entering the handler
      * therefore never polls, exactly as before, while a positive budget still reaches the extension.
      */
-    private fun nextWarmTries(warmTries: Int): Int = if (warmTries > 1) warmTries - 1 else -1
+    private fun nextWarmTries(warmTries: Int): Int = if (warmTries == 1) -1 else warmTries - 1
 
     /** Ask the hub for the copy. Warming answers are retried; only a real refusal becomes an error. */
     private fun resolvePlay(
@@ -1637,7 +1655,9 @@ class PlayerActivity : Activity() {
             // extended budget running out all leave this branch unchanged.
             val cooldown = hubCooldownMs(reply)
             val warming = warmingAnswer(reply, status) || cooldown > 0L
-            if ((url.isBlank() || !isPlayable(url)) && warming && warmTries != 0 && warmTries > -WARM_EXTENDED_TRIES) {
+            if ((url.isBlank() || !isPlayable(url)) && warming && warmTries != 0 && warmTries > -WARM_EXTENDED_TRIES &&
+                !(source == null && cooldown == 0L && canRotate(reply?.optJSONArray("alternatives")) &&
+                    System.currentTimeMillis() - pressAt >= 6_000L)) {
                 warmingPending = true
                 val wait = maxOf(
                     (reply?.optLong("retryAfterMs", 1500L) ?: 1500L).coerceIn(500L, 4000L),
@@ -2809,6 +2829,8 @@ class PlayerActivity : Activity() {
             " want=" + (wantedSubLang ?: "copy-default") + " row=" + (selectedSubId ?: "-"))
         tubeRendered = null
         tubeRenderedHeight = 0
+        p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+            .clearOverridesOfType(C.TRACK_TYPE_VIDEO).build()
         attachItem(p, item, reply, mediaStart)
         seekApplied = true
         // The copy is attached now, so this is the press the first frame will belong to.
@@ -2823,6 +2845,7 @@ class PlayerActivity : Activity() {
         subsInItem = hubSubs.length()
         p.prepare()
         p.playWhenReady = playWhenReady
+        ensureBufferWatch(p)
         // The session's speed lives in this field; a player rebuilt when the ladder-seed flag
         // flips (remote source → local ladder) starts at 1.0 and must INHERIT the viewer's chosen
         // speed, not hand it back a reset. Nothing else ever moves playbackParameters on its own.
@@ -3369,7 +3392,7 @@ class PlayerActivity : Activity() {
         val waiting = name.contains("TIMEOUT") || name.contains("IO_NETWORK") ||
             name.contains("IO_UNSPECIFIED") || name.contains("BEHIND_LIVE_WINDOW")
         val pos = playhead()
-        if (waiting && sameCopyRetries < 2 && tubeRescue == null) {
+        if (waiting && !canRotate() && sameCopyRetries < 2 && tubeRescue == null) {
             // A cold copy is not a broken file. Two silent reloads at the same playhead, with a little
             // more room each time, are cheaper than throwing away a copy that is still filling.
             sameCopyRetries++
@@ -3439,10 +3462,12 @@ class PlayerActivity : Activity() {
         if (str(reply, "code") == "torrents-need-gateway") return false
         val listed = reply?.optJSONArray("alternatives")
         if (listed != null && listed.length() > 0) alternatives = listed
+        val refused = playbackSourceKey(reply?.optJSONObject("picked"))
+        if (refused.isNotBlank()) tried.add(refused)
         var pick: JSONObject? = null
         for (i in 0 until alternatives.length()) {
             val cand = alternatives.optJSONObject(i) ?: continue
-            if (playbackSourceKey(cand) in tried) continue
+            if (!usableAlternative(cand)) continue
             pick = cand
             break
         }
@@ -3450,8 +3475,6 @@ class PlayerActivity : Activity() {
         val spec = spec ?: return false
         // Remember what was refused, then the copy about to be asked for, so a second failure walks
         // forward through the shelf instead of asking the hub for the same pick again.
-        val refused = playbackSourceKey(reply?.optJSONObject("picked"))
-        if (refused.isNotBlank()) tried.add(refused)
         val next = playbackSourceKey(chosen)
         val exclude = tried.toMutableSet()
         if (next.isNotBlank()) tried.add(next)
@@ -3533,7 +3556,7 @@ class PlayerActivity : Activity() {
         for (i in 0 until alternatives.length()) {
             val alt = alternatives.optJSONObject(i) ?: continue
             val label = str(alt, "label")
-            if (playbackSourceKey(alt) in tried) continue
+            if (!usableAlternative(alt)) continue
             val score = qualityScore(label)
             if (score > 0 && score < currentScore && score > bestScore) {
                 best = alt
@@ -3574,10 +3597,12 @@ class PlayerActivity : Activity() {
         automatic: Boolean,
         quiet: Boolean = false,
         cause: String = "source",
+        pressAt: Long = System.currentTimeMillis(),
     ) {
         val gen = ++requestGen
-        pictureAskedAt = System.currentTimeMillis()
+        pictureAskedAt = pressAt
         pictureAskedCause = cause
+        if (automatic) body.put("reprobe", false)
         api.switchSource(body) { reply, status, transport ->
             if (gen != requestGen || isFinishing || isDestroyed) return@switchSource
             val url = str(reply, "url")
@@ -3593,7 +3618,9 @@ class PlayerActivity : Activity() {
             // never ends on the "still being prepared" card while the hub is still working.
             val cooldown = hubCooldownMs(reply)
             val warming = warmingAnswer(reply, status) || cooldown > 0L
-            if ((url.isBlank() || !isPlayable(url)) && warming && warmTries != 0 && warmTries > -WARM_EXTENDED_TRIES) {
+            if ((url.isBlank() || !isPlayable(url)) && warming && warmTries != 0 && warmTries > -WARM_EXTENDED_TRIES &&
+                !(automatic && cooldown == 0L && canRotate(reply?.optJSONArray("alternatives") ?: alternatives) &&
+                    System.currentTimeMillis() - pressAt >= 6_000L)) {
                 warmingPending = true
                 val wait = maxOf(
                     (reply?.optLong("retryAfterMs", 1500L) ?: 1500L).coerceIn(500L, 4000L),
@@ -3601,7 +3628,7 @@ class PlayerActivity : Activity() {
                 )
                 handler.postDelayed({
                     if (gen == requestGen && !isFinishing) {
-                        askSwitch(body, positionMs, playWhenReady, nextWarmTries(warmTries), automatic, quiet, cause = cause)
+                        askSwitch(body, positionMs, playWhenReady, nextWarmTries(warmTries), automatic, quiet, cause = cause, pressAt = pressAt)
                     }
                 }, wait)
                 return@switchSource
@@ -3611,6 +3638,7 @@ class PlayerActivity : Activity() {
                 hideCenter()
                 if (automatic) {
                     val preparing = str(reply, "error").contains("prepar", ignoreCase = true) || warming
+                    if (preparing && cooldown == 0L && failOverToAlternative(reply, positionMs)) return@switchSource
                     if (preparing) {
                         showError(
                             "The hub is still preparing this copy. Give it a moment, then try again.",
@@ -3649,7 +3677,7 @@ class PlayerActivity : Activity() {
             val pickedKey = picked?.let { sourceKey(it) }.orEmpty()
             val wantedKey = pendingSourceKey
             pendingSourceKey = ""
-            val keepClock = cause == "quality" && pictureLive()
+            val keepClock = (cause == "quality" || (automatic && cause == "source")) && pictureLive()
             val resumeAt = if (keepClock) playhead() else positionMs
             start(reply, resumeAt, if (keepClock) player?.playWhenReady ?: playWhenReady else playWhenReady)
             if (automatic) {
@@ -3830,7 +3858,7 @@ class PlayerActivity : Activity() {
             if (pendingSourceKey.isNotBlank() || chosenSourceKey.isNotBlank()) return@Runnable
             // The hub said "preparing, ask again" — the retry chain is the one steering now. A second
             // walk racing it would split a television's P2P engine between two copies at once.
-            if (warmingPending) return@Runnable
+            if (warmingPending || recoveryScheduled || answer == null || bufferingSince != 0L) return@Runnable
             // Late is not dead: a peer-to-peer copy whose buffer is growing needs patience, not a
             // switch. Failing over a copy that WAS filling starves the download mid-probe and the
             // viewer watches a 1.3 MB buffer get thrown away (measured on a cold 1080p, 8th Nov).
@@ -5025,8 +5053,8 @@ class PlayerActivity : Activity() {
         val automatic = !strictSource
         if (rungs.isNotEmpty()) {
             val current = if (forcedRungHeight > 0) forcedRungHeight else selectedVideoHeight()
-            parent.addView(menuRow("Auto", "follow the link", forcedRungHeight == 0) {
-                chooseRung(0)
+            parent.addView(menuRow("Auto", "follow the link", automatic && forcedRungHeight == 0) {
+                if (strictSource) switchTo(null) else chooseRung(0)
             })
             val topHeight = rungs.first().height
             for (rung in rungs) {
@@ -5041,18 +5069,11 @@ class PlayerActivity : Activity() {
                 if (automatic) closeMenu() else switchTo(null)
             })
         }
-        if (rungs.isNotEmpty() && others.isNotEmpty()) {
-            parent.addView(menuRow("Best copy", "let the hub choose again", automatic) { switchTo(null) })
-        }
-        // Copies the hub marked down, swarms that state zero, or ones this screen already failed
-        // on sink below the healthy list, labelled — the way the web player dims a row that
-        // "stalled here before" — instead of vanishing: a stated zero is not proof of death, and
-        // a graded row is never hidden from the viewer.
         val ranked = others.map { it to deadHint(it) }
             .sortedByDescending { (_, hint) -> hint.isBlank() }
         for ((src, hint) in ranked) {
             val key = sourceKey(src)
-            val picked = key.isNotBlank() && key == chosenSourceKey
+            val picked = strictSource && forcedRungHeight == 0 && key.isNotBlank() && key == chosenSourceKey
             val unsupported = src.optBoolean("unsupported", false)
             // "· playing" on a copy and "576p" in the corner used to read as a contradiction. They are
             // two true things — the copy in play, and the rung that copy's ladder is showing at this
@@ -5797,6 +5818,15 @@ class PlayerActivity : Activity() {
         requestGen++ // An older seek or quality reply must not replace this position.
         handler.removeCallbacks(stallCheck)
         handler.removeCallbacks(deadCopyCheck)
+        bufferingSince = 0L
+        recoveryScheduled = false
+        warmingPending = false
+        pendingSourceKey = ""
+        lastLiveFallingTicks = 0
+        lastLiveCushionMs = -1L
+        cushionAheadMs = -1L
+        cushionFalling = 0
+        sameCopyRetries = 0
         userSeekRunnable?.let(handler::removeCallbacks)
         userSeekRunnable = null
         showScrubTarget(target)
@@ -5815,6 +5845,7 @@ class PlayerActivity : Activity() {
             } else if (inWindow && (p.isCurrentMediaItemSeekable ||
                     (!isRemuxed() && p.playbackState != Player.STATE_READY))) {
                 p.seekTo(local)
+                ensureBufferWatch(p)
                 seekApplied = true
                 updatePosition()
             } else {
@@ -6346,6 +6377,7 @@ class PlayerActivity : Activity() {
             clearError()
             zap(1)
         } else if (strictSource) chip("Use Auto") {
+            chosenSourceKey = ""
             strictSource = false
             failoverToNext()
         } else null
@@ -7038,7 +7070,7 @@ class PlayerActivity : Activity() {
      * lighter copy instead of watching a loading card.
      */
     private fun watchCushion(p: ExoPlayer) {
-        if (live || playerUsesLocalLadderSeed || recoveryScheduled || failovers >= MAX_FAILOVERS
+        if (live || strictSource || pendingSeekTarget >= 0 || playerUsesLocalLadderSeed || recoveryScheduled || failovers >= MAX_FAILOVERS
             || cushionSwitches >= CUSHION_SWITCHES_MAX
         ) {
             return
@@ -7050,7 +7082,8 @@ class PlayerActivity : Activity() {
         }
         val ahead = p.bufferedPosition - p.currentPosition
         // Unknown (a live window), or a cushion so full that this sample says nothing yet.
-        if (ahead <= 0L || ahead > CUSHION_FLOOR_MS * 6) {
+        if (ahead <= 0L || ahead > CUSHION_FLOOR_MS * 6 || (p.duration > 0 && p.bufferedPosition >= p.duration - 500L)) {
+            lastLiveFallingTicks = 0
             cushionAheadMs = -1L
             cushionFalling = 0
             return

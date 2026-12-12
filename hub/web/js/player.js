@@ -474,7 +474,8 @@ class VideoBackend {
        A body that is provably not media is refused at once; a timeout or an address the page may not
        read attaches anyway, because the element tolerates a cold hold and <video src> owes no CORS. */
     const WARM_POLL_BUDGET_MS = 24000;
-    let verdict = await probeMedia(this.srcUrl);
+    // A one-byte remux probe starts a second FFmpeg and immediately kills it.
+    let verdict = this.rewindable ? { ok: true } : await probeMedia(this.srcUrl);
     const asked = Date.now();
     while (!verdict.ok && verdict.warming && Date.now() - asked < WARM_POLL_BUDGET_MS) {
       const hint = Number(verdict.retryAfterMs);
@@ -515,9 +516,8 @@ class VideoBackend {
    * given me this file yet", and the honest answer is to wait a moment and re-ask where we left off rather
    * than lose the seat and go hunting for another copy.
    */
-  retry() {
+  retry(position = this.state().positionMs) {
     if (!this.srcUrl) return;
-    const position = this.state().positionMs;
     this.loadVersion++;
     this.clearResumeSeek();
     this.everDecoded = false;
@@ -550,7 +550,7 @@ class VideoBackend {
       } catch (e) { /* no ranges at all */ }
       return false;
     };
-    return inRanges(v.buffered) || (v.seekable.length > 0 && v.seekable.end(v.seekable.length - 1) > 1 && inRanges(v.seekable));
+    return inRanges(v.buffered) || (!this.rewindable && v.seekable.length > 0 && v.seekable.end(v.seekable.length - 1) > 1 && inRanges(v.seekable));
   }
   /**
    * Whether this response can land at that spot without asking the hub again. A re-muxed stream can be
@@ -570,12 +570,13 @@ class VideoBackend {
     this.loadVersion++;
     this.clearResumeSeek();
     this.srcAt = Date.now();
-    const wasPlaying = !this.video.paused;
+    this.everDecoded = false;
+    const wasPlaying = this.playWhenReady;
     // The loaded address moves with the offset, so a later retry lands back here instead of at the start.
     this.srcUrl = this.at(this.baseUrl, at);
     this.video.src = this.srcUrl;
     try { this.video.load(); } catch (e) { /* ignore */ }
-    if (wasPlaying) { const p = this.video.play(); if (p && p.catch) p.catch(() => {}); }
+    if (wasPlaying) this.play();
   }
   stop() {
     const v = this.video;
@@ -670,6 +671,8 @@ class VideoBackend {
       bufferedMs: real(buffered), // an absolute title position, same as the native backend reports
       durationMs: this.durationMs || (Number.isFinite(v.duration) && v.duration > 0 ? real(v.duration) : 0),
       playing: !v.paused && !v.ended,
+      buffering: v.seeking || v.readyState < 2,
+      frameReady: !v.seeking && v.readyState >= 2,
       videoWidth: v.videoWidth, videoHeight: v.videoHeight,
     };
     // The far end of the seekable range is how far behind the live edge a viewer can be told about. A
@@ -719,7 +722,7 @@ export function createPlayer() {
     // the viewer asks the hub the same question again instead of re-attaching a stale address.
     if (name === 'error' && data && data.renegotiate === true) needRenegotiate = true;
     if (name === 'error' && !swapping && wanted && backend.name === 'video'
-        && ['2', '3', '4'].includes(data.code) && canSwitchAutomatically()) {
+        && ['2', '3', '4', 'warming', 'non-media'].includes(data.code) && canSwitchAutomatically()) {
       automaticSwitches++;
       void c.giveUpOnCurrent();
       return;
@@ -735,7 +738,7 @@ export function createPlayer() {
       }
     }
     if (name === 'position' && pendingPosition != null) {
-      if (seekIssued && Math.abs((data?.positionMs ?? -Infinity) - pendingPosition) < 1500) pendingPosition = null;
+      if (seekIssued && data?.frameReady !== false && Math.abs((data?.positionMs ?? -Infinity) - pendingPosition) < 1500) pendingPosition = null;
       else data = { ...data, positionMs: pendingPosition };
     }
     bus.emit(name, data);
@@ -759,10 +762,10 @@ export function createPlayer() {
   let stall = null;
   const copyKey = (source) => String(source?.id ?? source?.label ?? '');
   function canSwitchAutomatically() {
-    if (automaticSwitches >= 6) return false;
+    if (c.pinned || automaticSwitches >= 3 || c.target?.live || c.session?.type === 'channel') return false;
     return [c.target?.nextSource, ...c.sources].some((source) => {
       const key = copyKey(source);
-      return key && !c.tried.includes(key) && !source.unsupported;
+      return key && !c.tried.includes(key) && !source.unsupported && source.status !== 'down';
     });
   }
 
@@ -848,6 +851,8 @@ export function createPlayer() {
       c.tried = [];
       c.failed = [];
       automaticSwitches = 0;
+      c.pinned = false;
+      c.sources = [];
       c.stream = null;
       return c._negotiate(api.play, spec);
     },
@@ -883,6 +888,7 @@ export function createPlayer() {
         source: spec.source ? { id: spec.source.id, label: spec.source.label, provider: spec.source.provider } : spec.source || null,
         // The one field that says which container this client can play.
         container: backend.container,
+        ...(!spec.source && !c.pinned && ['movie', 'series'].includes(spec.type) ? { quality: 'auto' } : {}),
         ...(c.nativeHls ? { nativeHls: true } : {}),
         // ...and which codecs inside any container it can decode. A capability, not a preference.
         codecs: typeof backend.codecs === 'function' ? backend.codecs() : [],
@@ -914,6 +920,7 @@ export function createPlayer() {
       // is entered per press, so every new press starts from the seed again — the backoff never outlives
       // the answer that earned it.
       let backoffMs = 0;
+      const startedAt = Date.now();
       for (let attempt = 0; attempt < PREPARE_TRIES; attempt++) {
         try {
           target = await fn(body);
@@ -923,6 +930,18 @@ export function createPlayer() {
           if (!isCurrent()) return null;
           const waiting = e.body?.warming === true || (e.status === 503 && e.body?.warming !== false
             && (!e.body?.error || /prepar|^warming$/i.test(e.body.error)));
+          if (waiting && !c.pinned && !spec.source && Array.isArray(e.body?.alternatives)) {
+            c.setSources(e.body.alternatives);
+            const refused = copyKey(e.body.picked);
+            if (refused && Date.now() - startedAt >= 6000 && !c.tried.includes(refused)) {
+              c.tried.push(refused);
+              if (canSwitchAutomatically()) {
+                automaticSwitches++;
+                c.failed.push(refused);
+                return c.switchTo({ exclude: c.tried.slice(), reprobe: false });
+              }
+            }
+          }
           if (waiting && attempt < PREPARE_TRIES - 1) {
             const hint = Number(e.body?.retryAfterMs);
             const seeded = Number.isFinite(hint) && hint > 0 ? Math.max(500, Math.min(8000, hint)) : 1500;
@@ -977,6 +996,7 @@ export function createPlayer() {
       }
 
       c.target = target;
+      if (target.alternatives || target.sources) c.setSources(target.alternatives || target.sources);
       const pickedKey = copyKey(target.picked);
       if (pickedKey && !c.tried.includes(pickedKey)) c.tried.push(pickedKey);
 
@@ -1017,7 +1037,7 @@ export function createPlayer() {
 
     /* ---- the control surface ---- */
 
-    play() { wanted = true; if (!c.ended) backend.play(); },
+    play() { terminalError = false; wanted = true; if (!c.ended) backend.play(); },
     pause() { wanted = false; backend.pause(); },
     /** Re-ask for the copy we already chose, at the point we reached. For a cold copy, not a new one. */
     retry() {
@@ -1033,7 +1053,7 @@ export function createPlayer() {
         void c._negotiate(api.play, { ...c.session, positionMs: c.state().positionMs });
         return;
       }
-      if (backend.retry) backend.retry();
+      if (backend.retry) backend.retry(c.state().positionMs);
       else if (c.target) backend.load(c.target, { positionMs: c.state().positionMs });
       // The screen owns its own failure card; it clears when the re-ask starts producing anything.
       bus.emit('retrying', {});
@@ -1050,11 +1070,19 @@ export function createPlayer() {
       swapping = false;
       clearTimeout(relaunchTimer);
       pendingPosition = at;
+      stall.reset();
       seekIssued = false;
       bus.emit('position', c.state());
       // A stream that can land there is moved directly. One that cannot - a proxied copy reporting a
       // single seekable position - is re-opened by the hub at that point instead of being handed a
       // `currentTime` write it would silently refuse.
+      if (backend.name === 'video' && !c.target && c.session) {
+        c.session = { ...c.session, positionMs: at };
+        relaunchTimer = setTimeout(() => {
+          if (!disposed && generation === relaunchGen) void c._negotiate(api.play, c.session);
+        }, 100);
+        return;
+      }
       if (backend.name !== 'video' || backend.canLandHere(at)) {
         backend.seek(at);
         seekIssued = true;
@@ -1117,10 +1145,13 @@ export function createPlayer() {
     /** 'auto' lets the hub rank every copy again; anything else names one copy from its own list. */
     setQuality(sourceIdOrAuto) {
       if (sourceIdOrAuto === 'auto' || !sourceIdOrAuto) {
+        c.pinned = false;
+        automaticSwitches = 0;
         return c.switchTo({ exclude: c.failed, reprobe: false });
       }
       const src = (c.sources || []).find((s) => String(s.id) === String(sourceIdOrAuto));
       if (!src) return Promise.reject(new Error('unknown source ' + sourceIdOrAuto));
+      c.pinned = true;
       return c.switchTo({ source: src, reprobe: false, exclude: c.tried.filter((x) => x !== src.id && x !== src.label) });
     },
 
@@ -1169,7 +1200,7 @@ export function createPlayer() {
       const p = (c.target && c.target.picked) || {};
       const key = copyKey(p);
       if (key && !c.failed.includes(key)) c.failed.push(key);
-      return c.switchTo({ exclude: c.tried.slice() });
+      return c.switchTo({ exclude: c.tried.slice(), reprobe: false });
     },
 
     state() {
@@ -1226,16 +1257,21 @@ export function createPlayer() {
     // Starving while still wanted counts as playing: that is the situation worth healing. A deliberate pause
     // does not, and neither does a title that has finished.
     state: () => {
-      const live = !!c.state().playing || (wanted && starving);
-      return Object.assign({}, c.state(), { playing: live && !projected() });
+      const state = c.state();
+      // A fullscreen element with no frame still needs startup recovery.
+      const active = wanted && c.target && !swapping && (!projected() || state.frameReady === false)
+        && !c.ended && !terminalError;
+      return { ...state, playing: !!(active && (state.playing || starving || state.buffering)) };
     },
     heal: () => {
       // One silent heal per copy per film, and what it spends itself on matters. A copy the hub has
       // watched fail to carry its own bitrate does not get better by being reopened — the hub says so in
       // the progress answer — so the heal moves to a smaller copy at the same position. A copy the hub
       // is happy with only hiccuped, and a reload of the same bytes is the right and cheapest answer.
-      const alternates = (c.sources || []).filter((src) => !c.isFailed(src)).length;
-      if (c.copyTooSlow() && alternates > 0) return c.switchTo({ exclude: c.tried.slice() });
+      if (canSwitchAutomatically() && (starving || c.state().buffering || c.copyTooSlow())) {
+        automaticSwitches++;
+        return c.giveUpOnCurrent();
+      }
       return c.retry();
     },
     onHealing: (d) => bus.emit('healing', d),
@@ -1248,9 +1284,9 @@ export function createPlayer() {
       };
     },
     onStuck: (d) => bus.emit('stuck', d),
-    // A cold copy often spends 10-25 s before its first frame. During that window the player's own
-    // preparing screen is the honest one; the stall rule starts only after the copy has had its chance.
-    startupMs: 30000,
+    // Allow a cold single source more time. Auto can rotate sooner if another copy exists.
+    startupMs: () => canSwitchAutomatically() ? 8000 : 30000,
+    watchStartup: true,
   });
 
   // The decoder is the authority on the tracks that actually exist in the file. The hub's answer is the
@@ -1271,8 +1307,13 @@ export function createPlayer() {
   });
 
   // A new copy is a clean slate: no reload has been spent on this one and no question has been asked about it.
-  bus.on('error', () => { swapping = false; });
-  bus.on('target', () => { starving = false; needRenegotiate = false; stall.reset(); });
+  let terminalError = false;
+  bus.on('error', () => { swapping = false; terminalError = true; });
+  bus.on('retrying', () => {
+    if (terminalError) stall.reset();
+    terminalError = false;
+  });
+  bus.on('target', () => { terminalError = false; starving = false; needRenegotiate = false; stall.reset(); });
 
   stallWatch = setInterval(() => stall.tick(), 1000);
   return c;

@@ -1240,7 +1240,7 @@ export function screen(ctx, identity) {
     loadFill.style.width = '100%';
     armBufferNote();
     const st = player.state();
-    if (!asking && !waitingForTap && (st.positionMs > 400 || st.playing)) center.hidden = true;
+    if (!asking && !waitingForTap && !st.buffering && (st.positionMs > 400 || st.playing)) center.hidden = true;
     setPlayIcon();
     drawPosition();
     paintChips();
@@ -1265,13 +1265,13 @@ export function screen(ctx, identity) {
       if (savedWatch === 0 && elapsedWatch >= 2000 && now - progressAttemptAt > 2500) postProgress();
     }
     trackedPosition = { at: now, position };
-    if (!asking && !waitingForTap && st.playing && st.positionMs > 400 && center.contains(loadBar)) {
+    if (!asking && !waitingForTap && !st.buffering && (st.frameReady || (st.playing && st.positionMs > 400)) && center.contains(loadBar)) {
       center.hidden = true;
       setPlayIcon();
     }
     // A question about a frozen copy is answered by the picture moving again, not only by a keypress.
     if (asking) {
-      if (st.playing && st.positionMs > 0) {
+      if (st.playing && !st.buffering && st.positionMs > 0) {
         asking = false;
         center.hidden = true;
         refreshStatus();
@@ -1282,7 +1282,9 @@ export function screen(ctx, identity) {
     refreshStatus(d && d.on === false ? {} : {});
     drawPosition();
     const st = player.state();
-    if (d && d.buffering && st.positionMs < 800) showLoading('Buffering the first seconds…', 68);
+    if (d?.buffering && !waitingForTap && !asking && (native || st.buffering)) {
+      showLoading(st.positionMs < 800 ? 'Buffering the first seconds…' : 'Buffering…', 68);
+    }
   }));
   offs.push(player.on('tracks', () => paintChips()));
   offs.push(player.on('resize', () => paintChips()));
@@ -1369,7 +1371,7 @@ export function screen(ctx, identity) {
     /* A copy that refuses on contact should not spend a dialog on the viewer. Hop silently to another
        copy twice - the same move the Next copy button makes - and only interrupt when the hub has
        nothing else to offer or the hops ran out. A waiting copy and a live feed keep their own cards. */
-    if (!waiting && !isLiveFeed && autoMoves < 2 && Array.isArray(player.tried) && player.tried.length > 0) {
+    if (!waiting && !isLiveFeed && !player.pinned && !['403', 'no-source'].includes(e?.code) && autoMoves < 2 && Array.isArray(player.tried) && player.tried.length > 0) {
       autoMoves += 1;
       /* Naming the refusal when the copy's own codec says why: a viewer told "that copy refused" hunts
          for a broken stream, and is told the truth instead — this decoder cannot draw it. */
@@ -1378,7 +1380,7 @@ export function screen(ctx, identity) {
       setStatus(cc
         ? `This browser cannot draw ${codecName(cc) || String(cc).toUpperCase()} - asking the hub for another copy...`
         : 'That copy refused to play - asking the hub for another one...', 'wait');
-      void player.switchTo({ exclude: player.tried });
+      void player.giveUpOnCurrent();
       return;
     }
     const box = el('div', {
@@ -1697,7 +1699,7 @@ export function screen(ctx, identity) {
     title: spec.title,
   }).then((target) => {
     if (!target) return;
-    if (!waitingForTap) center.hidden = true;
+    if (!waitingForTap && !player.state().buffering) center.hidden = true;
     // Subtitles from the addon are worth fetching even when the file has none of its own.
     const langs = (effectivePrefs().subtitleLanguages || []).join(',');
     api.subs(spec.identity, session.profile && session.profile.id, langs)

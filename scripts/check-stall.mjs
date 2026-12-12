@@ -162,6 +162,25 @@ check('an unprobed file is not called truncated', () =>
 
 /* ---- the same patience for both routes ---- */
 
+check('Auto can leave a silent copy before the first frame, including time zero', () => {
+  for (const positionMs of [0, 6003375]) {
+    let time = 0;
+    let attempts = 0;
+    const w = createWatchdog({
+      state: () => ({ playing: true, positionMs }), now: () => time,
+      startupMs: () => 8000, watchStartup: true, heal: () => { attempts++; },
+    });
+    w.tick();
+    time = 7999;
+    assert(w.tick() === null, 'startup grace was ignored');
+    time = 8000;
+    assert(w.tick() === 'heal', 'a copy without a first frame was never retried');
+    time = 9000;
+    w.tick();
+    assert(attempts === 1, 'a pending recovery was duplicated');
+  }
+});
+
 check('an early ending spends the silent reload', () => {
   const s = scenario([[1, [60000]]]);
   assert(s.w.force() === 'heal', 'early end was not healed');

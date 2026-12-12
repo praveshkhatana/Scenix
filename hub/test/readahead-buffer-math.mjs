@@ -212,6 +212,17 @@ async function main() {
           `the cushion (${win.bound(readahead.cfg()) / MB} MB) is smaller than this copy (${bigBytes.length / MB} MB), which is what forces eviction`);
 
         // Eat the copy front to back through the window so the reader runs off the end of it.
+        // A large opening buffer must not count as cached media after a distant seek.
+        const sample = readahead.acquire({ url: slowOrigin.url + '?resume=1' });
+        sample.needMbps = 25;
+        const opening = await readahead.preBuffer(sample, { bytes: 8 * MB, sec: 30, budgetMs: 5000 });
+        assert.ok(opening.bytes >= 8 * MB && !sample.eof, 'the opening is warm before the seek');
+        const at = 16 * MB;
+        const resumed = await readahead.sustain(sample, { at, needMbps: 25, budgetMs: 700 });
+        assert.ok(sample.base <= at && sample.pos > at, `resume window ${sample.base}-${sample.pos}`);
+        assert.ok(resumed.bytes > 0, 'sustain must read at the new position instead of reusing the opening');
+        assert.ok(resumed.bufferedMB <= 4, 'only the last four MB can be ahead of the viewer');
+
         const head = await fetchRaw(servedUrl, { range: 'bytes=0-' }, 60_000);
         assert.equal(head.status, 206, 'an open-ended read from the front is answered by the cushion');
         if (!head.complete || head.body.length !== bigBytes.length) {

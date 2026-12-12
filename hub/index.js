@@ -4004,6 +4004,9 @@ function playMemoKey(body, profile) {
     String(body.container || ''),
     Array.isArray(body.codecs) ? body.codecs.join(',') : String(body.codecs || ''),
     String(body.quality || ''),
+    Math.max(0, Math.floor(Number(body.positionMs) || 0)),
+    body.ladder === true, body.nativeHls === true, body.torrentClient === true,
+    Number(body.displayMaxHeight) || 0, body.reprobe === true,
     Array.isArray(body.exclude) ? body.exclude.join('|') : String(body.exclude || ''),
     String(body.audio || ''), String(body.sub || ''),
   ]);
@@ -4499,7 +4502,7 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
     ? (qualityCore.bandOf(tierAskedRaw) || tierAskedRaw) : tierAskedRaw;
   const pinKey = qualityCore.titleKey(identity);
   if (tierAsked && tierAsked !== 'auto') store.setQuality(profile.id, pinKey, tierAsked);
-  else if (tierAsked === 'auto') store.setQuality(profile.id, pinKey, null);
+  else if (tierAsked === 'auto' && store.qualityFor(profile.id, pinKey)) store.setQuality(profile.id, pinKey, null);
   const tierChosen = tierAsked && tierAsked !== 'auto'
     ? tierAsked : store.qualityFor(profile.id, pinKey);
   // A level is only real if copies exist at it: the allowed set comes from what the shelf offers, never
@@ -4846,13 +4849,24 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
   const readyFloorMB = Math.max((readinessLimits.preMB || 0) / (1024 * 1024), 8);
   const readySec = Math.max(readinessLimits.preSec || 0, 15);
   const slowOpeningSec = Math.max(readySec, readinessLimits.graceSec + 1, 30);
-  const openingBuffer = (file) => {
+  const openingBuffer = (file, candidate) => {
     const who = { hash: file.hash, fileId: file.fileId };
     const copy = readahead.get(who);
     const stats = copy && readahead.statsFor(who);
     // All decoders open at the container header. Bytes held at a different playhead do not
     // make this opening ready, and a failed reader may still retain bytes from an old attempt.
-    if (!stats || copy.base !== 0 || copy.givenUp || stats.starved) return null;
+    if (!stats || copy.givenUp || stats.starved) return null;
+    if (Number(opts.positionMs) > 0) {
+      // A fast opening at byte zero says nothing about a distant resume.
+      // Only count bytes ahead of the estimated playback point.
+      const sizeBytes = Number(file.fileSize) || Number(file.sizeBytes)
+        || Number(candidate?.sizeBytes) || Number(copy.fileSize) || 0;
+      const at = resumeOffset({ sizeBytes }, kept, opts.positionMs);
+      if (!at || at < copy.base || at >= copy.pos) return null;
+      const forward = copy.pos - at;
+      stats.bufferedMB = forward / (1024 * 1024);
+      if (stats.bufferedSec != null) stats.bufferedSec *= forward / copy.held();
+    } else if (copy.base !== 0) return null;
     // A quiet rate window should not block a buffered opening long enough to absorb it.
     const deep = stats.bufferedSec >= slowOpeningSec;
     if (stats.slowRun > 0 && !deep) return null;
@@ -4871,7 +4885,7 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
     if (!file || file.fileId === undefined || gateway.isCold(file.hash)
         || (nativeClient && matroskaOpening.pending(file))
         || (!nativeClient && remux.openingFailed(file))) return false;
-    const opening = openingBuffer(file);
+    const opening = openingBuffer(file, s);
     if (!opening || opening.deep) return !!opening;
     const memo = recallRate(file);
     const needs = ranking.estimateMbps({ ...s, sizeBytes: file.fileSize || s.sizeBytes }, kept);
@@ -6020,7 +6034,7 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
       rateMemory.delete(noByteKey({ hash: r.hash, fileId: r.fileId }));
       memo = null;
     }
-    const opening = openingBuffer(r);
+    const opening = openingBuffer(r, cand);
     if (memo && !explicit && !opening?.deep && Number.isFinite(needs) && memo.mbps < needs * GATEWAY_FIT
       && (queue.length > 1 || heldNow(cand))) {
       tried.push(labelOf(cand) + ': timed ' + memo.mbps.toFixed(1) + ' Mbps '
@@ -6731,6 +6745,7 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
             : 'They are sending bytes, just not enough of them.')
           + ' The hub keeps them warm; try again shortly.',
         quality: qualityBody(clock.quality),
+        picked: { id: fallback.cand.id, label: fallback.cand.label },
         alternatives: listAlternatives(candidates, fallback.cand, kept.title, ep),
       } };
     }
@@ -6945,7 +6960,7 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
         measured < Number(need) * GATEWAY_FIT;
       const lookMs = liveSeat && !starving ? PLAY_PREROLL_LIVE_MS : PLAY_PREROLL_MS;
       // The opening can already cover enough playback time below preBuffer's 8 MiB floor.
-      const bufferedOpening = out.cached && !!openingBuffer(bufWho);
+      const bufferedOpening = out.cached && !!openingBuffer(bufWho, source);
       const leftMs = bufferedOpening ? 0 : Math.max(0, Math.min(lookMs, deadline - Date.now() - 400));
       const preAt = Date.now();
       const pb = await readahead.preBuffer(buf, { budgetMs: leftMs });
@@ -6970,7 +6985,7 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
       // about its peers. Answer "preparing" and leave the reader open; the client asks again a beat later
       // and finds the head already in RAM. A 200 here is what produced "This copy has not started moving
       // yet" on the TV after a twelve-second wait.
-      const bufferedHead = bufferedOpening && pb.bytes > 0 && buf.base === 0 && !buf.givenUp && !buf.starved;
+      const bufferedHead = bufferedOpening && pb.bytes > 0 && !!openingBuffer(bufWho, source) && !buf.givenUp && !buf.starved;
       if (!pb.complete && !bufferedHead && !(Number(out.measuredBytes) > 0) && out.warming !== false) {
         // A strike is a claim about the copy — "this host has handed us nothing" — so only an absence of
         // bytes of ANY kind earns one. Two things used to say louder than that absence:
@@ -7010,6 +7025,7 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
           body: {
             identity, title: kept.title || null, tried,
             error: 'this copy is still being prepared',
+            picked: { id: source?.id, label: source?.label },
             warming: true, retryable: true, retryAfterMs: PLAY_RETRY_AFTER_MS,
             alternatives: listAlternatives(candidates, source, kept.title, ep),
           },

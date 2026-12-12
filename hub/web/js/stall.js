@@ -34,7 +34,7 @@ export function createWatchdog(opts) {
   const {
     state, heal, onHealing, onHealed, onStuck, describe,
     stallMs = STALL_MS, cooldownMs = HEAL_COOLDOWN_MS, healsPerCopy = HEALS_PER_COPY,
-    startupMs = 0, now = () => Date.now(),
+    startupMs = 0, watchStartup = false, now = () => Date.now(),
   } = opts || {};
 
   let lastPos = -1;
@@ -89,8 +89,9 @@ export function createWatchdog(opts) {
     // A cold copy may be handed to the player before the first byte exists. The player already owns that
     // wait (first-byte timeout, preparing state); the stall rule must not add a "stopped moving" card on
     // top of it. After the grace, a real freeze is still healed.
-    if (startupMs > 0 && now() - startedAt < startupMs) return null;
-    if (!everMoved) return null;
+    const grace = typeof startupMs === 'function' ? startupMs() : startupMs;
+    if (grace > 0 && now() - startedAt < grace) return null;
+    if (!everMoved && !watchStartup) return null;
     if (now() - movedAt < stallMs) return null;
     return decide();
   }
