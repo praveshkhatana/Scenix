@@ -6,6 +6,7 @@ import android.net.http.HttpResponseCache
 import android.os.Bundle
 import android.util.Log
 import com.scenix.tv.core.AppContext
+import com.scenix.tv.core.HubEndpoint
 import com.scenix.tv.core.PhoneRemote
 import com.scenix.tv.core.PerfProbe
 import com.scenix.tv.core.Prefs
@@ -44,6 +45,12 @@ class ScenixApp : Application() {
         installImageCache()
 
         prefs = Prefs(this)
+        // Hand the image loader the hub's address once it is known, so posters fly over the LAN from the
+        // hub's cached copies instead of from a distant CDN. Resolved on a background thread because the
+        // resolver touches prefs and may bring up the local server; until it lands, images load direct.
+        Thread {
+            BrowseImages.setHubOrigin(runCatching { HubEndpoint.base(this) }.getOrNull())
+        }.apply { isDaemon = true; name = "scenix-hub-origin" }.start()
         TubeLibrary.rememberLegacyBackend(this)
         val profileId = prefs.appearanceProfile()
         appearanceScope = profileId?.let(prefs::profileScope)

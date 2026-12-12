@@ -20,6 +20,7 @@ import { runtime, timeLeft, episodeLabel, langList, since } from '/ui/js/format.
 import { inMyList, isKids, listActionLabel, listName, session } from '/ui/js/state.js';
 import { token } from '/ui/js/theme.js';
 import { feature } from '/ui/js/features.js';
+import { watchedBadge, ratingTip } from '/ui/js/ui-microinteractions.js';
 import { scenixButton } from '/ui/js/components/button.js';
 
 export const CARDS = new Map();
@@ -63,8 +64,11 @@ function evidenced(item) {
 
 /* Everything a viewer uses to decide rides on the picture itself, in two corners: what is new and how
    much of it matches on the left, who it is for and how mature it is on the right. A cluster per side,
-   so adding a fact never needs new geometry. */
-function badges(item, art) {
+   so adding a fact never needs new geometry. The one fact only this profile cares about — whether it has
+   already watched the title — rides in the left corner too; the hub ships progress on every item, so it
+   costs no extra request. `hideWatched` lets a card that already draws a progress bar skip the badge:
+   the bar says the same thing, and a shelf of Continue tiles does not need it shouted twice. */
+function badges(item, art, hideWatched = false) {
   const left = [];
   const right = [];
   if (item.live) left.push(el('span', { class: 'badge live' }, 'Live'));
@@ -77,8 +81,12 @@ function badges(item, art) {
   const rating = ratingOf(item);
   const wantRating = feature('cardRating') && rail !== 'match';
   const wantMatch = feature('cardMatch') && rail !== 'rating';
-  if (wantRating && rating) right.push(el('span', { class: 'badge rate' }, `★ ${rating.value.toFixed(1)}`));
+  if (wantRating && rating) right.push(el('span', { class: 'badge rate has-tip' }, `★ ${rating.value.toFixed(1)}`, ratingTip(rating)));
   if (wantMatch && Number(item.match) > 0) left.push(el('span', { class: 'badge mt' }, `${item.match}%`));
+  if (!hideWatched) {
+    const watched = watchedBadge(item);
+    if (watched) left.push(watched);
+  }
   if (isKids(session.profile)) right.push(el('span', { class: 'badge kids' }, 'Kids'));
   if (item.maturity && evidenced(item)) right.push(el('span', { class: 'badge mat' }, item.maturity));
   const tier = token('cards', 'hdBadge', null);
@@ -305,8 +313,15 @@ function card(item, ctx, { art: artSrc, ratio, rank, progress, extra } = {}) {
   node.style.setProperty('--i', String(ctx.index || 0));
   const a = el('div', { class: 'art' });
   art(a, artSrc, item.title);
-  if (ctx.row?.id !== 'search' || token('pack', 'searchBadges', 'show') !== 'hide') badges(item, a);
-  if (progress && progress.percent > 0) {
+  const barShown = !!(progress && progress.percent > 0);
+  if (ctx.row?.id !== 'search' || token('pack', 'searchBadges', 'show') !== 'hide') badges(item, a, barShown);
+  else if (!barShown) {
+    /* A pack that hides search badges is hiding marketing facts; the watched mark is personal state and
+       still earns its place on a tile this profile has already seen. */
+    const watched = watchedBadge(item);
+    if (watched) a.appendChild(el('div', { class: 'bset l' }, watched));
+  }
+  if (barShown) {
     const bar = el('i');
     bar.style.transform = `scaleX(${Math.max(0, Math.min(1, progress.percent))})`;
     a.appendChild(el('div', { class: 'prog' }, bar));
@@ -319,7 +334,7 @@ function card(item, ctx, { art: artSrc, ratio, rank, progress, extra } = {}) {
   // image removes itself and the typed title comes back. The overlay never doubles the art: a portrait
   // tile that fell back to its logo already draws the lettering as the picture itself.
   if (item.logo && artSrc !== item.logo) {
-    const logo = el('img', { class: 'clogo', src: item.logo, alt: item.title || '', loading: 'lazy', decoding: 'async' });
+    const logo = el('img', { class: 'clogo', src: imageUrl(item.logo, 560), alt: item.title || '', loading: 'lazy', decoding: 'async' });
     logo.addEventListener('error', () => { logo.remove(); a.classList.remove('has-logo'); });
     a.classList.add('has-logo');
     a.appendChild(logo);
@@ -866,7 +881,7 @@ export function billboard(row, ctx) {
     text.appendChild(el('div', { class: 'kicker' }, el('b', { text: 'Scenix' }), el('span', { text: kind })));
     // The title as artwork when the hub has lettering for it, and as heavy type when it does not.
     if (item.logo && !ctx.fixedFeaturedOrder) {
-      const logo = el('img', { class: 'logo', src: item.logo, alt: item.title || '' });
+      const logo = el('img', { class: 'logo', src: imageUrl(item.logo, 560), alt: item.title || '' });
       // A logo is a remote picture. When it 404s or the CDN is down, the title has to fall back to type,
       // not disappear: a billboard with no name is a poster, not a product.
       logo.addEventListener('error', () => logo.replaceWith(el('h1', { text: item.title || '' })));

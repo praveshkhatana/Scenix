@@ -15,7 +15,7 @@
  */
 
 import { api } from '/ui/js/api.js';
-import { el } from '/ui/js/dom.js';
+import { el, imageUrl } from '/ui/js/dom.js';
 import * as focus from '/ui/js/focus.js';
 import { icon } from '/ui/js/icons.js';
 import { rowFor, cardFor, lazyMount, dropMountedRows } from '/ui/js/plugins.js';
@@ -129,7 +129,7 @@ export function screen(ctx) {
   function buildHero(g, row) {
     const art = el('div', { class: 'bb-arts' },
       el('div', { class: 'bb-art on' },
-        el('img', { src: g.poster || g.backdrop || '', alt: '', decoding: 'async' }),
+        el('img', { src: imageUrl(g.poster || g.backdrop || '', 1280), alt: '', loading: 'lazy', decoding: 'async' }),
         el('div', { class: 'scrim' })));
     const text = el('div', { class: 'bb' },
       el('div', { class: 'kicker' },

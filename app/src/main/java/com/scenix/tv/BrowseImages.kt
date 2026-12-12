@@ -9,6 +9,7 @@ import android.util.Log
 import android.widget.ImageView
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.URLEncoder
 import java.util.concurrent.LinkedBlockingDeque
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
@@ -68,6 +69,37 @@ object BrowseImages {
         Regex("(upload\\.wikimedia\\.org/wikipedia/([a-z-]+)/$wikiHash)([^/?#]+)(\\?[^#]*)?$")
     private val wikiThumb =
         Regex("(upload\\.wikimedia\\.org/wikipedia/([a-z-]+)/thumb/$wikiHash[^/]+/)(\\d+)px-")
+
+    /**
+     * Optional hub origin for artwork. Once the app knows a hub (paired, local or fixture), every
+     * picture from a publisher this hub recognises is fetched through that hub's cached thumbnail
+     * endpoint instead of straight from the publisher's CDN: one copy per picture for the whole
+     * household, delivered over the LAN, with the hub picking the size variant. The origin is
+     * resolved off the main thread at start-up; until it lands — and for any host outside the list
+     * below — images load direct exactly as before, and a hub that answers with an error falls back
+     * to the direct CDN retries in [load].
+     */
+    @Volatile private var hubOrigin: String? = null
+
+    fun setHubOrigin(base: String?) {
+        hubOrigin = base?.trim()?.trimEnd('/')
+            ?.takeIf { it.startsWith("http://") || it.startsWith("https://") }
+    }
+
+    private val hubArtHosts = Regex(
+        "^(images\\.metahub\\.space|live\\.metahub\\.space|image\\.tmdb\\.org|upload\\.wikimedia\\.org|archive\\.org)$",
+        RegexOption.IGNORE_CASE,
+    )
+
+    /** The hub-cached address of `url` at `targetWidthPx`, or null when direct loading must stay. */
+    private fun routeThroughHub(url: String, targetWidthPx: Int): String? {
+        val base = hubOrigin ?: return null
+        if (targetWidthPx <= 0) return null
+        val host = try { URL(url).host.lowercase() } catch (t: Throwable) { return null }
+        if (!hubArtHosts.matches(host)) return null
+        val w = targetWidthPx.coerceIn(64, 1600)
+        return base + "/app/v1/thumb?u=" + URLEncoder.encode(url, "UTF-8") + "&w=" + w
+    }
 
     /**
      * Load into a recycled view. `onResult` is called on the main thread with true/false when the URL
@@ -275,8 +307,9 @@ object BrowseImages {
      * and plates kept their fallback text (owner ask, 2026-11-02). http(s) targets only, bounded
      * hops, relative Location headers resolved against the current URL.
      */
-    private fun fetchBytes(url: String): ByteArray? {
-        var current = url
+    private fun fetchBytes(url: String, targetWidthPx: Int = 0): ByteArray? {
+        // Ride the hub's cached copy when an origin is known; the direct CDN path is the fallback.
+        var current = routeThroughHub(url, targetWidthPx) ?: url
         var hop = 0
         while (hop++ < 5) {
             val conn = try {
@@ -337,7 +370,7 @@ object BrowseImages {
 
     private fun decode(url: String, targetWidthPx: Int): Bitmap? {
         return try {
-            val bytes = fetchBytes(url) ?: return null
+            val bytes = fetchBytes(url, targetWidthPx) ?: return null
             if (bytes.size > 12 * 1024 * 1024) {
                 note(url, "answered ${bytes.size} B, over the 12 MB decode ceiling")
                 null

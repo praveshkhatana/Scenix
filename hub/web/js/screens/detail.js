@@ -108,7 +108,7 @@ export function screen(ctx, identity, route) {
     const sideArt = layout.kids ? artwork : item.poster;
     hero.classList.toggle('has-art', !!artwork);
     hero.classList.toggle('has-poster', splitLayout && !!sideArt);
-    if (artwork && !layout.kids) hero.appendChild(el('img', { class: 'bg', src: imageUrl(artwork), alt: '', decoding: 'async' }));
+    if (artwork && !layout.kids) hero.appendChild(el('img', { class: 'bg', src: imageUrl(artwork, 1280), alt: '', decoding: 'async' }));
     // Editorial packs put the poster beside the words; the backdrop still fills the frame behind both.
     if (splitLayout && sideArt) {
       hero.appendChild(el('img', { class: 'dh-poster', src: imageUrl(sideArt), alt: '', decoding: 'async' }));
@@ -129,7 +129,7 @@ export function screen(ctx, identity, route) {
     if (consoleLayout) dh.appendChild(el('div', { class: 'kicker', text: kind }));
     // A logotype is artwork; plain text is the fallback rather than the design.
     if (item.logo && !consoleLayout) {
-      const logo = el('img', { class: 'logo', src: item.logo, alt: item.title || '' });
+      const logo = el('img', { class: 'logo', src: imageUrl(item.logo, 560), alt: item.title || '' });
       logo.addEventListener('error', () => logo.replaceWith(el('h1', { text: item.title || '' })));
       dh.appendChild(logo);
     } else dh.appendChild(el('h1', { text: item.title || '' }));

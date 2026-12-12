@@ -19,6 +19,7 @@ import { session, rememberFocus, focusMemoryFor } from '/ui/js/state.js';
 import { paintAvatar } from '/ui/js/avatars.js';
 import { initials } from '/ui/js/format.js';
 import { wireStrip } from '/ui/js/strips.js';
+import { snoozableNotice } from '/ui/js/ui-microinteractions.js';
 import { homeLayout, themeScreen, themeSlot } from '/ui/js/components/screen.js';
 import { themeTemplates } from '/ui/js/components/screen-contract.js';
 
@@ -304,7 +305,8 @@ export function screen(ctx) {
         onclick: () => ctx.play(item),
       });
       const art = el('div', { class: 'feature-art' });
-      art.appendChild(posterImg(item.backdrop || item.poster, ''));
+      // The feature plate fills the hero band, so it earns the wide variant — and only that one.
+      art.appendChild(posterImg(item.backdrop || item.poster, '', '', 1280));
       const facts = [];
       if (item.match) facts.push(`${item.match}% match`);
       if (item.year) facts.push(String(item.year));
@@ -425,7 +427,7 @@ export function screen(ctx) {
       selected = index;
       const item = items[index];
       title.textContent = item.title || '';
-      const url = imageUrl(item.backdrop || item.poster || '');
+      const url = imageUrl(item.backdrop || item.poster || '', 1280);
       if (url !== activeArt) {
         activeArt = url;
         if (url) backdrop.src = url;
@@ -604,6 +606,21 @@ export function screen(ctx) {
    * One shelf, on its own terms. A row that fails is replaced by its own retry line; the fourteen rows
    * next to it keep working, which is the difference between a hub that is mid-restart and a broken TV.
    */
+  /* Several shelves failing at once usually means the hub is still settling in, not that the shelves are
+     broken. The screen then offers one dismissable line; per-profile memory keeps it away for a month, or
+     forever when the viewer says never. One notice at a time — the retry lines below still speak per row. */
+  let slowFails = 0;
+  let slowOffered = false;
+  function offerSlowNotice() {
+    if (slowOffered || dead) return;
+    slowOffered = true;
+    const node = snoozableNotice({
+      key: 'home-slow-shelves',
+      text: 'Several shelves are answering slowly — the hub may still be settling in. Titles already on screen keep working.',
+    });
+    if (node) shelves.prepend(node);
+  }
+
   async function buildRow(row, index) {
     const ctxFor = () => ({
       index,
@@ -663,6 +680,8 @@ export function screen(ctx) {
             onclick: () => { node.remove(); buildRow(row, index); },
           }, 'Try again')));
         focus.focusable(sk.querySelector('.btn'));
+        slowFails += 1;
+        if (slowFails >= 2) offerSlowNotice();
       }
     };
     // A shelf the hub left empty still has to be reachable: it joins the same mount queue and fills

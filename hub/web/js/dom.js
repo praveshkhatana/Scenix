@@ -67,18 +67,35 @@ export function scrollBehavior() { return prefersReducedMotion() ? 'auto' : 'smo
  * A remote image that never breaks a row: lazy, neutral placeholder behind it, and the placeholder stays
  * if the image 404s or the CDN is unreachable. Rows must survive a missing picture.
  */
-/** Ask the CDN for a screen-sized picture, not the master. A 4K original is not more detail on a TV. */
-export function imageUrl(src) {
+/**
+ * Ask for a screen-sized picture, not the master, and — when the host is a publisher this hub knows —
+ * fetch it through the hub's cached thumb endpoint instead of straight from the CDN.
+ *
+ * Two reasons. A 4K original is not more detail on a TV, and a raw CDN URL makes every browser open
+ * its own connection to a distant origin for every picture. Routing known artwork hosts through
+ * `/app/v1/thumb?u=...&w=maxW` gives the hub one copy per image (served at LAN speed to everyone in
+ * the household) and lets the hub pick the smallest variant that covers `maxW`. Unknown hosts are
+ * returned untouched, so an unusual provider still renders; the local shrink below is the fallback.
+ * `maxW` is the widest pixel dimension the picture will be displayed at — pass the layout's real size.
+ */
+const THUMB_HOSTS = /^(images\.metahub\.space|live\.metahub\.space|image\.tmdb\.org|upload\.wikimedia\.org|archive\.org)$/i;
+
+export function imageUrl(src, maxW = 500) {
   const u = String(src || '');
   if (!u) return '';
-  if (/image\.tmdb\.org\/t\/p\/original\//i.test(u)) return u.replace(/\/t\/p\/original\//i, '/t/p/w500/');
-  if (/images\.metahub\.space\/backdrop\/large\//i.test(u)) return u.replace('/backdrop/large/', '/backdrop/medium/');
-  return u;
+  let out = u;
+  if (/image\.tmdb\.org\/t\/p\/original\//i.test(u)) out = out.replace(/\/t\/p\/original\//i, '/t/p/w500/');
+  if (/images\.metahub\.space\/backdrop\/large\//i.test(u)) out = out.replace('/backdrop/large/', '/backdrop/medium/');
+  let host = '';
+  try { host = new URL(out, window.location.href).hostname; } catch (e) { return out; }
+  if (!THUMB_HOSTS.test(host)) return out;
+  const w = Math.min(Math.max(Math.round(Number(maxW) || 500), 64), 1600);
+  return '/app/v1/thumb?u=' + encodeURIComponent(out) + '&w=' + w;
 }
 
-export function posterImg(src, alt, cls) {
+export function posterImg(src, alt, cls, maxW = 500) {
   const img = el('img', { alt: alt || '', loading: 'lazy', decoding: 'async', class: cls || '' });
-  src = imageUrl(src);
+  src = imageUrl(src, maxW);
   if (src) {
     img.addEventListener('error', () => { img.remove(); });   // the gradient placeholder underneath stays
     img.src = src;
