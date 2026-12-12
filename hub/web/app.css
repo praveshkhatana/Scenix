@@ -1,5 +1,5 @@
-/* ==========================================================================
-   Scenix — the whole look of the interface.
+﻿/* ==========================================================================
+   Scenix â€” the whole look of the interface.
 
    Every length is a pixel measured on the 1920x1080 TV mockup (see assets/theme.json), multiplied at
    runtime by `--s` = min(viewportW/1920, viewportH/1080). A 720p TV therefore gets the same design,
@@ -57,8 +57,8 @@
   --meta-gap: calc(6px * var(--s));
   --nav-h: calc(96px * var(--s));
   /* The bar is fixed to the top of a page that asks for `viewport-fit=cover`, so on a notched phone it has
-     to clear the inset and everything measured from the bottom of the bar — a page head, a sticky section
-     rail — has to measure from the bar *plus* the inset. In a browser window on a device with no notch
+     to clear the inset and everything measured from the bottom of the bar â€” a page head, a sticky section
+     rail â€” has to measure from the bar *plus* the inset. In a browser window on a device with no notch
      these resolve to zero; they are declared once here so no rule has to guess at one. */
   --safe-top: env(safe-area-inset-top, 0px);
   --safe-left: env(safe-area-inset-left, 0px);
@@ -112,7 +112,7 @@
 
   /* ---- cards ---- */
   --card-w: calc(480px * var(--s));
-  --card-h: calc(270px * var(--s));     /* 480 x 0.5625 — the Scene pack's poster shape */
+  --card-h: calc(270px * var(--s));     /* 480 x 0.5625 â€” the Scene pack's poster shape */
   --rank-w: calc(var(--card-h) * .55);
   --rank-overlap: calc(var(--card-h) * .229);
   --rank-extra: calc(var(--card-h) * .321);
@@ -143,13 +143,13 @@
 * { box-sizing: border-box; margin: 0; padding: 0; }
 
 /*
-  Scenix Sans — the face the whole product is laid out against, and the reason the spec's pixel numbers
+  Scenix Sans â€” the face the whole product is laid out against, and the reason the spec's pixel numbers
   (104px titles, 32px row headings, 208px rank numerals) land where they do.
 
   The three files in /ui/font are Inter (SIL Open Font License 1.1), regular/medium/bold, latin ranges,
   kept under the local names this block asks for; their licence is /ui/font/LICENSE.txt, next to them.
   This layout was originally measured against a vendor's proprietary face whose licence permitted only
-  personal, non-commercial use — it could not ship inside a sold app, so it was replaced by the closest
+  personal, non-commercial use â€” it could not ship inside a sold app, so it was replaced by the closest
   open metric match. Renaming the family and the files is the seam: the face can change again without a
   theme, a screen file or a measurement moving. scripts/check-web-parity.mjs asserts all three weights
   actually load, so a bad swap fails a build instead of quietly falling back to Helvetica.
@@ -184,7 +184,7 @@ ul { list-style: none; }
 ::-webkit-scrollbar { width: 0; height: 0; }
 * { scrollbar-width: none; }
 /* The browser's own selection blue and caret belong to no design system. The household's highlight
-   inverts the page — light ink on dark — and the caret carries the same ink downward from here. */
+   inverts the page â€” light ink on dark â€” and the caret carries the same ink downward from here. */
 ::selection { background: var(--ink); color: var(--bg); }
 html { caret-color: var(--ink); }
 
@@ -203,8 +203,8 @@ html { caret-color: var(--ink); }
 .boot.clickthrough { pointer-events: none; }
 /*
   The intro is CSS, not a video file: a video costs a decode on a 1 GB panel before anything else is on
-  screen, and it cannot be re-timed by the theme. The wordmark builds itself letter by letter — one path per
-  glyph in index.html, `--i` deciding the order — and the mark as a whole settles into place underneath.
+  screen, and it cannot be re-timed by the theme. The wordmark builds itself letter by letter â€” one path per
+  glyph in index.html, `--i` deciding the order â€” and the mark as a whole settles into place underneath.
   Transform and opacity only (spec F).
 */
 .boot-logo {
@@ -252,13 +252,13 @@ html { caret-color: var(--ink); }
 @keyframes screenIn { from { opacity: 0; } to { opacity: 1; } }
 /* The outgoing half of a route change. Both screens are absolutely placed in #stage, so the one being
    left simply draws over the one arriving (the new node is later in DOM order and would otherwise win
-   the paint) and fades out under `--screen-ms` — the pair reads as one cross-fade, transform and
+   the paint) and fades out under `--screen-ms` â€” the pair reads as one cross-fade, transform and
    opacity only. */
 .screen.exiting { z-index: 3; pointer-events: none; animation: screenOut var(--screen-ms) ease-in both; }
 @keyframes screenOut { from { opacity: 1; } to { opacity: 0; } }
 
 /* ==========================================================================
-   Top navigation — transparent over the billboard, solid once you scroll
+   Top navigation â€” transparent over the billboard, solid once you scroll
    ========================================================================== */
 .nav {
   position: fixed; top: 0; left: 0; right: 0; height: var(--nav-h); z-index: 40;
@@ -272,7 +272,7 @@ html { caret-color: var(--ink); }
 .nav.solid { background: color-mix(in srgb, var(--bg) 96%, transparent); }
 /*
   The nav wordmark is the real logo (/ui/assets/scenix-wordmark.svg) painted through a mask, so it stays a
-  single flat colour the theme can drive — `body.kids` turns it yellow — and it never depends on the webfont
+  single flat colour the theme can drive â€” `body.kids` turns it yellow â€” and it never depends on the webfont
   having arrived. One asset, two clients (the Android shell reads the same file).
 */
 .brand { background: none; border: 0; padding: 0; color: var(--brand); white-space: nowrap; }
@@ -310,14 +310,14 @@ html { caret-color: var(--ink); }
 .avatar-chip .a .ini { font-size: calc(15px * var(--s)); font-weight: 800; color: #fff; }
 
 /* ==========================================================================
-   Focus — the same thing whether the eye arrives by remote or by mouse
+   Focus â€” the same thing whether the eye arrives by remote or by mouse
    ========================================================================== */
 [data-f] { outline: none; }
 
 .foc { z-index: 30; }
 
 /* A dismissed Continue tile: fade and collapse out of the rail, then it is removed. The row does
-   not reflow in one hard jump — the strip contracts as the card leaves it. */
+   not reflow in one hard jump â€” the strip contracts as the card leaves it. */
 .card.gone {
   opacity: 0;
   transform: scale(.85);
@@ -470,7 +470,7 @@ html { caret-color: var(--ink); }
 .badge.mat { border-color: var(--mat-border); }
 
 /* Watched state: the hub attaches progress to every item, so a card can honestly say this profile has
-   already seen the title. Token colour only — every pack keeps it legible on artwork. */
+   already seen the title. Token colour only â€” every pack keeps it legible on artwork. */
 .badge.watched { color: var(--ink); }
 /* The rating badge carries a hover tooltip: which board scored it, and what it scored. It hangs under
    the badge, inside the card's own edges (the artwork clips), and only a pointer that can hover without
@@ -492,7 +492,7 @@ html { caret-color: var(--ink); }
 .mt { color: var(--match); font-weight: 700; }
 
 /* ==========================================================================
-   Rows and cards — rendered by the plugin registries in js/plugins/
+   Rows and cards â€” rendered by the plugin registries in js/plugins/
    ========================================================================== */
 .rows { padding-bottom: calc(80px * var(--s)); }
 /* The first shelf rides up under the billboard (spec B: -140 px). */
@@ -512,7 +512,7 @@ html { caret-color: var(--ink); }
 /* The explore-all link measured 33 px tall, under the thumb minimum; centre it inside a 44 px band. */
 .row > h3 .explore { margin-left: auto; font-size: var(--t-explore); color: var(--ink2); font-weight: 400; min-block-size: 44px; display: inline-flex; align-items: center; }
 /* A row whose cards have not mounted yet still occupies the height it will have, so the page knows how
-   far down its own content goes before anything is focused in it — and so recycling a row's cards does
+   far down its own content goes before anything is focused in it â€” and so recycling a row's cards does
    not move the row below it. `min-height` is border-box, so the rail's own vertical padding has to be
    counted alongside the card: 40 px above + 76 px below. Keep this in step with `.cards` padding. */
 .cards:empty { min-height: calc(var(--card-h, 0px) + 116px * var(--s)); }
@@ -524,7 +524,7 @@ html { caret-color: var(--ink); }
      panel. The engine's scroll is the only anchor here. */
   overflow-anchor: none;
   /* Vertical padding is the room a focused card needs to scale into without being clipped by the
-     scroller — overflow: visible does not exist on an axis next to overflow-x: auto. */
+     scroller â€” overflow: visible does not exist on an axis next to overflow-x: auto. */
   padding: calc(40px * var(--s)) var(--gutter) calc(76px * var(--s));
   scroll-behavior: auto;
   /* A shelf becomes its own paint island: overflow already clips everything inside it, so telling the panel
@@ -618,7 +618,7 @@ html { caret-color: var(--ink); }
 
 /* Quick actions that appear on the focused card: revealed inside the tile, never outside its edges.
    Two rows: what makes the title worth watching (score, who is in it), then the verbs. The strip is not
-   hit-testable while it is invisible — an `opacity: 0` layer that still eats clicks is how a phone tap
+   hit-testable while it is invisible â€” an `opacity: 0` layer that still eats clicks is how a phone tap
    ended up somewhere the viewer could not see. */
 .exp {
   position: absolute; inset: auto 0 0 0; padding: calc(12px * var(--s));
@@ -729,7 +729,7 @@ body.native-live, html.native-live { background: transparent; }
 @keyframes spin { to { transform: rotate(360deg); } }
 
 /* A dismissable warning, toned like the player's honesty line above: tokens only, so dark and ember both
-   stay legible. Persistent until answered — "Not now" hides it for a month, "Don't show again" forever;
+   stay legible. Persistent until answered â€” "Not now" hides it for a month, "Don't show again" forever;
    the dismissal is remembered per profile by js/ui-microinteractions.js. */
 .ui-notice {
   display: flex; align-items: center; gap: calc(14px * var(--s)); flex-wrap: wrap;
@@ -745,7 +745,7 @@ body.native-live, html.native-live { background: transparent; }
   position: absolute; left: var(--gutter); right: var(--gutter); bottom: calc(54px * var(--s)); z-index: 6;
 }
 /* Spec B: progress 8 px tall, radius 4, track rgba(255,255,255,.2), fill var(--brand). The fills are
-   scaled, not widened — section F animates transform and opacity only. */
+   scaled, not widened â€” section F animates transform and opacity only. */
 .trk { height: calc(8px * var(--s)); border-radius: calc(4px * var(--s)); background: rgba(255, 255, 255, .2); position: relative; }
 .trk .buf { position: absolute; inset: 0; transform-origin: left center; transform: scaleX(0); background: rgba(255, 255, 255, .45); border-radius: inherit; }
 .trk .pl { position: absolute; inset: 0; transform-origin: left center; transform: scaleX(0); background: var(--brand); border-radius: inherit; }
@@ -821,7 +821,7 @@ body.native-live, html.native-live { background: transparent; }
 .nextup .nx { font-size: calc(19px * var(--s)); color: var(--ink2); }
 .nextup .row2 { display: flex; gap: calc(12px * var(--s)); margin-top: calc(16px * var(--s)); align-items: center; }
 .nextup img { width: 100%; height: calc(120px * var(--s)); object-fit: cover; border-radius: var(--r-badge); margin-bottom: calc(12px * var(--s)); }
-/* The autoplay countdown line, between the episode name and its buttons — tabular so the number does not
+/* The autoplay countdown line, between the episode name and its buttons â€” tabular so the number does not
    jitter as it ticks down. */
 .nextup .cd { margin-top: calc(12px * var(--s)); font-size: var(--t-meta); color: var(--ink2); }
 .nextup .cd b { color: #fff; font-weight: 800; font-variant-numeric: tabular-nums; }
@@ -879,7 +879,7 @@ body.native-live, html.native-live { background: transparent; }
    ========================================================================== */
 /*
   Profile selection: a full-bleed carousel in the dark, not a grid of tiles on a page. There is no heading
-  and no chrome — the focused card *is* the screen. It grows, the row slides so it sits dead centre, the
+  and no chrome â€” the focused card *is* the screen. It grows, the row slides so it sits dead centre, the
   neighbours fall back in brightness, and the brand's own light comes up behind it. Cards are 2:3 portrait,
   the same proportions the hub's posters use, so a person and a title read as the same species of thing.
 */
@@ -917,7 +917,7 @@ body.native-live, html.native-live { background: transparent; }
      difference between a card that dims as it loses focus and a card that visibly steps down. */
   transition: transform 420ms cubic-bezier(.23, 1, .32, 1);
 }
-/* The entrance and the focus scale live on different elements — the face slides in, the card grows — because
+/* The entrance and the focus scale live on different elements â€” the face slides in, the card grows â€” because
    one property cannot carry two animations. With both on the card, the entrance held the transform, the
    focused card could not grow while it arrived, and then it snapped up the moment the entrance released. */
 .avatar .a {
@@ -956,7 +956,7 @@ body.native-live, html.native-live { background: transparent; }
   background: rgba(0, 0, 0, .5); display: grid; place-content: center;
   font-size: calc(19px * var(--s)); font-weight: 800; color: #fff;
 }
-/* Focus, per the reference: size, light and depth. No outline ring — on a full-bleed card a ring reads like
+/* Focus, per the reference: size, light and depth. No outline ring â€” on a full-bleed card a ring reads like
    a selection box in a photo editor, and the expansion already says everything. */
 .avatar.foc { transform: scale(1.08); z-index: 30; }
 /* The edge thickens without moving the card: the border is inside the box, so growing it by 3 px keeps the
@@ -976,7 +976,7 @@ body.native-live, html.native-live { background: transparent; }
 
 /*
   The avatar picker. It borrows the PIN pad's modal shell and needs no keyboard: a rail of characters, a row
-  of palettes, and a preview that repaints as the ring moves. Choosing is therefore free to explore — moving
+  of palettes, and a preview that repaints as the ring moves. Choosing is therefore free to explore â€” moving
   is a preview, OK keeps it, Back leaves the profile exactly as it was.
 */
 .pfoot { display: flex; gap: calc(28px * var(--s)); margin-top: calc(48px * var(--s)); }
@@ -1045,8 +1045,8 @@ body.native-live, html.native-live { background: transparent; }
 /*
   The opening, in order. The wordmark flies from the middle of the splash to the head of this screen, and the
   cards come in behind it from the right, one behind the next, so the row arrives as a wave rather than a pop.
-  The delay is measured against the splash rather than against the data — `body.booted` is set by app.js at the
-  instant the intro lets go — because a hub that answers in 40 ms must not steal the beat. `backwards` fill
+  The delay is measured against the splash rather than against the data â€” `body.booted` is set by app.js at the
+  instant the intro lets go â€” because a hub that answers in 40 ms must not steal the beat. `backwards` fill
   only: `both` would hold the final transform and the focused card would never scale.
 */
 @keyframes cardIn {
@@ -1057,7 +1057,7 @@ body.booted .pwrap .avatar .a {
   animation: cardIn 640ms var(--fade-up-ease) backwards;
   animation-delay: calc(300ms + min(var(--i, 0), 7) * 95ms);
 }
-/* The wordmark's flight between screens — the same spatial curve the cards and the avatar use, so the whole
+/* The wordmark's flight between screens â€” the same spatial curve the cards and the avatar use, so the whole
    opening reads as one move. It is a clone in the top layer, which is why it survives the screens swapping
    underneath it. */
 .logo-ghost {
@@ -1084,7 +1084,7 @@ body.booted .pwrap .avatar .a {
 /*
   Edit belongs to the card, not to the page: it hangs off the bottom edge, fades in when that card is the one
   standing in the light, and scales with it. So Down from a card lands on the one control that changes that
-  card, and the card holds its size while the pill is focused — the ground must not move under the finger.
+  card, and the card holds its size while the pill is focused â€” the ground must not move under the finger.
 */
 .avatar .pedit {
   position: absolute; left: 50%; bottom: calc(-64px * var(--s)); z-index: 40;
@@ -1120,7 +1120,7 @@ body.booted .pwrap .avatar .a {
 .manage.foc { color: #fff; border-color: #fff; }
 
 /*
-  The profile switch — the one moment in the product that has to feel physical (spec B).
+  The profile switch â€” the one moment in the product that has to feel physical (spec B).
   The grid falls back to 0.9 and fades over 500/800 ms while the chosen face flies to the corner of the nav
   bar and becomes the account chip. Home is already mounting underneath, so the flight is the wait.
 */
@@ -1145,8 +1145,11 @@ body.booted .pwrap .avatar .a {
    press one. The min sizes keep the target at 44 px even where --s shrinks it below that. */
 .modal > .mclose { position: fixed; top: calc(16px * var(--s) + env(safe-area-inset-top, 0px)); right: calc(16px * var(--s) + env(safe-area-inset-right, 0px)); inline-size: calc(44px * var(--s)); block-size: calc(44px * var(--s)); min-inline-size: 44px; min-block-size: 44px; border-radius: 50%; border: 1px solid var(--border); background: var(--surface2); color: var(--ink); font-size: calc(22px * var(--s)); line-height: 1; padding: 0; cursor: pointer; display: grid; place-content: center; }
 .mbox { width: var(--modal-w); background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-modal); padding: calc(44px * var(--s)) calc(48px * var(--s)); text-align: center; }
+/* Wave 314: a long option list stays reachable. The box caps at the viewport and its list scrolls
+   inside the box â€” the same capped-sheet language the player menu and psheet already use. */
+.mbox.actions, .mbox.check { max-block-size: min(78dvh, calc(760px * var(--s))); overflow-block: auto; }
 /* A dialog arrives rather than popping: the scrim darkens while the box lifts into place, the same
-   entrance language the panes and sheets use — opacity and transform only. The PIN box's shake is a
+   entrance language the panes and sheets use â€” opacity and transform only. The PIN box's shake is a
    reaction, not an entrance; it wins over this on the element that carries it. */
 .modal { animation: scrimIn 160ms ease-out both; }
 @keyframes scrimIn { from { opacity: 0; } to { opacity: 1; } }
@@ -1242,7 +1245,7 @@ body.booted .pwrap .avatar .a {
 /* ==========================================================================
    Kids mode
    ========================================================================== */
-/* A kid chose this page, so the type turns up and the art softens — but the canvas stays the active
+/* A kid chose this page, so the type turns up and the art softens â€” but the canvas stays the active
    pack's. The navy pair these rules used to carry (`#0f1a2e`, `#1b2a4a`) existed only here: on the
    television a Kids profile renders in whatever pack the household picked, and on the web it silently
    switched to a sixth theme of its own. Everything below is now derived from the pack's tokens, with
@@ -1274,7 +1277,7 @@ body.kids .card.foc { box-shadow: 0 0 0 var(--ring-w) var(--focus-ring), 0 0 0 c
 @keyframes toastOut { from { opacity: 1; transform: translate(-50%, 0); } to { opacity: 0; transform: translate(-50%, calc(10px * var(--s))); } }
 
 /* Per-row loading and failure: one shelf that cannot answer must not take the home page down, and it
-   must not be mistaken for an empty shelf. The shimmer is the only infinite animation on the page —
+   must not be mistaken for an empty shelf. The shimmer is the only infinite animation on the page â€”
    section F reserves that for loaders. */
 .skeleton { display: flex; gap: var(--gap); padding: calc(40px * var(--s)) var(--gutter) calc(76px * var(--s)); }
 .skeleton i { flex: none; width: var(--card-w); height: var(--card-h); border-radius: var(--r-card);
@@ -1357,7 +1360,7 @@ body.kids .card.foc { box-shadow: 0 0 0 var(--ring-w) var(--focus-ring), 0 0 0 c
 }
 
 /* ==========================================================================
-   PIN pad — restyled to the brand, and closable by hand as well as by remote
+   PIN pad â€” restyled to the brand, and closable by hand as well as by remote
    ========================================================================== */
 .modal:focus, .modal:focus-visible, .mbox.pin:focus, .mbox.pin:focus-visible { outline: none; }
 .mbox.pin {
@@ -1416,7 +1419,7 @@ body.kids .card.foc { box-shadow: 0 0 0 var(--ring-w) var(--focus-ring), 0 0 0 c
 .mbox.pin.shake { animation: pinShake 380ms cubic-bezier(.36, .07, .19, .97); }
 
 /* ==========================================================================
-   Character faces in the picker — 2:3 cards, because the art is the point
+   Character faces in the picker â€” 2:3 cards, because the art is the point
    ========================================================================== */
 .avatar .a.has-art .pini { display: none; }   /* the initial is the fallback, not a second layer */
 /* As many faces per line as the box can hold, and the box itself scrolls: forty faces offered one line at
@@ -1447,7 +1450,7 @@ body.kids .card.foc { box-shadow: 0 0 0 var(--ring-w) var(--focus-ring), 0 0 0 c
 .avcred { font-size: calc(15px * var(--s)); color: var(--ink3); margin: calc(2px * var(--s)) 0 calc(20px * var(--s)); }
 
 /* ==========================================================================
-   Detail hero, as the reference sheets draw it — kicker, logo art, trending
+   Detail hero, as the reference sheets draw it â€” kicker, logo art, trending
    ========================================================================== */
 .detail-body .kicker, .bb .kicker {
   display: flex; align-items: center; gap: calc(14px * var(--s));
@@ -1484,7 +1487,7 @@ body.kids .card.foc { box-shadow: 0 0 0 var(--ring-w) var(--focus-ring), 0 0 0 c
 .cards .card.playing { width: calc(460px * var(--s)); }
 .cards .card.playing .art { height: var(--card-h); }
 
-/* Netflix's dwell: looking at a tile for `preview.expandMs` expands it before any trailer exists — the
+/* Netflix's dwell: looking at a tile for `preview.expandMs` expands it before any trailer exists â€” the
    expansion belongs to attention, not to playback. Its quick actions become real focus stops inside it
    (home.js arms them), OK on the expanded tile plays directly, and everything else in the shelf dims so
    the eye reads one object. Opacity fades are compositor-cheap; the width stays instant per the perf
@@ -1496,7 +1499,7 @@ body.kids .card.foc { box-shadow: 0 0 0 var(--ring-w) var(--focus-ring), 0 0 0 c
 
 /* The billboard turns by cross-fading, not by pushing sideways: the leaving art goes under the arriving
    one over the theme's `rotateFadeMs`, which is what Netflix's hero does and what a panel can composite
-   cheaply (opacity only — no translate layers above a playing video). The copy column leaves with the
+   cheaply (opacity only â€” no translate layers above a playing video). The copy column leaves with the
    art via `.swapping`, and its children still stagger in on arrival. */
 .billboard .bb-art { opacity: 0; transition: opacity var(--rotate-fade-ms, 500ms) ease; }
 .billboard .bb-art.on { opacity: 1; }
@@ -1522,7 +1525,7 @@ body.kids .card.foc { box-shadow: 0 0 0 var(--ring-w) var(--focus-ring), 0 0 0 c
 }
 .li .sw.foc { box-shadow: 0 0 0 var(--ring-w) var(--focus-ring); }
 
-/* A card whose label is longer than the card — "Manage profiles" on a 1920 set — takes a second line rather
+/* A card whose label is longer than the card â€” "Manage profiles" on a 1920 set â€” takes a second line rather
    than an ellipsis. A truncated word is a question the viewer has to answer alone. */
 .avatar-manage .nm { white-space: normal; overflow: visible; text-overflow: clip; line-height: 1.12; }
 
@@ -1566,7 +1569,7 @@ body.kids .card.foc { box-shadow: 0 0 0 var(--ring-w) var(--focus-ring), 0 0 0 c
 }
 
 /* ==========================================================================
-   Search — the pad on the left, the answer on the right
+   Search â€” the pad on the left, the answer on the right
    ========================================================================== */
 .screen.search { display: flex; overflow: hidden; }
 .search-shell {
@@ -1609,7 +1612,7 @@ body.kids .card.foc { box-shadow: 0 0 0 var(--ring-w) var(--focus-ring), 0 0 0 c
 }
 .sugbtn.foc { background: #fff; color: #000; }
 /* Name-completion rows: one thumbnail and one title in a single focusable row. The poster is
-   optional — posterImg removes a picture that fails and the name carries the row on its own. */
+   optional â€” posterImg removes a picture that fails and the name carries the row on its own. */
 .sug.names { flex-direction: column; align-items: stretch; }
 .sug-row {
   display: flex; align-items: center; gap: calc(10px * var(--s)); width: 100%;
@@ -1792,7 +1795,7 @@ body.kids .card.foc { box-shadow: 0 0 0 var(--ring-w) var(--focus-ring), 0 0 0 c
 .card.foc .art .clogo, .card.rank .art .clogo { opacity: 1; transform: none; }
 
 /* ==========================================================================
-   The build mark — which hub build this page is standing on
+   The build mark â€” which hub build this page is standing on
    One quiet line at the foot of Home. When a screen looks wrong, the first question is whether the
    page and the hub are the same vintage, and until now that answer only existed on the hub box.
    ========================================================================== */
@@ -1817,7 +1820,7 @@ body.kids .card.foc { box-shadow: 0 0 0 var(--ring-w) var(--focus-ring), 0 0 0 c
    Pointer-modality hygiene
    Every hover affordance in this sheet is gated behind `(hover: hover) and (pointer: fine)`, matching
    the lift rules in css/motion.css: a finger must never leave a stuck hover state behind, and a hybrid
-   machine whose primary input is a finger keeps the resting look. The reset below is belt-and-braces —
+   machine whose primary input is a finger keeps the resting look. The reset below is belt-and-braces â€”
    it returns these shared controls to their resting paint on coarse-pointer screens even if a later rule
    forgets its gate.
    ========================================================================== */
@@ -1829,7 +1832,7 @@ body.kids .card.foc { box-shadow: 0 0 0 var(--ring-w) var(--focus-ring), 0 0 0 c
 }
 
 /* ==========================================================================
-   The web left rail — one door list, two layouts (Wave 312)
+   The web left rail â€” one door list, two layouts (Wave 312)
    js/nav-rail.js owns the door list; this block owns how it stands. A wide view with a fine pointer
    gets the persistent rail: a reserved column at the left of the stage that folds to an icon strip on
    demand, while the strip's redundant destinations stand down and the wordmark and profile chip stay
@@ -1841,10 +1844,12 @@ body.kids .card.foc { box-shadow: 0 0 0 var(--ring-w) var(--focus-ring), 0 0 0 c
    ========================================================================== */
 
 :root {
-  /* The reserved column keeps its width folded or unfolded, so pressing the fold never moves the page. */
+  /* Wave 314: the reservation follows the rail â€” folded it narrows with the rail so the page edge
+     stays glued to it. The row floor eases from 56 to 50 so eleven destinations fit a laptop
+     viewport at raised text scale without crossing the touch floor where it matters. */
   --wl-col: calc(288px * var(--s));
   --wl-col-folded: calc(76px * var(--s));
-  --wl-row-h: calc(56px * var(--s));
+  --wl-row-h: calc(50px * var(--s));
   --wl-drawer-w: clamp(264px, 78vw, 344px);
 }
 
@@ -1861,7 +1866,7 @@ body.kids .card.foc { box-shadow: 0 0 0 var(--ring-w) var(--focus-ring), 0 0 0 c
 }
 .wl-item .ico { width: calc(24px * var(--s)); height: calc(24px * var(--s)); min-width: 20px; min-height: 20px; flex: none; opacity: .88; }
 .wl-item[hidden] { display: none; }
-/* The lit door carries heavier lettering and a tinted well — never a second halo arguing with the ring. */
+/* The lit door carries heavier lettering and a tinted well â€” never a second halo arguing with the ring. */
 .wl-item.on { color: #fff; font-weight: 700; background: color-mix(in srgb, var(--ink1) 12%, transparent); }
 .wl-item.on .ico { opacity: 1; }
 /* The focused row is the host-owned white pill, the one place a filled shape beats an outline. */
@@ -1887,6 +1892,10 @@ body.kids .card.foc { box-shadow: 0 0 0 var(--ring-w) var(--focus-ring), 0 0 0 c
   width: 100%; min-height: 44px; padding: 0 calc(10px * var(--s));
   border: 0; border-radius: var(--r-key); background: transparent;
   color: var(--ink2); font: inherit; font-size: var(--t-meta); cursor: pointer; user-select: none;
+  /* Wave 314: where the rail must scroll, the fold control stays pinned to its bottom edge on an
+     opaque bed of the rail's own colour, so it never hides below the fold. */
+  position: sticky; bottom: 0; border-radius: 0;
+  background: color-mix(in srgb, var(--surface) 55%, var(--bg));
 }
 .wl-collapse:hover { color: var(--ink1); }
 .wl-collapse.foc { box-shadow: 0 0 0 var(--ring-w) var(--focus-ring); color: #fff; }
@@ -1909,13 +1918,12 @@ body.kids .card.foc { box-shadow: 0 0 0 var(--ring-w) var(--focus-ring), 0 0 0 c
 
 /* Persistent rail: a fixed column under the bar. One alignment contract binds rail, stage, hero and
    rows: the screen begins at the rail's right edge. The reservation lives on the screen, not on the
-   stage — a screen is absolutely placed, and an absolute child's insets are measured against the
+   stage â€” a screen is absolutely placed, and an absolute child's insets are measured against the
    stage's padding box, which already includes the padding area, so padding on the stage never moved
    a screen and the rail used to stand over a full-width page, swallowing the hero's left edge.
    Moving `left` here moves the scrollport, the billboard, the hero and every row in one step, so no
-   content can sit under the rail at any width. The reservation snaps rather than animates — a page
-   sliding sideways while its rail grows is the one motion nobody asked for. */
-html[data-rail-mode="persist"][data-rail="on"] .screen { left: var(--wl-col); }
+   content can sit under the rail at any width. The reservation eases in step with the rail's own'+[char]10+'    220 ms widening, so the page edge stays glued to the rail edge for the whole gesture. */
+html[data-rail-mode="persist"][data-rail="on"] .screen { left: var(--wl-col); transition: left 220ms var(--fade-up-ease); }
 html[data-rail-mode="persist"][data-rail="on"] .wl-rail {
   position: fixed; left: 0; top: var(--chrome-top); bottom: 0; z-index: 36;
   width: var(--wl-col);
@@ -1925,12 +1933,14 @@ html[data-rail-mode="persist"][data-rail="on"] .wl-rail {
   background: color-mix(in srgb, var(--surface) 55%, var(--bg));
   transition: width 220ms var(--fade-up-ease);
 }
-/* Folded: the reservation keeps its width, the rail narrows inside it, labels give way to marks with
-   the name kept as a tooltip. Nothing on the page moves, because the reservation never changed. */
+/* Folded: the rail narrows, labels give way to marks with the name kept as a tooltip, and the
+   reservation follows the narrower rail in the same frame. Holding the wide column beside a strip
+   of icons left a dead gutter that read as a shifted page; the screen inset tracks the real width. */
 html[data-rail-mode="persist"][data-rail="on"] .wl-rail.collapsed {
   width: var(--wl-col-folded);
   padding-inline: calc(8px * var(--s));
 }
+html[data-rail-mode="persist"][data-rail="on"]:has(.wl-rail.collapsed) .screen { left: var(--wl-col-folded); }
 html[data-rail-mode="persist"][data-rail="on"] .wl-rail.collapsed .wl-label { display: none; }
 html[data-rail-mode="persist"][data-rail="on"] .wl-rail.collapsed .wl-item { justify-content: center; padding-inline: 0; }
 html[data-rail-mode="persist"][data-rail="on"] .wl-rail.collapsed .wl-clabel { display: none; }
@@ -1938,7 +1948,7 @@ html[data-rail-mode="persist"][data-rail="on"] .wl-rail.collapsed .wl-clabel { d
 html[data-rail-mode="persist"][data-rail="on"] .nav-item { display: none; }
 
 /* Drawer: narrow or touch views. The same rows ride behind a hamburger at finger height, the device's
-   safe areas respected, with one authored motion — the slide — and nothing else animated. */
+   safe areas respected, with one authored motion â€” the slide â€” and nothing else animated. */
 html[data-rail-mode="drawer"][data-rail="on"] .wl-open { display: inline-flex; }
 html[data-rail-mode="drawer"][data-rail="on"] .wl-rail {
   position: fixed; left: 0; top: 0; bottom: 0; z-index: 56;
@@ -1964,7 +1974,7 @@ html[data-rail-mode="drawer"][data-rail="on"] .wl-item { min-height: 48px; }
 html[data-rail-mode="drawer"][data-rail="on"] .wl-collapse { display: none; }
 
 @media (prefers-reduced-motion: reduce) {
-  .wl-scrim, .wl-rail { transition: none; }
+  .wl-scrim, .wl-rail, .screen { transition: none; }
 }
 
 /* ==========================================================================

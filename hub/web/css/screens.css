@@ -347,6 +347,9 @@
 .ply-top { display: flex; align-items: center; gap: calc(18px * var(--s)); padding-top: calc(40px * var(--s)); }
 .ply-top .pbtn { width: calc(64px * var(--s)); height: calc(64px * var(--s)); }
 .ply-top .pbtn .ico { width: calc(30px * var(--s)); height: calc(30px * var(--s)); }
+/* Wave 314: the way out wears its name. A lone flat chevron reads as decoration until the ring
+   lands on it; the label hangs under the button the way every other pbtn label was designed to. */
+.ply-top .pbtn .lbl { display: block; color: #fff; text-shadow: 0 calc(2px * var(--s)) calc(10px * var(--s)) rgba(0, 0, 0, .85); }
 
 /* The name steps past the button and stops being a second headline over the picture: one line, cut short
    rather than wrapped down the film. It now sits above the timeline with the certificate and the LIVE pill,

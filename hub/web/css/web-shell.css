@@ -294,7 +294,7 @@
   }
 
   /* A scroll region with no visible bar reads as a page that does not scroll. */
-  .screen, .settings-rail, .settings-pane, .wlist { scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
+  .screen, .settings-rail, .settings-pane, .wlist, .wl-rail { scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
 }
 
 /* The intro holds for `boot.minMs` while the landing screen mounts underneath it. Once it is lifting it
