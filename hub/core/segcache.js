@@ -100,15 +100,20 @@ function createSegCache(opts) {
     chunkBytes: Math.max(256 * 1024, Math.round(num(process.env.SEGCACHE_CHUNK_MB, num(opts.chunkMb, 1.5)) * MB)),
     prefetchSec: num(process.env.SEGCACHE_PREFETCH_SEC, num(opts.prefetchSec, 45)),
     floorMbps: num(process.env.SEGCACHE_FLOOR_MBPS, num(opts.floorMbps, 0.5)),
+    // build 96 defaults: thirty seconds of patience per dead stream read as "the app froze" on every
+    // surface at once. Twelve still forgives a slow swarm handshake; eight seconds of silence from a
+    // hoster is already an answer, and a quarter minute of holding head bytes delays first frame for
+    // nothing the cushion has not earned back yet. These are code defaults now so a supervisor restart
+    // (watchdog included) cannot silently restore the old slowness.
     stallWindowMs: num(process.env.SEGCACHE_STALL_WINDOW_MS, num(opts.stallWindowMs, 4000)),
-    demoteMs: num(process.env.SEGCACHE_DEMOTE_MS, num(opts.demoteMs, 30000)),
-    warmGraceMs: num(process.env.SEGCACHE_WARM_GRACE_MS, num(opts.warmGraceMs, 15000)),
-    bodyWaitMs: num(process.env.SEGCACHE_BODY_WAIT_MS, num(opts.bodyWaitMs, 300000)),
+    demoteMs: num(process.env.SEGCACHE_DEMOTE_MS, num(opts.demoteMs, 12000)),
+    warmGraceMs: num(process.env.SEGCACHE_WARM_GRACE_MS, num(opts.warmGraceMs, 10000)),
+    bodyWaitMs: num(process.env.SEGCACHE_BODY_WAIT_MS, num(opts.bodyWaitMs, 15000)),
     partOrphanMs: num(process.env.SEGCACHE_PART_ORPHAN_MS, num(opts.partOrphanMs, 3600000)),
     idleMs: num(process.env.SEGCACHE_IDLE_MS, num(opts.idleMs, 1800000)),
     releaseGraceMs: num(process.env.SEGCACHE_RELEASE_GRACE_MS, num(opts.releaseGraceMs, 60000)),
     retireMs: num(process.env.SEGCACHE_RETIRE_MS, num(opts.retireMs, 600000)),
-    ttfbMs: num(process.env.SEGCACHE_TTFB_MS, num(opts.ttfbMs, 20000)),
+    ttfbMs: num(process.env.SEGCACHE_TTFB_MS, num(opts.ttfbMs, 8000)),
     fetchIdleMs: num(process.env.SEGCACHE_FETCH_IDLE_MS, num(opts.fetchIdleMs, 45000)),
     maxAlts: Math.min(8, num(process.env.SEGCACHE_MAX_ALTS, num(opts.maxAlts, 4))),
     userAgent: process.env.SEGCACHE_UA || 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0 Safari/537.36',
