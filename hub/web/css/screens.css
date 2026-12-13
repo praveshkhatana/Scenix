@@ -203,6 +203,12 @@
   position: absolute; left: var(--gutter); right: var(--gutter); bottom: calc(64px * var(--s));
   z-index: 5; display: grid; justify-items: start; gap: 0;
 }
+/* build 96 loop: the floating way-out chevron owns the top-left corner, and a tall copy column grew up
+   into it ("MOVIE" printed through the ring). On roomy screens the copy steps aside by the button's
+   footprint; narrow screens keep full width where the button sits over sky, not text. */
+@media (min-width: 900px) {
+  .detail-hero .dh { left: calc(var(--gutter) + 84px); }
+}
 .detail-hero .dh > * { animation: fadeIn 320ms ease-out backwards; }
 .detail-hero .dh > *:nth-child(2) { animation-delay: 70ms; }
 .detail-hero .dh > *:nth-child(3) { animation-delay: 140ms; }
