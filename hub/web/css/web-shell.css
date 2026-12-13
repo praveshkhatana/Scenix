@@ -771,7 +771,9 @@
   .screen.player .ply-menu {
     inset-inline: var(--gutter);
     width: auto;
-    max-height: min(54dvh, calc(100dvh - 100% - var(--gap) - env(safe-area-inset-top, 0px)));
+    /* The old cap subtracted a percentage meant for an absolutely-positioned ancestor; against the
+       viewport-fixed sheet that arithmetic went negative and the whole list collapsed to its header. */
+    max-height: 54dvh;
   }
   .ply-menu .prow .lbl { min-width: 0; overflow-wrap: anywhere; }
   .ply-center { padding-inline: var(--gutter); }

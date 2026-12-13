@@ -637,7 +637,11 @@ export function screen(ctx, identity) {
     panel.appendChild(heading);
   }
   panel.hidden = true;
-  root.append(panelScrim, panel);
+  // build 96: the sheet lives INSIDE the bar cluster, not beside it on the screen root. Every positioning
+  // rule written for this panel ("opens upward from the bar") assumed a .ply-bottom ancestor; on the root
+  // those rules bound to nothing and the sheet floated wherever the nearest positioned ancestor threw it.
+  root.appendChild(panelScrim);
+  bottom.appendChild(panel);
 
   root.appendChild(stage);
   root.appendChild(top);
