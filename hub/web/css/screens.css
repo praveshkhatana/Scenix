@@ -371,9 +371,16 @@
   font-size: var(--t-readout); color: var(--ink2); font-variant-numeric: tabular-nums;
 }
 .ply-bar .trk { flex: 1 1 auto; height: calc(6px * var(--s)); }
+/* build 96: at some window widths the chip row's intrinsic content outgrew its box and the readouts landed
+   ON TOP of the last chips ("0:00" printed across "Fullscreen"). Wrapping both rows spends vertical space
+   instead of printing two things in one place, which is what every player bar does below this width. */
+.ply-controls { flex-wrap: wrap; row-gap: calc(10px * var(--s)); }
+.ply-bar .pbtns { flex-wrap: wrap; row-gap: calc(10px * var(--s)); }
+
 /* `0:00 · 1:37:20` at the end of the control row, where the eye finishes the line. */
 .ptimes {
-  display: flex; align-items: baseline; gap: calc(8px * var(--s)); margin-left: calc(14px * var(--s));
+  display: flex; align-items: baseline; gap: calc(8px * var(--s)); margin-left: auto;
+  padding-inline-start: calc(14px * var(--s));
   font-size: var(--t-readout); color: var(--ink1); font-variant-numeric: tabular-nums; white-space: nowrap;
 }
 .ptimes span { flex: none; }
