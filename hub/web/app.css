@@ -1504,6 +1504,21 @@ body.kids .card.foc { box-shadow: 0 0 0 var(--ring-w) var(--focus-ring), 0 0 0 c
 .cards .card.dwell .exp { opacity: 1; }
 .cards:has(.card.dwell) .card:not(.dwell):not(.foc) { opacity: .55; }
 
+/* build 96: pointer dwell. A sweeping mouse gets its own reward without stealing the ring's width-grow:
+   the tile lifts by transform alone (no reflow of neighbours, no shelf scroll), its action strip fades in,
+   and it rises above the row. Gated to real pointers so touch keeps its press-and-open contract. */
+@media (hover: hover) and (pointer: fine) {
+  .card.hover-pop {
+    position: relative; z-index: 40;
+    transform: scale(1.26);
+    transition: transform 170ms ease;
+    box-shadow: 0 18px 50px rgba(0, 0, 0, .55);
+    border-radius: calc(10px * var(--s));
+  }
+  .card.hover-pop .exp { opacity: 1; pointer-events: auto; }
+  .cards .card.hover-pop { width: initial; }
+}
+
 /* The billboard turns by cross-fading, not by pushing sideways: the leaving art goes under the arriving
    one over the theme's `rotateFadeMs`, which is what Netflix's hero does and what a panel can composite
    cheaply (opacity only — no translate layers above a playing video). The copy column leaves with the

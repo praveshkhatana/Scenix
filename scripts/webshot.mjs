@@ -95,6 +95,22 @@ for (const step of steps) {
       returnByValue: true,
     });
     console.log('text:', JSON.stringify(r.result && r.result.result && r.result.result.value));
+  } else if (kind === 'mouse') {
+    // Input.dispatchMouseEvent exists without enabling the domain; move+press types are enough for hover.
+    // An argument starting with "$(" is a page-side expression returning [x, y], so scenarios can aim at
+    // live elements instead of hardcoded pixels.
+    let x; let y;
+    // 'js:' marker instead of '$(': the shell that hands us arguments treats "$(" as its own subexpression.
+    if (arg.startsWith('js:')) {
+      const r = await send('Runtime.evaluate', { expression: arg.slice(3), returnByValue: true });
+      const v = r.result && r.result.result && r.result.result.value;
+      if (!Array.isArray(v)) { console.log('mouse target failed:', JSON.stringify(v)); continue; }
+      [x, y] = v;
+    } else {
+      [x, y] = arg.split(',').map(Number);
+    }
+    await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
+    console.log('moved to', Math.round(x), Math.round(y));
   } else if (kind === 'shot') {
     const r = await send('Page.captureScreenshot', { format: 'png' });
     if (r.result && r.result.data) { writeFileSync(arg, Buffer.from(r.result.data, 'base64')); console.log('saved', arg); }

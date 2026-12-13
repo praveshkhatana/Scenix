@@ -344,6 +344,22 @@ function card(item, ctx, { art: artSrc, ratio, rank, progress, extra } = {}) {
   if (!captionBelow) a.appendChild(title);
   node.appendChild(a);
   wireCardOptions(node, a, item, ctx);
+  // build 96: pointer dwell. The ring-dwell above grows a tile's WIDTH and therefore reflows its shelf —
+  // right for a remote walking the ring, wrong for a mouse that merely sweeps. A transform-only pop plus
+  // the tile's own action strip rewards hovering on pointer devices without moving a single neighbour.
+  if (matchMedia('(hover: hover) and (pointer: fine)').matches) {
+    let pop = null;
+    node.addEventListener('pointerenter', () => {
+      if (pop) clearTimeout(pop);
+      pop = setTimeout(() => node.classList.add('hover-pop'), 320);
+    });
+    const drop = () => {
+      if (pop) { clearTimeout(pop); pop = null; }
+      node.classList.remove('hover-pop');
+    };
+    node.addEventListener('pointerleave', drop);
+    node.addEventListener('pointercancel', drop);
+  }
   if (captionBelow) node.appendChild(title);
   node.setAttribute('aria-label', item.title || '');
   if (extra) node.appendChild(extra);
