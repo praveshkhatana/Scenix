@@ -808,7 +808,15 @@ class PlayerActivity : Activity() {
                 // A network-type table default and this app's own local-ladder seed both arrive on this
                 // event with 0 bytes behind them (see [BandwidthHonesty]). The line says which it is, so
                 // an assumption is never read as something the link was observed to do.
-                Log.i(TAG, BandwidthHonesty.of(bitrateEstimate, totalBytesLoaded, totalLoadTimeMs).describe())
+                val reading = BandwidthHonesty.of(bitrateEstimate, totalBytesLoaded, totalLoadTimeMs)
+                Log.i(TAG, reading.describe())
+                // build 94: keep the newest honest measurement, in memory and on disk, so the next play
+                // press reports this panel's real downlink to the hub. An assumed rate is never evidence
+                // and never becomes this number.
+                if (reading.usableAsEvidence) {
+                    measuredLinkMbps = reading.kbps / 1000.0
+                    app.prefs.setMeasuredLinkMbps(reading.kbps / 1000.0f)
+                }
                 if (startRungLocked && eventTime.mediaPeriodId == eventTime.currentMediaPeriodId) {
                     adaptiveStartup.sample(totalLoadTimeMs, totalBytesLoaded, bitrateEstimate)
                 }
@@ -1023,6 +1031,13 @@ class PlayerActivity : Activity() {
         // guessing at this panel's disk.
         body.put("torrentClient", true)
         if (engineFreeMB >= 0L) body.put("engineFreeMB", engineFreeMB)
+        // build 94: the downlink this panel measured on itself, so a clientEngine seat is priced against
+        // the pipe that will actually drink it. Falls back to the last saved measurement; nothing honest
+        // measured yet means the field is omitted and the hub keeps its old abstention.
+        if (measuredLinkMbps <= 0.0) measuredLinkMbps = app.prefs.measuredLinkMbps().toDouble()
+        if (measuredLinkMbps > 0.0) {
+            body.put("clientMbps", Math.round(measuredLinkMbps * 10.0) / 10.0)
+        }
         if (source != null) body.put("source", source)
         else if (!live && tubeVideoId.isBlank()) body.put("quality", "auto")
         if (exclude.isNotEmpty()) body.put("exclude", JSONArray(exclude.toList()))
@@ -2343,6 +2358,13 @@ class PlayerActivity : Activity() {
 
     /** Free space this panel could write a torrent into, in megabytes, as last measured off the UI thread. */
     @Volatile private var engineFreeMB = -1L
+
+    /**
+     * The downlink this panel MEASURED on itself, in Mbps; 0 means nothing honest has been measured yet.
+     * Saved across restarts ([Prefs.measuredLinkMbps]) so even a cold press can tell the hub what this
+     * link does, and the hub prices clientEngine seats against it instead of seating blind.
+     */
+    @Volatile private var measuredLinkMbps = 0.0
 
     /** True while the device engine is resolving a handed-off copy, for Back and status lines. */
     @Volatile private var engineWait = false
@@ -7530,10 +7552,19 @@ class PlayerActivity : Activity() {
         val lang = str(t, "language").ifBlank { str(t, "lang") }
         val title = str(t, "title")
         val codec = codecName(str(t, "codec"))
-        // The language is what a person is choosing; a donor's row title ("480p · 500 MB") is where
-        // it came from, not its name.
-        val head = if (lang.isNotBlank()) langName(lang) else title.ifBlank { "Track" }
-        val extra = title.takeIf { it.isNotBlank() && !it.equals(head, true) }.orEmpty()
+        // build 94: the row leads with the LANGUAGE NAME, in this order of truth - a languageName the
+        // hub already resolved, then a language code through [langName], then the title only when the
+        // track states neither. A probe stamps the ripping site's domain onto some track titles
+        // ("www.Bolly4u.org"); that is provenance, not a name, so a domain-shaped title never becomes
+        // the head and never rides along as an extra beside the language.
+        val given = str(t, "languageName")
+        val domainish = Regex("^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\\.)+[a-z]{2,}(?:/.*)?$",
+            RegexOption.IGNORE_CASE)
+        val named = title.ifBlank { "" }.takeIf { it.isNotBlank() && !domainish.matches(it) }.orEmpty()
+        val head = if (given.isNotBlank()) given
+            else if (lang.isNotBlank()) langName(lang)
+            else named.ifBlank { "Track" }
+        val extra = named.takeIf { !it.equals(head, true) }.orEmpty()
         return listOf(head, extra, codec).filter { it.isNotBlank() }.joinToString(" · ")
     }
 

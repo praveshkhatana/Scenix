@@ -4487,6 +4487,12 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
   // which is not the same as "there is no room": an older client imposes no constraint here.
   const engineRoom = Number.isFinite(Number(opts.engineFreeMB)) && Number(opts.engineFreeMB) >= 0
     ? Math.round(Number(opts.engineFreeMB) * 1024 * 1024) : null;
+  // build 94: the client may also report the downlink it has MEASURED on this panel. swarmMbps measures
+  // the hub's own pipe; clientMbps describes the pipe this seat will actually drink through, so fitRank
+  // can price a torrent against the client's real link instead of abstaining on clientEngine seats.
+  // Absent means "not measured yet", never "roomy": an absent report keeps the old abstention.
+  const clientMbps = Number.isFinite(Number(opts.clientMbps)) && Number(opts.clientMbps) > 0
+    ? Number(opts.clientMbps) : null;
   // The reserve is the same number fitRank already prices torrents against, so there is one answer in
   // this file to "can this device hold this file" — stated once here and used by the seat cut below.
   const roomCeiling = engineRoom == null ? null : engineRoom - CLIENT_ENGINE_RESERVE_BYTES;
@@ -5129,6 +5135,15 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
     && x.audioTracks.length && hasAudioTrack(x, wantLang[0])).length;
   const anyRungCarries = (list) => list.filter((x) => Array.isArray(x && x.audioTracks)
     && x.audioTracks.length && wantLang.some((l) => hasAudioTrack(x, l))).length;
+  // build 94: peer count prices the claim, it does not merely report it. A copy sitting in a crowded
+  // swarm warms for less of the pipe than an equally sized copy alone in a dead one, so when bandwidth
+  // is the binding limit a populated copy legitimately takes the seat ahead of a richer but lonely one.
+  // Unknown peers stay neutral (1), exactly as every other peer rule in this file treats "unknown".
+  const swarmClaim = (s) => {
+    const n = seedersOf(s);
+    if (n == null || !Number.isFinite(n)) return 1;
+    return n >= 60 ? 0.9 : (n >= 20 ? 1 : 1.12);
+  };
   const fitRank = (s) => {
     // On this device a copy larger than its free cache minus the reserve it keeps for everything else
     // does not fit, whatever the swarm says: its own engine refuses it, after the press has spent its
@@ -5140,7 +5155,21 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
     // bytes, so what this box's pipe can feed says nothing about what that copy will do. Only the room
     // on the device constrains the seat. (Measured the other way round: with the hub as fetcher the same
     // rule demoted the best copy for a link the client was never going to use.)
-    if (clientEngine) return -1;
+    // build 94: when the client has measured its own downlink and reported it, THAT number is the pipe
+    // this seat will drink through, so the fit rule applies to it instead of abstaining - a 2.9 GB 1080p
+    // copy priced against the panel's real link no longer outranks what that link can actually feed.
+    // Without the report the old abstention stands: the hub's own swarm measurement says nothing about
+    // the client's link, and guessing capacity wrong is a quality loss on every good connection.
+    if (clientEngine) {
+      if (clientMbps == null || !s || s.kind !== 'torrent') return -1;
+      const insideMb = s._streamId ? Number((engineInfo(s) || {}).fileSize) || 0 : 0;
+      const needClient = insideMb > 0
+        ? ranking.estimateMbps({ ...s, sizeBytes: insideMb }, kept)
+        : (s._streamId ? null : ranking.estimateMbps(s, kept));
+      if (!needClient) return -1;
+      const pricedClient = needClient * swarmClaim(s);
+      return pricedClient <= clientMbps * fitCeiling ? 0 : pricedClient;
+    }
     const link = seatLinkMbps();
     if (!s || s.kind !== 'torrent') return -1;
     // Nothing has been measured through this engine yet - the first press of a session. An unknown pipe is
@@ -5169,7 +5198,10 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
       ? ranking.estimateMbps({ ...s, sizeBytes: inside }, kept)
       : (s._streamId ? null : ranking.estimateMbps(s, kept));
     if (!need) return -1; // an adaptive ladder has no fixed bitrate; it adjusts itself
-    return need <= link * fitCeiling ? 0 : need;
+    // build 94: price the claim by swarm health before weighing it against the pipe, so a denser copy
+    // wins ties the old rule settled on size alone.
+    const priced = need * swarmClaim(s);
+    return priced <= link * fitCeiling ? 0 : priced;
   };
   // The seats keep their known-bad order under the fit pass: fitRank reorders WITHIN a rankDown tier,
   // it may not promote past one. Reordering by fit alone let a dead hoster link and an aggregator's
@@ -7540,6 +7572,17 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
   // When a donor is active the output carries only that track; the picture's original language is
   // the "Original audio" toggle, not a second track in this list.
   for (const t of out.audioTracks || []) {
+    // build 94: probes often stamp the ripping site's domain onto the track name ("www.Bolly4u.org").
+    // That is provenance, not a name. Drop domain-shaped titles here so the language leads the row and
+    // the domain never poses as the track's name in the audio menu; the provenance still rides on the
+    // source label and the probe log, and a titled track that is not a domain is left untouched.
+    const stamp = typeof t.title === 'string' ? t.title.trim() : '';
+    if (stamp && /^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}(?:\/.*)?$/i.test(stamp)) t.title = '';
+    // A domain used as a prefix ("www.5MovieRulz.group - [DD+5.1 - ATMOS 448Kbps]") is the same
+    // watermark with a codec tail attached. Strip the leading domain token and keep the real name.
+    else if (stamp && /^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}(?:\/\S*)?\s*[-–—·|]\s*(\S.*)$/i.test(stamp)) {
+      t.title = stamp.replace(/^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}(?:\/\S*)?\s*[-–—·|]\s*/i, '');
+    }
     const mixed = t.kind === 'audio-mix';
     addAudioOption(t.language, mixed ? 'mix' : 'track',
       mixed ? (donor && donor.source.label) : pickedLabel, true, mixed ? null : t.id,
@@ -9976,6 +10019,9 @@ async function handle(req, res) {
           // the swarm, never which copy the ranking chooses; a client that says nothing keeps the old
           // 404 `torrents-need-gateway` answer.
           torrentClient: body.torrentClient === true, engineFreeMB: body.engineFreeMB,
+          // build 94: the downlink this panel measured on itself, so a clientEngine seat is priced
+          // against the pipe that will actually drink it. Absent keeps the old abstention.
+          clientMbps: body.clientMbps,
           // "change video resolution from 'auto' to my choice for that particular title": the level this
           // sheet is pinned to. Stored per title on the hub, so it survives an app restart and needs no
           // second copy of the ladder on either client. `auto` clears it.
@@ -10006,6 +10052,9 @@ async function handle(req, res) {
           // The failover ask carries the same capability as the first press; without it a switch would
           // hand back a 404 for the very copies the press before had played on this screen's engine.
           torrentClient: body.torrentClient === true, engineFreeMB: body.engineFreeMB,
+          // build 94: the downlink this panel measured on itself, so a clientEngine seat is priced
+          // against the pipe that will actually drink it. Absent keeps the old abstention.
+          clientMbps: body.clientMbps,
           // A switch can change the level at the same time it changes the copy — which is the whole point
           // of the mid-playback control: one press, same position, different picture level.
           quality: body.quality });

@@ -114,6 +114,13 @@ class Prefs(context: Context) {
     fun setHevcBlocked(blocked: Boolean) = sp.edit().putBoolean(KEY_HEVC_BLOCKED, blocked).apply()
 
     /**
+     * The downlink this panel last MEASURED while playing, in Mbps; 0 means never measured. Kept so a
+     * cold press of a new session can still tell the hub what this link does instead of seating blind.
+     */
+    fun measuredLinkMbps(): Float = sp.getFloat(KEY_LINK_MBPS, 0f)
+    fun setMeasuredLinkMbps(mbps: Float) = sp.edit().putFloat(KEY_LINK_MBPS, mbps).apply()
+
+    /**
      * Audio codecs this panel advertised but could not actually open. A Sony BRAVIA lists AC3/EAC3
      * decoders and answers `format_supported=YES`, then `AudioTrack` creation fails on the built-in
      * speakers ("AudioTrack init failed 0 Config(48000, 252, 40000)") — the picture never starts even
@@ -341,6 +348,7 @@ class Prefs(context: Context) {
         private const val KEY_DISCOVERED = "discovered_hubs"
         private const val KEY_THEME = "theme"
         private const val KEY_HEVC_BLOCKED = "hevc_blocked"
+        private const val KEY_LINK_MBPS = "link_measured_mbps"
         private const val KEY_AUDIO_BLOCKED = "audio_blocked_codecs"
         private const val KEY_AUTO_UPDATE = "auto_update"
         private const val KEY_LAST_UPDATE_CHECK = "last_update_check"
