@@ -76,7 +76,7 @@ export function makeRows(ctx) {
         i = near < 0 ? Math.max(0, values.length - 1) : near;
         if (Number.isNaN(Number(currentVal)) && currentVal == null) i = Math.floor(values.length / 2);
       }
-      const box = el('div', { class: 'mbox wheel' },
+      const box = el('div', { class: 'mbox wheel', role: 'dialog', 'aria-modal': 'true', 'aria-label': label },
         el('h2', { text: label }),
         note ? el('p', { class: 'wnote', text: note }) : null,
         el('div', { class: 'wdial' },
@@ -141,7 +141,7 @@ export function makeRows(ctx) {
     const b = rowShell(label, note, { valueText: summary() });
     b.onclick = () => {
       const chosen = selected.slice();
-      const box = el('div', { class: 'mbox check' },
+      const box = el('div', { class: 'mbox check', role: 'dialog', 'aria-modal': 'true', 'aria-label': label },
         el('h2', { text: label }),
         note ? el('p', { class: 'wnote', text: note }) : null,
         el('div', { class: 'wlist', 'data-nav': 'v' }));
@@ -187,7 +187,7 @@ export function makeRows(ctx) {
   function actionRow(parent, label, note, { valueText = null, actions }) {
     const b = rowShell(label, note, { valueText });
     b.onclick = () => {
-      const box = el('div', { class: 'mbox actions' },
+      const box = el('div', { class: 'mbox actions', role: 'dialog', 'aria-modal': 'true', 'aria-label': label },
         el('h2', { text: label }),
         note ? el('p', { class: 'wnote', text: note }) : null,
         el('div', { class: 'alist', 'data-nav': 'v' }));

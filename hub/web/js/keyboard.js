@@ -118,6 +118,14 @@ export function entryField(opts = {}) {
       const ch = String(raw);
       if (ch === '⌫') kr.appendChild(padKey('Delete', () => api.back(false), true));
       else if (ch === 'Clear') kr.appendChild(padKey('Clear', () => api.back(true), true));
+      /* A literal space drawn as itself is an empty button: no glyph to see and no name to announce.
+         It wears the open-box symbol so the key reads as a key, and carries "Space" as its accessible
+         name — while the buffer keeps receiving the real ' '. */
+      else if (ch === ' ') {
+        const b = padKey('␣', () => api.insert(' '));
+        b.setAttribute('aria-label', 'Space');
+        kr.appendChild(b);
+      }
       else kr.appendChild(padKey(ch, () => api.insert(ch)));
     }
     // A screen that wants a decision rather than a search puts its own keys on the last row, so Done sits

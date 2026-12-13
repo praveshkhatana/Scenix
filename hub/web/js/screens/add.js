@@ -124,6 +124,11 @@ export function screen(ctx) {
   let ageRow = null;
   let langRow = null;
 
+  // build 95: the hub's answers land a beat after the first paint on a slow link. A viewer who has already
+  // answered a question in that window must not have their choice overwritten by the late settings row —
+  // each control records that a human touched it, and the late fill only rebuilds what nobody claimed.
+  const touched = { kind: false, age: false, pin: false, langs: false };
+
   const NO_AGE = '';
 
   function ageLabel(a) { return a === NO_AGE ? 'No age' : String(a); }
@@ -146,6 +151,7 @@ export function screen(ctx) {
     ageRow = rows.pickRow(ageBox, 'Age', 'The hub decides what this person may watch from that number.',
       [NO_AGE].concat(ageOptions), current, ageLabel, (o) => {
         draft.age = o === NO_AGE ? null : Number(o);
+        touched.age = true;
         paintTile();
         // The wheel closed over this row; put the ring back where the viewer was standing.
         focus.focusDefault(ageRow);
@@ -158,6 +164,7 @@ export function screen(ctx) {
       'A Kids profile is held to the ratings the hub knows, and to the ages on its own certificates.',
       ['adult', 'kids'], draft.kind, (k) => (k === 'kids' ? 'Kids' : 'Adult'), (k) => {
         draft.kind = k === 'kids' ? 'kids' : 'adult';
+        touched.kind = true;
         // An adult profile carries no age ceiling, so the number chosen for a kid does not follow the switch.
         if (draft.kind !== 'kids') draft.age = null;
         paintAge();
@@ -175,6 +182,7 @@ export function screen(ctx) {
       : 'Anyone who reaches this TV can open this profile.');
     rows.toggle(pinBox, 'Ask for a PIN', note(), wantPin, (on) => {
       wantPin = on;
+      touched.pin = true;
       const n = pinBox.querySelector('.note');
       if (n) n.textContent = note();
       paintTile();
@@ -190,6 +198,7 @@ export function screen(ctx) {
       'Walk the list and take languages in or out; nothing applies until Save.',
       codes, chosen, labelFor, (list) => {
         draft.languages = list.slice();
+        touched.langs = true;
         langNote.textContent = langHint();
         focus.focusDefault(langRow);
       });
@@ -352,12 +361,13 @@ export function screen(ctx) {
     vocab = (s && s.languageNames) || {};
     hubLanguages = Array.isArray(setting.languages) ? setting.languages.slice() : [];
     ageOptions = d.ageOptions;
-    wantPin = d.requirePin;
-    // The household's list is the starting point, not a ceiling: a profile may watch more or less.
-    draft.languages = hubLanguages.slice();
-    paintAge();
-    paintPin();
-    paintLanguages();
+    if (!touched.pin) wantPin = d.requirePin;
+    // The household's list is the starting point, not a ceiling: a profile may watch more or less — unless
+    // the viewer already edited it while this answer was in flight.
+    if (!touched.langs) draft.languages = hubLanguages.slice();
+    if (!touched.age) paintAge();
+    if (!touched.pin) paintPin();
+    if (!touched.langs) paintLanguages();
     paintTile();
   }).catch(() => {
     langNote.textContent = 'The hub would not say which languages it knows, so none are offered here.';

@@ -119,6 +119,17 @@
 
   .browser-player .ply-status { max-inline-size: 100%; }
 
+  /* The live-TV zap badge is authored against a top bar that is not here: its fixed left offset plus
+     the channel name ran past the right edge of a phone. It spans the player gutters like every other
+     overlay now, the number keeps its width and the name takes the ellipsis instead. */
+  .browser-player .ply-zap {
+    left: var(--player-gutter);
+    right: var(--player-gutter);
+    max-inline-size: none;
+  }
+  .browser-player .ply-zap .num { flex: none; }
+  .browser-player .ply-zap .nm { min-width: 0; max-inline-size: none; }
+
   .browser-player .ply-bottom {
     padding: 18px max(var(--player-gutter), var(--safe-right)) max(8px, env(safe-area-inset-bottom))
       max(var(--player-gutter), var(--safe-left));
@@ -136,7 +147,7 @@
   .browser-player .pcontent { min-width: 0; max-width: 42%; }
   .browser-player .pcadv { display: none; }
   .browser-player .pccert { color: #fff; }
-  .browser-player .ply-resolution { font-size: 11px; }
+  .browser-player .ply-resolution { font-size: 12.5px; }
   .browser-player .ply-bar .times { margin: 2px 0 0; }
 
   .browser-player .ply-bar .trk {
@@ -186,7 +197,7 @@
     overflow: hidden;
     text-overflow: ellipsis;
     color: rgb(255 255 255 / .8);
-    font-size: 11px;
+    font-size: 12.5px;
     font-weight: 500;
   }
 
@@ -218,10 +229,36 @@
     background: var(--player-panel);
     border: 1px solid var(--player-accent);
   }
+
+  /* Skip Intro is a 72-canvas-px pill: under the scale floor it lands below the 44 px thumb minimum
+     like every other control here gets. */
+  .browser-player .skip { min-block-size: 44px; }
+  /* Live-TV furniture had no placement of its own and fell into the page flow over the seek strip.
+     Both ride above the wrapped touch bar instead: the bar measures around 150 px once its controls
+     wrap, plus whatever safe area the hardware leaves under it. Anchored with left/right rather than
+     a translate so the .ply-fade hide motion — a translateY — stays intact. */
+  .browser-player .ply-behind {
+    position: absolute; left: 0; right: 0; z-index: 9;
+    bottom: calc(150px + env(safe-area-inset-bottom, 0px));
+    display: flex; justify-content: center; gap: calc(8px * var(--s));
+    pointer-events: none;
+  }
+  .browser-player .ply-behind > * { pointer-events: auto; }
+  .browser-player .ply-volflash {
+    position: absolute; left: 0; right: 0; z-index: 9;
+    bottom: calc(150px + env(safe-area-inset-bottom, 0px));
+    text-align: center; color: #fff; font-size: 13px; font-weight: 600;
+    text-shadow: 0 1px 4px rgb(0 0 0 / .6);
+    pointer-events: none;
+  }
 }
 
 @media (orientation: landscape) and (max-height: 500px) and (pointer: coarse) {
   .browser-player .ply-bottom { padding-block-start: 8px; }
+
+  /* The same thumb floor as the portrait touch pass: a landscape phone clears the width gate that
+     carries it, so the pill keeps its minimum here too. */
+  .browser-player .skip { min-block-size: 44px; }
 
   .browser-player .ply-controls {
     display: flex;

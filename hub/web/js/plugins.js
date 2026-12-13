@@ -979,7 +979,10 @@ export function billboard(row, ctx) {
     text.appendChild(btns);
     queue.scrollLeft = prevScroll;
 
-    for (const b of text.querySelectorAll('.btn, .round, .bb-thumb')) focusable(b);
+    /* The Like/Dislike pair rides inside `.bb-btns` on purpose (see above), but its buttons wear no
+       `.btn` or `.round` class — without them named here the reactions were the one control in the band
+       the ring could never reach, while a mouse could. */
+    for (const b of text.querySelectorAll('.btn, .round, .bb-thumb, .bb-btns .rate .r')) focusable(b);
     // A turn of the billboard carries the ring to the same tile in its new position, so the remote is never
     // left holding a node that has just been thrown away.
     if (heldAt !== null) {

@@ -78,7 +78,9 @@ export function screen(ctx, arg) {
   const shell = el('div', { class: 'search-shell' }, rail, results);
   root.appendChild(shell);
 
-  const status = el('p', { class: 'sub search-status' });
+  // build 95: this line carries every answer the hub gives ("Asking…", counts, errors); without a status
+  // role a screen reader hears the page change but never learns what changed.
+  const status = el('p', { class: 'sub search-status', role: 'status', 'aria-live': 'polite' });
   rail.appendChild(el('div', { class: 'page-head' },
     pageBack(ctx),
     el('h1', { text: rowId ? 'Browsing' : 'Search' }), status));
@@ -106,6 +108,14 @@ export function screen(ctx, arg) {
   if (!tv) rail.appendChild(suggestions);
   else results.appendChild(suggestions);
   results.appendChild(empty);
+  // build 95: one place that rewrites the standing panel's two lines, so every state of the screen —
+  // ready, empty, forbidden, hub-down — speaks with a single voice on both the status line and the panel.
+  const setEmptyPanel = (big, sub) => {
+    const b = empty.querySelector('.big');
+    const p = empty.querySelector('p');
+    if (b) b.textContent = big;
+    if (p) p.textContent = sub;
+  };
   const grid = el('div', { class: 'grid' });
   results.appendChild(grid);
 
@@ -241,13 +251,21 @@ export function screen(ctx, arg) {
       items = (r && Array.isArray(r.items)) ? r.items : [];
       if (save && items.length) remember(historyKey, q);
       cardStyle = 'poster';
+      setEmptyPanel('Find something to watch', 'Search by title, actor, language or mood.');
       status.textContent = items.length
         ? `${items.length} title${items.length > 1 ? 's' : ''} match “${q}”.`
         : `Nothing in this hub matches “${q}”. A shorter word usually finds it.`;
     } catch (e) {
       if (mine !== seq) return;
       items = [];
-      status.textContent = e && e.status === 403
+      const forbidden = e && e.status === 403;
+      // build 95: the status line and the standing panel used to tell two different stories on a failure
+      // ("still reachable from this page" above, "Find something to watch" below). One story now.
+      setEmptyPanel(forbidden ? 'This profile may not search.' : 'The hub did not answer.',
+        forbidden
+          ? 'Choose a profile with search rights, or ask the owner to lift the rule.'
+          : 'Wait a moment and search again — the field and this page stay live.');
+      status.textContent = forbidden
         ? 'This profile may not search.'
         : 'The hub did not answer. It is still reachable from this page.';
     }

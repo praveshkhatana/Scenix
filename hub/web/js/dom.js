@@ -46,7 +46,10 @@ export function toast(msg, ms = 2600) {
   if (!l) return;
   const old = l.querySelector('.toast');
   if (old) old.remove();
-  const t = el('div', { class: 'toast', text: String(msg) });
+  /* A toast is a status announcement, not decoration: a save confirmed or an error refused only in
+     pixels is silence for a screen reader. role=status with a polite live line speaks the words when
+     they land, without cutting off whatever is being read. */
+  const t = el('div', { class: 'toast', role: 'status', 'aria-live': 'polite', text: String(msg) });
   l.appendChild(t);
   clearTimeout(toastTimer);
   // It leaves the way it came — a short fade-down rather than a yank. The extra window is animation

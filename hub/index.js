@@ -6143,7 +6143,9 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
         'readyFloorMB=' + readyFloorMB.toFixed(0), 'readySec=' + readySec,
         'need=' + (needs == null ? '?' : needs.toFixed(1)),
         'lastMbps=' + (buffered.mbps == null ? 'never' : buffered.mbps.toFixed(1)));
-      tried.push(labelOf(cand) + ': the engine holds it and ' + buffered.bufferedMB
+      // build 95: the byte count is arithmetic, not a certificate; six decimals of megabytes made the
+      // refusal line read like a stack trace. One decimal is all a person can use.
+      tried.push(labelOf(cand) + ': the engine holds it and ' + (Math.round(Number(buffered.bufferedMB) * 10) / 10)
         + ' MB are already in this hub\u2019s buffer \u2014 seated without re-timing a number that has not had time to change');
     } else {
       if (buffered) log('PLAY SEAT HELD', identity, labelOf(cand),

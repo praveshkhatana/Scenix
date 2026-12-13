@@ -92,7 +92,10 @@ export function screen(ctx) {
     }
     if (isLocked(profile)) {
       busy = true;
-      ctx.askPin(profile).then((ok) => {
+      // 1 to 8: hubs store PINs of any length in that range, and a number written by an older client or a
+      // hand edit may be shorter than today's rule — the gate checks whatever the hub holds, so the pad has
+      // to accept every length it can hold (same bound as the proof pads in js/profileedit.js).
+      ctx.askPin(profile, { minLength: 1, maxLength: 8 }).then((ok) => {
         busy = false;
         if (ok) ctx.switchProfile(profile, node);
       });
@@ -150,7 +153,8 @@ export function screen(ctx) {
   function editProfile(profile, node) {
     if (!profile) return;
     if (isLocked(profile)) {
-      ctx.askPin(profile).then((ok) => {
+      // Same 1-to-8 bound as choose(): editing must not demand a four-digit answer for a three-digit PIN.
+      ctx.askPin(profile, { minLength: 1, maxLength: 8 }).then((ok) => {
         if (ok) openAvatarPicker(ctx, {
           profile, face: node.querySelector('.a'), index: node.__index, restore: node,
         });
@@ -284,7 +288,9 @@ export function screen(ctx) {
   if (auto) {
     afterSplash(() => {
       const node = grid.querySelector(`.avatar[data-profile="${auto}"]`);
-      const p = session.profiles.find((x) => x.id === auto);
+      // Coerced comparison: a hand-edited profiles.json may carry numeric ids, and `12 === '12'` would fail
+      // the deep link silently — the card is found and then left unpressed.
+      const p = session.profiles.find((x) => String(x.id) === String(auto));
       if (node && p && !isLocked(p)) choose(p, node);
     });
   }

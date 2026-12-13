@@ -275,8 +275,12 @@ class NativeBackend {
    * shell, but a track id from the hub or from scenix:tracks goes to `select` first, or nothing changes.
    */
   setAudio(id) {
-    if (!id) return false;
-    if (this.s && typeof this.s.select === 'function') return this.call('select', String(id)) !== null;
+    /* "Auto" is a real choice, not a refusal: the shell's own `select` understands `auto` the way
+       setSub does, so a falsy or 'auto' id has to reach `select` instead of returning false and
+       leaving the previous track locked in — the Audio sheet's Auto row was dead on native/TV for
+       exactly that reason. Older shells keep the setAudio fallback, as with setSub. */
+    const track = (id === null || id === undefined || id === 'auto') ? 'auto' : String(id);
+    if (this.s && typeof this.s.select === 'function') return this.call('select', track) !== null;
     return this.call('setAudio', id) !== null;
   }
   setSub(id) {
@@ -1298,7 +1302,12 @@ export function createPlayer() {
     const a = d.audio || [];
     const t = d.text || [];
     if (a.length) c.audioTracks = a;
-    if (t.length) c.textTracks = t;
+    /* An addon-sourced emission (`from: 'addon'`, see useHubSubs above) carries text the controller
+       already folded — `c.textTracks.concat(c.hubSubs)` — so storing it back would hand tracks()
+       the same hub subtitles twice, once inside c.textTracks and once appended again, and every
+       addon row would render twice in the sheet. The fold is skipped for it; the re-emit below
+       still runs, being the only news the screen gets that addon subtitles landed. */
+    if (t.length && d.from !== 'addon') c.textTracks = t;
     if (a.length && !c.selectedAudio) {
       const def = a.find((x) => x.default) || a[0];
       c.selectedAudio = def && def.id;

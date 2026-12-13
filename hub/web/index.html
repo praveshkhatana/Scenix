@@ -41,8 +41,10 @@
 <link rel="stylesheet" href="/ui/css/hero.css">
 <!-- The pack layer: layout, card treatments and focus effects chosen by the theme. -->
 <link rel="stylesheet" href="/ui/css/packs.css">
-<!-- Browser-only interaction refinements. This loads last so it can retain the active TV pack's
-     tokens while giving a fine-pointer browser its own navigation and management ergonomics. -->
+<!-- Browser-only interaction refinements. It loads after every sheet that draws a screen's desktop
+     geometry — only player-touch.css, theme-templates.css and immich.css follow, each scoped to its
+     own surface — so it can retain the active TV pack's tokens while giving a fine-pointer browser
+     its own navigation and management ergonomics. -->
 <link rel="stylesheet" href="/ui/css/web-shell.css">
 <link rel="stylesheet" href="/ui/css/player-touch.css">
 <link rel="stylesheet" href="/ui/css/theme-templates.css">

@@ -543,8 +543,15 @@ export function screen(ctx) {
   }
 
   function guardHousehold(parent) {
-    if (profile.kind !== 'adult' || !caps.settingsAdmin) {
+    if (profile.kind !== 'adult') {
       parent.appendChild(el('p', { class: 'note', text: 'Switch to an adult profile to manage household settings.' }));
+      return false;
+    }
+    if (!caps.settingsAdmin) {
+      // Not a wrong-person problem this time: the hub simply grants no settings writes to a browser,
+      // which is the same answer the Diagnostics pane gives under "Editable from here". Telling a kid
+      // to switch profile would send them round a loop with nobody to switch to.
+      parent.appendChild(el('p', { class: 'note', text: 'This hub is read-only from a browser.' }));
       return false;
     }
     if (!setting) {
@@ -552,8 +559,15 @@ export function screen(ctx) {
       return false;
     }
     const lock = setting.lock || {};
-    if (householdOpen && adminSessionActive()) return true;
+    /* The lock gates the sections only while it is actually on. With the Settings lock disabled the
+       household panels belong to everyone who reached them — demanding an admin session first locked
+       people out of their own settings on every hub that never turned the lock on. */
+    if (householdOpen && (lock.enabled !== true || adminSessionActive())) return true;
     const needsSetup = lock.pinSet !== true && lock.enabled !== true;
+    // The same words the Security group's row uses: a lock that is off but has a number stored still
+    // says so, instead of reading as fully unprotected.
+    const lockText = needsSetup ? 'Set a PIN'
+      : (lock.enabled === true ? 'PIN protected' : 'Off · PIN stored');
     const panel = group('Household settings');
     openRow(panel, 'Open household settings', 'Sources, Home shelves, network and advanced controls.', async () => {
       if (needsSetup) {
@@ -578,7 +592,7 @@ export function screen(ctx) {
       if (route) route.settingsHouseholdOpen = true;
       paint();
       if (caps.addonAdmin) refreshCommunityDirectory({ quiet: true });
-    }, { valueText: needsSetup ? 'Set a PIN' : 'PIN protected' });
+    }, { valueText: lockText });
     parent.appendChild(panel);
     return false;
   }
@@ -2499,9 +2513,13 @@ export function screen(ctx) {
       parent.appendChild(facts);
       // Everything below changes what the hub does for the whole house; each change saves at once.
       const g = group('Hub settings', 'Set once for the whole house. Every change here saves immediately.');
-      if (Array.isArray(setting.languages)) {
+      /* The options come from the hub's language label map, and an empty map leaves nothing to pick:
+         rendering the row anyway lets Save write back an empty selection and wipe the languages the
+         addons were searching. Same guard the Playback language rows use. */
+      const addonLangKeys = Object.keys(names);
+      if (Array.isArray(setting.languages) && addonLangKeys.length) {
         multiRow(g, 'Languages the addons search', 'Which audio and subtitle languages this hub asks its addons for.',
-          Object.keys(names), setting.languages, (k) => names[k] || k,
+          addonLangKeys, setting.languages, (k) => names[k] || k,
           canHub ? (list) => writeSettings({ languages: list }) : null);
       }
       if (caps.addonAdmin && setting.addons) {

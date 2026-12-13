@@ -127,10 +127,19 @@ export function screen(ctx) {
   function openPerson(p, card) {
     if (!p) return;
     const box = el('div', { class: 'mbox psheet' });
-    const editor = profileEditor(ctx, p, { afterWrite: () => { repaint(); paintRows(); } });
+    // build 95: removing a person repaints from a list that no longer contains them — the guard stops the
+    // sheet flashing the dead profile one last time before closeModals takes it away.
+    const editor = profileEditor(ctx, p, {
+      afterWrite: () => {
+        if (session.profiles.some((x) => String(x.id) === String(p.id))) { repaint(); paintRows(); }
+      },
+    });
 
     ctx.mountModal(box, () => {
-      const live = people.querySelector(`.mrow[data-profile="${cssAttr(p.id)}"]`) || card;
+      // A removal detaches the row (and sometimes its card); land on whatever is actually in the page —
+      // the Add-profile row is the honest place when nothing of this person remains.
+      const live = people.querySelector(`.mrow[data-profile="${cssAttr(p.id)}"]`)
+        || (card && card.isConnected ? card : people.querySelector('.madd'));
       if (live) focus.setFocus(live, { scroll: false });
     });
     paint();
@@ -289,6 +298,9 @@ export function screen(ctx) {
     // Direct Manage Profiles is administration too. Asking here gives an owner a clear way through
     // the Settings lock instead of letting every row fail only after they have edited it.
     if (!await ensureSettingsAdmin(ctx, hub.lock, 'Enter the household Settings PIN to manage profiles')) {
+      // build 95: Back while a sheet sits over this screen would close the SHEET and leave the ungated
+      // screen standing; drop any modal first so Back leaves the screen for real.
+      ctx.closeModals();
       if (wrap.isConnected && ctx.route() && ctx.route().name === 'manage') ctx.back();
       return;
     }

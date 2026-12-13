@@ -349,6 +349,12 @@ document.addEventListener('mouseover', (e) => {
   if (!hoverEnabled) return;
   const node = e.target.closest && e.target.closest(`[${ATTR}]`);
   if (!node) return;
+  /* A pushed scope's own root is marked focusable so the engine can seat a ring inside it, but it is
+     not hoverable: a full-screen .modal covers everything, so its wrap is the closest [data-f] for
+     every pointer position over the dialog — including the bare scrim. Focusing it there pulled the
+     ring off the card under the cursor, killed arrow navigation (the wrap is one stop with nowhere
+     to walk) and made Enter "press" the scrim, closing the dialog nobody meant to close. */
+  if (scopes.length && node === root()) return;
   if (current === node) return;
   // Hovering focuses, but it never scrolls. A mouse sits where the viewer put it; yanking a row sideways
   // (or the page up and down) under a still cursor is the "row jumps as I move over it" complaint. Only a

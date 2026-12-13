@@ -503,15 +503,17 @@
 /* The settings sheet opens upward from the bar and closes back into it, on the same 200-260 ms motion
    budget as the chrome. js/screens/player.js un-hides it first and adds `open` a frame later, so the
    browser has a laid-out start state to animate from; on close it keeps its layout until the slide-out
-   has finished and only then goes back to `hidden`. */
-.ply-bottom .panel {
+   has finished and only then goes back to `hidden`. The sheet is appended straight to the screen root,
+   beside the bar rather than inside it, so these bind through `.screen.player` — a `.ply-bottom`
+   descendant selector never matched the element it was written for. */
+.screen.player .panel {
   transform: translateY(calc(16px * var(--s))); opacity: 0;
   transition: transform 220ms cubic-bezier(0.25, 0.1, 0.25, 1), opacity 220ms ease;
 }
-.ply-bottom .ply-menu { bottom: calc(100% + var(--gap)); right: var(--gutter); }
+.screen.player .ply-menu { bottom: calc(100% + var(--gap)); right: var(--gutter); }
 .ply-menu h4 { justify-content: flex-start; }
 .ply-menu .ply-menu-back { flex: none; margin-inline-start: auto; }
-.ply-bottom .panel.open { transform: none; opacity: 1; }
+.screen.player .panel.open { transform: none; opacity: 1; }
 
 /* The sheet is read by walking it with a remote, so every row must show its current value and answer
    the ring. app.css gives `.prow` no focus treatment at all — without this the ring on the player's
@@ -748,7 +750,7 @@ body.booted .prows .mrow { animation: fadeIn 380ms ease backwards; animation-del
 /* ==========================================================================
    Owner-made categories
 
-   A category is a shelf, not a channel: the add row is a short ladder of chips
+   A category is a shelf, not a channel: the add row is a short ladder of picker rows
    (source, catalogue, optional genre) and every saved shelf is one row with the
    controls a remote can reach without a text field. The rows carry the same
    weight as the settings list they sit next to, so a hundred categories read as
@@ -763,33 +765,10 @@ body.booted .prows .mrow { animation: fadeIn 380ms ease backwards; animation-del
 }
 .cat-step { display: flex; flex-wrap: wrap; align-items: center; gap: calc(10px * var(--s)); }
 .cat-label { color: var(--ink3); font-size: var(--t-meta); min-width: calc(110px * var(--s)); }
-.cat-chips { display: flex; flex-wrap: wrap; gap: calc(8px * var(--s)); }
-.cat-chips .chip { font-size: var(--t-chip); }
-.cat-addline {
-  display: flex; align-items: center; gap: calc(18px * var(--s)); flex-wrap: wrap;
-  padding-top: calc(10px * var(--s)); border-top: 1px solid var(--line);
-}
-.cat-summary { color: var(--ink2); font-size: var(--t-meta); }
-.cat-addline .btn { padding: calc(10px * var(--s)) calc(22px * var(--s)); font-size: var(--t-meta); }
-.cat-addline .btn[disabled] { opacity: .45; }
+/* The chip ladder, summary line and six-column shelf row that used to sit here were retired with the
+   renderer that drew them: js/screens/categories.js builds the add ladder out of ordinary pick rows and
+   each saved shelf is one action row, so no renderer emits those classes any more. */
 .cat-list { display: grid; gap: calc(8px * var(--s)); }
-.cat-row {
-  display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto auto auto;
-  align-items: center; gap: calc(14px * var(--s));
-  padding: calc(12px * var(--s)) calc(16px * var(--s));
-  background: var(--theme-color-list-fill, var(--surface));
-  border: 1px solid var(--theme-color-list-stroke, var(--line));
-  border-radius: var(--theme-radius-list-item, calc(10px * var(--s)));
-}
-.cat-row:focus-within { border-color: var(--focus-ring); background: var(--surface2); }
-.cat-row.off { opacity: .5; }
-.cat-body { min-width: 0; }
-.cat-body b { display: block; font-size: var(--t-li); color: var(--ink); font-weight: 700; }
-.cat-body span { display: block; font-size: var(--t-meta); color: var(--ink3); margin-top: calc(2px * var(--s));
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.cat-row .round { width: calc(38px * var(--s)); height: calc(38px * var(--s)); }
-.cat-row .round[disabled] { opacity: .35; }
-.cat-row .btn.ghost { padding: calc(8px * var(--s)) calc(18px * var(--s)); font-size: var(--t-meta); }
 .cat-empty { color: var(--ink3); font-size: var(--t-sub); }
 .cat-foot { display: flex; align-items: center; gap: calc(18px * var(--s)); margin-top: calc(22px * var(--s)); }
 .cat-foot .note { color: var(--ink3); font-size: var(--t-meta); }
@@ -1365,14 +1344,24 @@ body.booted .prows .mrow { animation: fadeIn 380ms ease backwards; animation-del
   /* The wheel and checklist modals are authored for a 1920 canvas; on a phone they must fit the
      viewport instead of hanging off its edges. */
   .mbox.wheel, .mbox.check, .mbox.pin { width: min(92vw, calc(720px * var(--s))); max-height: 90vh; }
+  /* The wheel dial is authored for a 1920 canvas — 110 px arrows around a 360 px value plate — and on a
+     phone the fixed arms never shrink, so the value clips between them. The gap tightens, the value takes
+     whatever width is left and the arms drop to the thumb floor instead of the authored diameter. */
+  .wdial { gap: calc(10px * var(--s)); }
+  .wval { min-width: 0; flex: 1 1 auto; font-size: max(26px, calc(40px * var(--s))); }
+  .warrow { width: max(44px, calc(64px * var(--s))); height: max(44px, calc(64px * var(--s))); }
   .p9 .key { font-size: calc(26px * var(--s)); }
+  /* The diagnostics readout pairs a label with a version string that can run long; on a phone the row
+     wraps and each half may shrink and break anywhere instead of pushing past the card. */
+  .diag .dr { flex-wrap: wrap; }
+  .diag .dr b { min-width: 0; }
+  .diag .dr span { min-width: 0; overflow-wrap: anywhere; }
 }
 
 @media (max-width: 760px) {
-  .page-head.settings-head {
-    padding-top: calc(var(--chrome-top) + calc(8px * var(--s)));
-    padding-bottom: var(--theme-space-list-gap, calc(12px * var(--s)));
-  }
+  /* The padding-top override that used to sit here double-counted the safe area: the dock era put the
+     bar at the foot, web-shell.css governs .page-head's top padding now (16px plus the notch itself),
+     and --chrome-top already carries the same inset. Only the title size is still this screen's call. */
   .page-head.settings-head h1 { font-size: max(22px, var(--t-h2)); }
 }
 

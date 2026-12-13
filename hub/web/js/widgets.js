@@ -59,7 +59,13 @@ export function stepper(parent, label, note, values, current, write, fmt) {
 }
 
 export function toggle(parent, label, note, on, write) {
-  const sw = el('button', { class: `sw${on ? ' on' : ''}`, type: 'button', role: 'switch', 'aria-checked': on ? 'true' : 'false' }, el('i'));
+  /* A bare switch carries no text of its own — the row's label sits beside it as a sibling span — so
+     without an aria-label a screen reader announces "switch, off" with nothing saying what it governs.
+     The label parameter is the row's own title, which is exactly the name the control needs. */
+  const sw = el('button', {
+    class: `sw${on ? ' on' : ''}`, type: 'button', role: 'switch',
+    'aria-checked': on ? 'true' : 'false', 'aria-label': String(label || 'Toggle'),
+  }, el('i'));
   focus.focusable(sw);
   sw.onclick = async () => {
     const next = !sw.classList.contains('on');

@@ -569,10 +569,14 @@ export function screen(ctx) {
       if (dead || document.hidden) return;
       // A preview that is running is the viewer paying attention: rotation waits for it.
       if (previewFor) return;
-      // And a viewer walking the shelves is not looking at the billboard. Rebuilding its text and
-      // thumbnails every six seconds while they browse is pure work for a picture they have left.
-      const a = document.activeElement;
-      if (a && !a.closest('.billboard') && !a.closest('.nav')) return;
+      /* Visibility, not focus. An out-of-band focus move — a hover, a modal opening and closing — used
+         to park this guard for good, because nothing ever carried the ring back into the billboard and
+         the hero stopped turning for the rest of the visit. What matters is whether the picture is on
+         the screen: a hero scrolled or covered out of view skips its rebuild, and one back in view
+         rotates again on its own. */
+      const r = row.getBoundingClientRect();
+      const watching = r.bottom > 0 && r.top < window.innerHeight;
+      if (!watching) return;
       const next = (row.__index() + 1) % row.__items.length;
       // The timed turn fades (art cross-fade + copy column leave/arrive); a press-driven turn does not.
       row.__setItem(next, true);
@@ -580,7 +584,9 @@ export function screen(ctx) {
         stageShow(row.__items[next] && (row.__items[next].backdrop || row.__items[next].poster));
       }
       prewarm(row.__items[next]);
-      for (const b of row.querySelectorAll('.bb-btns .btn, .bb-btns .round')) focus.focusable(b);
+      // Every button in the band rejoins the ring, reactions included: paintItem rebuilt the copy
+      // column, and a control left unregistered is a control the remote cannot reach.
+      for (const b of row.querySelectorAll('.bb-btns .btn, .bb-btns .round, .bb-btns .rate .r')) focus.focusable(b);
     }, ms);
   }
 
@@ -633,7 +639,13 @@ export function screen(ctx) {
     });
     const node = rowFor(row)(row, ctxFor());
     node.style.setProperty('--i', String(index));
-    shelves.appendChild(node);
+    /* Land at the row's sorted position, not at the end of the shell: a rebuilt row — the retry line
+       below removes the failed node and calls this again — used to append behind every shelf and
+       scramble the order the hub chose. Insert ahead of the first standing shelf with a higher index;
+       append only when this is the last of them. */
+    const ahead = Array.from(shelves.children)
+      .find((n) => Number(n.style.getPropertyValue('--i')) > index);
+    if (ahead) shelves.insertBefore(node, ahead); else shelves.appendChild(node);
 
     if ((node.__items || []).length) { lazyMount(node, { root, preload: '700px' }); return node; }
 
@@ -774,7 +786,18 @@ export function screen(ctx) {
       return;
     }
     let home = session.home;
+    /* Skeleton rails while the hub composes its answer: a cold /home can take seconds, and a dark void
+       where the shelves belong reads as a broken screen rather than a waiting one. The same markup
+       buildRow uses for a shelf that arrives empty. They come down before any real row mounts. */
+    const ghosts = [];
     if (!home || home.__profile !== profile) {
+      for (const size of ['landscape', 'poster', 'landscape']) {
+        const sk = el('div', { class: `cards skeleton ${size}` });
+        for (let i = 0; i < 6; i++) sk.appendChild(el('i'));
+        const g = el('div', { class: 'row', 'aria-hidden': 'true' }, sk);
+        ghosts.push(g);
+        shelves.appendChild(g);
+      }
       home = await api.home(profile);
       home.__profile = profile;
       session.home = home;
@@ -783,6 +806,10 @@ export function screen(ctx) {
       ctx.syncNav();
     }
     if (dead) return;
+    // The placeholders have done their job: real rows, the first-run panel or the failure line take
+    // the shell from here, and a skeleton left standing behind them would read as a second, emptier
+    // set of shelves.
+    for (const g of ghosts) if (g.isConnected) g.remove();
 
     // The replacement chrome is mounted only after the Hub has told us which optional doors are
     // real. That keeps an owned Home from offering an empty Live or Games screen while preserving

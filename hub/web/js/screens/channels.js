@@ -249,16 +249,33 @@ export function screen(ctx) {
     if (all.length > shown) {
       const more = el('button', { class: 'btn ghost', type: 'button', text: `Show ${Math.min(PAGE, all.length - shown)} more` });
       focus.focusable(more);
-      more.onclick = () => { shown += PAGE; paintList(); };
+      // build 95: paintList clears and rebuilds the rows, so the button that asked for it detaches and
+      // the ring's current node goes stale; land on the FIRST NEW row instead of letting the next key
+      // press teleport the ring to the top of the page.
+      more.onclick = () => {
+        const firstNew = shown;
+        shown += PAGE;
+        paintList();
+        const rowsNow = list.querySelectorAll('.li');
+        focus.focusDefault(rowsNow[firstNew] || foot.querySelector('.btn'));
+      };
       foot.appendChild(more);
     }
   }
 
   function paint() { paintBar(); paintList(); }
 
-  (async () => {
+  // build 95: the loader is a named function now because a failure needs a working "Try again" right
+  // here — an anonymous IIFE could print a dead end ("try again from Settings") with no control attached.
+  async function load() {
+    const stale = head.querySelector('.row-err');
+    if (stale) stale.remove();
     try {
-      if (!profileId) return;
+      if (!profileId) {
+        head.appendChild(el('p', { class: 'note',
+          text: 'No profile is selected, so there is no channel lineup to show.' }));
+        return;
+      }
       const s = await api.liveChannels(profileId, true);
       applyLive(s, true);
       if (!channels.length) {
@@ -272,9 +289,13 @@ export function screen(ctx) {
         focus.focusDefault(bar.querySelector('.li') || list.querySelector('.li'));
       }
     } catch (e) {
-      head.appendChild(el('p', { class: 'note', text: 'The hub did not answer. Try again from Settings.' }));
+      const retry = el('button', { class: 'btn ghost', type: 'button', onclick: () => load() }, 'Try again');
+      focus.focusable(retry);
+      head.appendChild(el('div', { class: 'row-err' },
+        el('span', { text: 'The hub did not answer about this channel lineup.' }), retry));
     }
-  })();
+  }
+  load();
 
   root.__defaultFocus = () => bar.querySelector('.li') || list.querySelector('.li');
   root.__dispose = () => {};

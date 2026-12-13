@@ -69,6 +69,19 @@ export function screen(ctx, arg) {
     node.style.setProperty('--i', String(index));
     shelves.appendChild(node);
     if (!row.q && node.querySelector('h3 .explore')) node.querySelector('h3 .explore').remove();
+    /* An unnamed rail cannot name its query either: the See-all tile fitRow adds at the end of the
+       cards would open a search pane with nothing in it (the header button above was removed for the
+       same reason). The tile appears when the cards mount, which lazyMount may defer until the rail
+       is reached, so the sweep rides the mount itself rather than running once here against an empty
+       list. */
+    if (!row.q) {
+      const mount = node.__mount;
+      node.__mount = (items) => {
+        const list = mount(items);
+        if (list) list.querySelectorAll('.card.seeall').forEach((n) => n.remove());
+        return list;
+      };
+    }
     lazyMount(node, { root, preload: '700px' });
   }
 

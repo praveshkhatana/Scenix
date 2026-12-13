@@ -53,9 +53,14 @@ export function screen(ctx) {
     if (dead) return;
     if (!ids.length) { empty.hidden = false; paint([]); return; }
 
-    const items = [];
-    for (const id of ids) {
-      if (dead) return;
+    // build 95: metas arrived one round-trip at a time, so a saved list of twenty titles stared at an
+    // empty grid for as long as twenty slow answers took. Ask for all of them at once and show shaped
+    // placeholders meanwhile — the count in the header already promised something was coming.
+    clear(grid);
+    for (let i = 0; i < Math.min(6, ids.length); i++) {
+      grid.appendChild(el('div', { class: 'card skeleton' }, el('i'), el('i'), el('i')));
+    }
+    const items = await Promise.all(ids.map(async (id) => {
       let it = state.metaCache.get(id);
       if (!it) {
         try {
@@ -65,8 +70,8 @@ export function screen(ctx) {
         } catch (e) { it = null; }
       }
       // Unresolvable but still saved: name it by what the identity says and let the card art be empty.
-      items.push(it || { identity: id, title: id.replace(/^[^:]+:/, '') || id });
-    }
+      return it || { identity: id, title: id.replace(/^[^:]+:/, '') || id };
+    }));
     if (dead) return;
     paint(items);
   }
@@ -96,7 +101,12 @@ export function screen(ctx) {
       nodes.push(node);
       grid.appendChild(node);
     });
-    if (!items.length) return;
+    if (!items.length) {
+      // An emptied list leaves the ring nowhere; hand it the honest way out instead of stranding it.
+      const btn = empty.querySelector('.btn');
+      if (btn) focus.focusDefault(btn);
+      return;
+    }
     if (!painted) { painted = true; focus.focusDefault(nodes[0]); return; }
     if (heldIndex >= 0) focus.focusDefault(nodes[Math.min(heldIndex, nodes.length - 1)]);
   }

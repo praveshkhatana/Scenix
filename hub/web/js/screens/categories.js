@@ -129,7 +129,13 @@ export function screen(ctx) {
       enabled: true,
       order: categories.length,
     };
-    return save(categories.concat([entry]), `${entry.title} added to Home`);
+    // build 95: every other mutation walks the ring back to the row it touched; adding one used to drop it
+    // on the first stop. Land on the new shelf so the toast has something under it.
+    return save(categories.concat([entry]), `${entry.title} added to Home`).then(() => {
+      const els = Array.prototype.slice.call(list.querySelectorAll('.li'));
+      const newest = els[els.length - 1];
+      if (newest && root.isConnected) focus.focusDefault(newest);
+    });
   }
 
   function toggle(category) {
@@ -171,9 +177,12 @@ export function screen(ctx) {
 
   /* ------------------------------------------------------------------- paint */
 
+  // build 95: when boot fails the options stay empty for a reason the builder must not re-explain as
+  // "the hub publishes nothing" — the foot error owns that story while bootFailed stands.
+  let bootFailed = false;
   function paintBuilder() {
     clear(builder);
-    if (!options.length) {
+    if (!options.length && !bootFailed) {
       builder.appendChild(el('div', { class: 'cat-step' },
         el('span', { class: 'cat-label', text: 'Add a category' }),
         el('span', { class: 'cat-empty', text: 'This hub is not publishing any catalogue right now. Install or enable an add-on in Settings, then come back.' })));
@@ -288,11 +297,13 @@ export function screen(ctx) {
       options = Array.isArray(s && s.catalogOptions) ? s.catalogOptions : [];
       const stale = foot.querySelector('.row-err');
       if (stale) stale.remove();
+      bootFailed = false;
       paint();
       focus.focusDefault(builder.querySelector('.li') || list.querySelector('.li'));
     } catch (e) {
       // A hub that did not answer still gets a standing screen: the frame is drawn empty, and the retry
       // lives here instead of sending the owner back through Settings to find this page again.
+      bootFailed = true;
       paint();
       if (!foot.querySelector('.row-err')) {
         const retry = el('button', { class: 'btn ghost', type: 'button', onclick: () => boot() }, 'Try again');

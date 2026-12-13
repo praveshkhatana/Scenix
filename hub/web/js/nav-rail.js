@@ -14,12 +14,15 @@
  * the script's state and the CSS's state cannot part ways.
  *
  * The focus law is the television's law. Opening the rail lands the ring on the row of the section the
- * viewer is in; Up and Down walk the rows and stop at both ends; Left and Right never leave the panel;
- * Back closes the drawer and hands the ring to the exact control that opened it; picking a destination
- * closes the drawer before the page changes. Those keys are answered here through the input stack
- * (pushHandler), which runs ahead of the generic arrow routing, so the rail's clamp never competes with
- * the page behind it. Enter and Space are deliberately left to the engine: it already cancels the
- * browser's own key synthesis and clicks whatever holds the ring, which is one press, not two.
+ * viewer is in; Up and Down walk the rows. At the ends of the list — and for Left and Right in the
+ * persistent layout — the keys are handed back to the engine so the ring can cross the rail's boundary
+ * into the page; the drawer keeps swallowing them, because its scrim covers the page and there is
+ * nothing honest to land on behind it. Back closes the drawer and hands the ring to the exact control
+ * that opened it; picking a destination closes the drawer before the page changes. Those keys are
+ * answered here through the input stack (pushHandler), which runs ahead of the generic arrow routing,
+ * so the rail's clamp never competes with the page behind it. Enter and Space are deliberately left to
+ * the engine: it already cancels the browser's own key synthesis and clicks whatever holds the ring,
+ * which is one press, not two.
  */
 
 import { el, clear } from '/ui/js/dom.js';
@@ -133,7 +136,13 @@ function openDrawer() {
   // Opening lands on the row of the section the viewer is in; the first door stands in when none is lit.
   const target = railEl.querySelector('.wl-item.on:not([hidden])')
     || railEl.querySelector('.wl-item:not([hidden])');
-  if (target) focus.setFocus(target, { scroll: true });
+  if (target) {
+    focus.setFocus(target, { scroll: true });
+    /* The engine's scroll step knows the screens' scrollers, not this column: on a short viewport the
+       lit row can sit below the fold of the drawer, so it is walked into view with the rail's own
+       arithmetic — the same one every jumped-to row gets. */
+    revealInRail(target);
+  }
 }
 
 function closeDrawer(restore) {
@@ -173,28 +182,53 @@ function railKeys(e, key) {
   const anchor = ae && railEl.contains(ae) ? ae : f;
   if (!anchor || !railEl.contains(anchor)) return false;
   if (key === 'ArrowLeft' || key === 'ArrowRight') {
-    // Left and Right never leave the panel; there is nothing beside a rail but the room it reserves.
-    e.preventDefault();
-    return true;
+    /* In the persistent layout the rail owns a reserved column beside the page, so a sideways key at
+       its edge is handed back to the engine: refusing it stranded the ring in a column with nothing
+       sideways to reach. The drawer is different — its scrim covers the page, and there is nothing
+       honest to move onto beside it — so it keeps swallowing. */
+    if (!persistMode()) {
+      e.preventDefault();
+      return true;
+    }
+    return false;
   }
   if (key === 'ArrowUp' || key === 'ArrowDown') {
     const rows = visibleRows();
     if (!rows.length) return true;
     if (anchor === collapseBtn) {
-      // The fold control sits under the rows: Up climbs into them, Down has nowhere further to go.
-      if (key === 'ArrowUp') jumpTo(rows[rows.length - 1]);
-      e.preventDefault();
-      return true;
+      // The fold control sits under the rows: Up climbs into them. Down is the end of the panel and
+      // follows the same hand-off rule as the last row.
+      if (key === 'ArrowUp') {
+        jumpTo(rows[rows.length - 1]);
+        e.preventDefault();
+        return true;
+      }
+      if (!persistMode()) {
+        e.preventDefault();
+        return true;
+      }
+      return false;
     }
     let i = rows.indexOf(anchor);
     if (i < 0) i = rows.findIndex((r) => r.classList.contains('on'));
     if (i < 0) i = 0;
-    const next = key === 'ArrowDown'
-      ? rows[Math.min(i + 1, rows.length - 1)]
-      : rows[Math.max(i - 1, 0)];
-    jumpTo(next);
+    const goingDown = key === 'ArrowDown';
+    const atEnd = goingDown ? i >= rows.length - 1 : i <= 0;
+    /* At an end of the list the panel has nothing more to give. Persistent mode hands the key back so
+       the engine can walk the ring out of the rail — Up from the first row towards the bar, Down from
+       the last towards the shelves — instead of stopping dead at a boundary the page can answer. The
+       drawer keeps swallowing: its scrim covers the page, and a step "out of it" would land on pixels
+       the viewer cannot see. */
+    if (atEnd) {
+      if (!persistMode()) {
+        e.preventDefault();
+        return true;
+      }
+      return false;
+    }
+    jumpTo(goingDown ? rows[i + 1] : rows[i - 1]);
     e.preventDefault();
-    return true;                      // stops at both ends: the ring never wraps off the panel
+    return true;
   }
   // Tab moved the browser's ring inside the rail while the engine still holds another node: heal the
   // split, then let the engine press the row that is actually lit.

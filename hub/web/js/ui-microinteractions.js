@@ -18,6 +18,7 @@
 
 import { el } from '/ui/js/dom.js';
 import { session } from '/ui/js/state.js';
+import * as focus from '/ui/js/focus.js';
 
 /* The store treats a title as finished at 97 % of its duration; the badge agrees with that threshold so
    a card never claims "finished" while the shelf still offers it as "Continue". */
@@ -100,9 +101,13 @@ export function snoozableNotice({ key, text, profileId }) {
   const who = profileId !== undefined ? profileId : (session.profile && session.profile.id);
   if (noticeDismissed(key, who)) return null;
   const dismiss = (forever) => { snoozeNotice(key, who, forever); node.remove(); };
+  // Both answers join the ring: a D-pad-only session has no cursor, and a notice it cannot dismiss is
+  // a banner hanging over the screen forever.
+  const later = el('button', { class: 'btn ghost', type: 'button', title: 'Hide this notice for a month', onclick: () => dismiss(false) }, 'Not now');
+  const never = el('button', { class: 'btn ghost', type: 'button', title: 'Never show this notice again', onclick: () => dismiss(true) }, "Don't show again");
+  focus.focusable(later);
+  focus.focusable(never);
   const node = el('div', { class: 'ui-notice', role: 'status' },
-    el('span', { class: 'msg', text }),
-    el('button', { class: 'btn ghost', type: 'button', title: 'Hide this notice for a month', onclick: () => dismiss(false) }, 'Not now'),
-    el('button', { class: 'btn ghost', type: 'button', title: 'Never show this notice again', onclick: () => dismiss(true) }, "Don't show again"));
+    el('span', { class: 'msg', text }), later, never);
   return node;
 }

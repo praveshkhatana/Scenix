@@ -271,6 +271,13 @@
      floors only: the pack still draws the chip, its colour and its radius. */
   .ply-chip { min-height: var(--touch-min); display: inline-flex; align-items: center; justify-content: center; }
   .sub-more { min-width: var(--touch-min); min-height: var(--touch-min); }
+  /* The same thumb story outside the player: the Home shelf chips are text pills a pack may size down,
+     and the game-launch exit/leave buttons are the only way out of an iframe — both need the floor.
+     The suggestion row rides the search keyboard, so its floor lives here rather than behind the 900 px
+     phone tier below and keeps covering coarse-pointer tablets up to 1440 px. */
+  .home-chip { min-height: var(--touch-min); display: inline-flex; align-items: center; }
+  .gl-exit, .gl-out { min-height: var(--touch-min); display: inline-flex; align-items: center; }
+  .sugbtn { min-height: var(--touch-min); }
   /* Measured at 390x844: the transport row is six fixed-diameter circles inside a flex line, and the line was
      narrower than their authored total, so every button shrank on the main axis only — Play came out
      30 x 56 and Rewind / Forward 24 x 48, tall ellipses with clipped icons. `flex: none` returns each one to
@@ -575,7 +582,9 @@
   /* ---- forms, which are typed into with a software keyboard ---- */
   .field.native { min-height: 48px; align-items: center; }
   .field-input { min-height: var(--touch-min); font-size: max(16px, var(--t-field)); }
-  .chip, .seg button, .iconbtn { min-height: var(--touch-min); }
+  /* js/screens/player.js emits the speed segment as `<button class="seg">` itself, so the descendant
+     selector `.seg button` never matched it; the chip itself carries the floor. */
+  .chip, .seg, .iconbtn { min-height: var(--touch-min); }
   .search-shell .field { width: 100%; }
 
   /* ---- dialogs ---- */
@@ -697,6 +706,9 @@
   .pbrand { top: calc(env(safe-area-inset-top, 0px) + 16px); }
 }
 
+/* These rules were written for the phone tier — their own comments measure a 390 px viewport — but they
+   stood at top level and re-shaped add-profile and search on every width. Gated like their siblings. */
+@media (max-width: 900px) {
   /* Both the add-profile form and the search screen type through an on-screen remote keyboard whose rows are
      counted out in canvas pixels: ten 72 px columns plus gaps is 780 px against a 390 px phone, so every row
      lost its last five keys off the right edge with nothing to scroll them back — a phone viewer could type
@@ -728,7 +740,9 @@
   /* A `big` action button is sized by its padding, which shrinks with the canvas: at a tablet width the same
      button measured 160 x 36. Every action keeps a thumb-height here; televisions keep what they had. */
   .btn, .btn.big { min-height: var(--touch-min); }
-  .sugbtn { min-height: var(--touch-min); padding: calc(9px * var(--s)) calc(13px * var(--s)); }
+  /* The suggestion floor itself moved to the coarse-pointer tier above; only the phone padding stays here. */
+  .sugbtn { padding: calc(9px * var(--s)) calc(13px * var(--s)); }
+}
 
 /* ---- text floors: every rule this app sets with bare canvas pixels -------------------------------
    Most type in this stylesheet family is sized from a `--t-*` token and is floored above. Not all of it is:
@@ -751,7 +765,10 @@
   .ply-bar .ply-right { flex: 1 0 100%; order: 1; justify-content: flex-start; }
   .ply-bar .ply-div { display: none; }
   .ply-bar .ptimes { margin-inline-start: auto; }
-  .ply-bottom .ply-menu {
+  /* The sheet is appended straight to the player screen root, not inside .ply-bottom, so the
+     bar-descendant selector this used to wear never bound; anchored to the screen it spans the
+     gutters instead of hugging the bar's own padding box. */
+  .screen.player .ply-menu {
     inset-inline: var(--gutter);
     width: auto;
     max-height: min(54dvh, calc(100dvh - 100% - var(--gap) - env(safe-area-inset-top, 0px)));
@@ -1202,4 +1219,14 @@
     height: var(--touch-min, 44px);
     transform: translateY(-50%);
   }
+}
+
+/* ---- short windows clip centered dialogs ----
+   A centered modal is capped by viewport height alone: a landscape phone or a deliberately short
+   desktop window clears every width gate in this file yet is too short for an 86svh box, so its
+   footer actions fell off the bottom edge with nothing to scroll them back. The cap is keyed to
+   height only — no width clause — and repeats the phone tier's numbers, so nothing changes shape
+   on the screens where both already applied. */
+@media (max-height: 620px) {
+  .mbox { max-height: min(86svh, calc(100svh - 24px)); overflow-y: auto; }
 }

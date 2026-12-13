@@ -45,6 +45,10 @@ const playerPresentation = themeTemplates.player.presentation;
 // Skip intro button over the first minute and a half of every series, whether or not it had an intro.
 const SKIP_DEFAULT_LENGTH = 90000;
 const NEXT_WINDOW = 7000;       // spec B: the next-episode card appears in the last 7 s
+/* How far the playhead must travel from where the frozen-copy card went up before the picture counts
+   as moving again: "playing" alone is a flag a frozen stream can still wear, and answering the card
+   on the flag pulled it down the moment it appeared. */
+const STUCK_RESUME_MS = 1000;
 
 export function screen(ctx, identity) {
   const spec = session.pendingPlay?.identity === identity ? { ...session.pendingPlay } : { identity };
@@ -176,7 +180,8 @@ export function screen(ctx, identity) {
     showGhost();
   }, 'rew');
   const btnPlay = pbtn('play', 'play', 'Play', () => togglePlayback());
-  const btnNext = pbtn('forward', 'ply-next', 'Next episode', () => playNext());
+  // js/icons.js spells this glyph `fwd`; asking for `forward` drew an empty circle where Next belongs.
+  const btnNext = pbtn('fwd', 'ply-next', 'Next episode', () => playNext());
   const tool = (name, label, press) => {
     const b = scenixButton({
       label, kind: 'ghost', className: 'iconbtn', press,
@@ -1209,6 +1214,16 @@ export function screen(ctx, identity) {
   // away a question the viewer has not answered yet. Only their own choice, or the picture actually
   // starting to move again, closes it.
   let asking = false;
+  /* Where the playhead stood when the frozen-copy card went up, so the position handler can tell a
+     picture that really started again from one that merely reports itself playing. The two cards that
+     ask the viewer something over the picture are dialogs like the failure card below: Back and Escape
+     belong to the router on this screen, so plain centre content would make the remote's way out leave
+     the player instead of answering the card. */
+  let askedAtPositionMs = 0;
+  let stuckDialog = null;
+  let startDialog = null;
+  // What resolved the frozen-card dialog: 'hop' declines the keep-watching answer every other way out gives.
+  let stuckAnswer = null;
   let playingSince = 0;
   let bufferNoteTimer = null;
 
@@ -1270,8 +1285,13 @@ export function screen(ctx, identity) {
       setPlayIcon();
     }
     // A question about a frozen copy is answered by the picture moving again, not only by a keypress.
+    // "Playing" on its own is not movement — a stream can report itself playing while the playhead is
+    // frozen — so the playhead has to have travelled on from where the card went up (the same delta
+    // idea as the watch-time tracker above).
     if (asking) {
-      if (st.playing && !st.buffering && st.positionMs > 0) {
+      if (st.playing && !st.buffering && st.positionMs > 0
+          && st.positionMs - askedAtPositionMs >= STUCK_RESUME_MS) {
+        closeStuckDialog();       // its close callback answers the stay and resets asking/centre/status
         asking = false;
         center.hidden = true;
         refreshStatus();
@@ -1279,7 +1299,11 @@ export function screen(ctx, identity) {
     }
   }));
   offs.push(player.on('buffering', (d) => {
-    refreshStatus(d && d.on === false ? {} : {});
+    /* The event names its own state (`buffering`) and carries the seeder count with it: hand both to
+       describePlayback or its "Buffering slowly — N people sharing" lines could never be reached.
+       The old call passed an empty object on either branch, and tested a field (`on`) the event
+       does not carry. */
+    refreshStatus(d && d.buffering ? { buffering: true, seeders: d.seeders } : {});
     drawPosition();
     const st = player.state();
     if (d?.buffering && !waitingForTap && !asking && (native || st.buffering)) {
@@ -1319,37 +1343,71 @@ export function screen(ctx, identity) {
   offs.push(player.on('healing', (d) => setStatus(
     `This copy stopped at ${clock(Math.max(0, Number(d && d.positionMs) || 0))} - asking the hub for it again...`, 'wait')));
   // If the copy came back on its own while the question was still on screen, the question is moot.
-  offs.push(player.on('healed', () => { center.hidden = true; asking = false; refreshStatus(); }));
+  offs.push(player.on('healed', () => {
+    closeStuckDialog();           // goes down the way "Keep watching" does, answering the hub too
+    center.hidden = true;
+    asking = false;
+    refreshStatus();
+  }));
   offs.push(player.on('stuck', (d) => drawStuck(d)));
   /* One error UI. The failure card is a dialog mounted over the film through the app's modal system:
      Back and Escape dismiss it the way every other dialog here is dismissed, and its buttons take the
      ring while it is open. `errorDialog` remembers what is up so a second failure replaces it instead
      of stacking a second card on the first. */
   let errorDialog = null;
-  /* How many silent hop-to-another-copy moves this viewing has spent. A seat that refuses on contact
-     costs the viewer nothing the first two times; the budget resets the moment a picture arrives. */
-  let autoMoves = 0;
+  /* The three cards that ask something over the picture close the same way: one card at a time, and a
+     newer answer replaces whichever was up rather than stacking on it. */
+  function closeStuckDialog() {
+    if (!stuckDialog) return;
+    ctx.closeModals();
+    stuckDialog = null;
+  }
+  function closeStartDialog() {
+    if (!startDialog) return;
+    ctx.closeModals();
+    startDialog = null;
+  }
   function closeErrorDialog() {
     if (!errorDialog) return;
     ctx.closeModals();
     errorDialog = null;
   }
+  /* How many silent hop-to-another-copy moves this viewing has spent. A seat that refuses on contact
+     costs the viewer nothing the first two times; the budget resets the moment a picture arrives. */
+  let autoMoves = 0;
   offs.push(player.on('error', (e) => {
     waitingForTap = e?.code === 'autoplay';
     root.classList.toggle('awaiting-play', waitingForTap);
+    // Whichever card was up described a situation this error replaces.
+    closeStuckDialog();
+    closeStartDialog();
+    closeErrorDialog();
     center.hidden = false;
     center.textContent = '';
     if (waitingForTap) {
       setPlayIcon();
+      /* The browser refused to start the film by itself. Like the failure card below this is a dialog,
+         not plain centre content: Back and Escape belong to the router on this screen, so a card that
+         ignores them would make the remote's way out leave the player instead of answering it. */
+      const box = el('div', {
+        class: 'mbox ply-panel ply-start', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Start playback',
+      });
       const start = chip('Play', true, () => {
-        waitingForTap = false;
-        root.classList.remove('awaiting-play');
-        center.hidden = true;
+        closeStartDialog();       // the close callback clears the awaiting state and seats the ring
         player.play();
         setPlayIcon();
       });
-      center.appendChild(el('div', { class: 'ply-panel ply-start' }, start));
-      focus.focusDefault(start);
+      box.appendChild(start);
+      startDialog = ctx.mountModal(box, () => {
+        startDialog = null;
+        // Walked out without pressing Play (Back, Escape, the scrim): the card stands down and the
+        // transport stays available — Play there starts the film exactly as this button did.
+        waitingForTap = false;
+        root.classList.remove('awaiting-play');
+        center.hidden = true;
+        if (chromeVisible()) focus.focusDefault(btnPlay);
+      });
+      center.hidden = true;       // the card lives in the dialog now, not behind the centre overlay
       setStatus('', null);
       return;
     }
@@ -1449,12 +1507,21 @@ export function screen(ctx, identity) {
    */
   function drawStuck(d) {
     show();
-    center.hidden = false;
+    // A newer freeze replaces the card rather than stacking a second one on the first.
+    if (stuckDialog) { stuckAnswer = 'replace'; closeStuckDialog(); }
     asking = true;
+    /* Where the playhead stood when the card went up: the position handler only answers the question
+       once the picture has provably moved on from here (STUCK_RESUME_MS), because "playing" alone is
+       a flag a frozen stream can still wear. */
+    askedAtPositionMs = Math.round(Number(player.state().positionMs) || 0);
     center.textContent = '';
-    // The same card as the unplayable one: heading, the quiet uppercase line that says which copy, one
-    // sentence about what happened, then the ways out as chips. Two failure states, one shape.
-    const box = el('div', { class: 'ply-panel' });
+    /* The same card as the unplayable one: heading, the quiet uppercase line that says which copy, one
+       sentence about what happened, then the ways out as chips — and mounted through ctx.mountModal
+       like that card, so Back, Escape and the scrim answer it instead of falling through to the
+       router. Two failure states, one shape. */
+    const box = el('div', {
+      class: 'mbox ply-panel', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'This copy has stopped moving',
+    });
     box.appendChild(el('div', { class: 'big', text: 'This copy has stopped moving' }));
     box.appendChild(el('div', { class: 'kick', text: `Still frozen · ${d.label}` }));
     const alt = Number((d && d.alternates) || 0);
@@ -1464,18 +1531,31 @@ export function screen(ctx, identity) {
     const buttons = [];
     if (alt) {
       const other = chip('Choose another stream', true, () => {
+        stuckAnswer = 'hop';            // a hop is not a stay: the close callback must not also answer keep-watching
+        closeStuckDialog();
         setStatus('Looking for another copy...', 'wait');
-        player.giveUpOnCurrent().then((t) => { if (t) { center.hidden = true; asking = false; refreshStatus(); } },
-          () => setStatus('No other copy would open', 'bad'));
+        player.giveUpOnCurrent().then(null, () => setStatus('No other copy would open', 'bad'));
       });
       buttons.push(other);
     }
     const stay = chip('Keep watching this one', !alt, () => {
-      center.hidden = true; asking = false; player.keepWatching(); refreshStatus();
+      closeStuckDialog();               // the close callback answers the stay: keepWatching and the resets
     });
     buttons.push(stay);
     box.appendChild(el('div', { class: 'btns' }, ...buttons));
-    center.appendChild(box);
+    stuckDialog = ctx.mountModal(box, () => {
+      stuckDialog = null;
+      asking = false;
+      center.hidden = true;
+      /* Every way out of the card is an answer. Walking away without choosing — Back, Escape, the
+         scrim — means staying with this copy and letting the peers catch up, the same answer the
+         "Keep watching" button gives; only an explicit hop to another copy declines it. */
+      if (stuckAnswer !== 'hop') player.keepWatching();
+      stuckAnswer = null;
+      refreshStatus();
+      // Whatever dismissed the card, the ring lands back on the transport instead of nowhere.
+      if (chromeVisible()) focus.focusDefault(btnPlay);
+    });
     focus.focusDefault(buttons[0]);
   }
 

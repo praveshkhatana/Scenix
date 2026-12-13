@@ -31,7 +31,9 @@
     touch-action: manipulation;
     -webkit-user-select: none;
     user-select: none;
-    padding: max(14px, env(safe-area-inset-top)) 16px max(18px, env(safe-area-inset-bottom));
+    /* Side padding honors the hardware insets too: a landscape phone parks the notch or the home
+       indicator against an edge, and a flat 16px put content under both. */
+    padding: max(14px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) max(18px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
     display: flex;
     flex-direction: column;
     gap: 14px;
@@ -43,7 +45,7 @@
   }
   header { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-shrink: 0; }
   .eyebrow {
-    font-size: 11px; letter-spacing: .17em; font-weight: 800; color: var(--accent);
+    font-size: 13px; letter-spacing: .17em; font-weight: 800; color: var(--accent);
     text-transform: uppercase;
   }
   h1 { margin: 2px 0 0; font-size: 22px; line-height: 1.1; letter-spacing: -.02em; }
@@ -121,9 +123,10 @@
   .minor { display: grid; grid-template-columns: repeat(4, 1fr); gap: 9px; max-width: 360px; margin: 0 auto; width: 100%; }
   .minor .key { min-height: 52px; font-size: 13px; letter-spacing: .06em; text-transform: uppercase; }
   .minor .key.wide { grid-column: span 2; }
-  .hint { color: var(--ink-3); font-size: 12px; text-align: center; margin: 0; line-height: 1.45; }
+  /* Every readable line on this page keeps a 13 px floor: it is held at arm's length in sunlight. */
+  .hint { color: var(--ink-3); font-size: 13px; text-align: center; margin: 0; line-height: 1.45; }
   .closed { color: var(--bad); font-weight: 700; }
-  .more { color: var(--ink-2); font-size: 12px; text-align: center; margin: 0; }
+  .more { color: var(--ink-2); font-size: 13px; text-align: center; margin: 0; }
   .more a { color: var(--accent); font-weight: 700; text-decoration: none; }
   @media (min-height: 760px) {
     .key { min-height: 84px; }
@@ -141,17 +144,22 @@
   <div id="code">••••••</div>
 </header>
 
-<div id="state"><span id="dot"></span><span id="stateText">Connecting…</span></div>
+<!-- The state line is announced, not just shown: a screen reader hears the connection change without
+     anyone hunting for it. -->
+<div id="state" role="status" aria-live="polite"><span id="dot"></span><span id="stateText">Connecting…</span></div>
 
 <div class="typebar" id="typebar">
   <input id="text" type="text" inputmode="text" enterkeyhint="send" autocomplete="off"
-         autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Type to the TV…">
-  <button class="mic" id="mic" type="button" aria-label="Dictate">🎙</button>
+         autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Type to the TV…"
+         aria-label="Type to the TV">
+  <!-- aria-pressed tracks the listening state for anyone who cannot see the pulse; the recorder's
+       own start/end handlers flip it below. -->
+  <button class="mic" id="mic" type="button" aria-label="Dictate" aria-pressed="false">🎙</button>
   <button class="send" id="sendText" type="button">Send</button>
 </div>
 
 <div class="padwrap">
-  <div class="pad" aria-label="Direction pad">
+  <div class="pad" role="group" aria-label="Direction pad">
     <button class="key" id="up" type="button" data-key="UP" aria-label="Up">▲</button>
     <button class="key" id="left" type="button" data-key="LEFT" aria-label="Left">◀</button>
     <button class="key ok" id="ok" type="button" data-key="OK" aria-label="OK">OK</button>
@@ -215,6 +223,11 @@
   function send(events, done) {
     if (closed) return;
     if (navigator.vibrate) navigator.vibrate(8);
+    /* Only an HTTP-ok answer counts as sent: a 404/410 closes the remote and a network failure keeps
+       the message — in neither case may the caller clear the field as if the TV already had it. The
+       old flow did exactly the reverse, wiping typed text on a dead session and holding it on a
+       retryable one. */
+    var sent = false;
     fetch('/app/v1/remote/send', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -226,10 +239,11 @@
         return null;
       }
       if (!r.ok) throw new Error('send failed');
+      sent = true;
       return r.json();
     }).then(function (body) {
       if (body && body.ok) markLive(true);
-      if (done) done();
+      if (sent && done) done();
     }).catch(function () {
       if (!closed) stateText.textContent = 'No answer from the hub — trying again.';
     });
@@ -285,6 +299,7 @@
       rec.onstart = function () {
         listening = true;
         mic.classList.add('on');
+        mic.setAttribute('aria-pressed', 'true');
         stateText.textContent = 'Listening… speak now';
       };
       rec.onresult = function (e) {
@@ -303,6 +318,7 @@
       rec.onend = function () {
         listening = false;
         mic.classList.remove('on');
+        mic.setAttribute('aria-pressed', 'false');
       };
       rec.start();
     });

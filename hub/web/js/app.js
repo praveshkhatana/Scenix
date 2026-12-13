@@ -224,7 +224,10 @@ function hashFor(route) {
 function navigate(name, arg, query) {
   const route = { name, arg: arg == null ? null : arg, query: query || null };
   const top = routeStack[routeStack.length - 1];
-  if (top && top.name === route.name && top.arg === route.arg) return mount(route, false);
+  /* Compare the whole hash, not just name+arg: reaching the same screen with a different query — a new
+     episode window, a filtered list — is a different place. Calling it "the same" skipped the push, so
+     the hash kept the stale address and a reload or BACK landed somewhere the viewer never went. */
+  if (top && hashFor(route) === hashFor(top)) return mount(route, false);
   routeStack.push(route);
   const want = hashFor(route);
   // The hash is a record of where we are, not the thing that moves us: hashchange ignores a route that
@@ -680,9 +683,25 @@ function mountModal(node, onClose) {
     }
     return false;
   };
-  const entry = { node: wrap, onClose, handler };
+  /* Remember who held the ring before the scrim went up: closing has to hand it back, or the ring is
+     stranded on a node that is about to leave the DOM and the next arrow press starts over from
+     whatever stop happens to be first on the page. */
+  const entry = { node: wrap, onClose, handler, opener: focus.getFocus() };
   modals.push(entry);
   pushHandler(handler);
+  /* Tab walks the dialog's own buttons and never escapes behind the scrim into the page underneath —
+     and the wrap-level cross counts as a stop, because it lives outside the card. Every modal gets
+     this trap, not only the ones that used to build their own. */
+  wrap.addEventListener('keydown', (event) => {
+    if (event.key !== 'Tab') return;
+    const stops = [...wrap.querySelectorAll('button')];
+    if (!stops.length) return;
+    const at = stops.indexOf(document.activeElement);
+    const next = at < 0 ? (event.shiftKey ? stops.length - 1 : 0)
+      : (at + (event.shiftKey ? -1 : 1) + stops.length) % stops.length;
+    event.preventDefault();
+    focus.setFocus(stops[next], { scroll: false });
+  });
   focus.pushScope(wrap);
   return wrap;
 }
@@ -694,6 +713,12 @@ function closeTopModal() {
   setDigitSink(null);
   focus.popScope();
   if (entry.node.parentNode) entry.node.parentNode.removeChild(entry.node);
+  /* Give the ring back to whoever opened the dialog while they can still take it: popScope drops a
+     ring that no longer sits under the new scope, and without this the viewer loses their place
+     on the screen the dialog was opened over. */
+  if (entry.opener && entry.opener.isConnected && focus.isFocusable(entry.opener)) {
+    focus.setFocus(entry.opener, { scroll: false });
+  }
   if (entry.onClose) entry.onClose();
 }
 
@@ -774,15 +799,8 @@ function cardActions(item, card, row, toggleList, opener) {
     pressedInDialog = false;
     if (event.target === wrap && backdropPressed) closeTopModal();
   }, true);
-  wrap.addEventListener('keydown', (event) => {
-    if (event.key !== 'Tab') return;
-    const stops = [...dialog.querySelectorAll('button')];
-    const at = stops.indexOf(document.activeElement);
-    const next = at < 0 ? (event.shiftKey ? stops.length - 1 : 0)
-      : (at + (event.shiftKey ? -1 : 1) + stops.length) % stops.length;
-    event.preventDefault();
-    focus.setFocus(stops[next], { scroll: false });
-  });
+  // The Tab trap this dialog used to carry lives in mountModal now, so every modal — and the wrap-level
+  // cross — gets it.
   focus.focusDefault(actions.firstElementChild);
 }
 
@@ -809,9 +827,6 @@ function askText({ title = '', reason = '', placeholder = '', initial = '', acti
   return new Promise((resolve) => {
     const err = el('div', { class: 'err' });
     let answered = false;
-    // A URL is the one thing nobody can type on a remote. On a pointer device this is a real input,
-    // so paste, selection and Ctrl/Cmd+V work; on the TV it stays the D-pad pad.
-    const entry = entryField({ glyph: 'globe', placeholder, initial, native: !window.Scenix });
     let box;
     const answer = (value) => {
       if (answered) return;
@@ -834,6 +849,22 @@ function askText({ title = '', reason = '', placeholder = '', initial = '', acti
       }
       answer(v);
     };
+
+    // A URL is the one thing nobody can type on a remote. On a pointer device this is a real input,
+    // so paste, selection and Ctrl/Cmd+V work; on the TV it stays the D-pad pad.
+    // `onCommit` wires Enter to submit: a real <input> owns its own keys (js/input.js yields real
+    // fields to themselves), so without a commit the field swallows Enter and saving means walking
+    // the ring down onto the button first.
+    const entry = entryField({ glyph: 'globe', placeholder, initial, native: !window.Scenix, onCommit: submit });
+    /* The field's Escape used to do nothing but blur it — the router never sees a real input's keys,
+       so closing took a second press. Answer from the field itself: one press backs out, like every
+       other way out of here. */
+    if (entry.input) entry.input.addEventListener('keydown', (e) => {
+      if (e.key !== 'Escape') return;
+      e.preventDefault();
+      e.stopPropagation();
+      answer(null);
+    });
 
     box = el('div', { class: 'mbox text' },
       el('button', {
@@ -870,16 +901,21 @@ function askText({ title = '', reason = '', placeholder = '', initial = '', acti
 
 function askPin(profile, { reason = 'Enter your PIN', mode = 'verify', minLength = null, maxLength = null } = {}) {
   return new Promise((resolve) => {
-    // Profile PINs keep the themed, exact length they have always had. The household Settings PIN is
-    // the one deliberate exception: the API contract allows 4–8 digits, so its shared pad shows the
-    // full range and waits for OK rather than guessing which length an owner meant.
+    /* Setting pads keep the themed, exact length they have always had: a new number should be the
+       household's number, not a guess. Verify pads deliberately do not — hubs store numbers of 1 to
+       8 digits and a number written by an older client may be shorter than today's rule — so with no
+       explicit bound they open at the full range and wait for OK; a fixed four-dot pad could never
+       accept the three-digit PIN it is asked about. The household Settings PIN is the one deliberate
+       exception on the setting side: the API contract allows 4–8 digits, so its shared pad shows the
+       full range and waits for OK rather than guessing which length an owner meant. */
     const themedLength = Math.max(1, Math.round(Number(token('pin', 'length', 4)) || 4));
-    /* null means "use the themed length". Number(null) is 0, which is finite, so a bare Number.isFinite test
+    /* null means "use the default". Number(null) is 0, which is finite, so a bare Number.isFinite test
        turned every default askPin into a one-digit pad — the mobile "PIN accepts a single digit" bug. Null and
-       non-numbers must fall through to the theme; only an explicit bound may narrow the range. */
+       non-numbers must fall through to the default; only an explicit bound may narrow the range. */
     const bounded = (value) => value != null && Number.isFinite(Number(value));
-    const lower = bounded(minLength) ? Math.max(1, Math.round(Number(minLength))) : themedLength;
-    const upper = bounded(maxLength) ? Math.max(lower, Math.round(Number(maxLength))) : lower;
+    const verifying = mode === 'verify';
+    const lower = bounded(minLength) ? Math.max(1, Math.round(Number(minLength))) : (verifying ? 1 : themedLength);
+    const upper = bounded(maxLength) ? Math.max(lower, Math.round(Number(maxLength))) : (verifying ? 8 : lower);
     const min = Math.min(lower, 12);
     const max = Math.min(Math.max(min, upper), 12);
     const variableLength = min !== max;

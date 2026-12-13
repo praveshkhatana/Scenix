@@ -350,9 +350,13 @@
    feature plates and shelf shortcuts declared by the packs themselves.
    =========================================================================== */
 
-/* Shared two-plate hero primitives for the Glass and Kids authored layouts. */
+/* Shared two-plate hero primitives for the Glass and Kids authored layouts. The screen contract also
+   resolves the clean family — and any dual / dual-cards / clean-cards hero alias — to the canonical
+   `dual-cards`, so every group below answers to that attribute too; without it those packs fell back
+   to stacked full-width backdrops instead of the authored plates. */
 :root[data-web-pack="curated"][data-home-layout="glass"] .feature-hero,
-:root[data-web-pack="curated"][data-home-layout="kids"] .feature-hero {
+:root[data-web-pack="curated"][data-home-layout="kids"] .feature-hero,
+:root[data-web-pack="curated"][data-home-hero="dual-cards"] .feature-hero {
   position: relative;
   display: grid;
   align-items: stretch;
@@ -360,7 +364,8 @@
   background: transparent;
 }
 :root[data-web-pack="curated"][data-home-layout="glass"] .feature-card,
-:root[data-web-pack="curated"][data-home-layout="kids"] .feature-card {
+:root[data-web-pack="curated"][data-home-layout="kids"] .feature-card,
+:root[data-web-pack="curated"][data-home-hero="dual-cards"] .feature-card {
   position: relative;
   display: block;
   min-width: 0;
@@ -374,8 +379,10 @@
 }
 :root[data-web-pack="curated"][data-home-layout="glass"] .feature-art,
 :root[data-web-pack="curated"][data-home-layout="kids"] .feature-art,
+:root[data-web-pack="curated"][data-home-hero="dual-cards"] .feature-art,
 :root[data-web-pack="curated"][data-home-layout="glass"] .feature-art img,
-:root[data-web-pack="curated"][data-home-layout="kids"] .feature-art img {
+:root[data-web-pack="curated"][data-home-layout="kids"] .feature-art img,
+:root[data-web-pack="curated"][data-home-hero="dual-cards"] .feature-art img {
   position: absolute;
   inset: 0;
   width: 100%;
@@ -386,15 +393,18 @@
   pointer-events: none;
 }
 :root[data-web-pack="curated"][data-home-layout="glass"] .feature-art img,
-:root[data-web-pack="curated"][data-home-layout="kids"] .feature-art img { object-fit: cover; }
+:root[data-web-pack="curated"][data-home-layout="kids"] .feature-art img,
+:root[data-web-pack="curated"][data-home-hero="dual-cards"] .feature-art img { object-fit: cover; }
 :root[data-web-pack="curated"][data-home-layout="glass"] .feature-wash,
-:root[data-web-pack="curated"][data-home-layout="kids"] .feature-wash {
+:root[data-web-pack="curated"][data-home-layout="kids"] .feature-wash,
+:root[data-web-pack="curated"][data-home-hero="dual-cards"] .feature-wash {
   position: absolute;
   inset: 0;
   pointer-events: none;
 }
 :root[data-web-pack="curated"][data-home-layout="glass"] .feature-copy,
-:root[data-web-pack="curated"][data-home-layout="kids"] .feature-copy {
+:root[data-web-pack="curated"][data-home-layout="kids"] .feature-copy,
+:root[data-web-pack="curated"][data-home-hero="dual-cards"] .feature-copy {
   position: absolute;
   z-index: 2;
   display: flex;
@@ -438,7 +448,7 @@
   font-weight: 800;
 }
 .feature-rating b { font-size: clamp(14px, calc(19px * var(--s)), 22px); }
-.feature-rating small { font-size: clamp(10px, var(--t-meta), 14px); font-weight: 500; opacity: .7; }
+.feature-rating small { font-size: clamp(12.5px, var(--t-meta), 14px); font-weight: 500; opacity: .7; }
 .feature-cast {
   max-width: 88%;
   overflow: hidden;
@@ -450,7 +460,7 @@
 }
 .feature-cast .lbl {
   margin-right: calc(7px * var(--s));
-  font-size: clamp(9px, calc(11px * var(--s)), 12px);
+  font-size: clamp(12px, calc(11px * var(--s)), 12px);
   letter-spacing: .07em;
   text-transform: uppercase;
   opacity: .65;
@@ -514,7 +524,8 @@
 .home-chip {
   position: relative;
   flex: none;
-  min-height: calc(50px * var(--s));
+  /* The canvas size shrinks with --s; a thumb still needs its 44 px floor whatever the scale says. */
+  min-height: max(calc(50px * var(--s)), 44px);
   padding: calc(10px * var(--s)) calc(20px * var(--s));
   border-radius: var(--theme-radius-chip, var(--r-chip));
   font-size: var(--t-chip);
@@ -616,7 +627,8 @@
 :root[data-web-pack="curated"][data-theme="scenix-kids"] .home-chips { padding-top: var(--theme-space-kids-chip-top-gap, calc(50px * var(--s))); }
 :root[data-web-pack="curated"][data-theme="scenix-kids"] .home-chip {
   min-width: var(--theme-space-kids-chip-w, calc(180px * var(--s)));
-  min-height: var(--theme-space-kids-chip-h, calc(62px * var(--s)));
+  /* Same thumb floor as the base chip: the pack token may author a smaller pill at low --s. */
+  min-height: max(var(--theme-space-kids-chip-h, calc(62px * var(--s))), 44px);
   color: var(--theme-color-key-ink, var(--ink1));
   background: var(--theme-color-pill, var(--brand));
   text-align: center;

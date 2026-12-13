@@ -60,7 +60,7 @@ export function screen(ctx, identity, route) {
   let playBtn = null;
   // A detail page that opens from a card already has the tile in `metaCache`; one opened by a deep link
   // does not. Both must show something branded while the hub answers, not a bare "Loading…".
-  const loading = el('div', { class: 'detail-loading' },
+  const loading = el('div', { class: 'detail-loading', role: 'status', 'aria-live': 'polite' },
     el('div', { class: 'dl-mark', text: 'Scenix' }),
     el('div', { class: 'dl-bar' }, el('i')),
     el('div', { class: 'dl-text', text: 'Reading this title…' }));
@@ -78,6 +78,8 @@ export function screen(ctx, identity, route) {
   // A rejected /meta must land somewhere honest: keep the branded furniture, drop the spinning bar, and
   // offer the one control that matters — try again.
   let failed = false;
+  // build 95: the hero's focus listener unsubscribe, held so disposal can take it down with the screen.
+  let offHeroFocus = null;
   function paintError() {
     failed = true;
     loading.remove();
@@ -461,7 +463,9 @@ export function screen(ctx, identity, route) {
       dwell = setTimeout(() => playTrailer(true), TRAILER_DWELL);
     };
     const cancelTrailer = () => { if (dwell) { clearTimeout(dwell); dwell = null; } };
-    focus.onFocus((n) => {
+    // build 95: keep the unsubscribe so __dispose can take it down — a listener left behind follows the
+    // ring onto the NEXT screen and stops or re-arms the shared preview video from there.
+    offHeroFocus = focus.onFocus((n) => {
       const inHero = n && n.closest && n.closest('.detail-hero');
       const onTrailer = n && n.classList && n.classList.contains('trailer');
       if (inHero || onTrailer) armTrailer();
@@ -546,25 +550,32 @@ export function screen(ctx, identity, route) {
     return p && Number(p.positionMs) > 5000 ? Math.round(p.positionMs) : undefined;
   }
 
-  let trailerTried = false;
+  // build 95: the old one-shot boolean turned every later press into "No trailer" even when the hub had
+  // already answered and focus had merely detached the playing element. Remember the promise per identity
+  // instead: a second press replays what was found, once, honestly.
+  const trailerSeen = new Map();
+  function getTrailerSafe() {
+    const key = String(item.identity);
+    if (trailerSeen.has(key)) return trailerSeen.get(key);
+    const p = (async () => {
+      try {
+        const t = await (api.getTrailer
+          ? api.getTrailer(item.identity, session.profile && session.profile.id)
+          : api.trailer(item.identity));
+        return t && (t.url || t.proxiedUrl) ? t : null;
+      } catch (e) {
+        return null;
+      }
+    })();
+    trailerSeen.set(key, p);
+    return p;
+  }
   function playTrailer(silent = false) {
-    if (trailerTried && hero.querySelector('video')) return;
+    if (hero.querySelector('video')) return;
     getTrailerSafe().then((t) => {
       if (!t) { if (!silent) toast('No trailer for this title on this hub.'); return; }
       startPreview(hero.__previewSlot || hero, t, item.backdrop || item.poster);
     });
-  }
-  async function getTrailerSafe() {
-    if (trailerTried) return null;
-    trailerTried = true;
-    try {
-      const t = await (api.getTrailer
-        ? api.getTrailer(item.identity, session.profile && session.profile.id)
-        : api.trailer(item.identity));
-      return t && (t.url || t.proxiedUrl) ? t : null;
-    } catch (e) {
-      return null;
-    }
   }
 
   /**
@@ -723,6 +734,7 @@ export function screen(ctx, identity, route) {
     dead = true;
     stopPreview();
     if (handler) popHandler(handler);
+    if (offHeroFocus) offHeroFocus();
     dropMountedRows(root);
   };
   return root;
