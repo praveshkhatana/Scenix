@@ -586,8 +586,13 @@ function createSegCache(opts) {
       wake(s);
       return;
     }
+    // build 96: a copy that answers every mid-file range with the whole file from zero (the common case
+    // for swarm-backed streams) must not be re-asked for byte 900 MB forever and thrown away each time.
+    // Ask it for ZERO once, remember how much head to cut off when the body lands, and the chunk fills.
+    const wireFrom = c.noRange ? 0 : from;
+    const skip = from - wireFrom;
     const headers = Object.assign({}, c.headers, {
-      Range: 'bytes=' + from + '-' + (endExcl != null ? endExcl - 1 : ''),
+      Range: 'bytes=' + wireFrom + '-' + (endExcl != null ? endExcl - 1 : ''),
       'User-Agent': cfg.userAgent,
       Accept: '*/*',
     });
@@ -600,7 +605,7 @@ function createSegCache(opts) {
     c.inflight++;
     s.inflight++;
     const attempt = {
-      s, n, c, url, from, endExcl,
+      s, n, c, url, from, endExcl, wireFrom, skip,
       buf: [], startedAt: Date.now(), lastByteAt: Date.now(),
       settled: false, hops: 0, res: null, req: null, headersTimer: null, idleTimer: null,
     };
@@ -628,9 +633,10 @@ function createSegCache(opts) {
         a.url = next;
         return launch(a, headers, hop + 1);
       }
-      if (code === 200 && a.from > 0) {
+      if (code === 200 && a.wireFrom > 0) {
         // This copy answered a mid-file range with the whole file from byte zero: it does not do
-        // ranges, and believing its body starts where ours does would splice wrong bytes in.
+        // ranges. Mark the copy so the NEXT attempt asks from zero and cuts the head off itself;
+        // this attempt pays for the lesson and the chunk stays owed.
         res.resume();
         a.c.noRange = true;
         return settle(a, 'no-range');
@@ -662,8 +668,9 @@ function createSegCache(opts) {
         a.s.anyFlowAt = Date.now();
         armIdle(a);
         // A server that ignores the range and starts at zero can overshoot one chunk; cut it loose
-        // and bank what we have - the head of the file is exactly what chunk zero needs.
-        if (a.from === 0 && bufLen(a) > cfg.chunkBytes) {
+        // and bank what we have - the head of the file is exactly what chunk zero needs. With a
+        // skipped head (no-range copies) the overshoot budget grows by the skip, never below it.
+        if (a.wireFrom === 0 && bufLen(a) > (a.skip || 0) + cfg.chunkBytes) {
           try { a.req.destroy(); } catch (e) { /* already gone */ }
           settle(a, 'end');
         }
@@ -700,7 +707,10 @@ function createSegCache(opts) {
     rec.attempts = Array.isArray(rec.attempts) ? rec.attempts.filter((k) => k !== c.key) : [];
     s.chunks.set(n, rec);
 
-    const buf = Buffer.concat(a.buf, bufLen(a));
+    const raw = Buffer.concat(a.buf, bufLen(a));
+    // Cut the discarded head off before any completion bookkeeping: everything downstream (want,
+    // partials, races) reasons about logical bytes starting at `from`, never about wire offsets.
+    const buf = a.skip ? raw.subarray(Math.min(a.skip, raw.length)) : raw;
     const want = a.endExcl != null ? a.endExcl - a.from : cfg.chunkBytes - (a.from - n * cfg.chunkBytes);
 
     if (cause === 'end' && buf.length > 0 && (a.endExcl == null || buf.length >= want)) {
