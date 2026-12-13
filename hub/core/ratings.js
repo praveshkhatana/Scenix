@@ -607,9 +607,14 @@ function scoreRecord(rec) {
     if (step) rated.push({ ...step, country });
   }
   const genres = Array.isArray(rec.genres) ? rec.genres : [];
-  const adult = Boolean(rec.adultFlag) || adultGenreHit(genres);
+  // build 95: ONLY the genre table outrates the boards. TMDB's own `adult` flag is a keyword guess
+  // (it fired on One Flew Over the Cuckoo's Nest and Pulp Fiction on this box), and letting it jump a
+  // title straight into the dark-red zone turned half the library into "xxx". A flagged title now falls
+  // through to its certificates, or to the unrated policy when no board spoke; carriers that truly ship
+  // adult material are caught by their namespace/addon flag further up, not by this flag.
+  const adult = adultGenreHit(genres);
   const unknownBoards = rated.filter((r) => r.unknownBoard).length;
-  if (adult) { // an explicit adult flag outrates any board
+  if (adult) { // an explicit adult GENRE outrates any board
     return { tier: TIER3.tier, minAge: TIER3.minAge, maturity: displayCert(certs, rated), unrated: false, boards: rated.length, unknownBoards };
   }
   if (rated.length) {
@@ -882,7 +887,11 @@ function heuristic(item, opts = {}) {
   // An adult search ("porn", "xxx") raises the floor for every result it returns, so the household switch
   // gates the whole result set — not only the items that happen to carry an adult label. The search route
   // sets this; a query that is not adult leaves it unset and this stays inert.
-  if (item._adultContent === true || item.adult === true || item.adultFlag === true || Number(item.tier) === 3)
+  // build 95: an inherited `_adultContent` or a stored numeric tier is NOT evidence on its own — both can
+  // arrive already polluted from an older verdict, and trusting them let unrated mainstream titles drift
+  // into the dark-red zone forever. Only a flag the carrier publishes THIS time counts; namespaces,
+  // genres, title wording and certificates below still say tier 3 to real adult material.
+  if (item.adult === true || item.adultFlag === true)
     return { ...TIER3, because: 'addon marked adult' };
   if (item._queryAdult === true) return { ...TIER3, because: 'an adult search' };
   const addonsMarked = Array.isArray(opts.adultAddons) ? opts.adultAddons : [];

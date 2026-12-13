@@ -2100,7 +2100,10 @@ async function cushionUrl(url, headers, opts = {}) {
   const pb = await preBuffer(copy, {
     sec: Number.isFinite(need) && need > 0 ? c.preSec : 10,
     bytes: Math.max(4, Math.min(c.preMB / MB, 8)),
-    budgetMs: Math.max(0, Math.min(1500, left - budgetMs)),
+    // build 95: nine hundred milliseconds of hold is enough head start for the screen; past that a cold
+    // host just made the press slower without making the playback safer — the cushion keeps filling
+    // while the player reads either way.
+    budgetMs: Math.max(0, Math.min(900, left - budgetMs)),
   });
   return Object.assign(m, {
     prebuffer: pb,

@@ -332,7 +332,10 @@ const PLAY_RATE_MEMORY_MS = Number(process.env.PLAY_RATE_MEMORY_MS || 120000);
 // turn — and the viewer stood there for ten seconds before anything appeared on screen. One copy having
 // been judged is enough to answer honestly about the rest, so after this much measuring the remaining
 // copies keep their place in Quality and are named in `tried[]` without being re-probed.
-const PLAY_MEASURE_BUDGET_MS = Number(process.env.PLAY_MEASURE_BUDGET_MS || 4000);
+// build 95: a dead seat used to burn four full seconds of every press before the walk moved on, and a
+// living seat finishes measuring in one or two anyway. Two-and-a-half seconds keeps the honest measurement
+// room while cutting the cost of the presses that end in "nothing arrived".
+const PLAY_MEASURE_BUDGET_MS = Number(process.env.PLAY_MEASURE_BUDGET_MS || 2500);
 // A television that carries its own BitTorrent engine — the installed Android app does, and standalone
 // has played magnets with it for months — does not need this box to turn a magnet into an address. It
 // mints a loopback one for itself. `torrentClient: true` is that client saying it owns an engine, and
@@ -1440,7 +1443,11 @@ async function pipeline(items, ctx, drops, { prewarm = true, manageLive = false 
   const kept = [];
   for (const start of deduped) {
     const remembered = itemCache.get(String(start.identity));
-    if (remembered?._adultContent || Number(remembered?.tier) === 3) start._adultContent = true;
+    // build 95: inherit ONLY the explicit adult flag. A stored numeric tier could itself have been
+    // polluted by an earlier polluted verdict, and re-reading it here made every later pass re-assert
+    // tier 3 forever — an unrated Hindi film slowly turning into "xxx" by memory. The explicit flag is
+    // set where a carrier actually says adult (addon ns/flag), never from arithmetic on old state.
+    if (remembered && remembered._adultContent === true) start._adultContent = true;
     if ((start.type === 'channel' || start.live) && !liveRow.visibleChannel(start, ctx.profile, manageLive)) {
       if (drops) drops.push({ identity: start.identity, rule: 'live-lineup' });
       continue;
@@ -7397,6 +7404,14 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
       const want = mixOpt.source;
       list = list.filter((s) => String(s.id) === String(want) || s.label === want
         || (s._addon && (s._addon === want || s.provider === want)));
+    }
+    // build 95: "no donor" usually means "no donor ever kept an evidence field" — labels that state no
+    // language and rows nobody probed yet. When the evidence pool is empty, probe the unlisted http copies
+    // as a last resort inside the same deadline: a real Hindi track found here starts the mix instead of
+    // refusing the viewer's choice. Torrents stay out — they need the swarm first and this press is
+    // already late on time.
+    if (!list.length) {
+      list = donorPool.filter((s) => s.kind !== 'torrent');
     }
     // A donor that needs no swarm is first, and a track the file itself states beats a filename claim.
     list.sort((a, b) => {

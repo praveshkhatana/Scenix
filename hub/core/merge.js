@@ -170,11 +170,46 @@ function dedupe(items, priorities = {}) {
     // way a row or a rule can ask "did an installed addon contribute this tile?" without naming addons.
     const ids = [...(it._addons || []), ...(it.sources || []).map((s) => s && s._addon).filter(Boolean)];
     if (it._queryAdult === true) keep._queryAdult = true;
-    if (it.adult === true || it.adultFlag === true || it._adultContent === true || Number(it.tier) === 3) keep._adultContent = true;
+    // build 95: propagate only flags a carrier states this time. A stored tier 3 on the incoming item
+    // is not proof (it may be yesterday's polluted verdict) and copying it forward poisoned every
+    // later merge of the same identity.
+    if (it.adult === true || it.adultFlag === true || it._adultContent === true) keep._adultContent = true;
     keep._addons = [...new Set([...(keep._addons || []), ...ids])];
   }
   const list = [...out.values()];
+  // build 95: identity-only merging still left TWO CARDS for one film whenever a second provider minted
+  // its own id for the same thing (desiflix vs cinemeta vs imdb). To a household a tile is one thing per
+  // title, so same normalised title + same type + same year folds into the elder card: every source,
+  // episode and fact either side knew stays on it, and the duplicate tile disappears from every shelf.
+  // Live channels and tube rows are exempt — two news channels may legitimately share a name.
+  const normTitle = (t) => String(t || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
+  const seenNames = new Map();
+  const folded = [];
   for (const it of list) {
+    const nt = normTitle(it.title);
+    const yr = Number(it.year);
+    const key = !it.live && !it.tubeChannel && nt.length >= 3 && Number.isInteger(yr)
+      ? nt + '|' + it.type + '|' + yr : null;
+    const keep = key ? seenNames.get(key) : null;
+    if (!keep) {
+      if (key) seenNames.set(key, it);
+      folded.push(it);
+      continue;
+    }
+    for (const f of FIELDS) {
+      if (f === 'identity' || f === 'episodes') continue;
+      const v = it[f];
+      if (v !== undefined && v !== null && (keep[f] === null || keep[f] === undefined)) keep[f] = v;
+    }
+    if (Array.isArray(it.genres)) keep.genres = [...new Set([...(keep.genres || []), ...it.genres])];
+    if (Array.isArray(it.languages)) keep.languages = [...new Set([...(keep.languages || []), ...it.languages])];
+    keep.episodes = unionEpisodes(keep.episodes, it.episodes);
+    keep._addons = [...new Set([...(keep._addons || []), ...(it._addons || [])])];
+    keep.sources = rankSources([...(keep.sources || []), ...(it.sources || [])], priorities);
+    if (it._queryAdult === true) keep._queryAdult = true;
+    if (it.adult === true || it.adultFlag === true || it._adultContent === true) keep._adultContent = true;
+  }
+  for (const it of folded) {
     it.sources = rankSources(it.sources, priorities);
     normalizeArt(it);
     // cinemeta describes a series with a `released` date and a `year` that is often a run ("2008–2013"),
@@ -185,7 +220,7 @@ function dedupe(items, priorities = {}) {
       it.year = new Date(it.releasedAt).getUTCFullYear();
     }
   }
-  return list;
+  return folded;
 }
 
 /** Resolve one identity against several partial items (e.g. meta from two providers). */
