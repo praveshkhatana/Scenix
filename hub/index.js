@@ -9148,6 +9148,21 @@ async function handle(req, res) {
       const results = providers.flat();
       const seeds = results.filter(page => page.seed).flatMap(page => page.items).slice(0, 48);
       const candidates = [...matches, ...results.filter(page => !page.seed).flatMap(page => page.items), ...seeds];
+      // build 96 loop: a night when every addon naps must still answer what this hub has already shown
+      // somebody. The tile cache holds every identity that ever reached a screen; scanning it costs
+      // microseconds and keeps search honest exactly when the network is not answering anything.
+      const needle = q.trim().toLowerCase();
+      if (needle) {
+        const seenIds = new Set(candidates.map((c) => c && c.identity));
+        for (const it of itemCache.values()) {
+          const title = String((it && it.title) || '').toLowerCase();
+          if (!title) continue;
+          if (!(title.includes(needle) || needle.includes(title))) continue;
+          if (seenIds.has(it.identity)) continue;
+          seenIds.add(it.identity);
+          candidates.push(it);
+        }
+      }
       const kept = await pipeline(candidates, ctx);
       const items = kept.slice(0, SEARCH_MAX);
       // A search hit the viewer can see is a tile the next tap will ask for by identity. If search
