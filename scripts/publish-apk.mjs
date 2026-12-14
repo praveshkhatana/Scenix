@@ -149,6 +149,27 @@ if (!offered || !offered.published || offered.versionCode !== nextCode) {
   fail('hub still offers ' + JSON.stringify(offered && offered.versionCode)
     + ' after publishing ' + nextCode + ' — check the hub log');
 }
+// ---- 7. tag the release the way the VERSION contract documents -----------------------------------
+// The tag is the household's memory of "what shipped as build N": name carries versionName and the
+// version code, the message carries the artifact identity. An existing tag is left exactly as it is —
+// rewriting history for a release label is worse than keeping both notes apart.
+if (!FLAG('no-tag')) {
+  const tag = 'v' + meta.versionName + '-' + meta.versionCode;
+  let tagged = false;
+  try {
+    execFileSync('git', ['rev-parse', '-q', '--verify', 'refs/tags/' + tag], { cwd: ROOT, stdio: 'ignore' });
+  } catch (e) { tagged = false; }
+  if (!tagged) {
+    sh('git', ['tag', '-a', tag, '-m',
+      'Scenix ' + meta.versionName + ' build ' + nextCode + ' - APK ' + fileName
+      + ', sha256 ' + sha256.slice(0, 12) + ', built from ' + commit.slice(0, 7)]);
+    sh('git', ['-c', 'credential.helper=', '-c', 'credential.helper=!gh auth git-credential',
+      'push', 'origin', 'refs/tags/' + tag]);
+    console.log('tagged and pushed ' + tag);
+  } else {
+    console.log('tag ' + tag + ' already existed; left alone');
+  }
+}
 console.log('PUBLISHED ' + fileName + ' (' + st.size + ' bytes, sha256 ' + sha256.slice(0, 12) + '...)');
 console.log('hub now offers versionCode=' + offered.versionCode + ' from ' + offered.file);
 console.log('television update presses will now see build ' + nextCode + '.');
