@@ -48,6 +48,10 @@ class ProfilesActivity : Activity() {
     private var manageProfilesButton: View? = null
     private val api by lazy { BrowseApi(applicationContext, (application as ScenixApp).prefs) }
     private var profiles: List<ProfileInfo> = emptyList()
+
+    // build 96 loop: the resume chip under each face, filled when /app/v1/recents answers. A profile
+    // without history keeps its chip GONE — the gate stays as quiet as it was for a new household.
+    private val recentChipByProfile = HashMap<String, TextView>()
     // The gate has to show the whole household at the household's zoom. Four faces plus the empty
     // one at 260dp each is wider than a 1080p screen at 1.3x; the last person was sliced off by the
     // right edge. The size is chosen from the count so every face is visible until the count is
@@ -322,6 +326,22 @@ class ProfilesActivity : Activity() {
             row.removeAllViews()
             facePx = fitFaceSize(profiles.size + 1)
             for (p in profiles) row.addView(profileTile(p))
+            // build 96 loop: fill the chips when the answer lands; tiles already stand by with GONE text.
+            api.recents { map, _ ->
+                if (isFinishing || isDestroyed) return@recents
+                for ((pid, rec) in map ?: emptyMap()) {
+                    val chip = recentChipByProfile[pid] ?: continue
+                    val title = rec.optString("title", "")
+                    val left = rec.optLong("durationMs", 0L) - rec.optLong("positionMs", 0L)
+                    if (title.isBlank() && left < 60_000) continue
+                    val mins = left / 60_000
+                    val tail = if (left > 60_000) {
+                        " · " + (if (mins >= 60) "${mins / 60}h ${mins % 60}m" else "$mins min") + " left"
+                    } else ""
+                    chip.text = title.ifBlank { "Resume" } + tail
+                    chip.visibility = View.VISIBLE
+                }
+            }
             row.addView(addTile())
             // The gate wakes up, it doesn't snap into place: each face rises a hand-width behind the
             // last. A dozen views, transform and alpha only — cheap even on the 2 GB panel. Every
@@ -458,6 +478,17 @@ class ProfilesActivity : Activity() {
             LinearLayout.LayoutParams(faceSize, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                 topMargin = theme.px(16f)
             })
+        // Under the name: what this person left mid-way, once the hub says so. One centered line, faint
+        // on purpose — the face and the name are the announcement; this is the footnote that makes the
+        // gate an entrance to the story instead of a menu of strangers.
+        val chip = Views.text(app, "meta", 15f, wallFaint(), "", gravity = Gravity.CENTER)
+        chip.maxLines = 1
+        chip.ellipsize = android.text.TextUtils.TruncateAt.END
+        chip.visibility = View.GONE
+        tile.addView(chip, LinearLayout.LayoutParams(faceSize + theme.px(80f), ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            topMargin = theme.px(2f)
+        })
+        recentChipByProfile[p.id] = chip
         if (p.locked) {
             tile.addView(Views.text(app, "meta", 17f, wallFaint(), "PIN", gravity = Gravity.CENTER),
                 LinearLayout.LayoutParams(faceSize + theme.px(60f), ViewGroup.LayoutParams.WRAP_CONTENT))

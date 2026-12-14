@@ -674,6 +674,27 @@ class BrowseApi(private val context: Context, private val prefs: Prefs) {
         }
     }
 
+    /** `GET /app/v1/recents` — what each person left mid-way, for the gate's resume chips (build 96 loop).
+     *  One top title per profile; an absent entry simply means no chip for that face. */
+    fun recents(done: (map: Map<String, JSONObject>?, error: String?) -> Unit) {
+        request("/app/v1/recents", "", "GET", null, 8000) { root, _, error ->
+            val arr = root?.optJSONArray("profiles")
+            if (arr == null) {
+                done(null, error ?: "The hub did not send recents")
+                return@request
+            }
+            val out = HashMap<String, JSONObject>()
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val r = o.optJSONArray("recents")
+                if (r == null || r.length() == 0) continue
+                val top = r.optJSONObject(0) ?: continue
+                out[s(o, "id", "")] = top
+            }
+            done(out, null)
+        }
+    }
+
     /** Cached character faces for the native profile editor. Empty is a valid offline answer. */
     fun avatarCharacters(seed: String, done: (choices: List<AvatarChoice>?, error: String?) -> Unit) {
         request("/app/v1/avatars/characters", "limit=24&seed=" + enc(seed), "GET", null, 15000) { root, _, error ->
