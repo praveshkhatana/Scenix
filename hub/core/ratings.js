@@ -853,11 +853,51 @@ function recomputeAll() {
 // host (which imports the registry, which imports the rules — a circle).
 let addonStamp = 0;
 let addonIds = [];
+let addonEnabled = null;
 /** Id tokens that name their own adultness. ONE pattern, two readers: the addon list below and the
  *  provider-id check in the hub. Containment, not a leading boundary: joined names like "onlyporn"
  *  hide the token behind a letter ("only"+"porn"), and a boundary check would miss exactly the addon
  *  this exists for. The token set is distinctive enough that ordinary addon ids do not collide. */
 const ADULT_TOKEN_RE = /(xxx|xnx|nsfw|porn|hentai|erotic|adult|sex)/i;
+// build 96 loop: an addon the household switched off stops answering questions AND stops testifying.
+// A tile remembers which addons carried it; while one of them said OFF, that memory must not keep
+// voting tier 3 for every title it ever touched — which is how Eetha, a Hindi drama, started vanishing
+// from the adult profile after onlyporn was disabled. Unknown ids (native providers, never listed)
+// stay trusted: absence of a switch is not permission to doubt.
+function addonEnabledSet() {
+  // Piggyback the addons-file mtime check so a household toggle takes effect in this process too.
+  adultAddonIds();
+  if (addonEnabled) return addonEnabled;
+  try {
+    const list = JSON.parse(fs.readFileSync(ADDONS_FILE, 'utf8'));
+    const arr = Array.isArray(list) ? list : (list && list.addons) || [];
+    // id -> enabled, for LISTED addons only; anything absent stays trusted by the caller.
+    const m = new Map();
+    for (const e of arr) if (e && e.id != null) m.set(String(e.id), e.enabled !== false);
+    addonEnabled = m;
+  } catch (e) {
+    addonEnabled = null;
+  }
+  return addonEnabled;
+}
+let adultFlagIds = null;
+// Publishers that SAY so: an entry carrying `adult: true` in its stored record, still switched on.
+// Unlike id-word guesswork this is a statement someone made about their own catalogue, so one of them
+// riding along with four general addons is testimony enough (build 96 loop).
+function adultFlagAddonIds() {
+  if (adultFlagIds) return adultFlagIds;
+  adultAddonIds(); // piggyback the mtime check: a household toggle takes effect here too
+  if (adultFlagIds) return adultFlagIds;
+  try {
+    const list = JSON.parse(fs.readFileSync(ADDONS_FILE, 'utf8'));
+    const arr = Array.isArray(list) ? list : (list && list.addons) || [];
+    adultFlagIds = arr.filter((e) => e && e.enabled !== false && e.adult === true)
+      .map((e) => String(e.id));
+  } catch (e) {
+    adultFlagIds = [];
+  }
+  return adultFlagIds;
+}
 function adultAddonIds() {
   try {
     const st = fs.statSync(ADDONS_FILE);
@@ -867,9 +907,12 @@ function adultAddonIds() {
       const arr = Array.isArray(list) ? list : (list && list.addons) || [];
       // An addon whose OWN id names adulthood is adult even when its stored record forgot the flag:
       // the id is the publisher's certificate, and without it an unlabeled tube addon leaked its
-      // catalogue into profiles that keep the dark-red switch closed.
-      addonIds = arr.filter((e) => e && (e.adult === true || ADULT_TOKEN_RE.test(String(e.id || ''))))
+      // catalogue into profiles that keep the dark-red switch closed. Only while it is switched on.
+      addonIds = arr.filter((e) => e && e.enabled !== false
+        && (e.adult === true || ADULT_TOKEN_RE.test(String(e.id || ''))))
         .map((e) => String(e.id));
+      addonEnabled = null;
+      adultFlagIds = null;
     }
     return addonIds;
   } catch (e) {
@@ -895,16 +938,32 @@ function heuristic(item, opts = {}) {
     return { ...TIER3, because: 'addon marked adult' };
   if (item._queryAdult === true) return { ...TIER3, because: 'an adult search' };
   const addonsMarked = Array.isArray(opts.adultAddons) ? opts.adultAddons : [];
-  const from = Array.isArray(item._addons) ? item._addons : [];
+  // build 96 loop: only carriers that can still speak get to testify about adulthood. A switched-off
+  // addon's name inside a tile's memory is history, not evidence.
+  const onMap = addonEnabledSet();
+  const from = (Array.isArray(item._addons) ? item._addons : [])
+    .filter((id) => !onMap || onMap.get(String(id)) !== false);
   // The identity and the addon ids are the cheapest proof there is: a catalogue that ships adult material
   // names itself porn-tube / pornodb / xxx / hentai, and that label beats any genre list. Scanning the source
   // (not only the title) stops an obviously-adult catalogue from sliding down to the tier-2 floor that
   // ignores the household's xxxEnabled switch — the leak where porn shows in a profile that turned it off.
-  if (ADULT_TOKEN_RE.test(String(item.identity || '').split(':')[0]) || from.some((id) => ADULT_TOKEN_RE.test(id))
-      || ADULT_WORDS.test(`${item.identity || ''} ${from.join(' ')}`)) {
+  // build 96 loop: ONE adult-sounding addon sitting among four general ones is noise, not testimony — a
+  // loose match drags every mainstream title that addon ever touched into the dark-red zone (a Hindi
+  // drama vanished from its own household exactly this way). One token name speaks only when it is the
+  // title's OWN namespace; inside _addons it takes two independent voices, or an explicit adult flag.
+  const nsAdult = ADULT_TOKEN_RE.test(String(item.identity || '').split(':')[0]);
+  // build 96 loop: counting adult-SOUNDING carriers was forever wrong in one direction or the other —
+  // one carrier dragged every mainstream title into the dark-red zone, two did the same when the
+  // household kept two porn addons alive. Testimony that survives scrutiny: the title's OWN namespace,
+  // an explicit `adult: true` in the addon's stored record (the publisher saying it, not a regex),
+  // or words the viewer will actually read in the title and synopsis. A loose match anywhere else is
+  // plumbing, and plumbing does not get a vote about a film's rating.
+  if (nsAdult
+      || ADULT_WORDS.test(`${item.title || ''} ${item.description || item.overview || ''}`)) {
     return { ...TIER3, because: 'an adult catalogue (source says so)' };
   }
-  if (from.some((id) => addonsMarked.includes(id))) return { ...TIER3, because: 'addon marked adult' };
+  const flagged = adultFlagAddonIds();
+  if (from.some((id) => flagged.includes(id))) return { ...TIER3, because: 'addon marked adult' };
   const genres = Array.isArray(item.genres) ? item.genres : [];
   if (adultGenreHit(genres)) return { ...TIER3, because: 'genre says adult' };
   if (genres.some((g) => PRIVATE_DIR.test(String(g)))) return { ...TIER3, because: 'a private folder in media/' };

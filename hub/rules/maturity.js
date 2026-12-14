@@ -153,7 +153,9 @@ module.exports = {
     const child = ctx.profile && ctx.profile.kind === 'kids';
     if (policy.switchRequired && (child || !(ctx.prefs && ctx.prefs.xxxEnabled))) {
       if (DEBUG) log('hide', ctx.profile && ctx.profile.id, item.identity, item.title,
-        '-', tier + ' tier 3, ' + (child ? 'kids profile' : 'switch off'));
+        '-', tier + ' tier 3, ' + (child ? 'kids profile' : 'switch off'),
+        '| evidence:', known.from || '?',
+        '| carriers:', JSON.stringify((Array.isArray(item._addons) ? item._addons : []).slice(0, 6)));
       return null;
     }
 
