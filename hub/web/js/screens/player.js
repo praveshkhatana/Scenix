@@ -1673,6 +1673,30 @@ export function screen(ctx, identity) {
       flashVolume();
       return true;
     }
+    // build 96 loop: the desktop habit keys. A keyboard parked in front of this screen expects what
+    // every streaming box trained everyone on: space or k plays and pauses, f fills the display, m
+    // silences it, j and l step the picture ten seconds at a time. Typing fields never reach this
+    // handler and an open sheet owns its own keys above, so these fire only where nothing else claims
+    // them — including the space bar, which elsewhere on the web scrolls the page under the film.
+    if (!openKind) {
+      if (key === ' ' || key === 'k' || key === 'K') { togglePlayback(); return true; }
+      if ((key === 'f' || key === 'F') && canFullscreen) {
+        if (fsActive()) exitFullscreen(); else enterFullscreen();
+        return true;
+      }
+      if (key === 'm' || key === 'M') {
+        const vol = player.volume();
+        if (!vol) return false;
+        player.setMuted(!vol.muted);
+        flashVolume();
+        return true;
+      }
+      if (!isLiveFeed && (key === 'j' || key === 'J' || key === 'l' || key === 'L')) {
+        player.seekBy((key === 'j' || key === 'J') ? -10_000 : 10_000);
+        showGhost();
+        return true;
+      }
+    }
     return false;
   };
   pushHandler(handler);
