@@ -339,6 +339,97 @@ export function screen(ctx, identity) {
     if (ghostTimer) clearTimeout(ghostTimer);
     ghostTimer = setTimeout(() => { ghost.hidden = true; }, 1400);
   }
+
+  /* ------------------------------------------------------------------ gestures */
+
+  // build 96 loop: a phone in someone's hand has no remote and no keyboard, and until now the only way
+  // to move through a film was to open the bar and aim at a thin strip. The habits every streaming app
+  // trained everyone on live here instead: double-tap either half jumps ten seconds, a vertical drag is
+  // volume on the left and brightness on the right, a horizontal drag scrubs with the same timestamp the
+  // keyboard seek shows. One pointer stream decides its own mode by distance, so a tap never turns into
+  // a scrub by accident and a drag never doubles as a jump.
+  const gestBubble = el('div', { class: 'gest-bubble' });
+  gestBubble.hidden = true;
+  root.appendChild(gestBubble);
+  let gestBubbleTimer = null;
+  function showGesture(text) {
+    gestBubble.textContent = text;
+    gestBubble.hidden = false;
+    if (gestBubbleTimer) clearTimeout(gestBubbleTimer);
+    gestBubbleTimer = setTimeout(() => { gestBubble.hidden = true; }, 900);
+  }
+  let brightness = 1;
+  function applyBrightness(v) {
+    brightness = Math.min(1.25, Math.max(0.35, v));
+    const vEl = document.querySelector('#video-host video');
+    if (vEl) vEl.style.filter = brightness === 1 ? '' : `brightness(${brightness.toFixed(2)})`;
+    return brightness;
+  }
+  const gest = { id: null, x0: 0, y0: 0, t0: 0, mode: '', lastTapAt: 0, vol0: 0, bri0: 1, anchorMs: 0 };
+  stage.style.touchAction = 'none';
+  stage.addEventListener('pointerdown', (ev) => {
+    if (ev.button !== undefined && ev.button !== 0) return;
+    gest.id = ev.pointerId;
+    gest.x0 = ev.clientX; gest.y0 = ev.clientY; gest.t0 = Date.now();
+    gest.mode = '';
+    const vol = player.volume();
+    gest.vol0 = vol ? vol.volume : 1;
+    gest.bri0 = brightness;
+    gest.anchorMs = Number(player.state().positionMs) || 0;
+    try { stage.setPointerCapture(ev.pointerId); } catch (e) { /* capture optional */ }
+  });
+  stage.addEventListener('pointermove', (ev) => {
+    if (gest.id !== ev.pointerId) return;
+    const dx = ev.clientX - gest.x0;
+    const dy = ev.clientY - gest.y0;
+    const box = stage.getBoundingClientRect();
+    if (!gest.mode) {
+      if (Math.abs(dx) > 14 && Math.abs(dx) > Math.abs(dy) * 1.4) gest.mode = 'scrub';
+      else if (Math.abs(dy) > 14) gest.mode = 'slide';
+      else return;
+    }
+    if (gest.mode === 'scrub') {
+      const st = player.state();
+      const dur = Number(st.durationMs) || 0;
+      if (dur <= 0) return;
+      const at = Math.max(0, Math.min(dur, gest.anchorMs + (dx / Math.max(1, box.width)) * dur));
+      player.seek(Math.round(at));
+      showGesture(clock(Math.round(at)));
+    } else if (gest.mode === 'slide') {
+      if (gest.x0 < box.left + box.width / 2) {
+        const vol = player.volume();
+        if (vol) {
+          player.setVolume(Math.min(1, Math.max(0, gest.vol0 - dy / Math.max(1, box.height))));
+          flashVolume();
+        }
+      } else {
+        showGesture('Brightness ' + Math.round(applyBrightness(gest.bri0 - dy / Math.max(1, box.height)) * 100) + '%');
+      }
+    }
+  });
+  function endGesture(ev) {
+    if (gest.id !== ev.pointerId) return;
+    const quick = Date.now() - gest.t0 < 300;
+    const still = !gest.mode;
+    gest.id = null;
+    const mode = gest.mode;
+    gest.mode = '';
+    if (!quick || !still || live || isLiveFeed) return;
+    // Two taps inside one habit window are a jump; one tap stays the chrome toggle it always was.
+    const now = Date.now();
+    if (now - gest.lastTapAt < 320) {
+      gest.lastTapAt = 0;
+      const box = stage.getBoundingClientRect();
+      const side = ev.clientX < box.left + box.width / 2 ? -1 : 1;
+      player.seekBy(side * 10_000);
+      showGesture(side < 0 ? '-10 sec' : '+10 sec');
+      showGhost();
+    } else {
+      gest.lastTapAt = now;
+    }
+  }
+  stage.addEventListener('pointerup', endGesture);
+  stage.addEventListener('pointercancel', () => { gest.id = null; gest.mode = ''; });
   // A channel has no position to move along, so the line that shows one is replaced by the only fact that
   // stream supports: it is happening now.
   const liveMark = el('div', { class: 'live-mark' }, el('i', { class: 'dot' }), el('span', { text: 'Live' }));

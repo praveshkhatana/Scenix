@@ -835,6 +835,16 @@ body.native-live, html.native-live { background: transparent; }
   background: rgba(0, 0, 0, .82); border: 1px solid var(--border);
   font-size: calc(30px * var(--s)); font-weight: 700; color: #fff; font-variant-numeric: tabular-nums;
 }
+/* build 96 loop: the touch-gesture bubble — what a double-tap or a drag just did, over the picture and
+   clear of both the scrub timestamp and the bar. Same plate as the ghost so the player has one language
+   for "here is where you are / what changed". */
+.gest-bubble {
+  position: absolute; left: 50%; transform: translateX(-50%); bottom: calc(232px * var(--s)); z-index: 9;
+  padding: calc(6px * var(--s)) calc(16px * var(--s)); border-radius: var(--r-badge);
+  background: rgba(0, 0, 0, .82); border: 1px solid var(--border);
+  font-size: calc(24px * var(--s)); font-weight: 700; color: #fff; font-variant-numeric: tabular-nums;
+  pointer-events: none; white-space: nowrap;
+}
 /* The undo chip the auto-roll leaves on the next episode's picture, above the bar and clear of it. */
 .ply-undo {
   position: absolute; left: calc(64px * var(--s)); bottom: calc(170px * var(--s)); z-index: 9;
