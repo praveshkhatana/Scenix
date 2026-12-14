@@ -7107,8 +7107,15 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
     if (seg) {
       try {
         const alts = await bufferAlternatives(candidates, source, identity, ep, kept.streamId);
+        // build 96 loop: a resume press asks the engine for bytes far into the file while its piece
+        // order still guesses the head matters most — which is why every cold resume starved while the
+        // same title opened from zero in seconds. The built-in engine already speaks `enginefs-prio`
+        // (a per-request fetch priority) and nobody was sending it; a resume press lifts the chosen
+        // copy's fetches so the swarm warms the window the screen actually sits on.
+        const resumePrio = Number.isFinite(Number(opts.positionMs)) && Number(opts.positionMs) > 30_000
+          ? { 'enginefs-prio': '90' } : {};
         const tok = mintBuffer({
-          url: proxyTarget, headers: {}, need: out.neededMbps,
+          url: proxyTarget, headers: resumePrio, need: out.neededMbps,
           alts, hash: gwRef.hash, fileId: gwRef.fileId, fileSize: gwRef.fileSize,
           label: labelOf(source), quality: qualitySeat(source), annotation: annotationOf(out),
         });
