@@ -10053,9 +10053,7 @@ async function handle(req, res) {
       // Patience already spent on this exact press shape: the walk below may turn a would-be warming
       // answer into an honest degraded seat. See the warming budget above.
       const warmSpent = warmBudgetSpent(memoKey);
-      const picked = await pickAndPlay(body.identity, profile,
-        body.source || (body.provider ? { provider: body.provider } : null), body.type,
-        { exclude: body.exclude, reprobe: body.reprobe === true, clientOrigin: origin(req),
+      const pressOpts = { exclude: body.exclude, reprobe: body.reprobe === true, clientOrigin: origin(req),
           warmSpent,
           season: body.season, episode: body.episode,
           container: body.container, nativeHls: body.nativeHls === true,
@@ -10077,7 +10075,26 @@ async function handle(req, res) {
           // "change video resolution from 'auto' to my choice for that particular title": the level this
           // sheet is pinned to. Stored per title on the hub, so it survives an app restart and needs no
           // second copy of the ladder on either client. `auto` clears it.
-          quality: body.quality });
+          quality: body.quality };
+      let picked = await pickAndPlay(body.identity, profile,
+        body.source || (body.provider ? { provider: body.provider } : null), body.type, pressOpts);
+      // build 96 loop: when the thing refusing is the RESUME WINDOW (swarm never warmed it) the same
+      // title usually opens from zero in seconds. One hub-side retry at zero means every client — older
+      // APKs included — degrades gracefully instead of showing a card nobody can act on. The answer
+      // carries resumedFromZero so a screen that knows the word can say why picture began at the top.
+      if (picked.status === 404 && Number(pressOpts.positionMs) > 30_000) {
+        log('PLAY RESUME-FALLBACK', body.identity, 'positionMs=' + pressOpts.positionMs, '- retrying from zero');
+        const again = await pickAndPlay(body.identity, profile,
+          body.source || (body.provider ? { provider: body.provider } : null), body.type,
+          Object.assign({}, pressOpts, { positionMs: 0 }));
+        if (again.status === 200) {
+          again.body = Object.assign({}, again.body, {
+            resumedFromZero: Number(pressOpts.positionMs),
+            note: 'The swarm had not reached this point yet - starting from the beginning; your spot stays saved.',
+          });
+          picked = again;
+        }
+      }
       playMemoSet(memoKey, picked);
       return send(res, picked.status, picked.body);
     }
