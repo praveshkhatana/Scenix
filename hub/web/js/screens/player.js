@@ -1332,10 +1332,31 @@ export function screen(ctx, identity) {
   // build 96 loop: the controller's plain spoken notes (the cold-swarm restart and anything else that
   // deserves a sentence) land on the status line without screens having to know their shape in advance.
   offs.push(player.on('note', (d) => { if (d && d.text) setStatus(d.text, 'wait'); }));
+  // build 96 loop: while one copy warms, the other copies become three presses instead of a secret menu.
+  // Stremio lets a viewer hop between streams mid-spin; this is that move without leaving the screen.
+  const altsRow = el('div', { class: 'ply-alts' });
+  altsRow.hidden = true;
+  root.appendChild(altsRow);
   offs.push(player.on('preparing', (d) => {
     // The hub has the copy but has not put a byte on the wire yet. Keep the screen calm and say what
     // is happening; the controller asks again by itself, so there is nothing for the viewer to press.
     const attempt = Number(d && d.attempt) || 1;
+    const alts = (d && Array.isArray(d.alts)) ? d.alts : [];
+    altsRow.replaceChildren();
+    let shown = 0;
+    for (const a of alts) {
+      if (!a || !a.label) continue;
+      const chipBtn = el('button', {
+        class: 'btn ghost alt-chip', type: 'button',
+        title: 'Play ' + String(a.label) + ' now',
+        onclick: () => { player.pickWarmingSource(a.id); },
+      }, String(a.label).slice(0, 30));
+      focus.focusable(chipBtn);
+      altsRow.appendChild(chipBtn);
+      shown++;
+      if (shown >= 3) break;
+    }
+    altsRow.hidden = shown === 0;
     // build 96 loop: name the slow party in plain words and count the tries, so a waiting viewer knows
     // whether the hub is working the swarm or waiting on a silent host — and that fallbacks exist.
     const detailText = String((d && d.detail) || '');
@@ -1354,6 +1375,7 @@ export function screen(ctx, identity) {
   offs.push(player.on('ready', () => {
     if (!playingSince) playingSince = Date.now();
     autoMoves = 0;
+    altsRow.hidden = true;
     // Metadata arrived: whatever card was up described a copy that is now answering, so it comes down.
     closeErrorDialog();
     loadFill.style.width = '100%';
@@ -1481,6 +1503,7 @@ export function screen(ctx, identity) {
   let autoMoves = 0;
   offs.push(player.on('error', (e) => {
     waitingForTap = e?.code === 'autoplay';
+    altsRow.hidden = true;
     root.classList.toggle('awaiting-play', waitingForTap);
     // Whichever card was up described a situation this error replaces.
     closeStuckDialog();

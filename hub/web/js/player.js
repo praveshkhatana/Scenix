@@ -957,11 +957,16 @@ export function createPlayer() {
             backoffMs = Math.min(8000, backoffMs * 2);
             // build 96 loop: the waiting screen deserves the hub's own words, not a bare spinner — the
             // detail sentence says WHO is slow (swarm vs host), copies counts the fallback pool.
+            // build 96 loop: while one copy warms, the hub already names the copies it has NOT tried.
+            // Stremio lets a viewer hop between streams mid-spin; here the same move becomes three chips
+            // over the spinner instead of a secret menu behind the Quality sheet.
+            c.warmingAlts = Array.isArray(e.body && e.body.alternatives) ? e.body.alternatives.slice(0, 3) : [];
             bus.emit('preparing', {
               attempt: attempt + 1, retryAfterMs: wait,
               reason: e.body && e.body.error,
               detail: e.body && e.body.detail,
               copies: Array.isArray(e.body && e.body.copies) ? e.body.copies.length : 0,
+              alts: c.warmingAlts.map((a) => ({ id: a && a.id, label: a && a.label })),
             });
             await new Promise((r) => setTimeout(r, wait));
             if (!isCurrent()) return null;
@@ -1195,6 +1200,15 @@ export function createPlayer() {
       if (!src) return Promise.reject(new Error('unknown source ' + sourceIdOrAuto));
       c.pinned = true;
       return c.switchTo({ source: src, reprobe: false, exclude: c.tried.filter((x) => x !== src.id && x !== src.label) });
+    },
+
+    /** A warming answer names copies the hub has not tried; a chip press asks for exactly one of them. */
+    pickWarmingSource(sourceIdOrLabel) {
+      const list = Array.isArray(c.warmingAlts) ? c.warmingAlts : [];
+      const src = list.find((s) => String(s && s.id) === String(sourceIdOrLabel))
+        || list.find((s) => s && s.label === sourceIdOrLabel);
+      if (!src) return Promise.resolve(null);
+      return c.switchTo({ source: src, reprobe: false });
     },
 
     /** Subtitle files from /app/v1/subs, fetched and converted for the browser path. */
