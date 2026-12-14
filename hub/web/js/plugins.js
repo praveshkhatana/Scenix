@@ -364,6 +364,17 @@ function card(item, ctx, { art: artSrc, ratio, rank, progress, extra } = {}) {
   node.setAttribute('aria-label', item.title || '');
   if (extra) node.appendChild(extra);
   node.appendChild(quickActions(item, ctx));
+  // build 96 loop: the rank numeral belongs to the CARD kind, not to one renderer's mount path — the
+  // home tab view mounts rows through a different door and silently dropped every number. Wherever a
+  // tile is built for a ranked row, the digit goes in front of the art here, once.
+  const rankIdx = ctx.row && ctx.row.id === 'top10' ? (Number(ctx.index) || 0) + 1 : 0;
+  if (rankIdx > 0) {
+    // The numeral's geometry lives under `.card.rank`, and not every mounting door adds that class;
+    // the card owns it now so the digit always arrives dressed.
+    node.classList.add('rank');
+    const numEl = el('div', { class: 'num' }, el('span', { text: String(rankIdx) }));
+    if (a.parentNode) a.parentNode.insertBefore(numEl, a);
+  }
   // A tile that has dwelled — the Netflix-expanded state — answers OK with Play where it stands;
   // a tile that only carries the ring still opens its page.
   node.addEventListener('click', () => {
@@ -572,11 +583,9 @@ registerRow('top10', (row, ctx) => {
     const all = items || [];
     const shown = all.slice(0, MAX_CARDS);
     shown.forEach((item, i) => {
+      // card() now draws the numeral itself for ranked rows; this path only assembles and appends.
       const c = render(item, Object.assign({}, ctx, { index: i, row }));
       c.classList.add('rank');
-      const num = el('div', { class: 'num' }, el('span', { text: String(i + 1) }));
-      const a = c.querySelector('.art');
-      if (a) a.parentNode.insertBefore(num, a);
       list.appendChild(c);
     });
     fitRow(node, list, shown.length, all.length, row, ctx, 'rank');
