@@ -274,6 +274,21 @@ export function screen(ctx) {
       // first real stop, which matters when a compact header omits the wordmark.
       focus.focusDefault();
     }
+    // build 96 loop: whichever branch ran above, the ring may now sit on chrome while the shelf mounts
+    // its first tile seconds later (the hub answers rows asynchronously). Walk the check forward until a
+    // real tile exists or the viewer moves the ring themselves; six tries covers a cold hub without
+    // parking a timer forever on a warm one.
+    let reLandTries = 0;
+    const reLand = () => {
+      const f = focus.getFocus();
+      if (dead || !root.isConnected || reLandTries++ > 6) return;
+      if (f && f !== document.body && !f.classList.contains('home-owned-brand')
+          && !(f.closest && f.closest('.nav-rail'))) return;
+      const c = shelves.querySelector('.cards .card');
+      if (c) { focus.focusDefault(c); return; }
+      setTimeout(reLand, 600);
+    };
+    setTimeout(reLand, 400);
   }
 
   /**

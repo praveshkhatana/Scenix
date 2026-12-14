@@ -264,9 +264,20 @@ export function move(dir) {
   }
 }
 
+// build 96 loop: wherever a fresh ring has to pick a starting point, it should land on something the
+// viewer can ACT on, not on chrome. A brand logo or a back button wearing the ring reads as a bug on
+// every surface; a shelf tile, an avatar or a settings row reads as an arrival. Chrome stays one arrow
+// away, exactly where nobody expected to need it immediately.
+function contentFirst() {
+  const all = candidates();
+  const content = all.find((n) => n.matches('.card, .li, .avatar')
+    || n.closest('.cards, .grid, .rows, .avatar-row, .settings-rail'));
+  return content || all[0] || null;
+}
+
 function moveWithin(dir) {
   if (!current || !visible(current)) {
-    const first = candidates()[0];
+    const first = contentFirst();
     if (first) setFocus(first);
     return !!first;
   }
@@ -336,7 +347,7 @@ export function focusDefault(preferred) {
   // A responsive pack can keep a control connected while hiding it (for example a compact Home
   // header drops its wordmark). A return-memory preference is only valid when it is also visible;
   // otherwise choose the first real candidate rather than drawing an invisible ring.
-  const target = preferred && preferred.isConnected && visible(preferred) ? preferred : candidates()[0];
+  const target = preferred && preferred.isConnected && visible(preferred) ? preferred : contentFirst();
   return target ? setFocus(target, { source: 'screen' }) : false;
 }
 
