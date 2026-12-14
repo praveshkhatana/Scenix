@@ -2511,9 +2511,26 @@ class External {
   async fetchStreamsWork(identity) {
     await this.ensureManifest();
     if (!this.has('stream') || !addressableBy(identity, this.id)) return [];
-    await this.fetchJson(this.streamPath(identity),
-      { wait: true, timeoutMs: META_WAIT_MS, tag: this.id, ok404: true });
-    return this.sources({ identity });
+    try {
+      await this.fetchJson(this.streamPath(identity),
+        { wait: true, timeoutMs: META_WAIT_MS, tag: this.id, ok404: true });
+    } catch (e) { /* an addon that stopped answering falls through to the memory below */ }
+    let out = this.sources({ identity });
+    // build 96 loop: an addon whose host timed out must not take last night's library down with it.
+    // The cache file holds what this addon answered before the silence began; serving those copies —
+    // labelled as remembered, never as fresh — turns a dead-host evening into degraded playback instead
+    // of a card that says "no playable source" about a film played two hours ago.
+    if (!out || !out.length) {
+      const hit = this.cacheEntry(this.streamPath(identity));
+      const streams = Array.isArray(hit && hit.body && hit.body.streams) ? hit.body.streams : [];
+      if (streams.length) {
+        out = sourcesFromStreams(this.id, { streams }, identity).sources
+          .map((src) => ({ ...src, _staleCache: true }));
+        log('STREAMS FROM MEMORY', this.id, identity, 'copies=' + out.length,
+          '- the addon did not answer; these are the ones it gave before');
+      }
+    }
+    return out;
   }
 
   /**
