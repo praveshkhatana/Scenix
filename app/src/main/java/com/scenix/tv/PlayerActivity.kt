@@ -398,6 +398,10 @@ class PlayerActivity : Activity() {
     // plays from zero within seconds. These three fields power one honest self-fallback (see
     // handlePlaybackError) plus its promise that the saved spot survives until the viewer passes it.
     private var resumeFallback = false
+
+    // build 96 loop: whether the cold-swarm sentence has already been spoken this viewing, so a press
+    // that the hub restarted from zero mentions it once and not on every re-preparation.
+    private var resumeFallbackSpoken = false
     private var lastRequestedStartMs = 0L
     private var frameGeometryReady = false
     /** Bounded re-tunes after a live feed closed its body mid-evening; reset when a picture plays. */
@@ -1735,7 +1739,19 @@ class PlayerActivity : Activity() {
             }
             sameCopyRetries = 0
             recoveryScheduled = false
-            start(reply!!, positionMs, playWhenReady = true)
+            // build 96 loop, parity with the web player: when the hub itself restarted this press from
+            // zero (the resume window was cold and nothing could warm it), seeking to the old spot asks
+            // for bytes no stream promised — the stall then reads as a broken player. Begin at the top,
+            // say why once; the saved spot stays protected in progress until the viewer passes it.
+            var startAtMs = positionMs
+            if (!live && (reply?.optLong("resumedFromZero") ?: 0L) > 0L && positionMs > 0L) {
+                startAtMs = 0L
+                if (!resumeFallbackSpoken) {
+                    resumeFallbackSpoken = true
+                    quietOrCenter("The swarm had not reached your spot yet - starting from the beginning.")
+                }
+            }
+            start(reply!!, startAtMs, playWhenReady = true)
         }
         // One player, one answer path. A ScenixTube clip is resolved by the tube plug-in and then takes
         // exactly the same route through this screen as a library title: same chrome, same seek, same
