@@ -13,7 +13,10 @@ module.exports = {
   // registerRow('top10')), and the native BrowseActivity adapter paints the numeral when row.card is
   // 'rank'. The item order IS the rank — position is the signal, on every surface.
   card: 'rank',
-  order: 20,
+  // build 96 loop: the Netflix case study asks for ranked lists to hold their own prominence, not to sit
+  // below every taste shelf. Right after Continue watching keeps the two personal signals together — what
+  // was interrupted, then what this person loves — above the curated discovery rows.
+  order: 11,
   scope: 'all',
   max: 10,
 
