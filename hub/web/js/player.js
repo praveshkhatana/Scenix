@@ -1049,6 +1049,11 @@ export function createPlayer() {
         c.fallbackSpoken = true;
         bus.emit('note', { text: 'The swarm had not reached your spot yet - starting from the beginning.' });
       }
+      // build 96 loop: remembered copies get one honest sentence on the status line, once per press.
+      if (target.staleCopies && !c.staleSpoken) {
+        c.staleSpoken = true;
+        bus.emit('note', { text: target.note || 'Playing remembered copies - the addon carrying them is not answering.' });
+      }
       const pos = fellBackToZero ? 0
         : (spec.followPlayhead && pendingPosition == null
           ? Math.max(body.positionMs || 0, backend.state().positionMs || 0) : body.positionMs || 0);

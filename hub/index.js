@@ -7853,6 +7853,12 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
   if (out.picked && !out.picked.resolution) {
     out.picked = Object.assign({}, out.picked, { resolution: resolutionOf(source) });
   }
+  // build 96 loop: copies served from memory deserve to say so. A screen that knows the difference can
+  // tell the viewer why picture arrived slow, or why trying again in an hour might find something newer.
+  if (out.picked && out.picked._staleCache === true && !out.note) {
+    out.staleCopies = true;
+    out.note = 'The addon carrying these copies is not answering right now - playing remembered ones.';
+  }
   out.alternatives = listAlternatives(candidates, source, kept.title, ep);
   // The Quality control's own state: what level this title is pinned to (null = auto), and the levels it
   // can honestly be switched to, counted from the copies that exist. Nothing hardcoded on the client.

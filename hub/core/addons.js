@@ -2511,24 +2511,26 @@ class External {
   async fetchStreamsWork(identity) {
     await this.ensureManifest();
     if (!this.has('stream') || !addressableBy(identity, this.id)) return [];
+    // Snapshot BEFORE the ask: a live answer of "nothing here" is allowed to overwrite the cache — that
+    // is how a catalogue learns a title left it — but then the memory of what used to be carried is gone
+    // too, and the fallback below would have nothing left to remember. Reading first keeps both truths.
+    const before = this.cacheEntry(this.streamPath(identity));
+    const remembered = Array.isArray(before && before.body && before.body.streams)
+      ? before.body.streams : [];
     try {
       await this.fetchJson(this.streamPath(identity),
         { wait: true, timeoutMs: META_WAIT_MS, tag: this.id, ok404: true });
     } catch (e) { /* an addon that stopped answering falls through to the memory below */ }
     let out = this.sources({ identity });
-    // build 96 loop: an addon whose host timed out must not take last night's library down with it.
-    // The cache file holds what this addon answered before the silence began; serving those copies —
-    // labelled as remembered, never as fresh — turns a dead-host evening into degraded playback instead
-    // of a card that says "no playable source" about a film played two hours ago.
-    if (!out || !out.length) {
-      const hit = this.cacheEntry(this.streamPath(identity));
-      const streams = Array.isArray(hit && hit.body && hit.body.streams) ? hit.body.streams : [];
-      if (streams.length) {
-        out = sourcesFromStreams(this.id, { streams }, identity).sources
-          .map((src) => ({ ...src, _staleCache: true }));
-        log('STREAMS FROM MEMORY', this.id, identity, 'copies=' + out.length,
-          '- the addon did not answer; these are the ones it gave before');
-      }
+    // build 96 loop: an addon whose host timed out — or answered emptily while its last real answer sat
+    // in the file — must not take yesterday's library down with it. Serving those copies, labelled
+    // remembered rather than fresh, turns a dead-host evening into degraded playback instead of a card
+    // that says "no playable source" about a film played two hours ago.
+    if ((!out || !out.length) && remembered.length) {
+      out = sourcesFromStreams(this.id, { streams: remembered }, identity).sources
+        .map((src) => ({ ...src, _staleCache: true }));
+      log('STREAMS FROM MEMORY', this.id, identity, 'copies=' + out.length,
+        '- the addon did not answer; these are the ones it gave before');
     }
     return out;
   }
