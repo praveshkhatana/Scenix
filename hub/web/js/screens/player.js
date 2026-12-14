@@ -1238,6 +1238,9 @@ export function screen(ctx, identity) {
     setStatus('Getting playback ready…', 'wait');
     showLoading('Getting playback ready…', 14);
   }));
+  // build 96 loop: the controller's plain spoken notes (the cold-swarm restart and anything else that
+  // deserves a sentence) land on the status line without screens having to know their shape in advance.
+  offs.push(player.on('note', (d) => { if (d && d.text) setStatus(d.text, 'wait'); }));
   offs.push(player.on('preparing', (d) => {
     // The hub has the copy but has not put a byte on the wire yet. Keep the screen calm and say what
     // is happening; the controller asks again by itself, so there is nothing for the viewer to press.
@@ -1809,6 +1812,10 @@ export function screen(ctx, identity) {
     const countActualWatch = isLiveFeed || isTubeClip;
     if (postedPosition === positionMs && (watch === savedWatch || !countActualWatch)) return;
     if (!isLiveFeed && positionMs <= 0) return;
+    // build 96 loop: while the cold-swarm restart runs below the saved spot, posting this run's playhead
+    // would overwrite the very resume point we are protecting — the same promise the TV app makes. The
+    // moment the viewer passes the spot (or seeks past it), normal saving resumes by itself.
+    if (player.resumeAimedMs && positionMs < player.resumeAimedMs - 60_000) return;
     const target = player.target;
     progressAttemptAt = performance.now();
     const episode = target.episode || (spec.season && spec.episode

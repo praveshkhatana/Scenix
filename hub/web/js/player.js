@@ -679,6 +679,9 @@ class VideoBackend {
       frameReady: !v.seeking && v.readyState >= 2,
       videoWidth: v.videoWidth, videoHeight: v.videoHeight,
     };
+    // build 96 loop: one bit the cold-swarm restart needs — has this element EVER drawn picture. Kept on
+    // the backend because only the backend sees the element; the controller reads it at give-up time.
+    if (out.frameReady && out.videoWidth > 0) this.framesShown = true;
     // The far end of the seekable range is how far behind the live edge a viewer can be told about. A
     // remuxed live stream only exposes the fragments already produced, so callers must treat this as an
     // approximation; a plain file reports no range at all. Sent only when it says something, leaving the
@@ -969,6 +972,19 @@ export function createPlayer() {
           // A profile shelf refusal is not a broken stream: the hub says the title sits below this
           // profile's own ceiling. Say that, with the numbers, instead of a bare "Forbidden".
           const hiddenByShelf = e.status === 403 && e.body && e.body.droppedByRule === true;
+          // build 96 loop, parity with the TV app: a resume press whose window never warmed gets one
+          // honest restart from zero instead of a card the viewer cannot act on. The saved spot stays
+          // protected by the progress guard below until the playhead passes it again.
+          const aimedMs = Number(spec.positionMs) || 0;
+          if (aimedMs > 30_000 && !backend.framesShown && !c.resumeFallbackDone) {
+            c.resumeFallbackDone = true;
+            c.resumeAimedMs = aimedMs;
+            const mins = Math.round(aimedMs / 60000);
+            bus.emit('note', {
+              text: `The swarm has not reached ${Math.floor(mins / 60)}:${String(mins % 60).padStart(2, '0')} yet — starting from the beginning; your spot stays saved.`,
+            });
+            return c._negotiate(fn, Object.assign({}, spec, { positionMs: 0 }));
+          }
           bus.emit('error', {
             code: String(e.status || 'net'),
             // The hub's own words when it has a copy but cannot serve it yet. A title that is still being
