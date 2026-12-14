@@ -124,11 +124,12 @@ function createSegCache(opts) {
   cfg.stallKibPs = num(process.env.SEGCACHE_STALL_KIBPS, num(opts.stallKibPs, cfg.floorMbps * 128));
 
   // TIER-F recall: a content-addressed segment pool shared across sessions, so a second viewing of
-  // the same title is served from this box instead of the swarm. OFF unless the operator asks for it:
-  // with SEGCACHE_RECALL unset and no opts.recall, nothing below this line ever runs and today's
-  // behaviour is unchanged, byte for byte. SEGCACHE_MEM_CHUNKS likewise defaults to the former
-  // hardcoded constant, so a standalone box on small hardware can cap its read-through memory.
-  cfg.recall = process.env.SEGCACHE_RECALL === '1' || opts.recall === true;
+  // the same title is served from this box instead of the swarm. build 96 loop: ON by default — a
+  // supervisor restart used to lose an opt-in mid-evening and repeat viewing paid the swarm twice for
+  // bytes this box had already fetched; SEGCACHE_RECALL=0 puts the old quiet behaviour back.
+  // SEGCACHE_MEM_CHUNKS likewise defaults to the former hardcoded constant, so a standalone box on
+  // small hardware can cap its read-through memory.
+  cfg.recall = process.env.SEGCACHE_RECALL !== '0' || opts.recall === true;
   cfg.storeMaxBytes = num(process.env.SEGCACHE_STORE_MAX_MB, num(opts.storeMaxMb, 1024)) * MB;
   cfg.memChunks = Math.max(1, Math.round(num(process.env.SEGCACHE_MEM_CHUNKS, num(opts.memChunks, 12))));
 
@@ -660,8 +661,16 @@ function createSegCache(opts) {
       if (!a.s.contentType && res.headers['content-type']) a.s.contentType = String(res.headers['content-type']);
       if (a.s.fileSize == null) {
         const m = res.headers['content-range'] && /^bytes \d+-\d+\/(\d+)$/i.exec(String(res.headers['content-range']));
+        // build 96 loop: a content-range proves byte identity and is always trusted. A bare content-length
+        // on a plain 200 is only believed when the body claims to be picture — an addon answering an
+        // open-ended read with its own HTML page used to donate its page size as the film's fileSize,
+        // after which every chunk past "one megabyte" read as beyond-the-end and the session died young.
+        const acceptType = String(res.headers['content-type'] || '');
         if (m) { a.s.fileSize = Number(m[1]); a.s.manifestDirty = true; }
-        else if (code === 200 && res.headers['content-length']) { a.s.fileSize = Number(res.headers['content-length']); a.s.manifestDirty = true; }
+        else if (code === 200 && res.headers['content-length']
+            && (acceptType === '' || /^video\//i.test(acceptType))) {
+          a.s.fileSize = Number(res.headers['content-length']); a.s.manifestDirty = true;
+        }
       }
       armIdle(a);
       res.on('data', (d) => {
@@ -731,10 +740,20 @@ function createSegCache(opts) {
       if (!won) stashPartial(a, buf);
       else partials.delete(c.key + '#' + n);
       if (a.endExcl == null && outBuf.length < want) {
-        // Unknown-size stream closed short of a full chunk: the film ended here.
-        s.ended = true;
-        s.endOffset = Math.max(s.endOffset || 0, n * cfg.chunkBytes + outBuf.length);
-        sealEnd(s);
+        // build 96 loop: a short clean close used to mean "the film ended here" for the WHOLE session —
+        // so one bad candidate (an addon answering an open-ended read with its own configure page in
+        // text/html) sealed every later reader at the first megabyte and the television hung on a
+        // playlist that never grew. Seal only when the body at least claims to be picture.
+        const ctype = String((a.res && a.res.headers && a.res.headers['content-type']) || '');
+        const mediaLike = ctype === '' || /^video\//i.test(ctype);
+        if (mediaLike) {
+          s.ended = true;
+          s.endOffset = Math.max(s.endOffset || 0, n * cfg.chunkBytes + outBuf.length);
+          sealEnd(s);
+        } else {
+          log('SEGS NOT FILM', s.token.slice(0, 8), c.label, 'answered an open-ended read with '
+            + (ctype.split(';')[0] || 'unknown') + ' — keeping the session alive');
+        }
       }
       wake(s);
       pump(s);

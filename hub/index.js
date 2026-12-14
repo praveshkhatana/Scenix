@@ -2471,8 +2471,8 @@ function segcache() {
     const c = segcacheInstance.cfg();
     log('SEGCACHE READY', 'chunk=' + Math.round(c.chunkBytes / 104857.6) / 10 + 'MB',
       'cap=' + Math.round(c.maxBytes / 1048576) + 'MB', 'floor=' + c.floorMbps + 'Mbps');
-    // TIER-F recall is env-gated inside core/segcache.js; this line only tells the operator which
-    // regime this boot is in. With the knob unset nothing here changes and no extra line is printed.
+    // TIER-F recall defaults on inside core/segcache.js (SEGCACHE_RECALL=0 opts out); this line only
+    // tells the operator which regime this boot is in. A quiet box prints nothing extra.
     if (c.recall) {
       log('SEGCACHE RECALL ON', 'storeCap=' + Math.round(c.storeMaxBytes / 1048576) + 'MB',
         'memChunks=' + c.memChunks, 'repeat viewing served from this box');
