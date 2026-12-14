@@ -154,6 +154,9 @@ export const api = {
   immichSave: (body) => request('/app/v1/immich/preferences', { method: 'PUT', body }),
 
   profiles: () => request('/app/v1/profiles', { timeout: 8000 }),
+  // What each person left mid-way, for the gate's resume chips (build 96 loop). Small by contract:
+  // catalogue cache plus the progress file, two titles per person, no addon round trips.
+  recents: () => request('/app/v1/recents', { timeout: 6000 }),
   // What the navigation may offer, in one small answer. The bar asks this at start-up rather than
   // guessing: a hub without a games add-on (or without a live playlist) must not offer a tab it
   // cannot fill. The native client gates its doors on the same two facts.

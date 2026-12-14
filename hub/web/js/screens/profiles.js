@@ -23,6 +23,7 @@
  */
 
 import { el } from '/ui/js/dom.js';
+import { api } from '/ui/js/api.js';
 import * as focus from '/ui/js/focus.js';
 import { icon } from '/ui/js/icons.js';
 import { initials } from '/ui/js/format.js';
@@ -242,6 +243,33 @@ export function screen(ctx) {
   grid.appendChild(manage);
 
   wrap.appendChild(grid);
+
+  // build 96 loop: what waits behind each face. A chip under a name turns the gate from a menu into an
+  // entrance to the story — "Eetha · 57 min left" tells a family member which door their night opens
+  // through. Catalogue-cache data only, so this never delays the faces themselves; a person with no
+  // history gets no chip and the gate stays exactly as quiet as it was.
+  const hhmm = (ms) => {
+    const s = Math.max(0, Math.round(ms / 1000));
+    const h = Math.floor(s / 3600);
+    const m = Math.floor((s % 3600) / 60);
+    return h > 0 ? `${h}h ${m}m` : `${m} min`;
+  };
+  api.recents().then((r) => {
+    if (!wrap.isConnected) return;
+    const map = new Map(((r && r.profiles) || []).map((p) => [String(p.id), p]));
+    for (const node of grid.querySelectorAll('.avatar[data-profile]')) {
+      const entry = map.get(String(node.dataset.profile));
+      const top = entry && Array.isArray(entry.recents) ? entry.recents[0] : null;
+      if (!top) continue;
+      const left = (top.durationMs || 0) - (top.positionMs || 0);
+      const chip = el('div', { class: 'arec' },
+        el('span', { class: 't', text: String(top.title || '').slice(0, 40) }),
+        left > 60_000 ? el('span', { class: 'l', text: hhmm(left) + ' left' }) : null);
+      const nm = node.querySelector('.nm');
+      if (nm && nm.parentNode) nm.parentNode.appendChild(chip);
+      else node.appendChild(chip);
+    }
+  }).catch(() => { /* a hub that will not answer keeps its old, quieter gate */ });
 
   // The ring starts on whoever the household used last, or on the first person they know.
   const remembered = session.profile && session.profile.id

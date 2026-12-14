@@ -8665,6 +8665,34 @@ async function handle(req, res) {
       });
     }
 
+    // build 96 loop: the profile gate is where a household starts every evening, and a face with nothing
+    // under it says only WHO, never WHAT waits there. Two titles per person from the catalogue cache and
+    // the progress file — no addon round trips, so the gate stays instant even on a cold hub. Screens use
+    // it to hang a resume chip under each avatar; a person with no history simply gets no chip.
+    if (path === '/app/v1/recents' && req.method === 'GET') {
+      const out = [];
+      for (const p of store.profiles()) {
+        const ids = (store.continueIdentities(p.id, 2) || [])
+          .filter((id) => id && !String(id).startsWith('norm:'));
+        const recents = [];
+        for (const id of ids) {
+          const it = itemCache.get(String(id));
+          const pr = store.progressFor(p.id, id);
+          if (!it || !pr || !(Number(pr.positionMs) > 0)) continue;
+          recents.push({
+            identity: id,
+            type: it.type || 'movie',
+            title: it.title || '',
+            poster: it.poster || null,
+            positionMs: Number(pr.positionMs) || 0,
+            durationMs: Number(pr.durationMs) || 0,
+          });
+        }
+        out.push({ id: p.id, name: p.name || '', kind: p.kind || 'adult', recents });
+      }
+      return send(res, 200, { profiles: out });
+    }
+
     // Create, change and remove a profile on whichever backend owns the household. A PIN set here is
     // verified by this process and never read back, which is what turns "ask for four digits" from
     // theatre into a gate.

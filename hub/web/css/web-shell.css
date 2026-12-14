@@ -667,6 +667,21 @@
   .avatar .pini { display: none; }
 }
 
+/* build 96 loop: the resume chip under each face lives in the one corner no other furniture claims —
+   top-right. The bottom lanes already carry the name and the rating pills at every width, and a third
+   participant there would print through one of them at some viewport. A pill, not a paragraph: this says
+   what waits, not reviews it. */
+.avatar .arec {
+  position: absolute; top: calc(6px * var(--s)); right: calc(8px * var(--s)); z-index: 3;
+  display: flex; align-items: center; gap: calc(5px * var(--s));
+  max-width: calc(100% - 16px * var(--s));
+  padding: calc(2px * var(--s)) calc(8px * var(--s));
+  border-radius: 999px; background: rgba(0, 0, 0, .55);
+  font-size: max(10px, calc(13px * var(--s))); color: #fff; pointer-events: none;
+}
+.avatar .arec .t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 110px; }
+.avatar .arec .l { color: var(--brand, #6ea8fe); white-space: nowrap; font-weight: 700; }
+
 /* The gate the household meets first. `.pfs` is a single row of 280-canvas-px portraits with 72 px of air
    between them, and js/screens/profiles.js slides that row to bring the focused face to the centre. At 390 px
    two faces plus their gap measure 455 px, so the row is wider than the screen before it moves and every
