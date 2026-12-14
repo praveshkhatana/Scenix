@@ -1588,6 +1588,40 @@ export function screen(ctx, identity) {
     else hideSkip();
   }
 
+  /** The keyboard habits this screen answers, in one card instead of in folklore. '?' opens it; a remote
+   *  viewer never meets it, which is exactly right — these are the keys only a keyboard has. */
+  let helpDialog = null;
+  function closeHelpDialog() {
+    if (!helpDialog) return;
+    ctx.closeModals();
+    helpDialog = null;
+    if (chromeVisible()) focus.focusDefault(btnPlay);
+  }
+  function drawHelp() {
+    if (helpDialog) return;
+    show();
+    const box = el('div', { class: 'mbox kbdhelp' });
+    box.appendChild(el('div', { class: 'head', text: 'Keyboard' }));
+    const rows = [
+      ['Space / K', 'play and pause'],
+      ['J / L', 'back or forward ten seconds'],
+      ['Left / Right', 'seek; holding keeps seeking'],
+      ['Up / Down', 'volume'],
+      ['F', 'fullscreen'],
+      ['M', 'mute'],
+      ['0 - 9', 'jump to a tenth of the film'],
+      ['Escape', 'back out'],
+    ];
+    for (const pair of rows) {
+      box.appendChild(el('div', { class: 'why' },
+        el('b', { text: pair[0] }), el('span', { text: '  ' + pair[1] })));
+    }
+    box.appendChild(el('div', { class: 'btns' }, chip('Close', true, closeHelpDialog)));
+    helpDialog = ctx.mountModal(box, closeHelpDialog);
+    helpDialog.addEventListener('click', (ev) => { if (ev.target === helpDialog) closeHelpDialog(); });
+    focus.focusDefault(box.querySelector('button'));
+  }
+
   /* -------------------------------------------------------------------- keys */
 
   // Topmost while this screen lives: the transport owns left/right/OK, and digits mean "jump to".
@@ -1603,6 +1637,9 @@ export function screen(ctx, identity) {
       if (openKind) { backOut(); return true; }
       return false;
     }
+    // build 96 loop: the shortcuts below are real but invisible until now; '?' is the one key every
+    // keyboard already has for "show me what I can press".
+    if ((key === '?' || (key === '/' && e.shiftKey)) && !openKind) { drawHelp(); return true; }
     if (key === 'MediaPlayPause' || key === 'PlayPause') { togglePlayback(); return true; }
     if (!openKind && !asking && center.hidden) {
       const active = focus.getFocus();
