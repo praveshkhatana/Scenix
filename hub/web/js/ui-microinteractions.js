@@ -109,5 +109,8 @@ export function snoozableNotice({ key, text, profileId }) {
   focus.focusable(never);
   const node = el('div', { class: 'ui-notice', role: 'status' },
     el('span', { class: 'msg', text }), later, never);
+  // Which notice this is, on the node itself: a screen that rebuilds its shelves can ask "is mine still
+  // standing?" without guessing by text, and a test can find it without reading prose.
+  node.dataset.noticeKey = String(key || '');
   return node;
 }

@@ -630,6 +630,33 @@ export function screen(ctx) {
   /* Several shelves failing at once usually means the hub is still settling in, not that the shelves are
      broken. The screen then offers one dismissable line; per-profile memory keeps it away for a month, or
      forever when the viewer says never. One notice at a time — the retry lines below still speak per row. */
+  // build 96 loop: when sources go silent, say so on the shelves themselves instead of letting the
+  // family read empty rows as "nothing tonight". One snoozable line with the names in it, because the
+  // difference between "thin" and "broken" changes within a minute and only the hub knows which one
+  // this evening is.
+  function offerSourceNotice() {
+    if (dead) return;
+    if (shelves.querySelector('[data-notice-key="home-sources-down"]')) return;
+    api.health().then((h) => {
+      if (dead) return;
+      if (shelves.querySelector('[data-notice-key="home-sources-down"]')) return;
+      const failing = ((h && h.addonUpstream && h.addonUpstream.failing) || [])
+        .filter((f) => f && f.addon);
+      if (!failing.length) return;
+      const names = failing.slice(0, 3).map((f) => f.addon).join(', ');
+      const more = failing.length > 3 ? ` and ${failing.length - 3} more` : '';
+      const node = snoozableNotice({
+        key: 'home-sources-down',
+        text: `${failing.length} source${failing.length > 1 ? 's are' : ' is'} not answering tonight (${names}${more}) — some shelves and search may be thinner than usual. Titles already on screen keep working.`,
+      });
+      if (node) shelves.prepend(node);
+    }).catch(() => { /* a hub that will not answer keeps its old, quieter shelves */ });
+  }
+  offerSourceNotice();
+  // Shelves get rebuilt once the catalogue lands; a banner offered into the first layout can be swept
+  // away with it. One late re-offer catches whichever evening order happened.
+  setTimeout(offerSourceNotice, 4000);
+
   let slowFails = 0;
   let slowOffered = false;
   function offerSlowNotice() {
