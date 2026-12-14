@@ -393,6 +393,13 @@ class PlayerActivity : Activity() {
     private var sameCopyRetries = 0
     /** Set when a subtitle payload failed to parse (bad VTT/SRT); subtitles stay off for this title. */
     private var textTrackBlocked = false
+
+    // build 96 loop: resuming into a cold swarm used to end in CANNOT PLAY even though the same title
+    // plays from zero within seconds. These three fields power one honest self-fallback (see
+    // handlePlaybackError) plus its promise that the saved spot survives until the viewer passes it.
+    private var resumeFallback = false
+    private var lastRequestedStartMs = 0L
+    private var frameGeometryReady = false
     /** Bounded re-tunes after a live feed closed its body mid-evening; reset when a picture plays. */
     private var liveEndedRetries = 0
     private var bufferingSince = 0L
@@ -796,6 +803,7 @@ class PlayerActivity : Activity() {
 
             override fun onVideoSizeChanged(eventTime: AnalyticsListener.EventTime, videoSize: androidx.media3.common.VideoSize) {
                 Log.i(TAG, "video size ${videoSize.width}x${videoSize.height} par=${videoSize.pixelWidthHeightRatio}")
+                if (videoSize.width > 0) frameGeometryReady = true
                 if (tubeVideoId.isNotBlank()) paintChips()
             }
 
@@ -1649,6 +1657,10 @@ class PlayerActivity : Activity() {
         val gen = ++requestGen
         pictureAskedAt = pressAt
         pictureAskedCause = cause
+        // build 96 loop: record where this press aimed, so a terminal refusal at a resume offset can
+        // decide to self-fallback before it ever shows a card (handleAnswer, below).
+        lastRequestedStartMs = positionMs.coerceAtLeast(0)
+        if (positionMs > 0) { resumeFallback = false; frameGeometryReady = false }
         fun handleAnswer(reply: JSONObject?, status: Int, transport: String?) {
             if (gen != requestGen || isFinishing || isDestroyed) return
             val url = str(reply, "url")
@@ -1691,6 +1703,29 @@ class PlayerActivity : Activity() {
                 // The hub may name copies it did not try because the first refusal was this one. Ask
                 // the next one explicitly instead of showing the card while a playable sibling exists.
                 if (tubeVideoId.isBlank() && failOverToAlternative(reply, positionMs)) return
+                // build 96 loop: last resort for a cold swarm sitting at a resume offset — the hub has
+                // now refused everything FOR THIS POSITION while the same title would open from zero in
+                // seconds. One honest restart from the beginning, said out loud, with the saved spot held
+                // out of progress writes until the viewer passes it. A failure card cannot act on this;
+                // a fresh press at zero can, and usually does.
+                if (!resumeFallback && lastRequestedStartMs > 30_000 && !frameGeometryReady && !live) {
+                    resumeFallback = true
+                    Log.w(TAG, "RESUME FALLBACK at press level from " + lastRequestedStartMs + "ms")
+                    showCenter("The swarm has not reached " + clock(lastRequestedStartMs) +
+                        " yet — starting from the beginning; your spot stays saved.", true)
+                    val g = gen
+                    handler.postDelayed({
+                        if (g == requestGen && !isFinishing) {
+                            resolvePlay(spec, 0L, nextWarmTries(warmTries), source, extra,
+                                pressAt = pressAt, cause = cause)
+                        }
+                    }, 400)
+                    return
+                }
+                // Telemetry for the cold-swarm fallback: when the card appears anyway, this line says
+                // which of its three guards held the restart back.
+                Log.i(TAG, "TERMINAL at pos=" + positionMs + " aimed=" + lastRequestedStartMs
+                    + " fallback=" + resumeFallback + " geom=" + frameGeometryReady + " live=" + live)
                 val why = explainFailure(
                     reply,
                     transport ?: "The hub could not open this title",
@@ -2531,6 +2566,10 @@ class PlayerActivity : Activity() {
     /** The answer is good: turn it into a MediaItem and start. Used for play, switch and retry. */
     private fun start(source: JSONObject, positionMs: Long, playWhenReady: Boolean) {
         val intended = pendingSeekTarget.takeIf { it >= 0 } ?: positionMs.coerceAtLeast(0)
+        // build 96 loop: remember where this press aimed, and re-arm the cold-swarm self-fallback for
+        // every fresh non-zero start. A zero-position call (the fallback itself) keeps both flags.
+        lastRequestedStartMs = intended
+        if (intended > 0) { resumeFallback = false; frameGeometryReady = false }
         val uri = Uri.parse(str(source, "url"))
         val reply = if (uri.path == "/app/v1/remux" && source.optJSONObject("remux")?.optLong("startMs") != intended) {
             val builder = uri.buildUpon().clearQuery()
@@ -3330,6 +3369,10 @@ class PlayerActivity : Activity() {
         if (isFinishing || isDestroyed) return
         val name = error.errorCodeName
         Log.w(TAG, "playback error " + name + " / " + error.errorCode + " / " + error.message)
+        // Telemetry for the cold-swarm fallback guards: one line per player error saying what the
+        // restart decision saw, so a card that appears anyway names the guard that held.
+        Log.i(TAG, "PLAYER-ERR code=" + name + " aimed=" + lastRequestedStartMs
+            + " fallback=" + resumeFallback + " geom=" + frameGeometryReady)
         val probe = StringBuilder("TEXTFAULT probe code=" + error.errorCode + " blocked=" + textTrackBlocked
             + " match=" + causeChainMentions(error, "webvtt", "subtitle", "subrip"))
         var cur: Throwable? = error
@@ -3354,6 +3397,25 @@ class PlayerActivity : Activity() {
             // that for this panel, then let the normal failover ask the hub for an H.264 copy.
             app.prefs.setHevcBlocked(true)
             Log.w(TAG, "HEVC disabled for this panel after a decode failure")
+        }
+        // build 96 loop: a resume into a swarm that has not warmed this window yet used to end in
+        // CANNOT PLAY while the very same title plays from zero within seconds. One honest self-fallback:
+        // restart from the beginning, say why on screen, and keep the saved spot out of progress posts
+        // until the viewer actually passes it. Never twice in one viewing, never on a cold open.
+        // Any fault counts here: what makes the restart worth trying is not WHICH code arrived but that
+        // a resume press produced no picture at all. Code-specific branches above already took the ones
+        // they own (decode of an HEVC copy, broken subtitle track, dead audio track); whatever is left
+        // and still frameless at a resume offset gets the one honest restart.
+        if (!resumeFallback && lastRequestedStartMs > 30_000 && !frameGeometryReady) {
+            resumeFallback = true
+            quietOrCenter("The swarm has not reached " + clock(lastRequestedStartMs) +
+                " yet — starting from the beginning; your spot stays saved.")
+            Log.w(TAG, "RESUME FALLBACK from " + lastRequestedStartMs + "ms — no frame ever appeared")
+            val gen = requestGen
+            handler.postDelayed({
+                if (!isFinishing && gen == requestGen) answer?.let { start(it, 0L, playWhenReady = true) }
+            }, 400)
+            return
         }
         // A subtitle payload that does not match its declared format (an SRT embedded in an MKV
         // that media3 labels vtt) fails at the text parser as ERR 3001 before any frame plays —
@@ -7212,6 +7274,13 @@ class PlayerActivity : Activity() {
         if (pos <= 0L) {
             // The first ready callback can land at 0:00. Sample again on the next tick so a short
             // watch gets into the profile as soon as the playhead actually begins moving.
+            nextProgressAt = 0L
+            return
+        }
+        // build 96 loop: while the cold-swarm fallback runs below the saved spot, posting this run's
+        // playhead would overwrite the very resume point we are protecting. Hold those writes; the
+        // moment the viewer passes the spot (or seeks past it), normal saving resumes by itself.
+        if (resumeFallback && pos < lastRequestedStartMs - 60_000) {
             nextProgressAt = 0L
             return
         }
