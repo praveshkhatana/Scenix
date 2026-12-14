@@ -52,6 +52,7 @@ const crypto = require('crypto');
 const { URL } = require('url');
 
 const settings = require('./settings');
+const hostrep = require('./hostrep');
 
 /**
  * The identity every origin read carries when the copy itself states no headers. Free hosts have
@@ -73,6 +74,21 @@ function clampNum(raw, dflt, lo, hi) {
 }
 
 const MB = 1048576;
+
+// build 96 loop: the http delivery path reports itself into the reputation ledger. Every settled range
+// read from one origin feeds it, so a file host that serves tonight's ranges at tens of bytes per second
+// is weighed down by tomorrow's seat order instead of being rediscovered on every press. Engine copies
+// have no origin of their own to judge and simply never call this.
+function repRecord(url, ok, bytes, openedAt) {
+  let origin = '';
+  try { origin = new URL(String(url || '')).origin; } catch (e) { return; }
+  if (!origin) return;
+  hostrep.record(origin, {
+    ok: !!ok,
+    bytes: Number(bytes) || 0,
+    ms: Date.now() - (Number(openedAt) || Date.now()),
+  });
+}
 
 /** Read fresh on every use: a PUT to /app/v1/settings takes effect on the next byte streamed. */
 function cfg() {
@@ -334,6 +350,8 @@ class Copy {
       ...this.originHeaders,
       Range: 'bytes=' + at + '-',
     }, agent: false, timeout: 120000 }, (got) => {
+      // build 96 loop: where this read began, so its settled bytes become a rate the ledger can judge.
+      this.readFrom = at;
       const cr = got.headers && got.headers['content-range'];
       if (cr) { const m = /\/(\d+)\s*$/.exec(String(cr)); if (m) this.fileSize = Number(m[1]); }
       if (got.statusCode === 416 || got.statusCode >= 400) {
@@ -341,6 +359,7 @@ class Copy {
         this.eof = this.eof || got.statusCode === 416;
         log('READAHEAD REFUSED', this.tag(), 'status=' + got.statusCode, 'range=' + at + '-',
           'url=' + this.url, this.error);
+        repRecord(this.url, false, 0, this.openedAt);
         // A route-level refusal (not a rate limit, not the end of the file) is the engine answering a question
         // about *this copy*: it lists the torrent as resident and then says there is nothing to stream. Until
         // this is reported back, the hub keeps offering it — keep-warm re-opens every couple of minutes, and
@@ -370,6 +389,9 @@ class Copy {
       this.newWindow();
       got.on('data', (b) => this.append(b));
       got.on('end', () => {
+        // build 96 loop: a closed read reports what it delivered; an empty one reports nothing, which is
+        // exactly the fact the ledger needs about a crawling host.
+        repRecord(this.url, !!this.everBytes, Math.max(0, this.pos - (this.readFrom || 0)), this.openedAt);
         // `end` only means the file is finished when the read actually reached its end. The cushion
         // pauses this reader at its bound to respect a TV's bitrate; TorrServer then closes the idle
         // connection, and treating that as EOF told the player a 114 MB film ended at 23.8 MB. media3
@@ -407,6 +429,7 @@ class Copy {
       this.error = 'engine read timeout';
       log('READAHEAD TIMEOUT', this.tag(), 'range=' + at + '-', 'url=' + this.url,
         'no response headers within 120000ms');
+      repRecord(this.url, false, 0, this.openedAt);
       req.destroy();
     });
     req.on('error', (e) => {

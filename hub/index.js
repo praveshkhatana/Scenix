@@ -177,6 +177,19 @@ const readahead = require('./core/readahead');
 // the backup pool instead of the picture. See core/segcache.js.
 const segcacheCore = require('./core/segcache');
 const hostrep = require('./core/hostrep');
+
+// build 96 loop: the pass-through proxy path reports its settled reads into the same ledger the
+// read-ahead cushion feeds, so one origin's reputation covers every route a http copy can take.
+function repRecordHost(url, ok, bytes, t0) {
+  let origin = '';
+  try { origin = new URL(String(url || '')).origin; } catch (e) { return; }
+  if (!origin) return;
+  hostrep.record(origin, {
+    ok: !!ok,
+    bytes: Number(bytes) || 0,
+    ms: Date.now() - (Number(t0) || Date.now()),
+  });
+}
 // The hub keeping itself current: this checkout is the repo, so a fast-forward pull is its release
 // channel and one route lets the TV, the browser and the hub's own timer all ask for it. See core/update.js.
 const hubupdate = require('./core/update');
@@ -2315,6 +2328,9 @@ async function proxyStream(req, res, u) {
   const tag = 'hash=' + (hash ? hash.slice(0, 12) : '-') + ' file=' + (fileId == null ? '-' : fileId);
   const upstream = await upstreamGet(target, headers, headersMs);
   if (upstream.error) {
+    // build 96 loop: a refused http origin tells the reputation ledger too — this is the pass-through
+    // path engine copies never take, so without this hook half the household's sources stay unjudged.
+    if (!hash) repRecordHost(target, false, 0, t0);
     // The one line that says whether the failure was the player's or the upstream's, and which phase of
     // the request it happened in.
     const waited = Date.now() - t0;
@@ -2373,6 +2389,7 @@ async function proxyStream(req, res, u) {
   });
   upstream.on('end', () => {
     done();
+    if (!hash) repRecordHost(target, bytes > 0, bytes, t0);
     const expected = Number(upstream.headers['content-length']);
     // A 206 whose body stops short of the requested range is a swarm that ran out of willing peers.
     if (Number.isFinite(expected) && bytes < expected && !ended) {
@@ -8379,6 +8396,11 @@ async function handle(req, res) {
       // the silence. The family needs this to tell "the title has no copies" from "the source is down".
       try {
         if (body) body.addonUpstream = { failing: addons.upstreamFailures };
+      } catch (e) { /* keep the memoised snapshot */ }
+      // build 96 loop: the reputation ledger belongs on the same diagnostic surface — which file hosts
+      // this hub believes are crawling is exactly the question an operator asks during a bad evening.
+      try {
+        if (body) body.hostrep = hostrep.snapshot();
       } catch (e) { /* keep the memoised snapshot */ }
       return send(res, 200, body);
     }
