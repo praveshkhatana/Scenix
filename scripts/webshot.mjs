@@ -87,7 +87,7 @@ for (const step of steps) {
   const arg = step.slice(step.indexOf(':') + 1);
   if (kind === 'wait') await sleep(Number(arg));
   else if (kind === 'eval') {
-    const r = await send('Runtime.evaluate', { expression: arg, returnByValue: true });
+    const r = await send('Runtime.evaluate', { expression: arg, returnByValue: true, awaitPromise: true });
     console.log('eval:', String(JSON.stringify((r.result && r.result.result && r.result.result.value) ?? r.error ?? null)).slice(0, 300));
   } else if (kind === 'text') {
     const r = await send('Runtime.evaluate', {

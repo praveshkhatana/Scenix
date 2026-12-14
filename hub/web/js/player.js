@@ -1040,8 +1040,18 @@ export function createPlayer() {
       c.audioMix = target.audioMix || null;
       bus.emit('tracks', { audio: c.audioTracks, text: c.textTracks, from: 'hub' });
 
-      const pos = spec.followPlayhead && pendingPosition == null
-        ? Math.max(body.positionMs || 0, backend.state().positionMs || 0) : body.positionMs || 0;
+      // build 96 loop: when the hub itself restarted this press from zero (a cold resume window nobody
+      // could warm), pointing the element at the old spot asks for bytes no stream promised to send —
+      // the stall looked like a broken player. Start at the top, say why once, and let the saved spot
+      // live on in progress until the viewer passes it again.
+      const fellBackToZero = Number(target.resumedFromZero) > 0;
+      if (fellBackToZero && !c.fallbackSpoken) {
+        c.fallbackSpoken = true;
+        bus.emit('note', { text: 'The swarm had not reached your spot yet - starting from the beginning.' });
+      }
+      const pos = fellBackToZero ? 0
+        : (spec.followPlayhead && pendingPosition == null
+          ? Math.max(body.positionMs || 0, backend.state().positionMs || 0) : body.positionMs || 0);
       pendingPosition = pos > 0 ? pos : null;
       seekIssued = false;
       const subsForBackend = (c.hubSubs || []).filter((s) => s.src).map((s) => ({
