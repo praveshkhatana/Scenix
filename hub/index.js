@@ -9153,12 +9153,20 @@ async function handle(req, res) {
       // microseconds and keeps search honest exactly when the network is not answering anything.
       const needle = q.trim().toLowerCase();
       if (needle) {
+        // An addon the household switched off must not speak through the cache either: a tile remembers
+        // WHICH addons carried it, and when every one of them is disabled the memory is exactly as stale
+        // as the addon would have been live. Items without a recorded source (native providers, catalog
+        // merges) keep their place — they were never switchable in the first place.
+        const offIds = new Set(((addons.entries && addons.entries()) || [])
+          .filter((e) => e && e.enabled === false).map((e) => String(e.id)));
         const seenIds = new Set(candidates.map((c) => c && c.identity));
         for (const it of itemCache.values()) {
           const title = String((it && it.title) || '').toLowerCase();
           if (!title) continue;
           if (!(title.includes(needle) || needle.includes(title))) continue;
           if (seenIds.has(it.identity)) continue;
+          const srcs = Array.isArray(it._addons) ? it._addons : [];
+          if (srcs.length && srcs.every((id) => offIds.has(String(id)))) continue;
           seenIds.add(it.identity);
           candidates.push(it);
         }
