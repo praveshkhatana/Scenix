@@ -176,6 +176,7 @@ const readahead = require('./core/readahead');
 // The packet cache: every ranked copy feeds checksummed chunks into one stream, so a thin swarm slows
 // the backup pool instead of the picture. See core/segcache.js.
 const segcacheCore = require('./core/segcache');
+const hostrep = require('./core/hostrep');
 // The hub keeping itself current: this checkout is the repo, so a fast-forward pull is its release
 // channel and one route lets the TV, the browser and the hub's own timer all ask for it. See core/update.js.
 const hubupdate = require('./core/update');
@@ -4760,6 +4761,18 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
     if (n < PLAY_WEAK_SEEDERS) return SEAT_WEAK;
     return SEAT_COUNTED;
   };
+  // build 96 loop: tonight's pattern in one place — an addon's manifest answers in half a second while
+  // the file host behind its links serves ranges at tens of bytes per second. The seat order hears about
+  // that from the reputation ledger instead of rediscovering it from the first byte on every press.
+  // Torrent seats carry no http origin and are never touched by this term; unknown hosts stay trusted.
+  const coldHostPenalty = (s) => {
+    const u = s && (s.url || s.link);
+    if (!u || !/^https?:/i.test(String(u))) return null;
+    let origin = '';
+    try { origin = new URL(String(u)).origin; } catch (e) { return null; }
+    const verdict = hostrep.coldFor(origin);
+    return verdict ? Object.assign({ origin }, verdict) : null;
+  };
   const rankDown = (s) => (s && s.status === 'down' ? 2 : 0) + (s && s.seeders === 0 ? 1 : 0)
     + (decodable.length && s && s.videoCodec
       && !decodable.includes(ranking.codecFamily(s.videoCodec)) ? (canConvertVideo ? 1 : 3) : 0)
@@ -4785,7 +4798,8 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
     // agreement with it. A counted-but-mediocre swarm therefore wins a tie against an uncounted copy
     // without any extra arithmetic here: "we asked and got an answer" is worth something on its own.
     + swarmTierCore(s) + swarmHeldBonus(s)
-    + (recentNoByte(s) ? 2 : 0);
+    + (recentNoByte(s) ? 2 : 0)
+    + (coldHostPenalty(s) ? 3 : 0);
   /** The terms one copy contributed to the seat order, read from the very functions that decide it. */
   const seatTerms = (s) => ({
     label: labelOf(s), kind: (s && s.kind) || null, peers: seedersOf(s),
@@ -7805,6 +7819,19 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
   }
   out.picked = source;
   out.why = (source.why || []).concat(extraWhy);
+  // build 96 loop: say it out loud when the seat that won still sits on a host tonight's wire proved slow,
+  // so an honest stall afterwards reads as "that host is crawling" and not as "the hub chose wrong".
+  {
+    const u = source && (source.url || source.link);
+    let origin = '';
+    try { origin = u && /^https?:/i.test(String(u)) ? new URL(String(u)).origin : ''; } catch (e) { origin = ''; }
+    const verdict = origin && hostrep.coldFor(origin);
+    if (verdict) {
+      log('PLAY REP NOTE', String(identity), labelOf(source), 'host=' + origin,
+        Math.round(verdict.bps / 1024) + 'KB/s ok=' + verdict.ok + ' fail=' + verdict.fail,
+        '- seated despite a crawling host');
+    }
+  }
   // The three things the player actually asks: is this one known to stream, what was measured, and
   // which link to try if this one buffers. `checked:false` means the hub could not measure this one
   // cheaply (a magnet, a URL that costs a child process to mint), so it is choosing on metadata.

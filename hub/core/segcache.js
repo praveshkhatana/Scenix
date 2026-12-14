@@ -59,6 +59,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const segstore = require('./segstore');
+const hostrep = require('./hostrep');
 
 const MB = 1024 * 1024;
 
@@ -726,6 +727,21 @@ function createSegCache(opts) {
     // partials, races) reasons about logical bytes starting at `from`, never about wire offsets.
     const buf = a.skip ? raw.subarray(Math.min(a.skip, raw.length)) : raw;
     const want = a.endExcl != null ? a.endExcl - a.from : cfg.chunkBytes - (a.from - n * cfg.chunkBytes);
+
+    // build 96 loop: what a host actually delivers is household knowledge, not session trivia. One settled
+    // read from one origin feeds the reputation ledger so tomorrow's press starts with tonight's proof
+    // instead of rediscovering a crawling file host from scratch. Only http copies have an origin to judge.
+    if (c.url) {
+      let origin = '';
+      try { origin = new URL(c.url).origin; } catch (e) { origin = ''; }
+      if (origin) {
+        hostrep.record(origin, {
+          ok: cause === 'end' && buf.length >= 4096,
+          bytes: buf.length,
+          ms: Date.now() - a.startedAt,
+        });
+      }
+    }
 
     if (cause === 'end' && buf.length > 0 && (a.endExcl == null || buf.length >= want)) {
       if (rec.state === 'ok') {
