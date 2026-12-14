@@ -402,6 +402,12 @@ class PlayerActivity : Activity() {
     // build 96 loop: whether the cold-swarm sentence has already been spoken this viewing, so a press
     // that the hub restarted from zero mentions it once and not on every re-preparation.
     private var resumeFallbackSpoken = false
+
+    // build 96 loop: how many times this viewing has re-opened itself after the parser met garbage, and
+    // whether the sentence about it has been spoken. Two re-opens is patience; a third malformed header
+    // means the copy itself is broken and the failure card is honest news rather than a recoverable slip.
+    private var parseRetries = 0
+    private var parseNoteSpoken = false
     private var lastRequestedStartMs = 0L
     private var frameGeometryReady = false
     /** Bounded re-tunes after a live feed closed its body mid-evening; reset when a picture plays. */
@@ -3389,6 +3395,29 @@ class PlayerActivity : Activity() {
         // restart decision saw, so a card that appears anyway names the guard that held.
         Log.i(TAG, "PLAYER-ERR code=" + name + " aimed=" + lastRequestedStartMs
             + " fallback=" + resumeFallback + " geom=" + frameGeometryReady)
+        // build 96 loop: measured on this television — a film played fine and then died with
+        // ERROR_CODE_PARSING_CONTAINER_MALFORMED / "Invalid NAL length" while frames had already been
+        // drawn. The element was reading a window whose container headers no longer match the address
+        // behind it (an automatic switch, or a seek landing where nobody indexed). The recovery is not a
+        // card: re-open the same title at the playhead, once, so the container rebuilds its headers
+        // there and the picture comes back without the viewer pressing anything.
+        val sp = spec
+        if (sp != null && name == "ERROR_CODE_PARSING_CONTAINER_MALFORMED" && parseRetries < 2 && !live) {
+          parseRetries++
+          val pos = playhead()
+          Log.w(TAG, "PARSE RECOVERY from " + pos + "ms - re-opening at the playhead (#" + parseRetries + ")")
+          if (!parseNoteSpoken) {
+            parseNoteSpoken = true
+            quietOrCenter("Re-opening this film at " + clock(pos) + " - the stream lost its place.")
+          }
+          val g = requestGen
+          handler.postDelayed({
+            if (g == requestGen && !isFinishing && !isDestroyed) {
+              resolvePlay(sp, pos, WARM_TRIES, null, cause = "parse-retry")
+            }
+          }, 600)
+          return
+        }
         val probe = StringBuilder("TEXTFAULT probe code=" + error.errorCode + " blocked=" + textTrackBlocked
             + " match=" + causeChainMentions(error, "webvtt", "subtitle", "subrip"))
         var cur: Throwable? = error
