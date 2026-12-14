@@ -1242,8 +1242,14 @@ export function screen(ctx, identity) {
     // The hub has the copy but has not put a byte on the wire yet. Keep the screen calm and say what
     // is happening; the controller asks again by itself, so there is nothing for the viewer to press.
     const attempt = Number(d && d.attempt) || 1;
-    setStatus('Preparing this copy - the first seconds are being fetched', 'wait');
-    showLoading('Preparing this copy…', 24 + attempt * 10);
+    // build 96 loop: name the slow party in plain words and count the tries, so a waiting viewer knows
+    // whether the hub is working the swarm or waiting on a silent host — and that fallbacks exist.
+    const detailText = String((d && d.detail) || '');
+    const why = /floor|swarm/i.test(detailText) ? 'the swarm is still feeding it'
+      : /no byte|cold|headers/i.test(detailText) ? 'nothing has arrived from this host yet' : '';
+    const pool = Number(d && d.copies) > 1 ? `, ${d.copies} other copies stand ready behind it` : '';
+    setStatus(`Preparing this copy — try ${attempt}${why ? ': ' + why : ''}${pool}`, 'wait');
+    showLoading(`Preparing this copy… (try ${attempt})`, Math.min(58, 24 + attempt * 10));
   }));
   function armBufferNote() {
     if (bufferNoteTimer) clearTimeout(bufferNoteTimer);

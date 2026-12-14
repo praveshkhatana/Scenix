@@ -952,7 +952,14 @@ export function createPlayer() {
             if (!backoffMs) backoffMs = seeded;
             const wait = backoffMs;
             backoffMs = Math.min(8000, backoffMs * 2);
-            bus.emit('preparing', { attempt: attempt + 1, retryAfterMs: wait, reason: e.body && e.body.error });
+            // build 96 loop: the waiting screen deserves the hub's own words, not a bare spinner — the
+            // detail sentence says WHO is slow (swarm vs host), copies counts the fallback pool.
+            bus.emit('preparing', {
+              attempt: attempt + 1, retryAfterMs: wait,
+              reason: e.body && e.body.error,
+              detail: e.body && e.body.detail,
+              copies: Array.isArray(e.body && e.body.copies) ? e.body.copies.length : 0,
+            });
             await new Promise((r) => setTimeout(r, wait));
             if (!isCurrent()) return null;
             continue;
