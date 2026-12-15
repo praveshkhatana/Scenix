@@ -33,7 +33,7 @@ const ICONS = {
   // one control.
   fullscreen: '<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>',
   fullscreenExit: '<path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/>',
-  // build 96 loop borrow from dx.bi's mini player: the film leaves the page but stays on screen. One
+  // build 96 loop borrow from the reference app's mini player: the film leaves the page but stays on screen. One
   // mark, one meaning — a frame with a smaller frame riding inside it.
   pip: '<rect x="2.5" y="4.5" width="19" height="15" rx="2.5"/><rect x="12.5" y="11" width="7" height="5.5" rx="1.4" fill="currentColor" stroke="none"/>',
   sliders: '<path d="M4 8h9M17 8h3M4 16h3M11 16h9"/><circle cx="15" cy="8" r="2"/><circle cx="9" cy="16" r="2"/>',

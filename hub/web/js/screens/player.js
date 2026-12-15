@@ -109,6 +109,9 @@ export function screen(ctx, identity) {
   // In the browser path the feature element is already on the page and only needs to be allowed to paint.
   // In the shell it was never appended at all; the transparent background is the whole contract.
   const player = createPlayer();
+  // A debug flag on the address hands the controller to the console: evidence scripts need to raise bus
+  // events by hand (a refusal over a moving picture) exactly as the real ones would, not guess at them.
+  if (/[?&]debug=1/.test(location.search)) window.__scenixPlayer = player;
   if (native) setSurfaceLive(true); else setFeatureVisible(true);
 
   /* ------------------------------------------------------------------ nodes */
@@ -322,7 +325,7 @@ export function screen(ctx, identity) {
     document.addEventListener('webkitbeginfullscreen', paintFullscreen);
     document.addEventListener('webkitendfullscreen', paintFullscreen);
   }
-  /* build 96 loop borrow from dx.bi's mini player: the film leaves the page but stays on screen. The
+  /* build 96 loop borrow from the reference app's mini player: the film leaves the page but stays on screen. The
      system's own picture-in-picture window carries the very same element — same decoder, same clock,
      same position — so nothing is handed over and nothing has to resume: bring the page back and the
      film is exactly where it was left. Where the browser cannot float a window (the native shell
@@ -641,7 +644,7 @@ export function screen(ctx, identity) {
      its own, and is removed when this screen is disposed. Touch never arms it. */
   const tip = el('div', { class: 'ply-tip', 'aria-hidden': 'true', hidden: true });
   document.body.appendChild(tip);
-  // Borrowed from dx.bi: the bubble answers with the picture under the cursor, not only its clock. A
+  // Borrowed from the reference app: the bubble answers with the picture under the cursor, not only its clock. A
   // hidden video element seeks the playing source in ten-second buckets and paints each landed frame
   // into the bubble's canvas; the main film never notices - this element keeps its own buffer - and
   // while the film itself waits on bytes everything stands down, because two streams opening at once
@@ -1014,6 +1017,9 @@ export function screen(ctx, identity) {
   /** One honest line, refreshed whenever the hub or the backend says something new. */
   function refreshStatus(extra = {}) {
     if (waitingForTap) return;
+    // A refusal that landed over a moving picture speaks in the status line and stays there: erasing it
+    // on the next tick would tell the viewer nothing about why the last copy went quiet.
+    if (errNote && !player.state().buffering) return setStatus(errNote, 'wait');
     const d = describePlayback(player, extra);
     // The buffer line is true and useful once; left up for the whole film it is a debug readout. A viewer
     // who has been watching for a moment does not need to be told the hub is holding bytes for them.
@@ -1533,14 +1539,19 @@ export function screen(ctx, identity) {
   const altsRow = el('div', { class: 'ply-alts' });
   altsRow.hidden = true;
   root.appendChild(altsRow);
-  offs.push(player.on('preparing', (d) => {
-    // The hub has the copy but has not put a byte on the wire yet. Keep the screen calm and say what
-    // is happening; the controller asks again by itself, so there is nothing for the viewer to press.
-    const attempt = Number(d && d.attempt) || 1;
-    const alts = (d && Array.isArray(d.alts)) ? d.alts : [];
+  let altChipStamp = '';
+  /* One painter for the alternative-copy chips, called by the preparing news and by the error path below:
+     a viewer who can hop between copies mid-spin must never lose that row because a card replaced it. */
+  function paintAltChips(alts) {
+    const list = Array.isArray(alts) ? alts.filter((a) => a && a.label) : [];
+    const stamp = list.map((a) => String(a.id || a.label)).join('|');
+    // Same copies offered again is not news: rebuilding identical buttons under a finger mid-tap would
+    // swallow the press. Repaint only when the offer actually changes.
+    if (stamp === altChipStamp && !altsRow.hidden) return;
+    altChipStamp = stamp;
     altsRow.replaceChildren();
     let shown = 0;
-    for (const a of alts) {
+    for (const a of list) {
       if (!a || !a.label) continue;
       const chipBtn = el('button', {
         class: 'btn ghost alt-chip', type: 'button',
@@ -1554,6 +1565,15 @@ export function screen(ctx, identity) {
     }
     altsRow.hidden = shown === 0;
     if (!altsRow.hidden) placeAboveBar(altsRow, 100);
+  }
+  offs.push(player.on('preparing', (d) => {
+    // The hub has the copy but has not put a byte on the wire yet. Keep the screen calm and say what
+    // is happening; the controller asks again by itself, so there is nothing for the viewer to press.
+    const attempt = Number(d && d.attempt) || 1;
+    // The chips name the copies standing behind this one. Over a living picture they are three identical
+    // quality labels floating over faces mid-film — the transport's Quality menu already lists every copy,
+    // so the row is restraint-free only when there is no picture to cover yet.
+    if (!livingPicture()) paintAltChips(d && d.alts);
     // build 96 loop: name the slow party in plain words and count the tries, so a waiting viewer knows
     // whether the hub is working the swarm or waiting on a silent host — and that fallbacks exist.
     const detailText = String((d && d.detail) || '');
@@ -1573,6 +1593,9 @@ export function screen(ctx, identity) {
     if (!playingSince) playingSince = Date.now();
     autoMoves = 0;
     altsRow.hidden = true;
+    altChipStamp = '';
+    // A fresh picture is news that supersedes any refusal note left over from before it arrived.
+    errNote = '';
     // Metadata arrived: whatever card was up described a copy that is now answering, so it comes down.
     closeErrorDialog();
     loadFill.style.width = '100%';
@@ -1697,6 +1720,18 @@ export function screen(ctx, identity) {
      ring while it is open. `errorDialog` remembers what is up so a second failure replaces it instead
      of stacking a second card on the first. */
   let errorDialog = null;
+  /* The honest line a refusal over a moving picture leaves behind. The status refresher runs on every
+     event and would erase it within a tick; this flag keeps it up while the picture lives and lets the
+     next real news (a hold, a new answer, a ready) take the line back. */
+  let errNote = '';
+  /* Whether the stage still carries a living picture. A refusal, a preparation round or a stall landing
+     over one must not bury it: those screens owe the viewer a line of news, not a centred card or a row
+     of copy chips over the faces. Cold starts owe neither restraint — there is no picture to protect. */
+  function livingPicture() {
+    const st = player.state();
+    return !!(st.frameReady || Number(st.videoWidth) > 0
+      || (st.playing && !st.buffering && Number(st.positionMs) > 400));
+  }
   /* The three cards that ask something over the picture close the same way: one card at a time, and a
      newer answer replaces whichever was up rather than stacking on it. */
   function closeStuckDialog() {
@@ -1720,6 +1755,8 @@ export function screen(ctx, identity) {
   offs.push(player.on('error', (e) => {
     waitingForTap = e?.code === 'autoplay';
     altsRow.hidden = true;
+    altChipStamp = '';
+    errNote = '';
     root.classList.toggle('awaiting-play', waitingForTap);
     // Whichever card was up described a situation this error replaces.
     closeStuckDialog();
@@ -1782,6 +1819,21 @@ export function screen(ctx, identity) {
         ? `This browser cannot draw ${codecName(cc) || String(cc).toUpperCase()} - asking the hub for another copy...`
         : 'That copy refused to play - asking the hub for another one...', 'wait');
       void player.giveUpOnCurrent();
+      return;
+    }
+    /* A refusal that arrives over a picture already moving must not bury it. The swarm can go quiet on
+       one copy while another keeps feeding this screen - a stall healed, a warm retry failed - and a scrim
+       with a centred card would then claim the film is gone when it plainly is not. Say it in the status
+       line instead, keep the alternative-copy chips as the way out, and let the transport stay unmasked.
+       Only a screen with no living picture yet owes the viewer the full blocking card. */
+    const pictureAlive = livingPicture();
+    if (pictureAlive) {
+      center.hidden = true;
+      errNote = waiting
+        ? 'One copy went quiet on the hub - your picture keeps running.'
+        : ((e && e.message) || 'The hub could not open it.') + ' - your picture keeps running.';
+      setStatus(errNote, 'wait');
+      paintAltChips(player.target && (player.target.alternatives || player.target.sources));
       return;
     }
     const box = el('div', {

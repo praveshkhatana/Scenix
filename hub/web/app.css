@@ -2073,8 +2073,8 @@ html[data-rail-mode="drawer"][data-rail="on"] .wl-collapse { display: none; }
 .ply-tip[hidden], .ply-behind[hidden], .ply-volflash[hidden], .ply-stallnote[hidden] { display: none !important; }
 
 /* The hover bubble: fixed to the viewport because it is portalled to the body, never takes a
-   pointer of its own, and names the time under a mouse or pen wherever it stands. Since the dx.bi
-   borrow it carries the picture of that moment above the clock, so the column reads frame first and
+   pointer of its own, and names the time under a mouse or pen wherever it stands. Since the reference
+   app's borrow it carries the picture of that moment above the clock, so the column reads frame first and
    numbers second; with no frame landed yet the canvas hides and the pill stays exactly as small as
    it was before. */
 .ply-tip {

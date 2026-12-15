@@ -128,7 +128,7 @@ export function initials(name) {
 
 /**
  * The print a release was struck from, read off its own filename: Remux, Blu-ray, WEB-DL, HDTV or CAM,
- * then the video codec the scene named, then the high dynamic range claim. Borrowed from dx.bi's stream
+ * then the video codec the scene named, then the high dynamic range claim. Borrowed from the reference app's stream
  * parser because the question it answers is the same one a viewer asks mid-menu: "is this the real thing
  * or a stretched copy?" A name that states nothing returns nothing - an absent tag stays absent rather
  * than becoming a guess, the same discipline every other stated field here keeps.

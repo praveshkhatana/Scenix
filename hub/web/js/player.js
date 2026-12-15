@@ -831,6 +831,12 @@ export function createPlayer() {
 
     on: bus.on,
 
+    /* The raw event door, beside the filtered one. Backends arrive through `gate`, which may answer a
+       refusal itself instead of forwarding it; evidence scripts and tests need the unfiltered door to raise
+       an event exactly as shaped, so a screen's reaction to a refusal can be proven without coaxing a real
+       stream into misbehaving. Product code should still read events, not invent them. */
+    emit: (name, data) => bus.emit(name, data),
+
     /* ---- negotiation: the hub picks (or re-picks) a copy for this backend ---- */
 
     async start(spec) {
