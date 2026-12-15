@@ -559,3 +559,22 @@ tag `v0.2-p81-84` pushed (branch `808268b..5a2f0c7`, `* [new tag]`). VERSION
 ### Notes
 - The ps5 pack's focused-hub template intends "owned bar leads, switcher gets its own slim row beneath" (home.js comment); the collision was never a design choice, which is why the fix touches focus rather than layout.
 - Search results fallback still appends a bare .bset.l (single watched chip); untouched by design.
+## RAIL-CHROME SWEEP: BLANK PROFILE DISC AND SQUARE SEARCH RING FIXED (2026-12-15, commit 336d74b, pushed)
+
+### The sweep that found it
+- A desktop chain run over the focused-hub Top 10 tab, the search route and Live TV produced three shots. Live TV and the Top 10 shelf read deliberate (rank numerals big and legible, chips selected-state working); two chrome defects showed on the rail-mode surfaces instead.
+- Defect one: the profile chip beside the wordmark was a featureless grey sphere on search and live while the home owned bar showed the drawn character face. Rect dumps proved the face div measured 0x0 on the rail chip: js/avatars.js paintSpec inserts an absolutely positioned SVG and hides the initial fallback, and the shell chip is `display: grid; place-content: center` whose tracks grow from content â€” with nothing in flow left, the percentage-sized `.a` resolved against a zero track. The visible sphere was only the button's own gradient background.
+- Defect two: the native search input drew the shared fine-pointer focus ring as a square white rectangle hugging the text area inside the round pill (web-shell.css `:where(input):focus-visible`), reading as a stray element rather than focus state.
+
+### Fixes
+- app.css base `.avatar-chip .a` now carries a fixed scaled box (`calc(44px * var(--s))`) instead of percentages; a fixed box cannot collapse under grid intrinsic sizing. The owned-bar pack rule keeps its explicit size override, so home is untouched.
+- The input stays ring-free (`.field-input:focus-visible { outline: none }`) and `.field.native:focus-within` takes the ring with the same `--ring-w` / `--focus-ring` tokens and offset every other focusable uses, so glow surrounds the whole pill.
+
+### Evidence
+- Desktop after deploy: rail chip face div 60x60 with the character art visible in pixels; search pill shows a rounded focus glow; [sw6-search2.png](../.ui-shots/sw6-search2.png).
+- Phone 390x844: docked profile chip shows the face and the search field glows as a pill; [sw6-phone-search.png](../.ui-shots/sw6-phone-search.png).
+- Sweep shots kept for reference: [sw6-t10.png](../.ui-shots/sw6-t10.png), [sw6-live.png](../.ui-shots/sw6-live.png).
+
+### Notes
+- Top 10 tab state confirmed prominent: big outlined numerals over ranked art, selected chip pill working; badge wrap from the previous round stacks facts cleanly under the numeral zone.
+- The grey-disc bug class (percentage size inside content-sized grid tracks after content removal) is worth remembering anywhere `place-content: center` grids host painted faces.
