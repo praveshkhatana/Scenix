@@ -2725,10 +2725,52 @@ function writeEntries(entries) {
   const tmp = ADDONS_FILE + '.tmp';
   fs.writeFileSync(tmp, JSON.stringify(entries, null, 2) + '\n');
   fs.renameSync(tmp, ADDONS_FILE);
+  /* Reinstalling a removed add-on lifts its tombstone in the same breath: one hook here covers every
+     path that adds or edits entries, so no installer can forget to clear the memory of the removal. */
+  const live = new Set((Array.isArray(entries) ? entries : []).map((e) => String((e && e.id) || '')));
+  const set = readTombstones();
+  let changed = false;
+  for (const id of [...set]) if (live.has(id)) { set.delete(id); changed = true; }
+  if (changed) writeTombstones();
 }
 
 function entries() {
   return readEntries() || [];
+}
+
+/* The list of add-ons that were installed once and then removed. Removal erases the entry from
+   data/addons.json, which also erases the difference between "never installed" and "installed and taken
+   away"; but the tile cache remembers WHICH add-ons carried every tile, so a removed id kept only in
+   memory would make each of its tiles look source-less — or worse, pass them the disabled gate below as
+   if the add-on could still speak. The tombstone keeps that distinction alive: a tile whose every carrier
+   is tombstoned or switched off is exactly as stale as the add-on would be if it were live, and putting
+   the add-on back lifts its tombstone (writeEntries clears it the moment an entry reappears). */
+const TOMBSTONES_FILE = process.env.ADDON_TOMBSTONES_FILE || path.join(DATA_DIR, 'addon-tombstones.json');
+let tombstones = null;
+function readTombstones() {
+  if (tombstones) return tombstones;
+  try {
+    const raw = JSON.parse(fs.readFileSync(TOMBSTONES_FILE, 'utf8'));
+    tombstones = new Set(Array.isArray(raw) ? raw : Array.isArray(raw.ids) ? raw.ids : []);
+  } catch (e) {
+    tombstones = new Set();
+  }
+  return tombstones;
+}
+function writeTombstones() {
+  fs.mkdirSync(path.dirname(TOMBSTONES_FILE), { recursive: true });
+  const tmp = TOMBSTONES_FILE + '.tmp';
+  fs.writeFileSync(tmp, JSON.stringify({ ids: [...readTombstones()] }, null, 2) + '\n');
+  fs.renameSync(tmp, TOMBSTONES_FILE);
+}
+function markRemoved(id) {
+  const key = String(id || '');
+  if (!key) return;
+  const set = readTombstones();
+  if (!set.has(key)) { set.add(key); writeTombstones(); }
+}
+function tombstoned() {
+  return [...readTombstones()];
 }
 
 /**
@@ -3101,6 +3143,9 @@ function remove(id) {
   const kept = all.filter((e) => e.id !== id);
   if (kept.length === all.length && !installed.has(id)) return false;
   writeEntries(kept);
+  // The entry is gone from disk now; remember that it existed once, or the tile cache will keep serving
+  // its titles forever with no way to tell they used to come from an add-on this household removed.
+  markRemoved(id);
   unmount(id);
   return true;
 }
@@ -3356,7 +3401,7 @@ async function discoverAddons({ query = '', limit = MAX_DISCOVER } = {}) {
 }
 
 module.exports = {
-  init, list, add, remove, setEnabled, byId, entries, resyncSeeds, seedAddons, clearCache,
+  init, list, add, remove, setEnabled, byId, entries, tombstoned, markRemoved, resyncSeeds, seedAddons, clearCache,
   pendingFor, episodeAddress, forgetStreams, shelfReport,
   // Which sources are refusing us right now. The play path asks for this so a shelf that answers empty
   // can say "the source that carries this title is not answering" instead of implying the title has no

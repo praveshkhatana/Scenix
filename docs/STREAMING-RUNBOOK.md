@@ -1,0 +1,152 @@
+# Scenix streaming runbook
+
+This document is the anchor for anyone (human or agent) touching playback, sources, add-ons or the
+player screens. Read it before changing any of those layers. Its purpose is simple: every past loop in
+this project came from re-learning the same machinery wrong, or from "fixing" one layer by breaking an
+invariant another layer depends on. If a change here contradicts a rule below, either the rule is stale
+(prove it with evidence and update this file in the same commit) or the change is wrong.
+
+## 1. The two players
+
+- Web/browser/phone: `hub/web/js/screens/player.js` (screen: transport, dialogs, chips, status line)
+  drives `hub/web/js/player.js` (core controller: negotiation, self-heal, event bus). The screen never
+  talks to the hub directly for playback; the core owns `/app/v1/play`, retries and source switching.
+- Android TV: `app/src/main/java/com/scenix/tv/PlayerActivity.kt` is a separate native implementation
+  (ExoPlayer plus its own warming retry budget). Fixes aimed at browser symptoms do not reach the TV and
+  vice versa. When a report says "on TV", gather TV-side evidence first; there is no adb on this machine
+  yet, so TV truth comes from hub logs and viewer photos until platform-tools are installed.
+
+The core controller exposes `emit(name, data)` beside `on(...)`: the raw event door. Backends arrive
+through an internal gate that may answer refusals itself; the raw door lets evidence scripts raise events
+exactly as shaped (`window.__scenixPlayer` under `?debug=1`). Product code should still read events, not
+invent them.
+
+## 2. One play press, end to end
+
+1. `ctx.play` (app.js) stores `state.session.pendingPlay` and navigates; the real press happens in
+   `screens/player.js` `start()`, which calls the core `_negotiate(api.play, spec)` with the session and
+   profile id. A press with no profile answers with default maturity rules: tier-3 content is dropped.
+2. Hub `POST /app/v1/play` (index.js): answer memos replay recent definitive seats; warming answers are
+   memoised for their `retryAfterMs`; a warm budget (30 s, four strikes) converts repeat warming into a
+   degraded seat instead of an endless spinner; a resume fallback re-asks at zero position when a saved
+   position cannot be honoured.
+3. The walk ranks candidates using engine holdings first (a copy the TorrServer already holds costs no
+   cold add), then probes, then read-ahead measurement through the cushion. Two skip rules exist, both
+   conditional on `queue.length > 1` so the last copy always gets its chance: `quietHostFor` (host stayed
+   silent recently, escalating 3 min per strike up to 15 min) and `readahead.slowFor` (host starved a
+   viewer minutes ago). Skipping is a demotion, never a verdict: nothing is deleted because a host was
+   quiet.
+4. Refusals and silences are different facts (index.js `isRefusal`): 401/403/404/410/451 mean asking again
+   in seconds finds the same wall; timeouts and dropped sockets may still wake. Only silence spends the
+   warming bargain.
+5. A healthy answer is a flat body (`url`, `headers`, `kind`, `infoHash`, `mode`, ...). There is no
+   `sources` array on the wire; alternatives travel as `alternatives` on warming/preparing events.
+
+## 3. Caches that outlive a request
+
+| Store | Where | Lifetime | Notes |
+| --- | --- | --- | --- |
+| answer memo | memory | ~45 s replay | Cleared by `invalidateCaches()` on any add-on/profile change |
+| warming memo + budget | memory | `retryAfterMs`, 30 s budget | Definitive answer clears both |
+| quietHost | memory | 3 min per strike, max 15 min | Host-level, escalates with repeats |
+| item cache ("tiles") | `data/item-cache.json` | capped rows, saves throttled 30 s | Every identity that reached a screen; rows carry `_addons` provenance; search reads it back as a fallback |
+| library | `data/library.json` | persistent | Identity index; no per-row provenance, so it cannot be filtered by add-on |
+| addon catalog cache | `data/addon-cache.json` | per add-on TTL | Unmounted on removal |
+| probe / engine / segcache | `data/probe-cache.json`, `data/engine-cache`, `data/segcache` | see code | Throughput and segment memories keyed by copy/hash |
+
+Rule: anything a household can switch (add-ons) must have a say over anything cached from it. Removal and
+disablement both silence an add-on; the tile cache honours that through tombstones (below).
+
+## 4. Add-on removal, disablement and tombstones
+
+- `data/addons.json` holds installed entries. Deleting an add-on removes its entry forever, which also
+  erases the difference between "never installed" and "installed and taken away".
+- Therefore removal writes a tombstone: `data/addon-tombstones.json`. Reinstalling lifts it inside
+  `writeEntries`, so no installer can forget.
+- At boot a reconciliation sweep seeds tombstones for carrier ids named by cached tiles but missing from
+  the installed list, so installs upgraded across this rule stop showing ghosts on the first query.
+- `pruneTileCache()` runs on removal and drops tiles whose every carrier is gone or disabled; the search
+  route applies the same gate at read time (disabled ids, tombstoned ids, and identity-prefix matches for
+  tiles without recorded carriers — an identity namespace like `xporn:` belongs to one add-on alone).
+- Consequence to remember: search results can contain identities no installed add-on produced (cached
+  tiles, community aggregates). That is deliberate offline resilience, not a leak — unless every carrier
+  is silent, which is exactly what the gate above enforces.
+
+## 5. Settled player-screen decisions (do not reopen without new evidence)
+
+- A refusal landing over a living picture (`livingPicture()`: frame ready, decoded width, or playing past
+  half a second) becomes a status line ending in "- your picture keeps running.", never a blocking card.
+  Only screens with no living picture owe the viewer a centred modal.
+- Alternative-copy chips (`paintAltChips`) paint only when there is no living picture: over faces mid-film
+  they are three identical quality labels floating over the film, and the transport Quality menu already
+  lists every copy. Identical offers are deduplicated by stamp so a finger mid-tap is not swallowed.
+- The honest status line survives the next refresh tick (`errNote`) and is superseded by ready, target or
+  the next error.
+- Autoplay refusals mount the start dialog (waiting-for-tap) and arm nothing else; non-autoplay errors get
+  at most two silent hops except codes 403 and no-source, which are properties of the copy, not of luck.
+- Buffering over a picture shows the corner chip and the stall tally; it does not replace the picture.
+
+## 6. Why the same source can work in the reference app and fail here
+
+The reference Stremio client fetches from the viewing device; this hub fetches server-side. Differences
+that are expected, not bugs:
+
+- Source IPs and reputation differ; some hosts rate-limit or refuse datacenter-like or tunnel addresses.
+- Request headers differ; a host rejecting the hub's user agent succeeds for a phone app.
+- Profile caps (quality ceiling, size, maturity) drop copies the reference app would happily play.
+- Quiet-host and starvation skips demote a source only while other copies stand; the last copy always runs.
+- Warming budget trades patience for honesty: after 30 s of warming the hub prefers a degraded live seat
+  over another spinner.
+
+Before declaring a source dead, reproduce with the hub's own fetch (curl from the box, or a play press and
+the `PLAY TIMING` / `PLAY PICK` log lines). "Marked dead" must always cite a concrete verdict from this
+machine, never a feeling.
+
+## 7. Evidence playbook
+
+- Hub log: `ssh nagraj@192.168.0.24 "tail -n 400 /home/nagraj/scenix/hub.log"`; useful markers:
+  `PLAY TIMING`, `PLAY PICK`, `SESS OPEN`, `SEGS`, `ITEM cache pruned`, `ADDON TOMBSTONE seeded`.
+- Static web files (`hub/web/**`) deploy by scp and go live immediately; `hub/index.js` and `hub/core/**`
+  need a restart: `pkill -f '^node index.js'` (anchor the pattern or you kill your own shell), then
+  `setsid nohup bash /home/nagraj/scenix/run-hub.sh < /dev/null > /dev/null 2>&1 &`.
+- Headless proof: `node scripts/webshot.mjs` from `D:\projects\Scenix-p81` only; kill any stale
+  remote-debugging-port 9223 chrome first; never two concurrent runs; `--step click:x,y` is a trusted
+  gesture (unlocks playback), `mouse:` only hovers; eval steps must be invoked IIFEs; coordinates only.
+  Playback recipe: wait 6000, set hash, wait 16000, `click:943,492` (modal Play pill), wait 9000.
+- Live channels (`norm:<id>` from `/app/v1/live/channels`) are the deterministic "picture is alive"
+  subject for tests; torrent/http films vary with swarm weather.
+- Locked PIN profiles do not restore from localStorage on boot; use `?profile=<id>` deep links or unlock
+  in the harness, or presses leave without a profile and tier-3 content is dropped by rule.
+
+## 8. Regression ledger (symptom, cause, fix)
+
+- Bottom-right bar overlapped the transport: layout collision; fixed with evidence in shots sw0x.
+- Spinner lied during first frame: buffering honesty shipped (stall tally, corner chip, measured notes).
+- Seeking from mid-film on healthy sources: behaviour corrected and closed with numbers (sw18-20).
+- Warming dialog stayed mounted over a playing picture (viewer report, adult title): errors were buried
+  the screen owed nothing once a picture lived; fixed by the living-picture branch (see section 5).
+- Three identical 720p chips floated over a playing film (viewer report, Gowok): preparing chips painted
+  over living pictures and only ready/error hid them; fixed by gating chips on `!livingPicture()`.
+- Removed add-on's titles kept appearing in search: tile cache had no memory of removals; fixed by
+  tombstones, boot reconciliation, prune-on-removal and the read-time gate (section 4).
+- Headless KK repro showed "dropped by rule": locked profile never restored, press carried no profile;
+  a harness trap, not a product bug — see section 7.
+- Adult JAV titles died with "its name is not ULT-058 - ...": the aggregator answered with one copy whose
+  only label was its house name ("FreeJav"), and the title guard read that silence as a claim about
+  another film. Fixed by the identity-confirmation grace: when the code carried by the pressed identity
+  (`freejav:123av:ult-058`) appears inside the pressed title, a house-named copy passes the name guards.
+  Proof: the `PLAY LABEL MISMATCH` line for those identities disappeared and the walk reached mint.
+- One host showing every symptom at once means the host, not the ladder: `h-gate.site` (the freejav add-on)
+  timed out repeatedly, answered zero streams for one identity while serving another, and finally returned
+  an HTML service page where a stream belonged ("a service page, not a stream"). When a single add-on
+  produces timeouts plus empties plus HTML bodies across consecutive presses, stop re-reading the walk and
+  probe the host directly (browser UA first: it rejects bare script agents with 403).
+
+## 9. House rules for changes here
+
+1. Change one layer at a time and prove it with evidence (log line, shot, or curl) before committing.
+2. Never call the reference app by its repository name anywhere in code, comments, commits or docs; it is
+   "the reference app" or "Stremio" when quoting protocol behaviour.
+3. No CJK glyphs in any file, comment or commit message.
+4. Every fix that closes a viewer report gets a ledger row in section 8 in the same commit.
+5. If a rule in section 5 or 6 feels wrong, write the contradicting evidence here first, then change code.

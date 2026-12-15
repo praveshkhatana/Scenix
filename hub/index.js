@@ -908,6 +908,28 @@ const itemCache = new Map();
   }
 })();
 
+/* One-time reconciliation for installs upgraded across the tombstone rule: add-ons removed before this
+   code existed left tiles behind with no memory of the removal. Every carrier id the tile cache names
+   that the installed list does not know is an add-on this household took away; seed its tombstone once so
+   the ghosts stop speaking through search on the very first query after the upgrade. */
+(function reconcileTombstonesOnce() {
+  try {
+    const known = new Set(((addons.entries && addons.entries()) || []).map((e) => String(e.id)));
+    const seen = new Set();
+    for (const it of itemCache.values()) {
+      for (const id of Array.isArray(it && it._addons) ? it._addons : []) {
+        const key = String(id || '');
+        if (!key || known.has(key) || seen.has(key)) continue;
+        seen.add(key);
+        log('ADDON TOMBSTONE seeded', key, 'carrier of cached tiles, no longer installed');
+        addons.markRemoved(key);
+      }
+    }
+  } catch (e) {
+    log('ADDON TOMBSTONE RECONCILE FAILED', String((e && e.message) || e));
+  }
+})();
+
 // Same rule as the add-on cache: this file is a restart convenience, not a live object, and a
 // synchronously stringified write after every row froze the event loop mid-request. At most one save
 // per ITEM_SAVE_MIN_MS, never while another is in flight, and skipped entirely when nothing changed.
@@ -927,6 +949,42 @@ function scheduleItemCacheSave() {
 async function fsWriteChunk(fd, chunk) {
   await new Promise((resolve, reject) => fs.write(fd, chunk, (e) => e ? reject(e) : resolve()));
   await new Promise((resolve) => setImmediate(resolve));
+}
+
+/* Removal must not leave tiles behind forever. A tile remembers which add-ons carried it; when every one
+   of them is switched off OR removed, the tile is exactly as stale as those add-ons would be live, and
+   keeping it means search keeps answering with titles whose only source the household took away. Tiles
+   without a recorded source keep their place — they were never switchable in the first place — and so do
+   rows still carried by somebody living. This runs on removal; the read path in /search filters the same
+   way for tiles that predate the rule, so an install upgraded mid-life stops showing ghosts too. */
+function deadAddonIds() {
+  const dead = new Set(((addons.entries && addons.entries()) || [])
+    .filter((e) => e && e.enabled === false).map((e) => String(e.id)));
+  for (const id of (addons.tombstoned ? addons.tombstoned() : [])) dead.add(String(id));
+  return dead;
+}
+function pruneTileCache() {
+  const dead = deadAddonIds();
+  let dropped = 0;
+  for (const [key, it] of [...itemCache.entries()]) {
+    const srcs = Array.isArray(it && it._addons) ? it._addons : [];
+    if (srcs.length && srcs.every((id) => dead.has(String(id)))) { itemCache.delete(key); dropped++; }
+  }
+  if (dropped) {
+    scheduleItemCacheSave();
+    log('ITEM cache pruned', dropped, 'tiles whose every add-on is gone or disabled');
+  }
+  return dropped;
+}
+/* An identity namespace belongs to one add-on: `xporn:xp_abc` can only have come from `xporn`. A tile
+   with no recorded carriers has nothing else to judge it by, so its prefix IS the provenance check. */
+function ghostIdentity(identity, dead) {
+  const id = String(identity || '');
+  for (const g of dead) {
+    if (!g) continue;
+    if (id === g || id.startsWith(g + ':')) return true;
+  }
+  return false;
 }
 
 async function persistItemCache() {
@@ -3620,6 +3678,18 @@ function nameIsntTheTitle(label, title) {
   return labelNamesARelease(label, title) || labelNamesOtherTitle(label, title);
 }
 
+/* The page was opened on one catalogue entry and its own code sits inside the title the viewer pressed
+   (`freejav:123av:ult-058` under "ULT-058 - Teen Hunting Vol.06"). An aggregator that answers with only
+   its house name ("FreeJav") has said nothing at all about the film; a bare service word is silence, not
+   a claim, and silence must not read as contradiction. The code carried by the pressed identity IS the
+   confirmation left, so a copy bearing it passes the name guards even when its own label says nothing. */
+function identityConfirmsTitle(identity, title) {
+  const parts = String(identity || '').split(':');
+  const code = (parts[parts.length - 1] || '').toLowerCase();
+  if (code.length < 4) return false;
+  return String(title || '').toLowerCase().includes(code);
+}
+
 /**
  * The season/episode a file name states, or null. A season pack or an aggregator that answers the
  * wrong episode is the other way a "play S01E01" turns into a different programme; unlike a release
@@ -5540,6 +5610,9 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
       : wanted.label && labelOf(cand) === wanted.label);
     const release = releaseLabelOf(cand);
     if (!named && !liveChannel) {
+      // A code the pressed identity carries and the title repeats is proof enough for the name guards:
+      // the house-named copy of exactly this catalogue entry cannot be another film.
+      const confirms = identityConfirmsTitle(identity, kept.title);
       if (labelNamesOtherTitle(release, kept.title)) {
         tried.push(labelOf(cand) + ': its name is another title');
         log('PLAY WRONG TITLE', identity, labelOf(cand), kept.title);
@@ -5550,7 +5623,7 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
         log('PLAY WRONG EPISODE', identity, labelOf(cand), ep ? ('S' + ep.season + 'E' + ep.episode) : '?');
         continue;
       }
-      if (!statesTheEpisode(release, ep) && nameIsntTheTitle(release, kept.title)) {
+      if (!confirms && !statesTheEpisode(release, ep) && nameIsntTheTitle(release, kept.title)) {
         tried.push(labelOf(cand) + ': its name is not ' + (kept.title || 'this title'));
         log('PLAY LABEL MISMATCH', identity, labelOf(cand), kept.title);
         continue;
@@ -5564,7 +5637,9 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
       // diagnosis: one aggregator whose mint endpoint is failing looks nothing like a dead internet.
       tried.push(labelOf(cand) + ': no play target from ' + addon.id);
       if (hlsKey && !explicit) rememberHlsFailure(hlsKey, 'no play target from ' + addon.id);
-      log('PLAY NO TARGET', identity, addon.id, labelOf(cand));
+      log('PLAY NO TARGET', identity, addon.id, labelOf(cand),
+        'copyKeys=' + Object.keys(cand || {}).slice(0, 12).join(','),
+        'mintKeys=' + Object.keys(o || {}).slice(0, 8).join(','));
       continue;
     }
     // The two label tests. A copy whose own name is another release is the most common way a free
@@ -5578,8 +5653,11 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
     // the right episode under a house name, so it is not treated as another film. A label that claims a
     // different title in parentheses still is.
     const rightEpisode = !liveChannel && statesTheEpisode(release, ep);
+    // Same silence rule as the pre-mint guards: a house-named copy of an identity whose code the title
+    // repeats has not claimed another film, so it is not mislabeled and must not be refused or demoted.
+    const confirmedByIdentity = identityConfirmsTitle(identity, kept.title);
     const mislabeled = liveChannel ? false
-      : (rightEpisode ? false : nameIsntTheTitle(release, kept.title));
+      : (rightEpisode || confirmedByIdentity) ? false : nameIsntTheTitle(release, kept.title);
     // A person who named this copy in the Quality menu outranks an odd release name: providers
     // mislabel real copies, and the better-quality one is often exactly the odd-named file. That
     // grace does NOT extend to a copy whose own name (or SxxEyy) is a different programme: an
@@ -9237,8 +9315,9 @@ async function handle(req, res) {
         // WHICH addons carried it, and when every one of them is disabled the memory is exactly as stale
         // as the addon would have been live. Items without a recorded source (native providers, catalog
         // merges) keep their place — they were never switchable in the first place.
-        const offIds = new Set(((addons.entries && addons.entries()) || [])
-          .filter((e) => e && e.enabled === false).map((e) => String(e.id)));
+        // Disabled AND removed add-ons are both silent now: a tile carried only by either is exactly as
+        // stale as the add-on would be live, and search must not speak for them through the cache.
+        const offIds = deadAddonIds();
         const seenIds = new Set(candidates.map((c) => c && c.identity));
         for (const it of itemCache.values()) {
           const title = String((it && it.title) || '').toLowerCase();
@@ -9247,6 +9326,8 @@ async function handle(req, res) {
           if (seenIds.has(it.identity)) continue;
           const srcs = Array.isArray(it._addons) ? it._addons : [];
           if (srcs.length && srcs.every((id) => offIds.has(String(id)))) continue;
+          // No recorded carriers: the identity prefix still names an add-on this household removed.
+          if (!srcs.length && ghostIdentity(it.identity, offIds)) continue;
           seenIds.add(it.identity);
           candidates.push(it);
         }
@@ -9961,6 +10042,9 @@ async function handle(req, res) {
       if (rejectPreviewSourceMutation(res)) return;
       if (!requireAdminSession(req, res)) return;
       const ok = addons.remove(m[1]);
+      // Tiles carried only by this add-on go with it: search reads them back out of the tile cache, and
+      // a removal that leaves them behind answers queries with titles nothing can play anymore.
+      if (ok) pruneTileCache();
       invalidateCaches();
       return ok
         ? send(res, 200, { ok: true, removed: m[1], addons: await addons.list() })
