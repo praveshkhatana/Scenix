@@ -873,6 +873,11 @@
   .plive { font-size: max(11.5px, calc(13px * var(--s))); }
   .settings-pane .li .lv { font-size: clamp(13px, var(--t-li-meta), 19px); }
   .settings-pane .li .note { font-size: clamp(13px, var(--t-meta), 19px); }
+  /* The first-run panel keeps its television-scale headline on large screens, but on a hand-sized
+     viewport the headline plus paragraph alone push the action row past two folds of scrolling; compressing
+     both keeps the way out of an empty hub visible without moving anything else. */
+  .firstrun h1 { font-size: max(30px, calc(40px * var(--s))); }
+  .firstrun > p { font-size: max(15px, calc(18px * var(--s))); }
 }
 
 /* ── text entry on a touchscreen ────────────────────────────────────────────────────────────────────────

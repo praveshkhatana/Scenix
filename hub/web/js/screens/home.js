@@ -764,14 +764,17 @@ export function screen(ctx) {
           ? 'The hub is answering and your profile is set. What is missing is a source that is on: a fresh Scenix ships with a legal public-domain film shelf and Local Files, and you can install an add-on for more.'
           : 'The hub is answering and your profile is set, but it has nothing to show yet. Whoever runs this hub adds the content.',
       }),
+      /* Actions ride above the numbered steps, not under them: on a 1080p viewport with the degradation
+         banner showing, the headline plus two step cards already reach the fold, and a first-run visitor
+         must not have to discover that the way out of this screen lives below it. */
+      el('div', { class: 'bb-btns' },
+        canFix ? el('button', { class: 'btn white big', type: 'button', onclick: () => ctx.navigate('settings') }, 'Set up the hub') : null,
+        caps.search ? el('button', { class: 'btn ghost big', type: 'button', onclick: () => ctx.navigate('search') }, 'Search anyway') : null),
       el('div', { class: 'fr-steps' },
         ...steps.map((s, i) => el('div', { class: 'fr-step' },
           el('i', { text: String(i + 1) }),
           el('div', {}, el('b', { text: s[0] }), el('span', { text: s[1] })))))
-      ,
-      el('div', { class: 'bb-btns' },
-        canFix ? el('button', { class: 'btn white big', type: 'button', onclick: () => ctx.navigate('settings') }, 'Set up the hub') : null,
-        caps.search ? el('button', { class: 'btn ghost big', type: 'button', onclick: () => ctx.navigate('search') }, 'Search anyway') : null));
+    );
     for (const b of box.querySelectorAll('.btn')) focus.focusable(b);
     return box;
   }
