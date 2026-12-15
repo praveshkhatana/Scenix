@@ -30,7 +30,8 @@ import { icon } from '/ui/js/icons.js';
 import { api, streamUrl } from '/ui/js/api.js';
 import { createPlayer, describePlayback } from '/ui/js/player.js';
 import { session, hasNativePlayer, effectivePrefs } from '/ui/js/state.js';
-import { clock, langName, qualityWord, codecName, episodeLabel, maturityLabel, size as fmtSize } from '/ui/js/format.js';
+import { clock, langName, qualityWord, codecName, episodeLabel, maturityLabel, size as fmtSize,
+  releasePrints, releaseLooksStretched } from '/ui/js/format.js';
 import { token, px } from '/ui/js/theme.js';
 import { setFeatureVisible, setSurfaceLive } from '/ui/js/video.js';
 import { pushHandler, popHandler } from '/ui/js/input.js';
@@ -1305,7 +1306,15 @@ export function screen(ctx, identity) {
         // Dead or empty marks from the hub, when it sends them: the copy stays selectable, dimmed and
         // named. Absent marks say nothing - silence is not a verdict.
         const dead = s.dead === true || s.empty === true;
-        const bits = [s.provider, s.quality && qualityWord(s.quality), s.sizeBytes ? fmtSize(s.sizeBytes) : null,
+        // What the filename itself vouches for - the print it was struck from, the codec the scene named,
+        // the HDR claim - so this row answers "real copy or stretched copy" before anyone commits to
+        // opening it. Stated names only: a source that says nothing adds nothing. The label is the menu's
+        // own word for the copy; the raw stream name behind it carries the scene text when present.
+        const printSource = s.label || s.name || s.title || '';
+        const prints = releasePrints(printSource);
+        const bits = [s.provider, s.quality && qualityWord(s.quality), ...prints,
+          s.sizeBytes ? fmtSize(s.sizeBytes) : null,
+          releaseLooksStretched(printSource) ? 'sharpness looks interpolated' : null,
           s.mislabeled === true ? 'may be a different title' : null,
           bad ? 'stalled here before' : null, dead ? 'not answering' : null].filter(Boolean);
         // The swarm count is its own coloured fragment: the match green on a well-shared copy, the

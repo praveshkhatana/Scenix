@@ -125,3 +125,32 @@ export function initials(name) {
   const parts = s.split(/\s+/);
   return (parts.length > 1 ? parts[0][0] + parts[1][0] : s.slice(0, 1)).toUpperCase();
 }
+
+/**
+ * The print a release was struck from, read off its own filename: Remux, Blu-ray, WEB-DL, HDTV or CAM,
+ * then the video codec the scene named, then the high dynamic range claim. Borrowed from dx.bi's stream
+ * parser because the question it answers is the same one a viewer asks mid-menu: "is this the real thing
+ * or a stretched copy?" A name that states nothing returns nothing - an absent tag stays absent rather
+ * than becoming a guess, the same discipline every other stated field here keeps.
+ */
+export function releasePrints(text) {
+  const t = String(text || '');
+  const out = [];
+  if (/\bremux\b/i.test(t)) out.push('Remux');
+  else if (/\bblu[ .-]?ray\b|\bbdrip\b|\bbrrip\b|\bbdremux\b|\bbd(25|50)\b/i.test(t)) out.push('Blu-ray');
+  else if (/\bweb-(dl|rip)\b|\bweb(dl|rip)\b/i.test(t)) out.push('WEB-DL');
+  else if (/\bhdtv\b/i.test(t)) out.push('HDTV');
+  else if (/\b(hdcam|camrip|telesync|hdts)\b|\bcam\b/i.test(t)) out.push('CAM');
+  if (/\b(x265|h\.?265|hevc)\b/i.test(t)) out.push('HEVC');
+  else if (/\bav1\b/i.test(t)) out.push('AV1');
+  else if (/\b(x264|h\.?264|avc)\b/i.test(t)) out.push('H.264');
+  if (/\bdolby[ .-]?vision\b|\bdovi\b|\bdv\b/i.test(t)) out.push('Dolby Vision');
+  else if (/\bhdr(10+)?\b/i.test(t)) out.push('HDR');
+  return out;
+}
+
+/** The honest note for copies whose sharpness was bought with interpolation: a stretched or frame-doubled
+ *  print claims a quality it never had, and the menu should say so before the viewer blames the stream. */
+export function releaseLooksStretched(text) {
+  return /\b(ai[ ._-]?upscal\w*|upscal\w*|\d{3}\s*fps|hfr|3d|h?sbs)\b/i.test(String(text || ''));
+}

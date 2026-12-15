@@ -631,3 +631,13 @@ tag `v0.2-p81-84` pushed (branch `808268b..5a2f0c7`, `* [new tag]`). VERSION
 
 ### Everything else held
 - Phone settings and the player chrome came back unchanged and deliberate from the previous rounds' work; no regression appeared from the desktop fixes shipped in rounds 7 through 9.
+## THE QUALITY SHEET NOW NAMES WHAT EACH COPY IS STRUCK FROM (2026-12-15, round 11)
+
+### A viewer choosing between copies had no way to tell a real print from a stretched one
+- The Quality list stated provider, resolution word, size, swarm count and health marks, but nothing about the print itself: two copies both reading "1080p" can be a Blu-ray remux and an upscaled 60fps web capture, and until now the sheet let them look identical ([sw11-quality4.png](../.ui-shots/sw11-quality4.png)).
+- Borrowed dx.bi's stream-parser idea and added two stated-only helpers to the shared formatter: `releasePrints` reads the source print (Remux, Blu-ray, WEB-DL, HDTV, CAM), the video codec and the HDR claim off a release's own name, and `releaseLooksStretched` flags upscaled, frame-doubled or 3D copies whose sharpness was bought with interpolation. The Quality row now places those fragments between the resolution word and the size, ahead of the mislabel and health notes.
+- Verified two ways. A seven-case node harness over sample release names proves the parser: Blu-ray x264 reads ["Blu-ray","H.264"], a WEB-DL HEVC Dolby Vision file reads ["WEB-DL","HEVC","Dolby Vision"], cam and HDTV read themselves, and a plain adaptive name returns nothing at all rather than a guess. The first draft of the Blu-ray test failed - the regex wanted "bluray" and scene names say "BluRay" - which is exactly why the harness exists.
+- Live audit on tonight's flaky-addon box found every offered copy minted by the hub itself with no print token in its name, so the sheet text stayed unchanged there: absence of a tag is the honest answer when nothing states one, and the same discipline the rest of these fields keep. Two operational notes joined the journal from this round: the quality menu opened before the engine finishes holding copies shows only the hub-choice row, because sources land asynchronously tens of seconds after loadstart; and the start dialog paints over the sheet centre, so pixel proofs of the sheet need playback already running.
+
+### No regression elsewhere
+- The player bar, subtitles and audio sheets kept their previous rendering; the change is additive fragments inside one row builder.
