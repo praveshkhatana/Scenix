@@ -527,3 +527,17 @@ tag `v0.2-p81-84` pushed (branch `808268b..5a2f0c7`, `* [new tag]`). VERSION
 
 ### One deliberate-looking fix shipped
 - The touch audio chip capped its current-track readout at 62 px, which printed "SoundH..." for the mix name SoundHandler on a 390 px screen whose chip rows wrap into slack anyway. Cap rises to 120 px inside the pointer-coarse query only (player-touch.css); portrait re-shot shows the name whole and landscape keeps its single row with the clock line unmoved (fs chip slid 23 px right, times rect identical).
+## SEEK-FROM-MID VERIFIED END TO END; LOADING COLUMN NO LONGER PRINTS THROUGH THE BAR (2026-12-15, commit 7df6060, pushed)
+
+### The seek contract holds on a healthy source, both viewports
+- Recorder timeline (.ui-shots/srun.ps1, now parameterised -W/-H/-Touch): tap at 60 percent of the track moves hub clock and ghost bubble to 1:24:48 on the same tick; the remux copy reports duration 7.08 s and a single seekable position (the proxied-copy shape player.js documents), so the controller re-opens the stream at the offset; waiting -> canplay -> playing inside 0.78 s on phone and ~1.0 s on desktop with one honest underrun stall after resume ("Buffering slowly - 45/48 people sharing this copy"); element clock resumes 0.9 -> 5.4 s without snapping back; the picture after landing is mid-film content, not the opening certificate frame, so the jump is visual as well as numeric.
+- Evidence pixels: sk-desk3-mid.png, sk-phonep-mid.png in .ui-shots/; rect dump in skdesk3.txt / skph.txt.
+
+### The one defect the probe caught, and its fix
+- .ply-center uses place-content:center over inset 0. On a first frame that is clean because the chrome is hidden; on a mid-playback seek the bottom bar stays revealed and the loading column's "Buffering..." text landed across the seek track while its fill sat beside the title row (sk-desk2-mid.png shows the collision verbatim).
+- app.css now anchors the column above a revealed bar: `.player:has(.ply-bottom:not(.hide)) .ply-center:has(> .ply-loadbar)` switches to align-content:start with 12vh padding-top. Failure cards are .ply-panel children and keep true centre; first-frame covers keep centring because the selector requires the bar to be visible. Rect proof at seek+0.7 s: loadtext y 350 vs titleRow y 506 = 124 px gap desktop; portrait re-shot deliberate with the last picture still behind the cover.
+- Tooling: scripts/webshot.mjs eval ceiling raised 300 -> 4000 chars; truncated JSON hid the event timeline twice before the raise exposed it.
+
+### Notes for future rounds
+- Double loadstart pair observed on the phone seek (waiting/loadstart twice 58 ms apart); harmless at this size but worth a look if resume latency ever regresses.
+- The black desktop mid-frame in sk-desk2 was scene darkness plus cleared surface ambiguity; sk-desk3/sk-phonep show retained or new frames, so no frame-retention work is owed unless a future probe reproduces a truly black gap longer than the resume window.
