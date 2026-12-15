@@ -64,8 +64,16 @@ export function screen(ctx, identity) {
   // the hand-over. The element itself stays connected — js/video.js reuses it — and whatever this
   // screen negotiates next simply takes over the same nodes. The picture comes home with the viewer:
   // a film that was riding in the corner plays on the page again, not twice over.
+  /* build 96 loop follow-up: the hand-over also carries the playhead. The element kept the film's own
+     clock alive through the whole ride — every second that advanced in the corner is in it — while the
+     hub's progress store only knows what the last screen managed to post, and masks entries entirely for
+     a profile whose maturity rule hides the title. So the next screen reads the clock off the element
+     itself before negotiating, and aims the new copy at exactly where the floating window left it. */
+  let consumedParkMs = null;
   if (parkedTeardown) {
     const release = parkedTeardown; parkedTeardown = null; release();
+    const held = document.querySelector('#video-host video');
+    if (held && held.currentTime > 0) consumedParkMs = Math.round(held.currentTime * 1000);
     if (document.pictureInPictureElement && document.exitPictureInPicture) {
       void document.exitPictureInPicture().catch(() => {});
     }
@@ -2033,7 +2041,7 @@ export function screen(ctx, identity) {
     type: spec.type,
     season: spec.season,
     episode: spec.episode,
-    positionMs: spec.positionMs,
+    positionMs: spec.positionMs != null ? spec.positionMs : consumedParkMs,
     title: spec.title,
   }).then((target) => {
     if (!target) return;
