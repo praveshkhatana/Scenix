@@ -695,8 +695,13 @@ class VideoBackend {
     return out;
   }
 
-  dispose() {
+  dispose({ keepStream = false } = {}) {
     clearInterval(this.tick);
+    /* build 96 loop: a parked film — one riding in the system's picture-in-picture window while the page
+       goes back to browsing — keeps its address, its buffer and its clock inside the element. Everything
+       else about disposal still happens; only the parts that would pull the stream out of the element are
+       held back, so the next screen can adopt the very nodes instead of building new ones. */
+    if (keepStream) return;
     this.stop();
     if (this.div.parentNode) this.div.parentNode.removeChild(this.div);
   }
@@ -1284,13 +1289,16 @@ export function createPlayer() {
       if (relaunchTimer) { clearTimeout(relaunchTimer); relaunchTimer = null; }
       backend.stop();
     },
-    dispose() {
+    dispose(opts) {
       disposed = true;
       if (relaunchTimer) { clearTimeout(relaunchTimer); relaunchTimer = null; }
       if (stallWatch) clearInterval(stallWatch);
       stallWatch = null;
-      backend.stop();
-      if (backend.dispose) backend.dispose();
+      // keepStream belongs to the picture-in-picture park: the controller lets go of its screen, but the
+      // element keeps carrying the film for the floating window (see js/screens/player.js).
+      const keepStream = !!(opts && opts.keepStream);
+      if (!keepStream) backend.stop();
+      if (backend.dispose) backend.dispose(opts);
     },
   };
 

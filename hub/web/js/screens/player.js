@@ -50,7 +50,26 @@ const NEXT_WINDOW = 7000;       // spec B: the next-episode card appears in the 
    on the flag pulled it down the moment it appeared. */
 const STUCK_RESUME_MS = 1000;
 
+/* build 96 loop: one parked film at a time. When a player screen is disposed while its picture rides in
+   the system's picture-in-picture window, the parts of the teardown that would pull the stream out of
+   the element are held back here instead — timers, listeners, and the promise that the resume point
+   keeps following the parked playhead. The next player screen consumes it before building anything;
+   closing the floating window ends the ride the same way Back would. One entry, because js/video.js
+   owns exactly one feature element: a second park would have nowhere to put its film. */
+let parkedTeardown = null;
+
 export function screen(ctx, identity) {
+  // A film parked by the last player screen (its picture left into the floating window) hands its
+  // element over to this screen: release the held teardown first so no timer of the old screen outlives
+  // the hand-over. The element itself stays connected — js/video.js reuses it — and whatever this
+  // screen negotiates next simply takes over the same nodes. The picture comes home with the viewer:
+  // a film that was riding in the corner plays on the page again, not twice over.
+  if (parkedTeardown) {
+    const release = parkedTeardown; parkedTeardown = null; release();
+    if (document.pictureInPictureElement && document.exitPictureInPicture) {
+      void document.exitPictureInPicture().catch(() => {});
+    }
+  }
   const spec = session.pendingPlay?.identity === identity ? { ...session.pendingPlay } : { identity };
   const profile = session.profile?.id;
   const isTubeClip = /^yt:[A-Za-z0-9_-]{11}$/.test(identity);
@@ -294,6 +313,43 @@ export function screen(ctx, identity) {
     document.addEventListener('webkitbeginfullscreen', paintFullscreen);
     document.addEventListener('webkitendfullscreen', paintFullscreen);
   }
+  /* build 96 loop borrow from dx.bi's mini player: the film leaves the page but stays on screen. The
+     system's own picture-in-picture window carries the very same element — same decoder, same clock,
+     same position — so nothing is handed over and nothing has to resume: bring the page back and the
+     film is exactly where it was left. Where the browser cannot float a window (the native shell
+     decodes outside the page; an old browser has no API at all) the button is not offered, because an
+     affordance that does nothing is worse than no affordance. */
+  const pipActive = () => !!(document.pictureInPictureElement || document.webkitPictureInPictureElement);
+  const canPip = !native && typeof HTMLVideoElement !== 'undefined'
+    && typeof HTMLVideoElement.prototype.requestPictureInPicture === 'function'
+    && document.pictureInPictureEnabled !== false;
+  async function togglePip() {
+    const v = fsVideo();
+    if (!v) return;
+    try {
+      if (pipActive()) await document.exitPictureInPicture();
+      else await v.requestPictureInPicture();
+    } catch (e) {
+      // The two honest refusals: the press was not counted as a gesture, or the film has not drawn its
+      // first metadata yet. Both disappear on the next press once the picture exists.
+      setStatus('Picture-in-picture could not open — press again once the picture appears', null);
+    }
+  }
+  const btnPip = canPip ? tool('pip', 'Picture-in-picture', () => { void togglePip(); }) : null;
+  function paintPip() {
+    if (!btnPip) return;
+    const on = pipActive();
+    const txt = on ? 'Leave picture-in-picture' : 'Picture-in-picture';
+    const lbl = btnPip.querySelector('span');
+    if (lbl) lbl.textContent = txt;
+    btnPip.title = txt;
+    btnPip.setAttribute('aria-label', txt);
+    btnPip.classList.toggle('on', on);
+  }
+  if (btnPip) {
+    document.addEventListener('enterpictureinpicture', paintPip);
+    document.addEventListener('leavepictureinpicture', paintPip);
+  }
   /* Turning the phone sideways projects the player by itself, and turning it back stands the page down
      again - but only while we were the ones who rotated it, so a manual Exit sticks. */
   const landscapeQuery = !native && typeof window.matchMedia === 'function'
@@ -461,16 +517,24 @@ export function screen(ctx, identity) {
     control.dataset.control = key;
     transport.appendChild(control);
     // The browser's fullscreen button rides with the picture control, where the native row keeps its
-    // picture affordance.
+    // picture affordance. The picture-in-picture seat belongs to the same family of projections.
     if (key === 'PICTURE_SIZE' && btnFullscreen && !btnFullscreen.isConnected) {
       btnFullscreen.dataset.control = 'FULLSCREEN';
       transport.appendChild(btnFullscreen);
+      if (btnPip && !btnPip.isConnected) {
+        btnPip.dataset.control = 'PIP';
+        transport.appendChild(btnPip);
+      }
     }
   }
   // A theme row without a picture slot still gets the button: the row simply ends with it.
   if (btnFullscreen && !btnFullscreen.isConnected) {
     btnFullscreen.dataset.control = 'FULLSCREEN';
     transport.appendChild(btnFullscreen);
+  }
+  if (btnPip && !btnPip.isConnected) {
+    btnPip.dataset.control = 'PIP';
+    transport.appendChild(btnPip);
   }
   const bar = el('div', { class: 'ply-bar' }, liveMark, times, hintLine,
     el('div', { class: 'ply-controls' }, transport, clockLine));
@@ -1722,6 +1786,9 @@ export function screen(ctx, identity) {
       ['Left / Right', 'seek; holding keeps seeking'],
       ['Up / Down', 'volume'],
       ['F', 'fullscreen'],
+      // The picture-in-picture row exists only where the button does — the card lists what this player
+      // answers, not what a player somewhere else might.
+      ...(canPip ? [['P', 'picture-in-picture']] : []),
       ['M', 'mute'],
       ['0 - 9', 'jump to a tenth of the film'],
       ['Escape', 'back out'],
@@ -1835,6 +1902,9 @@ export function screen(ctx, identity) {
         if (fsActive()) exitFullscreen(); else enterFullscreen();
         return true;
       }
+      // build 96 loop: p lifts the picture off the page into the system's floating window, and p again
+      // brings it back — the same one-key promise fullscreen keeps with f.
+      if ((key === 'p' || key === 'P') && canPip) { void togglePip(); return true; }
       if (key === 'm' || key === 'M') {
         const vol = player.volume();
         if (!vol) return false;
@@ -2052,7 +2122,13 @@ export function screen(ctx, identity) {
   });
   root.__dispose = () => {
     clearTimeout(idle);
-    clearInterval(post);
+    /* build 96 loop: while the picture rides in the system's picture-in-picture window, leaving the
+       player must not kill the film. Everything below still runs; only the parts that would pull the
+       stream out of the element are held back, and the held teardown waits in `parkedTeardown` until
+       the next player screen mounts — or until the viewer closes the floating window, which ends the
+       ride the same way Back would. */
+    const keepStreaming = !native && pipActive();
+    if (!keepStreaming) clearInterval(post);
     document.removeEventListener('visibilitychange', onVisibility);
     window.removeEventListener('pagehide', flushProgress);
     // Leaving mid-film is exactly when the next screen needs to know where the film was. The native player
@@ -2074,14 +2150,39 @@ export function screen(ctx, identity) {
       document.removeEventListener('webkitbeginfullscreen', paintFullscreen);
       document.removeEventListener('webkitendfullscreen', paintFullscreen);
     }
+    if (btnPip) {
+      document.removeEventListener('enterpictureinpicture', paintPip);
+      document.removeEventListener('leavepictureinpicture', paintPip);
+    }
     if (landscapeQuery) landscapeQuery.removeEventListener('change', onOrientation);
     rotatedByUs = false;
     // Leaving the player leaves fullscreen with it: the next screen is browsed, not projected.
     if ((document.fullscreenElement === document.body || document.webkitFullscreenElement) && document.exitFullscreen) {
       void document.exitFullscreen().catch(() => {});
     }
-    player.stop();
-    player.dispose();
+    if (keepStreaming) {
+      // The film keeps its address, its buffer and its clock inside the element; the progress post keeps
+      // running so the resume point follows the parked playhead instead of freezing at the doorway.
+      player.dispose({ keepStream: true });
+      const release = () => {
+        clearInterval(post);
+        document.removeEventListener('visibilitychange', onVisibility);
+        window.removeEventListener('pagehide', flushProgress);
+        document.removeEventListener('leavepictureinpicture', onPipGone);
+      };
+      // Closing the floating window is the viewer choosing to stop the ride: the element gives the
+      // stream back exactly as a normal dispose would have taken it.
+      function onPipGone() {
+        release();
+        if (parkedTeardown === release) parkedTeardown = null;
+        player.stop();
+      }
+      document.addEventListener('leavepictureinpicture', onPipGone);
+      parkedTeardown = release;
+    } else {
+      player.stop();
+      player.dispose();
+    }
     setFeatureVisible(false);
     if (bufferNoteTimer) clearTimeout(bufferNoteTimer);
     if (native) setSurfaceLive(false);
