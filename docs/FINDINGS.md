@@ -593,3 +593,16 @@ tag `v0.2-p81-84` pushed (branch `808268b..5a2f0c7`, `* [new tag]`). VERSION
 
 ### Git credential note for future rounds
 - Plain `git push origin` intermittently fails with "Permission denied to pegify[bot]" (403) even though `gh auth status` reports praveshkhatana active; embedding the token (`https://x-access-token:$(gh auth token)@github.com/...`) always succeeds. When a push 403s twice, switch to the embedded form instead of debugging the helper chain.
+## SEEK-FROM-MID AND BUFFERING HONESTY CLOSED WITH EVIDENCE; OVERLAY PLATES NOW MEASURE THE BAR (2026-12-15, commit pending push)
+
+### The mid-film seek story, traced
+- A track click at ninety-five percent of `imdb:tt2112124` â€” deliberately past the warm remux window â€” was read every second on desktop and phone. Landing accuracy held: the clock jumped to within seconds of the clicked ratio (desktop 2:13:52, phone 1:10:39/42/45 across runs), the video element restarted its short window from zero as designed, and playback resumed without a reload.
+- Honesty during the re-open: center cover ("Bufferingâ€¦" over the Scenix mark) and the status pill appeared together; where the hub knows seeder counts the pill names them ("Buffering slowly â€” 29 people sharing this copy"). Once the picture moved again both surfaces fell silent and the clock ticked in real time ([sw8-stall.png](../.ui-shots/sw8-stall.png), [sw8-gh-end.png](../.ui-shots/sw8-gh-end.png)). The self-heal lines ("This copy stopped at â€¦ asking the hub for it again", "Asking for this copy againâ€¦") sit behind this path in js/stall.js wiring and were confirmed present in the event chain.
+- One harness lesson recorded for future rounds: tapping the track while the chrome has auto-hidden hits the stage instead and merely toggles the bar; move the pointer onto the bar first or the seek never arms.
+
+### Hover previews proven where they fit
+- Trailers are optional by contract (a 404 keeps the still poster). A direct hub probe showed most sampled identities answer 404 and some carry a googlevideo URL, so an in-page scan walked shelf cards until one with a trailer was found (`imdb:tt22084616`), dispatched pointer entry, and watched it grow: class gained `playing`, a real `<video>` mounted and ran unpaused inside the dwell window ([sw8-hover2.png](../.ui-shots/sw8-hover2.png)). Cards without trailers keep posters â€” correct, not broken.
+
+### The collision the pixels caught
+- The scrub timestamp plate (`.ply-ghost`) sat on top of the audio chip in the stall shot because its `bottom: calc(178px * var(--s))` assumed a single-row control bar, while the desktop bar stacks a second row for the picture-in-picture key and wrapped rows grow taller still on tablets.
+- screens/player.js now measures `.ply-bar`'s live top edge when showing the ghost, the gesture bubble or the warming-alternatives row and sets each plate's bottom above it (`placeAboveBar`), keeping the CSS offsets only as fallback. Verified by intersecting the ghost rectangle against every control button rectangle â€” empty intersection â€” and by pixels showing "2:13:52" floating clear above the track with the whole bar legible beneath ([sw8-ghost2.png](../.ui-shots/sw8-ghost2.png)).

@@ -394,12 +394,23 @@ export function screen(ctx, identity) {
   ghost.hidden = true;
   root.appendChild(ghost);
   let ghostTimer = null;
+  /* The bar stacks itself differently at every size — one row on a television, wrapped rows on a tablet,
+     two rows with the picture-in-picture key beneath on a desktop browser — so any plate that means "just
+     above the bar" has to ask the bar where its top edge actually is. A fixed offset tuned to the
+     single-row arrangement landed this timestamp on top of the audio chip whenever the bar grew taller. */
+  function placeAboveBar(node, gapPx) {
+    const bar = root.querySelector('.ply-bar');
+    const r = bar && bar.getBoundingClientRect();
+    if (!r || !r.height) return;
+    node.style.bottom = `${Math.round(window.innerHeight - r.top + (gapPx || 0))}px`;
+  }
   function showGhost() {
     const st = player.state();
     const dur = Number(st.durationMs) || 0;
     if (live || isLiveFeed || !dur) return;
     ghost.textContent = clock(Math.max(0, Math.min(dur, Number(st.positionMs) || 0)));
     ghost.hidden = false;
+    placeAboveBar(ghost, 10);
     if (ghostTimer) clearTimeout(ghostTimer);
     ghostTimer = setTimeout(() => { ghost.hidden = true; }, 1400);
   }
@@ -419,6 +430,7 @@ export function screen(ctx, identity) {
   function showGesture(text) {
     gestBubble.textContent = text;
     gestBubble.hidden = false;
+    placeAboveBar(gestBubble, 64);
     if (gestBubbleTimer) clearTimeout(gestBubbleTimer);
     gestBubbleTimer = setTimeout(() => { gestBubble.hidden = true; }, 900);
   }
@@ -1429,6 +1441,7 @@ export function screen(ctx, identity) {
       if (shown >= 3) break;
     }
     altsRow.hidden = shown === 0;
+    if (!altsRow.hidden) placeAboveBar(altsRow, 100);
     // build 96 loop: name the slow party in plain words and count the tries, so a waiting viewer knows
     // whether the hub is working the swarm or waiting on a silent host — and that fallbacks exist.
     const detailText = String((d && d.detail) || '');
