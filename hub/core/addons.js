@@ -1770,6 +1770,21 @@ function parseStream(entry) {
 }
 
 /**
+ * A parsed copy that is a proposal card rather than a release. The intake filter drops these at the
+ * door, but item-cache.json outlives every restart and still holds tiles written before the filter,
+ * so the play walk re-checks with this: no hash, no magnet, a name wearing an emoji or sentence
+ * punctuation, and an address that is a page instead of media. Real copies wear odd names too; what
+ * separates them from "Join the Discord server" is that they point at a file.
+ */
+function isProposalCopy(s) {
+  if (!s || s._torrent || s.infoHash || s.magnet) return false;
+  const label = String((s && s.label) || '');
+  if (!/[?!]|\p{Extended_Pictographic}/u.test(label)) return false;
+  const addr = String((s && s.url) || '');
+  return !MEDIA_EXT.test(addr) && !MEDIA_IN_QUERY.test(addr);
+}
+
+/**
  * streams[] -> sources[], with the policies that keep a TV picker usable: drop sample clips, keep the
  * strongest distinct copies across quality bands and languages. Applies to every external add-on.
  */
@@ -1782,6 +1797,21 @@ function sourcesFromStreams(addonId, body, identity) {
   try { installedRecord = installed.get(addonId) || null; } catch (e) { installedRecord = null; }
   const debridBacked = debridge.isDebridBackedEntry(installedRecord);
   for (const entry of (body && Array.isArray(body.streams) ? body.streams : [])) {
+    // Notice cards are not copies. TorrentClaw answers an empty result set with one proposal ("PRO can
+    // launch a Request Hunt - $3.99/mo") wearing behaviorHints.notWebReady and its own tcAction marker,
+    // and its externalUrl is the upgrade page; let through as a copy it spends the mint opening HTML and
+    // comes back "a service page, not a stream". Stremio renders these as information rows; this picker
+    // has no place for them, so they never reach the list, the badges or the walk. Cached bodies written
+    // before the marker existed lose it in replay, so a proposal-shaped name (emoji or sentence
+    // punctuation) over a non-media address drops too: release names do not wear exclamation marks.
+    const hints = (entry && entry.behaviorHints) || {};
+    const ext = String((entry && entry.externalUrl) || '');
+    const proposalName = /[?!]|\p{Extended_Pictographic}/u.test(String((entry && entry.name) || ''));
+    if (!entry.url && !entry.infoHash && !entry.yt
+      && !(typeof entry.externalUrl === 'string' && entry.externalUrl.startsWith('magnet:'))
+      && (hints.tcAction === 'notice'
+        || (hints.notWebReady === true && !MEDIA_EXT.test(ext))
+        || (proposalName && !MEDIA_EXT.test(ext)))) continue;
     const t = parseStream(entry);
     // An add-on answering with an error instead of streams ("MediaFusion public rate-limit exceeded")
     // carries no url, no info-hash and no magnet: nothing to play, nothing to measure. Dropping the
@@ -3432,7 +3462,7 @@ module.exports = {
       MAX_SOURCES: maxSources(), MIN_SIZE_BYTES: minSizeBytes(), WARM_STREAMS, CACHE_MAX };
   },
   util: {
-    langCodes, humanSize, parseStream, sourcesFromStreams, identityFor, remoteIdFor, mapType,
+    langCodes, humanSize, parseStream, sourcesFromStreams, isProposalCopy, identityFor, remoteIdFor, mapType,
     // The failure ledger's three verbs, exposed so a gate can prove the ledger's behaviour — the count,
     // the recovery, and the window — without inventing a private copy of it.
     noteUpstreamFailure, clearUpstreamFailure, clearAllUpstreamFailures, ageUpstreamFailure,

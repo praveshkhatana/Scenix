@@ -3650,12 +3650,23 @@ const RELEASE_SERVICE_WORDS = new Set([
 ]);
 
 /**
+ * Interface text that leaked into data. An upstream scraper echoing its own empty-state hint ("Nothing
+ * here? Hunt it down") arrives wearing the costume of a release name; sentence punctuation or an emoji
+ * says prose, and prose claims nothing about the film, so every name guard stays silent around it.
+ */
+function isProseLabel(label) {
+  const s = String(label || '');
+  return /[?!]/.test(s) || /\p{Extended_Pictographic}/u.test(s);
+}
+
+/**
  * A label that names a release, not just a quality/size/service. `Titan VII - Direct MP4` on a page
  * for Schindler's List is a different film (or a lure); `1080p · 3.15 GB`, `Hindi`, `Amazon Prime
  * Video` and `Archive.org · 415 MB` are copy descriptions and stay eligible. An explicit pick is
  * still refused here: playing the wrong film is worse than saying that copy is not this title.
  */
 function labelNamesARelease(label, title) {
+  if (isProseLabel(label)) return false;
   const words = labelWords(label).filter((w) => !RELEASE_SERVICE_WORDS.has(w));
   if (!words.length) return false;
   const wanted = labelWords(title);
@@ -3688,6 +3699,21 @@ function identityConfirmsTitle(identity, title) {
   const code = (parts[parts.length - 1] || '').toLowerCase();
   if (code.length < 4) return false;
   return String(title || '').toLowerCase().includes(code);
+}
+
+/* Strips the carrier's own name out of a copy's label. Aggregators answer with only their house name
+   ("FreeJav") far more often than they name the release; left whole, that word reads as a claim about
+   another picture and kills the only copy on the page. What survives stripping the house words is what
+   the copy says about the film itself — usually nothing at all, and nothing stays silence. */
+function withoutHouseWords(label, addon) {
+  const raw = String(label || '');
+  const words = labelWords(raw);
+  if (!words.length) return raw;
+  const house = [addon && addon.id, addon && addon.name, addon && addon.transportName]
+    .flatMap((n) => labelWords(String(n || '')).map((w) => w.toLowerCase()));
+  if (!house.length) return raw;
+  const rest = words.filter((w) => !house.includes(w.toLowerCase()));
+  return rest.length === words.length ? raw : rest.join(' ');
 }
 
 /**
@@ -4430,6 +4456,13 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
   const introPromise = (type === 'series' && ep && ep.season > 0 && ep.episode > 0)
     ? introdb.introFor(identity, ep.season, ep.episode, { timeoutMs: 1200 })
     : Promise.resolve(null);
+  // Proposal cards healed out of the tile before the rules see them. item-cache.json outlives every
+  // restart and still holds copies written before the intake filter existed ("Join the Discord server"
+  // riding along as a source); each one costs a mint opening a page only to be told "service page", so
+  // they leave here once and stay out of the walk, the badges and the picker alike.
+  if (Array.isArray(item.sources) && item.sources.some(addons.util.isProposalCopy)) {
+    item.sources = item.sources.filter((s) => !addons.util.isProposalCopy(s));
+  }
   const drops = [];
   const [kept] = await clock.time('rules',
     () => pipeline([item], ctx, drops)); // rules rank sources and enforce the profile's scope
@@ -5609,11 +5642,13 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
     const named = wanted && (wanted.id ? String(cand.id) === String(wanted.id)
       : wanted.label && labelOf(cand) === wanted.label);
     const release = releaseLabelOf(cand);
+    // The title guards read this stripped label: a carrier's own name is not a claim about the film.
+    const titleGuardLabel = withoutHouseWords(release, addon);
     if (!named && !liveChannel) {
       // A code the pressed identity carries and the title repeats is proof enough for the name guards:
       // the house-named copy of exactly this catalogue entry cannot be another film.
       const confirms = identityConfirmsTitle(identity, kept.title);
-      if (labelNamesOtherTitle(release, kept.title)) {
+      if (labelNamesOtherTitle(titleGuardLabel, kept.title)) {
         tried.push(labelOf(cand) + ': its name is another title');
         log('PLAY WRONG TITLE', identity, labelOf(cand), kept.title);
         continue;
@@ -5623,7 +5658,7 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
         log('PLAY WRONG EPISODE', identity, labelOf(cand), ep ? ('S' + ep.season + 'E' + ep.episode) : '?');
         continue;
       }
-      if (!confirms && !statesTheEpisode(release, ep) && nameIsntTheTitle(release, kept.title)) {
+      if (!confirms && !statesTheEpisode(release, ep) && nameIsntTheTitle(titleGuardLabel, kept.title)) {
         tried.push(labelOf(cand) + ': its name is not ' + (kept.title || 'this title'));
         log('PLAY LABEL MISMATCH', identity, labelOf(cand), kept.title);
         continue;
@@ -5647,7 +5682,7 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
     // A live channel's "label" is a quality ("576p stream"), not a release name. The film title
     // guard does not apply: it rejected every channel whose label was not its name, which was most
     // of the wall. Identity is the channel; the variants are its feeds.
-    const otherTitle = liveChannel ? false : labelNamesOtherTitle(release, kept.title);
+    const otherTitle = liveChannel ? false : labelNamesOtherTitle(titleGuardLabel, kept.title);
     // The episode number the file states about itself is a fact about the copy, and it is the strongest
     // one an aggregator's release name offers. "Titan VII - S01E01 Direct MP4" asked for as S01E01 is
     // the right episode under a house name, so it is not treated as another film. A label that claims a
@@ -5657,7 +5692,7 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
     // repeats has not claimed another film, so it is not mislabeled and must not be refused or demoted.
     const confirmedByIdentity = identityConfirmsTitle(identity, kept.title);
     const mislabeled = liveChannel ? false
-      : (rightEpisode || confirmedByIdentity) ? false : nameIsntTheTitle(release, kept.title);
+      : (rightEpisode || confirmedByIdentity) ? false : nameIsntTheTitle(titleGuardLabel, kept.title);
     // A person who named this copy in the Quality menu outranks an odd release name: providers
     // mislabel real copies, and the better-quality one is often exactly the odd-named file. That
     // grace does NOT extend to a copy whose own name (or SxxEyy) is a different programme: an
@@ -9446,6 +9481,11 @@ async function handle(req, res) {
         item.sources = merge.rankSources([
           ...cachedEpisodePacks(item, detailEpisode), ...(item.sources || []).filter((source) => !source._exactEpisode),
         ], registry.priorities);
+      }
+      // The same healing as the play walk: a cached tile can still carry proposal cards written before
+      // the intake filter existed, and the detail picker would offer "Join the Discord server" as a copy.
+      if (Array.isArray(item.sources) && item.sources.some(addons.util.isProposalCopy)) {
+        item.sources = item.sources.filter((s) => !addons.util.isProposalCopy(s));
       }
       const metaDrops = [];
       const [kept] = await pipeline([item], ctx, metaDrops);

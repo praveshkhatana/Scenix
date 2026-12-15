@@ -117,6 +117,11 @@ machine, never a feeling.
   subject for tests; torrent/http films vary with swarm weather.
 - Locked PIN profiles do not restore from localStorage on boot; use `?profile=<id>` deep links or unlock
   in the harness, or presses leave without a profile and tier-3 content is dropped by rule.
+- The Sony TV lives in the family room: verify on it with kids content only — take identities from
+  `/app/v1/home?profile=<kids id>` and play those. Adult and JAV flows are proven with curl presses and
+  desktop webshots instead. Note the kids allowlist is per title, not per addon: one live channel passes
+  it while another (`norm:10_tv`) is dropped by rule, so pick the regression subject from what the kids
+  profile actually allows.
 
 ## 8. Regression ledger (symptom, cause, fix)
 
@@ -141,6 +146,19 @@ machine, never a feeling.
   an HTML service page where a stream belonged ("a service page, not a stream"). When a single add-on
   produces timeouts plus empties plus HTML bodies across consecutive presses, stop re-reading the walk and
   probe the host directly (browser UA first: it rejects bare script agents with 403).
+- Phone player claimed "your picture keeps running" over a frozen frame: `livingPicture()` counted
+  `videoWidth > 0` as alive, so the autoplay refusal arriving after metadata took the non-blocking branch —
+  no start dialog, a misleading pill, premature alt chips. Fixed by requiring motion (`playing` or position
+  past 400 ms) together with a ready frame. Proof: phone shot eval returned dialog mounted, zero pills.
+- Addon proposal cards played as copies: TorrentClaw and hdhub answer an empty result set with UI notices
+  ("🔍 Nothing here? Hunt it down", "🌟 Donation needed.") wearing the costume of streams; the mint opened
+  their upgrade pages ("a service page, not a stream") and the title guards refused them by name ("its name
+  is not Misaki Reira..."). Fixed in three layers because item-cache.json outlives every restart: entry-level
+  drop at intake (`tcAction`/`notWebReady`/proposal-shaped name over a non-media address), prose-label
+  silence in the title guards (`isProseLabel`), and read-time healing of cached tiles (`isProposalCopy`,
+  applied in the play walk and the detail route). Proof: unit test drops live and stale-shape notices while
+  keeping real copies; the press then answered x0 sources with an honest upstream-down verdict, and both the
+  live channel and a kids-profile series still minted.
 
 ## 9. House rules for changes here
 

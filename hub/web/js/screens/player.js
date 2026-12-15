@@ -1724,13 +1724,15 @@ export function screen(ctx, identity) {
      event and would erase it within a tick; this flag keeps it up while the picture lives and lets the
      next real news (a hold, a new answer, a ready) take the line back. */
   let errNote = '';
-  /* Whether the stage still carries a living picture. A refusal, a preparation round or a stall landing
-     over one must not bury it: those screens owe the viewer a line of news, not a centred card or a row
-     of copy chips over the faces. Cold starts owe neither restraint — there is no picture to protect. */
+  /* Whether the stage carries a picture that is actually moving. A refusal, a preparation round or a
+     stall landing over one must not bury it: those screens owe the viewer a line of news, not a centred
+     card or a row of copy chips over the faces. Motion is part of the test on purpose: a frozen frame at
+     zero is what an autoplay refusal leaves behind, and that viewer is owed the tap target, not a note
+     claiming the picture keeps running while nothing runs. */
   function livingPicture() {
     const st = player.state();
-    return !!(st.frameReady || Number(st.videoWidth) > 0
-      || (st.playing && !st.buffering && Number(st.positionMs) > 400));
+    const moved = st.playing || Number(st.positionMs) > 400;
+    return !!(moved && (st.frameReady || Number(st.videoWidth) > 0));
   }
   /* The three cards that ask something over the picture close the same way: one card at a time, and a
      newer answer replaces whichever was up rather than stacking on it. */
