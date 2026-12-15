@@ -651,3 +651,40 @@ tag `v0.2-p81-84` pushed (branch `808268b..5a2f0c7`, `* [new tag]`). VERSION
 
 ### No regression elsewhere
 - The pill keeps its fixed-to-body portal and pointer-free hit shape; subtitles, audio and quality sheets render as before; phone profiles never enter the new path.
+## Round 13-14: the bar overlap closes under measurement, and two honesty gaps fill
+
+**The bottom-right overlap is closed, and now there is proof.** At 1024x700 - a window narrower than
+any laptop screen but wider than any phone - every `.ptimes` element was tested against every `.pbtn`
+with a rectangle intersection eval: zero hits, `flex-wrap` reporting `wrap`, and the pixels show the
+control row folded into deliberate lines with the clock alone at the bottom right, exactly where a
+viewer expects a readout to live. The build-96 wrap fix in screens.css (`.ply-controls` and
+`.ply-bar .pbtns` wrapping with a row gap) did the work; this entry exists because "fixed" said once
+without evidence, and evidence says it twice now. The older phone player shot stays clean too.
+
+**A source that keeps letting go now says so.** During play, every stall episode - one entry per
+`buffering: true` crossing, never per bus event, because a single freeze can announce itself twice -
+lands on a counter that begins only once the picture has provably moved past its first half second.
+At the second and fifth stall a quiet chip floats above the volume slot naming the count and pointing
+at the Quality sheet, where every other copy already waits with its health printed beside it. It never
+replaces the status line: the status answers "what is happening now", the chip answers "what has been
+happening", and the two questions have different lifetimes. Seven seconds and it leaves on its own.
+
+**And the black-picture-with-one-pill night is answered.** A household report came in: Eetha would not
+play or resume on the TV, stuck on loading. The hub log told the story - hdhub answering 403 with its
+host down, torrentio refused with 429 and parked for 180 seconds - and the play route replays a
+warming answer from memory for forty-five seconds, so a press landed during that flap cached a refusal
+that outlived the flap. What the viewer saw was worse than the refusal: the buffering handler raised
+its honesty card only when the merged state said `buffering`, and the state lags the bus event (on some
+backends never carries the flag), so the screen showed one small spinner pill over a black picture with
+no card, no count, no way out named. The event is now the authority: a `buffering` answer always raises
+the prepared card, and the state only chooses which sentence it speaks. Reproduction run afterwards had
+Eetha reaching readyState 4 with the duration measured and the start dialog asking for the one tap the
+browser owes us - the title loads; the night of the refusal was the addons, and the screen now says so
+instead of pretending silence is normal.
+
+Implementation notes for whoever reads this next: the stall tally lives beside the hover-preview block
+in screens/player.js and counts inside the existing `player.on('buffering')` handler with an
+episode latch (`stallArmed`) reset on every `false`; the chip element is appended to the screen root and
+removed in dispose alongside the preview video; its CSS sits one level above `.ply-volflash` so the two
+honesty chips never stack on the same pixels. The buffering-card change deletes the
+`(native || st.buffering)` gate that hid the card behind a lagging flag.

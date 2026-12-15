@@ -2070,7 +2070,7 @@ html[data-rail-mode="drawer"][data-rail="on"] .wl-collapse { display: none; }
    transition can otherwise paint one frame of a half-shown bubble.
    ========================================================================== */
 
-.ply-tip[hidden], .ply-behind[hidden], .ply-volflash[hidden] { display: none !important; }
+.ply-tip[hidden], .ply-behind[hidden], .ply-volflash[hidden], .ply-stallnote[hidden] { display: none !important; }
 
 /* The hover bubble: fixed to the viewport because it is portalled to the body, never takes a
    pointer of its own, and names the time under a mouse or pen wherever it stands. Since the dx.bi
@@ -2115,6 +2115,24 @@ html[data-rail-mode="drawer"][data-rail="on"] .wl-collapse { display: none; }
   color: var(--ink1); font-size: var(--t-meta); font-weight: 700;
   font-variant-numeric: tabular-nums;
 }
+
+/* The stall tally chip: one level above the volume confirmation so the two honesty chips never stack on
+   the same pixels when a viewer reaches for volume right after a freeze. It speaks once per threshold
+   crossing and leaves on its own timer; the count inside is the whole message, and the second clause is
+   the door out - the Quality sheet already prints every other copy with its health. */
+.ply-stallnote {
+  position: absolute; left: 50%; transform: translateX(-50%);
+  bottom: calc(276px * var(--s)); z-index: 10;
+  display: flex; align-items: center; gap: calc(12px * var(--s));
+  max-width: calc(760px * var(--s));
+  padding: calc(7px * var(--s)) calc(16px * var(--s));
+  border-radius: var(--r-badge);
+  background: var(--panel-scrim); border: 1px solid var(--border);
+  color: var(--ink1); font-size: var(--t-meta); font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.ply-stallnote > b { color: var(--warn); font-weight: 700; white-space: nowrap; }
 
 /* The volume row inside the settings sheet: a label, a real range input tuned to the theme, and the
    percentage it stands for. The row exists only where the backend carries a volume. */

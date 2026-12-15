@@ -748,6 +748,29 @@ export function screen(ctx, identity) {
   trk.addEventListener('pointerleave', hideTip);
   trk.addEventListener('pointerdown', hideTip);
 
+  /* The stall tally: a viewer who has watched for a while does not need the buffer line again, but they do
+     deserve to know when the copy keeps letting go. Every 'waiting' event after play has begun lands on the
+     counter; at the second and fifth stall a quiet chip floats above the transport naming the count and
+     pointing at the Quality sheet, where every other copy already waits with its health printed. It never
+     replaces the status line, because the status line answers "what is happening now" and this answers
+     "what has been happening", and the two questions have different lifetimes. */
+  const stallNote = el('div', { class: 'ply-stallnote', hidden: true });
+  root.appendChild(stallNote);
+  let stallNoteTimer = null;
+  let stallCount = 0;
+  let stallStarted = false;
+  let stallArmed = false;
+  const STALL_NOTES_AT = [2, 5];
+  function maybeStallNote() {
+    if (!STALL_NOTES_AT.includes(stallCount)) return;
+    stallNote.textContent = '';
+    stallNote.appendChild(el('span', { text: `This source has stalled ${stallCount} times since play began` }));
+    stallNote.appendChild(el('b', { text: 'Quality lists the others' }));
+    stallNote.hidden = false;
+    if (stallNoteTimer) clearTimeout(stallNoteTimer);
+    stallNoteTimer = setTimeout(() => { stallNote.hidden = true; }, 7000);
+  }
+
   /* The volume indicator: every adjustment - key or slider - confirms itself for a moment and fades,
      the way a receiver's on-screen display does. Nothing is stored; the next opening of the sheet
      reads the element's live value. */
@@ -1056,6 +1079,9 @@ export function screen(ctx, identity) {
     const st = player.state();
     const total = Number(st.durationMs) || 0;
     const pos = Number(st.positionMs) || 0;
+    // The tally only begins once the picture has provably moved: before this line every hold is
+    // preparation, and a copy should not be judged for loading.
+    if (!stallStarted && pos > 500) stallStarted = true;
     const buffered = Number(st.bufferedMs) || 0;
     live = total <= 0;
     // Recomputed on every tick, so the chip disappears the moment the feed catches up to its edge.
@@ -1601,10 +1627,29 @@ export function screen(ctx, identity) {
        The old call passed an empty object on either branch, and tested a field (`on`) the event
        does not carry. */
     refreshStatus(d && d.buffering ? { buffering: true, seeders: d.seeders } : {});
+    /* One entry per stall episode, not per event: the bus can repeat `buffering: true` for a single hold
+       (`waiting` and then `stalled` both fire), and a tally that double-counts one freeze would accuse
+       every copy twice. The first hold of a title is preparation and stays uncounted until play begins. */
+    if (d?.buffering) {
+      if (!stallArmed) {
+        stallArmed = true;
+        if (stallStarted) {
+          stallCount += 1;
+          maybeStallNote();
+        }
+      }
+    } else {
+      stallArmed = false;
+    }
     drawPosition();
-    const st = player.state();
-    if (d?.buffering && !waitingForTap && !asking && (native || st.buffering)) {
-      showLoading(st.positionMs < 800 ? 'Buffering the first seconds…' : 'Buffering…', 68);
+    /* The bus event is the authority here, not the merged state: the state can lag a tick behind the
+       event (and on some backends never carries the flag), and gating the honesty card on it left the
+       viewer staring at a black picture with one small spinner pill while the hub held every byte - the
+       exact "stuck on loading" night a flaky addon turned Eetha into a mystery. A buffering answer now
+       always raises the prepared card; the state only chooses which sentence it speaks. */
+    if (d?.buffering && !waitingForTap && !asking) {
+      const st2 = player.state();
+      showLoading(st2.positionMs < 800 ? 'Buffering the first seconds…' : 'Buffering…', 68);
     }
   }));
   offs.push(player.on('tracks', () => paintChips()));
@@ -2252,6 +2297,8 @@ export function screen(ctx, identity) {
     if (volFlashTimer) clearTimeout(volFlashTimer);
     tip.remove();   // the hover bubble lives on the body, outside this screen's own tree
     pv.remove();    // its frame source leaves with it; the next visit opens a fresh cache
+    if (stallNoteTimer) clearTimeout(stallNoteTimer);
+    stallNote.remove();
     document.getElementById('video-host')?.classList.remove('fill', 'zoom');
     if (btnFullscreen) {
       document.removeEventListener('fullscreenchange', paintFullscreen);
