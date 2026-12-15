@@ -541,3 +541,21 @@ tag `v0.2-p81-84` pushed (branch `808268b..5a2f0c7`, `* [new tag]`). VERSION
 ### Notes for future rounds
 - Double loadstart pair observed on the phone seek (waiting/loadstart twice 58 ms apart); harmless at this size but worth a look if resume latency ever regresses.
 - The black desktop mid-frame in sk-desk2 was scene darkness plus cleared surface ambiguity; sk-desk3/sk-phonep show retained or new frames, so no frame-retention work is owed unless a future probe reproduces a truly black gap longer than the resume window.
+## HOME HEADER COLLISION AND BADGE OVERPRINT FIXED AT THE ROOT CAUSE (2026-12-15, commit 340c758, pushed)
+
+### The sweep that found it
+- A home desktop shot showed the SCENIX wordmark printed across the first tab chip and two rail rows fused together. Rect dumps ruled out the obvious suspects one by one: images were loaded (naturalWidth 500/800, an earlier grey-card read was a mid-load frame), the owned nav flex row itself was clean (brand x109-225 vs first section x239+), and nothing on document/stage was scrolled.
+- The offsetTop-vs-getBoundingClientRect mismatch (126 vs -6) proved `.screen.home` itself carried scrollTop ~132 while every other scroller read zero.
+- Culprit: focus.js scrollTo's vertical branch snaps the screen whenever the focused tile clips either window edge; focusDefault places the boot ring with source 'screen' and scroll true, and Home's first shelf sits half below the fold at 1080p, so the mount snapped before any key existed. Sticky owned bar stayed pinned while the in-flow focused-hub tab rail slid under it â€” the fused double bar in the pixels.
+
+### Fix one: mount-time focus no longer nudges for half-visible tiles
+- scrollFor/scrollTo now receive the setFocus source; a 'screen' (mount) ring scrolls vertically only when its centre is truly outside [view.top+96, view.bottom-24], while 'key' walks keep the old snap-on-clipping behaviour that makes D-pad travel feel tight.
+- Evidence after deploy: .screen.home scrollTop 0, tabs rect y126 directly under the owned bar (nav 0-126), first chip y132 clear of brand y42-83 on desktop; phone 390x844 shows tabs y118 under nav 0-118. Detail route regression probe: scrollTop 0 with the ring at y166 in view, so deep-link focus still lands honestly.
+
+### Fix two: badge corner clusters stack instead of printing through each other
+- plugins.js badges() built two independently absolute-anchored corner sets (.bset.l / .bset.r); a narrow tile carrying New+match+watched left against rating+maturity right overran mid-art exactly as the shots showed.
+- Both sets now ride inside one .bwrap absolute flex row (space-between plus margin-left:auto on the right set, wrap enabled, pointer-inert except the badges). Facts that fit stay in their corners; facts that do not stack the second cluster beneath the first. Desktop shot shows single-line rows where they fit and clean two-row stacks elsewhere; phone shot confirms at 390px.
+
+### Notes
+- The ps5 pack's focused-hub template intends "owned bar leads, switcher gets its own slim row beneath" (home.js comment); the collision was never a design choice, which is why the fix touches focus rather than layout.
+- Search results fallback still appends a bare .bset.l (single watched chip); untouched by design.
