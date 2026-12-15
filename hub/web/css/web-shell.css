@@ -910,6 +910,43 @@
 
 /* Owned navigation and the focused catalogue keep their structure on a phone. */
 @media (max-width: 760px) {
+  /* A phone can never hold the television's hero: title, meta row and the whole action card stacked
+     inside a fixed-height clipped panel pushed the film's own name above the top edge, leaving a plate of
+     buttons over bare sky. Letting the hero grow with its content on hand-sized widths keeps the backdrop
+     art behind everything while name and buttons read as one honest column. */
+  .screen.detail .detail-hero {
+    height: auto;
+    max-height: none;
+  }
+
+  .screen.detail .detail-hero .dh {
+    position: relative;
+    left: auto;
+    right: auto;
+    bottom: auto;
+    padding: calc(84px * var(--s)) 0 calc(16px * var(--s));
+  }
+
+  /* A source-down notice wraps its two answers beneath the sentence on a narrow screen; leaving them at
+     full television button height turned a four-line warning into a third of a screenful of shelf. Compact
+     pills keep both answers thumb-reachable without pricing the shelves out of view. */
+  .ui-notice { align-items: flex-start; }
+
+  .ui-notice .btn.ghost {
+    min-height: 0;
+    padding: calc(9px * var(--s)) calc(16px * var(--s));
+    font-size: max(14px, calc(17px * var(--s)));
+  }
+
+  /* The hero's action pair is sized for a control room; on a hand the console template's one-third
+     basis plus equal growth caps every button below its own glyph run, so the restart icon lands outside
+     the card and labels slide under their neighbours. Refusing that distribution lets the wrapping row
+     give each button its natural width and push the overflow onto a second line instead. The template
+     sheet loads after this file, so the override carries one extra attribute to outrank its tie. */
+  .screen.detail .detail-actions { flex-wrap: wrap; }
+
+  .screen.detail[data-detail-layout][data-template] .detail-actions .btn { flex: 0 0 auto; }
+
   :root[data-nav="kids"] #stage > .nav > .avatar-chip {
     position: relative;
     inset: auto;
