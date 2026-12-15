@@ -14,7 +14,7 @@ import { token, tokens } from '/ui/js/theme.js';
 import { billboard, rowFor, cardFor, lazyMount, dropMountedRows, reactionControl, castNames, wireCardOptions,
   ratingOf, openTrailer } from '/ui/js/plugins.js';
 import { feature } from '/ui/js/features.js';
-import { startPreview, stopPreview } from '/ui/js/video.js';
+import { attachPreview, startPreview, stopPreview } from '/ui/js/video.js';
 import { session, rememberFocus, focusMemoryFor } from '/ui/js/state.js';
 import { paintAvatar } from '/ui/js/avatars.js';
 import { initials } from '/ui/js/format.js';
@@ -882,6 +882,13 @@ export function screen(ctx) {
 
     mountHomeSurface(hero, rest);
     for (let i = 0; i < rest.length; i++) buildRow(rest[i], i);
+    // A re-render swaps every card node under a resting pointer without generating the pointerover that
+    // would re-arm the preview, so the quiet half of the dwell used to die silently on any home refresh.
+    // Re-arm it against the fresh node carrying the same identity.
+    if (lastHoverIdentity && !dead) {
+      const again = shelves.querySelector('.card[data-identity="' + lastHoverIdentity + '"]');
+      if (again) hoverEnter(again);
+    }
   }
 
   /* ---- dwell: 250 ms expands the card, 1000 ms starts its trailer ------- */
@@ -941,16 +948,28 @@ export function screen(ctx) {
       if (previewsAreEnabled()) dwell = setTimeout(async () => {
         if (dead) return;
         const identity = card.dataset.identity;
+        const art = card.querySelector('.art');
+        // The still lands at once and the motion swaps in whenever it does: a cold trailer lookup is a
+        // yt-dlp round trip measured in seconds, and an expanded tile holding only its own stretched
+        // poster for that whole time reads as a shelf that froze mid-breath.
+        if (art) {
+          const img0 = card.querySelector('img');
+          const still = attachPreview(art);
+          if (img0 && still) {
+            still.poster = String(img0.getAttribute('src') || '');
+            if (still.parentNode) still.parentNode.classList.add('ready');
+          }
+          previewFor = node;
+        }
         const trailer = await getTrailer(identity, session.profile && session.profile.id);
         if (dead || focus.getFocus() !== node) return;
-        const art = card.querySelector('.art');
         // A card that is actually moving picture is given room to be one: wider, and at the trailer's ratio.
         if (trailer && art) {
           // The card's own still is the poster to fade out of: this handler was referencing an `item`
           // from an enclosing scope that never existed, so the fallback path threw instead of previewing.
           const img = card.querySelector('img');
           const ok = await startPreview(art, trailer, img ? img.src : null);
-          if (!dead && focus.getFocus() === node && ok) { previewFor = node; card.classList.add('playing'); }
+          if (!dead && focus.getFocus() === node && ok) card.classList.add('playing');
         }
       }, delay);
     // Focused-hub uses its direct tile strip as the hero interaction, matching the native console
@@ -974,10 +993,13 @@ export function screen(ctx) {
   const finePointer = matchMedia('(hover: hover) and (pointer: fine)');
   let hoverCard = null;
   let hoverDwell = null;
+  // The identity under a resting pointer, kept across re-renders so the fresh node can be re-armed.
+  let lastHoverIdentity = null;
   function hoverStop() {
     if (hoverDwell) { clearTimeout(hoverDwell); hoverDwell = null; }
     const c = hoverCard;
     hoverCard = null;
+    if (c) lastHoverIdentity = null;
     if (c && previewFor === c) endPreview();
   }
   function hoverEnter(card) {
@@ -989,6 +1011,7 @@ export function screen(ctx) {
     if (hoverCard === card) return;
     hoverStop();
     hoverCard = card;
+    lastHoverIdentity = card.dataset.identity || null;
     const delay = Number(token('preview', 'hoverDelayMs', 600)) || 600;
     hoverDwell = setTimeout(async () => {
       hoverDwell = null;
@@ -997,19 +1020,30 @@ export function screen(ctx) {
       // Yield to the focus dwell only when that machinery will actually answer for this tile: on a pack
       // with auto previews dark there is nothing else to play the clip, so a resting pointer still wins.
       if (previewsAreEnabled() && focused && card.contains(focused)) return;
-      const identity = card.dataset.identity;
-      const trailer = await getTrailer(identity, session.profile && session.profile.id);
-      if (dead || hoverCard !== card) return;
       const art = card.querySelector('.art');
-      if (!trailer || !art) return;
+      const identity = card.dataset.identity;
+      if (!identity || !art) return;
       if (previewFor && previewFor !== card) endPreview();
       // A stale glow on a card the element has already left reads as two tiles playing at once.
       for (const p of shelves.querySelectorAll('.card.playing')) {
         if (p !== card) p.classList.remove('playing');
       }
+      previewFor = card;
+      // The still lands at once; the motion arrives whenever it does. A cold trailer lookup is a yt-dlp
+      // round trip measured in seconds, and holding the whole preview until it landed showed the viewer a
+      // ring and silence for eight seconds — a shelf that reads as broken. The tile's own picture goes in
+      // first as the stopped element's poster, then the clip swaps into the same slot when it arrives.
       const img = card.querySelector('img');
+      const still = attachPreview(art);
+      if (img && still) {
+        still.poster = String(img.getAttribute('src') || '');
+        if (still.parentNode) still.parentNode.classList.add('ready');
+      }
+      const trailer = await getTrailer(identity, session.profile && session.profile.id);
+      if (dead || hoverCard !== card) return;
+      if (!trailer) return;
       const ok = await startPreview(art, trailer, img ? img.src : null);
-      if (!dead && hoverCard === card && ok) { previewFor = card; card.classList.add('playing'); }
+      if (!dead && hoverCard === card && ok) card.classList.add('playing');
     }, delay);
   }
   const onHoverOver = (e) => {
