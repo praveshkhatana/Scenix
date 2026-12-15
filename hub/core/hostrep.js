@@ -14,9 +14,10 @@
  */
 
 const WINDOW_MS = Number(process.env.HOSTREP_WINDOW_MS || 10 * 60 * 1000);
-// Under ~200 KB/s on settled range reads is a host making the viewer wait, not serving them.
-const CRAWL_BPS = 200 * 1024;
-const MIN_READS = 4;
+// Under ~200 KB/s on settled range reads is a host making the viewer wait, not serving them. Both
+// thresholds read from the environment so an operator can tune an evening instead of editing code.
+const CRAWL_BPS = Number(process.env.HOSTREP_CRAWL_BPS || 200 * 1024);
+const MIN_READS = Math.max(1, Number(process.env.HOSTREP_MIN_READS || 4));
 const CRAWL_FAIL_SHARE = 2;
 
 const stats = new Map();
@@ -57,4 +58,25 @@ function coldFor(origin) {
   return { bps: Math.round(bps), fail: row.fail, ok: row.ok };
 }
 
-module.exports = { record, coldFor };
+/** The whole ledger, for a diagnostic surface: what the hub currently believes about each host. */
+function snapshot() {
+  const now = Date.now();
+  const out = [];
+  for (const [origin, row] of stats) {
+    const reads = row.ok + row.fail;
+    const bps = row.ms > 0 ? row.bytes / (row.ms / 1000) : 0;
+    out.push({
+      origin,
+      reads,
+      ok: row.ok,
+      fail: row.fail,
+      kbps: Math.round(bps / 1024),
+      ageSec: Math.round((now - row.lastAt) / 1000),
+      cold: !!coldFor(origin),
+    });
+  }
+  out.sort((a, b) => b.reads - a.reads);
+  return out.slice(0, 24);
+}
+
+module.exports = { record, coldFor, snapshot };
