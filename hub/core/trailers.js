@@ -57,11 +57,8 @@ const UA = 'Mozilla/5.0 (Linux; Android 11) AppleWebKit/537.36 ScenixHub/1.0';
 const FILE = process.env.TRAILERS_FILE
   || path.join(process.env.DATA_DIR || path.join(__dirname, '..', 'data'), 'trailers.json');
 
-/** Progressive MP4 only, capped at MAX_HEIGHT: a preview has to start on Wi-Fi, not buffer a remux. */
-const FORMAT_LADDER = [
-  `b[ext=mp4][height<=${MAX_HEIGHT}]/b[ext=mp4][height<=${MAX_HEIGHT}]/b[ext=mp4]`,
-  `b[height<=${MAX_HEIGHT}]/b`,
-];
+/** Progressive files are chosen in JavaScript (pickFormat): a `-f` selector makes yt-dlp exit non-zero
+ * over a complete JSON answer whenever nothing matches it, and that rejection used to read as "no trailer". */
 
 let state = { trailers: {} };
 let loaded = false;
@@ -186,7 +183,9 @@ function baseArgs() {
     '--extractor-args', 'youtube:player_client=' + YT_CLIENT];
 }
 
-/** Find which video is this title's trailer. One search, ranked, no guessing. */
+/** Find which video is this title's trailer. One search, ranked, no guessing. The answer is a ranked
+ *  list, not a single winner: YouTube hands some uploads progressive files under one client and storyboards
+ *  under another, so the second and third candidates are what rescue a title whose top hit answers badly. */
 async function searchVideo(title, year) {
   const q = [title, year, 'official trailer'].filter(Boolean).join(' ');
   const j = JSON.parse(await ytExec(
@@ -205,43 +204,68 @@ async function searchVideo(title, year) {
     }
     return s;
   };
-  const best = entries.map((e) => ({ e, s: score(e) })).sort((a, b) => b.s - a.s)[0];
-  if (!best || best.s < 0) return null; // nothing that looks like a trailer, rather than a wrong clip
-  return { videoId: best.e.id, videoTitle: best.e.title || null, score: best.s };
+  const ranked = entries.map((e) => ({ e, s: score(e) })).sort((a, b) => b.s - a.s);
+  // Nothing that looks like a trailer, rather than a wrong clip: an empty list reads as "no trailer"
+  // upstream and is believed for MISS_TTL_MS instead of costing every tap a fresh search.
+  return ranked.filter((r) => r.s >= 0).slice(0, 3)
+    .map((r) => ({ videoId: r.e.id, videoTitle: r.e.title || null, score: r.s }));
 }
 
-/** Resolve the signed MP4 for a video id, down the ladder until one yields a single playable file. */
+/**
+ * Resolve the signed MP4 for a video id, down the client ladder until one yields a single playable file.
+ *
+ * The old shape passed a `-f` format selector to yt-dlp and read the merged `url` off the answer. That
+ * has a trap: when no format matches the selector yt-dlp exits non-zero even though its JSON is complete
+ * and full of urls, so execFile rejects and a perfectly resolvable video reads as "not available". A second
+ * trap appeared with YouTube's SABR-only experiment: some uploads answer every client with storyboard
+ * formats alone under one client and a real progressive file under another — mweb solves the JS challenge
+ * through node and hands back format 18 where android saw nothing but images. So the selection happens
+ * here, in plain JavaScript over the formats the extractor already listed, and the client rotation tries
+ * the configured client first, then mweb, then web_safari, inside the overall budget.
+ */
+function pickFormat(info) {
+  const live = ((info && info.formats) || []).filter((f) => f && typeof f.url === 'string' && /^https?:/i.test(f.url));
+  const muxed = live.filter((f) => f.acodec && f.acodec !== 'none' && f.vcodec && f.vcodec !== 'none');
+  const pool = muxed.length ? muxed
+    : live.filter((f) => !/mhtml|storyboard/i.test(String(f.protocol || '') + String(f.format_note || '')));
+  const capped = pool.filter((f) => !Number.isFinite(f.height) || f.height <= MAX_HEIGHT);
+  const use = capped.length ? capped : pool;
+  use.sort((a, b) => (Number(b.height) || 0) - (Number(a.height) || 0) || (Number(b.tbr) || 0) - (Number(a.tbr) || 0));
+  return use[0] || null;
+}
+
 async function resolveUrl(videoId) {
   const watch = 'https://www.youtube.com/watch?v=' + videoId;
   const tries = [];
-  for (const fmt of FORMAT_LADDER) {
-    for (const client of [YT_CLIENT, 'web_safari']) {
-      try {
-        const info = JSON.parse(await ytExec(
-          ['--no-playlist', '--js-runtimes', 'node:' + YT_JS,
-            '--extractor-args', 'youtube:player_client=' + client, '-f', fmt, '-J', watch], RESOLVE_MS,
-        ));
-        if (!info || !/^https?:\/\//i.test(String(info.url || ''))) continue;
-        const h = info.http_headers || {};
-        return {
-          url: info.url,
-          headers: {
-            'User-Agent': h['User-Agent'] || UA,
-            Referer: h.Referer || 'https://www.youtube.com/',
-          },
-          // What the clip IS rather than how it is carried: the url is a direct copy of a YouTube video and
-          // needs the headers above replayed, and `videoId` is in the same record for a client that would
-          // rather use its own YouTube player. The transport is obvious from the url itself.
-          kind: 'youtube',
-          quality: info.height ? info.height + 'p' : null,
-          durationMs: Number.isFinite(info.duration) ? Math.round(info.duration * 1000) : null,
-          sizeBytes: Number.isFinite(info.filesize) ? info.filesize : null,
-          expiresAt: Date.now() + 2 * 3600 * 1000, // signed URLs live ~6 h; re-resolve after 2
-          client,
-        };
-      } catch (e) {
-        tries.push(client + ': ' + String(e.message || e).slice(0, 70));
-      }
+  const started = Date.now();
+  for (const client of [YT_CLIENT, 'mweb', 'web_safari']) {
+    if (Date.now() - started > BUDGET_MS) break;
+    try {
+      const info = JSON.parse(await ytExec(
+        ['--no-playlist', '--js-runtimes', 'node:' + YT_JS,
+          '--extractor-args', 'youtube:player_client=' + client, '-J', watch], RESOLVE_MS,
+      ));
+      const pick = pickFormat(info);
+      if (!pick) continue;
+      const h = info.http_headers || {};
+      return {
+        url: pick.url,
+        headers: {
+          'User-Agent': h['User-Agent'] || UA,
+          Referer: h.Referer || 'https://www.youtube.com/',
+        },
+        // What the clip IS rather than how it is carried: the url is a direct copy of a YouTube video and
+        // needs the headers above replayed, and `videoId` is in the same record for a client that would
+        // rather use its own YouTube player. The transport is obvious from the url itself.
+        kind: 'youtube',
+        quality: pick.height ? pick.height + 'p' : null,
+        durationMs: Number.isFinite(info.duration) ? Math.round(info.duration * 1000) : null,
+        sizeBytes: Number.isFinite(pick.filesize) ? pick.filesize : null,
+        expiresAt: Date.now() + 2 * 3600 * 1000, // signed URLs live ~6 h; re-resolve after 2
+        client,
+      };
+    } catch (e) {
+      tries.push(client + ': ' + String(e.message || e).slice(0, 70));
     }
   }
   return { error: tries[0] || 'no playable format' };
@@ -283,6 +307,7 @@ async function forTitle(identity, known) {
 
   const run = (async () => {
     let rec = state.trailers[key] || {};
+    let candidates = null;
     // Still need the video id (the first, slow half) if it is missing or the record is old.
     if (!rec.videoId || now - Number(rec.foundAt || 0) > VIDEO_TTL_MS) {
       let found = null;
@@ -292,7 +317,7 @@ async function forTitle(identity, known) {
       } catch (e) {
         why = String(e.message || e).slice(0, 120); // yt-dlp missing, blocked, or out of time
       }
-      if (!found) {
+      if (!found || !found.length) {
         state.trailers[key] = {
           ...rec, title, year, foundAt: now, url: null,
           error: why || 'no trailer found',
@@ -300,12 +325,29 @@ async function forTitle(identity, known) {
         save();
         return { ...state.trailers[key], error: why || 'no trailer found' };
       }
+      candidates = found;
       rec = {
-        title, year, videoId: found.videoId, videoTitle: found.videoTitle,
+        title, year, videoId: found[0].videoId, videoTitle: found[0].videoTitle,
         foundAt: now, source: 'ytsearch',
       };
     }
-    const resolved = await resolveUrl(rec.videoId);
+    // Resolve down the ranked list inside the overall budget: YouTube hands some uploads progressive
+    // files under one client and storyboards under another, so the runner-up candidate rescues titles
+    // whose top hit answers badly. The record keeps whichever candidate actually played.
+    const started = Date.now();
+    const ladder = (candidates && candidates.length ? candidates : [{ videoId: rec.videoId, videoTitle: rec.videoTitle }]).slice(0, 2);
+    let resolved = null;
+    for (const cand of ladder) {
+      if (Date.now() - started > BUDGET_MS) break;
+      resolved = await resolveUrl(cand.videoId);
+      if (resolved && resolved.url) {
+        if (cand.videoId !== rec.videoId) {
+          rec.videoId = cand.videoId;
+          rec.videoTitle = cand.videoTitle || rec.videoTitle;
+        }
+        break;
+      }
+    }
     if (!resolved || !resolved.url) {
       const why = (resolved && resolved.error) || 'no playable url';
       state.trailers[key] = { ...rec, url: null, error: why };

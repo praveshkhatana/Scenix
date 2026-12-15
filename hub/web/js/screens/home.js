@@ -960,6 +960,74 @@ export function screen(ctx) {
   });
   disposers.push(() => { if (typeof onDwell === 'function') onDwell(); });
 
+  /* ---- the resting mouse gets its own, quieter dwell ---------------------------------- */
+
+  // Netflix answers a pointer that settles on a tile with a trailer; our focus machinery deliberately
+  // ignores the pointer because it sweeps, and a sweep must not grow one tile while thirty neighbours
+  // reflow around it. Hovering takes the quiet half of that idea: no expansion, no scroll nudge — only
+  // the single preview element lent to the card under the pointer after `preview.hoverDelayMs`, handed
+  // back the moment the pointer leaves or a real focus takes the ring elsewhere. Coarse pointers never
+  // see this at all: a finger is already a tap, and taps are what the focus ring is for.
+  const finePointer = matchMedia('(hover: hover) and (pointer: fine)');
+  let hoverCard = null;
+  let hoverDwell = null;
+  function hoverStop() {
+    if (hoverDwell) { clearTimeout(hoverDwell); hoverDwell = null; }
+    const c = hoverCard;
+    hoverCard = null;
+    if (c && previewFor === c) endPreview();
+  }
+  function hoverEnter(card) {
+    // Hover answers a resting pointer only, so it carries its own switch: a pack may keep the auto
+    // previews (billboard, focus dwell) dark for render budget without silencing the one surface that
+    // costs a decoder only while a mouse literally stops moving over a tile.
+    const hoverOn = Number(token('preview', 'hoverEnabled', 1)) > 0;
+    if (!finePointer.matches || !hoverOn) return;
+    if (hoverCard === card) return;
+    hoverStop();
+    hoverCard = card;
+    const delay = Number(token('preview', 'hoverDelayMs', 600)) || 600;
+    hoverDwell = setTimeout(async () => {
+      hoverDwell = null;
+      if (dead || hoverCard !== card) return;
+      const focused = focus.getFocus();
+      // Yield to the focus dwell only when that machinery will actually answer for this tile: on a pack
+      // with auto previews dark there is nothing else to play the clip, so a resting pointer still wins.
+      if (previewsAreEnabled() && focused && card.contains(focused)) return;
+      const identity = card.dataset.identity;
+      const trailer = await getTrailer(identity, session.profile && session.profile.id);
+      if (dead || hoverCard !== card) return;
+      const art = card.querySelector('.art');
+      if (!trailer || !art) return;
+      if (previewFor && previewFor !== card) endPreview();
+      // A stale glow on a card the element has already left reads as two tiles playing at once.
+      for (const p of shelves.querySelectorAll('.card.playing')) {
+        if (p !== card) p.classList.remove('playing');
+      }
+      const img = card.querySelector('img');
+      const ok = await startPreview(art, trailer, img ? img.src : null);
+      if (!dead && hoverCard === card && ok) { previewFor = card; card.classList.add('playing'); }
+    }, delay);
+  }
+  const onHoverOver = (e) => {
+    const c = e.target && e.target.closest ? e.target.closest('.cards .card') : null;
+    if (c) hoverEnter(c);
+  };
+  const onHoverOut = (e) => {
+    const c = e.target && e.target.closest ? e.target.closest('.cards .card') : null;
+    if (!c) return;
+    const to = e.relatedTarget;
+    if (to && to.nodeType === 1 && c.contains(to)) return; // still inside the same tile
+    if (hoverCard === c) hoverStop();
+  };
+  shelves.addEventListener('pointerover', onHoverOver);
+  shelves.addEventListener('pointerout', onHoverOut);
+  disposers.push(() => {
+    shelves.removeEventListener('pointerover', onHoverOver);
+    shelves.removeEventListener('pointerout', onHoverOut);
+    hoverStop();
+  });
+
   root.__dispose = () => {
     dead = true;
     ownedSections?.dispose();
