@@ -1150,7 +1150,10 @@
   font-size: clamp(27px, 4vw, var(--t-h1));
 }
 
-.detail-facts {
+/* The console-layout hero wears its released/rated/length facts as a wrapping chip row; the web sidebar
+   list under "Details" shares the class name but wants app.css's aligned label-value grid, so the flex
+   wrap stays scoped to the hero instead of overriding the sidebar from this file's later position. */
+.detail-hero .detail-facts {
   display: flex;
   flex-wrap: wrap;
   gap: var(--gap);

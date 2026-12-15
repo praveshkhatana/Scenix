@@ -76,6 +76,20 @@
     gap: var(--web-settings-gap);
   }
 
+  /* On a wall-sized window the bounded column would sit stranded against the left edge with half the
+     glass empty beside it; centering gives the spare space back as margin rather than missing content.
+     Grid arrangements center through the shell itself; the tab arrangement stacks the shell in one
+     column, where justify-content rides the vertical axis and does nothing, so its content band gains
+     matched side margins instead and the heading, chips and list stay one centered composition.
+     Narrower windows keep the left anchor. */
+  @media (min-width: 1500px) {
+    .settings-shell { justify-content: center; }
+
+    .screen.settings[data-settings-layout="tabs"] {
+      padding-inline: max(var(--gutter), calc((100% - 1100px) / 2));
+    }
+  }
+
   .settings-rail {
     padding: 24px 18px 40px var(--web-page-gutter);
     border-inline-end: 1px solid var(--line);
