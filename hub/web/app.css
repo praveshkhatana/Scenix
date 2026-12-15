@@ -1740,6 +1740,15 @@ body.kids .card.foc { box-shadow: 0 0 0 var(--ring-w) var(--focus-ring), 0 0 0 c
   transition: width 520ms cubic-bezier(.23,1,.32,1);
 }
 .ply-loadtext { margin-top: calc(14px * var(--s)); font-size: calc(18px * var(--s)); color: var(--ink2); text-align: center; }
+/* The loading column centres on the screen, which is exactly where a revealed bottom bar also lives.
+   On a first frame nothing else is out so the pairing never shows; on a mid-playback seek the hub re-opens
+   the stream with the controls still visible and the column printed its "Buffering..." across the seek
+   line while its fill sat beside the title row. While that pairing holds, anchor the column above the
+   bar instead of through it. Failure cards are .ply-panel children and keep their true centre. */
+.player:has(.ply-bottom:not(.hide)) .ply-center:has(> .ply-loadbar) {
+  align-content: start;
+  padding-top: 12vh;
+}
 
 /* Genre tiles: a shelf of the categories the library actually has. */
 .genre-art {
