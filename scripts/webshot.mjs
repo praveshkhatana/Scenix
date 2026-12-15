@@ -111,6 +111,23 @@ for (const step of steps) {
     }
     await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
     console.log('moved to', Math.round(x), Math.round(y));
+  } else if (kind === 'click') {
+    // mouse: alone only hovers, which is not a gesture: PiP, autoplay-unlock and every click handler stay
+    // asleep under a bare move. This step presses and releases at the same point so a scenario can hand a
+    // real trusted click to the page, the way a viewer's finger would.
+    let x; let y;
+    if (arg.startsWith('js:')) {
+      const r = await send('Runtime.evaluate', { expression: arg.slice(3), returnByValue: true });
+      const v = r.result && r.result.result && r.result.result.value;
+      if (!Array.isArray(v)) { console.log('click target failed:', JSON.stringify(v)); continue; }
+      [x, y] = v;
+    } else {
+      [x, y] = arg.split(',').map(Number);
+    }
+    await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
+    await send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', buttons: 1, clickCount: 1 });
+    await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', buttons: 0, clickCount: 1 });
+    console.log('clicked at', Math.round(x), Math.round(y));
   } else if (kind === 'shot') {
     const r = await send('Page.captureScreenshot', { format: 'png' });
     if (r.result && r.result.data) { writeFileSync(arg, Buffer.from(r.result.data, 'base64')); console.log('saved', arg); }
