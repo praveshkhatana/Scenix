@@ -688,3 +688,28 @@ episode latch (`stallArmed`) reset on every `false`; the chip element is appende
 removed in dispose alongside the preview video; its CSS sits one level above `.ply-volflash` so the two
 honesty chips never stack on the same pixels. The buffering-card change deletes the
 `(native || st.buffering)` gate that hid the card behind a lagging flag.
+## Round 15: the first honest picture, a stall that names itself, and a seek measured mid-film
+
+**The harness never actually played anything until now.** Every earlier player screenshot in this
+journal was taken while the video sat paused at zero: the step that moves the pointer hovers, and a
+hover is not a gesture, so the browser held the film behind its autoplay gate while our scenarios
+believed they were watching it. The press-and-release step exists beside it and unlocks playback for
+real. Eetha reached readyState four, the playhead advanced, and the pause button painted itself -
+the first frame in this record that proves motion rather than readiness.
+
+**The stall tally speaks, and now where nobody has to move for it.** Two stall episodes raised the
+chip reading "This source has stalled 2 times since play began" with the amber door out, "Quality
+lists the others". Its first parking spot sat on the scrub track, which is exactly the line a finger
+drags on; the measurement that caught it compared chip bottom against track top - five hundred thirty
+two against five hundred ninety-two - and the chip now lives in the empty centre of the title line,
+above everything a hand reaches for. Seven seconds and it is gone again.
+
+**Seek-from-mid behaves on a healthy source, with numbers this time.** A click at the middle of the
+track moved the playhead from nine seconds to roughly an hour into the film and playback carried on
+from there, unpaused, fully buffered afterwards. The position arithmetic confirms the jump landed
+inside the new copy rather than snapping back to a remembered seat, and the readout kept counting from
+the new place. With this the seek-from-mid backlog item closes on evidence instead of belief.
+
+One lesson recorded for the next scenario author: when a proof depends on playback having begun, aim
+the press step at the measured centre of the start pill and read the playhead afterwards - a hover
+log line will tell you nothing about whether the film ever moved.

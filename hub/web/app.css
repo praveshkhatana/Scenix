@@ -2116,13 +2116,14 @@ html[data-rail-mode="drawer"][data-rail="on"] .wl-collapse { display: none; }
   font-variant-numeric: tabular-nums;
 }
 
-/* The stall tally chip: one level above the volume confirmation so the two honesty chips never stack on
-   the same pixels when a viewer reaches for volume right after a freeze. It speaks once per threshold
-   crossing and leaves on its own timer; the count inside is the whole message, and the second clause is
-   the door out - the Quality sheet already prints every other copy with its health. */
+/* The stall tally chip: parked in the empty centre of the title line, above the scrub track it must not
+   cover while a finger is dragging on it, and one level clear of the volume confirmation so the two
+   honesty chips never stack on the same pixels. It speaks once per threshold crossing and leaves on its
+   own timer; the count inside is the whole message, and the second clause is the door out - the Quality
+   sheet already prints every other copy with its health. */
 .ply-stallnote {
   position: absolute; left: 50%; transform: translateX(-50%);
-  bottom: calc(276px * var(--s)); z-index: 10;
+  bottom: calc(330px * var(--s)); z-index: 10;
   display: flex; align-items: center; gap: calc(12px * var(--s));
   max-width: calc(760px * var(--s));
   padding: calc(7px * var(--s)) calc(16px * var(--s));
