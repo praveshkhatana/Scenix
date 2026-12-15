@@ -95,7 +95,7 @@ export function setFocus(node, { scroll = true, source = 'key' } = {}) {
   current = node;
   node.classList.add('foc');
   try { node.focus({ preventScroll: true }); } catch (e) { /* older engines: class + ring still work */ }
-  if (scroll) scrollFor(node);
+  if (scroll) scrollFor(node, source);
   for (const cb of listeners) { try { cb(node, source); } catch (e) { console.error('[scenix] focus listener', e); } }
   return true;
 }
@@ -112,16 +112,16 @@ export function blurFocus() {
  * edge, which is exactly the "I can see the banner but not the film" state on a detail page. Entering a
  * billboard or a detail hero goes to the top of the screen, so the name and the button are one picture.
  */
-function scrollFor(node) {
+function scrollFor(node, source) {
   if (node.closest && node.closest('.nav')) return;
   if (node.closest && node.closest('.billboard, .detail-hero')) {
     const screen = node.closest('.screen');
     if (screen) { screen.scrollTop = 0; return; }
   }
-  scrollTo(node);
+  scrollTo(node, source);
 }
 
-function scrollTo(node) {
+function scrollTo(node, source) {
   /* Instant, and only the two scrollers that actually need to move. `scrollIntoView({block,inline})`
      walks every scrollable ancestor and lets the engine choose a scroll anchoring point; on this panel
      that produced a layout/anchor pass after every key. The shelf scrolls horizontally, the screen
@@ -143,8 +143,17 @@ function scrollTo(node) {
     const card = node.getBoundingClientRect();
     const top = view.top + 96;       // keep the ring out from under the fixed nav
     const bottom = view.bottom - 24;
-    if (card.top < top) screen.scrollTop -= (top - card.top);
-    else if (card.bottom > bottom) screen.scrollTop += (card.bottom - bottom);
+    /* A mount-time ring ("screen") lands on whatever the fresh layout already shows: Home boots with
+       its first tile half below the fold, and nudging for that half would drag the home tab rail and
+       hero up under the pinned bar before the viewer has moved a single key. So a mount only scrolls
+       when the ring's centre is truly outside the window; a key walk keeps snapping the moment a tile
+       clips an edge, which is what makes D-pad travel feel tight. */
+    const centre = (card.top + card.bottom) / 2;
+    const mountedInView = source === 'screen' && centre >= top && centre <= bottom;
+    if (!mountedInView) {
+      if (card.top < top) screen.scrollTop -= (top - card.top);
+      else if (card.bottom > bottom) screen.scrollTop += (card.bottom - bottom);
+    }
   }
 }
 

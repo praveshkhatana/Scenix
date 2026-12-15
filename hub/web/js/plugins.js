@@ -91,8 +91,14 @@ function badges(item, art, hideWatched = false) {
   if (item.maturity && evidenced(item)) right.push(el('span', { class: 'badge mat' }, item.maturity));
   const tier = token('cards', 'hdBadge', null);
   if (tier && Number(item.tier) === 1) right.push(el('span', { class: 'hdbadge' }, tier));
-  if (left.length) art.appendChild(el('div', { class: 'bset l' }, left));
-  if (right.length) art.appendChild(el('div', { class: 'bset r' }, right));
+  /* One wrapping row holding both corners instead of two independently anchored clusters: a narrow tile
+     carrying New + match on one side and rating + maturity on the other used to print them through each
+     other mid-art. A flex row with space-between keeps the corners apart while it lasts, and the moment
+     the facts outrun the artwork it stacks the second cluster under the first instead of over it. */
+  const wrap = el('div', { class: 'bwrap' });
+  if (left.length) wrap.appendChild(el('div', { class: 'bset l' }, left));
+  if (right.length) wrap.appendChild(el('div', { class: 'bset r' }, right));
+  if (wrap.childNodes.length) art.appendChild(wrap);
 }
 
 /** The small strip of facts under a title: match %, year, runtime, languages. */

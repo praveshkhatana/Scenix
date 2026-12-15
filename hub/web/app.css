@@ -466,6 +466,15 @@ html { caret-color: var(--ink); }
   display: flex; gap: calc(8px * var(--s)); align-items: center; z-index: 3; }
 .bset.r { left: auto; right: calc(12px * var(--s)); }
 .bset .badge, .bset .hdbadge { position: static; }
+/* Both corner clusters ride in one absolutely positioned flex row: space-between plus an auto margin hold
+   them in their corners while the facts are few, and the same flexbox stacks the second cluster under the
+   first when a narrow tile carries more facts than its artwork shows side by side — badges can no longer
+   print through each other mid-art. The band is inert except for the badges themselves. */
+.bwrap { position: absolute; top: calc(12px * var(--s)); left: calc(12px * var(--s)); right: calc(12px * var(--s));
+  display: flex; justify-content: space-between; align-items: flex-start;
+  gap: calc(8px * var(--s)); flex-wrap: wrap; z-index: 3; pointer-events: none; }
+.bwrap .bset { position: static; top: auto; pointer-events: auto; flex-wrap: wrap; }
+.bwrap .bset.r { margin-left: auto; }
 .badge.mt { color: var(--match); }
 .badge.mat { border-color: var(--mat-border); }
 
