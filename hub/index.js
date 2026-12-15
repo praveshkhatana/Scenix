@@ -458,6 +458,7 @@ function invalidateCaches() {
   healthCache = null;
   healthCacheAt = 0;
   suggestDirty = true; // an add-on toggled: its names join or leave the suggestion index
+  answerMemo.clear();  // a source came or went: every replayed seat order is history now
 }
 
 /**
@@ -4014,6 +4015,30 @@ async function pickAndPlay(identity, profile, wanted, type, opts = {}) {
  */
 const warmingMemo = new Map();
 const WARMING_MEMO_MAX = 256;
+
+/*
+ * The answer memo — a playable 200 replayed for a minute instead of re-walked.
+ *
+ * The warming memo above replays "not ready yet"; this one replays "ready", which is the half the viewer
+ * actually presses twice: Try again after a stall, leaving and coming back, a second screen asking for the
+ * same title. Forty-five seconds is long enough to cover the habit and short enough that a dead swarm is
+ * not quoted as alive forever; anything that changes the ranking (a switch, an addon toggle, a different
+ * exclusion list) either misses the key by construction or clears the whole memo.
+ */
+const answerMemo = new Map();
+const ANSWER_MEMO_MAX = 64;
+const ANSWER_MEMO_MS = 45_000;
+function answerMemoGet(key) {
+  const hit = answerMemo.get(key);
+  if (!hit) return null;
+  if (Date.now() >= hit.until) { answerMemo.delete(key); return null; }
+  return hit;
+}
+function answerMemoSet(key, picked) {
+  if (!picked || picked.status !== 200 || !picked.body || !picked.body.url) return;
+  answerMemo.set(key, { status: 200, body: picked.body, at: Date.now(), until: Date.now() + ANSWER_MEMO_MS });
+  while (answerMemo.size > ANSWER_MEMO_MAX) answerMemo.delete(answerMemo.keys().next().value);
+}
 
 /**
  * Everything about a press that can change its answer. positionMs and fast are deliberately out: they
@@ -10128,6 +10153,18 @@ async function handle(req, res) {
       const memoKey = playMemoKey(body, profile);
       const memo = playMemoGet(memoKey);
       if (memo) return send(res, memo.status, memo.body);
+      // build 96 loop: a press repeated inside a minute must not re-walk. The viewer taps Try again, or
+      // leaves and comes back, and every one of those presses paid the whole walk again for an answer the
+      // hub gave seconds ago and nothing about which has changed since. Forty-five seconds of replay is
+      // Stremio's snappiness without pretending a ranking cache is truth forever; a switch, an addon change
+      // or any exclusion difference clears it by construction.
+      const replay = answerMemoGet(memoKey);
+      if (replay) {
+        log('PLAY REPLAY', String(body.identity || ''),
+          'ageSec=' + Math.round((Date.now() - replay.at) / 1000),
+          '->', (replay.body && replay.body.picked && replay.body.picked.label) || '-');
+        return send(res, replay.status, Object.assign({}, replay.body, { replayed: true }));
+      }
       // Patience already spent on this exact press shape: the walk below may turn a would-be warming
       // answer into an honest degraded seat. See the warming budget above.
       const warmSpent = warmBudgetSpent(memoKey);
@@ -10174,6 +10211,7 @@ async function handle(req, res) {
         }
       }
       playMemoSet(memoKey, picked);
+      answerMemoSet(memoKey, picked);
       return send(res, picked.status, picked.body);
     }
 
@@ -10186,6 +10224,9 @@ async function handle(req, res) {
       if (!body || !body.identity) return send(res, 400, { error: 'identity required' });
       const profile = contentProfile(body.profile || body.profileId, res);
       if (!profile) return;
+      // build 96 loop: a switch asks to measure again on purpose; whatever the answer memo holds for this
+      // press shape is exactly the thing it came here to replace.
+      answerMemo.delete(playMemoKey(body, profile));
       const picked = await pickAndPlay(body.identity, profile,
         body.source || (body.provider ? { provider: body.provider } : null), body.type,
         { exclude: body.exclude, reprobe: body.reprobe !== false, clientOrigin: origin(req), seekUnindexed: body.seekUnindexed === true,
