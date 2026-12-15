@@ -1316,8 +1316,10 @@ async function boot() {
 
   const route = parseHash();
   // ?profile=<id> opens a page as a specific person. The launcher and the native shell hand a deep link
-  // over with it, and a PIN-gated profile still has to be unlocked.
-  const wanted = q.get('profile');
+  // over with it, and a PIN-gated profile still has to be unlocked. The parameter can ride either place a
+  // shared URL keeps one: the page search the launcher writes, or the route's own hash query, which is
+  // where every in-app link carries it — honour only one and half of those doors open onto the picker.
+  const wanted = q.get('profile') || (route.query && route.query.get('profile'));
   /* A phone browser reloads this page on its own — pull-to-refresh, a tab the OS evicted and brought
      back, the swipe-back gesture landing on the picker entry the gate pushed into history. `setProfile`
      already remembers who chose (localStorage `scenix.profile`); this is where that memory is honoured,
