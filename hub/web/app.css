@@ -300,9 +300,13 @@ html { caret-color: var(--ink); }
 }
 .avatar-chip.kids { background: linear-gradient(135deg, var(--kids), var(--kids-deep)); }
 /* The chip carries the profile's real face, painted by the same painter the tiles use: `div.a` is the
-   face container everywhere, so it fills the chip and clips the art to the badge radius. */
+   face container everywhere, so it fills the chip and clips the art to the badge radius. The shell chip
+   sizes it from its own box, not from percentages: the chip is a grid whose tracks grow from content, the
+   painter hides the initial fallback, and the art is absolutely positioned, so a percentage here resolved
+   against a zero track and left the bar wearing a blank grey disc instead of a face. A fixed scaled box
+   cannot collapse; the owned-bar variant still overrides this with its own size where the pack wants one. */
 .avatar-chip .a {
-  position: relative; width: 100%; height: 100%; overflow: hidden;
+  position: relative; width: calc(44px * var(--s)); height: calc(44px * var(--s)); overflow: hidden;
   display: grid; place-content: center; border-radius: inherit;
 }
 .avatar-chip .a .av-art, .avatar-chip .a .av-photo { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
@@ -1648,6 +1652,14 @@ body.kids .card.foc { box-shadow: 0 0 0 var(--ring-w) var(--focus-ring), 0 0 0 c
 }
 .field-input::placeholder { color: var(--ink3); }
 .field-input::-webkit-search-cancel-button { -webkit-appearance: none; }
+/* The shared fine-pointer focus ring is a square outline, and around an input inside a round field it
+   drew as a stray white box hugging the text area. The pill takes the ring instead: focus glows around
+   the whole control the way it does for every other focusable surface. */
+.field-input:focus-visible { outline: none; }
+.field.native:focus-within {
+  outline: var(--ring-w) solid var(--focus-ring);
+  outline-offset: calc(2px * var(--s));
+}
 .search .kbd { justify-content: flex-start; margin-top: calc(16px * var(--s)); }
 .search .kbd .kr { grid-auto-columns: calc(40px * var(--s)); gap: calc(6px * var(--s)); }
 .search .kbd .key { height: calc(46px * var(--s)); font-size: calc(20px * var(--s)); }
