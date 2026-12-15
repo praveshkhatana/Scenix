@@ -2073,15 +2073,28 @@ html[data-rail-mode="drawer"][data-rail="on"] .wl-collapse { display: none; }
 .ply-tip[hidden], .ply-behind[hidden], .ply-volflash[hidden] { display: none !important; }
 
 /* The hover bubble: fixed to the viewport because it is portalled to the body, never takes a
-   pointer of its own, and names the time under a mouse or pen wherever it stands. */
+   pointer of its own, and names the time under a mouse or pen wherever it stands. Since the dx.bi
+   borrow it carries the picture of that moment above the clock, so the column reads frame first and
+   numbers second; with no frame landed yet the canvas hides and the pill stays exactly as small as
+   it was before. */
 .ply-tip {
   position: fixed; z-index: 60; pointer-events: none;
-  padding: calc(5px * var(--s)) calc(12px * var(--s));
+  display: flex; flex-direction: column; align-items: stretch; gap: calc(4px * var(--s));
+  padding: calc(6px * var(--s));
   border-radius: var(--r-badge);
   background: var(--panel-scrim); border: 1px solid var(--border);
   color: var(--ink1); font-size: var(--t-meta); font-weight: 700;
   font-variant-numeric: tabular-nums;
 }
+
+.ply-tip > span { text-align: center; }
+
+.ply-tip > canvas {
+  width: calc(176px * var(--s)); height: auto; aspect-ratio: 16 / 9;
+  border-radius: calc(6px * var(--s)); background: #000; object-fit: cover;
+}
+
+.ply-tip > canvas[hidden] { display: none; }
 
 /* Behind-live: the distance chip and the way to the edge, floating above the transport. Only feeds
    whose backend reports a seekable edge ever unhide this pair. */

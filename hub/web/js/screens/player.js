@@ -641,12 +641,63 @@ export function screen(ctx, identity) {
      its own, and is removed when this screen is disposed. Touch never arms it. */
   const tip = el('div', { class: 'ply-tip', 'aria-hidden': 'true', hidden: true });
   document.body.appendChild(tip);
+  // Borrowed from dx.bi: the bubble answers with the picture under the cursor, not only its clock. A
+  // hidden video element seeks the playing source in ten-second buckets and paints each landed frame
+  // into the bubble's canvas; the main film never notices - this element keeps its own buffer - and
+  // while the film itself waits on bytes everything stands down, because two streams opening at once
+  // is how a shallow stall becomes a deep one. Buckets cache per source, so sweeping back over ground
+  // already seen costs no second open, and a page without a readable source keeps the clock alone.
+  const tipCanvas = el('canvas', { width: '320', height: '180' });
+  const tipTime = el('span');
+  tip.appendChild(tipCanvas);
+  tip.appendChild(tipTime);
+  const pv = document.createElement('video');
+  pv.muted = true;
+  pv.playsInline = true;
+  pv.preload = 'auto';
+  pv.setAttribute('aria-hidden', 'true');
+  Object.assign(pv.style, {
+    position: 'fixed', left: '-9999px', top: '0', width: '320px', height: '180px', pointerEvents: 'none',
+  });
+  document.body.appendChild(pv);
+  const tipFrames = new Map();   // bucket ms -> painted canvas
+  let tipKey = '';               // which source URL the cache belongs to
+  let tipWant = null;            // the bucket the cursor points at right now
+  let tipBusy = false;
+  let tipPauseUntil = 0;
+  let tipWatching = false;
+  function tipPaint(ms) {
+    const c = tipFrames.get(ms);
+    if (!c) return false;
+    const ctx = tipCanvas.getContext('2d');
+    ctx.clearRect(0, 0, tipCanvas.width, tipCanvas.height);
+    ctx.drawImage(c, 0, 0);
+    tipCanvas.hidden = false;
+    return true;
+  }
+  function tipLand() {
+    tipBusy = false;
+    const b = Number(pv.dataset.bucket);
+    if (!Number.isFinite(b)) return;
+    const c = document.createElement('canvas');
+    c.width = 320;
+    c.height = 180;
+    try {
+      c.getContext('2d').drawImage(pv, 0, 0, 320, 180);
+    } catch (_) {
+      return;   // a zero-size or unreadable frame leaves the clock as the whole answer
+    }
+    tipFrames.set(b, c);
+    if (tipWant === b) tipPaint(b);
+  }
+  pv.addEventListener('seeked', tipLand);
   const finePointer = !native && typeof window.matchMedia === 'function'
     && window.matchMedia('(hover: hover) and (pointer: fine)').matches;
   let tipOn = false;
   function hideTip() {
     if (!tipOn) return;
     tipOn = false;
+    tipWant = null;
     tip.hidden = true;
   }
   function moveTip(ev) {
@@ -657,7 +708,7 @@ export function screen(ctx, identity) {
     const rect = trk.getBoundingClientRect();
     if (!rect.width) { hideTip(); return; }
     const ratio = Math.max(0, Math.min(1, (ev.clientX - rect.left) / rect.width));
-    tip.textContent = clock(Math.round(total * ratio));
+    tipTime.textContent = clock(Math.round(total * ratio));
     tip.hidden = false;
     tipOn = true;
     const w = tip.offsetWidth || 0;
@@ -666,6 +717,32 @@ export function screen(ctx, identity) {
     const y = Math.max(8, rect.top - h - 10);
     tip.style.left = `${Math.round(x)}px`;
     tip.style.top = `${Math.round(y)}px`;
+    // The frame half of the bubble: stated sources only, and nothing while the tab hides or the film
+    // itself is waiting, so previews never compete with the picture the viewer came for. The playing
+    // element lives in the page's video host, behind this screen's own chrome tree.
+    const mainV = document.querySelector('#video-host video');
+    const srcUrl = (mainV && mainV.currentSrc) || '';
+    if (!srcUrl) { tipCanvas.hidden = true; return; }
+    if (!tipWatching && mainV) {
+      // While the film waits on bytes the preview stands down with it; the pause lifts on its own timer.
+      tipWatching = true;
+      mainV.addEventListener('waiting', () => { tipPauseUntil = performance.now() + 6000; });
+    }
+    if (srcUrl !== tipKey) {
+      tipFrames.clear();
+      tipKey = srcUrl;
+      pv.src = srcUrl;
+    }
+    const bucket = Math.floor((total * ratio) / 10000) * 10000;
+    tipWant = bucket;
+    if (tipPaint(bucket)) return;
+    tipCanvas.hidden = true;
+    if (tipBusy || document.hidden || performance.now() < tipPauseUntil) return;
+    tipBusy = true;
+    const sec = (bucket + 5000) / 1000;
+    pv.dataset.bucket = String(bucket);
+    if (pv.readyState >= 1 && Math.abs(pv.currentTime - sec) < 0.3) tipLand();
+    else pv.currentTime = sec;
   }
   trk.addEventListener('pointermove', moveTip);
   trk.addEventListener('pointerleave', hideTip);
@@ -2174,6 +2251,7 @@ export function screen(ctx, identity) {
     if (ghostTimer) clearTimeout(ghostTimer);
     if (volFlashTimer) clearTimeout(volFlashTimer);
     tip.remove();   // the hover bubble lives on the body, outside this screen's own tree
+    pv.remove();    // its frame source leaves with it; the next visit opens a fresh cache
     document.getElementById('video-host')?.classList.remove('fill', 'zoom');
     if (btnFullscreen) {
       document.removeEventListener('fullscreenchange', paintFullscreen);

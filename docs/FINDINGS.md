@@ -641,3 +641,13 @@ tag `v0.2-p81-84` pushed (branch `808268b..5a2f0c7`, `* [new tag]`). VERSION
 
 ### No regression elsewhere
 - The player bar, subtitles and audio sheets kept their previous rendering; the change is additive fragments inside one row builder.
+## THE HOVER BUBBLE NOW SHOWS THE PICTURE UNDER THE CURSOR, NOT ONLY ITS CLOCK (2026-12-15, round 12)
+
+### Borrowed dx.bi's scrub previews into our timeline bubble
+- A viewer sweeping a mouse along the position bar got a timestamp pill and nothing else; choosing where to land meant trusting memory of the film. dx.bi answers every hover with a small frame of that moment on its streaming server; our hub has no such endpoint, but the playing source itself can answer: a second, muted video element seeks the same proxied URL in ten-second buckets and paints each landed frame into the bubble's canvas, keeping its own buffer so the main film never notices ([screens/player.js](../hub/web/js/screens/player.js)).
+- The discipline carried over from dx.bi's pump: frames cache per source and clear when the source changes, so sweeping back over seen ground costs no second open; while the main video fires `waiting`, previews stand down for six seconds because two streams opening at once is how a shallow stall becomes a deep one; a hidden tab fetches nothing; and a page without a readable source keeps the old clock-only pill, which is exactly what the bubble was before this borrow. Touch devices never arm the bubble at all.
+- Verified live on a desktop pass: hovering at three quarters of a Chennai Express run leaves the bubble showing a painted frame whose centre pixel reads (138, 250, 251) - a real image, not a black rectangle - above the correct clock reading of 1:45:45 ([sw12-scrub.png](../.ui-shots/sw12-scrub.png)). The canvas hides until a frame lands, so the first hover still reads instantly as the old pill.
+- Two implementation notes joined the journal from this round. The playing video lives in the page's video host behind the screen's chrome tree, so looking for it inside the screen root finds nothing forever; and the pause listener must attach lazily on first hover because the element may not exist yet when the screen builds.
+
+### No regression elsewhere
+- The pill keeps its fixed-to-body portal and pointer-free hit shape; subtitles, audio and quality sheets render as before; phone profiles never enter the new path.
