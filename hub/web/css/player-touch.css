@@ -192,8 +192,11 @@
   .browser-player .ply-controls :is(.iconbtn, .pbtn) .ico { inline-size: 22px; block-size: 22px; }
   .browser-player .ply-controls .pbtn.play .ico { inline-size: 27px; block-size: 27px; }
   .browser-player .ply-controls .iconbtn span { display: none; }
+  /* The current track name gets as much room as the wrapped touch row can spare: a 62 px ceiling printed
+     "SoundH..." for a full mix name on a 390 px screen whose control rows already wrap into two lines of
+     slack. Ellipsis still guards the edge cases; the cap simply stops guessing narrow on purpose. */
   .browser-player .ply-controls .iconbtn .val {
-    max-inline-size: 62px;
+    max-inline-size: 120px;
     overflow: hidden;
     text-overflow: ellipsis;
     color: rgb(255 255 255 / .8);

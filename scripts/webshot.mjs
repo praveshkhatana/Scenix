@@ -7,9 +7,11 @@
  * Usage:
  *   node scripts/webshot.mjs <url> --out shot.png [--w 1920] [--h 1080]
  *        [--step "wait:1500"] [--step "eval:document.querySelector('.x').click()"]
- *        [--step "shot:other.png"] [--step "text:selector"]
+ *        [--step "shot:other.png"] [--step "text:selector"] [--touch]
  * Every --step runs in order after load; `wait:` sleeps, `eval:` runs JS in the page, `shot:` saves a
  * PNG of the current frame, `text:` prints an element's textContent for assertions without screenshots.
+ * `--touch` turns the run into a phone: mobile device metrics, touch events, and coarse/no-hover media
+ * features, so the touch layout passes that gate on (pointer: coarse) actually execute.
  */
 import { spawn } from 'node:child_process';
 import { writeFileSync, existsSync } from 'node:fs';
@@ -39,6 +41,7 @@ const H = Number(opt('h', 1080));
 // saw every expression into invalid fragments. Repeated flags are the atomic unit here.
 const steps = argv.filter((_, i) => i > 0 && argv[i - 1] === '--step').filter(Boolean);
 const PORT = Number(opt('port', 9223));
+const TOUCH = argv.includes('--touch');
 
 const child = spawn(browser, [
   '--headless=new', '--disable-gpu', '--hide-scrollbars',
@@ -80,6 +83,26 @@ const send = (method, params = {}) => new Promise((res) => {
 
 await send('Page.enable');
 await send('Runtime.enable');
+if (TOUCH) {
+  // A phone run has to look like one at every layer the page reads: mobile layout metrics so vw units and
+  // the viewport meta behave, touch events so ontouchstart and tap handlers exist, and emulated media
+  // features because CSS gates whole passes on (pointer: coarse) and (hover: none) - JS alone cannot lie
+  // to a media query.
+  await send('Emulation.setDeviceMetricsOverride', { width: W, height: H, deviceScaleFactor: 1, mobile: true });
+  await send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
+  // No setEmitTouchEventsForMouse: with headless --disable-gpu the mouse-to-touch conversion waits on a
+  // frame that never arrives and a dispatched press deadlocks the whole run. Touch emulation alone already
+  // makes ontouchstart real, and the emulated media features below carry the CSS half of being a phone.
+  await send('Emulation.setEmulatedMedia', {
+    features: [
+      { name: 'pointer', value: 'coarse' },
+      { name: 'any-pointer', value: 'coarse' },
+      { name: 'hover', value: 'none' },
+      { name: 'any-hover', value: 'none' },
+    ],
+  });
+  console.log('touch emulation on:', W + 'x' + H);
+}
 await sleep(Number(opt('boot', 4000)));
 
 for (const step of steps) {
