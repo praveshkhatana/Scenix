@@ -333,6 +333,21 @@ class VideoBackend {
     // objects from video.textTracks and those know nothing of properties we attached to the element,
     // so identity lives here where we can still reach it.
     this.subEls = new Map();
+    // Captions are drawn by us, not by the engine's track renderer: that renderer pins words to the
+    // bottom edge of the element, which on a phone lands behind the wrapped control grid and on a TV
+    // under the clock row. The overlay lives in this surface, over the picture and under every chrome
+    // panel, so captions keep their own place on every device while the controls come and go.
+    this.capsEl = document.createElement('div');
+    this.capsEl.className = 'ply-caps';
+    this.capsEl.setAttribute('aria-hidden', 'true');
+    this.div.appendChild(this.capsEl);
+    this.cueId = null;
+    this.cueList = [];
+    this.cueWrapper = null;
+    this.cueShown = '';
+    this.capsBottomPx = -1;
+    // The bottom chrome is built after this backend, so its height is watched from the position tick
+    // instead of from a hook fired once at startup: captions follow the bar into hiding and back out.
     this.resumeSeek = null;
     this.video.muted = false;
 
@@ -375,6 +390,7 @@ class VideoBackend {
     v.addEventListener('resize', () => emit('resize'));
     this.tick = setInterval(() => {
       if (!v.isConnected) return;
+      this.capsTick();
       emit('position', this.state());
     }, 500);
     this.tracksUnsub = null;
@@ -627,19 +643,110 @@ class VideoBackend {
     return true;
   }
   setSub(id) {
-    // The elements we own are the only subtitles with identities here; captions decoded from the
-    // container never arrived as files and stay wherever the source negotiation left them.
+    // Elements stay loaded but never drawn: the overlay renders the words, so a track left in 'showing'
+    // would put every caption twice — once at the element's bottom edge and once over the picture.
+    for (const elx of this.subEls.values()) setTrackMode(elx, 'hidden');
     if (id === null) {
-      for (const elx of this.subEls.values()) setTrackMode(elx, 'hidden');
+      this.requestCues(null);
       return true;
     }
-    let found = false;
-    for (const [kid, elx] of this.subEls.entries()) {
-      const on = kid === String(id);
-      setTrackMode(elx, on ? 'showing' : 'hidden');
-      if (on) found = true;
-    }
+    const found = this.subEls.has(String(id));
+    this.requestCues(String(id));
     return found;
+  }
+
+  /** Points the overlay at one subtitle: an element-backed file when the id is ours, else the container
+      caption track the browser decoded itself. File bodies are fetched once and kept raw beside the
+      converted copies, so every later offset re-parses from the untouched bytes instead of piling shift
+      on top of shift. */
+  requestCues(sel) {
+    const key = String(sel == null ? '' : sel);
+    const cache = this.subTextCache || (this.subTextCache = new Map());
+    this.cueWrapper = null;
+    this.cueList = [];
+    this.cueShown = '';
+    this.capsShow('');
+    if (!key) { this.cueId = null; return; }
+    this.cueId = key;
+    const elx = this.subEls.get(key);
+    const raw = cache.get(key);
+    if (elx && elx.src) {
+      if (raw != null) { this.cueList = parseCues(raw, this.subDelayMs || 0); this.capsLayout(); return; }
+      fetch(elx.src)
+        .then((r) => (r.ok ? r.text() : Promise.reject(new Error(String(r.status)))))
+        .then((text) => {
+          cache.set(key, text);
+          if (this.cueId === key) this.cueList = parseCues(text, this.subDelayMs || 0);
+        })
+        .catch(() => { /* a file we cannot read leaves the overlay silent rather than guessing */ });
+      return;
+    }
+    // No element of our own behind this pick: find the wrapper the browser decoded from the container
+    // and read its parsed cues with the standing offset added by hand.
+    for (const tr of Array.from(this.video.textTracks)) {
+      if (String(tr.id) === key || tr.language === key || tr.label === key) {
+        this.cueWrapper = tr;
+        try { tr.mode = 'hidden'; } catch (e) { /* not pairable */ }
+        break;
+      }
+    }
+  }
+
+  /** One pass of the overlay, driven by the same half-second tick that reports position. */
+  capsTick() {
+    this.capsLayout();
+    if (!this.cueId) { this.capsShow(''); return; }
+    const posMs = (this.video.currentTime || 0) * 1000 + (this.baseMs || 0);
+    let hit = null;
+    if (this.cueList.length) {
+      for (const q of this.cueList) {
+        if (q.s > posMs) break;
+        if (posMs < q.e) { hit = q.t; break; }
+      }
+    } else if (this.cueWrapper && this.cueWrapper.cues) {
+      const delta = this.subDelayMs || 0;
+      const list = this.cueWrapper.cues;
+      for (let i = 0; i < list.length; i++) {
+        const s = list[i].startTime * 1000 + delta;
+        const e = list[i].endTime * 1000 + delta;
+        if (s > posMs) break;
+        if (posMs < e) { hit = String(list[i].text).replace(/<[^>]+>/g, '').trim(); break; }
+      }
+    }
+    this.capsShow(hit || '');
+  }
+
+  capsShow(words) {
+    if (words === this.cueShown) return;
+    this.cueShown = words;
+    const box = this.capsEl;
+    if (!box) return;
+    if (words) {
+      box.textContent = words;
+      box.classList.add('on');
+    } else {
+      box.classList.remove('on');
+      box.textContent = '';
+    }
+  }
+
+  /** Seats the overlay one breath above whatever the bottom chrome is holding right now — sheet
+      included — and lets it sink to the film's own bottom edge once the controls hide. The climb is
+      capped at two fifths of the screen: a caption halfway up would read as a banner. */
+  capsLayout() {
+    const box = this.capsEl;
+    if (!box || !box.isConnected) return;
+    let want = 14;
+    const bar = document.querySelector('.ply-bottom');
+    if (bar && !bar.classList.contains('hide')) {
+      const r = bar.getBoundingClientRect();
+      want = Math.max(14, Math.min(Math.round(window.innerHeight - r.top + 12),
+        Math.round(window.innerHeight * 0.4)));
+    }
+    if (want !== this.capsBottomPx) {
+      this.capsBottomPx = want;
+      box.style.bottom = want + 'px';
+    }
   }
 
   /** Subtitles the hub handed us as files (SRT or VTT over http) become real <track> elements. */
@@ -683,6 +790,14 @@ class VideoBackend {
     this.subDelayMs = next;
     // Only files we can fetch and rewrite move; captions the engine decoded itself keep their timing.
     for (const elx of this.subEls.values()) this.applySubDelay(elx);
+    // The overlay parses in our own hands, so rebuild it from the held raw bytes; a caption decoded from
+    // the container picks the offset up at render time inside capsTick instead.
+    if (this.cueId) {
+      const cache = this.subTextCache || (this.subTextCache = new Map());
+      const raw = cache.get(this.cueId);
+      if (raw != null) this.cueList = parseCues(raw, next);
+      this.capsTick();
+    }
     return this.subDelayMs;
   }
 
@@ -805,6 +920,39 @@ function setTrackMode(elx, mode) {
   if (tr && tr.mode !== mode) {
     try { tr.mode = mode; } catch (e) { /* track not paired yet */ }
   }
+}
+
+/** Reads one timestamp field of a cue line into milliseconds, shifted by `delta`. The optional leading
+    hours group is why this parses groups instead of one fixed pattern: SubRip files omit hours where
+    WebVTT carries them. */
+function cueTimeMs(field, delta) {
+  const m = /(?:(\d{1,2}):)?(\d{1,2}):(\d{2})[.,](\d{1,3})/.exec(String(field || ''));
+  if (!m) return 0;
+  const frac = Number(m[4]) * Math.pow(10, 3 - m[4].length);
+  const was = (Number(m[1] || 0) * 3600 + Number(m[2]) * 60 + Number(m[3])) * 1000 + frac;
+  return Math.max(0, Math.round(was + (Number(delta) || 0)));
+}
+
+/** Turns an SRT or WebVTT body into plain cue objects for our own renderer. Blocks are separated by
+    blank lines; the timing line is the first one carrying an arrow; everything after it until the next
+    blank line is the words. Markup the engine would have styled is stripped: the overlay sets its own
+    type, so a bold tag inside a rip must not arrive as visible characters. */
+export function parseCues(text, delta) {
+  const out = [];
+  const blocks = String(text || '').replace(/\r/g, '').split(/\n\s*\n/);
+  for (const blk of blocks) {
+    const lines = blk.split('\n');
+    let at = 0;
+    while (at < lines.length && !lines[at].includes('-->')) at++;
+    if (at >= lines.length) continue;
+    const halves = lines[at].split('-->');
+    const s = cueTimeMs(halves[0], delta);
+    const e = cueTimeMs(halves[1], delta);
+    const words = lines.slice(at + 1).join('\n').replace(/<[^>]+>/g, '').trim();
+    if (words && e > s) out.push({ s, e, t: words });
+  }
+  out.sort((a, b) => a.s - b.s);
+  return out;
 }
 
 /* Shifts every cue timestamp in an SRT or VTT body by `delta` ms. Both dialects spell a timestamp as
@@ -1318,7 +1466,9 @@ export function createPlayer() {
       const use = id === 'off' ? null : id;
       const ok = backend.setSub(use);
       c.selectedSub = use;
-      if (!ok && use && backend.name === 'video') {
+      // A pick the overlay already answered from a container-decoded track needs no second trip to the
+      // hub; only ids neither registry nor textTracks know are worth asking the hub to re-open for.
+      if (!ok && use && backend.name === 'video' && !backend.cueWrapper) {
         return c._negotiate(api.switchSource, Object.assign({}, c.session, { sub: use, positionMs: c.state().positionMs }));
       }
       bus.emit('sub', use);
@@ -1540,10 +1690,10 @@ export function createPlayer() {
   bus.on('target', () => { terminalError = false; starving = false; needRenegotiate = false; stall.reset(); });
 
   /* A switched copy arrives with a fresh set of caption tracks and every one is born hidden: the choice
-     the viewer made lives in this controller, not in the element. When the decoder hands over a track
-     this session already picked — by id where the file or our own loader carries ids, by language where
-     a remuxed mov_text track stays anonymous — it wakes up showing instead of making the viewer choose
-     again after every switch. */
+     the viewer made lives in this controller, not in the element. The overlay reads whichever track this
+     session already picked — by id where the file or our own loader carries ids, by language where a
+     remuxed mov_text track stays anonymous — so it wakes up pointing at the same words after every switch
+     instead of making the viewer choose again. */
   const vtt = backend.video && backend.video.textTracks;
   if (vtt) {
     vtt.addEventListener('addtrack', () => {
@@ -1552,21 +1702,15 @@ export function createPlayer() {
       const entry = (c.textTracks || []).find((x) => String(x.id) === String(sel))
         || (c.hubSubs || []).find((x) => String(x.id) === String(sel));
       if (!entry) return;
-      // Elements we own are named in the registry; wake exactly the one the viewer picked.
-      if (backend.subEls) {
-        for (const [kid, elx] of backend.subEls.entries()) {
-          if (kid === String(sel) || (!kid && sameAudioLanguage(elx.srclang || '', entry.language))) {
-            setTrackMode(elx, 'showing');
-          }
-        }
-      }
-      // Anonymous captions decoded from a container carry no name at all; language is the only thread.
+      // Anonymous captions decoded from a container must be loaded without being drawn: 'hidden' parses
+      // their cues into the wrapper while our overlay owns the pixels.
       const owned = backend.subEls ? new Set(Array.from(backend.subEls.values(), (e) => e.track)) : new Set();
       for (let i = 0; i < vtt.length; i++) {
         const tr = vtt[i];
-        if (tr.mode === 'showing' || owned.has(tr)) continue;
-        if (sameAudioLanguage(tr.language, entry.language)) tr.mode = 'showing';
+        if (owned.has(tr)) continue;
+        if (sameAudioLanguage(tr.language, entry.language)) tr.mode = 'hidden';
       }
+      if (typeof backend.requestCues === 'function') backend.requestCues(sel);
     });
   }
 

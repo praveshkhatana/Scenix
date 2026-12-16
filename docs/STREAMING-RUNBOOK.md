@@ -182,10 +182,14 @@ machine, never a feeling.
   fixture captions (`hub/web/fixtures/test-captions.vtt`, served under `/ui/fixtures/`) fire, render on
   screen and shift exactly +500 ms through the timing row while the OS provider is down; desktop sheet
   shows 42 addon rows with the timing controls and the chosen row checked.
-- Phone letterboxes the film mid-screen yet native cues sit at the viewport bottom behind the wrapped
-  control grid: padding on the element does not move them (Chromium places cues against the element box,
-  ignoring `object-fit` letterboxing and inline padding). Open item: place captions relative to the
-  picture, above the controls, on touch layouts.
+- Phone letterboxed the film mid-screen yet native cues sat at the viewport bottom behind the wrapped
+  control grid: Chromium places cues against the element box and ignores `object-fit` letterboxing and
+  inline padding, so no styling moves them. Fixed by drawing captions ourselves: `parseCues()` reads SRT
+  or WebVTT into cue objects, the backend overlay `.ply-caps` renders the active one over the picture,
+  and tracks stay in 'hidden' mode so nothing draws twice. The seat follows the chrome — lifted above
+  whatever `.ply-bottom` holds while it stands, sunk to the film's edge once it hides. Proof: desktop
+  lift shot shows the caption above the bar at 393 px and the sink shot at 14 px with chrome gone; the
+  phone lift shot clears the wrapped grid at 226 px.
 
 ## 9. House rules for changes here
 

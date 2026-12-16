@@ -584,6 +584,20 @@
 .player .ply-menu .subtiming .timingbtn:hover { color: var(--ink); }
 .player .ply-menu .subtiming .timingbtn.foc { color: var(--ink); border-color: var(--ink3); background: rgba(255, 255, 255, .08); }
 
+/* Captions we draw ourselves over the picture. The engine's own renderer pins words to the bottom edge
+   of the video element, which hides them behind the wrapped control grid on a phone; this overlay keeps
+   its own seat above the chrome and lifts clear of it while the controls stand. A soft scrim carries
+   the words over bright frames without boxing them in like a subtitle bar. */
+.ply-caps {
+  position: absolute; left: 50%; transform: translateX(-50%); bottom: 14px; z-index: 3;
+  max-width: min(86%, 46em); padding: .3em .85em; border-radius: .55em;
+  background: rgba(6, 8, 12, .55); color: #fff; text-align: center; white-space: pre-wrap;
+  font-size: clamp(15px, 1.7vw, 26px); font-weight: 500; line-height: 1.35;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, .85); pointer-events: none;
+  opacity: 0; transition: opacity .18s ease, bottom .25s ease;
+}
+.ply-caps.on { opacity: 1; }
+
 /* The channel badge a zap leaves behind: number, name, gone in two and a half seconds. It sits below the
    top row so it never covers the way out, and it slides in from the left the way a tuner's dial would. */
 .ply-zap {
