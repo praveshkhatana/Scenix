@@ -9,7 +9,8 @@
  *        [--step "wait:1500"] [--step "eval:document.querySelector('.x').click()"]
  *        [--step "shot:other.png"] [--step "text:selector"] [--touch]
  * Every --step runs in order after load; `wait:` sleeps, `eval:` runs JS in the page, `shot:` saves a
- * PNG of the current frame, `text:` prints an element's textContent for assertions without screenshots.
+ * PNG of the current frame, `text:` prints an element's textContent for assertions without screenshots,
+ * and `size:` re-measures the viewport mid-run so one playback session can audit many widths.
  * `--touch` turns the run into a phone: mobile device metrics, touch events, and coarse/no-hover media
  * features, so the touch layout passes that gate on (pointer: coarse) actually execute.
  */
@@ -109,7 +110,14 @@ for (const step of steps) {
   const kind = step.slice(0, step.indexOf(':'));
   const arg = step.slice(step.indexOf(':') + 1);
   if (kind === 'wait') await sleep(Number(arg));
-  else if (kind === 'eval') {
+  else if (kind === 'size') {
+    // A layout audit needs one session across many viewports: restarting the browser per width loses the
+    // playback state every measurement depends on, and relaunching re-buffers the whole film each time.
+    const [w2, h2] = arg.split('x').map(Number);
+    await send('Emulation.setDeviceMetricsOverride', { width: w2, height: h2, deviceScaleFactor: 1, mobile: TOUCH });
+    await sleep(400);
+    console.log('resized to', w2 + 'x' + h2);
+  } else if (kind === 'eval') {
     const r = await send('Runtime.evaluate', { expression: arg, returnByValue: true, awaitPromise: true });
     console.log('eval:', String(JSON.stringify((r.result && r.result.result && r.result.result.value) ?? r.error ?? null)).slice(0, 4000));
   } else if (kind === 'text') {

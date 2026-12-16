@@ -420,6 +420,18 @@ machine, never a feeling.
   untouched (their allowlist still empties the section). Same file, hygiene: the TW board's four
   AGE_WORDS bands were `ratings.js`' last raw CJK glyphs and now live as `\u` escapes - the repo stores
   zero raw glyphs and the lookup keys stay byte-identical.
+- Round 52: the long-standing "times print over the fullscreen button" bar overlap closed as already
+  fixed, with measurements instead of memory. The symptom lived in the build-96 rework of `.ply-controls`
+  (transport shrinks and wraps inside itself, the readout rides the right edge of the same line), and the
+  backlog carried it forward after the fix shipped. Proof now on file: a geometry probe measures every
+  visible transport child against the clock box at each viewport and reports intersections, gaps and
+  right-edge overflow; run through twelve desktop widths (480-1920) and six phone shapes (360x740 to
+  915x412, both orientations) it finds zero intersections and zero overflow - wide windows keep one row
+  with 473px of air at 1920 down to 57px at 820, narrow ones wrap the clock to its own line below the
+  buttons exactly as authored. The native television player was checked too and has no fullscreen button
+  at all, so no surface was left unmeasured. The probe needed the browser to change viewport mid-session
+  without losing playback state, which `scripts/webshot.mjs` could not do: a `size:` step now re-measures
+  the window through CDP device metrics between steps, documented beside the other step kinds.
 
 ## 9. House rules for changes here
 
