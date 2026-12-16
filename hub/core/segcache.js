@@ -918,7 +918,37 @@ function createSegCache(opts) {
       if (rec && (rec.state === 'ok' || rec.state === 'eof')) continue;
       if (rec && rec.notBefore > now) continue;
       const live = rec && Array.isArray(rec.attempts) ? rec.attempts.length : 0;
-      const pool = s.candidates.filter((c) => eligible(c, n, now));
+      let pool = s.candidates.filter((c) => eligible(c, n, now));
+      // A stall cascade bans one copy at a time, and with only a handful of copies they can all sit
+      // banned at once: eligible() then leaves an empty pool while the pipeline still has headroom,
+      // and pump starts nothing anywhere even though readers keep eating cached chunks. That dark
+      // window is the shape viewers feel as "it downloaded a little, then stopped again". Ride the
+      // copy whose ban lifts soonest instead - but only while global headroom exists: an empty pool
+      // caused purely by per-copy caps means six fetches are already flowing and pausing is correct.
+      if (!pool.length && s.inflight < GLOBAL_INFLIGHT) {
+        // Ride whichever copy becomes eligible again soonest: a copy carries two clocks against it
+        // (stall ban and http cool-off) and the right passenger is the one whose last clock runs out
+        // first, never one merely past its inflight cap - those are already flowing and pausing is due.
+        const liftAt = (c) => Math.max(c.demotedUntil || 0, c.cooledUntil || 0);
+        pool = s.candidates
+          .filter((c) => !c.refused && c.inflight < PER_CAND_INFLIGHT)
+          .sort((x, y) => liftAt(x) - liftAt(y));
+        if (pool.length && now - (s.lastBlackoutAt || 0) > 5000) {
+          s.lastBlackoutAt = now;
+          let banned = 0, cooled = 0, capped = 0, ranged = 0;
+          for (const c of s.candidates) {
+            if (c.refused) continue;
+            if ((c.demotedUntil || 0) > now) banned++;
+            else if ((c.cooledUntil || 0) > now) cooled++;
+            else if (c.inflight >= PER_CAND_INFLIGHT) capped++;
+            else if (n !== 0 && c.noRange) ranged++;
+          }
+          log('SEGS BLACKOUT FALLBACK', s.token.slice(0, 8),
+            'eligible pool empty (total=' + s.candidates.length + ' banned=' + banned
+            + ' cooled=' + cooled + ' capped=' + capped + ' noRange=' + ranged + ')',
+            'riding', pool[0].label, 'liftInMs=' + Math.max(0, liftAt(pool[0]) - now));
+        }
+      }
       if (!pool.length) continue;
       // Round robin by deficit: the copy that has carried the least lately goes first, with the
       // ranked-best seat given a head start so the opening chunks ride the best copy until it has

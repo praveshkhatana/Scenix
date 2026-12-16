@@ -357,6 +357,26 @@ machine, never a feeling.
   client=..` for every move of a minute or more: verified downward (-6744s from a stray writer), upward
   (+6435s from the healing heartbeat), and silent below the threshold where it belongs.
 
+- The evening stall census answered "why does it download a little and then stop again": all 31 `SEGS
+  STALL` samples read rate=0KiB/s under the floor for four full seconds, and inside one session the copy
+  label flip-flopped 1080p / 480p / 720p while `switches=` climbed to ten - every stall banned the copy
+  in seat for twelve seconds and promoted the next. The instrumented fallback line then showed the empty
+  pool is rarely only bans: a live sample counted total=5 banned=0 cooled=3 capped=2, because http
+  cool-offs after 403/429 and the two-per-copy inflight cap block eligibility just as hard as a stall
+  ban does. When every candidate sits behind any of those gates at once, eligible() leaves pump with an
+  empty pool while global headroom remains: no fetch starts anywhere even though readers keep eating
+  cached chunks. That dark window is the felt pause; the refill burst after it is the brief playback
+  that follows. Fix: when the eligible pool is empty and global inflight still has room, ride the copy
+  whose last blocking clock runs out soonest (max of its demote and cool deadlines, never one merely
+  past its inflight cap), logged once per five seconds as
+  `SEGS BLACKOUT FALLBACK ... eligible pool empty (total/banned/cooled/capped/noRange) riding <label>
+  liftInMs=`. Parked behind it, still unproven: URGENT_AHEAD is two chunks (about three megabytes) and
+  the prefetch horizon collapses toward its sixteen megabyte floor as the bitrate estimate adapts
+  downward in cold swarms, so the cushion a viewer rides out a dead window on may be thinner than the
+  swarm needs; raising either is a live change worth a measured round of its own. Also worth remembering
+  from the same probe: a press whose copy is already whole on disk served 475 MB in 373 ms with zero
+  stalls - cache recall is what a healthy session feels like, and the night air is what this fights.
+
 ## 9. House rules for changes here
 
 1. Change one layer at a time and prove it with evidence (log line, shot, or curl) before committing.
