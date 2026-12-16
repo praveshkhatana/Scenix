@@ -90,6 +90,11 @@ disablement both silence an add-on; the tile cache honours that through tombston
   fetches that chunk range first (two behind, twenty-four ahead), live readers' urgency second, the historic
   bottom-up fill last. Do not reopen the ordering without new log evidence; `scripts/check-resume-window.mjs`
   is the contract for it.
+- The recall pool is the repeat-viewing fast path, so do not starve it: its disk ceiling rose from 1 GB to
+  4 GB (`SEGCACHE_STORE_MAX_MB` in run-hub.sh) after an over-cap pool let LRU eviction eat whole films
+  mid-stream - a 1.6 GB pool shed 508 MB of complete entries while a viewer was buffering. Seed acceptance
+  also tolerates size disagreements up to half a percent inside a hashed key: listings of one file disagree
+  by kilobytes, and strict equality once threw away a 171-chunk seed over 43 KB.
 
 ## 6. Why the same source can work in the reference app and fail here
 
@@ -110,7 +115,8 @@ machine, never a feeling.
 ## 7. Evidence playbook
 
 - Hub log: `ssh nagraj@192.168.0.24 "tail -n 400 /home/nagraj/scenix/hub.log"`; useful markers:
-  `PLAY TIMING`, `PLAY PICK`, `SESS OPEN`, `SEGS`, `SEGS RESUME WINDOW`, `SEGS HOLE`, `ITEM cache pruned`,
+  `PLAY TIMING`, `PLAY PICK`, `SESS OPEN`, `SEGS`, `SEGS RESUME WINDOW`, `SEGS HOLE`, `SEGS RECALL`,
+  `SEGSTORE EVICT`, `ITEM cache pruned`,
   `ADDON TOMBSTONE seeded`.
 - Static web files (`hub/web/**`) deploy by scp and go live immediately; `hub/index.js` and `hub/core/**`
   need a restart: `pkill -f '^node index.js'` (anchor the pattern or you kill your own shell), then
@@ -239,6 +245,17 @@ machine, never a feeling.
   session's fileSize lands after the first open the window anchors to the size known then - tonight that
   cost twelve chunks (133 vs a true 145) and still covered the target; re-anchoring on size change is a
   candidate for a later round.
+- An over-cap recall pool began killing live streams: the pool reached 1593 MB against a 1024 MB ceiling
+  because enforcement only runs when a chunk lands, and a resumed press then watched `SEGSTORE EVICT`
+  free 508 MB of complete films mid-buffer, its stream tearing down seconds later (`SEGS END bytes=1`
+  beside the storm). The ceiling rose to 4 GB through the existing env knob; restart confirmed
+  `SEGCACHE RECALL ON storeCap=4096MB`; a later press streamed mid-range clean with no eviction line.
+  Two follow-ups found on the way, logged not fixed: seed refusal is now loud (`SEGS RECALL SKIP
+  sizeMismatch`) but tonight's picks never hit a pooled hash at all, so the half-percent tolerance shipped
+  untested against a real refusal; and one torrent session anchored its resume window with an HTTP copy's
+  duration (ratio 0.4607 = posMs/10330000 instead of posMs/9519125), putting targetChunk 920 against a
+  true 998 - the reader's own neighbourhood chunks covered the gap, but mintBuffer should prefer the
+  picked copy's probed duration over a cached one.
 
 ## 9. House rules for changes here
 

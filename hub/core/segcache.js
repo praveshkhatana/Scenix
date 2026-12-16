@@ -241,8 +241,21 @@ function createSegCache(opts) {
     try { hit = store.lookup(s.contentKey); } catch (e) { return; }
     if (!hit) return;
     if (hit.chunkBytes !== cfg.chunkBytes) return; // the pool was filled at another chunk size
-    if (s.fileSize != null && Number(hit.fileSize) > 0 && Number(hit.fileSize) !== s.fileSize) return;
-    if (s.fileSize == null && Number(hit.fileSize) > 0) s.fileSize = Number(hit.fileSize);
+    // The pool key carries the torrent hash, so within an h: entry the bytes ARE this file and a size
+    // disagreement can only be a reporting quirk between listings - tonight one cost a 171-chunk seed
+    // over 43 KB (0.009%). Tolerate a fraction of a percent; log every refusal so the next mystery
+    // answers itself instead of vanishing into silence.
+    const hitSize = Number(hit.fileSize) || 0;
+    const tol = Math.max(1048576, Math.round((s.fileSize || hitSize) * 0.005));
+    if (s.fileSize != null && hitSize > 0 && Math.abs(hitSize - s.fileSize) > tol) {
+      if (!s.recallSkipLogged) {
+        s.recallSkipLogged = true;
+        log('SEGS RECALL SKIP', s.token.slice(0, 8), 'sizeMismatch pool=' + hitSize + ' sess=' + s.fileSize,
+          'key=' + String(s.contentKey).slice(0, 24));
+      }
+      return;
+    }
+    if (s.fileSize == null && hitSize > 0) s.fileSize = hitSize;
     let seeded = 0;
     for (const ent of hit.chunks) {
       const n = ent[0];
@@ -277,17 +290,26 @@ function createSegCache(opts) {
   // input is known; fileSize can arrive after open (a recall seed sets it), so this never caches a
   // premature null as final.
   function resumeTargetChunk(s) {
-    if (typeof s.resumeChunk === 'number') return s.resumeChunk;
+    if (typeof s.resumeChunk === 'number') {
+      // The size a window was anchored to can move after open: a recall seed fills fileSize in late,
+      // and listings disagree by fractions of a percent. Re-anchor when it does, so a press near the
+      // end of film cannot end up with its window behind a size that has since grown.
+      if (s.resumeAnchoredSize === s.fileSize) return s.resumeChunk;
+      s.resumeChunk = undefined;
+    }
     if (!(s.positionMs > 0) || !(s.durationMs > 0) || !(s.fileSize > 0)) return null;
     const byte = Math.max(0, Math.min(s.fileSize - 1, Math.floor(s.fileSize * (s.positionMs / s.durationMs))));
     const last = Math.max(0, Math.ceil(s.fileSize / cfg.chunkBytes) - 1);
     s.resumeChunk = Math.max(0, Math.min(last, Math.floor(byte / cfg.chunkBytes)));
-    if (!s.resumeLogged) {
+    s.resumeAnchoredSize = s.fileSize;
+    if (!s.resumeLogged || s.reanchorLogged !== s.resumeChunk) {
+      const again = !!s.resumeLogged;
       s.resumeLogged = true;
+      s.reanchorLogged = s.resumeChunk;
       log('SEGS RESUME WINDOW', s.token.slice(0, 8), 'targetChunk=' + s.resumeChunk,
         'bytes~=' + (s.resumeChunk * cfg.chunkBytes / MB).toFixed(1) + 'MB',
         'window=' + Math.max(0, s.resumeChunk - cfg.resumeBehindChunks) + '..' + (s.resumeChunk + cfg.resumeAheadChunks),
-        'posMs=' + s.positionMs);
+        'posMs=' + s.positionMs, again ? 'reanchored=true' : 'size=' + s.fileSize);
     }
     return s.resumeChunk;
   }
