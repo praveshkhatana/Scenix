@@ -198,6 +198,12 @@ machine, never a feeling.
   shows. Proof: parked 352000 ms through the API, a raw-hash open aimed session and position at 352000,
   and the saved value survived the frozen-swarm window untouched (resume-proof.png opens at 5:52 with
   the stall card naming the frozen copy).
+- Phone wall titles landed on top of their own badges: the two-column grid draws landscape slivers while
+  the overlay caption was authored for portrait plates, so a three-line fold climbed out of the plate and
+  printed through the badge cluster (My list, p32-list shot). Two lines of honest ellipsis now bound every
+  overlay caption everywhere, and on a touch wall the name leaves the artwork altogether and sits beneath
+  it with the rating column reserved - the contract the card-below packs keep - verified on phone
+  (p32-list-fixed2.png) and unchanged on desktop (p32-list-desk.png).
 
 ## 9. House rules for changes here
 

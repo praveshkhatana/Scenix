@@ -656,6 +656,22 @@
   .firstrun .bb-btns .btn { width: 100%; }
 }
 
+/* A touchscreen wall at two columns draws landscape slivers: an overlay name authored for a portrait
+   poster cannot coexist with badge clusters that stack on the same narrow plate, and the fold used to
+   climb out of the sliver onto the facts above it. On this wall the name leaves the artwork and sits
+   beneath it - the contract the card-below packs already keep - while the artwork keeps its rounded
+   corners because the image wears them itself once the plate stops clipping. */
+@media (hover: none) and (pointer: coarse) and (max-width: 620px) {
+  .list .grid .card { padding-bottom: calc(46px * var(--s)); }
+  .list .grid .card .art { overflow: visible; }
+  .list .grid .card .art img { border-radius: inherit; }
+  .list .grid .card .ctitle {
+    top: 100%; bottom: auto; margin-top: calc(6px * var(--s));
+    padding: 0 calc(64px * var(--s)) 0 0; background: none; opacity: 1; transform: none;
+    font-size: max(13px, calc(15px * var(--s))); line-height: 1.25; color: var(--ink1);
+  }
+}
+
 /* A touchscreen neither hovers nor holds a focus ring on the tile a viewer is looking at, so the reveal
    that carries a card's name on a television never fires here. The name becomes part of the tile instead —
    the same treatment `card: below` packs already give their cards, applied to the packs that gate it. */

@@ -1859,6 +1859,9 @@ body.kids .card.foc { box-shadow: 0 0 0 var(--ring-w) var(--focus-ring), 0 0 0 c
   opacity: 0; transform: translateY(calc(5px * var(--s)));
   transition: opacity var(--focus-ms) ease, transform var(--focus-ms) ease;
   pointer-events: none;
+  /* A name long enough to fold three times used to climb out of its own plate and land on the badge row.
+     Two lines of honest ellipsis keep every title inside the artwork it belongs to. */
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
 }
 /* build 96 loop: ranked tiles used to wear the typed name always, double-printing it over posters whose
    own lettering already says the name. Rank is carried by the numeral; the name arrives with attention,
