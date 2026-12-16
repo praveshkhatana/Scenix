@@ -1402,6 +1402,18 @@ body.booted .prows .mrow { animation: fadeIn 380ms ease backwards; animation-del
   }
   .settings-pane .li:not(.act) > div { min-width: 0; }
   .settings-pane .li:not(.act) .lv { max-width: none; margin-left: 0; justify-self: end; text-align: right; }
+  /* Tappable rows were left out of that grid and kept the wrapping flex row, so on a phone their value
+     broke across two lines beside a vertically centred chevron while every quiet row sat on one. The
+     same two-column shape applies here, with the chevron closing the line on the right. */
+  .settings-pane .li.act[data-control="chevron"] {
+    display: grid; grid-template-columns: minmax(0, 1fr) fit-content(55%) auto;
+    align-items: center; column-gap: calc(14px * var(--s));
+  }
+  .settings-pane .li.act[data-control="chevron"] > .ltext { min-width: 0; }
+  .settings-pane .li.act[data-control="chevron"] .lv {
+    max-width: none; margin-left: 0; justify-self: end; text-align: right; overflow-wrap: anywhere;
+  }
+  .settings-pane .li.act[data-control="chevron"] .chev { justify-self: end; }
 }
 
 /* ==========================================================================

@@ -628,6 +628,17 @@
 
 @media (max-width: 620px) {
   :root { --m-cols: 2; }
+  /* A wall grid divides a real-pixel row by its column count, so carrying --ui-zoom into that division
+     (the horizontal rails want it - a scroller only grows) grew each tile past its share of the row and
+     the wrapped wall fell back to one lonely card beside dead gutter. Walls take an honest share here;
+     the rail measure above stays as authored. The art keeps the ratio the pack authored, now derived
+     from the width the tile actually got. */
+  .grid .card { width: calc((100% - (var(--m-cols) - 1) * var(--m-gap)) / var(--m-cols)); }
+  .grid .card .art { height: auto; aspect-ratio: calc(1 / var(--card-poster-aspect, 1.5)); }
+  /* Search answers are landscape tiles wearing their title as an overlay: at two columns the plate and
+     its menu dot cover most of the art, and a three-line title fills what is left. One answer per row
+     keeps the picture and gives the thumb one whole thing to decide on. */
+  .search .grid .card { width: 100%; }
   /* Below two hands' width the hero keeps what a viewer decides with: artwork, title, rating, one line of
      synopsis, the actions. The recommendation kicker and the cast credit line are the first things a phone
     viewer stops reading, and they were costing three lines of an already full hero. */
