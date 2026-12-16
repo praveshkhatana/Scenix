@@ -134,6 +134,14 @@ function createSegCache(opts) {
   cfg.storeMaxBytes = num(process.env.SEGCACHE_STORE_MAX_MB, num(opts.storeMaxMb, 1024)) * MB;
   cfg.memChunks = Math.max(1, Math.round(num(process.env.SEGCACHE_MEM_CHUNKS, num(opts.memChunks, 12))));
 
+  // Resume window, build 97 loop: a press that arrives mid-film used to make the scheduler crawl
+  // bottom-up from the cache frontier through every irrelevant chunk below the viewer, so a cold
+  // resume starved while the same title opened from zero in seconds. These two knobs define the
+  // window fetched FIRST when a session opens knowing where the viewer sits - a couple of chunks of
+  // lead for container context, then enough runway ahead that playback never waits on the crawl.
+  cfg.resumeBehindChunks = Math.max(0, Math.round(num(process.env.SEGCACHE_RESUME_BEHIND, num(opts.resumeBehind, 2))));
+  cfg.resumeAheadChunks = Math.max(1, Math.round(num(process.env.SEGCACHE_RESUME_AHEAD, num(opts.resumeAhead, 24))));
+
   const PER_CAND_INFLIGHT = 2;
   const GLOBAL_INFLIGHT = 6;
   const URGENT_AHEAD = 2;
@@ -262,6 +270,28 @@ function createSegCache(opts) {
       'key=' + String(s.contentKey).slice(0, 24));
   }
 
+  // The chunk a resumed viewer is sitting on, from the press's own position and the film's stated
+  // length: average-bitrate arithmetic, the same rule the picker's resumeOffset uses. A few percent
+  // off is a few chunks of lead time, never a wrong film - the window around it is what gets fetched
+  // first, and the reader corrects against real bytes the moment it starts playing. Null until every
+  // input is known; fileSize can arrive after open (a recall seed sets it), so this never caches a
+  // premature null as final.
+  function resumeTargetChunk(s) {
+    if (typeof s.resumeChunk === 'number') return s.resumeChunk;
+    if (!(s.positionMs > 0) || !(s.durationMs > 0) || !(s.fileSize > 0)) return null;
+    const byte = Math.max(0, Math.min(s.fileSize - 1, Math.floor(s.fileSize * (s.positionMs / s.durationMs))));
+    const last = Math.max(0, Math.ceil(s.fileSize / cfg.chunkBytes) - 1);
+    s.resumeChunk = Math.max(0, Math.min(last, Math.floor(byte / cfg.chunkBytes)));
+    if (!s.resumeLogged) {
+      s.resumeLogged = true;
+      log('SEGS RESUME WINDOW', s.token.slice(0, 8), 'targetChunk=' + s.resumeChunk,
+        'bytes~=' + (s.resumeChunk * cfg.chunkBytes / MB).toFixed(1) + 'MB',
+        'window=' + Math.max(0, s.resumeChunk - cfg.resumeBehindChunks) + '..' + (s.resumeChunk + cfg.resumeAheadChunks),
+        'posMs=' + s.positionMs);
+    }
+    return s.resumeChunk;
+  }
+
   // ---------------------------------------------------------------- tokens and candidates
 
   function sanitizeToken(t) {
@@ -361,6 +391,12 @@ function createSegCache(opts) {
       stallWindowMs: num(spec.stallWindowMs, cfg.stallWindowMs),
       demoteMs: num(spec.demoteMs, cfg.demoteMs),
       racing: spec.racing !== false,
+      // Where this press sits in the film. A resume arrives mid-story; the scheduler needs to know
+      // that before it decides which chunk matters first. Both stay null for a from-zero press.
+      positionMs: Number.isFinite(Number(spec.positionMs)) && Number(spec.positionMs) > 0 ? Number(spec.positionMs) : null,
+      durationMs: Number.isFinite(Number(spec.durationMs)) && Number(spec.durationMs) > 0 ? Number(spec.durationMs) : null,
+      resumeChunk: undefined, // memoised by resumeTargetChunk once every input is known
+      holed: new Set(),       // chunks already reported unreadable-but-recorded (log once each)
       diskTracked: 0,
       stats: {
         openedAt: Date.now(), servedBytes: 0, chunksWon: {}, recalledChunks: 0,
@@ -804,12 +840,18 @@ function createSegCache(opts) {
     const horizonBytes = Math.max(16 * MB, Math.min(384 * MB, Math.round(s.estMbps * 125000 * cfg.prefetchSec)));
     let horizonChunk = Math.ceil(horizonBytes / cfg.chunkBytes);
     // Never let the horizon fall behind what a reader is standing on.
+    const readerChunks = [];
     let readerChunk = null;
     for (const r of s.readers) {
       const rc = Math.floor(r.off / cfg.chunkBytes);
       if (readerChunk == null || rc < readerChunk) readerChunk = rc;
+      if (readerChunks.indexOf(rc) === -1) readerChunks.push(rc);
     }
     if (readerChunk != null) horizonChunk = Math.max(horizonChunk, readerChunk + URGENT_AHEAD + 1);
+    // A resumed press owes the viewer the window under their playhead first. Raise the horizon so a
+    // prefetch budget sized for byte zero can never clip that window, then clamp to the file below.
+    const resumeChunk = resumeTargetChunk(s);
+    if (resumeChunk != null) horizonChunk = Math.max(horizonChunk, resumeChunk + cfg.resumeAheadChunks);
     if (s.fileSize != null) horizonChunk = Math.min(horizonChunk, Math.max(0, Math.ceil(s.fileSize / cfg.chunkBytes) - 1));
     if (s.ended && s.fileSize == null && s.endOffset > 0) {
       horizonChunk = Math.max(horizonChunk, Math.floor((s.endOffset - 1) / cfg.chunkBytes));
@@ -826,7 +868,21 @@ function createSegCache(opts) {
     s.cursor = cursor;
     if (cursor == null) return;
     if (s.inflight >= GLOBAL_INFLIGHT) return;
-    for (let n = cursor; n <= horizonChunk && s.inflight < GLOBAL_INFLIGHT; n++) {
+    // Order of attack, build 97: the resume window first (the chunks the screen will sit on within
+    // seconds of pressing play), then live readers' urgent neighbourhood (a mid-film seek lands here
+    // even without a resume hint), then the historic bottom-up fill. planFetchOrder dedupes and drops
+    // what is already cached, so no chunk is ever requested twice in one pass.
+    const lastChunk = s.fileSize != null ? Math.max(0, Math.ceil(s.fileSize / cfg.chunkBytes) - 1) : horizonChunk;
+    const order = planFetchOrder({
+      resumeChunk, readerChunks, cursor, horizonChunk, lastChunk,
+      behindChunks: cfg.resumeBehindChunks, aheadChunks: cfg.resumeAheadChunks, urgentAhead: URGENT_AHEAD,
+      isDone: (n) => {
+        const rec = s.chunks.get(n);
+        return !!(rec && (rec.state === 'ok' || rec.state === 'eof'));
+      },
+    });
+    for (const n of order) {
+      if (s.inflight >= GLOBAL_INFLIGHT) break;
       const rec = s.chunks.get(n);
       if (rec && (rec.state === 'ok' || rec.state === 'eof')) continue;
       if (rec && rec.notBefore > now) continue;
@@ -916,7 +972,23 @@ function createSegCache(opts) {
     const local = cursor - n * cfg.chunkBytes;
     if (local >= rec.bytes) return null;
     const b = readChunkBuf(s, n);
-    if (!b) return null;
+    if (!b) {
+      // Recorded as whole but unreadable: the pool entry lost files, a write failed silently, or a
+      // cleaner passed through. Left alone this chunk answers null forever - the serve loop spins on
+      // metadata that says "ready" while the disk says nothing, and the viewer's connection starves
+      // at exactly this chunk. Requeue it like any owed chunk, say so once per chunk, and let pump
+      // refetch from whatever copy is still honest.
+      if (!s.holed.has(n)) {
+        s.holed.add(n);
+        rec.state = 'queued';
+        rec.notBefore = 0;
+        rec.attempts = [];
+        log('SEGS HOLE', s.token.slice(0, 8), 'chunk=' + n, 'recorded ok but unreadable - refetching');
+        wake(s);
+        pump(s);
+      }
+      return null;
+    }
     return b.subarray(local);
   }
 
@@ -935,7 +1007,11 @@ function createSegCache(opts) {
       if (closed()) return 'closed';
       const n = Math.floor(reader.off / cfg.chunkBytes);
       const rec = s.chunks.get(n);
-      if (rec && rec.state === 'ok' && reader.off - n * cfg.chunkBytes < rec.bytes) return 'ready';
+      // Ready means the bytes are actually retrievable, not merely recorded: a chunk whose data went
+      // missing would otherwise answer "ready" here and spin the serve loop against empty metadata.
+      // chunkSlice doubles as the reachability probe - it heals such a chunk on first contact.
+      if (rec && rec.state === 'ok' && reader.off - n * cfg.chunkBytes < rec.bytes
+          && chunkSlice(s, reader.off) !== null) return 'ready';
       if (rec && rec.state === 'eof') return 'eof';
       if (s.ended && pastEnd(s, reader.off)) return 'eof';
       pump(s);
@@ -990,6 +1066,8 @@ function createSegCache(opts) {
           annotation: info.annotation,
           warmGraceMs: info.warmGraceMs,
           bodyWaitMs: info.bodyWaitMs,
+          positionMs: info.positionMs,
+          durationMs: info.durationMs,
         });
       } catch (e) {
         return { handled: false, reason: 'open-failed: ' + (e && e.message ? e.message : String(e)) };
@@ -1325,6 +1403,39 @@ function createSegCache(opts) {
   };
 }
 
+// The fetch ordering plan, pure so the regression check can argue about it without a swarm: given
+// where a resumed viewer sits and where live readers stand, which chunks should pump() try first.
+// Resume window, then reader urgency, then the historic bottom-up fill - deduped, clamped to the
+// file, and stripped of anything already cached. An empty list means "nothing owed right now".
+function planFetchOrder(o) {
+  const out = [];
+  const seen = new Set();
+  const done = typeof o.isDone === 'function' ? o.isDone : () => false;
+  const last = Number.isFinite(Number(o.lastChunk)) ? Number(o.lastChunk) : Number(o.horizonChunk);
+  const add = (n) => {
+    n = Math.round(n);
+    if (!Number.isFinite(n) || n < 0 || n > last || done(n)) return;
+    if (seen.has(n)) return;
+    seen.add(n);
+    out.push(n);
+  };
+  const rc = Number.isInteger(o.resumeChunk) ? o.resumeChunk : null;
+  if (rc != null) {
+    const behind = Math.max(0, Math.round(Number(o.behindChunks) || 0));
+    const ahead = Math.max(1, Math.round(Number(o.aheadChunks) || 0));
+    for (let n = rc - behind; n <= rc + ahead; n++) add(n);
+  }
+  const urgent = Math.max(0, Math.round(Number(o.urgentAhead) || 0));
+  for (const r of Array.isArray(o.readerChunks) ? o.readerChunks : []) {
+    if (!Number.isInteger(r)) continue;
+    for (let n = r - 1; n <= r + urgent + 1; n++) add(n);
+  }
+  const cursor = Number.isInteger(o.cursor) ? o.cursor : 0;
+  const horizon = Number.isInteger(o.horizonChunk) ? o.horizonChunk : last;
+  for (let n = cursor; n <= horizon; n++) add(n);
+  return out;
+}
+
 // The product floor, judged outside any session: once every copy has lost the race for the needed
 // rate, the question is not which failure came closest but whether any copy can still hold a
 // picture. At or above the floor the honest answer is to play the best such copy, marked degraded
@@ -1342,4 +1453,4 @@ function floorVerdict(rates, opts) {
     : { serve: true, degraded: true, measuredKbps: Math.round(best * 1000) };
 }
 
-module.exports = { createSegCache, sha256Hex, parseRangeHeader, floorVerdict };
+module.exports = { createSegCache, sha256Hex, parseRangeHeader, floorVerdict, planFetchOrder };

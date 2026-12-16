@@ -85,6 +85,11 @@ disablement both silence an add-on; the tile cache honours that through tombston
 - Autoplay refusals mount the start dialog (waiting-for-tap) and arm nothing else; non-autoplay errors get
   at most two silent hops except codes 403 and no-source, which are properties of the copy, not of luck.
 - Buffering over a picture shows the corner chip and the stall tally; it does not replace the picture.
+- A resumed or seeked press owes the viewer the window under their playhead before anything else: buffer
+  sessions carry `positionMs` and the film's length into segcache, which logs `SEGS RESUME WINDOW` and
+  fetches that chunk range first (two behind, twenty-four ahead), live readers' urgency second, the historic
+  bottom-up fill last. Do not reopen the ordering without new log evidence; `scripts/check-resume-window.mjs`
+  is the contract for it.
 
 ## 6. Why the same source can work in the reference app and fail here
 
@@ -105,7 +110,8 @@ machine, never a feeling.
 ## 7. Evidence playbook
 
 - Hub log: `ssh nagraj@192.168.0.24 "tail -n 400 /home/nagraj/scenix/hub.log"`; useful markers:
-  `PLAY TIMING`, `PLAY PICK`, `SESS OPEN`, `SEGS`, `ITEM cache pruned`, `ADDON TOMBSTONE seeded`.
+  `PLAY TIMING`, `PLAY PICK`, `SESS OPEN`, `SEGS`, `SEGS RESUME WINDOW`, `SEGS HOLE`, `ITEM cache pruned`,
+  `ADDON TOMBSTONE seeded`.
 - Static web files (`hub/web/**`) deploy by scp and go live immediately; `hub/index.js` and `hub/core/**`
   need a restart: `pkill -f '^node index.js'` (anchor the pattern or you kill your own shell), then
   `setsid nohup bash /home/nagraj/scenix/run-hub.sh < /dev/null > /dev/null 2>&1 &`.
@@ -218,6 +224,21 @@ machine, never a feeling.
   reasons mid-word ("to look f…"). The ceiling is not the target - a clamped box takes only the height
   its words need - so the phone cap rises to four: the pane intro and the audio-language row now finish
   their sentences (p35-settings-fixed.png) while healthy rows keep today's height exactly.
+- Resume and mid-film seek spun forever while play-from-zero opened instantly: segcache fetched chunks
+  strictly bottom-up from the cache frontier, so a resumed press had its window starved behind hundreds of
+  irrelevant chunks below the playhead - and media3 will not issue the seek Range until READY, a deadlock
+  that only ended when the app gave up around five seconds. Two layers now close it: buffer sessions carry
+  the press's `positionMs` and the film's stated length into segcache, which turns them into a target chunk
+  proportional to the served file size, and pump() orders every pass through planFetchOrder() - resume
+  window first, live readers' urgency second, the old ascending fill last. A chunk recorded ok but found
+  unreadable on disk (`SEGS HOLE`) is requeued instead of answering null forever, and a `ready` verdict now
+  demands retrievable bytes, not metadata alone. Proof: `SEGS RESUME WINDOW b06c373e targetChunk=133 ...
+  posMs=4759562` on a live resumed press, every `SEGS TIMEOUT` naming chunks inside window 131..157 across
+  three racing copies (before: n=25..88 crawling up from the frontier), head read untouched (ttfb 37 ms),
+  and `scripts/check-resume-window.mjs` holding the ordering contract at 12/12. Known edge: when the
+  session's fileSize lands after the first open the window anchors to the size known then - tonight that
+  cost twelve chunks (133 vs a true 145) and still covered the target; re-anchoring on size change is a
+  candidate for a later round.
 
 ## 9. House rules for changes here
 

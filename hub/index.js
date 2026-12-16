@@ -2506,6 +2506,10 @@ function mintBuffer(target) {
     label: typeof target.label === 'string' && target.label ? target.label : undefined,
     quality: target.quality && typeof target.quality === 'object' ? target.quality : undefined,
     annotation: target.annotation && typeof target.annotation === 'object' ? target.annotation : undefined,
+    // Where this press sits in the film, so a session opened mid-story can fetch the viewer's window
+    // before the chunks below it. Additive like everything above: absent means a from-zero press.
+    positionMs: Number.isFinite(Number(target.positionMs)) && Number(target.positionMs) > 0 ? Number(target.positionMs) : undefined,
+    durationMs: Number.isFinite(Number(target.durationMs)) && Number(target.durationMs) > 0 ? Number(target.durationMs) : undefined,
     at: Date.now(),
     lastUsed: Date.now(),
   });
@@ -2655,6 +2659,7 @@ async function bufferStream(req, res, u) {
         needMbps: Number.isFinite(need) && need > 0 ? need : s.need,
         alts: s.alts, hash: s.hash, fileId: s.fileId, fileSize: s.fileSize,
         label: s.label, quality: s.quality, annotation: s.annotation,
+        positionMs: s.positionMs, durationMs: s.durationMs,
       });
       if (r && r.handled) return;
       if (r && r.reason) log('SEGS SKIP', tok.slice(0, 8), r.reason, 'answering through the cushion instead');
@@ -7290,6 +7295,10 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
           url: proxyTarget, headers: resumePrio, need: out.neededMbps,
           alts, hash: gwRef.hash, fileId: gwRef.fileId, fileSize: gwRef.fileSize,
           label: labelOf(source), quality: qualitySeat(source), annotation: annotationOf(out),
+          // The press's own playhead, so the packet cache fetches the window the screen sits on first.
+          // out.durationMs is not stamped yet this early in the answer; kept carries the film's length.
+          positionMs: opts.positionMs,
+          durationMs: Number(kept.durationMs) || Number(out.probe && out.probe.durationMs) || undefined,
         });
         out.proxiedUrl = '/app/v1/buffer?t=' + tok
           + (Number.isFinite(out.neededMbps) ? '&need=' + out.neededMbps : '');
@@ -7491,7 +7500,11 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
       && /^https?:\/\//i.test(String(out.url || ''))) {
     const buf = readahead.acquire({ url: out.url, headers: out.headers || {} });
     if (buf) {
-      const tok = mintBuffer({ url: out.url, headers: out.headers, need: out.neededMbps });
+      const tok = mintBuffer({
+        url: out.url, headers: out.headers, need: out.neededMbps,
+        positionMs: opts.positionMs,
+        durationMs: Number(kept.durationMs) || Number(out.probe && out.probe.durationMs) || undefined,
+      });
       const base = opts.clientOrigin || ('http://127.0.0.1:' + PORT);
       engineUrl = base + '/app/v1/buffer?t=' + tok
         + (Number.isFinite(out.neededMbps) ? '&need=' + out.neededMbps : '');
@@ -8192,6 +8205,7 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
       const tok = mintBuffer({
         url: out.url, headers: out.headers, need: out.neededMbps,
         alts, label: labelOf(source), quality: qualitySeat(source), annotation: annotationOf(out),
+        positionMs: opts.positionMs, durationMs: out.durationMs,
       });
       out.originUrl = out.url;
       out.proxiedUrl = '/app/v1/buffer?t=' + tok
