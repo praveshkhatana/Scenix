@@ -649,6 +649,11 @@
   /* One-handed: the shelf title and its "Explore all" verb share a line that was measured for a remote. */
   .row > h3 { font-size: max(16px, var(--t-row-title)); gap: calc(8px * var(--s)); }
   .bb-btns { gap: calc(8px * var(--s)); }
+  /* The two answers to an empty shelf are sentences wearing button costumes: nowrap keeps them from
+     folding mid-phrase, so side by side on a hand the second one pushes past the viewport edge and the
+     viewer never learns it exists. Stacked full-width, each answer owns its own press and stays whole. */
+  .firstrun .bb-btns { flex-direction: column; align-items: stretch; justify-self: stretch; width: 100%; }
+  .firstrun .bb-btns .btn { width: 100%; }
 }
 
 /* A touchscreen neither hovers nor holds a focus ring on the tile a viewer is looking at, so the reveal
@@ -948,6 +953,14 @@
     padding: calc(9px * var(--s)) calc(16px * var(--s));
     font-size: max(14px, calc(17px * var(--s)));
   }
+
+  /* The badge token this pack wears is a full pill radius, which suits a one-line banner on a wide
+     screen and turns a five-line sentence into an ellipse blob on a hand: the curve swallows the corners
+     of the very words it warns about. A notice is information, not a chip - give it a modest rectangle
+     here - and let the sentence own its own line so the two answers sit beneath it as one pair instead
+     of floating beside mid-sentence whitespace. */
+  .ui-notice { border-radius: calc(18px * var(--s)); }
+  .ui-notice .msg { flex-basis: 100%; min-width: 0; }
 
   /* The hero's action pair is sized for a control room; on a hand the console template's one-third
      basis plus equal growth caps every button below its own glyph run, so the restart icon lands outside
