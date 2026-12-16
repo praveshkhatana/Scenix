@@ -112,7 +112,19 @@ machine, never a feeling.
 - Headless proof: `node scripts/webshot.mjs` from `D:\projects\Scenix-p81` only; kill any stale
   remote-debugging-port 9223 chrome first; never two concurrent runs; `--step click:x,y` is a trusted
   gesture (unlocks playback), `mouse:` only hovers; eval steps must be invoked IIFEs; coordinates only.
-  Playback recipe: wait 6000, set hash, wait 16000, `click:943,492` (modal Play pill), wait 9000.
+  Playback recipe: wait 6000, set hash, wait 16000, then a trusted `click:js:` aimed at the modal Play pill
+  (find the node whose text is exactly "Play" inside `.ply-start` and return its centre - fixed pixels drift
+  when the card grows a title), wait 9000.
+  A page-side `.click()` grants no user activation in this headless Chrome, so an autoplay refusal survives
+  it: `play()` rejects NotAllowedError and the start dialog mounts again. Only the CDP press/release of the
+  `click:` step unlocks playback. Eval steps await promises, so one that calls `play()` on a src-less
+  element hangs the whole run.
+- Seek-from-mid proof on a healthy copy: trusted `click:` on `[role=slider]` at a fraction of its width.
+  The clock must land on that fraction at once (the hub re-opens the stream with a start offset), the status
+  line reads "Buffering…" while it re-opens and clears once the picture moves again. Never compare
+  `video.duration` against the meta total on remux or proxied copies: the element timeline is only the
+  window of the response currently open (tens of seconds), and the player maps positions through
+  `localTo()` plus that restart, by design.
 - Live channels (`norm:<id>` from `/app/v1/live/channels`) are the deterministic "picture is alive"
   subject for tests; torrent/http films vary with swarm weather.
 - Locked PIN profiles do not restore from localStorage on boot; use `?profile=<id>` deep links or unlock
