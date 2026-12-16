@@ -55,9 +55,9 @@ export function screen(ctx) {
   let next = null;
   let showLibrary = false;
 
-  function message(text, action) {
-    body.replaceChildren(el('div', { class: 'immich-message', role: 'status' },
-      el('p', { text }), action));
+  function message(content, action) {
+    const head = typeof content === 'string' ? el('p', { text: content }) : content;
+    body.replaceChildren(el('div', { class: 'immich-message', role: 'status' }, head, action));
   }
 
   function lock() {
@@ -149,7 +149,21 @@ export function screen(ctx) {
     if (profile?.kind !== 'adult') { message('Choose an adult profile to open Gallery.'); return; }
     if (new URL(apiBase(), location.href).origin !== location.origin) { message('Open Gallery from the Hub page.'); return; }
     if (caps?.immichConnected === false) {
-      message('Connect Immich on the Hub using IMMICH_URL and IMMICH_API_KEY.');
+      /* Two environment variables on the hub host are the whole contract with this screen, and a sentence
+         that names them as prose ("using IMMICH_URL and IMMICH_API_KEY") reads like a stack trace to a
+         family member. The variables get their own chips, and the second line says what happens after they
+         are set, because the question on a silent page is always "so now what?". */
+      message(el('div', { class: 'immich-copy' },
+        el('p', {},
+          el('span', { text: 'Connect Immich on the hub host with ' }),
+          el('code', { text: 'IMMICH_URL' }),
+          el('span', { text: ' and ' }),
+          el('code', { text: 'IMMICH_API_KEY' }),
+          el('span', { text: '.' })),
+        el('p', {
+          class: 'small',
+          text: 'Set both in the hub environment and restart the hub; this page checks again each time you open it.',
+        })));
       return;
     }
     if (!open) { message('Unlock to view your photos and videos.', button('Unlock Gallery', unlock, 'primary')); return; }

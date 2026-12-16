@@ -14,7 +14,25 @@
 .immich-body { padding: 0 var(--gutter) max(32px, env(safe-area-inset-bottom)); }
 .immich-toolbar .btn, .immich-head > .btn, .immich-body .btn,
 .immich-viewer-bar .btn { min-height: var(--immich-control-height, 44px); font-size: max(14px, var(--t-button)); }
-.immich-message { color: var(--ink2); font-size: max(16px, var(--t-sub)); padding: clamp(24px, 5vw, 84px) 0; }
+/* The gallery's early returns - not connected, wrong profile kind, loading, waiting for the unlock - all
+   arrive as one sentence floating at the top of an otherwise empty screen, which reads as a crashed page
+   rather than a page with news. The sentence gets a place to stand instead: a centred panel on every
+   viewport, tall enough that its contents sit in the middle of where the pictures would have been. */
+.immich-message {
+  margin: auto; width: min(100%, 640px); min-height: 46svh;
+  display: grid; align-content: center; justify-items: center; gap: clamp(12px, 2vw, 20px);
+  padding: clamp(20px, 4vw, 44px);
+  border: 1px solid var(--border); border-radius: var(--r-card); background: var(--surface);
+  color: var(--ink2); font-size: max(16px, var(--t-sub)); text-align: center;
+}
+.immich-copy { display: grid; gap: clamp(8px, 1.4vw, 14px); justify-items: center; }
+/* Environment variable names are proper nouns of a config file; chips say "copy this exactly" where prose
+   invites a typo. */
+.immich-message code {
+  background: var(--surface3); border: 1px solid var(--border);
+  border-radius: calc(8px * var(--s, 1)); padding: calc(2px * var(--s, 1)) calc(9px * var(--s, 1));
+  color: var(--ink1); font-size: .92em; white-space: nowrap;
+}
 .immich-message .btn, .immich-grid + .btn { margin-top: 16px; }
 .immich-grid {
   display: grid;
