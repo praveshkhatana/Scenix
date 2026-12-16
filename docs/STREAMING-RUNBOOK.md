@@ -483,8 +483,27 @@ row:movies 278, and every rail keeps its "See all 99+ titles" control. Tooling: 
 now print CDP exceptionDetails instead of a silent null that cost three runs today. Facts logged for future
 rounds: a cold web boot needs ~12 s before the DOM is operable; remembering the profile plus an `scenix.unlock`
 stamp walks past the gate PIN for probes; the Settings lock PIN stays unknown to automation (scrypt hash, and
-the admin session is memory-only) so a 0000-9999 brute force ran once in the background; and tonight's
-drought flickers minute by minute - the same home call returned 20 rails at 04:29 and 13 at 04:47.
+the admin session is memory-only) so a 0000-9999 brute force ran once in the background (the answer surfaced
+afterwards: 1111); and tonight's drought flickers minute by minute - the same home call returned 20 rails at
+04:29 and 13 at 04:47.
+
+Round 56 gave the search grid its pictures back. The complaint was thumbnails missing on torrent-sourced
+search results plus everything feeling slow; the chain underneath turned out to be three separate stalls.
+First, this box has no IPv6 route: `images.metahub.space` resolves to a v4 and a v6 record, Node picks the
+v6 first and the connect dies ENETUNREACH in 2 ms while the v4 path answers 200 in ~1 s (`scripts/tmp-metahub-probe.js`).
+The thumb cache now resolves public addresses itself, connects v4-first and retries once on the other family
+when the socket is refused outright. Second, a tile that met one failed fetch lost its picture forever:
+`posterImg` removed the img on error and nothing ever asked again; it now retries once after 1.2 s before the
+gradient placeholder wins. Third - and the reason the warmer below stayed silent for two deploy cycles -
+tonight's drought makes rows build empty every ~2-3 s, and each empty `rememberItems` call spent the whole
+20 s rate-limit window of the poster prewarm, so the search screen's real items were always gated just as
+their tiles needed bytes; measured 100 "gated" log lines against zero fetches until the clock started moving
+only when work is actually queued. With that fixed the hub logs `THUMB WARM fetched=8 failed=0 width=500`
+batches behind `rememberItems`, fetching tile-width posters off the critical path. Pixel proof: desktop search
+for "love" decoded 55 of 84 pictures with zero broken (`shots/r56-search-desktop.png`), phone-width carried
+60 cards of which 56 hold an img and none broke (`shots/r56-search-phone.png`). What remains honest: 4 of
+those 60 cards carry no poster URL at all because their torrent-only metadata never had one - backfilling
+meta on search miss is the next cluster, not a silent pass here.
 
 ## 9. House rules for changes here
 

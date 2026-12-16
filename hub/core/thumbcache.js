@@ -200,20 +200,22 @@ async function assertPublic(url) {
   try { host = new URL(url).hostname.replace(/^\[|\]$/g, ''); } catch (e) { throw new Error('bad url'); }
   if (/^[0-9.]+$/.test(host)) {
     if (ipIsPrivate(host, 4)) throw Object.assign(new Error('thumb target refused: address is not a public endpoint'), { code: 'ADDON_URL_BLOCKED' });
-    return;
+    return [{ address: host, family: 4 }];
   }
   let addrs;
   try { addrs = await dns.lookup(host, { all: true }); } catch (e) { throw new Error('thumb target unresolved: ' + host); }
-  for (const a of addrs) {
-    if (!ipIsPrivate(a.address, a.family)) return;
-  }
-  throw Object.assign(new Error('thumb target refused: address is not a public endpoint'), { code: 'ADDON_URL_BLOCKED' });
+  const pub = addrs.filter((a) => !ipIsPrivate(a.address, a.family));
+  if (!pub.length) throw Object.assign(new Error('thumb target refused: address is not a public endpoint'), { code: 'ADDON_URL_BLOCKED' });
+  // Order for the socket: a box on a v4-only LAN burns seconds per image when Node picks the v6 record
+  // first and the connect then dies ENETUNREACH. Public v4 first, anything else behind it as fallback.
+  pub.sort((a, b) => (a.family === 4 ? 0 : 1) - (b.family === 4 ? 0 : 1));
+  return pub;
 }
 
-function httpGetOnce(url) {
+function httpGetOnce(url, family) {
   return new Promise((resolve) => {
     const mod = url.startsWith('https:') ? https : http;
-    const req = mod.get(url, { headers: { 'User-Agent': UA, Accept: 'image/*,*/*;q=0.8' }, timeout: FETCH_TIMEOUT_MS }, (res) => {
+    const req = mod.get(url, { headers: { 'User-Agent': UA, Accept: 'image/*,*/*;q=0.8' }, timeout: FETCH_TIMEOUT_MS, family }, (res) => {
       const chunks = [];
       let bytes = 0;
       let overCap = false;
@@ -234,10 +236,20 @@ function httpGetOnce(url) {
   });
 }
 
+const FAMILY_FALLBACK_CODES = new Set(['ENETUNREACH', 'EHOSTUNREACH', 'ENETDOWN', 'ECONNREFUSED', 'ECONNRESET']);
+
 async function fetchImage(url, depth = 0) {
   if (depth > MAX_REDIRECTS) return { error: new Error('too many redirects') };
-  try { await assertPublic(url); } catch (e) { return { error: e }; }
-  const got = await httpGetOnce(url);
+  let addrs;
+  try { addrs = await assertPublic(url); } catch (e) { return { error: e }; }
+  const first = addrs[0];
+  const alt = addrs.find((a) => a.family !== first.family);
+  let got = await httpGetOnce(url, first.family);
+  // A refused v6 socket on a v4-only LAN is a routing fact, not a dead publisher: one retry on the other
+  // family turns every metahub poster from a stalled first paint into a normal load.
+  if (got.error && alt && FAMILY_FALLBACK_CODES.has(got.error.code)) {
+    got = await httpGetOnce(url, alt.family);
+  }
   if (got.error) return got;
   const loc = got.headers.location;
   if (loc && got.statusCode >= 300 && got.statusCode < 400) {
@@ -341,6 +353,63 @@ async function serve(req, res, u, cors) {
   res.end(got.body);
 }
 
+/* --------------------------------------------------------------- prewarming */
+
+// Screens that already hold a tile list know which pictures are about to matter. Fetching those bytes
+// here, in small batches behind the same single-flight map serve() uses, turns every later tile tap from
+// a cold upstream round trip into a LAN-speed cache hit. Rate-limited and capped: a keystroke-heavy
+// search must not queue hundreds of images ahead of the ones on screen.
+const WARM_GAP_MS = 20000;
+const WARM_CALL_CAP = 24;
+const WARM_QUEUE_MAX = 160;
+const WARM_WIDTH = 500;          // the width shelf tiles ask for through imageUrl(); keeps keys aligned
+let lastWarmAt = 0;
+let warmQueued = 0;
+
+async function warmPosters(items, width = WARM_WIDTH) {
+  try {
+    const now = Date.now();
+    if (now - lastWarmAt < WARM_GAP_MS || warmQueued > WARM_QUEUE_MAX) return;
+    // The clock moves only when this call actually queued work. Empty shelves - which tonight's drought
+    // produces every few seconds - used to spend the whole rate-limit window, so the search screen that
+    // follows was always gated just as its tiles needed pictures.
+    const jobs = [];
+    for (const it of Array.isArray(items) ? items : [items]) {
+      const src = it && it.poster;
+      if (!src || !/^https?:\/\//i.test(String(src))) continue;
+      const finalUrl = resizeForKnownHosts(String(src), width);
+      const key = crypto.createHash('sha256').update(finalUrl).digest('hex');
+      let cached = false;
+      try { fs.accessSync(filePath(key)); cached = true; } catch (e) { /* a miss is the point */ }
+      if (cached || inflight.has(key)) continue;
+      jobs.push({ url: finalUrl, key, file: filePath(key) });
+      if (jobs.length >= WARM_CALL_CAP) break;
+    }
+    if (!jobs.length) return;
+    lastWarmAt = now;
+    warmQueued += jobs.length;
+    let fetched = 0;
+    let failed = 0;
+    const queue = jobs.slice();
+    const worker = async () => {
+      while (queue.length) {
+        const job = queue.shift();
+        try { fs.accessSync(job.file); continue; } catch (e) { /* fetch it below */ }
+        if (inflight.has(job.key)) continue;
+        const pending = loadAndStore(job.url, job.key, job.file);
+        inflight.set(job.key, pending);
+        const got = await pending.catch(() => null);
+        inflight.delete(job.key);
+        if (got && !got.error) fetched += 1;
+        else failed += 1;
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(6, queue.length) }, worker));
+    warmQueued -= jobs.length;
+    if (fetched) console.log(`THUMB WARM fetched=${fetched} failed=${failed} width=${width}`);
+  } catch (e) { console.log('THUMB WARM failed: ' + (e && e.message ? e.message : String(e))); }
+}
+
 function status() {
   return {
     files: cachedFiles,
@@ -352,4 +421,4 @@ function status() {
   };
 }
 
-module.exports = { serve, status, resizeForKnownHosts };
+module.exports = { serve, status, resizeForKnownHosts, warmPosters };

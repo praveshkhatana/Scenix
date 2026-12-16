@@ -100,7 +100,18 @@ export function posterImg(src, alt, cls, maxW = 500) {
   const img = el('img', { alt: alt || '', loading: 'lazy', decoding: 'async', class: cls || '' });
   src = imageUrl(src, maxW);
   if (src) {
-    img.addEventListener('error', () => { img.remove(); });   // the gradient placeholder underneath stays
+    // One quiet retry before giving the tile up: a thumb route that met a stalled CDN or a restarted hub
+    // answers on the second ask, and dropping the picture forever taught viewers that the grid was empty.
+    img.addEventListener('error', () => {
+      if (!img.__retried) {
+        img.__retried = true;
+        setTimeout(() => {
+          img.src = src + (src.includes('?') ? '&' : '?') + 'retry=' + Date.now();
+        }, 1200);
+        return;
+      }
+      img.remove();   // the gradient placeholder underneath stays
+    });
     img.src = src;
   } else {
     img.style.display = 'none';

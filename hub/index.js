@@ -1026,6 +1026,10 @@ async function persistItemCache() {
 
 function rememberItems(items) {
   if (!Array.isArray(items)) return;
+  // Every route that remembers a tile list also hands its posters to the thumb cache behind the scenes:
+  // by the time a finger taps, the bytes are on disk and the picture lands at LAN speed instead of
+  // waiting on a distant CDN inside the tile itself.
+  thumbcache.warmPosters(items);
   let changed = false;
   for (const it of items) {
     if (!it || !it.identity) continue;
