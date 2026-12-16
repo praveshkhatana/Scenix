@@ -214,6 +214,10 @@ machine, never a feeling.
   check-stall.mjs carries the case. That same file had grown twenty checks whose bodies never ran -
   a function compared against undefined matches itself - and they are real assertions now, red before
   the fix and green after.
+- Phone settings broke every explanation off at a random letter: the two-line ceiling folded the longer
+  reasons mid-word ("to look f…"). The ceiling is not the target - a clamped box takes only the height
+  its words need - so the phone cap rises to four: the pane intro and the audio-language row now finish
+  their sentences (p35-settings-fixed.png) while healthy rows keep today's height exactly.
 
 ## 9. House rules for changes here
 

@@ -1386,10 +1386,16 @@ body.booted .prows .mrow { animation: fadeIn 380ms ease backwards; animation-del
   .settings-pane .li .lname { font-size: max(15px, calc(18px * var(--s))); overflow-wrap: anywhere; }
   .settings-pane .li .note {
     font-size: max(13px, calc(15px * var(--s))); line-height: 1.35;
-    /* On a phone a one-line clamp turns every explanation into an ellipsis. Two lines is enough for
-       the sentence a row carries, and the row grows instead of hiding the reason. */
-    -webkit-line-clamp: 2;
+    /* On a phone a one-line clamp turns every explanation into an ellipsis, and two still folds the
+       longer reasons mid-word. The clamp is a ceiling, never a target: a box takes only the height its
+       words need, so raising the ceiling costs healthy rows nothing and lets the few that run long
+       finish their sentence instead of breaking off at a random letter. */
+    -webkit-line-clamp: 4;
   }
+  .settings-pane .sgroup > p.note, .settings-pane .settings-section > .sintro { -webkit-line-clamp: 4; }
+  /* The same one-line fold waits in the playback sheet, the addon pin box and the channel manager; a hand
+     meets those panes on the same narrow glass, so they share the same ceiling. */
+  .psheet .li .note, .padd .li .note, .channel-manager .li .note { -webkit-line-clamp: 4; }
   .settings-pane .li .lv {
     font-size: max(13px, calc(15px * var(--s)));
     max-width: min(40%, var(--theme-space-list-value-width, calc(300px * var(--s))));
