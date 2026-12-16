@@ -329,6 +329,10 @@ class VideoBackend {
     this.rewindable = false;
     this.everDecoded = false;
     this.loadVersion = 0;
+    // Every <track> element we create, by the id its row carries. The browser hands back TextTrack
+    // objects from video.textTracks and those know nothing of properties we attached to the element,
+    // so identity lives here where we can still reach it.
+    this.subEls = new Map();
     this.resumeSeek = null;
     this.video.muted = false;
 
@@ -623,15 +627,19 @@ class VideoBackend {
     return true;
   }
   setSub(id) {
-    const list = this.video.textTracks;
-    if (!list) return false;
+    // The elements we own are the only subtitles with identities here; captions decoded from the
+    // container never arrived as files and stay wherever the source negotiation left them.
+    if (id === null) {
+      for (const elx of this.subEls.values()) setTrackMode(elx, 'hidden');
+      return true;
+    }
     let found = false;
-    for (let i = 0; i < list.length; i++) {
-      const on = id !== null && String(list[i].trackId) === String(id);
-      list[i].mode = on ? 'showing' : 'hidden';
+    for (const [kid, elx] of this.subEls.entries()) {
+      const on = kid === String(id);
+      setTrackMode(elx, on ? 'showing' : 'hidden');
       if (on) found = true;
     }
-    return id === null || found;
+    return found;
   }
 
   /** Subtitles the hub handed us as files (SRT or VTT over http) become real <track> elements. */
@@ -642,10 +650,74 @@ class VideoBackend {
       t.srclang = s.language || 'und';
       t.label = s.label || s.title || s.language || 'Subtitles';
       t.trackId = s.id;
-      t.src = s.src;
-      t.mode = 'hidden';
+      t.setAttribute('data-sub-id', String(s.id));
+      setTrackMode(t, 'hidden');
+      this.subEls.set(String(s.id), t);
+      const src = s.src || '';
+      const fmt = String(s.format || '').toLowerCase();
+      // The element only speaks WebVTT. A subtitle file in any other spelling arrives as bytes we can
+      // read ourselves, so fetch it once and hand the element the converted copy instead of a file the
+      // parser would silently discard; until that lands the track simply has no src yet.
+      if (/^https?:/.test(src) && fmt && fmt !== 'vtt' && fmt !== 'webvtt' && typeof fetch === 'function') {
+        fetch(src).then((r) => r.text()).then((txt) => {
+          // Keep the untouched bytes beside the converted copy: a standing offset applied while this
+          // file was being read must not become the baseline the next press shifts against.
+          const cache = this.subTextCache || (this.subTextCache = new Map());
+          cache.set(String(s.id), txt);
+          t.src = URL.createObjectURL(new Blob([shiftCueTimes(txt, this.subDelayMs || 0)], { type: 'text/vtt' }));
+        }).catch(() => { t.src = src; });
+      } else {
+        t.src = src;
+      }
       this.video.appendChild(t);
     }
+  }
+
+  /* Subtitle timing. Rips are often cut against a different edition than the one streaming, so the words
+     land a second early or late, and no amount of reading fixes that — only moving them does. The tracks
+     are native, so the offset is applied to the file instead of the renderer: the text is fetched once,
+     every timestamp shifts, and the browser gets a fresh blob per track. Rendering stays the engine's;
+     only the numbers move, which keeps captions pixel-identical to what the engine would have drawn. */
+  setSubDelay(ms) {
+    const next = Math.max(-10000, Math.min(10000, Math.round(Number(ms) || 0)));
+    this.subDelayMs = next;
+    // Only files we can fetch and rewrite move; captions the engine decoded itself keep their timing.
+    for (const elx of this.subEls.values()) this.applySubDelay(elx);
+    return this.subDelayMs;
+  }
+
+  /** One track element's delayed copy: fetch the file the first time, then rebuild the blob from cache. */
+  applySubDelay(track) {
+    // A caption track decoded out of the container has no address of its own — fetching an empty src
+    // would fetch the page — so those keep the timing the file gave them until a copy with a real file
+    // behind it is the one playing.
+    if (!track.src) return;
+    const id = subIdOfElement(track);
+    const cache = this.subTextCache || (this.subTextCache = new Map());
+    const known = cache.get(id);
+    const build = (text) => {
+      if (!track.isConnected) return;
+      const shifted = shiftCueTimes(text, this.subDelayMs || 0);
+      const url = URL.createObjectURL(new Blob([shifted], { type: 'text/vtt' }));
+      const fresh = document.createElement('track');
+      fresh.kind = 'subtitles';
+      fresh.srclang = track.srclang;
+      fresh.label = track.label;
+      fresh.trackId = track.trackId;
+      const carryId = subIdOfElement(track);
+      if (carryId) fresh.setAttribute('data-sub-id', carryId);
+      fresh.src = url;
+      const mode = track.mode;
+      if (track.parentNode) track.parentNode.removeChild(track);
+      this.video.appendChild(fresh);
+      setTrackMode(fresh, mode);
+      if (carryId) this.subEls.set(carryId, fresh);
+    };
+    if (known) { build(known); return; }
+    fetch(track.src)
+      .then((r) => (r.ok ? r.text() : Promise.reject(new Error(String(r.status)))))
+      .then((text) => { cache.set(id, text); build(text); })
+      .catch(() => { /* a track we cannot read simply keeps its own timing */ });
   }
 
   // The volume surface for the overlay row. Unlike position these keys ride on the element itself, so
@@ -711,6 +783,49 @@ class VideoBackend {
     this.stop();
     if (this.div.parentNode) this.div.parentNode.removeChild(this.div);
   }
+}
+
+/** The stable name of a subtitle track element. A property we set ourselves survives until the page
+    swaps sources and hands us fresh element objects, so the identity travels in an attribute instead:
+    attributes live on the markup and outlive every wrapper the browser builds around it. */
+function subIdOfElement(t) {
+  const attr = t && typeof t.getAttribute === 'function' ? t.getAttribute('data-sub-id') : null;
+  if (attr != null && attr !== '') return attr;
+  return t && t.trackId != null ? String(t.trackId) : '';
+}
+
+/** Puts a subtitle track into a mode on both sides of its body. A <track> element built at runtime
+    keeps its own idea of the mode until the browser pairs it with the cue track handed out by
+    video.textTracks, and a cue list only wakes up when the pair agrees — so writes go to the element
+    and to its track, in that order, and neither side is trusted to follow the other. */
+function setTrackMode(elx, mode) {
+  if (!elx) return;
+  try { elx.mode = mode; } catch (e) { /* detached element */ }
+  const tr = elx.track;
+  if (tr && tr.mode !== mode) {
+    try { tr.mode = mode; } catch (e) { /* track not paired yet */ }
+  }
+}
+
+/* Shifts every cue timestamp in an SRT or VTT body by `delta` ms. Both dialects spell a timestamp as
+   hours:minutes:seconds plus a fraction — WebVTT with a dot, SubRip with a comma — so one pattern covers
+   both and keeps whichever separator the file used. An SRT body also gains the header WebVTT parsers
+   expect, because from here on every copy we hand the element is VTT. Times clamp at zero: a negative
+   first cue would render nothing anyway. */
+export function shiftCueTimes(text, delta) {
+  if (!delta) return text;
+  let out = text.replace(/^(\d{1,2}):(\d{2}):(\d{2})([.,])(\d{1,3})/gm, (m, h, mi, s, sep, frac) => {
+    const was = (Number(h) * 3600 + Number(mi) * 60 + Number(s)) * 1000
+      + Math.round(Number(frac) * Math.pow(10, 3 - frac.length));
+    const clamped = Math.max(0, was + delta);
+    const hh = String(Math.floor(clamped / 3600000)).padStart(2, '0');
+    const mm = String(Math.floor(clamped / 60000) % 60).padStart(2, '0');
+    const ss = String(Math.floor(clamped / 1000) % 60).padStart(2, '0');
+    const rest = String(clamped % 1000).padStart(3, '0');
+    return `${hh}:${mm}:${ss}.${rest}`;
+  });
+  if (!/^WEBVTT/m.test(out)) out = `WEBVTT\n\n${out.replace(/^\uFEFF/, '')}`;
+  return out;
 }
 
 /* -------------------------------------------------------------- controller */
@@ -796,6 +911,9 @@ export function createPlayer() {
   let seekIssued = false;
   let relaunchTimer = null;
   let relaunchGen = 0;
+  // The standing subtitle offset in milliseconds; see the controller's subDelayMs member for why it
+  // cannot live on the object itself.
+  let subDelayStore = 0;
 
   async function relaunchAt(gen, ms) {
     if (disposed || gen !== relaunchGen || !c.session) return;
@@ -1230,9 +1348,24 @@ export function createPlayer() {
 
     /** Subtitle files from /app/v1/subs, fetched and converted for the browser path. */
     useHubSubs(list) {
-      c.hubSubs = list || [];
+      // Providers spell the language `lang` and the address `url`; the track builder wants one shape.
+      c.hubSubs = (list || []).map((s) => Object.assign({}, s, {
+        src: s.src || s.url || '',
+        language: s.language || s.lang || '',
+        label: s.label || s.title || '',
+      })).filter((s) => s.src);
       if (backend.name === 'video' && typeof backend.addTextTracks === 'function') {
-        backend.addTextTracks(c.hubSubs.filter((s) => s.src));
+        // A second answer for the same title would stack a whole second family of elements on top of
+        // the first; the sheet lists one copy of each file, so the stage must too.
+        for (const stale of Array.from(backend.video.querySelectorAll('track[data-sub-id]'))) {
+          stale.parentNode.removeChild(stale);
+        }
+        backend.addTextTracks(c.hubSubs);
+        // A switched copy brings fresh track elements with untouched files: the standing offset belongs
+        // on them too, or the captions would jump back to the rip's own timing mid-film.
+        if (backend.subDelayMs) {
+          for (const elx of backend.subEls.values()) backend.applySubDelay(elx);
+        }
         bus.emit('tracks', { audio: c.audioTracks, text: c.textTracks.concat(c.hubSubs), from: 'addon' });
       }
     },
@@ -1284,7 +1417,7 @@ export function createPlayer() {
       return {
         audio: c.audioTracks,
         text: c.textTracks.concat((c.hubSubs || []).map((s) => ({
-          id: s.id, language: s.language, title: s.label || s.title || '', url: s.url, kind: 'addon',
+          id: s.id, language: s.language || s.lang || '', title: s.label || s.title || '', url: s.url, kind: 'addon',
         }))),
       };
     },
@@ -1294,6 +1427,16 @@ export function createPlayer() {
     capAdaptive(height) { return typeof backend.setQuality === 'function' ? backend.setQuality(height) : false; },
     /** Tell the native caption renderer how tall our control bar currently is. */
     subMargin(px) { return typeof backend.setSubMargin === 'function' ? backend.setSubMargin(px) : false; },
+    /* Subtitle timing lives on the controller so the sheet can read it back without touching the backend:
+       the native renderer keeps its own caption clock and simply reports the number we already hold.
+       The number lives beside the controller, not on it: a getter reading its own property through the
+       object would call itself forever. */
+    get subDelayMs() { return subDelayStore; },
+    setSubDelay(ms) {
+      const v = typeof backend.setSubDelay === 'function' ? backend.setSubDelay(ms) : Math.round(Number(ms) || 0);
+      subDelayStore = v;
+      return v;
+    },
 
     stop() {
       c.ended = false;
@@ -1395,6 +1538,37 @@ export function createPlayer() {
     terminalError = false;
   });
   bus.on('target', () => { terminalError = false; starving = false; needRenegotiate = false; stall.reset(); });
+
+  /* A switched copy arrives with a fresh set of caption tracks and every one is born hidden: the choice
+     the viewer made lives in this controller, not in the element. When the decoder hands over a track
+     this session already picked — by id where the file or our own loader carries ids, by language where
+     a remuxed mov_text track stays anonymous — it wakes up showing instead of making the viewer choose
+     again after every switch. */
+  const vtt = backend.video && backend.video.textTracks;
+  if (vtt) {
+    vtt.addEventListener('addtrack', () => {
+      const sel = c.selectedSub;
+      if (!sel) return;
+      const entry = (c.textTracks || []).find((x) => String(x.id) === String(sel))
+        || (c.hubSubs || []).find((x) => String(x.id) === String(sel));
+      if (!entry) return;
+      // Elements we own are named in the registry; wake exactly the one the viewer picked.
+      if (backend.subEls) {
+        for (const [kid, elx] of backend.subEls.entries()) {
+          if (kid === String(sel) || (!kid && sameAudioLanguage(elx.srclang || '', entry.language))) {
+            setTrackMode(elx, 'showing');
+          }
+        }
+      }
+      // Anonymous captions decoded from a container carry no name at all; language is the only thread.
+      const owned = backend.subEls ? new Set(Array.from(backend.subEls.values(), (e) => e.track)) : new Set();
+      for (let i = 0; i < vtt.length; i++) {
+        const tr = vtt[i];
+        if (tr.mode === 'showing' || owned.has(tr)) continue;
+        if (sameAudioLanguage(tr.language, entry.language)) tr.mode = 'showing';
+      }
+    });
+  }
 
   stallWatch = setInterval(() => stall.tick(), 1000);
   return c;

@@ -575,6 +575,15 @@
 /* A tool chip with nothing to show leaves an empty bold node behind; collapsing it keeps the bar tight. */
 .player .pbtns .iconbtn .val:empty { display: none; }
 
+/* The subtitle timing row: two quarter-second steps around the number they move. Ghost buttons, not rows —
+   pressing one changes a measurement, it does not pick an option, so the list styling would mislead. */
+.player .ply-menu .subtiming { display: flex; align-items: center; gap: calc(10px * var(--s)); padding: calc(12px * var(--s)) calc(6px * var(--s)) calc(4px * var(--s)); border-top: 1px solid var(--border); margin-top: calc(8px * var(--s)); }
+.player .ply-menu .subtiming b { flex: 1; text-align: center; color: var(--ink1); font-weight: 600; font-variant-numeric: tabular-nums; font-size: max(15px, var(--t-sub)); }
+.player .ply-menu .subtiming .timingbtn { flex: none; display: flex; align-items: center; justify-content: center; width: calc(44px * var(--s)); height: calc(44px * var(--s)); border-radius: 12px; border: 1px solid var(--border); background: transparent; color: var(--ink2); cursor: pointer; }
+.player .ply-menu .subtiming .timingbtn .ico { width: calc(22px * var(--s)); height: calc(22px * var(--s)); }
+.player .ply-menu .subtiming .timingbtn:hover { color: var(--ink); }
+.player .ply-menu .subtiming .timingbtn.foc { color: var(--ink); border-color: var(--ink3); background: rgba(255, 255, 255, .08); }
+
 /* The channel badge a zap leaves behind: number, name, gone in two and a half seconds. It sits below the
    top row so it never covers the way out, and it slides in from the left the way a tuner's dial would. */
 .ply-zap {

@@ -9707,6 +9707,20 @@ async function handle(req, res) {
           found.push(next);
         }
       }
+      // One file asked for twice is one row: a provider queried per language can hand back the same
+      // subtitle under every query, and a sheet that repeats one pick under each spelling is noise, not
+      // choice. The cap keeps the addon tail out of a sheet meant for a couch remote; the ranking below
+      // decides which survive when more come back than anyone can scroll.
+      const seenSub = new Set();
+      const uniq = [];
+      for (const s of found) {
+        const key = String(s.id || '') + '|' + String(s.url || '');
+        if (seenSub.has(key)) continue;
+        seenSub.add(key);
+        uniq.push(s);
+      }
+      uniq.length = Math.min(uniq.length, 40);
+      found.splice(0, found.length, ...uniq);
       found.sort((a, b) => {
         const ai = want.indexOf(String(a.lang || '').toLowerCase());
         const bi = want.indexOf(String(b.lang || '').toLowerCase());

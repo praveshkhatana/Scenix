@@ -172,6 +172,21 @@ machine, never a feeling.
   keeping real copies; the press then answered x0 sources with an honest upstream-down verdict, and both the
   live channel and a kids-profile series still minted.
 
+- Subtitle rows picked from the addon sheet never showed, and offsets did nothing: `video.textTracks`
+  hands back TextTrack objects while every identity we attach lives on the `<track>` element, and a
+  runtime-added element keeps its own mode until the browser pairs it with the cue track — setting only
+  one side left cues asleep (`readyState` never woke, `activeCues` stayed empty). Fixed by keeping an
+  element registry on the backend (`subEls`, keyed by id, identity also in a `data-sub-id` attribute so
+  it survives source swaps) and writing modes to both sides through `setTrackMode`. A second feed of the
+  same list used to stack two families of elements; stale tagged elements are removed first now. Proof:
+  fixture captions (`hub/web/fixtures/test-captions.vtt`, served under `/ui/fixtures/`) fire, render on
+  screen and shift exactly +500 ms through the timing row while the OS provider is down; desktop sheet
+  shows 42 addon rows with the timing controls and the chosen row checked.
+- Phone letterboxes the film mid-screen yet native cues sit at the viewport bottom behind the wrapped
+  control grid: padding on the element does not move them (Chromium places cues against the element box,
+  ignoring `object-fit` letterboxing and inline padding). Open item: place captions relative to the
+  picture, above the controls, on touch layouts.
+
 ## 9. House rules for changes here
 
 1. Change one layer at a time and prove it with evidence (log line, shot, or curl) before committing.

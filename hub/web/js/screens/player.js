@@ -1412,6 +1412,27 @@ export function screen(ctx, identity) {
           String(t.id) === String(player.selectedSub),
           () => { player.setSub(t.id).then(() => { paintChips(); menuDone(); }); }));
       }
+      /* Timing beside the pick: a rip cut against another edition leaves the words early or late, and the
+         person who notices is standing right here. Quarter-second steps, ten seconds each way, and the
+         number under the ring says what the captions are doing now. */
+      // Timing only means something when a track's text comes from a file we can fetch and rewrite;
+      // captions decoded straight out of the container have no bytes behind them to shift.
+      if (list.some((t) => !!t.url) && typeof player.setSubDelay === 'function') {
+        const fmt = (ms) => ms === 0 ? 'original timing'
+          : `${ms > 0 ? '+' : '-'}${(Math.abs(ms) / 1000).toFixed(Math.abs(ms) % 1000 ? 1 : 0)}s`;
+        const val = el('b', { text: fmt(player.subDelayMs || 0) });
+        const press = (d) => { val.textContent = fmt(player.setSubDelay((player.subDelayMs || 0) + d)); };
+        const ctl = (ico, label, fn) => {
+          const b = el('button', { class: 'timingbtn', type: 'button', title: label, 'aria-label': label, onclick: fn }, icon(ico));
+          focus.focusable(b);
+          return b;
+        };
+        panel.appendChild(el('div', { class: 'subtiming' },
+          ctl('minus', 'Earlier by a quarter second', () => press(-250)),
+          val,
+          ctl('plus', 'Later by a quarter second', () => press(250)),
+          ctl('refresh', 'Back to original timing', () => { player.setSubDelay(0); val.textContent = fmt(0); })));
+      }
     } else if (kind === 'quality') {
       // The heading names the copy playing right now, so opening the menu answers "what am I watching"
       // before the viewer has to read down the list looking for the ticked row.
@@ -2283,6 +2304,10 @@ export function screen(ctx, identity) {
      the film. Play is the answer: it is the biggest thing on the floor and the one a person arrives to press.
      A live feed is the same answer, because play/pause is the only transport a channel offers. */
   root.__defaultFocus = () => isLiveFeed || !keyboardPlayback ? btnPlay : trk;
+
+  // Temporary verification door: a hash carrying plydbg exposes this screen's controller so headless
+  // probes can read gates and state directly instead of guessing from pixels.
+  if (location.hash.indexOf('plydbg') >= 0) window.__ply = player;
 
   setPlayIcon();
   paintChips();
