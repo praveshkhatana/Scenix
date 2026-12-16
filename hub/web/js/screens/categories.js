@@ -41,6 +41,10 @@ export function screen(ctx) {
   let catalogId = null;  // that provider's catalogue
   let genre = '';        // '' means the whole catalogue
   let busy = false;
+  // What each shelf answered on its own one-row route moments ago: id -> item count, or 'err' when the
+  // hub refused. A shelf whose source is asleep builds zero items and /home drops empty rows without a
+  // word, which reads as "my category vanished"; this map lets the screen say the quiet part out loud.
+  let liveCounts = null;
   const rows = makeRows(ctx);
 
   /* ------------------------------------------------------------------ choices */
@@ -287,6 +291,38 @@ export function screen(ctx) {
         ? `${shown} of ${categories.length} on Home · categories appear after the hub's own rows, in this order.`
         : 'Categories are saved on this hub, not in this browser.',
     }));
+    if (liveCounts && categories.length) {
+      // The honest half of the sentence above: a shelf that built nothing tonight is absent from Home by
+      // design, and without this line the owner has no way to tell a dropped shelf from a lost one.
+      const parts = categories.map((c) => {
+        const n = liveCounts[c.id];
+        if (n === 'err') return `${c.title}: no answer`;
+        if (typeof n !== 'number') return `${c.title}: checking`;
+        return `${c.title}: ${n}`;
+      });
+      foot.appendChild(el('span', {
+        class: 'note cat-live-note',
+        text: `Answered just now — ${parts.join(' · ')}. Home skips shelves with nothing.`,
+      }));
+    }
+  }
+
+  /** Ask the hub how many titles each shelf builds right now; never blocks the screen itself. */
+  async function refreshLive() {
+    if (!categories.length || busy) return;
+    const pid = ctx.profile && ctx.profile.id;
+    const out = {};
+    await Promise.all(categories.map(async (c) => {
+      try {
+        const r = await api.row('category:' + c.id, pid);
+        out[c.id] = r && Array.isArray(r.items) ? r.items.length : 'err';
+      } catch (e) {
+        out[c.id] = 'err';
+      }
+    }));
+    if (!root.isConnected) return;
+    liveCounts = out;
+    paint();
   }
 
   async function boot() {
@@ -300,6 +336,9 @@ export function screen(ctx) {
       bootFailed = false;
       paint();
       focus.focusDefault(builder.querySelector('.li') || list.querySelector('.li'));
+      // Counts arrive a beat later than the screen: poll each shelf once so the foot can name who is
+      // answering and who is asleep without holding the first paint hostage to slow addons.
+      void refreshLive();
     } catch (e) {
       // A hub that did not answer still gets a standing screen: the frame is drawn empty, and the retry
       // lives here instead of sending the owner back through Settings to find this page again.

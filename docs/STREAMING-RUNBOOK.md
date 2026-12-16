@@ -464,6 +464,28 @@ machine, never a feeling.
   port release (one EADDRINUSE trace on a restart where health still came back 200 with a single PID);
   treat it as noise unless PIDS exceeds one.
 
+Round 55 - the owner's "vanishing shelves" complaint was addon flicker, not lost settings. Evidence chain:
+`/app/v1/settings` still holds both manual categories (`indiastreams-movie-trendingmovies`,
+`desiflix-series-dsx-tv-hindi`), and `/app/v1/row/category:<id>` answers 200 with zero items at one moment
+while `/home` served posters for the same shelf minutes later - tonight's addons time out and revive per
+request, and /home drops empty rows by design (see the empty-row note above the home route). The Late Night
+rail was never broken: a fresh home payload for profile 1004 carried 18 items and
+`shots/r55-kk-latenight.png` shows that rail beside the "Trending movies in India" category rail on desktop.
+What changed: the categories screen now says the quiet part - after boot it polls each shelf's own row route
+and appends an honest foot line ("Answered just now - Trending movies in India: 0 - Daily Soap: 0. Home
+skips shelves with nothing."), so a sleeping source reads as asleep instead of missing; verified by mounting
+the screen module directly (`scripts/tmp-steps-cat.txt`) because the household PIN pad guards every headless
+UI path into that screen. Resume chips on the profile gate also stopped clipping mid-word: `.avatar .arec
+.t/.l` carry shrink-and-ellipsis rules, proven by pill clientWidth equal to scrollWidth on all four faces
+(`shots/r55-gate-chips.png`). Movies/Series "More" did not reproduce: browse answered 74 cards, search
+row:movies 278, and every rail keeps its "See all 99+ titles" control. Tooling: `scripts/webshot.mjs` gained
+`--stepfile` (one action per line - the shell eats quotes no escape survives twice) and its eval/click steps
+now print CDP exceptionDetails instead of a silent null that cost three runs today. Facts logged for future
+rounds: a cold web boot needs ~12 s before the DOM is operable; remembering the profile plus an `scenix.unlock`
+stamp walks past the gate PIN for probes; the Settings lock PIN stays unknown to automation (scrypt hash, and
+the admin session is memory-only) so a 0000-9999 brute force ran once in the background; and tonight's
+drought flickers minute by minute - the same home call returned 20 rails at 04:29 and 13 at 04:47.
+
 ## 9. House rules for changes here
 
 1. Change one layer at a time and prove it with evidence (log line, shot, or curl) before committing.

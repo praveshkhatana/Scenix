@@ -14,11 +14,13 @@
  * `throttle:<kbps>,<latencyMs>` (or `throttle:off`) then lies about the network at the CDP layer -
  * throughput and latency reach every media fetch the way a weak real connection would, while the UI keeps
  * running so whatever stall card appears is the one a viewer actually gets.
+ * `--stepfile <path>` reads the same steps from a file, one per line, blank and #-comment lines skipped:
+ * quoting a long JS body through the shell loses quotes no escape survives, and this path never touches it.
  * `--touch` turns the run into a phone: mobile device metrics, touch events, and coarse/no-hover media
  * features, so the touch layout passes that gate on (pointer: coarse) actually execute.
  */
 import { spawn } from 'node:child_process';
-import { writeFileSync, existsSync } from 'node:fs';
+import { writeFileSync, existsSync, readFileSync } from 'node:fs';
 
 // Forward slashes throughout: Windows resolves them everywhere, and a string literal cannot lose a
 // separator to an invalid escape sequence on the way here.
@@ -44,6 +46,17 @@ const H = Number(opt('h', 1080));
 // One --step flag per action: JavaScript bodies contain semicolons, so splitting a flag on ';' would
 // saw every expression into invalid fragments. Repeated flags are the atomic unit here.
 const steps = argv.filter((_, i) => i > 0 && argv[i - 1] === '--step').filter(Boolean);
+// A shell between here and the browser eats quotes in ways no escaping survives twice: a step FILE with
+// one action per line bypasses that entirely, so scenario JS stays exactly as written in the repo.
+{
+  const fi = argv.indexOf('--stepfile');
+  if (fi !== -1 && argv[fi + 1]) {
+    for (const line of readFileSync(argv[fi + 1], 'utf8').split(/\r?\n/)) {
+      const s = line.trim();
+      if (s && !s.startsWith('#')) steps.push(s);
+    }
+  }
+}
 const PORT = Number(opt('port', 9223));
 const TOUCH = argv.includes('--touch');
 
@@ -142,7 +155,13 @@ for (const step of steps) {
     }
   } else if (kind === 'eval') {
     const r = await send('Runtime.evaluate', { expression: arg, returnByValue: true, awaitPromise: true });
-    console.log('eval:', String(JSON.stringify((r.result && r.result.result && r.result.result.value) ?? r.error ?? null)).slice(0, 4000));
+    // A thrown page expression arrives as exceptionDetails, not error: without printing it here every
+    // broken probe reads as a quiet null and burns a run guessing at selectors.
+    const exc = r.exceptionDetails
+      ? ((r.exceptionDetails.exception && r.exceptionDetails.exception.description) || r.exceptionDetails.text)
+      : null;
+    const val = r.result && r.result.result ? r.result.result.value : undefined;
+    console.log('eval:', String(JSON.stringify(val !== undefined ? val : (exc || r.error || null))).slice(0, 4000));
   } else if (kind === 'text') {
     const r = await send('Runtime.evaluate', {
       expression: `(() => { const n = document.querySelector(${JSON.stringify(arg)}); return n ? n.textContent.trim().slice(0, 400) : null; })()`,
@@ -157,8 +176,13 @@ for (const step of steps) {
     // 'js:' marker instead of '$(': the shell that hands us arguments treats "$(" as its own subexpression.
     if (arg.startsWith('js:')) {
       const r = await send('Runtime.evaluate', { expression: arg.slice(3), returnByValue: true });
-      const v = r.result && r.result.result && r.result.result.value;
-      if (!Array.isArray(v)) { console.log('mouse target failed:', JSON.stringify(v)); continue; }
+      const v = r.result && r.result.result ? r.result.result.value : undefined;
+      if (!Array.isArray(v)) {
+        const exc = r.exceptionDetails
+          ? ((r.exceptionDetails.exception && r.exceptionDetails.exception.description) || r.exceptionDetails.text) : null;
+        console.log('mouse target failed:', JSON.stringify(v !== undefined ? v : (exc || r.error || null)));
+        continue;
+      }
       [x, y] = v;
     } else {
       [x, y] = arg.split(',').map(Number);
@@ -172,8 +196,13 @@ for (const step of steps) {
     let x; let y;
     if (arg.startsWith('js:')) {
       const r = await send('Runtime.evaluate', { expression: arg.slice(3), returnByValue: true });
-      const v = r.result && r.result.result && r.result.result.value;
-      if (!Array.isArray(v)) { console.log('click target failed:', JSON.stringify(v)); continue; }
+      const v = r.result && r.result.result ? r.result.result.value : undefined;
+      if (!Array.isArray(v)) {
+        const exc = r.exceptionDetails
+          ? ((r.exceptionDetails.exception && r.exceptionDetails.exception.description) || r.exceptionDetails.text) : null;
+        console.log('click target failed:', JSON.stringify(v !== undefined ? v : (exc || r.error || null)));
+        continue;
+      }
       [x, y] = v;
     } else {
       [x, y] = arg.split(',').map(Number);

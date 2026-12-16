@@ -740,8 +740,11 @@
   border-radius: 999px; background: rgba(0, 0, 0, .55);
   font-size: max(10px, calc(13px * var(--s))); color: #fff; pointer-events: none;
 }
-.avatar .arec .t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 110px; }
-.avatar .arec .l { color: var(--brand, #6ea8fe); white-space: nowrap; font-weight: 700; }
+/* A flex item refuses to shrink below its content until told otherwise, so a long title pushed the whole
+   pill past its own max-width and the container clip cut the sentence mid-word with no ellipsis. Zero
+   minimum lets the title span take the hit and print its own ellipsis instead. */
+.avatar .arec .t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 110px; min-width: 0; }
+.avatar .arec .l { color: var(--brand, #6ea8fe); white-space: nowrap; font-weight: 700; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 
 /* The gate the household meets first. `.pfs` is a single row of 280-canvas-px portraits with 72 px of air
    between them, and js/screens/profiles.js slides that row to bring the focused face to the centre. At 390 px
