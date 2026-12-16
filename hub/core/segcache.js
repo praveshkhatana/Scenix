@@ -112,6 +112,14 @@ function createSegCache(opts) {
     bodyWaitMs: num(process.env.SEGCACHE_BODY_WAIT_MS, num(opts.bodyWaitMs, 15000)),
     partOrphanMs: num(process.env.SEGCACHE_PART_ORPHAN_MS, num(opts.partOrphanMs, 3600000)),
     idleMs: num(process.env.SEGCACHE_IDLE_MS, num(opts.idleMs, 1800000)),
+    // A session minted for a press has no reader attached yet: the screen spends its first seconds
+    // parsing and negotiating, and the remux child only asks for bytes when it starts. Disk-pressure
+    // eviction sorts by age and reads "no readers", so a cushion banked moments ago could be freed in
+    // the exact gap between the press promising it and the player eating it - measured once as 34 MB
+    // released two seconds after a handoff, leaving the next child to open cold on a sick swarm. This
+    // guard makes a fresh session unevictable long enough for its reader to arrive; after it lapses
+    // the session joins the queue like any other.
+    evictGuardMs: num(process.env.SEGCACHE_EVICT_GUARD_MS, num(opts.evictGuardMs, 45000)),
     releaseGraceMs: num(process.env.SEGCACHE_RELEASE_GRACE_MS, num(opts.releaseGraceMs, 60000)),
     retireMs: num(process.env.SEGCACHE_RETIRE_MS, num(opts.retireMs, 600000)),
     ttfbMs: num(process.env.SEGCACHE_TTFB_MS, num(opts.ttfbMs, 8000)),
@@ -427,6 +435,7 @@ function createSegCache(opts) {
       },
       lastUsed: Date.now(),
       createdAt: Date.now(),
+      protectedUntil: Date.now() + cfg.evictGuardMs,
       manifestDirty: false,
       lastManifestAt: 0,
     };
@@ -1316,8 +1325,9 @@ function createSegCache(opts) {
 
   function evictIfNeeded() {
     if (diskBytes <= cfg.maxBytes) return;
+    const now = Date.now();
     const victims = Array.from(sessions.values())
-      .filter((s) => !s.readers.size)
+      .filter((s) => !s.readers.size && now >= s.protectedUntil)
       .sort((a, b) => a.lastUsed - b.lastUsed);
     let i = 0;
     while (diskBytes > cfg.maxBytes * 0.9 && i < victims.length) {

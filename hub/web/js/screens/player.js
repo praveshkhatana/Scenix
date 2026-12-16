@@ -1034,6 +1034,13 @@ export function screen(ctx, identity) {
     // on the next tick would tell the viewer nothing about why the last copy went quiet.
     if (errNote && !player.state().buffering) return setStatus(errNote, 'wait');
     const d = describePlayback(player, extra);
+    // A refusal this loud outranks any wait: erasing it with a count would hide why the last copy died.
+    if (d && d.tone === 'bad') return setStatus(d.text, 'wait');
+    // Before any other competing word: the count of a silent wait owns the pre-frame narrative. A rate
+    // warning measured mid-silence says the same thing the count plus its alt-copy tail already says,
+    // and letting it overwrite the count every half second makes the number jump around between words.
+    const pageAge = prepareLineAge();
+    if (pageAge >= 8) return setStatus(prepareLineText(pageAge), 'wait');
     // The buffer line is true and useful once; left up for the whole film it is a debug readout. A viewer
     // who has been watching for a moment does not need to be told the hub is holding bytes for them.
     if (d && /^The hub (is holding|started with)/.test(d.text) && playingSince && Date.now() - playingSince > 7000) {
@@ -1041,9 +1048,6 @@ export function screen(ctx, identity) {
     }
     if (d && (native || d.tone !== 'info')) return setStatus(d.text, d.tone === 'info' ? 'wait' : d.tone);
     const st = player.state();
-    // Before any generic word: the count of a silent wait outranks "Buffering" for the same silence.
-    const pageAge = prepareLineAge();
-    if (pageAge >= 8) return setStatus(prepareLineText(pageAge), 'wait');
     if (st.buffering) return setStatus('Buffering…', 'wait');
     if (!st.playing && !player.ended) return setStatus('Paused', null);
     setStatus('', null);
@@ -1689,8 +1693,9 @@ export function screen(ctx, identity) {
     const st = player.state();
     // The gate is a decoded picture, nothing else: a resumed film carries positionMs and a play intent
     // before its first frame exists, and stopping on either would silence the count in the exact
-    // window tonight's sick hosts spend longest in.
-    if (st.frameReady || st.videoWidth > 0 || player.ended) return 0;
+    // window tonight's sick hosts spend longest in. Width counts only once this response has played:
+    // a re-open keeps the old picture's width in the element while its own frame is still coming.
+    if (st.frameReady || (st.videoWidth > 0 && st.decoded) || player.ended) return 0;
     return Math.max(0, Math.round((Date.now() - prepareStartedAt) / 1000));
   }
   function prepareLineText(age) {
@@ -1705,6 +1710,13 @@ export function screen(ctx, identity) {
   function stopPrepareWatch() {
     if (prepareWatch) { clearInterval(prepareWatch); prepareWatch = null; }
   }
+  // Debug mirror of the counted-wait state, same spirit as the player's __ply: when a status line misbehaves
+  // the first question is always "was the watch even armed", and that answer lived nowhere observable.
+  window.__prepDbg = () => {
+    const st = player.state();
+    return { watch: !!prepareWatch, tap: waitingForTap, startedAt: prepareStartedAt,
+      age: prepareLineAge(), dec: st.decoded, fr: st.frameReady, w: st.videoWidth };
+  };
   function armPrepareWatch() {
     stopPrepareWatch();
     prepareStartedAt = Date.now();

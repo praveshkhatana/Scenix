@@ -600,6 +600,11 @@ class VideoBackend {
     this.srcUrl = this.at(this.baseUrl, at);
     this.video.src = this.srcUrl;
     try { this.video.load(); } catch (e) { /* ignore */ }
+    // A re-open is a fresh press as far as the screen is concerned: without this announcement the wait
+    // over the new open keeps wearing the old open's last word - or silence - while the hub pays its
+    // cold-offset toll. Announcing lets the screen re-arm its counted wait exactly where _negotiate
+    // would have, instead of inventing a second narrative for the same silence.
+    this.emit('negotiating', { identity: 'reopen' });
     if (wasPlaying) this.play();
   }
   stop() {
@@ -864,6 +869,9 @@ class VideoBackend {
       playing: !v.paused && !v.ended,
       buffering: v.seeking || v.readyState < 2,
       frameReady: !v.seeking && v.readyState >= 2,
+      // Has THIS response drawn picture yet. The element keeps its old width across a re-open, so width
+      // alone cannot tell a moving picture from a stale cover; this bit resets with every new seat.
+      decoded: this.everDecoded,
       videoWidth: v.videoWidth, videoHeight: v.videoHeight,
     };
     // The dropped-frame tally for the Stats sheet: the element keeps its own count of frames it threw away,
