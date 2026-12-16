@@ -3328,6 +3328,17 @@ function audioPlanFor(source, lang) {
  * cannot check anything and must not become worse than a hub with no donor feature at all.
  */
 const donorProbe = new Map(); // url -> { at, durationMs, audioCodec }
+// A picture copy's track list and runtime are properties of its bytes, not of the press that reads them.
+// The answer memo above keys by position, so every mid-film seek re-open walks again - and a language-mix
+// ask then pays the picture probe's two-second toll before the hub may even pick. The copy identity
+// outlives the press, so the probe answer is kept per copy and replayed while it stays fresh.
+const pictureProbeMemo = new Map(); // hash:file -> { at, probe }
+const PICTURE_PROBE_MEMO_MS = 30 * 60 * 1000;
+// A failed probe is often a moment in a sick stretch, not a verdict on the copy: remembering it for half
+// an hour would hide the recovery, so a failure is kept only long enough to cover the next re-press of the
+// same evening - the seek chain that asks twice in ten seconds must not pay the toll twice.
+const PICTURE_PROBE_FAIL_MEMO_MS = 90 * 1000;
+const PICTURE_PROBE_MEMO_MAX = 64;
 const DONOR_PROBE_TTL_MS = 30 * 60 * 1000;
 // The map keyed by URL grew for the life of the process: every donor a night ever touched stayed
 // resident. Expired rows are dropped on every write, and a hard cap evicts oldest-first, so a
@@ -7564,22 +7575,47 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
   }
   if (desiredLang && mixRequested && !vodUrl && !hasAudioTrack(source, desiredLang)
       && /^https?:\/\//i.test(String(engineUrl || '')) && deadline - Date.now() > 1200) {
-    const audioProbeAt = Date.now();
-    pictureProbe = await media.probeUrl(engineUrl, {
-      timeoutMs: Math.max(700, Math.min(2000, deadline - Date.now() - 400)),
-    });
-    clock.mark('audio-probe', Date.now() - audioProbeAt);
-    if (!pictureProbe) {
-      log('AUDIO PICTURE PROBE FAIL', identity, labelOf(source), String(out.url).slice(0, 70));
+    // The same copy probed twice in one evening is a toll paid for nothing: keep the answer per copy and
+    // replay it. A miss walks as before; only a fresh copy identity ever pays the probe again.
+    // The seat id is the one string that names this exact copy across every walk - addons rarely carry a
+    // plain hash field down here - so the probe answer hangs off it, with a hash:file shape as fallback.
+    const ppKey = source && source.id != null ? 'id:' + String(source.id)
+      : (source && (source.hash || source.infoHash) != null && source.fileId != null
+        ? String(source.hash || source.infoHash) + ':' + String(source.fileId) : '');
+    let ppHit = ppKey ? pictureProbeMemo.get(ppKey) : null;
+    if (ppHit && Date.now() - ppHit.at > (ppHit.probe ? PICTURE_PROBE_MEMO_MS : PICTURE_PROBE_FAIL_MEMO_MS)) {
+      pictureProbeMemo.delete(ppKey); ppHit = null;
     }
-    if (pictureProbe && Array.isArray(pictureProbe.audioTracks) && pictureProbe.audioTracks.length) {
-      out.audioTracks = pictureProbe.audioTracks.map((t) => ({ ...t }));
-      out.probe = Object.assign({}, out.probe || {}, {
-        durationMs: pictureProbe.durationMs || null,
-        sizeBytes: pictureProbe.sizeBytes || null,
+    if (ppHit) {
+      pictureProbe = ppHit.probe;
+      clock.mark('audio-probe', 0);
+      log('AUDIO PICTURE PROBE REPLAYED', identity, labelOf(source),
+        'age=' + Math.round((Date.now() - ppHit.at) / 1000) + 's', ppHit.probe ? 'hit=track' : 'hit=fail');
+    } else {
+      const audioProbeAt = Date.now();
+      pictureProbe = await media.probeUrl(engineUrl, {
+        timeoutMs: Math.max(700, Math.min(2000, deadline - Date.now() - 400)),
       });
-      log('AUDIO PICTURE PROBED', identity, labelOf(source),
-        pictureProbe.audioTracks.map((t) => (t.language || '?') + '@' + t.id).join(','));
+      clock.mark('audio-probe', Date.now() - audioProbeAt);
+      if (!pictureProbe) {
+        log('AUDIO PICTURE PROBE FAIL', identity, labelOf(source), String(out.url).slice(0, 70));
+      }
+      if (pictureProbe && Array.isArray(pictureProbe.audioTracks) && pictureProbe.audioTracks.length) {
+        out.audioTracks = pictureProbe.audioTracks.map((t) => ({ ...t }));
+        out.probe = Object.assign({}, out.probe || {}, {
+          durationMs: pictureProbe.durationMs || null,
+          sizeBytes: pictureProbe.sizeBytes || null,
+        });
+        log('AUDIO PICTURE PROBED', identity, labelOf(source),
+          pictureProbe.audioTracks.map((t) => (t.language || '?') + '@' + t.id).join(','),
+          'memoKey=' + (ppKey ? ppKey.slice(0, 16) : '-'));
+      }
+      if (ppKey) {
+        pictureProbeMemo.set(ppKey, { at: Date.now(), probe: pictureProbe || null });
+        while (pictureProbeMemo.size > PICTURE_PROBE_MEMO_MAX) {
+          pictureProbeMemo.delete(pictureProbeMemo.keys().next().value);
+        }
+      }
     }
   }
   const pictureHasTrack = desiredLang ? hasAudioTrack(source, desiredLang) || hasAudioTrack(picture, desiredLang)
