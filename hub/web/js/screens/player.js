@@ -1774,6 +1774,13 @@ export function screen(ctx, identity) {
       const box = el('div', {
         class: 'mbox ply-panel ply-start', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Start playback',
       });
+      /* An empty glass card holding one pill read as an unfinished screen. The refusal is news, so the
+         card says it: which film waits behind the tap, and whose policy asked for the tap. */
+      if (spec.title) box.appendChild(el('h2', { text: spec.title }));
+      box.appendChild(el('p', {
+        text: isLiveFeed ? 'Your browser wants one tap before the live feed begins.'
+          : 'Your browser wants one tap before the picture and sound begin.',
+      }));
       const start = chip('Play', true, () => {
         closeStartDialog();       // the close callback clears the awaiting state and seats the ring
         player.play();
