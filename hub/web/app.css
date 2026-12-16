@@ -866,6 +866,11 @@ body.native-live, html.native-live { background: transparent; }
   max-width: min(720px, calc(100vw - 48px * var(--s)));
 }
 .ply-alts[hidden] { display: none; }
+/* While a load bar is up the loading column anchors high (see below), which frees the middle of the
+   frame but leaves its status sentence sitting near where the hop chips perch. Drop the chips a little
+   lower for the warm phase only: clear of the sentence above and of the revealed bar below, one press
+   deep either way. Once the picture plays the chips return to their mid-frame perch. */
+.player:has(.ply-center > .ply-loadbar) .ply-alts { bottom: calc(210px * var(--s)); }
 .ply-alts .alt-chip { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 220px; }
 /* The undo chip the auto-roll leaves on the next episode's picture, above the bar and clear of it. */
 .ply-undo {
@@ -1765,8 +1770,11 @@ body.kids .card.foc { box-shadow: 0 0 0 var(--ring-w) var(--focus-ring), 0 0 0 c
    On a first frame nothing else is out so the pairing never shows; on a mid-playback seek the hub re-opens
    the stream with the controls still visible and the column printed its "Buffering..." across the seek
    line while its fill sat beside the title row. While that pairing holds, anchor the column above the
-   bar instead of through it. Failure cards are .ply-panel children and keep their true centre. */
-.player:has(.ply-bottom:not(.hide)) .ply-center:has(> .ply-loadbar) {
+   bar instead of through it. Failure cards are .ply-panel children and keep their true centre.
+   Extended past the revealed-bar case: while any load bar is up the hop chips keep their mid-frame perch,
+   and a centred column ran straight through them on short desktop windows - the warming news sits high
+   and the presses stay low, one language in both pairings. */
+.ply-center:has(> .ply-loadbar) {
   align-content: start;
   padding-top: 12vh;
 }

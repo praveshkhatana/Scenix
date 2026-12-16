@@ -521,8 +521,10 @@
   box-shadow: 0 calc(20px * var(--s)) calc(52px * var(--s)) rgba(0, 0, 0, .7);
 }
 .ply-panel .big { font-size: var(--t-h3); font-weight: 700; color: var(--ink1); }
+/* Balanced wrap: on a phone width this uppercase kicker wrapped leaving a lone fragment ("700 MB") alone
+   on a second line, which reads like a broken tag rather than a list of names. */
 .ply-panel .kick { font-size: var(--t-meta); font-weight: 700; letter-spacing: .16em; text-transform: uppercase;
-  color: var(--ink3); margin-bottom: calc(6px * var(--s)); }
+  color: var(--ink3); margin-bottom: calc(6px * var(--s)); text-wrap: balance; }
 .ply-panel .small { font-size: calc(21px * var(--s)); color: var(--ink2); max-width: none; }
 .ply-panel .why { font-size: var(--t-meta); color: var(--ink3); }
 .ply-panel .btns { display: flex; flex-wrap: wrap; gap: calc(12px * var(--s)); justify-content: flex-start;

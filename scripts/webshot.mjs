@@ -11,6 +11,9 @@
  * Every --step runs in order after load; `wait:` sleeps, `eval:` runs JS in the page, `shot:` saves a
  * PNG of the current frame, `text:` prints an element's textContent for assertions without screenshots,
  * and `size:` re-measures the viewport mid-run so one playback session can audit many widths.
+ * `throttle:<kbps>,<latencyMs>` (or `throttle:off`) then lies about the network at the CDP layer -
+ * throughput and latency reach every media fetch the way a weak real connection would, while the UI keeps
+ * running so whatever stall card appears is the one a viewer actually gets.
  * `--touch` turns the run into a phone: mobile device metrics, touch events, and coarse/no-hover media
  * features, so the touch layout passes that gate on (pointer: coarse) actually execute.
  */
@@ -117,6 +120,26 @@ for (const step of steps) {
     await send('Emulation.setDeviceMetricsOverride', { width: w2, height: h2, deviceScaleFactor: 1, mobile: TOUCH });
     await sleep(400);
     console.log('resized to', w2 + 'x' + h2);
+  } else if (kind === 'throttle') {
+    // A stall that never reproduces is a rumour: throughput and latency set here travel through the real
+    // network stack, so segment fetches starve exactly as they would on a weak connection, while the page
+    // itself keeps painting - the card a viewer gets is the card measured here.
+    if (arg === 'off') {
+      await send('Network.enable');
+      await send('Network.emulateNetworkConditions', { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
+      console.log('throttle off');
+    } else {
+      const [kbps, lat] = arg.split(',').map(Number);
+      await send('Network.enable');
+      await send('Network.emulateNetworkConditions', {
+        offline: false,
+        latency: lat || 0,
+        downloadThroughput: Math.max(1, Math.round((kbps * 1024) / 8)),
+        uploadThroughput: Math.max(1, Math.round((kbps * 1024) / 32)),
+        connectionType: 'cellular4g',
+      });
+      console.log('throttled to', kbps + 'kbps,', (lat || 0) + 'ms latency');
+    }
   } else if (kind === 'eval') {
     const r = await send('Runtime.evaluate', { expression: arg, returnByValue: true, awaitPromise: true });
     console.log('eval:', String(JSON.stringify((r.result && r.result.result && r.result.result.value) ?? r.error ?? null)).slice(0, 4000));

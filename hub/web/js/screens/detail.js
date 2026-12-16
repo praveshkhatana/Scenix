@@ -80,6 +80,7 @@ export function screen(ctx, identity, route) {
   let failed = false;
   // build 95: the hero's focus listener unsubscribe, held so disposal can take it down with the screen.
   let offHeroFocus = null;
+  let autoRetried = false;
   function paintError() {
     failed = true;
     loading.remove();
@@ -98,6 +99,23 @@ export function screen(ctx, identity, route) {
       el('div', { class: 'dl-mark', text: 'Scenix' }),
       el('p', { class: 'dl-text', text: 'This title did not load. The hub may be restarting — trying again is usually enough.' }),
       retry));
+    // The copy promises "trying again is usually enough", so make the app do what the copy says: one
+    // silent retry a few seconds after the failure. A hub restarting, or a socket reset mid-boot, heals
+    // by itself and nobody should have to read a card for a blip that already answered. A second failure
+    // leaves the manual button as the only way out - past that point, repeating silently hides bad news.
+    if (!autoRetried) {
+      autoRetried = true;
+      const note = root.querySelector('.detail-load-error .dl-text');
+      if (note) note.textContent = 'The hub did not answer. Trying once more on its own…';
+      setTimeout(() => {
+        if (!root.isConnected || !failed) return;
+        const stale = root.querySelector('.detail-load-error');
+        if (stale) stale.remove();
+        failed = false;
+        paintLoading();
+        load();
+      }, 4000);
+    }
   }
 
   /* -------------------------------------------------------------------- paint */

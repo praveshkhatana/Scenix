@@ -434,6 +434,36 @@ machine, never a feeling.
      the window through CDP device metrics between steps, documented beside the other step kinds.
 - Round 53: the My List wall borrowed the television measure onto desktop browsers and the seam showed: a 480 px tile per row wrapped to one lonely column inside the web shell's 860 px pane, and the leftover fixed art height cropped 2:3 poster sources into landscape slivers. A pointer-and-hover gated band (`min-width: 901px` with a fine pointer) now lays `.list .grid` out as an auto-fill grid of plates sized by the pack's own aspect token, so rows form honestly at any window width while the television (coarse pointer) and phones keep their authored measures untouched. Saved titles whose addon went quiet used to print their raw identity tail as if it were a name ("1402181" alone on a dead plate): `list.js` now first decodes a label packed inside the identity itself - desiflix stores a base64 JSON hint precisely for offline naming - flags what still cannot resolve, and gives those tiles a muted plate wearing the full identity as a top-left chip plus a tooltip. Evidence: a pre-fix geometry dump (six cards, one column, 467x263 landscape-sliced art over 500x750 poster sources), then post-fix shots at 1280x800, 1280x2300 and 390x844 touch - a three-column wall on desktop, the phone's two-column title-below-art wall intact but for the new chip - and `impeccable detect --changed` returning zero findings. Ops note earned the hard way: two `webshot.mjs` invocations launched back to back inside one shell race for debug port 9223 and the loser dies with "no debuggable page appeared"; run them in separate invocations.
 
+- Round 54: the night the sources looked dead were mostly three separate leaks wearing one costume.
+  One: corpse engines - builtin-server node processes from previous hub generations survived their parent
+  and kept answering nothing; a reaper at boot now walks `/proc`, matches cmdlines against the builtin
+  entry, compares process start against this hub's own start and SIGTERMs anything older (log proof:
+  `GATEWAY REAP STALE ENGINE pid=... predates this hub by 91797s`, three kills on first run). Two: an
+  add-storm - when torrent info times out at night the gateway re-fired the same magnet every poll while
+  the engine sat in tracker drought; a 60 s hold (`GATEWAY ADD HOLD`) now keeps a timed-out hash quiet
+  instead of hammering it. Three: status voice - `refreshStatus` and the prepare watch both wrote the
+  warming line, so two sentences fought over one slot; a single `voiceBlocked` guard lets exactly one
+  writer speak until a dialog closes it again, and the failure kicker now says Warming up / Off the air /
+  Cannot play instead of promising a playback that never starts. Playback re-proven end to end after the
+  fix: `shots/r54-play-after2.png` shows real frames at currentTime 1 s riding the remux proxy while the
+  swarm starved. Detail pages lost their do-nothing card: a rejected meta now retries itself once after
+  four seconds behind honest copy ("The hub did not answer. Trying once more on its own…") before the
+  manual Try again remains - the old copy promised retrying was usually enough and then waited for a
+  button to do it. The profile gate stopped leaking names across faces: `/app/v1/recents` now runs every
+  stored title through the same ratings facts plus the profile ceiling and xxx switch the shelves use, so
+  a child face can never carry an adult name under it, and file-based titles lose their bracket bookkeeping
+  and container suffix before printing ("MissaX ... AV1-XLeech", not the whole filename). Warm-phase
+  layout closed too: the loading column already anchored high when a revealed bar shared the frame, but a
+  centred column still ran through the hop-chip row on short desktop windows; the anchor now holds whenever
+  a load bar exists and the chips drop to a lower perch for the warm phase only. `scripts/webshot.mjs`
+  gained `throttle:<kbps>,<latencyMs>` so stall cards can be earned over CDP network conditions instead
+  of hoped for. Environment facts logged for future rounds: torrserve ran a metadata/tracker drought all
+  night (`error add torrent: timeout connection get torrent info` bursts, hashes 500-ing fast as unknown),
+  v3-cinemeta answered ETIMEDOUT behind a 60 s addon-host-down wait, and the hub process grows to ~6 GB RSS
+  over days (fresh boot: 302 MB) - a leak worth its own round. Restart script observed racing its own
+  port release (one EADDRINUSE trace on a restart where health still came back 200 with a single PID);
+  treat it as noise unless PIDS exceeds one.
+
 ## 9. House rules for changes here
 
 1. Change one layer at a time and prove it with evidence (log line, shot, or curl) before committing.

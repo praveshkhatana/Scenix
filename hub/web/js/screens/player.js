@@ -1040,6 +1040,12 @@ export function screen(ctx, identity) {
     idle = setTimeout(hide, ms);
   }
 
+  /* One voice at a time: raised while a blocking card owns the screen so the counting status line stays
+     silent behind it, and lowered by whichever close routine takes the card down. Reading the two dialog
+     handles from up here would trip over their declarations further down the file, so the rule travels
+     under a name of its own. */
+  let voiceBlocked = false;
+
   function setStatus(txt, tone) {
     // Same words twice is not news: rebuilding the node under a reading eye costs flicker and focus,
     // and the position tick will ask this every half second from here on.
@@ -1057,6 +1063,10 @@ export function screen(ctx, identity) {
   /** One honest line, refreshed whenever the hub or the backend says something new. */
   function refreshStatus(extra = {}) {
     if (waitingForTap) return;
+    // One voice at a time: while a blocking card owns the screen its centred words are the news, and a
+    // counting status ticking underneath told the same story twice at two volumes - once on the phone's
+    // top strip over the back chip, once in the middle of the panel.
+    if (voiceBlocked) return;
     // A refusal that landed over a moving picture speaks in the status line and stays there: erasing it
     // on the next tick would tell the viewer nothing about why the last copy went quiet.
     if (errNote && !player.state().buffering) return setStatus(errNote, 'wait');
@@ -1768,6 +1778,10 @@ export function screen(ctx, identity) {
       const age = prepareLineAge();
       if (age === 0) { stopPrepareWatch(); return; }
       if (age < 8) return;
+      // The counted wait is a second writer to the status line, outside refreshStatus: without this gate
+      // the count keeps ticking behind an open blocking card - or behind the tap dialog over a refused
+      // autoplay - and tells the same news twice at two volumes.
+      if (voiceBlocked || waitingForTap) return;
       const text = prepareLineText(age);
       setStatus(text, 'wait');
       if (center.contains(loadBar)) loadText.textContent = text;
@@ -1934,6 +1948,7 @@ export function screen(ctx, identity) {
     if (!stuckDialog) return;
     ctx.closeModals();
     stuckDialog = null;
+    voiceBlocked = false;
   }
   function closeStartDialog() {
     if (!startDialog) return;
@@ -1944,6 +1959,7 @@ export function screen(ctx, identity) {
     if (!errorDialog) return;
     ctx.closeModals();
     errorDialog = null;
+    voiceBlocked = false;
   }
   /* How many silent hop-to-another-copy moves this viewing has spent. A seat that refuses on contact
      costs the viewer nothing the first two times; the budget resets the moment a picture arrives. */
@@ -2045,8 +2061,10 @@ export function screen(ctx, identity) {
     box.appendChild(el('div', { class: 'big', text: heading }));
     /* Which thing failed, named the way the television's card names it: for a channel, the number and name
        the viewer put into the remote; for a copy, the copy it was being watched in. A card that only says
-       "cannot play" leaves the viewer guessing which of four things broke. */
-    const tag = [isLiveFeed ? 'Off the air' : 'Cannot play'];
+       "cannot play" leaves the viewer guessing which of four things broke. A copy still arriving has not
+       refused anything - peers are owed bytes, not a verdict - so its kicker says warming up and lets the
+       heading keep the news of preparation; a terminal refusal keeps "Cannot play". */
+    const tag = [waiting ? 'Warming up' : (isLiveFeed ? 'Off the air' : 'Cannot play')];
     if (isLiveFeed) {
       const n = channelNumber();
       if (n != null && n !== '') tag.push(String(n));
@@ -2078,8 +2096,12 @@ export function screen(ctx, identity) {
       const home = chip('Back', false, () => { closeErrorDialog(); ctx.back(); });
       box.appendChild(el('div', { class: 'btns' }, again, qualityChip, home));
     }
+    voiceBlocked = true;
     errorDialog = ctx.mountModal(box, () => {
       errorDialog = null;
+      // Whatever dismissed the card - button, Back key or the router walking the stack - the status line
+      // owes its voice back on the next tick.
+      voiceBlocked = false;
       // Whatever dismissed the card, the ring lands back on the transport instead of nowhere.
       if (chromeVisible()) focus.focusDefault(btnPlay);
     });
@@ -2141,8 +2163,10 @@ export function screen(ctx, identity) {
     });
     buttons.push(stay);
     box.appendChild(el('div', { class: 'btns' }, ...buttons));
+    voiceBlocked = true;
     stuckDialog = ctx.mountModal(box, () => {
       stuckDialog = null;
+      voiceBlocked = false;
       asking = false;
       center.hidden = true;
       /* Every way out of the card is an answer. Walking away without choosing — Back, Escape, the

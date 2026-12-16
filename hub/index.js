@@ -8967,10 +8967,31 @@ async function handle(req, res) {
           const it = itemCache.get(String(id));
           const pr = store.progressFor(p.id, id);
           if (!it || !pr || !(Number(pr.positionMs) > 0)) continue;
+          // A chip under a face promises what that person can open tonight. A title this profile could
+          // never see on home or search must not wait under their avatar: an adult name under a child's
+          // face is the leak parents notice first. Same engine as every other path - the rating facts
+          // plus this profile's own ceiling and xxx switch - so a chip can never disagree with the shelf.
+          const known = ratings.know(id, it);
+          const tier = Number(known.tier);
+          const minAge = Number(known.minAge);
+          if (p.kind === 'kids') {
+            const missingEvidence = it.type === 'movie' || it.type === 'series'
+              ? known.defaulted && !known.inferred : false;
+            if (minAge > maturityRule.ceilingOf(p) || tier === 3 || missingEvidence) continue;
+          } else if (tier === 3 && !prefs.resolve(p).xxxEnabled) {
+            continue;
+          }
+          // File-based titles carry their whole filename into the chip: bracket sizes and seeder counts
+          // are bookkeeping, not a name nobody reads under a face.
+          // Trim before the extension cut: the bracket split leaves the tail carrying its separator
+          // space, and an anchored regex never sees the extension behind it.
+          const chipTitle = String(id).startsWith('ci:')
+            ? String(it.title || '').split('[')[0].trim().replace(/\.(mkv|mp4|avi|mk3d)$/i, '')
+            : String(it.title || '');
           recents.push({
             identity: id,
             type: it.type || 'movie',
-            title: it.title || '',
+            title: chipTitle,
             poster: it.poster || null,
             positionMs: Number(pr.positionMs) || 0,
             durationMs: Number(pr.durationMs) || 0,

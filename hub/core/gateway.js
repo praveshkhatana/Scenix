@@ -114,6 +114,35 @@ const CHECK_TTL_MS = 30e3;
 
 /** infoHash -> { fileId, fileName, fileSize, seeders, at } — what the engine told us about it. */
 const prepared = new Map();
+/* When the engine last answered "I cannot get info for this torrent yet" - the tracker and DHT drought
+   signature in its log - remembered per hash: re-adding inside a minute of that answer only makes the
+   engine pay for the same silence a second time, and at night the presses stack up into an add storm. */
+const infoTimedOutAt = new Map();
+const ADD_HOLD_MS = Number(process.env.GATEWAY_ADD_HOLD_MS || 60000);
+/* Corpses of earlier hubs. A built-in engine that outlives its hub keeps listening on an ephemeral port
+   nobody reads and holds cache pages in RAM; three were found stacked from December restarts while the
+   live engine served through TorrServer. A process whose command line is our engine and whose start
+   predates this hub's own cannot be ours: reap it, loudly. Deferred a tick so every declaration above
+   is settled by the time it runs. */
+process.nextTick(() => {
+  let selfStart = 0;
+  try { selfStart = fs.statSync('/proc/self').mtimeMs; } catch (e) { return; }
+  let pids = [];
+  try { pids = fs.readdirSync('/proc'); } catch (e) { return; }
+  for (const pid of pids) {
+    if (!/^\d+$/.test(pid) || Number(pid) === process.pid) continue;
+    let cmd = '';
+    try { cmd = fs.readFileSync('/proc/' + pid + '/cmdline', 'utf8').replace(/\0/g, ' '); } catch (e) { continue; }
+    if (cmd.indexOf(BUILTIN_ENTRY) < 0) continue;
+    let started = 0;
+    try { started = fs.statSync('/proc/' + pid).mtimeMs; } catch (e) { continue; }
+    if (started > selfStart - 2000) continue;   // younger than this hub: somebody else's child, keep it
+    try {
+      process.kill(Number(pid), 'SIGTERM');
+      log('GATEWAY REAP STALE ENGINE', 'pid=' + pid, 'predates this hub by ' + Math.round((selfStart - started) / 1000) + 's');
+    } catch (e) { /* died between the listing and the signal */ }
+  }
+});
 // How many times this process has moved to a different engine. A measurement made against one engine is not
 // an answer about the next one: the new engine may not even hold the torrent, and its swarm ramps from zero.
 // Anything that remembers throughput per copy keys its entry to this number so a switch invalidates it.
@@ -723,11 +752,23 @@ async function prepareTorrent(source, hash, ckey, want, exact, pending) {
   const fireAdd = () => {
     if (addFired) return;
     addFired = true;
+    // A quiet engine is not an unasked-for one: if this hash's last add ended in an info timeout moments
+    // ago, firing another now buys the same silence at full price. Hold, and let the poll below keep
+    // watching the swarm; the hold expires so a later press can still ask again.
+    if (infoTimedOutAt.has(hash)) {
+      const heldFor = Date.now() - infoTimedOutAt.get(hash);
+      if (heldFor < ADD_HOLD_MS) {
+        log('GATEWAY ADD HOLD', 'hash=' + String(hash).slice(0, 12),
+          'info timed out ' + Math.round(heldFor / 1000) + 's ago');
+        return;
+      }
+    }
     (async () => {
       const releaseAdd = await addSlot();
       try {
         await engineAdd(link, ADD_WAIT_MS);
       } catch (e) {
+        infoTimedOutAt.set(hash, Date.now());
         log('GATEWAY ADD FAIL', 'hash=' + String(hash).slice(0, 12), e.message);
       } finally {
         releaseAdd();
