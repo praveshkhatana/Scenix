@@ -26,6 +26,10 @@ const crypto = require('crypto');
 const zlib = require('zlib');
 const { URL, URLSearchParams, fileURLToPath } = require('url');
 
+// Own and rotate hub.log before anything else logs: see core/logpipe.js for why the shell redirect
+// could not do this (a renamed-underneath descriptor keeps feeding the old inode).
+require('./core/logpipe').installLogRotation();
+
 const ROOT = __dirname;
 // This must run before the cores below are imported: most choose their state files at module load.
 const offlinePreview = require('./core/offline-preview').prepare(ROOT);

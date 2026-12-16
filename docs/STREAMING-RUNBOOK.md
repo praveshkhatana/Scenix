@@ -312,6 +312,23 @@ machine, never a feeling.
   state whether that client resumed at the saved spot or started over, which is the question the last
   complaint actually asked.
 
+- hub.log reached 1.73 GB and 13.3 million lines, which turned every diagnostic into a subtraction
+  exercise: absolute line numbers moved while we read them, and the television resume question needed
+  three passes over the same window before anyone noticed the window contained our own tests, not the
+  television's. Cause: the shell redirect `node index.js >> hub.log` owns the descriptor, so renaming the
+  file underneath sends new lines into the renamed inode and no amount of housekeeping rotates anything.
+  Fix: `core/logpipe.js` now opens the file itself before any other module logs, patches console.* to
+  serialize through `util.format` exactly as it printed, and moves the full file aside as `hub.log.1` -
+  one generation, never two - when it crosses `SCENIX_LOG_MAX_MB` (default 256), checked at boot, after
+  any write that crosses the cap mid-burst, and once a minute. `run-hub.sh` redirects to /dev/null so the
+  file is written once. Rotation seams (`LOGPIPE installed`, `LOG ROTATED previousMB=`) stay visible
+  inside the log so the boundary is never invisible. Verified: unit run under a 1 MB cap produced a
+  1412 KB generation and a fresh successor; live boot rotated the 1651.6 MB file at 17:41:25Z; a clean
+  restart below the cap rotated nothing. Honest loss: during rollout two overlapping boots rotated twice
+  in one second and the second rotation deleted the 1.73 GB generation before its rename, so history
+  before 16 December 17:41Z is gone; everything after survives one rotation. The stray 48 MB
+  `hub/hub.log` some old launches wrote is frozen as `hub.log.pre-logpipe.bak`.
+
 ## 9. House rules for changes here
 
 1. Change one layer at a time and prove it with evidence (log line, shot, or curl) before committing.
