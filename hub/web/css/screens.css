@@ -567,6 +567,14 @@
 .player .ply-menu .prow .chev .ico { width: calc(24px * var(--s)); height: calc(24px * var(--s)); }
 .player .ply-menu .prow.foc .chev { color: var(--ink); }
 
+/* The Stats sheet lists measurements as quiet rows: label left, live value right. Nothing here can be
+   pressed, so the rows carry no focus treatment and the ring walks past them to the note below. */
+.player .ply-menu .statrow { display: flex; align-items: baseline; justify-content: space-between; gap: calc(18px * var(--s)); padding: calc(10px * var(--s)) calc(6px * var(--s)); border-bottom: 1px solid var(--border); font-size: max(15px, var(--t-sub)); color: var(--ink2); }
+.player .ply-menu .statrow:last-child { border-bottom: 0; }
+.player .ply-menu .statrow b { color: var(--ink1); font-weight: 600; font-variant-numeric: tabular-nums; text-align: right; }
+/* A tool chip with nothing to show leaves an empty bold node behind; collapsing it keeps the bar tight. */
+.player .pbtns .iconbtn .val:empty { display: none; }
+
 /* The channel badge a zap leaves behind: number, name, gone in two and a half seconds. It sits below the
    top row so it never covers the way out, and it slides in from the left the way a tuner's dial would. */
 .ply-zap {

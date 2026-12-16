@@ -230,6 +230,11 @@ export function screen(ctx, identity) {
   const btnAudio = tool('audio', 'Audio', () => openMenu('audio', btnAudio));
   const btnSpeed = tool('speed', 'Speed', () => openMenu('speed', btnSpeed));
   const btnQuality = tool('globe', 'Quality', () => openMenu('quality', btnQuality));
+  /* The television carries a Stream stats button over the same bar, and the web player keeps it too: what
+     this browser itself saw - decoded picture size, dropped frames, how far ahead the buffer stands. These
+     are the numbers that answer "why is my picture stuttering" without asking the viewer to open devtools,
+     and they describe this machine and this network, which no hub-side measurement can vouch for. */
+  const btnStats = tool('pulse', 'Stats', () => openMenu('stats', btnStats));
 
   /*
    * The film arrives with its own shape, and the television letters it into the black rather than cropping
@@ -524,7 +529,7 @@ export function screen(ctx, identity) {
   };
   const buttons = {
     PLAY: btnPlay, BACK_10: btnRew, SUBTITLES: btnSub, AUDIO: btnAudio, SPEED: btnSpeed,
-    QUALITY: btnQuality, PICTURE_SIZE: btnAspect, NEXT: btnNext, EPISODES: btnEp,
+    QUALITY: btnQuality, PICTURE_SIZE: btnAspect, STATS: btnStats, NEXT: btnNext, EPISODES: btnEp,
   };
   const dividers = new Map();
   const transport = themeSlot(root, 'transport', el('div', {
@@ -960,6 +965,9 @@ export function screen(ctx, identity) {
   root.classList.toggle('ply-pointer', !keyboardPlayback);
   let idle = null;
   let openKind = null;
+  /* The Stats sheet repaints once a second while it stands, because its whole promise is liveness: a
+     dropped-frame count frozen at open time would misreport the next minute of watching. */
+  let statsTimer = null;
 
   // Netflix rolls straight into the next episode and gives a window to change your mind. The length of that
   // roll is the theme's `autoplayCountdownMs`; zero means the card waits for a press like it used to.
@@ -1286,6 +1294,9 @@ export function screen(ctx, identity) {
 
   function openMenu(kind, opener) {
     hideTip();   // a sheet rising over the bar must not leave a hover bubble stranded above it
+    /* The sheet lives inside the bottom chrome, so a sheet opened while the film had already faded its
+       buttons would rise into an invisible house: bring the chrome back first, on every device. */
+    show();
     // A card owns the screen until the viewer answers it: a sheet opened behind one is two panels stacked,
     // and only one of them has the way out. The loading surface is not a card — the transport still works
     // while the hub is fetching the first seconds.
@@ -1303,6 +1314,7 @@ export function screen(ctx, identity) {
     if (kind === 'all') returnTo = null;
     openKind = kind;
     if (panelTimer) { clearTimeout(panelTimer); panelTimer = null; }
+    if (statsTimer) { clearInterval(statsTimer); statsTimer = null; }
     panel.textContent = '';
     panel.hidden = false;
     panelScrim.hidden = false;
@@ -1456,6 +1468,47 @@ export function screen(ctx, identity) {
       }
       panel.appendChild(segs);
       panel.appendChild(el('div', { class: 'note', text: 'Live channels play at their own speed.' }));
+    } else if (kind === 'stats') {
+      /* The measurements sheet. Every line names a fact this browser observed itself - picture size the
+         decoder drew, frames it threw away, seconds of picture already downloaded past the clock - because
+         a stat that borrows its voice from the hub would answer a different question than "how is my
+         picture doing right here". */
+      panelHeading('pulse', 'Stream stats');
+      const grid = el('div', { class: 'stats' });
+      const cells = {};
+      const statRow = (key, label) => {
+        const val = el('b');
+        cells[key] = val;
+        grid.appendChild(el('div', { class: 'statrow' }, el('span', {}, label), val));
+      };
+      statRow('picture', 'Picture');
+      statRow('frames', 'Dropped frames');
+      statRow('buffer', 'Buffered ahead');
+      statRow('rate', 'Speed');
+      statRow('audio', 'Audio');
+      statRow('subs', 'Subtitles');
+      panel.appendChild(grid);
+      panel.appendChild(el('div', { class: 'note', text: 'These numbers come from this browser, not from the hub: they describe the picture you are watching on this machine, this minute.' }));
+      const paintStats = () => {
+        if (openKind !== 'stats') return;
+        const st = player.state();
+        cells.picture.textContent = st.videoWidth && st.videoHeight
+          ? `${st.videoWidth} × ${st.videoHeight}` : 'no picture decoded yet';
+        const total = Number(st.totalFrames) || 0;
+        if (total > 0) {
+          const dropped = Number(st.droppedFrames) || 0;
+          const pct = Math.round((dropped / total) * 1000) / 10;
+          cells.frames.textContent = `${dropped} of ${total} (${pct}%)`;
+        } else cells.frames.textContent = 'this engine keeps no count here';
+        const ahead = Math.max(0, Math.round(((Number(st.bufferedMs) || 0) - (Number(st.positionMs) || 0)) / 1000));
+        cells.buffer.textContent = `${ahead}s`;
+        const vol = player.volume() || {};
+        cells.rate.textContent = `${Number(player.rate) || 1}x${vol.muted ? ' · muted' : ''}`;
+        cells.audio.textContent = audioLabel();
+        cells.subs.textContent = subLabel();
+      };
+      paintStats();
+      statsTimer = setInterval(paintStats, 1000);
     }
     focus.focusDefault(panel.querySelector('.prow, .seg'));
   }
@@ -1477,6 +1530,7 @@ export function screen(ctx, identity) {
 
   function closeMenu() {
     openKind = null;
+    if (statsTimer) { clearInterval(statsTimer); statsTimer = null; }
     returnTo = null;
     if (panelScoped) { panelScoped = false; focus.popScope(); }
     panel.classList.remove('open');

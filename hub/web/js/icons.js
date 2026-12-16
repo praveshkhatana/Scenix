@@ -37,6 +37,7 @@ const ICONS = {
   // mark, one meaning — a frame with a smaller frame riding inside it.
   pip: '<rect x="2.5" y="4.5" width="19" height="15" rx="2.5"/><rect x="12.5" y="11" width="7" height="5.5" rx="1.4" fill="currentColor" stroke="none"/>',
   sliders: '<path d="M4 8h9M17 8h3M4 16h3M11 16h9"/><circle cx="15" cy="8" r="2"/><circle cx="9" cy="16" r="2"/>',
+  pulse: '<path d="M3 12h4l3-7 4 14 3-7h4"/>',
   lock: '<rect x="4.5" y="10.5" width="15" height="9.5" rx="2.2"/><path d="M8 10.5V7a4 4 0 0 1 8 0v3.5"/>',
   kids: '<circle cx="12" cy="8.5" r="4.2"/><path d="M4.5 20a7.5 7.5 0 0 1 15 0"/>',
   refresh: '<path d="M20 11a8 8 0 1 0-2.3 6.3"/><path d="M20 4.5V11h-6.2"/>',

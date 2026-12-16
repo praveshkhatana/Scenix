@@ -679,6 +679,12 @@ class VideoBackend {
       frameReady: !v.seeking && v.readyState >= 2,
       videoWidth: v.videoWidth, videoHeight: v.videoHeight,
     };
+    // The dropped-frame tally for the Stats sheet: the element keeps its own count of frames it threw away,
+    // which is the only honest measure of whether this machine or this network is losing the picture.
+    try {
+      const q = typeof v.getVideoPlaybackQuality === 'function' ? v.getVideoPlaybackQuality() : null;
+      if (q) { out.droppedFrames = Number(q.droppedVideoFrames) || 0; out.totalFrames = Number(q.totalVideoFrames) || 0; }
+    } catch (e) { /* engines without the API simply report nothing */ }
     // build 96 loop: one bit the cold-swarm restart needs — has this element EVER drawn picture. Kept on
     // the backend because only the backend sees the element; the controller reads it at give-up time.
     if (out.frameReady && out.videoWidth > 0) this.framesShown = true;

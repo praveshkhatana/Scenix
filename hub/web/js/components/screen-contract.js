@@ -227,6 +227,7 @@ export const themeTemplates = {
         "SPEED",
         "QUALITY",
         "PICTURE_SIZE",
+        "STATS",
         "NEXT",
         "EPISODES"
       ],
