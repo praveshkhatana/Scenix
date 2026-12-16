@@ -95,6 +95,11 @@ disablement both silence an add-on; the tile cache honours that through tombston
   mid-stream - a 1.6 GB pool shed 508 MB of complete entries while a viewer was buffering. Seed acceptance
   also tolerates size disagreements up to half a percent inside a hashed key: listings of one file disagree
   by kilobytes, and strict equality once threw away a 171-chunk seed over 43 KB.
+- A buffer session's length is a guess until the finished answer states it: gateway picks carry no
+  per-copy duration at mint time, so the mint chain leads with the copy's own VOD input or probe, and
+  `settleBufferDuration` corrects the live session in place when the answer lands - the resume window
+  re-anchors on the correction, already-fetched chunks stay fetched, and the log says
+  `BUFFER DURATION SETTLED`.
 
 ## 6. Why the same source can work in the reference app and fail here
 
@@ -250,12 +255,23 @@ machine, never a feeling.
   free 508 MB of complete films mid-buffer, its stream tearing down seconds later (`SEGS END bytes=1`
   beside the storm). The ceiling rose to 4 GB through the existing env knob; restart confirmed
   `SEGCACHE RECALL ON storeCap=4096MB`; a later press streamed mid-range clean with no eviction line.
-  Two follow-ups found on the way, logged not fixed: seed refusal is now loud (`SEGS RECALL SKIP
+  Two follow-ups found on the way: seed refusal is now loud (`SEGS RECALL SKIP
   sizeMismatch`) but tonight's picks never hit a pooled hash at all, so the half-percent tolerance shipped
   untested against a real refusal; and one torrent session anchored its resume window with an HTTP copy's
   duration (ratio 0.4607 = posMs/10330000 instead of posMs/9519125), putting targetChunk 920 against a
-  true 998 - the reader's own neighbourhood chunks covered the gap, but mintBuffer should prefer the
-  picked copy's probed duration over a cached one.
+  true 998 - the reader's own neighbourhood chunks covered the gap, fixed the next evening by settling
+  the session's duration from the finished answer (see below).
+- A resumed window can only be as right as the length it divides by, and a gateway pick carries no
+  per-copy length at mint time: every torrent session anchored with the title's cached guess - ratio
+  0.4607 against a true 0.5000 - landing targetChunk 133 where 145 belonged, and 920 where 998
+  belonged. Two corrections now guard it: the mint chain leads with the copy's own VOD input or probe,
+  and `settleBufferDuration` rewrites any live session's duration the moment the finished answer states
+  one (`BUFFER DURATION SETTLED <token> ms=9519125 was=10320000`), which segcache's re-anchor turns into
+  a corrected window before the first byte request even opens. Verified: `SEGS RESUME WINDOW targetChunk=998
+  window=996..1022` matched an independent probe to the chunk, and the mid-range first byte arrived at
+  85 ms behind a `SEGS RECALL seeded=518` - a resumed press served from this box's own pool is now the
+  normal path, not a hope. The anchor arithmetic is pinned by four new cases in
+  `scripts/check-resume-window.mjs` (16 green).
 
 ## 9. House rules for changes here
 

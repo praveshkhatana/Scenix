@@ -9,11 +9,13 @@
 // Run: node scripts/check-resume-window.mjs   (exit 0 = all green)
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
+import fs from 'node:fs';
 import path from 'node:path';
 
 const require = createRequire(import.meta.url);
 const here = path.dirname(fileURLToPath(import.meta.url));
-const { planFetchOrder } = require(path.join(here, '..', 'hub', 'core', 'segcache.js'));
+const segcacheCore = require(path.join(here, '..', 'hub', 'core', 'segcache.js'));
+const { planFetchOrder } = segcacheCore;
 
 let pass = 0;
 let fail = 0;
@@ -93,6 +95,34 @@ console.log('planFetchOrder regression check');
     behindChunks: 2, aheadChunks: 2, urgentAhead: 2, isDone: () => true,
   });
   check('all-done session plans nothing', order.length === 0, JSON.stringify(order));
+}
+
+// 7. The resume anchor arithmetic itself: position over duration, times the served size, in chunks.
+//    A session anchored with another copy of the same title's duration once landed 78 chunks off
+//    (920 against a true 998) - these pin the ratio and its re-anchor-when-size-moves behaviour.
+{
+  const dir = path.join(here, '..', '.tmp-check-segcache');
+  fs.rmSync(dir, { recursive: true, force: true });
+  const inst = segcacheCore.createSegCache({ dir, log: () => {}, engineUrl: () => null });
+  const chunkBytes = inst.cfg().chunkBytes;
+  const anchor = (s) => inst.__test.resumeChunkOf(s);
+  const size = 475380990;
+  const dur = 9519125;
+  const pos = Math.floor(dur / 2);
+  const s = { token: 'anchor-test', positionMs: pos, durationMs: dur, fileSize: size };
+  const expected = Math.floor((size * (pos / dur)) / chunkBytes);
+  check('anchor equals proportional byte target', anchor(s) === expected,
+    'got=' + anchor(s) + ' want=' + expected);
+  const wrongDur = Math.floor((size * (pos / 10330000)) / chunkBytes);
+  check('anchor would notice a foreign duration', wrongDur !== expected, 'wrongDur=' + wrongDur);
+  s.fileSize = Math.round(size * 1.09);
+  const reanchored = Math.floor((s.fileSize * (pos / dur)) / chunkBytes);
+  check('anchor re-anchors when size moves', anchor(s) === reanchored && reanchored !== expected,
+    'got=' + anchor(s) + ' want=' + reanchored);
+  const bare = { token: 'bare-test' };
+  check('anchor stays null without inputs',
+    anchor(bare) === null && anchor({ token: 'bare2', positionMs: pos }) === null, 'not null');
+  fs.rmSync(dir, { recursive: true, force: true });
 }
 
 console.log(fail === 0 ? 'GREEN ' + pass + '/' + (pass + fail) : 'RED ' + fail + ' failed of ' + (pass + fail));

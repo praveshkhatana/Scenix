@@ -1404,6 +1404,9 @@ function createSegCache(opts) {
     __test: {
       tickOnce,
       evictNow: evictIfNeeded,
+      // The resume anchor, so the regression check can pin the ratio arithmetic (position over duration
+      // times served size) without opening a swarm or waiting on a press.
+      resumeChunkOf: (s) => resumeTargetChunk(s),
       writeChunk: (s, n, buf, fromKey) => completeChunk(s, n, buf, fromKey),
       // Verification reads the file straight from disk: the in-memory cache must not be able to
       // vouch for bytes the filesystem no longer holds.

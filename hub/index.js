@@ -2523,6 +2523,24 @@ function mintBuffer(target) {
   return tok;
 }
 
+// The pressed copy's true length is stated by the finished answer, long after its buffer session was
+// minted - a gateway pick carries no per-copy duration at mint time and starts on the title's cached
+// guess. When the number lands, correct the live session in place: segcache re-anchors any resume
+// window whose inputs moved, chunks already fetched stay fetched, so a correction costs one plan
+// revision and nothing else. Called with every address form that can carry a session token.
+function settleBufferDuration(urlLike, durationMs) {
+  const want = Number(durationMs);
+  if (!Number.isFinite(want) || want <= 0 || typeof urlLike !== 'string' || !urlLike) return;
+  const m = /[?&]t=([0-9a-f]{18})/.exec(urlLike);
+  if (!m) return;
+  const s = bufferSessions.get(m[1]);
+  if (!s) return;
+  const had = s.durationMs;
+  if (had === want) return;
+  s.durationMs = want;
+  log('BUFFER DURATION SETTLED', m[1], 'ms=' + want, 'was=' + (had || 'none'));
+}
+
 /**
  * The packet cache, made on first use and never rebuilt after a failed boot.
  *
@@ -7296,9 +7314,13 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
           alts, hash: gwRef.hash, fileId: gwRef.fileId, fileSize: gwRef.fileSize,
           label: labelOf(source), quality: qualitySeat(source), annotation: annotationOf(out),
           // The press's own playhead, so the packet cache fetches the window the screen sits on first.
-          // out.durationMs is not stamped yet this early in the answer; kept carries the film's length.
+          // Best-known length leads: this copy's VOD input or probe if present, else the title's cached
+          // guess - and settleBufferDuration corrects the session the moment the final answer states a
+          // different one, re-anchoring the window instead of stranding it on the wrong cut.
           positionMs: opts.positionMs,
-          durationMs: Number(kept.durationMs) || Number(out.probe && out.probe.durationMs) || undefined,
+          durationMs: Number(vodInput && vodInput.durationMs)
+            || Number(source && source.probe && source.probe.durationMs)
+            || Number(source && source.durationMs) || Number(kept.durationMs) || undefined,
         });
         out.proxiedUrl = '/app/v1/buffer?t=' + tok
           + (Number.isFinite(out.neededMbps) ? '&need=' + out.neededMbps : '');
@@ -7503,7 +7525,9 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
       const tok = mintBuffer({
         url: out.url, headers: out.headers, need: out.neededMbps,
         positionMs: opts.positionMs,
-        durationMs: Number(kept.durationMs) || Number(out.probe && out.probe.durationMs) || undefined,
+        durationMs: Number(vodInput && vodInput.durationMs)
+          || Number(source && source.probe && source.probe.durationMs)
+          || Number(source && source.durationMs) || Number(kept.durationMs) || undefined,
       });
       const base = opts.clientOrigin || ('http://127.0.0.1:' + PORT);
       engineUrl = base + '/app/v1/buffer?t=' + tok
@@ -7521,7 +7545,9 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
         bytes: 8, sec: readahead.cfg().preSec, budgetMs: Math.max(500, Math.min(1500, deadline - Date.now())),
       });
       const size = Number(source && source.sizeBytes) || 0;
-      const durMs = Number(kept.durationMs) || Number(out.probe && out.probe.durationMs) || 0;
+      const durMs = Number(vodInput && vodInput.durationMs)
+        || Number(source && source.probe && source.probe.durationMs)
+        || Number(source && source.durationMs) || Number(kept.durationMs) || 0;
       const at = size && durMs
         ? Math.floor(size * (Math.max(0, Number(opts.positionMs) || 0) / durMs)) : 0;
       const warm = at > 0 ? await readahead.sustain(buf, {
@@ -8016,6 +8042,10 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
   // is a different cut, and the file on disk is what the client will actually be watching.
   out.durationMs = vodInput?.durationMs || (out.probe && out.probe.durationMs) || (picture && picture.durationMs) || out.durationMs
     || kept.durationMs || null;
+  // Correct any buffer session this press minted: the finished answer states the played copy's real
+  // length, and a resumed window re-anchors on it (the next SEGS RESUME WINDOW line logs reanchored).
+  settleBufferDuration(out.proxiedUrl, out.durationMs);
+  settleBufferDuration(engineUrl, out.durationMs);
   // The kind of thing this is, so a player that arrived by identity (a deep link, a zap) does not have to
   // guess whether it is holding a film or a channel.
   out.type = kept.type || (out.kind === 'hls' ? 'channel' : 'movie');
