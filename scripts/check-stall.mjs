@@ -22,10 +22,25 @@ let clock = 0;
 const now = () => clock;
 const fails = [];
 
+/* A check's value may be computed lazily, so the wrapper calls it here rather than letting a function
+   travel into the comparison: a function compared to itself always matched, and twenty checks passed
+   without ever running their bodies. */
 function check(name, got, want) {
-  const ok = JSON.stringify(got) === JSON.stringify(want);
-  console.log(`${ok ? 'ok  ' : 'FAIL'}  ${name.padEnd(52)} ${JSON.stringify(got)}`);
-  if (!ok) fails.push(`${name}: wanted ${JSON.stringify(want)}, got ${JSON.stringify(got)}`);
+  let value = got;
+  try {
+    if (typeof value === 'function') value = value();
+    const ok = JSON.stringify(value) === JSON.stringify(want);
+    console.log(`${ok ? 'ok  ' : 'FAIL'}  ${name.padEnd(52)} ${JSON.stringify(value)}`);
+    if (!ok) fails.push(`${name}: wanted ${JSON.stringify(want)}, got ${JSON.stringify(value)}`);
+  } catch (e) {
+    console.log(`FAIL  ${name.padEnd(52)} threw ${e.message}`);
+    fails.push(`${name}: threw ${e.message}`);
+  }
+}
+
+/** The assertion the lazy checks above lean on: a lie caught here names itself. */
+function assert(ok, msg) {
+  if (!ok) throw new Error(msg || 'assertion failed');
 }
 
 /** A player we can push around: the playhead only moves when the scenario says so. */
@@ -181,29 +196,57 @@ check('Auto can leave a silent copy before the first frame, including time zero'
   }
 });
 
-check('an early ending spends the silent reload', () => {
-  const s = scenario([[1, [60000]]]);
-  assert(s.w.force() === 'heal', 'early end was not healed');
-  assert(s.calls.heal === 1, 'heal not called');
-});
-check('a second early ending asks instead of reloading again', () => {
-  const s = scenario([[1, [60000]], [2, [70000]]]);
-  s.w.force();
-  assert(s.w.force() === 'stuck', 'asked the viewer too late or not at all');
-  assert(s.calls.heal === 1, 'spent more than one reload on one copy');
-});
-check('a freeze found by the clock cannot buy a second reload via an early ending', () => {
-  const s = scenario([[1, [60000]], [2, [66000]], [2, [72000]]]);
-  s.tick(2);                                  // clock noticed first, reload spent
-  assert(s.w.force() === null || s.w.force() === 'stuck', 'policy diverged between the two routes');
-  assert(s.calls.heal === 1, 'both routes reloaded: ' + s.calls.heal);
-});
-check('a reload already in flight is not stacked by an early ending', () => {
-  const s = scenario([[1, [60000]]]);
-  s.tick(2);                                  // heals, pending stays true (position never moves)
-  assert(s.w.force() === null, 'stacked a reload on top of one still running');
-  assert(s.calls.heal === 1, 'heal count ' + s.calls.heal);
-});
+/* The four routes below all funnel through decide(), so each is driven here exactly as a television
+   would drive it: an early ending arrives by force(), a clock freeze by the tick timer. */
+
+// An announced end that arrived too early buys the same single reload the clock would have spent.
+{
+  clock = 0;
+  const s = scenario();
+  check('an early ending spends the silent reload', s.wd.force(), 'heal');
+  check('and it really re-opened the copy', s.reloads(), 1);
+}
+
+// A second announcement on the same copy is a question, not another reload - but only once the first
+// reload has been allowed to land or fail, never stacked on top of one still in flight.
+{
+  clock = 0;
+  const s = scenario();
+  s.wd.force();                       // heal #1, pending
+  check('a reload already in flight is not stacked by an early ending', s.wd.force(), null);
+  s.advance(700); s.wd.tick();        // the playhead moved: the reload landed
+  check('a second early ending asks instead of reloading again', s.wd.force(), 'stuck');
+  check('spent more than one reload on one copy', s.reloads(), 1);
+}
+
+// A freeze the clock found first cannot buy a second reload through a later announcement.
+{
+  clock = 0;
+  const s = scenario();
+  s.advance(60000);
+  for (let i = 0; i < 8; i++) { clock += 1000; s.wd.tick(); } // clock route: heal #1 lands here
+  s.advance(700); s.wd.tick();        // it landed
+  check('a freeze found by the clock cannot buy a second reload via an early ending', s.wd.force(), 'stuck');
+  check('both routes stayed on one reload', s.reloads(), 1);
+}
+
+/* ---- waking from a pause is a new watch, not a continuation of one ---- */
+
+// Two minutes held still leaves the silence measured before the pause untouched. When play returns onto
+// a cold buffer, the rule must give that buffer its own window instead of judging an instant freeze.
+{
+  clock = 0;
+  const s = scenario();
+  s.advance(10000);
+  for (let i = 0; i < 10; i++) { clock += 1000; s.advance(1000); s.wd.tick(); }
+  s.st.playing = false;                                  // the viewer stops the picture
+  for (let i = 0; i < 120; i++) { clock += 1000; s.wd.tick(); }
+  s.st.playing = true;                                   // ...two minutes later, back
+  s.wd.tick();                                           // first tick of the resumed watch: nothing yet
+  check('resuming does not judge an instant freeze', [s.reloads(), s.seen.stuck.length], [0, 0]);
+  clock += 6000; s.wd.tick();
+  check('but a freeze six seconds into the resume still heals', [s.reloads(), s.seen.stuck.length], [1, 0]);
+}
 
 console.log(fails.length ? `\n${fails.length} check(s) failed:\n  ${fails.join('\n  ')}` : '\nall stall checks passed');
 process.exit(fails.length ? 1 : 0);

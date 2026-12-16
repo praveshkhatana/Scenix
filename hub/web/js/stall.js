@@ -51,6 +51,7 @@ export function createWatchdog(opts) {
   let lastHealAt = Number.NEGATIVE_INFINITY;
   let pending = false;   // a reload is in flight and we have not seen proof it worked
   let asked = false;     // the viewer has already been asked about this copy
+  let wasPlaying = false;
 
   /** A different copy: the reload has not been spent on it and no question has been asked about it. */
   function reset() {
@@ -85,6 +86,12 @@ export function createWatchdog(opts) {
         if (onHealed) onHealed();
       }
     }
+    // Waking from a pause is a new watch, not a continuation of one: the silence measured before the
+    // viewer stopped belongs to a picture they were not watching. Resuming onto a cold buffer therefore
+    // starts its own window instead of being judged - healed or questioned - in its first second.
+    // Recorded before the pause gate below: a held pause must still be seen as the state change it is.
+    if (st.playing && !wasPlaying) movedAt = now();
+    wasPlaying = !!st.playing;
     if (!st.playing || st.ended) return null;
     // A cold copy may be handed to the player before the first byte exists. The player already owns that
     // wait (first-byte timeout, preparing state); the stall rule must not add a "stopped moving" card on

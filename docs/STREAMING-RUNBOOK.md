@@ -208,6 +208,12 @@ machine, never a feeling.
   moved the playhead with no clock bubble, while every other seek path already raised one. All three now
   raise it too; proof is the percent jump landing at 1:14:03 with the bubble over the knob
   (ghost-num.png), the same language the remote keys and the drag already spoke.
+- The freeze rule judged a resumed picture by silence measured before the pause: two minutes held, play
+  returns onto a cold buffer, and the stale clock spends the reload or asks the question in the first
+  second. A pause is now recorded as the state change it is, so every resume starts its own window;
+  check-stall.mjs carries the case. That same file had grown twenty checks whose bodies never ran -
+  a function compared against undefined matches itself - and they are real assertions now, red before
+  the fix and green after.
 
 ## 9. House rules for changes here
 
