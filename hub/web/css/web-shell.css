@@ -685,16 +685,27 @@
      below it, where it would have needed the row's full gap to stay on screen. */
   .avatar .pedit {
     opacity: 1; pointer-events: auto;
-    transform: translateX(-50%);
+    transform: none;
+    left: calc(8px * var(--s)); right: auto;
     top: calc(8px * var(--s)); bottom: auto;
-    min-height: var(--touch-min); padding: calc(8px * var(--s)) calc(14px * var(--s));
+    min-height: var(--touch-min); min-width: var(--touch-min);
+    padding: calc(8px * var(--s)); justify-content: center; gap: 0;
   }
-  .avatar .pedit.foc { transform: translateX(-50%); }
-  /* The same corner was already spoken for: `.pini` prints a profile's initials in the top-left of every face,
-     sized for a row read from three metres away, and the centred Edit pill walked straight over it ("A" under
-     "Edit", "K1" under "Edit"). On a phone the name beneath the face already says who this is; the badge is the
-     redundant half, and the control is the one that has to stay tappable. */
+  .avatar .pedit .ico { width: calc(22px * var(--s)); height: calc(22px * var(--s)); }
+  /* A hand-sized portrait is a hundred and fifty pixels of art wearing four pieces of furniture: the resume
+     pill, the name lane, the kids chips and now this control. The word "Edit" is the first thing to go — the
+     slider glyph plus the card's own aria-label still say what pressing does — and the pill takes the empty
+     top-left corner instead of the centred one it shared with the resume pill. Centred, it walked straight
+     over the resume sentence whenever that sentence ran long, which is exactly when both mattered. */
+  .avatar .pedit > span { display: none; }
+  .avatar .pedit.foc { transform: scale(1.06); }
+  /* The initials badge frees the very corner the control now claims; on a phone the name under the face
+     already says who this is, so the badge was the redundant half of that pair. */
   .avatar .pini { display: none; }
+  /* Same trade from the other side: the minutes-left half of the resume pill is the expendable one — the
+     title alone still names the door this profile opens, and a shorter pill leaves room for the control. */
+  .avatar .arec .l { display: none; }
+  .avatar .arec .t { max-width: calc(86px * var(--s)); }
 }
 
 /* build 96 loop: the resume chip under each face lives in the one corner no other furniture claims —
@@ -705,6 +716,10 @@
   position: absolute; top: calc(6px * var(--s)); right: calc(8px * var(--s)); z-index: 3;
   display: flex; align-items: center; gap: calc(5px * var(--s));
   max-width: calc(100% - 16px * var(--s));
+  /* The title span inside carries its own ellipsis and a zero automatic minimum once it clips, but the pill
+     itself never did: a long title plus a long minutes-left could still push past the face's rounded corner.
+     One clip here keeps every sentence of this notice inside the shape that drew it. */
+  overflow: hidden;
   padding: calc(2px * var(--s)) calc(8px * var(--s));
   border-radius: 999px; background: rgba(0, 0, 0, .55);
   font-size: max(10px, calc(13px * var(--s))); color: #fff; pointer-events: none;
