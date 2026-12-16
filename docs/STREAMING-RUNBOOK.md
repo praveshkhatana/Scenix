@@ -204,6 +204,10 @@ machine, never a feeling.
   overlay caption everywhere, and on a touch wall the name leaves the artwork altogether and sits beneath
   it with the rating column reserved - the contract the card-below packs keep - verified on phone
   (p32-list-fixed2.png) and unchanged on desktop (p32-list-desk.png).
+- Three seeks answered the picture and not the eye: Skip intro, Go live, and the 0-9 percent jump all
+  moved the playhead with no clock bubble, while every other seek path already raised one. All three now
+  raise it too; proof is the percent jump landing at 1:14:03 with the bubble over the knob
+  (ghost-num.png), the same language the remote keys and the drag already spoke.
 
 ## 9. House rules for changes here
 

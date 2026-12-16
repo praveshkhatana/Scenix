@@ -591,7 +591,7 @@ export function screen(ctx, identity) {
   let skipToMs = 0;
   const skip = themeSlot(root, 'skip', scenixButton({
     label: 'Skip intro', className: 'skip gone',
-    press: () => { if (skipToMs > 0) player.seek(skipToMs); hideSkip(); },
+    press: () => { if (skipToMs > 0) { player.seek(skipToMs); showGhost(); } hideSkip(); },
   }));
   focus.focusable(skip);
   let skipShown = false;
@@ -617,7 +617,7 @@ export function screen(ctx, identity) {
     const pos = Number(st.positionMs) || 0;
     // Land one second inside the reported edge: the remuxed edge is the last produced fragment, not a
     // promise, so pressing exactly the wall can leave the chip standing.
-    if (edge > 0) player.seek(Math.max(pos, edge - 1000));
+    if (edge > 0) { player.seek(Math.max(pos, edge - 1000)); showGhost(); }
     behindWrap.hidden = true;
   };
   const behindWrap = el('div', { class: 'ply-behind ply-fade', hidden: true },
@@ -2160,7 +2160,7 @@ export function screen(ctx, identity) {
     }
     if (/^[0-9]$/.test(key)) {
       const st = player.state();
-      if (!live && st.durationMs) player.seek(Math.floor(st.durationMs * (Number(key) / 10)));
+      if (!live && st.durationMs) { player.seek(Math.floor(st.durationMs * (Number(key) / 10))); showGhost(); }
       return true;
     }
     // Volume: hardware keys arrive as VolumeUp/VolumeDown in the browser, and the signs are the
