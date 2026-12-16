@@ -911,6 +911,33 @@ export function screen(ctx, identity) {
     center.hidden = false;
   }
 
+  /* A centred wait with no face reads as a dead screen. The shelf knows the art before the hub does, so a
+     direct link borrows the poster from the card that launched it, or asks the hub once; logo first, then
+     poster, then backdrop, and each failure steps to the next source instead of stranding the middle on a
+     word. The name under the art stays whatever happens above it - it was never decoration. */
+  function paintLoadArt(rec) {
+    if (!rec) return;
+    // A deep link mounts with no name to print, so the caption stood on the product word while the hub was
+    // still answering; the record that brings the art brings the name the caption should have carried.
+    const cap = loadLogo.querySelector('.ply-loadtitle');
+    if (cap && !spec.title && rec.title) { spec.title = rec.title; cap.textContent = rec.title; }
+    const chain = [rec.logo, rec.poster, rec.backdrop].filter(Boolean);
+    const tryAt = (i) => {
+      if (i >= chain.length || loadLogo.querySelector('img')) return;
+      const img = el('img', { src: chain[i], alt: rec.title || spec.title || '' });
+      if (i > 0) img.className = 'poster';
+      img.addEventListener('error', () => { img.remove(); tryAt(i + 1); });
+      loadLogo.insertBefore(img, loadLogo.firstChild);
+    };
+    tryAt(0);
+  }
+  if (!spec.logo && !spec.poster && !spec.backdrop) {
+    const known = ((session.home && session.home.rows) || [])
+      .flatMap((r) => r.items || []).find((x) => x.identity === identity);
+    if (known) paintLoadArt(known);
+    else api.meta(identity, session.profile && session.profile.id).then(paintLoadArt, () => {});
+  }
+
   const panelScrim = el('div', { class: 'ply-menu-scrim', hidden: true, onclick: () => backOut() });
   const panel = themeSlot(root, 'cards', el('div', {
     class: 'panel ply-menu', role: 'dialog', 'aria-modal': true, 'aria-labelledby': 'player-menu-heading',
@@ -1049,6 +1076,14 @@ export function screen(ctx, identity) {
     if (d && (native || d.tone !== 'info')) return setStatus(d.text, d.tone === 'info' ? 'wait' : d.tone);
     const st = player.state();
     if (st.buffering) return setStatus('Buffering…', 'wait');
+    // A film that has never drawn a frame is not paused; it is arriving. Tonight's stall capture caught
+    // "Paused" sitting over a copy the hub was still measuring - the viewer had touched no control, and the
+    // word blamed them for the slowness. Until a first frame exists, the count owns this line; a pause the
+    // viewer actually asked for still says Paused.
+    if (!playingSince && !pausedIntent && !player.ended) {
+      const age = prepareLineAge();
+      return setStatus(age >= 8 ? prepareLineText(age) : 'Starting picture…', 'wait');
+    }
     if (!st.playing && !player.ended) return setStatus('Paused', null);
     setStatus('', null);
   }
@@ -1077,6 +1112,9 @@ export function screen(ctx, identity) {
   // the moment the film stops; the web player waits ten seconds between posts otherwise, so pausing and
   // walking away loses up to that beat of "continue watching".
   function togglePlayback() {
+    // Remember whose pause this is: the status line must not call an arriving film paused just because no
+    // frame exists yet, but a viewer who pressed pause themselves gets their word back.
+    pausedIntent = !player.state().playing;
     player.toggle();
     setPlayIcon();
     postProgress();
@@ -1609,11 +1647,17 @@ export function screen(ctx, identity) {
   // What resolved the frozen-card dialog: 'hop' declines the keep-watching answer every other way out gives.
   let stuckAnswer = null;
   let playingSince = 0;
+  // True only when the transport's own button parked a film that has not drawn its first frame yet; see
+  // refreshStatus, which must not call an arriving film paused.
+  let pausedIntent = false;
   let bufferNoteTimer = null;
 
   const offs = [];
   offs.push(player.on('negotiating', () => {
     waitingForTap = false;
+    // A new negotiation is a fresh arrival, not a parked film: whatever pause intent the last copy left
+    // behind must not label this one.
+    pausedIntent = false;
     root.classList.remove('awaiting-play');
     setStatus('Getting playback ready…', 'wait');
     showLoading('Getting playback ready…', 14);
@@ -1739,6 +1783,10 @@ export function screen(ctx, identity) {
     errNote = '';
     // Metadata arrived: whatever card was up described a copy that is now answering, so it comes down.
     closeErrorDialog();
+    /* A refusal can land after the tap that answered it, remounting the card over a picture that is already
+       moving. Once the film runs - or the tap has plainly been spent - the card has nothing left to ask
+       for, and "your browser wants one tap" printed over living pictures is a lie with a Play button. */
+    if (!waitingForTap || player.state().playing) closeStartDialog();
     loadFill.style.width = '100%';
     armBufferNote();
     const st = player.state();
@@ -2484,6 +2532,10 @@ export function screen(ctx, identity) {
       waitingForTap = false;
       root.classList.remove('awaiting-play');
       center.hidden = true;
+      /* The tap that started the film was not necessarily the Play pill's own press - a thumb landing on
+         the picture is the same gesture - so the card that asked for it steps down here too. Leaving it
+         mounted printed "your browser wants one tap" over a film that had already been tapped awake. */
+      closeStartDialog();
       player.play();
       setPlayIcon();
     }

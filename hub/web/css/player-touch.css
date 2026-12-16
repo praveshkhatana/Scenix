@@ -133,7 +133,7 @@
   .browser-player .ply-bottom {
     padding: 18px max(var(--player-gutter), var(--safe-right)) max(8px, env(safe-area-inset-bottom))
       max(var(--player-gutter), var(--safe-left));
-    background: linear-gradient(transparent, rgb(0 0 0 / .74) 26%, #000);
+    background: linear-gradient(to top, rgb(0 0 0 / .62), rgb(0 0 0 / .28) 40%, transparent);
     pointer-events: none;
   }
 

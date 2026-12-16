@@ -273,6 +273,45 @@ machine, never a feeling.
   normal path, not a hope. The anchor arithmetic is pinned by four new cases in
   `scripts/check-resume-window.mjs` (16 green).
 
+- The player bar printed three stacked bands on a laptop window while the same controls sat on one row on a
+  phone. Symptom-to-cause: the flex row for `.ply-controls` lived only under the television's template
+  attribute, so every browser fell back to a block box and gave the clock a shelf of its own; on top of that
+  the word labels ("Subtitles Off", "Fullscreen") made the chip group's intrinsic width outgrow the row and
+  wrap the transport into two lines. Fix: the base stylesheet now owns the one-line flex row (the transport
+  group wraps inside itself when a window is too narrow), chips print glyph plus value at every tier exactly
+  as the phone tier always did, icon buttons shrink to 46 px, and the side gutters clamp to 6 vw so a small
+  browser keeps its width. The focused control still says its name in the hint line, so hiding the words
+  costs nothing. Verified: single-row probe at 1280x800 (`pbTop` and `ptTop` on one band) and shots
+  `.ui-shots/r45c-play.png`, `r45j-bar.png` for the phone reference.
+- The middle of the player showed a bare wordmark over page black while the film was fetched, and a direct
+  link showed even less: no art at all. Cause: `.ply-loadlogo`, `.ply-loadbar` and `.ply-loadtitle` were
+  authored with no rules anywhere in the stylesheets, and a deep link carries no logo fields because only
+  the shelf knows them. Fix: `paintLoadArt` walks logo then poster then backdrop, each failure stepping to
+  the next source instead of stranding the middle, borrows the name from the record that brings the art, and
+  a new stylesheet block gives the logo a shadow frame, a poster variant a rounded border and the progress
+  rail a brand fill that eases. Verified: `.ui-shots/r45g-art.png` shows the film's own logo centred during
+  preparation where a word used to float alone.
+- Tapping anywhere on the picture started the film but left the "your browser wants one tap" card mounted
+  over it, and a refusal landing after the tap could remount the card over a picture already moving. Cause:
+  the root pointer-down branch cleared the awaiting state without unmounting the card, and nothing retired
+  the card once the film ran. Fix: any gesture tap closes the card, and the ready handler retires it unless
+  a tap is genuinely still owed. Verified with a trusted CDP click: `dlg=down paused=false t=9`.
+- Focusing the seek bar drew the browser outline around the entire slider, reading as a selected paragraph
+  rather than a position. Cause: the shell's focus-visible rule reaches `[role=slider]`. Fix: the outline is
+  silenced for the bar's track and the ring moves onto the thumb, which already grew and scaled for focus.
+- The touch tier's bottom scrim ended in pure `#000`, so the controls stood on a solid slab, and the desktop
+  scrim comment leaned on a shell file that paints none. Fix: both tiers now use gradients that stay partial
+  opacity end to end - `rgb(0 0 0 / .55)` fading through `.24` to transparent on desktop, `.62` through `.28`
+  on touch.
+- A resume complaint from the television could not be diagnosed from this machine: no adb cable, and the
+  progress heartbeats wrote to disk without a sound, so a resumed viewing and a restart-from-zero viewed
+  identical minutes later. Fix: `core/store.js` now prints one `PROGRESS <identity> profile=<p> pos=Xs/Ys`
+  line for the first heartbeat after two minutes of silence and again after every twenty seconds of real
+  movement, which makes every viewing audible in hub.log including the devices we cannot reach. Verified
+  live at 17:26:57Z after a test POST. Still open: the first such line after the next television press will
+  state whether that client resumed at the saved spot or started over, which is the question the last
+  complaint actually asked.
+
 ## 9. House rules for changes here
 
 1. Change one layer at a time and prove it with evidence (log line, shot, or curl) before committing.

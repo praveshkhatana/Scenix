@@ -18,9 +18,32 @@
 const fs = require('fs');
 const path = require('path');
 
+const log = (...a) => console.log(new Date().toISOString(), ...a);
 const FLUSH_MS = 400;
 const TOP_WATCH_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
 const TOP_WATCH_MIN_MS = 60 * 1000;
+
+/* Heartbeats used to land in this file without a sound, so a device we cannot reach - the television, with
+   no adb cable on this machine - left nothing behind but the finished record. A press that resumed and a
+   press that started over wrote the same JSON shape minutes apart, indistinguishable afterwards. These two
+   lines make every viewing audible in hub.log: the first heartbeat after silence states where the film was
+   considered to be when play began, which is exactly the question a resume complaint asks, and the follow
+   lines prove whether the playhead then moved at all. Silent again once a title stops being touched. */
+const PROG_BREADCRUMB_GAP_MS = 120e3;
+const PROG_BREADCRUMB_MOVE_MS = 20e3;
+const progSeen = new Map();
+function progressBreadcrumb(profileId, identity, entry) {
+  const key = profileId + '|' + identity;
+  const prev = progSeen.get(key);
+  const now = Date.now();
+  if (!prev || now - prev.at > PROG_BREADCRUMB_GAP_MS
+      || Math.abs(entry.positionMs - prev.pos) >= PROG_BREADCRUMB_MOVE_MS) {
+    log('PROGRESS', identity, 'profile=' + profileId,
+      'pos=' + Math.round((entry.positionMs || 0) / 1000) + 's/'
+      + Math.round((entry.durationMs || 0) / 1000) + 's');
+    progSeen.set(key, { at: now, pos: entry.positionMs || 0 });
+  }
+}
 
 function lastWatchedAt(entry) {
   if (entry.lastWatchedAt != null) return Number(entry.lastWatchedAt);
@@ -187,6 +210,7 @@ class Store {
     this.progress[pkey][ikey] = next;
     this.touch(ikey);
     this._markDirty('progress');
+    progressBreadcrumb(pkey, ikey, next);
     return next;
   }
 

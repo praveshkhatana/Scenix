@@ -343,8 +343,14 @@
    effect this TV cannot pay for.
    ========================================================================== */
 
-/* The scrims are the background, so the bar itself is nothing but layout. */
-.ply-bottom { padding-left: calc(80px * var(--s)); padding-right: calc(80px * var(--s)); }
+/* A fade of its own, not a slab: the good players lay a graduated scrim over the bottom third of the picture
+   and let the film show through the middle of it. The old comment here leaned on a shell file that paints no
+   scrim at all, so the controls stood on bare page black. Opacity stays partial end to end - solid never
+   returns - and the gutter shrinks with the window so a small browser does not lose a sixth of its width. */
+.ply-bottom {
+  padding-inline: min(calc(80px * var(--s)), 6vw);
+  background: linear-gradient(to top, rgb(0 0 0 / .55), rgb(0 0 0 / .24) 46%, transparent);
+}
 .ply-bar { background: none; border: 0; border-radius: 0; padding: 0; }
 
 /* Back at the top-left, on the same line as the name of the thing playing, which is where a person looks
@@ -380,15 +386,20 @@
 /* build 96: at some window widths the chip row's intrinsic content outgrew its box and the readouts landed
    ON TOP of the last chips ("0:00" printed across "Fullscreen"). Wrapping both rows spends vertical space
    instead of printing two things in one place, which is what every player bar does below this width. */
-.ply-controls { flex-wrap: wrap; row-gap: calc(10px * var(--s)); }
-.ply-bar .pbtns { flex-wrap: wrap; row-gap: calc(10px * var(--s)); }
+/* One line, end to end: the transport group gives ground and wraps inside itself when a window is too
+   narrow, and the readouts keep riding the right edge of the same line. The flex layout used to live only
+   under the television's template attribute, so every browser fell back to a block box and printed the
+   clock on a shelf of its own - three stacked bands where one control row was authored. */
+.ply-controls { display: flex; align-items: center; justify-content: space-between;
+  gap: calc(12px * var(--s)); flex-wrap: wrap; row-gap: calc(6px * var(--s)); }
+.ply-bar .pbtns { flex-wrap: wrap; row-gap: calc(6px * var(--s)); }
 /* The readout used to queue behind the transport's widest single-line wish, so it stranded a row of its
    own at every width - even beside a last button row with air to the right. Letting the transport shrink
    to share the line puts the clock where the eye finishes the row, and a narrow viewport still wraps it
    below instead of squeezing either side. The touch pass switches the box to block layout and keeps its
    own full-width readout row. */
 .ply-bar .ply-controls .pbtns { flex: 1 1 420px; min-inline-size: 0; }
-.ply-bar .ply-controls .ptimes { align-self: flex-end; }
+.ply-bar .ply-controls .ptimes { align-self: center; }
 
 /* `0:00 · 1:37:20` at the end of the control row, where the eye finishes the line. */
 .ptimes {
@@ -404,8 +415,11 @@
 .trk .kn { width: calc(16px * var(--s)); height: calc(16px * var(--s)); box-shadow: none;
   transition: transform var(--focus-ms) ease-out; }
 /* The knob is the only part of the line that answers a key, so the ring on the line grows the knob. Scaling
-   it is a compositor change; thickening the line would repaint the whole bar. */
-.trk.foc .kn { transform: translate(-50%, -50%) scale(1.4); }
+   it is a compositor change; thickening the line would repaint the whole bar. The browser's own outline is
+   silenced for the same reason: a ring around a full-width slider reads as a selected paragraph, not as a
+   position, and the thumb already carries the grown-and-ringed answer. */
+.trk.foc .kn { transform: translate(-50%, -50%) scale(1.4); box-shadow: 0 0 0 var(--ring-w) var(--focus-ring); }
+.ply-bar .trk:focus, .ply-bar .trk:focus-visible { outline: none; }
 
 /* A channel has no position to move along, so the line is replaced by the only fact that stream supports:
    it is happening now. The dot breathes on opacity alone, and app.css's reduced-motion rule leaves it a dot
@@ -438,9 +452,16 @@
   transform: scale(1.08); box-shadow: 0 0 0 var(--ring-w) var(--focus-ring); }
 
 .ply-right { gap: calc(4px * var(--s)); }
-.ply-bar .iconbtn { height: calc(52px * var(--s)); padding: 0 calc(16px * var(--s));
+.ply-bar .iconbtn { height: calc(46px * var(--s)); padding: 0 calc(12px * var(--s));
   border-radius: 999px; background: none; border: 0; font-size: var(--t-meta); color: var(--ink2); }
-.ply-bar .iconbtn .ico { width: calc(28px * var(--s)); height: calc(28px * var(--s)); }
+.ply-bar .iconbtn .ico { width: calc(26px * var(--s)); height: calc(26px * var(--s)); }
+/* The phone tier proved a glyph plus its value is the whole story: "Subtitles Off" printed three words where
+   one icon and one word carried the same fact, and those words were what pushed the row into a third line.
+   The focused control still says its name in the hint line above the transport, so nothing goes anonymous -
+   it just stops repeating itself on every chip at once. */
+.ply-bar .iconbtn > span { display: none; }
+.ply-bar .iconbtn .val { max-inline-size: 120px; overflow: hidden; text-overflow: ellipsis;
+  color: rgb(255 255 255 / .8); font-weight: 500; }
 .ply-bar .iconbtn.foc { background: color-mix(in srgb, var(--brand) 85%, transparent); color: #fff; }
 /* A chip that is carrying a real choice — subtitles on, a track switched — keeps app.css's fill. With the
    chips otherwise flat, that fill is the entire difference between "this exists" and "this is what is
@@ -453,6 +474,25 @@
    row it is describing — and the television's player says it the same way, one line over the transport. */
 .ply-hint { min-height: calc(26px * var(--s)); margin: calc(4px * var(--s)) 0 calc(2px * var(--s));
   color: var(--ink3); font-size: var(--t-meta); letter-spacing: .06em; text-transform: uppercase; }
+
+/* The wait has a face. These nodes were authored with no rules at all - a bare line of text over an
+   unstyled div - so the middle of the screen showed a wordmark floating on page black while the film was
+   fetched. The logo now sits framed and shadowed, a poster stands in when there is no transparent logo to
+   borrow, the name stays under either as the caption it always was, and the progress rail is a real track
+   with a brand fill that eases instead of jumping. */
+.ply-loadlogo { display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: calc(12px * var(--s)); }
+.ply-loadlogo img { max-width: min(430px, 56vw); max-height: 30vh; object-fit: contain;
+  filter: drop-shadow(0 calc(6px * var(--s)) calc(26px * var(--s)) rgb(0 0 0 / .65)); }
+.ply-loadlogo img.poster { width: min(200px, 34vw); border-radius: calc(10px * var(--s));
+  box-shadow: 0 calc(12px * var(--s)) calc(38px * var(--s)) rgb(0 0 0 / .7); }
+.ply-loadtitle { font-size: calc(30px * var(--s)); font-weight: 650; letter-spacing: .01em; color: #fff;
+  text-align: center; text-shadow: 0 calc(2px * var(--s)) calc(16px * var(--s)) rgb(0 0 0 / .85); }
+.ply-loadbar { width: min(430px, 60vw); height: 4px; margin: calc(14px * var(--s)) auto 0;
+  border-radius: 999px; background: rgb(255 255 255 / .18); overflow: hidden; }
+.ply-loadbar > i { display: block; height: 100%; border-radius: inherit; background: var(--brand);
+  transition: width 480ms ease; }
+.ply-center .ply-loadtext { text-align: center; color: var(--ink2); }
 
 /* The next episode waits at the right edge of the picture, a tab half out of frame, so it can be seen coming
    without covering the episode that is still playing. Only a series ever has one. */
