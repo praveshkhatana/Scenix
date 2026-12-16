@@ -1517,6 +1517,34 @@ body.booted .prows .mrow { animation: fadeIn 380ms ease backwards; animation-del
 .list-empty .btn { margin-top: calc(18px * var(--s)); }
 .list-empty[hidden] { display: none; }
 
+/* The television measure made this wall one lonely column on a desktop browser: a 480 px tile per row
+   wraps once inside the web shell's narrower pane, and the portrait poster gets cropped into a landscape
+   sliver by the leftover art height. Where a mouse lives and the window is wide, the wall fills rows the
+   way every other grid does - portrait tiles, as many across as the pane honestly holds. Television and
+   phones keep their authored measures above and below this band untouched. */
+@media (min-width: 901px) and (hover: hover) and (pointer: fine) {
+  .list .grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(calc(200px * var(--s)), 1fr));
+    gap: calc(26px * var(--s)) calc(16px * var(--s));
+  }
+  .list .grid .card { width: auto; }
+  .list .grid .card .art { height: auto; aspect-ratio: calc(1 / var(--card-poster-aspect, 1.5)); }
+}
+
+/* A saved title whose addon went quiet keeps its place in the list with the name the identity itself
+   carries; the muted plate says "this one is waiting on a server" without shouting over the resolved
+   tiles beside it. The empty artwork wears the identity it holds, because a serial number hovering
+   into view on a dead plate is the only clue a viewer gets, and the clue should not require a hover. */
+.list .grid .card.unresolved .ctitle { color: var(--ink2); font-weight: 600; }
+.list .grid .card.unresolved::after {
+  content: attr(data-id);
+  position: absolute; z-index: 2;
+  inset-block-start: calc(10px * var(--s)); inset-inline-start: calc(12px * var(--s)); inset-inline-end: calc(56px * var(--s));
+  color: var(--ink3); font-size: var(--t-caption);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+
 /* ==========================================================================
    Game mode (js/screens/games.js)
 

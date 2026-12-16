@@ -1,7 +1,7 @@
 /**
  * js/screens/list.js — My list: the titles this profile saved, and nowhere else.
  *
- * The list itself lives on this TV (js/state.js — the hub has no endpoint for it yet), so the only
+ * The list itself syncs from the hub (api.myList) and mirrors per profile in js/state.js, so the only
  * question this screen asks the hub is *what* each saved identity is, asked through the same
  * /app/v1/meta the detail page uses and answered from the same cache the detail page fills. A
  * profile switching is a different person's list, so the screen is mounted per profile and never
@@ -19,6 +19,21 @@ import * as focus from '/ui/js/focus.js';
 import { api } from '/ui/js/api.js';
 import { cardFor } from '/ui/js/plugins.js';
 import * as state from '/ui/js/state.js';
+
+/* Some addons pack their own label into the identity they hand out: desiflix stores a base64 JSON
+   hint ({ s, k, t }) precisely so an offline UI can still name what it saved. When meta cannot answer,
+   that hint beats the raw tail of the identity, which reads as a serial number beside real titles. */
+function packedLabel(identity) {
+  const m = /^desiflix:dsx:c:([A-Za-z0-9_-]+)$/.exec(identity);
+  if (!m) return null;
+  try {
+    const b64 = m[1].replace(/-/g, '+').replace(/_/g, '/');
+    const hint = JSON.parse(atob(b64 + '='.repeat((4 - (b64.length % 4)) % 4)));
+    return hint && typeof hint.t === 'string' && hint.t.trim() ? hint.t.trim() : null;
+  } catch (e) {
+    return null;
+  }
+}
 
 export function screen(ctx) {
   const root = el('div', { class: 'screen list' });
@@ -69,8 +84,12 @@ export function screen(ctx) {
           if (it && it.identity) state.rememberMeta(it);
         } catch (e) { it = null; }
       }
-      // Unresolvable but still saved: name it by what the identity says and let the card art be empty.
-      return it || { identity: id, title: id.replace(/^[^:]+:/, '') || id };
+      // Unresolvable but still saved: name it by the label packed into the identity when there is one,
+      // else by the raw tail, flagged so the card wears the muted unresolved plate instead of passing
+      // a serial number off as a title.
+      if (it) return it;
+      const tail = id.replace(/^[^:]+:/, '') || id;
+      return { identity: id, title: packedLabel(id) || tail, __off: true };
     }));
     if (dead) return;
     paint(items);
@@ -98,6 +117,7 @@ export function screen(ctx) {
         explore: null,
       });
       node.style.setProperty('--i', String(i));
+      if (it.__off) { node.classList.add('unresolved'); node.title = it.identity; node.dataset.id = it.identity; }
       nodes.push(node);
       grid.appendChild(node);
     });
