@@ -1605,6 +1605,7 @@ export function screen(ctx, identity) {
     root.classList.remove('awaiting-play');
     setStatus('Getting playback ready…', 'wait');
     showLoading('Getting playback ready…', 14);
+    armPrepareWatch();
   }));
   // build 96 loop: the controller's plain spoken notes (the cold-swarm restart and anything else that
   // deserves a sentence) land on the status line without screens having to know their shape in advance.
@@ -1645,6 +1646,7 @@ export function screen(ctx, identity) {
     // The hub has the copy but has not put a byte on the wire yet. Keep the screen calm and say what
     // is happening; the controller asks again by itself, so there is nothing for the viewer to press.
     const attempt = Number(d && d.attempt) || 1;
+    prepareAlts = Array.isArray(d && d.alts) ? d.alts.filter((a) => a && a.label).length : 0;
     // The chips name the copies standing behind this one. Over a living picture they are three identical
     // quality labels floating over faces mid-film — the transport's Quality menu already lists every copy,
     // so the row is restraint-free only when there is no picture to cover yet.
@@ -1664,8 +1666,44 @@ export function screen(ctx, identity) {
       if (status && /^The hub is holding/.test(status.textContent)) setStatus('', null);
     }, 7000);
   }
+  /* A silent source sends nothing to react to: no preparing news, no buffer flip, sometimes no position
+     tick for ten seconds or more, and one unchanging sentence across that silence reads as a frozen
+     screen. The wait ages itself instead: past eight seconds the line starts counting, because a counted
+     wait is a wait a viewer can sit through, and past twenty it names the way out when another copy
+     stands behind this one. */
+  let prepareStartedAt = 0;
+  let prepareWatch = null;
+  let prepareAlts = 0;
+  let prepareSeeders = null;
+  function stopPrepareWatch() {
+    if (prepareWatch) { clearInterval(prepareWatch); prepareWatch = null; }
+  }
+  function armPrepareWatch() {
+    stopPrepareWatch();
+    prepareStartedAt = Date.now();
+    prepareWatch = setInterval(() => {
+      if (waitingForTap) return;
+      const st = player.state();
+      // The gate is a decoded picture, nothing else: a resumed film carries positionMs and a play intent
+      // before its first frame exists, and stopping on either would silence the count in the exact
+      // window tonight's sick hosts spend longest in.
+      if (st.frameReady || st.videoWidth > 0 || player.ended) { stopPrepareWatch(); return; }
+      const age = Math.round((Date.now() - prepareStartedAt) / 1000);
+      if (age < 8) return;
+      const share = prepareSeeders === 0 ? ', nobody has it right now'
+        : (prepareSeeders !== null ? `, ${prepareSeeders} sharing` : '');
+      const tail = age < 20
+        ? (share ? '.' : '. Slow sources can take a minute.')
+        : (prepareAlts > 1 ? '. Another copy stands behind it in Quality.'
+          : '. Some sources take a minute to answer.');
+      const text = `Still buffering — ${age}s${share}${tail}`;
+      setStatus(text, 'wait');
+      if (center.contains(loadBar)) loadText.textContent = text;
+    }, 1000);
+  }
   offs.push(player.on('ready', () => {
     if (!playingSince) playingSince = Date.now();
+    stopPrepareWatch();
     autoMoves = 0;
     altsRow.hidden = true;
     altChipStamp = '';
@@ -1725,6 +1763,7 @@ export function screen(ctx, identity) {
        The old call passed an empty object on either branch, and tested a field (`on`) the event
        does not carry. */
     refreshStatus(d && d.buffering ? { buffering: true, seeders: d.seeders } : {});
+    if (d && d.seeders !== undefined) prepareSeeders = d.seeders;
     /* One entry per stall episode, not per event: the bus can repeat `buffering: true` for a single hold
        (`waiting` and then `stalled` both fire), and a tally that double-counts one freeze would accuse
        every copy twice. The first hold of a title is preparation and stays uncounted until play begins. */
