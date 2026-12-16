@@ -402,6 +402,25 @@ machine, never a feeling.
   a calm-hour repeat of the A/B with interleaved configs, because single-shot cold comparisons against a
   live swarm cannot tell signal from weather.
 
+- Round 51: the household adult switch ignored a whole catalogue because the carrier vocabulary did
+  not contain the publisher's own name. `/app/v1/row/movies` handed Raj 251 Japanese adult tiles with
+  the dark-red switch closed: the publisher calls itself `stremio-jav-database-addon`, and the
+  containment regex in `core/ratings.js` (xxx/porn/hentai/erotic/adult/sex...) never included `jav`,
+  so every one of its tiles arrived unrated - genres null, overview empty, no board certificate - and
+  slid to the tier-2 floor that ignores `xxxEnabled`. Adding `jav` to that regex makes the publisher's
+  own name speak: its identities take the heuristic namespace path, become tier 3, and vanish wherever
+  the switch is off (debug hides read `tier 3, switch off | evidence: an adult catalogue`). Verifying
+  that exposed a second layer: `generalItems` stripped tier 3 from every row but Late Night, so with the
+  switch ON the same catalogue stayed invisible on the Movies tab too - a fix that would have traded a
+  porn wall for a silent hole. Pages opened on purpose are not home rails: section rows (`home: false`),
+  the genre grid and one addon's own catalog now carry tier 3 once `prefs.xxxEnabled` resolves true,
+  while home rails keep their curated shape either way. Evidence: per-profile `/app/v1/row/movies` -
+  OFF profiles answer 49 items with 0 jav, the ON profile answers 300 items with 251 jav, all tier 3
+  and `ratingEvidence: true`; the ON profile's home census is 140 items with 0 tier 3; kids profiles
+  untouched (their allowlist still empties the section). Same file, hygiene: the TW board's four
+  AGE_WORDS bands were `ratings.js`' last raw CJK glyphs and now live as `\u` escapes - the repo stores
+  zero raw glyphs and the lookup keys stay byte-identical.
+
 ## 9. House rules for changes here
 
 1. Change one layer at a time and prove it with evidence (log line, shot, or curl) before committing.

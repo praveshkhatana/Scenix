@@ -1711,14 +1711,17 @@ async function buildRow(row, ctx, budgetMs, maxOverride) {
   // Apply visibility before trimming so hidden candidates do not consume one of the ranked spots.
   // Section pages may grow a preview, while a ranked row keeps its published size on both routes.
   const max = row.max || ROW_MAX;
-  return generalItems(row.id, ranked).slice(0, row.card === 'rank' ? max : maxOverride || max);
+  return generalItems(row.id, ranked,
+    row.home === false && !!(ctx.prefs && ctx.prefs.xxxEnabled)).slice(0, row.card === 'rank' ? max : maxOverride || max);
 }
 
 /**
- * Tier 3 ("the dark-red zone") has exactly one shelf: Late Night. Turning the switch on must not turn
- * Just Added, Top 10, Continue Watching or a taste row into a porn wall; that is not what the switch says
- * and it is not what a household expects to see when it opens Home. Direct detail/meta/play still work, so
- * a title the owner asked for can be opened by name, but the general shelves never advertise it.
+ * Tier 3 ("the dark-red zone") lives on Late Night, and on the deliberate pages only: turning the
+ * switch on must not turn Just Added, Top 10, Continue Watching or a taste row into a porn wall; that
+ * is not what the switch says and it is not what a household expects to see when it opens Home. A
+ * viewer who walks to a section tab, a genre grid or one addon's catalog has made the decision
+ * themselves, so those pages carry the zone once the switch is open (generalItems, adultSection).
+ * Direct detail/meta/play still work either way, so a title the owner asked for can be opened by name.
  */
 const ADULT_ROW_ID = 'latenight';
 // Keep previews bounded for the TV, then let See all load the rest on demand.
@@ -1733,11 +1736,16 @@ const SECTION_MAX = Number(process.env.SECTION_MAX || 120);
 // 1200 ms here and answered empty — an empty Live TV tab and a remote that could not change channel.
 const LIVE_WALL_MAX = Number(process.env.LIVE_WALL_MAX || 700);
 const LIVE_WALL_BUDGET_MS = Number(process.env.LIVE_WALL_BUDGET_MS || 4000);
-function generalItems(rowId, items) {
+function generalItems(rowId, items, adultSection = false) {
   if (!Array.isArray(items)) return items;
   if (rowId === ADULT_ROW_ID) return items;
   // Pipeline already unions the sources for a shared catalog identity. A matching display title
   // and year alone can describe a different program and cannot replace its playback address.
+  // A page the viewer opened on purpose - a section tab, a genre grid, one addon's own catalog - is
+  // not a home rail: with the household switch open it carries the dark-red catalogue too, because
+  // that is exactly the audience who asked for it by walking to that page. Home rails keep their
+  // curated shape whatever the switch says; the deliberate pages honour it.
+  if (adultSection) return items;
   return items.filter((it) => Number(it && it.tier) !== 3);
 }
 
@@ -9503,7 +9511,8 @@ async function handle(req, res) {
       const live = await shelves.genreTitles(ctx, display,
         { limit: SEARCH_MAX * 3, budget: SEARCH_BUDGET_MS }).catch(() => []);
       const raw = merge.dedupe([...held, ...(live || [])], registry.priorities);
-      const items = generalItems('genre', await pipeline(raw, ctx)).slice(0, SEARCH_MAX * 4);
+      const items = generalItems('genre', await pipeline(raw, ctx),
+        !!(ctx.prefs && ctx.prefs.xxxEnabled)).slice(0, SEARCH_MAX * 4);
       rememberItems(items);
       await taste.decorate(ctx, items);
       return send(res, 200, { genre, items: shelfItems(items) });
@@ -9524,7 +9533,7 @@ async function handle(req, res) {
         SEARCH_BUDGET_MS, [], 'catalog ' + addonId + '/' + catalogId,
       );
       const items = generalItems('addon-catalog:' + addonId,
-        await pipeline(raw || [], ctx)).slice(0, 120);
+        await pipeline(raw || [], ctx), !!(ctx.prefs && ctx.prefs.xxxEnabled)).slice(0, 120);
       rememberItems(items);
       await taste.decorate(ctx, items);
       return send(res, 200, { addon: addonId, catalog: catalogId, items: shelfItems(items) });

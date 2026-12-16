@@ -91,7 +91,7 @@ const AGE_WORDS = {
   UA: 13, 'U/A': 13, // CBFC: unrestricted, but not suitable for a child under 13
   'הותר לכל': 0, // Israel: "permitted for all"
   'GENEL İZLEYICI KITLESI': 0, // Turkey: "general audience"
-  '普遍級': 0, '保護級': 7, '輔導級': 12, '限制級': 18, // Taiwan's four bands, stated in the board's own words
+    '\u666E\u904D\u7D1A': 0, '\u4FDD\u8B77\u7D1A': 7, '\u8CA9\u5C0E\u7D1A': 12, '\u9650\u5236\u7D1A': 18, // Taiwan's four bands, stated in the board's own words
   // Boards that write a sentence instead of a symbol (the wording arrives verbatim from a bulk source,
   // so it is read verbatim here): each one says who may watch, in plain language.
   'A G': 0, // France, "tous publics" — the abbreviation the CNC puts on the poster
@@ -858,7 +858,13 @@ let addonEnabled = null;
  *  provider-id check in the hub. Containment, not a leading boundary: joined names like "onlyporn"
  *  hide the token behind a letter ("only"+"porn"), and a boundary check would miss exactly the addon
  *  this exists for. The token set is distinctive enough that ordinary addon ids do not collide. */
-const ADULT_TOKEN_RE = /(xxx|xnx|nsfw|porn|hentai|erotic|adult|sex)/i;
+// Containment on purpose (see the ADULT_PROVIDER_ID note in index.js): joined names like
+// "onlyporn" hide the token behind a letter. "jav" belongs here because a publisher that names
+// its own catalogue after Japanese video work IS publishing its certificate: without the token,
+// its tiles arrive unrated (genres null, overview empty, identity imdb-less) and slide to the
+// tier-2 floor that ignores the household's xxxEnabled switch - the leak where a wall of AV
+// titles stood on the Movies page of a profile that turned adult content off.
+const ADULT_TOKEN_RE = /(xxx|xnx|nsfw|porn|hentai|erotic|adult|sex|jav)/i;
 // build 96 loop: an addon the household switched off stops answering questions AND stops testifying.
 // A tile remembers which addons carried it; while one of them said OFF, that memory must not keep
 // voting tier 3 for every title it ever touched — which is how Eetha, a Hindi drama, started vanishing
