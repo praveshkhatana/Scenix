@@ -868,7 +868,7 @@ async function prepareTorrent(source, hash, ckey, want, exact, pending) {
  * sources when a title page opens, and the swarm needs a few seconds that the Play button does not
  * have. Fire and forget; results land in the same cache prepare() reads.
  */
-function prewarm(sources, want, { estimateNeed, openingHashes } = {}) {
+function prewarm(sources, want, { estimateNeed, openingHashes, primeAt } = {}) {
   if (!ENGINE_MODE) return;
   let primed = false;
   // Metadata is the slow stage for the built-in engine, and it is a per-torrent conversation: peers have to
@@ -918,7 +918,15 @@ function prewarm(sources, want, { estimateNeed, openingHashes } = {}) {
             // The remaining candidates only need metadata. Start the byte reader before ffprobe.
             if (openingHashes?.includes(r.hash) || confirmedEpisodes.includes(s) || (!confirmedEpisodes.length && !primed)) {
               primed = true;
-              readahead.prime({ hash: r.hash, fileId: r.fileId }, { needMbps: estimateNeed?.(s, r) });
+              // A title resumed mid-film pre-rolls cold every time unless the fill starts where the viewer
+              // left: the fraction of the film watched times this copy's own bytes. The FILE's size leads
+              // here - a multi-file torrent's source-level figure sums siblings the film never reads, and
+              // anchoring the pre-roll to it lands the fill megabytes off the byte the press asks for.
+              const frac = Number(primeAt);
+              const atByte = Number.isFinite(frac) && frac > 0 && frac < 1
+                ? Math.floor((Number(r.fileSize) || Number(s.sizeBytes) || 0) * frac)
+                : undefined;
+              readahead.prime({ hash: r.hash, fileId: r.fileId }, { needMbps: estimateNeed?.(s, r), at: atByte });
             }
             media.prewarm([{ hash: r.hash, fileId: r.fileId, url: enginePlayUrl(r.hash, r.fileId) }]);
           }

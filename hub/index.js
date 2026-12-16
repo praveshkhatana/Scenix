@@ -9664,11 +9664,21 @@ async function handle(req, res) {
         // the film costs seconds the Play button does not have. Doing it while the synopsis is being
         // read is what makes the press instant. The ranked rows only carry the display shape, so the
         // magnet comes from the addon's own index — the same lookup play() will do a moment later.
+        // A resumed title fills where its story left off: priming byte 0 of a two-hour film buys bytes
+        // nobody reads before the first frame, and the press then starts cold at the real offset.
+        let primeAt;
+        if (kept.type === 'movie') {
+          const prog = store.progressFor(profile.id, identity);
+          const posMs = Number(prog && prog.positionMs) || 0;
+          const durMs = Number(kept.durationMs || (kept.meta && kept.meta.durationMs)) || 0;
+          if (durMs > 120000 && posMs > 60000 && posMs < durMs * 0.98) primeAt = posMs / durMs;
+        }
         gateway.prewarm((kept.sources || []).map((s) => {
           const magnet = magnetOf(kept.streamId || identity, s);
           return magnet ? { ...s, url: magnet } : s;
         }), detailEpisode || wantFromStreamId(kept.streamId || identity), {
           estimateNeed: (copy, file) => ranking.estimateMbps({ ...copy, sizeBytes: file.fileSize || copy.sizeBytes }, kept),
+          primeAt,
         });
       }
       // Must not fall through: the next matcher would answer this same request a second time, and a

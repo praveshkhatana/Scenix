@@ -1318,10 +1318,17 @@ async function sustain(copy, opts = {}) {
   // bitrate, and the reader that follows keeps scoring the copy live. Sixteen demanded a fill no free
   // host reliably reaches before the budget ends, so warm presses kept paying a full measurement.
   const warmStop = Math.max(4 * MB, Math.min(c.preMB, 16 * MB));
+  // Five minutes, not one: a title page primes its opening copy while the viewer reads the synopsis or
+  // wanders one shelf over, and a minute expired that bank before their thumb landed on Play - measured
+  // tonight, a resume press sixty-three seconds after its own pre-roll paid a full measurement again over
+  // bytes this box still held. The eviction keeps the fill anchored either way; only the verdict window
+  // was short.
   if (!serving && copy.everBytes && !copy.starved && !copy.eof && !copy.error
-      && alreadyHeld >= warmStop && Date.now() - (copy.lastUsed || 0) < 60000) {
+      && alreadyHeld >= warmStop && Date.now() - (copy.lastUsed || 0) < 300000) {
     copy.sliding = false;
     const prior = copy.lastValidWindow();
+    log('READAHEAD WARM REUSE', copy.tag(), 'heldMB=' + Math.round(alreadyHeld / MB),
+      'idleSec=' + Math.round((Date.now() - (copy.lastUsed || 0)) / 1000));
     return {
       mbps: prior ? Math.round(prior.mbps * 100) / 100 : null,
       short: false,
@@ -1419,6 +1426,13 @@ function prime(who, opts = {}) {
   const bytes = Number(opts.bytes);
   c.primeTarget = Math.max(2 * MB, Math.min(c.bound(cfg()), Number.isFinite(bytes) ? bytes : 24 * MB));
   c.anchor = Math.max(0, Number(opts.at) || 0);
+  // Said out loud when the fill starts off zero: a resume pre-roll that silently begins mid-film and then
+  // measures `cached` on the press is the whole point of this feature, and an offset that never arrives is
+  // the first thing to suspect when the press still reads cold.
+  if (c.anchor > 0) log('READAHEAD PRIME OFFSET', c.tag(), 'atMB=' + Math.round(c.anchor / MB), 'targetMB=' + Math.round(c.primeTarget / MB));
+  // The idle clock starts at the fill, not at the first read: a pre-roll nobody has touched yet is still
+  // on schedule for its press.
+  c.primedAt = Date.now();
   c.ensureReader(c.anchor);
   return true;
 }
@@ -1967,6 +1981,12 @@ async function serve(req, res, who, opts = {}) {
 
 /* ------------------------------------------------------------------ housekeeping */
 
+// How long a filled pre-roll may sit unread before the idle pass takes it back. Five minutes matches the
+// measurement-reuse window: the whole point of priming a title page is that a press lands minutes later,
+// and prod logs showed the byte cap and the idle clock together throwing a finished 24 MB fill away
+// seventy seconds after it landed - right as the viewer's thumb arrived.
+const PRIME_IDLE_GRACE_MS = 5 * 60 * 1000;
+
 const tick = setInterval(() => {
   const c = cfg();
   const now = Date.now();
@@ -1975,7 +1995,8 @@ const tick = setInterval(() => {
     copy.trim(c);
     // A cushion that stopped filling because it was full starts again as soon as a screen eats into it.
     if (copy.ranges) copy.planFetch(c);
-    if (!copy.readers.size && now - copy.lastUsed > c.idleMs) drop(copy, 'idle');
+    const grace = copy.primedAt ? Math.max(c.idleMs, PRIME_IDLE_GRACE_MS) : c.idleMs;
+    if (!copy.readers.size && now - copy.lastUsed > grace) drop(copy, 'idle');
   }
   // Copies the watcher protected (read a moment ago, prime target filled) can each sit at their own
   // bound; only a global pass keeps the SUM inside readAheadMB between Play presses.
