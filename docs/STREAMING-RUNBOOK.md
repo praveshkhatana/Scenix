@@ -190,6 +190,14 @@ machine, never a feeling.
   whatever `.ply-bottom` holds while it stands, sunk to the film's edge once it hides. Proof: desktop
   lift shot shows the caption above the bar at 393 px and the sink shot at 14 px with chrome gone; the
   phone lift shot clears the wrapped grid at 226 px.
+- Resume never fired from a bare address: `start()` fetched saved progress only for specs whose type was
+  literally 'movie' or 'series', and a hand-off without a type failed that test, so the playhead sat at
+  zero while the save said otherwise. A second hazard stomped the save the other way: short sessions
+  posted their near-zero playhead over the parked spot before any seek landed. Both closed: any non-feed
+  kind now resumes, and posts taken more than a minute below the aim stay silent until the first frame
+  shows. Proof: parked 352000 ms through the API, a raw-hash open aimed session and position at 352000,
+  and the saved value survived the frozen-swarm window untouched (resume-proof.png opens at 5:52 with
+  the stall card naming the frozen copy).
 
 ## 9. House rules for changes here
 

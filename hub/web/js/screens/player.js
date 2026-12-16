@@ -2353,6 +2353,11 @@ export function screen(ctx, identity) {
     // would overwrite the very resume point we are protecting — the same promise the TV app makes. The
     // moment the viewer passes the spot (or seeks past it), normal saving resumes by itself.
     if (player.resumeAimedMs && positionMs < player.resumeAimedMs - 60_000) return;
+    // The same promise for a healthy resume whose seek has not landed yet: until the first frame shows,
+    // the saved spot is still the newest truth about where this title left off, and a post taken from a
+    // playhead pinned near zero would burn it before the picture ever moved toward it.
+    const aim = Number(player.session && player.session.positionMs) || 0;
+    if (aim > 30_000 && positionMs < aim - 60_000 && !(st.frameReady || st.playing)) return;
     const target = player.target;
     progressAttemptAt = performance.now();
     const episode = target.episode || (spec.season && spec.episode

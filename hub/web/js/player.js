@@ -1123,7 +1123,10 @@ export function createPlayer() {
       c.session = null;
       pendingPosition = spec.positionMs ?? 0;
       seekIssued = false;
-      if (spec.positionMs == null && spec.profile && ['movie', 'series'].includes(spec.type)) {
+      // A hand-off that forgot to spell the type must still resume: only feeds truly have nothing to
+      // resume to, and every film-shaped title arrives here through routes that may carry no type at all.
+      const kindOf = String(spec.type || '').toLowerCase();
+      if (spec.positionMs == null && spec.profile && kindOf !== 'channel' && kindOf !== 'live') {
         const saved = await api.savedProgress(spec.profile, spec.identity).catch(() => null);
         if (disposed || startVersion !== requestVersion) return null;
         const progress = saved?.progress;
