@@ -382,6 +382,13 @@
    instead of printing two things in one place, which is what every player bar does below this width. */
 .ply-controls { flex-wrap: wrap; row-gap: calc(10px * var(--s)); }
 .ply-bar .pbtns { flex-wrap: wrap; row-gap: calc(10px * var(--s)); }
+/* The readout used to queue behind the transport's widest single-line wish, so it stranded a row of its
+   own at every width - even beside a last button row with air to the right. Letting the transport shrink
+   to share the line puts the clock where the eye finishes the row, and a narrow viewport still wraps it
+   below instead of squeezing either side. The touch pass switches the box to block layout and keeps its
+   own full-width readout row. */
+.ply-bar .ply-controls .pbtns { flex: 1 1 420px; min-inline-size: 0; }
+.ply-bar .ply-controls .ptimes { align-self: flex-end; }
 
 /* `0:00 · 1:37:20` at the end of the control row, where the eye finishes the line. */
 .ptimes {
