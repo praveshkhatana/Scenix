@@ -1014,6 +1014,11 @@ export function screen(ctx, identity) {
   }
 
   function setStatus(txt, tone) {
+    // Same words twice is not news: rebuilding the node under a reading eye costs flicker and focus,
+    // and the position tick will ask this every half second from here on.
+    const cur = txt + '|' + (tone || '');
+    if (status.dataset.cur === cur) return;
+    status.dataset.cur = cur;
     status.textContent = '';
     if (!txt) { status.hidden = true; return; }
     status.hidden = false;
@@ -1036,6 +1041,9 @@ export function screen(ctx, identity) {
     }
     if (d && (native || d.tone !== 'info')) return setStatus(d.text, d.tone === 'info' ? 'wait' : d.tone);
     const st = player.state();
+    // Before any generic word: the count of a silent wait outranks "Buffering" for the same silence.
+    const pageAge = prepareLineAge();
+    if (pageAge >= 8) return setStatus(prepareLineText(pageAge), 'wait');
     if (st.buffering) return setStatus('Buffering…', 'wait');
     if (!st.playing && !player.ended) return setStatus('Paused', null);
     setStatus('', null);
@@ -1670,11 +1678,30 @@ export function screen(ctx, identity) {
      tick for ten seconds or more, and one unchanging sentence across that silence reads as a frozen
      screen. The wait ages itself instead: past eight seconds the line starts counting, because a counted
      wait is a wait a viewer can sit through, and past twenty it names the way out when another copy
-     stands behind this one. */
+     stands behind this one. One builder feeds both the watchdog and the status row, so the tick cannot
+     overwrite the count with a plainer word for the same silence. */
   let prepareStartedAt = 0;
   let prepareWatch = null;
   let prepareAlts = 0;
   let prepareSeeders = null;
+  function prepareLineAge() {
+    if (!prepareWatch || waitingForTap) return 0;
+    const st = player.state();
+    // The gate is a decoded picture, nothing else: a resumed film carries positionMs and a play intent
+    // before its first frame exists, and stopping on either would silence the count in the exact
+    // window tonight's sick hosts spend longest in.
+    if (st.frameReady || st.videoWidth > 0 || player.ended) return 0;
+    return Math.max(0, Math.round((Date.now() - prepareStartedAt) / 1000));
+  }
+  function prepareLineText(age) {
+    const share = prepareSeeders === 0 ? ', nobody has it right now'
+      : (prepareSeeders !== null ? `, ${prepareSeeders} sharing` : '');
+    const tail = age < 20
+      ? (share ? '.' : '. Slow sources can take a minute.')
+      : (prepareAlts > 1 ? '. Another copy stands behind it in Quality.'
+        : '. Some sources take a minute to answer.');
+    return `Still buffering — ${age}s${share}${tail}`;
+  }
   function stopPrepareWatch() {
     if (prepareWatch) { clearInterval(prepareWatch); prepareWatch = null; }
   }
@@ -1682,21 +1709,10 @@ export function screen(ctx, identity) {
     stopPrepareWatch();
     prepareStartedAt = Date.now();
     prepareWatch = setInterval(() => {
-      if (waitingForTap) return;
-      const st = player.state();
-      // The gate is a decoded picture, nothing else: a resumed film carries positionMs and a play intent
-      // before its first frame exists, and stopping on either would silence the count in the exact
-      // window tonight's sick hosts spend longest in.
-      if (st.frameReady || st.videoWidth > 0 || player.ended) { stopPrepareWatch(); return; }
-      const age = Math.round((Date.now() - prepareStartedAt) / 1000);
+      const age = prepareLineAge();
+      if (age === 0) { stopPrepareWatch(); return; }
       if (age < 8) return;
-      const share = prepareSeeders === 0 ? ', nobody has it right now'
-        : (prepareSeeders !== null ? `, ${prepareSeeders} sharing` : '');
-      const tail = age < 20
-        ? (share ? '.' : '. Slow sources can take a minute.')
-        : (prepareAlts > 1 ? '. Another copy stands behind it in Quality.'
-          : '. Some sources take a minute to answer.');
-      const text = `Still buffering — ${age}s${share}${tail}`;
+      const text = prepareLineText(age);
       setStatus(text, 'wait');
       if (center.contains(loadBar)) loadText.textContent = text;
     }, 1000);
@@ -1725,6 +1741,10 @@ export function screen(ctx, identity) {
   offs.push(player.on('position', () => {
     drawPosition(); drawNext(); tickSkip();
     const st = player.state();
+    // The line must not outlive its reason: a negotiating note or an old buffer warning left over
+    // from a mid-play hop hangs over a moving picture until some event happens to refresh the row.
+    // Asking on the tick - cheap now that setStatus ignores unchanged words - retires it on its own.
+    refreshStatus();
     // A pause that did not come from the play button - a seek re-open honouring the viewer's paused
     // intent, or the shell stopping the picture on its own - still owes the button its true glyph.
     if (!st.playing) setPlayIcon();
