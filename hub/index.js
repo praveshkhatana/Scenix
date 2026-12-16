@@ -137,6 +137,9 @@ const trailers = require('./core/trailers');
 // Phone remote: an in-memory key/text queue the TV polls while Settings is open. The phone carries
 // only the session token from the QR; see core/remote.js for the endpoint contract.
 const remote = require('./core/remote');
+// Watch-party rooms live in memory on purpose: a code outlives the evening, not the hub.
+const partyRooms = require('./core/party').createParty();
+setInterval(() => partyRooms.sweep(), 10 * 60 * 1000).unref?.();
 // Remote sessions survive a restart: the QR the TV drew keeps working across a hub bounce, and the
 // phone's token stops answering 404 after an update reboot. Writes are debounced inside the module;
 // a bad day for the disk is not a bad day for the remote, so every failure here is silent.
@@ -10475,6 +10478,42 @@ async function handle(req, res) {
       const who = body.profile || body.profileId || 'default';
       const fresh = store.resetProgress(who, body.identity);
       return send(res, 200, { ok: true, progress: fresh, identity: body.identity });
+    }
+
+    // Watch parties: one room per code, last touch wins, everything expires. The store answers in plain
+    // objects; the client decides who leads and polls for what changed - see core/party.js for the rules.
+    if (path === '/app/v1/party/create' && req.method === 'POST') {
+      const body = await readBody(req);
+      const made = partyRooms.create({ name: body && body.name, profileId: body && (body.profile || body.profileId) });
+      if (!made.ok) return send(res, 503, { error: made.error, message: made.message });
+      return send(res, 200, made);
+    }
+    if (path === '/app/v1/party/join' && req.method === 'POST') {
+      const body = await readBody(req);
+      if (!body || !body.code) return send(res, 400, { error: 'code required' });
+      const joined = partyRooms.join({ code: body.code, name: body.name, profileId: body.profile || body.profileId });
+      if (joined.error === 'full') return send(res, 409, joined);
+      if (joined.error) return send(res, 404, joined);
+      return send(res, 200, joined);
+    }
+    if (path.startsWith('/app/v1/party/') && (req.method === 'GET' || req.method === 'POST')) {
+      const segs = path.split('/').filter(Boolean); // ['app','v1','party',CODE,...]
+      const code = segs[3];
+      const action = segs[4] || '';
+      const room = partyRooms.state({ code });
+      if (!room) return send(res, 404, { error: 'no-room', message: 'No room answers to that code.' });
+      if (req.method === 'GET' && !action) return send(res, 200, room);
+      const body = await readBody(req);
+      if (action === 'sync' && req.method === 'POST') {
+        const synced = partyRooms.sync({ code, memberId: body && body.memberId, positionMs: body && body.positionMs, playing: body && body.playing, identity: body && body.identity, label: body && body.label });
+        if (synced.error === 'unknown-member') return send(res, 409, synced);
+        if (synced.error) return send(res, 404, synced);
+        return send(res, 200, synced);
+      }
+      if (action === 'leave' && req.method === 'POST') {
+        return send(res, 200, partyRooms.leave({ code, memberId: body && body.memberId }));
+      }
+      return send(res, 404, { error: 'unknown-action', message: 'That door does not exist.' });
     }
 
     // My List, on the hub: the living room's list IS the bedroom's list and the browser's list.
