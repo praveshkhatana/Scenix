@@ -344,6 +344,19 @@ machine, never a feeling.
   round: three orphaned `engines/builtin/server.js --port 0` processes from December 14 and 16 still sit
   on the box, each spawned by a hub generation that exited without reaping them.
 
+- Tagged heartbeats turned the braided 17:46 window into readable evidence: the linear chain from 5945s
+  through 6642s belonged to the television (token 4050a8, later 19f060 after a mid-session rebuffer that
+  preserved the playhead), and `SEGS RESUME WINDOW posMs=5944941` proved the hub seeded from what the
+  store held. Two things stayed wrong. First, `setProgress` takes whatever positionMs a patch carries -
+  even a heartbeat of 1s - so any screen can drag the stored position downward; demonstrated live when a
+  throwaway test write dropped 6745s to 1s and the television's own next heartbeat healed it seven
+  seconds later. Second, the original complaint's number still has no name: a stored 9307s once arrived
+  as 5481s, and 5481 / 9519 = 0.576 while 9307 / 9519 = 0.978 - suspiciously close to resuming by
+  fraction against a shorter copy's duration instead of the stored one. Until a press produces a named
+  jump, that stays a hypothesis. So `setProgress` now logs `PROGRESS JUMP ... from=..s to=..s delta=..s
+  client=..` for every move of a minute or more: verified downward (-6744s from a stray writer), upward
+  (+6435s from the healing heartbeat), and silent below the threshold where it belongs.
+
 ## 9. House rules for changes here
 
 1. Change one layer at a time and prove it with evidence (log line, shot, or curl) before committing.

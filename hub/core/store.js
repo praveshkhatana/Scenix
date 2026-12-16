@@ -214,6 +214,18 @@ class Store {
     this.progress[pkey][ikey] = next;
     this.touch(ikey);
     this._markDirty('progress');
+    // A playhead that moves by whole minutes between heartbeats is not playback: it is a seek, a
+    // restart, or a client reporting somebody else's timebase. The resume complaint lived inside
+    // exactly such an unexplained move (a stored 9307s arriving as 5481s, then 0s, then 5945s within
+    // twenty seconds), so every jump of a minute or more now names itself the moment it lands.
+    const fromPos = changedEpisode ? 0 : (cur.positionMs || 0);
+    if (Math.abs(positionMs - fromPos) >= 60e3) {
+      log('PROGRESS JUMP', ikey, 'profile=' + pkey,
+        'from=' + Math.round(fromPos / 1000) + 's',
+        'to=' + Math.round(positionMs / 1000) + 's',
+        'delta=' + Math.round((positionMs - fromPos) / 1000) + 's',
+        'client=' + ((patch && patch.clientTag) || 'unknown'));
+    }
     progressBreadcrumb(pkey, ikey, next, patch && patch.clientTag);
     return next;
   }
