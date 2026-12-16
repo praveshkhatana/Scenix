@@ -329,6 +329,21 @@ machine, never a feeling.
   before 16 December 17:41Z is gone; everything after survives one rotation. The stray 48 MB
   `hub/hub.log` some old launches wrote is frozen as `hub.log.pre-logpipe.bak`.
 
+- The first live PROGRESS breadcrumbs braided three screens into one stream of numbers and still could
+  not answer "did the television resume": positions 5995s, then 0s, then 2645s, then 5945s within twenty
+  seconds, all under profile 1000 with no names. Cause: heartbeats from every device sharing a profile
+  arrived untagged, so the log could not say which screen wrote which number. Fix: the progress route now
+  derives a client tag from the user agent - `app` for the Scenix coat, `tv` for Android TV model strings
+  (BRAVIA, AFT, Shield...), `phone`, browser families - plus the first six hex of the buffer token when
+  the writer names its copy, and every breadcrumb ends `client=<tag>`. Verified with four tagged writers
+  in one breath: app/tv/chrome/curl each logged their own line. Same restart exposed a second trap: the
+  restart helper started the replacement a full second after SIGTERM, but the outgoing process flushes
+  stores before releasing port 8788, so the newcomer died of EADDRINUSE twice in one rollout. The helper
+  now waits for the old pid to actually exit (escalating to kill -9 after twelve seconds) before launch;
+  a clean restart afterwards logged zero new EADDRINUSE. Housekeeping observation parked for a later
+  round: three orphaned `engines/builtin/server.js --port 0` processes from December 14 and 16 still sit
+  on the box, each spawned by a hub generation that exited without reaping them.
+
 ## 9. House rules for changes here
 
 1. Change one layer at a time and prove it with evidence (log line, shot, or curl) before committing.

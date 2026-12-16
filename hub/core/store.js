@@ -32,15 +32,19 @@ const TOP_WATCH_MIN_MS = 60 * 1000;
 const PROG_BREADCRUMB_GAP_MS = 120e3;
 const PROG_BREADCRUMB_MOVE_MS = 20e3;
 const progSeen = new Map();
-function progressBreadcrumb(profileId, identity, entry) {
+function progressBreadcrumb(profileId, identity, entry, clientTag) {
   const key = profileId + '|' + identity;
   const prev = progSeen.get(key);
   const now = Date.now();
   if (!prev || now - prev.at > PROG_BREADCRUMB_GAP_MS
       || Math.abs(entry.positionMs - prev.pos) >= PROG_BREADCRUMB_MOVE_MS) {
+    // The client tag matters more than it looks: one profile is watched from several screens at once,
+    // and interleaved heartbeats without names made a resume question unanswerable even with the
+    // breadcrumbs in place - three devices' positions braided into one stream of numbers.
     log('PROGRESS', identity, 'profile=' + profileId,
       'pos=' + Math.round((entry.positionMs || 0) / 1000) + 's/'
-      + Math.round((entry.durationMs || 0) / 1000) + 's');
+      + Math.round((entry.durationMs || 0) / 1000) + 's',
+      'client=' + (clientTag || 'unknown'));
     progSeen.set(key, { at: now, pos: entry.positionMs || 0 });
   }
 }
@@ -210,7 +214,7 @@ class Store {
     this.progress[pkey][ikey] = next;
     this.touch(ikey);
     this._markDirty('progress');
-    progressBreadcrumb(pkey, ikey, next);
+    progressBreadcrumb(pkey, ikey, next, patch && patch.clientTag);
     return next;
   }
 

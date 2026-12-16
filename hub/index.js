@@ -10516,7 +10516,27 @@ async function handle(req, res) {
         return send(res, 403, { error: 'not stored: the adult switch is off for this profile', identity: body.identity, tier: 3 });
       }
       if (item && !itemCache.has(String(body.identity))) rememberItems([item]);
-      const progress = store.setProgress(profile.id, body.identity, { ...body, tier: known.tier });
+      // Name the writer of this heartbeat. One profile is watched from several screens at once, and
+      // untagged heartbeats braid their positions together in hub.log - which is how a resume complaint
+      // became three rounds of arithmetic over numbers nobody could attribute. The buffer token joins
+      // when present so two screens on the same device class stay distinguishable.
+      const uaTag = (function () {
+        const ua = String(req.headers['user-agent'] || '');
+        // The Android app identifies itself explicitly ("Scenix/0.1" from the player, "Scenix-TV" from
+        // updaters); everything else arrives wearing a browser or Dalvik coat, so classify by coat.
+        if (/Scenix/i.test(ua)) return 'app';
+        if (/Android\s*TV|BRAVIA|GoogleTV|SMART-TV|AFT\/|SHIELD|Android.*TV/i.test(ua)) return 'tv';
+        if (/Android/i.test(ua)) return 'phone';
+        if (/Edg\//.test(ua)) return 'edge';
+        if (/Chrome\//.test(ua)) return 'chrome';
+        if (/Firefox\//.test(ua)) return 'firefox';
+        if (/Safari\//.test(ua)) return 'safari';
+        if (/Dalvik/.test(ua)) return 'dalvik';
+        return ua.slice(0, 16) || 'unknown';
+      })();
+      const heldTok = /\/app\/v1\/buffer\?t=([a-f0-9]{6})/.exec(String(body.stream || ''));
+      const clientTag = heldTok ? uaTag + '+' + heldTok[1] : uaTag;
+      const progress = store.setProgress(profile.id, body.identity, { ...body, tier: known.tier, clientTag });
       // The answer carries what the hub is doing with the bytes of the film this profile is watching:
       // the rate the swarm is really delivering against the bitrate the copy needs, and how many seconds
       // of picture are sitting in RAM in front of the screen. A client that asks every
