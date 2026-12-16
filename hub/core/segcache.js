@@ -152,7 +152,9 @@ function createSegCache(opts) {
 
   const PER_CAND_INFLIGHT = 2;
   const GLOBAL_INFLIGHT = 6;
-  const URGENT_AHEAD = 2;
+  // Chunks of urgent neighbourhood a reader keeps two copies racing over. Small on purpose: it sizes
+  // the race window, not the prefetch horizon. Exposed for measured A/B rounds only.
+  const URGENT_AHEAD = Math.max(1, num(process.env.SEGCACHE_URGENT_AHEAD, 2));
   const HEAD_START_CHUNKS = 8; // the ranked-best seat rides first until it has carried this much more
   const MAX_PARTIALS = 6;
   const MANIFEST_FLUSH_MS = 2000;
@@ -431,6 +433,7 @@ function createSegCache(opts) {
       stats: {
         openedAt: Date.now(), servedBytes: 0, chunksWon: {}, recalledChunks: 0,
         switches: 0, stalls: 0, warmErrors: 0, loserDiscards: 0,
+        waitCount: 0, waitMs: 0, maxWaitMs: 0,
         lastSwitchAt: null, doneLogged: false,
       },
       lastUsed: Date.now(),
@@ -1072,7 +1075,18 @@ function createSegCache(opts) {
       // missing would otherwise answer "ready" here and spin the serve loop against empty metadata.
       // chunkSlice doubles as the reachability probe - it heals such a chunk on first contact.
       if (rec && rec.state === 'ok' && reader.off - n * cfg.chunkBytes < rec.bytes
-          && chunkSlice(s, reader.off) !== null) return 'ready';
+          && chunkSlice(s, reader.off) !== null) {
+        // A wait this long IS buffering time the viewer felt, even when the bytes eventually landed:
+        // bank it so session summaries can be compared across prefetch settings instead of guessed
+        // from stall counts alone. Sub-250ms gaps are normal chunk-boundary jitter, not pain.
+        const waitedMs = Date.now() - t0;
+        if (waitedMs >= 250) {
+          s.stats.waitCount++;
+          s.stats.waitMs += waitedMs;
+          if (waitedMs > s.stats.maxWaitMs) s.stats.maxWaitMs = waitedMs;
+        }
+        return 'ready';
+      }
       if (rec && rec.state === 'eof') return 'eof';
       if (s.ended && pastEnd(s, reader.off)) return 'eof';
       pump(s);
@@ -1238,11 +1252,17 @@ function createSegCache(opts) {
     const promised = end != null ? end - begin + 1 : (s.fileSize != null ? s.fileSize - begin : null);
     // A clean 503 only while nothing has been committed to the wire. Once bytes have flowed under a
     // 206 the status is spoken already; fall through to the short-body cut and let the reader retry.
-    if (cause === 'warming' && !headersOut) {
+    // The same honesty applies when the wait ended in timeout having delivered NOTHING: destroying
+    // there reads to the client as a reset (measured: curl saw an empty reply, code 000), while a 503
+    // with the copy census tells it exactly what to do next.
+    const stalledEmpty = cause === 'timeout' && delivered === 0;
+    if ((cause === 'warming' || stalledEmpty) && !headersOut) {
       const body = {
-        error: 'warming',
+        error: stalledEmpty ? 'stalled-empty' : 'warming',
         warming: true,
-        detail: 'every copy of this title stayed under the floor for ' + s.warmGraceMs + 'ms while the reader waited',
+        detail: stalledEmpty
+          ? 'no byte of this title arrived within ' + s.bodyWaitMs + 'ms while every copy was gated or slow'
+          : 'every copy of this title stayed under the floor for ' + s.warmGraceMs + 'ms while the reader waited',
         retryAfterMs: 5000,
         floorMbps: cfg.floorMbps,
         copies: s.candidates.map((c) => ({
@@ -1254,8 +1274,10 @@ function createSegCache(opts) {
       if (s.promise.annotation.degraded) { body.degraded = true; body.measuredKbps = s.promise.annotation.measuredKbps; }
       res.writeHead(503, { 'content-type': 'application/json', 'retry-after': '5' });
       res.end(JSON.stringify(body));
-      log('SEGS WARM', s.token.slice(0, 8), 'ms=' + (Date.now() - ttfbAt),
-        'waited=' + s.warmGraceMs + 'ms', 'copies=' + s.candidates.length);
+      log(stalledEmpty ? 'SEGS STALLWAIT' : 'SEGS WARM', s.token.slice(0, 8),
+        'ms=' + (Date.now() - ttfbAt),
+        'waited=' + (stalledEmpty ? s.bodyWaitMs : s.warmGraceMs) + 'ms',
+        'copies=' + s.candidates.length);
       return { handled: true };
     }
     if (cause === 'client-disconnect') {
@@ -1269,7 +1291,8 @@ function createSegCache(opts) {
       // destroy and let it retry, exactly as the cushion does.
       log('SEGS CUT', s.token.slice(0, 8), 'cause=' + cause,
         'deliveredKB=' + (delivered / 1024).toFixed(0), 'promisedKB=' + (promised / 1024).toFixed(0),
-        'elapsedMs=' + (Date.now() - ttfbAt), 'switches=' + s.stats.switches, 'stalls=' + s.stats.stalls);
+        'elapsedMs=' + (Date.now() - ttfbAt), 'switches=' + s.stats.switches, 'stalls=' + s.stats.stalls,
+        'waits=' + s.stats.waitCount, 'waitMs=' + s.stats.waitMs, 'maxWaitMs=' + s.stats.maxWaitMs);
       try { res.destroy(); } catch (e) { /* already gone */ }
       return { handled: true };
     }
@@ -1277,7 +1300,8 @@ function createSegCache(opts) {
     const mbps = elapsedMs > 0 ? (delivered * 8) / 1e6 / (elapsedMs / 1000) : 0;
     log('SEGS END', s.token.slice(0, 8), 'bytes=' + delivered, 'mbps=' + mbps.toFixed(1),
       'elapsedMs=' + elapsedMs, 'chunksWon=' + JSON.stringify(countsByLabel(s)),
-      'switches=' + s.stats.switches, 'stalls=' + s.stats.stalls);
+      'switches=' + s.stats.switches, 'stalls=' + s.stats.stalls,
+      'waits=' + s.stats.waitCount, 'waitMs=' + s.stats.waitMs, 'maxWaitMs=' + s.stats.maxWaitMs);
     try { res.end(); } catch (e) { /* already gone */ }
     return { handled: true };
   }
@@ -1333,6 +1357,7 @@ function createSegCache(opts) {
         'servedMB=' + (s.stats.servedBytes / MB).toFixed(1), 'avgMbps=' + mbps.toFixed(2),
         'chunksWon=' + JSON.stringify(countsByLabel(s)), 'switches=' + s.stats.switches,
         'stalls=' + s.stats.stalls, 'warmErrors=' + s.stats.warmErrors,
+        'waits=' + s.stats.waitCount, 'waitMs=' + s.stats.waitMs,
         'ended=' + (s.ended ? 'yes' : 'no'));
       writeManifest(s);
     }

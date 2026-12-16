@@ -377,6 +377,31 @@ machine, never a feeling.
   from the same probe: a press whose copy is already whole on disk served 475 MB in 373 ms with zero
   stalls - cache recall is what a healthy session feels like, and the night air is what this fights.
 
+- Round 50 measured the cushion question with fresh instrumentation and an honest negative result on the
+  constants. Every segcache session now banks reader waits of 250 ms or more (`waits=`, `waitMs=`,
+  `maxWaitMs=` on SEGS END/CUT/DONE), turning "did it buffer?" into comparable numbers, and
+  SEGCACHE_URGENT_AHEAD became an env knob beside SEGCACHE_PREFETCH_SEC so both cushions tune without a
+  code change. The cold A/B (store wiped per config, fixed presses at 2.5/5.5/8.8 M ms, sixty-second
+  readers) could not separate the defaults from prefetch-90 s / urgent-6: both configs landed in the same
+  dead-swarm regime (BASE totalled waits=41 waitMs=102647 across three runs; BOOST's two zero-byte runs
+  were swarm luck, not configuration), because overnight torrent supply shifts minute to minute faster
+  than the knobs move. What the measurement did expose was a real honesty hole: when a reader waited out
+  body-wait having received ZERO bytes, the server destroyed the response before any header, which
+  reaches curl as an empty reply (code 000) and a player as a bare reset. That path now answers exactly
+  as the warming path does - a 503 JSON carrying error=stalled-empty, the copy census, and retry-after -
+  logged as `SEGS STALLWAIT`; proved deterministically by pinning SEGCACHE_BODY_WAIT_MS=1500 (the web
+  player already polls on warming+retryAfterMs, so it recovers with no client change; a default-config
+  sanity run afterwards still served 147 MB cleanly with waits=1). Two harness lessons for future cold
+  rounds: a segcache session opens only on its first buffer request, so the resume-window line that
+  carries the copy size appears only after a probe read forces it open; and a just-killed hub can linger
+  as a zombie that pgrep still matches, whose frozen environ lies about inherited variables - read the
+  port listener's pid from ss instead. The gate suite had also aged: its LRU fold shared one URL across
+  sessions (the recall pool then seeded them with each other's chunks, dropping one session's tracked
+  bytes under the cap) and ignored the forty-five-second eviction guard, so the fold now uses unique
+  per-session URLs plus an explicit protectedUntil release; SEG CACHE GATE OK again. Parked behind this:
+  a calm-hour repeat of the A/B with interleaved configs, because single-shot cold comparisons against a
+  live swarm cannot tell signal from weather.
+
 ## 9. House rules for changes here
 
 1. Change one layer at a time and prove it with evidence (log line, shot, or curl) before committing.

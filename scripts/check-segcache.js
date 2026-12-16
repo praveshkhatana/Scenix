@@ -335,8 +335,10 @@ function unitChecks() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'segcache-gate-u-'));
   const inst = segcache.createSegCache({ dir, chunkMb: 1, maxMb: 0.003, log: () => {} });
   try {
+    // A distinct URL per session: the recall pool keys content by source, and three sessions
+    // sharing one URL would seed each other's chunks instead of owning their own.
     const mk = (token) => inst.open({
-      token, primary: { url: 'http://127.0.0.1:1/unreachable', label: token }, alts: [],
+      token, primary: { url: 'http://127.0.0.1:1/unreachable/' + token, label: token }, alts: [],
     });
     const a = mk('unit-a');
     const b = mk('unit-b');
@@ -360,6 +362,11 @@ function unitChecks() {
     inst.__test.writeChunk(c, 1, Buffer.alloc(1024, 3), c.candidates[0].key);
     a.lastUsed = Date.now() - 10000;
     b.lastUsed = Date.now() - 5000;
+    // The evict guard keeps a just-opened session off the chopping block; this fold is about the
+    // ORDERING among sessions old enough to be eligible, so lift the guard on the two that must
+    // fall. Session c keeps its guard and therefore survives on both counts.
+    a.protectedUntil = 0;
+    b.protectedUntil = 0;
     inst.__test.evictNow();
     assert.ok(!fs.existsSync(path.join(dir, 'unit-a')), 'the least recently used session must be evicted first');
     assert.ok(fs.existsSync(path.join(dir, 'unit-b')), 'an older-but-newer session survives');
