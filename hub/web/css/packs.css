@@ -188,10 +188,18 @@
   opacity: 1; transform: none; background: none; padding: 0 calc(2px * var(--s));
   font-size: var(--t-caption); font-weight: 500; line-height: 1.2;
 }
+/* Round 113: the base nameplate is position:absolute, and this block only ever moved it - it never
+   released it. An absolute child with top:auto sits at its static position, so on a shelf the caption
+   hung out of the card box and on a wrapped grid it landed between plates, clipping against the row
+   above. Below mode wants the name in the card's own flow: art, then name, then the resume line -
+   three honest lines stacked, none floating over another. */
 :root[data-card="below"] :is(.cards, .search .grid) .card > .ctitle {
+  position: static;
   display: block;
   top: auto;
   bottom: auto;
+  left: auto;
+  right: auto;
   margin-top: calc(8px * var(--s));
   max-height: 2.5em;
   overflow: hidden;
@@ -200,6 +208,13 @@
 :root[data-card="below"] .cards .card .art.has-logo + .ctitle { display: block; opacity: 1; }
 :root[data-card="below"] .cards .card.foc .ctitle { font-weight: 600; }
 :root[data-card="below"] .cards .card .art .clogo { left: calc(16px * var(--s)); right: calc(16px * var(--s)); bottom: calc(14px * var(--s)); }
+/* Round 111: beneath the art there is no scrim to sit on. The resume strip was authored absolute at the
+   card's bottom edge with its own gradient, which in caption-below mode floats it across the nameplate -
+   the phone audit caught the minutes bleeding through the title. Here it joins the caption band as one
+   more honest line: static, unpainted, under the name it belongs to. */
+:root[data-card="below"] :is(.cards, .search .grid) .card .now {
+  position: static; background: none; padding: calc(6px * var(--s)) calc(2px * var(--s)) 0;
+}
 
 /* The television's hero is a plate, not a wall: the art is inset by the page's own gutter, carries the
    same corner radius as every card below it, and the copy sits inside the plate rather than over a

@@ -1279,9 +1279,12 @@
     transform: none;
   }
 
+  /* Round 113: the +40 px row gap existed because the below-mode caption floated outside the card box.
+     The name now rides in the card's own flow (packs.css), so the wall only owes its neighbours their
+     own gap plus a breath - not a second, invisible caption band. */
   :root[data-card="below"] .search .grid {
-    row-gap: calc(var(--m-gap) + 40px);
-    padding-bottom: 40px;
+    row-gap: calc(var(--m-gap) + 6px);
+    padding-bottom: 16px;
   }
 
   :root[data-card="below"] .search .grid .card .art.has-logo + .ctitle {
