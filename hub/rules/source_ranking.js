@@ -649,6 +649,21 @@ module.exports = {
               + ' - every link on that host is in the same cold water');
           }
         }
+        // 9b2. Round 98: the same lesson for a host that never refuses - it just stops answering. A
+        // signed-link addon keeps minting fresh URLs while its data plane times out every range GET, and
+        // deadHost only hears status refusals, so such a host stayed in favour and got offered copy after
+        // copy while every listing looked healthy. Repeated chunk timeouts are a fact about the host too,
+        // so copies riding it sit down with the rest until bytes prove otherwise.
+        if (status !== 'down' && /^https?:\/\//i.test(String(s.url || ''))) {
+          const sick = readahead.dataSickFor(s.url);
+          if (sick) {
+            score += W.probeDead;
+            status = 'down';
+            why.push('measured just now: another copy on ' + String(s.url).split('/')[2]
+              + ' timed out ' + sick.fails + ' times when the hub asked it for bytes'
+              + ' - every link on that host is in the same cold water');
+          }
+        }
         // 9c. What THIS press already watched this exact copy do (wave 312). The play walk writes a
         // fresh-fail memo into the readahead when it measures zero bytes or a rate under the file's own
         // need; the memo expires on its own, so this demotes without retiring: the copy just proved

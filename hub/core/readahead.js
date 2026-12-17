@@ -655,6 +655,9 @@ class Copy {
       log('READAHEAD CHUNK FAIL', this.tag(), 'range=' + ent.start + '-' + ent.end, 'why=' + why,
         'fails=' + this.chunkFails, 'heldMB=' + Math.round(this.held() / MB));
     }
+    // Round 98: the failure is a fact about the HOST too - every copy riding a host that times out on
+    // bytes deserves to sit with that fact, not be re-offered as though freshly measured.
+    noteDataFail(this.url);
     this.wake();
   }
 
@@ -670,6 +673,10 @@ class Copy {
   append(buf) {
     if (!buf || !buf.length) return;
     this.everBytes = true;
+    // Round 98: bytes arriving pay down the host's failure count instead of erasing it outright - a
+    // host that answers one chunk in ten is still mostly dry, and only a steady pour climbs back into
+    // favour at once.
+    noteDataOk(this.url);
     // Bytes after a short close: the reader reopened and the host is answering again, so neither the
     // shortfall nor its counter is the current truth about this copy.
     if (this.shortEnd) { this.shortEnd = false; this.shortReads = 0; this.error = null; }
@@ -1025,6 +1032,41 @@ function deadHostFor(who) {
   const s = deadHost.get(h);
   if (!s) return null;
   if (s.until < Date.now()) { deadHost.delete(h); return null; }
+  return s;
+}
+
+/* Round 98: the sibling of deadHost for a host that never refuses - it just stops answering. A
+   signed-link addon keeps minting fresh URLs happily while its data plane times out every range GET;
+   deadHost only hears status refusals, so such a host stays in favour and gets offered copy after copy
+   (measured live: twenty-eight available copies on one workers.dev host, every range ETIMEDOUT while
+   every listing stayed fine). Chunk failures are counted per host here; a host that fails enough reads
+   in a row sits sick for a few minutes, and any byte arriving from it clears the count again. */
+const SICK_FAILS = 6;
+const sickHost = new Map(); // host -> { fails, until }
+function noteDataFail(who) {
+  const h = hostOf(who);
+  if (!h) return;
+  const s = sickHost.get(h) || { fails: 0, until: 0 };
+  s.fails++;
+  s.until = Date.now() + (s.fails >= SICK_FAILS ? 180000 : 60000);
+  sickHost.set(h, s);
+  if (s.fails === SICK_FAILS) {
+    log('READAHEAD HOST SICK', 'host=' + h, 'fails=' + s.fails,
+      '- seating every copy below it out of favour for three minutes');
+  }
+}
+function noteDataOk(who) {
+  const h = hostOf(who);
+  if (!h) return;
+  const s = sickHost.get(h);
+  if (s && s.fails) { s.fails = Math.max(0, s.fails - 3); sickHost.set(h, s); }
+}
+function dataSickFor(who) {
+  const h = hostOf(who);
+  if (!h) return null;
+  const s = sickHost.get(h);
+  if (!s || s.fails < SICK_FAILS) return null;
+  if (s.until < Date.now()) { sickHost.delete(h); return null; }
   return s;
 }
 
@@ -2160,6 +2202,7 @@ async function cushionUrl(url, headers, opts = {}) {
 module.exports = {
   cfg, acquire, get, drop, dropSiblings, noteNeed, isSlow, clearSlow, keyOf, slowFor, clearSlowFor,
   markDeadHost, deadHostFor, noteFreshFail, freshFailFor, clearFreshFailFor, originRefusal, noBytesFor,
+  dataSickFor, noteDataFail, noteDataOk,
   sustain, preBuffer, prime, serve, status, wrapInput, parseWho, setSelfOrigin, engineUrlOf, live,
   statsFor, cushionUrl,
 };
