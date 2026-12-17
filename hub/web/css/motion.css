@@ -1,28 +1,122 @@
 /* ==========================================================================
    motion.css — the interface answers touch with movement.
-   One house style for every spring in the app: overshoot on arrival, settle on
-   departure, and a single switch that lets a viewer who asked for less motion
-   get all of it instantly. Nothing here changes what a control does; it only
-   makes the change felt.
+   Contract: docs/MOTION-SPEC.md. Tokens (--motion-*, --ease-*) live in :root in
+   app.css; packs may override durations, never geometry. Everything here is
+   transform + opacity (plus a bounded backdrop blur on modal scrims only), so a
+   shelf of cards never pays for layout or paint. One reduced-motion gate at the
+   bottom collapses all of it to stillness without erasing state feedback.
    ========================================================================== */
 
-:root {
-  /* Arrival overshoots past its resting size and settles back — the spring a
-     finger expects from physical things. Departure does not overshoot; leaving
-     fast and quiet reads as responsiveness, not as bounce. */
-  --mo-spring: cubic-bezier(.34, 1.56, .64, 1);
-  --mo-out: cubic-bezier(.22, 1, .36, 1);
-  --mo-press: cubic-bezier(.4, 0, .2, 1);
-  --mo-enter-ms: 260ms;
-  --mo-lift-ms: 170ms;
-  --mo-pop-ms: 220ms;
-  --mo-lift: -6px;
-  --mo-grow: 1.035;
+/* ---- screen transitions: cross-fade at --screen-ms, 8px slide at --motion-slow ----
+   The exit runs at --screen-ms because app.js lifts the outgoing screen off the stage
+   220ms after the route lands; a slower exit would be cut mid-fade. */
+.screen {
+  animation: mo-fade var(--screen-ms) var(--ease-arrive) both,
+             mo-slide var(--motion-slow) var(--ease-arrive) both;
+}
+@keyframes mo-fade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes mo-slide { from { transform: translateY(8px); } to { transform: none; } }
+.screen.exiting {
+  animation: mo-fade var(--screen-ms) var(--ease-exit) reverse both,
+             mo-slide var(--screen-ms) var(--ease-exit) reverse both;
 }
 
-/* A viewer who prefers reduced motion is not asked to watch anything travel.
-   Every animation and transition in the app collapses to an instant state flip;
-   the layout and the colour work stay exactly the same. */
+/* ---- home rails entrance: fade-up, capped at 12 items / 360ms ----
+   The ceiling keeps a long shelf from finishing its entrance after the viewer's
+   hand has already moved on. Only the first --stagger-cap cards animate. */
+.cards .card {
+  animation: mo-rise var(--card-in-ms) var(--ease-arrive) backwards;
+  animation-delay: calc(min(var(--i, 0), var(--stagger-cap) - 1) * var(--stagger));
+}
+@keyframes mo-rise {
+  from { opacity: 0; transform: translateY(14px); }
+  to   { opacity: 1; transform: none; }
+}
+.rail > * {
+  animation: mo-rise var(--card-in-ms) var(--ease-arrive) backwards;
+  animation-delay: calc(min(var(--i, 0), var(--stagger-cap) - 1) * var(--stagger));
+}
+
+/* ---- card focus and hover: the CHILD surface carries the motion ----
+   The hovered/focused element itself never moves, so it cannot slide out from
+   under the pointer; the art inside it lifts a touch and gains an interaction
+   shadow. The drawn focus ring for .foc still glows on the card. */
+.card .art, .tile .art {
+  transition: transform var(--motion-fast) var(--ease-arrive),
+              box-shadow var(--motion-fast) var(--ease-arrive);
+}
+@media (hover: hover) and (pointer: fine) {
+  .card:hover .art, .tile:hover .art {
+    transform: translateY(-3px) scale(1.03);
+    box-shadow: 0 14px 34px rgb(0 0 0 / .45);
+  }
+}
+.card.foc .art, .tile.foc .art {
+  transform: translateY(-3px) scale(1.03);
+  box-shadow: 0 14px 34px rgb(0 0 0 / .45);
+}
+/* The focus ring glows on over --focus-ms. The ring and the focus scale stay exactly
+   as app.css and the packs set them; motion.css only adds the glow timing. */
+.card {
+  transition: transform var(--focus-ms) var(--ease-arrive),
+              opacity 160ms ease-out,
+              box-shadow var(--focus-ms) var(--ease-arrive);
+}
+
+/* ---- presses are felt, not guessed ---- */
+.btn:active, .chip:active, button:active {
+  transform: scale(.96);
+  transition-duration: var(--motion-instant);
+  transition-timing-function: var(--ease-exit);
+}
+
+/* ---- modal and sheet: backdrop blur fades, panel springs in, exits fast ---- */
+.modal {
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  animation: mo-scrim var(--motion-fast) var(--ease-arrive) both;
+}
+@keyframes mo-scrim { from { opacity: 0; } to { opacity: 1; } }
+.modal .mbox {
+  transform-origin: center;
+  animation: mo-panel var(--motion-slow) var(--ease-spring) both;
+}
+@keyframes mo-panel {
+  from { opacity: 0; transform: scale(.96) translateY(10px); }
+  to   { opacity: 1; transform: none; }
+}
+.modal.out {
+  pointer-events: none;
+  animation: mo-scrim-out var(--motion-fast) var(--ease-exit) both;
+}
+.modal.out .mbox { animation: mo-panel-out var(--motion-fast) var(--ease-exit) both; }
+@keyframes mo-scrim-out { from { opacity: 1; } to { opacity: 0; } }
+@keyframes mo-panel-out {
+  from { opacity: 1; transform: none; }
+  to   { opacity: 0; transform: scale(.96); }
+}
+
+/* ---- toasts: slide and fade in at --motion-med, out at --motion-fast ---- */
+.toast { animation: mo-toast-in var(--motion-med) var(--ease-arrive) both; }
+@keyframes mo-toast-in {
+  from { opacity: 0; transform: translateY(10px); }
+  to   { opacity: 1; transform: none; }
+}
+.toast.out { animation: mo-toast-out var(--motion-fast) var(--ease-exit) both; }
+@keyframes mo-toast-out {
+  from { opacity: 1; transform: none; }
+  to   { opacity: 0; transform: translateY(6px); }
+}
+
+/* ---- phone tier halves the stagger cap to six items ---- */
+@media (max-width: 620px) {
+  :root { --stagger-cap: 6; }
+}
+
+/* ---- reduced motion: collapse movement to stillness, keep the state ----
+   Every transform and travel becomes instant; colour, opacity and layout state
+   still change so the feedback survives. The focal morph swaps to a 120ms
+   opacity cross-fade in js/motion.js. */
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 1ms !important;
@@ -31,87 +125,8 @@
     transition-delay: 0ms !important;
     scroll-behavior: auto !important;
   }
-}
-
-/* ---- entrance: screens and their rails arrive as one composed gesture ---- */
-.screen {
-  animation: mo-fade var(--mo-enter-ms) var(--mo-out) both;
-}
-@keyframes mo-fade {
-  from { opacity: 0; transform: translateY(10px); }
-  to { opacity: 1; transform: none; }
-}
-
-/* Rails rise card by card. The stagger is capped at twelve beats so a long row
-   never finishes entering after the viewer's hand has already moved on. */
-.rail > *:nth-child(1) { animation-delay: 0ms; }
-.rail > *:nth-child(2) { animation-delay: 30ms; }
-.rail > *:nth-child(3) { animation-delay: 60ms; }
-.rail > *:nth-child(4) { animation-delay: 90ms; }
-.rail > *:nth-child(5) { animation-delay: 120ms; }
-.rail > *:nth-child(6) { animation-delay: 150ms; }
-.rail > *:nth-child(7) { animation-delay: 180ms; }
-.rail > *:nth-child(8) { animation-delay: 210ms; }
-.rail > *:nth-child(9) { animation-delay: 240ms; }
-.rail > *:nth-child(10) { animation-delay: 270ms; }
-.rail > *:nth-child(11) { animation-delay: 300ms; }
-.rail > *:nth-child(n + 12) { animation-delay: 330ms; }
-.rail > * {
-  animation: mo-rise 320ms var(--mo-spring) both;
-}
-@keyframes mo-rise {
-  from { opacity: 0; transform: translateY(18px) scale(.94); }
-  to { opacity: 1; transform: none; }
-}
-
-/* ---- the focused card leans toward the viewer ---- */
-.card, .tile {
-  transition: transform var(--mo-lift-ms) var(--mo-out), box-shadow var(--mo-lift-ms) var(--mo-out);
-  will-change: transform;
-}
-.card.foc, .tile.foc {
-  transform: translateY(var(--mo-lift)) scale(var(--mo-grow));
-  box-shadow: 0 18px 40px rgb(0 0 0 / .42), 0 0 0 calc(2px * var(--s)) var(--focus-color, var(--brand));
-  z-index: 2;
-}
-/* A finger leaves its :hover behind on the card it last pressed, so the lift and the ring stayed
-   lit long after the tap had travelled on — the screen looked stuck on one card. The hover half
-   belongs to the only input that can hover without holding it: a fine pointer. The drawn ring for
-   the focused card (.foc) is untouched, so every device still sees where it is. */
-@media (hover: hover) and (pointer: fine) {
-  .card:hover, .tile:hover {
-    transform: translateY(var(--mo-lift)) scale(var(--mo-grow));
-    box-shadow: 0 18px 40px rgb(0 0 0 / .42), 0 0 0 calc(2px * var(--s)) var(--focus-color, var(--brand));
-    z-index: 2;
+  .card .art, .tile .art, .card:hover .art, .tile:hover .art,
+  .card.foc .art, .tile.foc .art {
+    transform: none !important;
   }
-}
-/* The lift must not fight the entrance spring: once a card is focused the
-   transition owns it, so the entrance animation is released early. */
-.card.foc, .tile.foc { animation: none; }
-
-/* ---- presses are felt, not guessed ---- */
-.btn:active, .chip:active, button:active {
-  transform: scale(.96);
-  transition-duration: 70ms;
-  transition-timing-function: var(--mo-press);
-}
-
-/* ---- dialogs arrive as one object, not as a flash ---- */
-.modal .mbox {
-  animation: mo-pop var(--mo-pop-ms) var(--mo-spring) both;
-  transform-origin: center;
-}
-@keyframes mo-pop {
-  from { opacity: 0; transform: scale(.9) translateY(14px); }
-  to { opacity: 1; transform: none; }
-}
-
-/* ---- the player's invitations pop into place ---- */
-.ply-start, .ply-chip {
-  animation: mo-pop var(--mo-pop-ms) var(--mo-spring) both;
-}
-
-/* ---- scrolling keeps its momentum honest ---- */
-.rail, .scroller {
-  scroll-behavior: smooth;
 }

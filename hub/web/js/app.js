@@ -11,7 +11,7 @@
 
 import { api, apiBase, setApiBase } from '/ui/js/api.js';
 import { hubBuild, buildLabel } from '/ui/js/build.js';
-import { el, byId, clear, layer, toast } from '/ui/js/dom.js';
+import { el, byId, clear, layer, toast, prefersReducedMotion } from '/ui/js/dom.js';
 import * as focus from '/ui/js/focus.js';
 import { initInput, pushHandler, popHandler, setDigitSink,
   setTypingTarget, currentTypingTarget } from '/ui/js/input.js';
@@ -719,7 +719,18 @@ function closeTopModal() {
   popHandler(entry.handler);
   setDigitSink(null);
   focus.popScope();
-  if (entry.node.parentNode) entry.node.parentNode.removeChild(entry.node);
+  // The panel leaves the way it came: the scrim and the sheet fall away over --motion-fast. The stack
+  // entry is popped immediately so focus and key handling never wait on the animation; only the node's
+  // removal is deferred, and it can no longer take a pointer or a ring while it fades.
+  if (entry.node.parentNode) {
+    const node = entry.node;
+    if (prefersReducedMotion()) {
+      node.parentNode.removeChild(node);
+    } else {
+      node.classList.add('out');
+      setTimeout(() => { if (node.parentNode) node.parentNode.removeChild(node); }, 180);
+    }
+  }
   ((window.__modals || (window.__modals = []))).push({ a: 'close', t: Date.now(), n: modals.length });
   /* Give the ring back to whoever opened the dialog while they can still take it: popScope drops a
      ring that no longer sits under the new scope, and without this the viewer loses their place

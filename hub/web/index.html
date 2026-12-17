@@ -82,6 +82,12 @@
     <div class="boot-note">Connecting to your hub…</div>
   </div>
 
+  <!-- Vendored GSAP (Standard License since v3.13). Local files only - the hub
+       is a LAN box and the UI never phones home. Classic scripts, so the globals
+       are in place before the module entry runs. -->
+  <script src="/ui/vendor/gsap.min.js"></script>
+  <script src="/ui/vendor/Flip.min.js"></script>
   <script type="module" src="/ui/js/app.js"></script>
+  <script type="module" src="/ui/js/motion.js"></script>
 </body>
 </html>

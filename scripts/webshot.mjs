@@ -120,6 +120,14 @@ if (TOUCH) {
   });
   console.log('touch emulation on:', W + 'x' + H);
 }
+
+if (argv.includes('--reduced')) {
+  // The reduced-motion frame has to be a real emulated media state: prefers-reduced-motion is a media
+  // feature that both the CSS gate and the motion module read, and page JS alone cannot lie to a
+  // media query. Send it through CDP the same way the touch block sends pointer/hover.
+  await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+  console.log('reduced motion emulated');
+}
 await sleep(Number(opt('boot', 4000)));
 
 for (const step of steps) {
