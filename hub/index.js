@@ -8653,6 +8653,18 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
       out.audioMissingName = ranking.LANG_NAMES[prefAudio[0]] || prefAudio[0];
     }
   }
+  // Round 109: the cushion already knows when its host keeps refusing bytes - six reads in a row sit it
+  // sick for three minutes. A viewer watching that copy deserves the fact on the answer itself, so the
+  // screen can narrate the stall before it happens instead of letting silence look like their own fault.
+  try {
+    const sickWho = String(out.originUrl || out.url || '');
+    const sick = readahead.dataSickFor(sickWho);
+    if (sick) out.strain = {
+      host: new URL(sickWho).host,
+      fails: sick.fails,
+      untilMs: Math.max(0, sick.until - Date.now()),
+    };
+  } catch (e) { /* a strain note is never worth failing a press over */ }
   if (out.mode === 'gateway') rememberEpisodeSource(identity, ep, source, out.torrent);
   return { status: 200, body: out };
 }

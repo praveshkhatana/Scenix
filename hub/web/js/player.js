@@ -1363,6 +1363,13 @@ export function createPlayer() {
       c.target = target;
       // A seated copy ends the forgive chain: the next failure of THIS playback earns its own re-ask.
       c.forgiven = false;
+      // Round 109: when the hub says the seated copy lives on a host that keeps refusing bytes, say so
+      // here in the status line - a stall about to happen is more forgivable than one that just did.
+      if (target.strain && target.strain.host) {
+        bus.emit('note', {
+          text: `The copy we seated lives on ${target.strain.host}, which has refused bytes ${target.strain.fails} times in a row - expect stalls; Quality lists the others.`,
+        });
+      }
       if (target.alternatives || target.sources) c.setSources(target.alternatives || target.sources);
       const pickedKey = copyKey(target.picked);
       if (pickedKey && !c.tried.includes(pickedKey)) c.tried.push(pickedKey);
