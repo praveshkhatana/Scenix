@@ -100,6 +100,9 @@ export function posterImg(src, alt, cls, maxW = 500) {
   const img = el('img', { alt: alt || '', loading: 'lazy', decoding: 'async', class: cls || '' });
   src = imageUrl(src, maxW);
   if (src) {
+    // The tile asks for one quiet moment of "still arriving" and owns that flag itself: a picture that
+    // decoded leaves it behind, and the skeleton over the placeholder knows when to stop waiting.
+    img.addEventListener('load', () => { img.dataset.loaded = '1'; }, { once: true });
     // One quiet retry before giving the tile up: a thumb route that met a stalled CDN or a restarted hub
     // answers on the second ask, and dropping the picture forever taught viewers that the grid was empty.
     img.addEventListener('error', () => {

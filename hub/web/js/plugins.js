@@ -41,7 +41,20 @@ export function rowFor(row) {
 
 /** A picture that can be missing without taking a row down with it. */
 function art(img, src, alt) {
-  if (img && src) img.appendChild(posterImg(src, alt));
+  if (img && src) {
+    const pi = posterImg(src, alt);
+    img.appendChild(pi);
+    // While those bytes cross the hub a tile is an empty gradient, indistinguishable from a title the
+    // library simply has no art for. The pending mark says "arriving" until the picture lands or the
+    // last retry fails and the placeholder is all there will ever be.
+    if (!(pi.complete && pi.naturalWidth)) {
+      img.classList.add('pending');
+      pi.addEventListener('load', () => img.classList.remove('pending'), { once: true });
+      pi.addEventListener('error', () => { if (!pi.isConnected) img.classList.remove('pending'); });
+    } else {
+      img.classList.remove('pending');
+    }
+  }
   return img;
 }
 

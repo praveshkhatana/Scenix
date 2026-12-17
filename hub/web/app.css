@@ -595,6 +595,19 @@ html { caret-color: var(--ink); }
   border: 1px solid var(--border);
 }
 .card .art img { width: 100%; height: 100%; object-fit: cover; }
+/* A tile whose picture is still crossing the hub sweeps one soft band of light so the empty gradient
+   reads as "arriving" instead of "the library has no art for this". js/plugins.js drops the mark when
+   the bytes land or the last retry fails. */
+.card .art.pending::after {
+  content: ''; position: absolute; inset: 0; pointer-events: none;
+  background: linear-gradient(100deg, transparent 20%, rgba(255, 255, 255, .07) 50%, transparent 80%);
+  transform: translateX(-100%);
+  animation: artSweep 1.6s ease-in-out infinite;
+}
+@keyframes artSweep { to { transform: translateX(100%); } }
+@media (prefers-reduced-motion: reduce) {
+  .card .art.pending::after { animation: none; transform: none; opacity: .5; }
+}
 .card .cap {
   position: absolute; top: 100%; left: 0; right: 0; margin-top: var(--caption-gap);
   font-size: var(--t-caption); color: var(--ink1); line-height: 1.25;
