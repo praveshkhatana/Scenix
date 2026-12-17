@@ -1,0 +1,225 @@
+#!/usr/bin/env node
+/*
+ * scripts/webshot.mjs — drive a real headless browser against the hub and save pixels.
+ *
+ * The web client had never been verified with eyes because no browser tool was believed to exist; the
+ * machine ships Edge/Chrome, and Node ships a WebSocket client, so a DevTools session needs no packages.
+ * Usage:
+ *   node scripts/webshot.mjs <url> --out shot.png [--w 1920] [--h 1080]
+ *        [--step "wait:1500"] [--step "eval:document.querySelector('.x').click()"]
+ *        [--step "shot:other.png"] [--step "text:selector"] [--touch]
+ * Every --step runs in order after load; `wait:` sleeps, `eval:` runs JS in the page, `shot:` saves a
+ * PNG of the current frame, `text:` prints an element's textContent for assertions without screenshots,
+ * and `size:` re-measures the viewport mid-run so one playback session can audit many widths.
+ * `throttle:<kbps>,<latencyMs>` (or `throttle:off`) then lies about the network at the CDP layer -
+ * throughput and latency reach every media fetch the way a weak real connection would, while the UI keeps
+ * running so whatever stall card appears is the one a viewer actually gets.
+ * `--stepfile <path>` reads the same steps from a file, one per line, blank and #-comment lines skipped:
+ * quoting a long JS body through the shell loses quotes no escape survives, and this path never touches it.
+ * `--touch` turns the run into a phone: mobile device metrics, touch events, and coarse/no-hover media
+ * features, so the touch layout passes that gate on (pointer: coarse) actually execute.
+ */
+import { spawn } from 'node:child_process';
+import { writeFileSync, existsSync, readFileSync } from 'node:fs';
+
+// Forward slashes throughout: Windows resolves them everywhere, and a string literal cannot lose a
+// separator to an invalid escape sequence on the way here.
+const EDGE_CANDIDATES = [
+  'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
+  'C:/Program Files/Microsoft/Edge/Application/msedge.exe',
+  process.env.BROWSER_BIN || '',
+].filter(Boolean);
+const CHROME_CANDIDATES = ['C:/Program Files/Google/Chrome/Application/chrome.exe'];
+// No existence gate: a wrong guess surfaces as a spawn error with the path in it, which is louder and
+// truer than a boolean we have already been fooled by once through two layers of shell escaping.
+const browser = process.env.BROWSER_BIN || EDGE_CANDIDATES[0];
+
+const argv = process.argv.slice(2);
+const url = argv[0];
+const opt = (name, fallback) => {
+  const i = argv.indexOf('--' + name);
+  return i >= 0 && argv[i + 1] ? argv[i + 1] : fallback;
+};
+const OUT = opt('out', 'webshot.png');
+const W = Number(opt('w', 1920));
+const H = Number(opt('h', 1080));
+// One --step flag per action: JavaScript bodies contain semicolons, so splitting a flag on ';' would
+// saw every expression into invalid fragments. Repeated flags are the atomic unit here.
+const steps = argv.filter((_, i) => i > 0 && argv[i - 1] === '--step').filter(Boolean);
+// A shell between here and the browser eats quotes in ways no escaping survives twice: a step FILE with
+// one action per line bypasses that entirely, so scenario JS stays exactly as written in the repo.
+{
+  const fi = argv.indexOf('--stepfile');
+  if (fi !== -1 && argv[fi + 1]) {
+    for (const line of readFileSync(argv[fi + 1], 'utf8').split(/\r?\n/)) {
+      const s = line.trim();
+      if (s && !s.startsWith('#')) steps.push(s);
+    }
+  }
+}
+const PORT = Number(opt('port', 9223));
+const TOUCH = argv.includes('--touch');
+
+const child = spawn(browser, [
+  '--headless=new', '--disable-gpu', '--hide-scrollbars',
+  `--remote-debugging-port=${PORT}`, `--window-size=${W},${H}`,
+  '--no-first-run', '--no-default-browser-check', '--user-data-dir=' + process.env.TEMP + '/webshot-profile',
+  url,
+], { stdio: 'ignore' });
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function target() {
+  for (let i = 0; i < 40; i++) {
+    try {
+      const res = await fetch(`http://127.0.0.1:${PORT}/json/list`);
+      const list = await res.json();
+      const page = list.find((t) => t.type === 'page' && t.webSocketDebuggerUrl);
+      if (page) return page;
+    } catch (e) { /* not up yet */ }
+    await sleep(500);
+  }
+  throw new Error('no debuggable page appeared');
+}
+
+const t = await target();
+const ws = new WebSocket(t.webSocketDebuggerUrl);
+await new Promise((res, rej) => { ws.onopen = res; ws.onerror = rej; });
+
+let id = 0;
+const pending = new Map();
+ws.onmessage = (ev) => {
+  const msg = JSON.parse(ev.data);
+  if (msg.id && pending.has(msg.id)) { pending.get(msg.id)(msg); pending.delete(msg.id); }
+};
+const send = (method, params = {}) => new Promise((res) => {
+  const mid = ++id;
+  pending.set(mid, res);
+  ws.send(JSON.stringify({ id: mid, method, params }));
+});
+
+await send('Page.enable');
+await send('Runtime.enable');
+if (TOUCH) {
+  // A phone run has to look like one at every layer the page reads: mobile layout metrics so vw units and
+  // the viewport meta behave, touch events so ontouchstart and tap handlers exist, and emulated media
+  // features because CSS gates whole passes on (pointer: coarse) and (hover: none) - JS alone cannot lie
+  // to a media query.
+  await send('Emulation.setDeviceMetricsOverride', { width: W, height: H, deviceScaleFactor: 1, mobile: true });
+  await send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
+  // No setEmitTouchEventsForMouse: with headless --disable-gpu the mouse-to-touch conversion waits on a
+  // frame that never arrives and a dispatched press deadlocks the whole run. Touch emulation alone already
+  // makes ontouchstart real, and the emulated media features below carry the CSS half of being a phone.
+  await send('Emulation.setEmulatedMedia', {
+    features: [
+      { name: 'pointer', value: 'coarse' },
+      { name: 'any-pointer', value: 'coarse' },
+      { name: 'hover', value: 'none' },
+      { name: 'any-hover', value: 'none' },
+    ],
+  });
+  console.log('touch emulation on:', W + 'x' + H);
+}
+await sleep(Number(opt('boot', 4000)));
+
+for (const step of steps) {
+  const kind = step.slice(0, step.indexOf(':'));
+  const arg = step.slice(step.indexOf(':') + 1);
+  if (kind === 'wait') await sleep(Number(arg));
+  else if (kind === 'size') {
+    // A layout audit needs one session across many viewports: restarting the browser per width loses the
+    // playback state every measurement depends on, and relaunching re-buffers the whole film each time.
+    const [w2, h2] = arg.split('x').map(Number);
+    await send('Emulation.setDeviceMetricsOverride', { width: w2, height: h2, deviceScaleFactor: 1, mobile: TOUCH });
+    await sleep(400);
+    console.log('resized to', w2 + 'x' + h2);
+  } else if (kind === 'throttle') {
+    // A stall that never reproduces is a rumour: throughput and latency set here travel through the real
+    // network stack, so segment fetches starve exactly as they would on a weak connection, while the page
+    // itself keeps painting - the card a viewer gets is the card measured here.
+    if (arg === 'off') {
+      await send('Network.enable');
+      await send('Network.emulateNetworkConditions', { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
+      console.log('throttle off');
+    } else {
+      const [kbps, lat] = arg.split(',').map(Number);
+      await send('Network.enable');
+      await send('Network.emulateNetworkConditions', {
+        offline: false,
+        latency: lat || 0,
+        downloadThroughput: Math.max(1, Math.round((kbps * 1024) / 8)),
+        uploadThroughput: Math.max(1, Math.round((kbps * 1024) / 32)),
+        connectionType: 'cellular4g',
+      });
+      console.log('throttled to', kbps + 'kbps,', (lat || 0) + 'ms latency');
+    }
+  } else if (kind === 'eval') {
+    const r = await send('Runtime.evaluate', { expression: arg, returnByValue: true, awaitPromise: true });
+    // A thrown page expression arrives as exceptionDetails, not error: without printing it here every
+    // broken probe reads as a quiet null and burns a run guessing at selectors.
+    const exc = r.exceptionDetails
+      ? ((r.exceptionDetails.exception && r.exceptionDetails.exception.description) || r.exceptionDetails.text)
+      : null;
+    const val = r.result && r.result.result ? r.result.result.value : undefined;
+    console.log('eval:', String(JSON.stringify(val !== undefined ? val : (exc || r.error || null))).slice(0, 4000));
+  } else if (kind === 'text') {
+    const r = await send('Runtime.evaluate', {
+      expression: `(() => { const n = document.querySelector(${JSON.stringify(arg)}); return n ? n.textContent.trim().slice(0, 400) : null; })()`,
+      returnByValue: true,
+    });
+    console.log('text:', JSON.stringify(r.result && r.result.result && r.result.result.value));
+  } else if (kind === 'mouse') {
+    // Input.dispatchMouseEvent exists without enabling the domain; move+press types are enough for hover.
+    // An argument starting with "$(" is a page-side expression returning [x, y], so scenarios can aim at
+    // live elements instead of hardcoded pixels.
+    let x; let y;
+    // 'js:' marker instead of '$(': the shell that hands us arguments treats "$(" as its own subexpression.
+    if (arg.startsWith('js:')) {
+      const r = await send('Runtime.evaluate', { expression: arg.slice(3), returnByValue: true });
+      const v = r.result && r.result.result ? r.result.result.value : undefined;
+      if (!Array.isArray(v)) {
+        const exc = r.exceptionDetails
+          ? ((r.exceptionDetails.exception && r.exceptionDetails.exception.description) || r.exceptionDetails.text) : null;
+        console.log('mouse target failed:', JSON.stringify(v !== undefined ? v : (exc || r.error || null)));
+        continue;
+      }
+      [x, y] = v;
+    } else {
+      [x, y] = arg.split(',').map(Number);
+    }
+    await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
+    console.log('moved to', Math.round(x), Math.round(y));
+  } else if (kind === 'click') {
+    // mouse: alone only hovers, which is not a gesture: PiP, autoplay-unlock and every click handler stay
+    // asleep under a bare move. This step presses and releases at the same point so a scenario can hand a
+    // real trusted click to the page, the way a viewer's finger would.
+    let x; let y;
+    if (arg.startsWith('js:')) {
+      const r = await send('Runtime.evaluate', { expression: arg.slice(3), returnByValue: true });
+      const v = r.result && r.result.result ? r.result.result.value : undefined;
+      if (!Array.isArray(v)) {
+        const exc = r.exceptionDetails
+          ? ((r.exceptionDetails.exception && r.exceptionDetails.exception.description) || r.exceptionDetails.text) : null;
+        console.log('click target failed:', JSON.stringify(v !== undefined ? v : (exc || r.error || null)));
+        continue;
+      }
+      [x, y] = v;
+    } else {
+      [x, y] = arg.split(',').map(Number);
+    }
+    await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
+    await send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', buttons: 1, clickCount: 1 });
+    await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', buttons: 0, clickCount: 1 });
+    console.log('clicked at', Math.round(x), Math.round(y));
+  } else if (kind === 'shot') {
+    const r = await send('Page.captureScreenshot', { format: 'png' });
+    if (r.result && r.result.data) { writeFileSync(arg, Buffer.from(r.result.data, 'base64')); console.log('saved', arg); }
+    else console.log('shot failed:', JSON.stringify(r.error || null));
+  }
+}
+const fin = await send('Page.captureScreenshot', { format: 'png' });
+if (fin.result && fin.result.data) { writeFileSync(OUT, Buffer.from(fin.result.data, 'base64')); console.log('saved', OUT); }
+else console.log('final shot failed:', JSON.stringify(fin.error || null));
+ws.close();
+child.kill();
+process.exit(0);
