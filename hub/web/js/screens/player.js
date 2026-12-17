@@ -2353,6 +2353,14 @@ export function screen(ctx, identity) {
     if (verdicts.length > 3) {
       box.appendChild(el('div', { class: 'why', text: `· and ${verdicts.length - 3} more this hub tried` }));
     }
+    /* The hub's own sentence for why the press found nothing rides with the refusal. Showing it beside the
+       per-source verdicts turns three dead ends into one explained outage; skipped whenever the headline
+       message or a verdict already carries the same words. */
+    const hubWhy = String((e && e.detail) || '').trim();
+    const hubMsg = String((e && e.message) || '').trim();
+    if (hubWhy && hubWhy !== hubMsg && !verdicts.some((v) => v.includes(hubWhy))) {
+      box.appendChild(el('div', { class: 'why', text: `· ${hubWhy}` }));
+    }
     /* Round 58: the carrier census rides under the verdicts. "This copy would not play" next to a line
        naming the sources that were quiet while the press walked turns a dead end into a diagnosis. */
     const census = e && e.carriersNote ? String(e.carriersNote).trim() : '';

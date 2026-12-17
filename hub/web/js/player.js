@@ -1305,6 +1305,9 @@ export function createPlayer() {
             // Round 58: which sources were quiet while this press failed. A refusal without that census
             // reads as "the app is broken"; with it, the card names the carriers that went dark.
             carriersNote: (e.body && e.body.carriersNote) || '',
+            // The hub's sentence for why the press found nothing travels with the refusal too, so the
+            // blocking card can show one explained outage instead of a pile of dead ends.
+            detail: (e.body && e.body.detail) || '',
             tried,
             waiting,
           });
