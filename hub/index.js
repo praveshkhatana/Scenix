@@ -301,6 +301,8 @@ const PLAY_TOTAL_BUDGET_MS = Number(process.env.PLAY_TOTAL_BUDGET_MS || 8000);
 const PLAY_TORRENT_FALLBACK_MS = 2500;
 const PLAY_HLS_RETRY_MS = 15000;
 const PLAY_HLS_PARALLEL = 4;
+// Round 60: how many seats ahead of the walk get their cushion started in parallel.
+const PLAY_CUSHION_PARALLEL = 5;
 const PLAY_HLS_OPEN_MS = 2600;
 const PLAY_DIRECT_OPEN_MS = 5000;
 const PLAY_DIRECT_PARALLEL = 4;
@@ -5727,6 +5729,111 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
     }
   }
 
+  /* Round 60: cushion pre-warm. A serial walk measures each seat one at a time, so a press against
+     several refused copies pays the SUM of their probe windows - measured live at 8.7 s on imdb:tt0104431 -
+     while the hosts themselves could answer in parallel. Same shape as the HLS opening warm above: mint and
+     cushion the next few seats now, keyed by seat, and let the walk below consume an answer that already
+     landed instead of starting its own socket. Selection semantics do not change: the walk still adopts the
+     first seat that passes in rank order; it no longer waits for the network to discover verdicts the
+     ranking already committed to accepting. One socket per host at most, depth capped, everything else
+     falls through to the original fresh-measure path untouched. */
+  const cushionPrep = new Map();
+  if (process.env.PLAY_PREWARM !== '0' && autoOpening && !explicit
+      && readahead.cfg().direct && kept.type !== 'channel') {
+    const warmedHosts = new Set();
+    for (const [idx, cand] of queue.slice(0, PLAY_CUSHION_PARALLEL + 2).entries()) {
+      if (cushionPrep.size >= PLAY_CUSHION_PARALLEL) break;
+      const addon = addonOf(cand);
+      if (!addon || typeof addon.play !== 'function') continue;
+      const key = seatKey(cand);
+      if (cushionPrep.has(key)) continue;
+      const prep = (async () => {
+        const t = await mintCopy(cand, addon, deadline, true);
+        if (!t || !t.url) {
+          log('PLAY PREWARM MISS', identity, labelOf(cand), 'mint gave no target');
+          return null;
+        }
+        // Torrent seats: the engine's resolve and the sustain window are exactly what the walk pays for
+        // one after another, so both legs start here instead. The resolve and sustain budgets copy the
+        // walk's own formulas for this seat's rank; a swap inside the walk may hand a copy a different
+        // rank later, which only shifts how long a cold metadata wait or a fair-share window is allowed
+        // to run - the bytes measured stay the bytes the press would have measured.
+        if (cand.kind === 'torrent') {
+          const r = await gateway.resolve(
+            { ...cand, url: t.url, infoHash: t.infoHash },
+            { clientOrigin: opts.clientOrigin,
+              budgetMs: episodeMetadataDeadline === null
+                ? Math.max(1200, Math.min(idx === 0 ? 4000 : 2500, deadline - Date.now() - 1200))
+                : Math.max(0, Math.min(episodeMetadataDeadline - Date.now(), deadline - Date.now() - 1200)),
+              want: ep ? { season: ep.season, episode: ep.episode } : null },
+          );
+          if (!r.url) {
+            log('PLAY PREWARM MISS', identity, labelOf(cand), 'engine gave no file (' + (r.reason || '?') + ')');
+            return null;
+          }
+          const needsT = ranking.estimateMbps(
+            Number(r.fileSize) > 0 && (!Number(cand.sizeBytes) || Number(r.fileSize) < Number(cand.sizeBytes))
+              ? { ...cand, sizeBytes: Number(r.fileSize) } : cand, kept);
+          const engBase = String((gateway.status() || {}).engine || '').replace(/\/+$/, '');
+          const buf = readahead.acquire({
+            hash: r.hash, fileId: r.fileId,
+            engineUrl: engBase ? gateway.enginePlayUrl(r.hash, r.fileId) : r.url,
+          });
+          if (!buf) {
+            log('PLAY PREWARM MISS', identity, labelOf(cand), 'readahead held no reader');
+            return null;
+          }
+          readahead.noteNeed({ hash: r.hash, fileId: r.fileId }, needsT);
+          const atT = resumeOffset(
+            { sizeBytes: Number(r.fileSize) || Number(r.sizeBytes) || Number(cand.sizeBytes) || 0 },
+            { durationMs: Number(kept.durationMs) || 0 },
+            opts.positionMs,
+          );
+          const mT = readahead.sustain(buf, {
+            needMbps: needsT,
+            at: atT,
+            budgetMs: Math.max(1000, Math.min(readahead.cfg().sustainMs,
+              idx === 0
+                ? Math.max(0, deadline - Date.now() - 900)
+                : Math.floor(Math.max(0, deadline - Date.now() - 900)
+                  / Math.max(1, queue.length - idx)))),
+          });
+          return { kind: 'torrent', hash: r.hash, fileId: r.fileId, needs: needsT, at: atT, m: mT };
+        }
+        if (t.link === true || t.kind === 'link' || t.kind === 'hls') {
+          log('PLAY PREWARM MISS', identity, labelOf(cand), 'not a plain http copy (' + t.kind + ')');
+          return null;
+        }
+        if (!/^https?:\/\//i.test(String(t.url))) return null;
+        const need = ranking.estimateMbps(cand, kept);
+        const readyOpening = t.opaqueMedia && t.probe && t.probe.seekable && t.probe.rateReliable
+          && t.probe.kbps >= ((need || 1) * speedBar * 1000);
+        if (readyOpening || t.live || cand._noCushion === true) {
+          log('PLAY PREWARM MISS', identity, labelOf(cand), 'opening already proven fast');
+          return null;
+        }
+        const host = String(t.url).split('/')[2] || '';
+        if (warmedHosts.has(host)) {
+          log('PLAY PREWARM MISS', identity, labelOf(cand), 'host already warmed this press');
+          return null;
+        }
+        warmedHosts.add(host);
+        const at = resumeOffset(
+          { sizeBytes: Number(cand.sizeBytes) || Number(t.sizeBytes)
+            || Number(t.probe && t.probe.sizeBytes) || 0 },
+          { durationMs: Number(kept.durationMs) || Number(t.probe && t.probe.durationMs) || 0 },
+          opts.positionMs,
+        );
+        const md = readahead.cushionUrl(t.url, t.headers || {}, {
+          needMbps: need, at, leftMs: deadline - Date.now(),
+        });
+        return { url: t.url, headers: t.headers || {}, need, at, md };
+      })().catch((e) => { log('PLAY PREWARM FAIL', identity, e.message); return null; });
+      cushionPrep.set(key, prep);
+    }
+  }
+  if (cushionPrep.size) log('PLAY PREWARM KICK', identity, 'seats=' + cushionPrep.size);
+
   /**
    * The optional paid resolver, tried before the gateway. It only ever *adds* an answer: disabled, slow
    * or refused and the caller falls through to the code below unchanged. The budget is deliberately
@@ -6146,12 +6253,38 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
             );
           }
         }
-        const cushion = () => readahead.cushionUrl(o.url, o.headers || {}, {
-          needMbps: needDirect,
-          at: resumeAt,
-          leftMs: deadline - Date.now(),
-        });
-        const md = await clock.time('measure', cushion);
+        // Round 60: a pre-warmed cushion replaces a fresh socket whenever this seat's address, cushion
+        // anchor and bitrate need all agree with what the warm started; a warm that has not landed within
+        // the race window loses to the original path rather than stretching the press.
+        const prepHit = cushionPrep.get(seatKey(cand));
+        let warmed = null;
+        if (prepHit) {
+          const giveUp = new Promise((r) => {
+            const t = setTimeout(() => r(null), 1500);
+            if (t.unref) t.unref();
+          });
+          warmed = await Promise.race([prepHit, giveUp]);
+        }
+        let md;
+        if (warmed && warmed.url === o.url && warmed.at === resumeAt && warmed.need === needDirect) {
+          cushionPrep.delete(seatKey(cand));
+          log('PLAY CUSHION PREWARM HIT', identity, labelOf(cand));
+          md = await clock.time('measure', () => warmed.md);
+        } else {
+          if (prepHit) {
+            log('PLAY PREWARM MISMATCH', identity, labelOf(cand),
+              'landed=' + !!warmed,
+              'urlSame=' + !!(warmed && warmed.url === o.url),
+              'atSame=' + !!(warmed && warmed.at === resumeAt),
+              'needSame=' + !!(warmed && warmed.need === needDirect));
+          }
+          const cushion = () => readahead.cushionUrl(o.url, o.headers || {}, {
+            needMbps: needDirect,
+            at: resumeAt,
+            leftMs: deadline - Date.now(),
+          });
+          md = await clock.time('measure', cushion);
+        }
         const gotD = md && Number.isFinite(md.mbps) ? md.mbps : null;
         const realD = !!md && !!md.real && gotD != null;
         if (md && md.bufferedMB != null) o.bufferedMB = md.bufferedMB;
@@ -6551,23 +6684,46 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
       );
       const susAt = Date.now();
       windowsPaid++;
-      m = await readahead.sustain(buf, {
-        needMbps: needs,
-        at: resumeAtT,
-        // A fair share of the time that is left, not all of it: three copies inside eleven seconds means
-        // the copy tested third must not be judged on a 1.5 s glance while the first had four. The reader
-        // is left open either way, so a copy passed over keeps warming in the background and the next
-        // press finds its bytes already in RAM. The front seat is the exception: it is the copy this
-        // press is about to play (and, since seats are ordered by what the engine has already read,
-        // usually the warm one), and a sixth of the budget was measured to be less than this engine's
-        // own first-byte time on a season pack — six copies at 1.1 s each proved nothing about any of
-        // them, while one copy given four seconds proved everything.
-        budgetMs: Math.max(1000, Math.min(readahead.cfg().sustainMs,
-          queue.indexOf(cand) === 0
-            ? Math.max(0, deadline - Date.now() - 900)
-            : Math.floor(Math.max(0, deadline - Date.now() - 900)
-              / Math.max(1, queue.length - queue.indexOf(cand))))),
-      });
+      // Round 60: a pre-warmed sustain for this exact file replaces a fresh window whenever the engine
+      // named the same hash and file and the bitrate need and cushion anchor agree; a warm that has not
+      // landed within the race window loses to the original path rather than stretching the press.
+      const prepT = cushionPrep.get(seatKey(cand));
+      let warmedT = null;
+      if (prepT) {
+        const giveUp = new Promise((res) => {
+          const t = setTimeout(() => res(null), 1500);
+          if (t.unref) t.unref();
+        });
+        warmedT = await Promise.race([prepT, giveUp]);
+      }
+      if (warmedT && warmedT.kind === 'torrent' && warmedT.hash === r.hash
+          && warmedT.fileId === r.fileId && warmedT.needs === needs && warmedT.at === resumeAtT) {
+        cushionPrep.delete(seatKey(cand));
+        log('PLAY PREWARM HIT', identity, labelOf(cand), 'engine-window');
+        m = await warmedT.m;
+      } else {
+        if (prepT) {
+          log('PLAY PREWARM MISMATCH', identity, labelOf(cand),
+            'landed=' + !!warmedT, 'kind=' + ((warmedT && warmedT.kind) || '-'));
+        }
+        m = await readahead.sustain(buf, {
+          needMbps: needs,
+          at: resumeAtT,
+          // A fair share of the time that is left, not all of it: three copies inside eleven seconds means
+          // the copy tested third must not be judged on a 1.5 s glance while the first had four. The reader
+          // is left open either way, so a copy passed over keeps warming in the background and the next
+          // press finds its bytes already in RAM. The front seat is the exception: it is the copy this
+          // press is about to play (and, since seats are ordered by what the engine has already read,
+          // usually the warm one), and a sixth of the budget was measured to be less than this engine's
+          // own first-byte time on a season pack — six copies at 1.1 s each proved nothing about any of
+          // them, while one copy given four seconds proved everything.
+          budgetMs: Math.max(1000, Math.min(readahead.cfg().sustainMs,
+            queue.indexOf(cand) === 0
+              ? Math.max(0, deadline - Date.now() - 900)
+              : Math.floor(Math.max(0, deadline - Date.now() - 900)
+                / Math.max(1, queue.length - queue.indexOf(cand))))),
+        });
+      }
       clock.mark('measure', Date.now() - susAt);
     } else {
       const probeAt = Date.now();

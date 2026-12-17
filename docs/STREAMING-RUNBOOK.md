@@ -563,6 +563,24 @@ the detail route answered `merge=501ms expand=3200ms total=3703ms` where the sam
 Remaining for later rounds: parallel or bounded-concurrency seat measurement inside the walk loop (the last big
 serial chunk), and the warming path's own budgets.
 
+Round 60 - the walk's serialized seat measures now overlap. Round 59 left `walk=7999ms measure=4150ms` on the
+uncached titles, and the phase clock showed why: every seat's mint -> resolve -> cushion/sustain chain ran one
+after another, so a press against six refused copies paid the SUM of their probe windows while the hosts sat idle
+behind the first socket. The fix reuses the shape the HLS opening warm already had (`hlsOpenings`): before the
+walk starts, `cushionPrep` mints and measures the next `PLAY_CUSHION_PARALLEL` (5) seats in parallel - direct
+copies get their read-ahead cushion started, torrent copies get their engine `resolve` plus `readahead.sustain`
+window started - keyed by seat. The walk then consumes a warmed answer only when the address (or hash+fileId),
+bitrate need and cushion anchor all agree with what it computes itself; anything else, including a warm that has
+not landed within a 1500 ms race window, falls through to the original fresh-measure path untouched. Selection
+semantics do not change: the walk still adopts the first seat that passes in rank order, it just no longer waits
+for the network to discover verdicts the ranking already committed to accepting. One socket per host per press,
+`PLAY_PREWARM=0` disables the whole thing for A/B work. Proof, interleaved cold presses on `imdb:tt0816692`
+(restart before each press so in-memory warmth never confounds the pair): OFF/ON pairs went 8890->7088 ms and
+8342->5932 ms total, with `PLAY PREWARM HIT ... engine-window` lines naming the seats whose windows were replaced;
+same-host duplicates log `PREWARM MISS ... host already warmed this press` instead of doubling sockets on one host.
+Remaining serial chunk after this: the sources/meta fetch that precedes the walk on genuinely cold titles
+(`imdb:tt0944947` press spent `sources=6132ms` of its 6854 ms before any seat was even ranked).
+
 ## 9. House rules for changes here
 
 1. Change one layer at a time and prove it with evidence (log line, shot, or curl) before committing.
