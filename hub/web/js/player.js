@@ -1322,6 +1322,21 @@ export function createPlayer() {
         }
       }
       if (!target || !target.url || (target.allExcluded && !spec.source)) {
+        /* Round 107: an exclusion list is a memory of failure, not a verdict of death. A single-host title
+           whose one copy flaps used to end here - every copy excluded, no seat left to hop to, a card the
+           viewer cannot act on - even though the host was very likely streaming again thirty seconds on.
+           Hand the whole pool back exactly once per playback: say so in plain words, give recovering hosts
+           six seconds to answer the probe again, then ask for everything. When nothing answers twice, the
+           honest card below stands. */
+        if (!spec._forgiven && Array.isArray(spec.exclude) && spec.exclude.length && !c.forgiven) {
+          c.forgiven = true;
+          bus.emit('note', {
+            text: 'Every copy we know of just failed - asking all of them again, in case one recovered.',
+          });
+          await new Promise((r) => setTimeout(r, 6000));
+          if (!isCurrent()) return null;
+          return c._negotiate(fn, Object.assign({}, spec, { exclude: [], _forgiven: true }));
+        }
         swapping = false;
         bus.emit('error', {
           code: 'no-source',
@@ -1346,6 +1361,8 @@ export function createPlayer() {
       }
 
       c.target = target;
+      // A seated copy ends the forgive chain: the next failure of THIS playback earns its own re-ask.
+      c.forgiven = false;
       if (target.alternatives || target.sources) c.setSources(target.alternatives || target.sources);
       const pickedKey = copyKey(target.picked);
       if (pickedKey && !c.tried.includes(pickedKey)) c.tried.push(pickedKey);
