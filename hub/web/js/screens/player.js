@@ -1662,6 +1662,10 @@ export function screen(ctx, identity) {
   let askedAtPositionMs = 0;
   let stuckDialog = null;
   let startDialog = null;
+  /* Which hand closed the start card: its own Play button and the programmatic replacements set this true;
+     the modal system's walk-out paths (scrim, Escape, Back) leave it false so the close callback can tell
+     "answered" from "stood down". */
+  let startCloseProgrammatic = false;
   // What resolved the frozen-card dialog: 'hop' declines the keep-watching answer every other way out gives.
   let stuckAnswer = null;
   let playingSince = 0;
@@ -1876,13 +1880,18 @@ export function screen(ctx, identity) {
      for, which already has its own word on the status line. */
   function firstFrameSilent(st) {
     if (waitingForTap || player.ended) return false;
-    if (st.frameReady || st.positionMs >= 800) return false;
+    /* Ground truth is the element, never state().positionMs: while a resume or seek sits pending the
+       projected state reports the TARGET (measured: pos58989 on an element still at zero seconds), which
+       once silenced this watch over a black resume screen. A frame that decoded, or an element clock past
+       the opening with data behind it, ends the silence; a pending seek does not. */
+    if (st.frameReady) return false;
+    const v = fsVideo();
+    if (v && !v.seeking && v.readyState >= 2 && v.currentTime > 0.3) return false;
     if (pausedIntent && !st.buffering) return false;
     /* The element itself is the last witness: tonight's stuck copy left state.playing true on an element
        that sat paused at zero seconds, and every gate trusting the flags stayed silent over a black screen.
        A pause the viewer ordered was already refused above, so a paused element at zero here can only mean
        the picture we wanted has not arrived. */
-    const v = fsVideo();
     return !!st.buffering || !st.playing || !!(v && v.paused && v.currentTime < 0.3);
   }
   function stopFirstFrameWatch() {
@@ -1905,9 +1914,12 @@ export function screen(ctx, identity) {
     if (firstFrameWatch) return;
     const t0 = Date.now();
     firstFrameWatch = setInterval(() => {
+      const dbg = window.__ffdbg || (window.__ffdbg = {});
+      dbg.ticks = (dbg.ticks || 0) + 1;
       const st = player.state();
       if (!firstFrameSilent(st)) { stopFirstFrameWatch(); return; }
       const age = Math.round((Date.now() - t0) / 1000);
+      dbg.age = age;
       const tail = prepareSeeders ? ` — ${prepareSeeders} sharing` : '';
       showLoading(st.buffering
         ? `Buffering the first seconds… ${age}s${tail}`
@@ -1920,8 +1932,18 @@ export function screen(ctx, identity) {
      the overlay absent exactly when the viewer needed it. State is read here once a second and nothing else. */
   let firstFrameSweep = null;
   firstFrameSweep = setInterval(() => {
-    if (firstFrameSilent(player.state())) armFirstFrameWatch();
-    else stopFirstFrameWatch();
+    try {
+      const silent = firstFrameSilent(player.state());
+      if (silent) armFirstFrameWatch();
+      else stopFirstFrameWatch();
+      /* One debug object for headless captures: the sweep proves itself alive and reports exactly which
+         clause of the predicate the state satisfies when the screen looks wrong but every channel is quiet. */
+      const stb = player.state();
+      window.__ffdbg = Object.assign(window.__ffdbg || {}, {
+        s: silent ? 1 : 0, b: !!stb.buffering, p: !!stb.playing, f: !!stb.frameReady,
+        pos: Math.round(stb.positionMs || 0),
+      });
+    } catch (e) { window.__ffdbg = Object.assign(window.__ffdbg || {}, { err: String(e && e.message || e) }); }
   }, 1000);
   offs.push(player.on('buffering', (d) => {
     /* The event names its own state (`buffering`) and carries the seeder count with it: hand both to
@@ -2027,6 +2049,7 @@ export function screen(ctx, identity) {
   }
   function closeStartDialog() {
     if (!startDialog) return;
+    startCloseProgrammatic = true;
     ctx.closeModals();
     startDialog = null;
   }
@@ -2073,12 +2096,23 @@ export function screen(ctx, identity) {
       });
       box.appendChild(start);
       startDialog = ctx.mountModal(box, () => {
+        const walkout = !startCloseProgrammatic;
+        startCloseProgrammatic = false;
         startDialog = null;
         // Walked out without pressing Play (Back, Escape, the scrim): the card stands down and the
         // transport stays available — Play there starts the film exactly as this button did.
         waitingForTap = false;
         root.classList.remove('awaiting-play');
         center.hidden = true;
+        /* Round 62: standing down is not cancelling. The refusal was the browser's policy about sound, not
+           the viewer's wish about the film, and the tap that walked the card out IS user activation - so
+           re-arm playback under it instead of leaving a paused element behind an honest-looking overlay
+           (which the first-frame watch above would then correctly call silence). A viewer who truly wants
+           nothing here pauses one second later and means it. */
+        if (walkout && !player.ended && !player.state().frameReady) {
+          player.play();
+          setPlayIcon();
+        }
         if (chromeVisible()) focus.focusDefault(btnPlay);
       });
       center.hidden = true;       // the card lives in the dialog now, not behind the centre overlay

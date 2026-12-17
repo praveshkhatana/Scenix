@@ -591,7 +591,10 @@ plus `throttle:kbps,latency`) captured the gap: under starvation the copy can le
 element sits paused at zero, the status pill falls through to silence and the loading overlay never rises, i.e. a
 black picture with nothing on it but a stale toast. Two traps made this hard to see: the screen can hold two
 `<video>` nodes (probe the last mounted one) and bus events alone do not mark the silence. The fix adds
-`firstFrameSilent()` - wanted, no frame, position under 800 ms, element not paused-at-zero-on-purpose - read by
+`firstFrameSilent()` - wanted, no decoded frame and no element clock past the opening (round 62 dropped the old
+`state().positionMs >= 800` clause: while a resume sits pending the projected state reports the TARGET, measured
+at `pos58989` over an element still at zero seconds, which silenced the watch over a black resume screen),
+viewer-pause vetoed, element not paused-at-zero-on-purpose - read by
 three triggers: the buffering handler, `refreshStatus()`, and a one-hertz sweep that cannot miss. While silent the
 overlay counts `Buffering the first seconds… Ns — X sharing` (or `The picture has not arrived yet… Ns` when the
 flags lie about buffering), and at 10 s mounts a `Choose another stream` chip over the center (guarded on real
@@ -599,6 +602,23 @@ alternatives, torn down with the screen). Verification shots: pre-fix black+stal
 `centerHidden=false` mid-starvation plus the honest error card taking over afterwards; healthy presses keep the
 overlay hidden (mobile 420x900 pass clean). Remaining: the engine's optimistic `playing` flag itself deserves the
 same element-level cross-check, and headless play-start flakiness still varies run to run.
+
+Round 62 - standing down from the start card now resumes the film, and the watch reads the element instead of
+the projector. Walking out of the autoplay-refusal card (scrim, corner cross, Escape, Back) used to leave a
+paused element behind with only the transport as a way back: `mountModal`'s close callback knew the difference
+between being answered and standing down nowhere, so it cleared `waitingForTap` and stopped there. It now tells
+the two apart with a programmatic-close flag set by `closeStartDialog()` before `ctx.closeModals()` (which fires
+the same callback), and a walk-out re-arms playback under the tap that dismissed the card - the refusal was the
+browser's policy about sound, not the viewer's wish about the film, and a scrim click carries user activation all
+by itself. Second fix in the same area: the round-61 predicate trusted `state().positionMs` to mean "past the
+opening", but `js/player.js` projects `pendingPosition` over the element clock while a resume seek waits (:1578),
+so every half-watched title entered its cold boot with the silence gate already closed. The predicate now asks
+the element (`!seeking && readyState >= 2 && currentTime > 0.3` ends the silence; a pending seek does not) and
+keeps the element-as-last-witness clause. Both fixes carry a single consolidated debug beacon, `window.__ffdbg`
+(`{s,b,p,f,pos}` from the sweep, `ticks`/`age` from the watch), written because tonight's runs kept landing on
+different broken branches per load - media-error card, lying `playing`, resume-gate silence, late-mounted
+refusal dialog - and headless captures need the closure's own view to tell them apart. Mobile 420x900 refusal
+layout re-passed clean after both changes.
 
 ## 9. House rules for changes here
 
