@@ -270,3 +270,14 @@
 
   .browser-player .ply-controls .ptimes { gap: 8px; }
 }
+
+/* A narrow bar wraps where it runs out of room, not where the thumb expects: the transport group is only
+   play and rewind, so Next - the third most pressed key on a couch phone - used to land on the second row
+   while play sat alone on the first, splitting one hand-motion across two lines. Ordering the transport
+   pair ahead of everything else keeps the three pressable glyphs together wherever the wrap falls; the
+   dividers ride along with the tools they separate, so the row still reads as grouped columns. */
+@media (max-width: 760px) {
+  .ply-controls .pbtns .pbtn { order: 1; }
+  .ply-controls .pbtns .ply-next { order: 2; }
+  .ply-controls .pbtns > :not(.pbtn):not(.ply-next) { order: 3; }
+}
