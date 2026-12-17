@@ -658,6 +658,10 @@
      primary led nothing. In a hand the play answer owns the first line by itself, the way the detail
      command plate does, and the two secondary answers split the line below with room between them. */
   .bb-btns .btn[data-act="play"] { flex: 1 0 100%; justify-content: center; }
+  /* Four section chips wrapped to a second row and left one orphan under the line. On a narrow screen the
+     tube tabs become one scrolling row, the way every other horizontal control set behaves here. */
+  .screen.tube .chips { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+  .screen.tube .chips::-webkit-scrollbar { display: none; }
   .bb .sub { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
   /* One-handed: the shelf title and its "Explore all" verb share a line that was measured for a remote. */
   .row > h3 { font-size: max(16px, var(--t-row-title)); gap: calc(8px * var(--s)); }
