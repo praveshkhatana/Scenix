@@ -333,7 +333,11 @@ function card(item, ctx, { art: artSrc, ratio, rank, progress, extra } = {}) {
   const a = el('div', { class: 'art' });
   art(a, artSrc, item.title);
   const barShown = !!(progress && progress.percent > 0);
-  if (ctx.row?.id !== 'search' || token('pack', 'searchBadges', 'show') !== 'hide') badges(item, a, barShown);
+  /* The shelf title already says these ten were watched by this person; a chip repeating it on every tile
+     only feeds the wrapping badge cluster on narrow art. Where a resume bar speaks or the shelf speaks
+     louder, the chip steps aside. */
+  const shelfSaysWatched = ctx.row?.id === 'top10';
+  if (ctx.row?.id !== 'search' || token('pack', 'searchBadges', 'show') !== 'hide') badges(item, a, barShown || shelfSaysWatched);
   else if (!barShown) {
     /* A pack that hides search badges is hiding marketing facts; the watched mark is personal state and
        still earns its place on a tile this profile has already seen. */
