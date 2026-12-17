@@ -2302,9 +2302,11 @@ export function screen(ctx, identity) {
          for a broken stream, and is told the truth instead — this decoder cannot draw it. */
       const pk = (player.target && player.target.picked) || {};
       const cc = (player.target && player.target.videoCodec) || pk.videoCodec || '';
-      setStatus(cc
-        ? `This browser cannot draw ${codecName(cc) || String(cc).toUpperCase()} - asking the hub for another copy...`
-        : 'That copy refused to play - asking the hub for another one...', 'wait');
+      setStatus(e && e.starvedFast
+        ? 'That copy stopped answering - asking the hub for another one...'
+        : (cc
+          ? `This browser cannot draw ${codecName(cc) || String(cc).toUpperCase()} - asking the hub for another copy...`
+          : 'That copy refused to play - asking the hub for another one...'), 'wait');
       void player.giveUpOnCurrent();
       return;
     }
