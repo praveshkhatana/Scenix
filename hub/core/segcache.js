@@ -266,6 +266,30 @@ function createSegCache(opts) {
       return;
     }
     if (s.fileSize == null && hitSize > 0) s.fileSize = hitSize;
+    /* Containment for http seats whose spine alone names the file: two different files can share host
+       and path and differ only in their query, and from the key alone the pool cannot tell them apart.
+       Sample three chunks - first, middle and last of what the pool holds - against the digests on
+       record; one mismatch means these are somebody else's bytes, so the session treats the entry as
+       a miss and fetches its own rather than seeding a wrong film from a lookalike address. */
+    const held = [...hit.chunks.keys()].sort((a, b) => a - b);
+    if (held.length) {
+      const probes = new Set([held[0], held[held.length >> 1], held[held.length - 1]]);
+      try {
+        for (const n of probes) {
+          const rec = hit.chunks.get(n);
+          let buf = null;
+          try { buf = store.readChunk(s.contentKey, n); } catch (_) { buf = null; }
+          if (!buf || !rec || buf.length !== rec.bytes || sha256Hex(buf) !== rec.sha) {
+            if (!s.recallSkipLogged) {
+              s.recallSkipLogged = true;
+              log('SEGS RECALL SKIP', s.token.slice(0, 8), 'probeMismatch chunk=' + n,
+                'key=' + String(s.contentKey).slice(0, 24));
+            }
+            return;
+          }
+        }
+      } catch (_) { /* a probe that itself throws costs nothing but the check */ }
+    }
     let seeded = 0;
     for (const ent of hit.chunks) {
       const n = ent[0];
