@@ -1,4 +1,4 @@
-# Scenix release identity â€” one file, both build roots.
+# Scenix release identity — one file, both build roots.
 #
 # This is the version contract the whole product updates against. It exists because a git commit
 # hash is not a version: a hub started from a tarball, a Docker image or a checkout with `.git`
