@@ -188,6 +188,9 @@ export function screen(ctx, arg) {
       const row = el('button', { class: 'sugbtn sug-row', type: 'button' });
       row.appendChild(posterImg(hit.poster, '', 'sug-thumb'));
       row.appendChild(el('span', { class: 'sug-name', text: String(hit.name || '') }));
+      // Round 99: the year sits at the far end of the row, the same fact the bare tile carries under
+      // its name - two titles sharing a prefix are told apart before either is opened.
+      if (hit.year) row.appendChild(el('span', { class: 'sug-year', text: String(hit.year) }));
       focus.focusable(row);
       row.onclick = () => setQuery(String(hit.name || ''));
       list.appendChild(row);
@@ -207,6 +210,10 @@ export function screen(ctx, arg) {
     try {
       const hits = await api.suggest(q, profile.id || '');
       if (mine !== suggestSeq || !root.isConnected) return;
+      // Round 99: the field is the truth at answer time, not at ask time. A completion that lands
+      // after the viewer moved on belongs to a prefix no longer on screen and must not paint over
+      // the newer answer - or, when nothing newer asked yet, over the words the box still owes.
+      if (String(entry.value || '').trim().toLowerCase() !== q.toLowerCase()) return;
       if (Array.isArray(hits) && hits.length) paintNameSuggestions(hits);
       else paintSuggestions();
     } catch (e) { /* a miss leaves the recent words standing; the field still works */ }
@@ -246,9 +253,10 @@ export function screen(ctx, arg) {
   let itemRowId = null;
   async function runSearch(save = true) {
     const mine = ++seq;
-    // A committed search owns the pane: any completion still in flight is dropped so the recent
-    // words painted below stand until the next keystroke earns a new set of names.
-    suggestSeq++;
+    // Round 99: the search used to drop every completion in flight when a query began - including the
+    // one asking about this very prefix, which the 120 ms suggest debounce had already sent before
+    // the 280 ms search debounce got here. Completions now guard themselves against a moved-on field
+    // at answer time, so a live search no longer silences the names that answer for its own prefix.
     if (suggestTimer) { clearTimeout(suggestTimer); suggestTimer = null; }
     const q = String(entry.value || '').trim();
     if (!q) {
@@ -258,7 +266,11 @@ export function screen(ctx, arg) {
       return;
     }
     itemRowId = null;
-    paintSuggestions();
+    // Round 99: do not clear the completion box here. Name suggestions come back off the in-memory
+    // index inside one LAN round trip, while this search debounce waits 280 ms - painting recent words
+    // first meant every typed query ended on words, over names that had already answered. The box now
+    // keeps the last answer (names for this very prefix) until the next keystroke earns new ones, or
+    // the field empties and owes the words again.
     status.textContent = `Asking the hub about “${q}”…`;
     try {
       const r = await api.search(q, profile.id || '');

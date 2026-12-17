@@ -1143,6 +1143,10 @@ function rebuildSuggestIndex() {
       name,
       type: String(it.type || 'movie'),
       poster: String(it.poster || ''),
+      // Round 99: a suggestion row with no poster used to answer "which title" with the name alone.
+      // The tile already carries the year; handing it down costs one string and lets the row tell two
+      // same-named-prefix titles apart before either is opened.
+      year: String(it.year || ''),
       rating: ratingOf(identity, it),
       lower: name.toLowerCase(),
     });
@@ -1163,6 +1167,7 @@ function rebuildSuggestIndex() {
           name,
           type: String(rec.type || 'movie'),
           poster: '',
+          year: String((rec && rec.year) || ''),
           rating: ratingOf(identity, { ...rec, identity, type: rec.type || 'movie' }),
           lower: name.toLowerCase(),
         });
@@ -1205,7 +1210,7 @@ function suggestNames(prefix, profile) {
   const keep = (e) => {
     if (taken.has(e.id)) return false;
     taken.add(e.id);
-    chosen.push({ id: e.id, name: e.name, type: e.type, ...(e.poster ? { poster: e.poster } : {}) });
+    chosen.push({ id: e.id, name: e.name, type: e.type, ...(e.poster ? { poster: e.poster } : {}), ...(e.year ? { year: e.year } : {}) });
     return chosen.length >= SUGGEST_MAX;
   };
   // Phase 1: the contiguous run of names that begin with the prefix, found by binary search.

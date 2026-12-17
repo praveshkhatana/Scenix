@@ -1720,6 +1720,12 @@ body.kids .card.foc { box-shadow: 0 0 0 var(--ring-w) var(--focus-ring), 0 0 0 c
   border-radius: calc(6px * var(--s)); background: var(--surface);
 }
 .sug-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Round 99: the year closes a name row the way the fact strip closes a bare tile - tabular so two
+   rows never wobble as digits differ, ink2 so it reads as a fact beside the name, not louder than it. */
+.sug-year {
+  flex: none; color: var(--ink2); font-size: max(11px, calc(13px * var(--s)));
+  font-variant-numeric: tabular-nums; letter-spacing: 0.01em;
+}
 
 @media (max-width: 900px) {
   .screen.search { overflow-y: auto; display: block; }
