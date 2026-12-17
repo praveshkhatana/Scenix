@@ -515,6 +515,9 @@ html { caret-color: var(--ink); }
   `--hero-pull` are therefore a matched pair: the shelf heading sits just under the buttons.
 */
 .rows.pulled { margin-top: var(--hero-pull); position: relative; z-index: 10; }
+/* A home with no billboard this visit drops the pull and must not sit flush against the top edge either:
+   the rails take a breath of the page's own rhythm instead of starting at pixel zero. */
+.screen.home .home-rails:not(.pulled) { margin-top: calc(24px * var(--s)); }
 .row { margin-bottom: var(--row-gap); }
 /* The shelf itself no longer animates. Its cards do, and animating the row around them moved the heading,
    the cards and the strip behind them as separate layers on the same frame. */

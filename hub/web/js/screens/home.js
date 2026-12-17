@@ -542,7 +542,13 @@ export function screen(ctx) {
   }
 
   function mountHomeSurface(hero, rest) {
-    if (homeContract.hero === 'none' || !hero || !(hero.items || []).length) return;
+    if (homeContract.hero === 'none' || !hero || !(hero.items || []).length) {
+      // No billboard was mounted this visit, so the hero-pull has nothing to overlap: left on, it lifts
+      // the first shelf - and any notice riding above it - over the top edge of the viewport under the
+      // packs that pull hard. With no hero the rails start where the page starts.
+      shelves.classList.remove('pulled');
+      return;
+    }
     const dualFeature = ['glass-cards', 'kids-stage', 'dual-cards'].includes(homeContract.hero);
     if (dualFeature) {
       bb = featureHero(hero, homeContract.hero);
