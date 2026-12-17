@@ -10793,8 +10793,13 @@ async function handle(req, res) {
       // title usually opens from zero in seconds. One hub-side retry at zero means every client — older
       // APKs included — degrades gracefully instead of showing a card nobody can act on. The answer
       // carries resumedFromZero so a screen that knows the word can say why picture began at the top.
-      if (picked.status === 404 && Number(pressOpts.positionMs) > 30_000) {
-        log('PLAY RESUME-FALLBACK', body.identity, 'positionMs=' + pressOpts.positionMs, '- retrying from zero');
+      // Round 97 widened the trigger: a resume-window refusal does not always arrive as 404. When no seat
+      // holds bytes ahead of the estimated playhead the walk ends as a warming 503 instead, and a viewer
+      // parked mid-film waited out the whole budget for a window that never opened - the same disease as
+      // the 404 below, wearing a different status code. Both now get the one retry at zero.
+      if ((picked.status === 404 || picked.status === 503) && Number(pressOpts.positionMs) > 30_000) {
+        log('PLAY RESUME-FALLBACK', body.identity, 'positionMs=' + pressOpts.positionMs,
+          'status=' + picked.status, '- retrying from zero');
         const again = await pickAndPlay(body.identity, profile,
           body.source || (body.provider ? { provider: body.provider } : null), body.type,
           Object.assign({}, pressOpts, { positionMs: 0 }));
@@ -10823,25 +10828,43 @@ async function handle(req, res) {
       // build 96 loop: a switch asks to measure again on purpose; whatever the answer memo holds for this
       // press shape is exactly the thing it came here to replace.
       answerMemo.delete(playMemoKey(body, profile));
-      const picked = await pickAndPlay(body.identity, profile,
-        body.source || (body.provider ? { provider: body.provider } : null), body.type,
-        { exclude: body.exclude, reprobe: body.reprobe !== false, clientOrigin: origin(req), seekUnindexed: body.seekUnindexed === true,
-          season: body.season, episode: body.episode,
-          container: body.container, nativeHls: body.nativeHls === true,
-          audio: body.audio, sub: body.sub, audioMix: body.audioMix,
-          // Where the viewer already is, so the hub measures and pre-buffers the part of the file they are
-          // about to watch instead of the part they watched an hour ago.
-          positionMs: body.positionMs,
-          codecs: body.codecs, ladder: body.ladder === true, displayMaxHeight: body.displayMaxHeight,
-          // The failover ask carries the same capability as the first press; without it a switch would
-          // hand back a 404 for the very copies the press before had played on this screen's engine.
-          torrentClient: body.torrentClient === true, engineFreeMB: body.engineFreeMB,
-          // build 94: the downlink this panel measured on itself, so a clientEngine seat is priced
-          // against the pipe that will actually drink it. Absent keeps the old abstention.
-          clientMbps: body.clientMbps,
-          // A switch can change the level at the same time it changes the copy — which is the whole point
-          // of the mid-playback control: one press, same position, different picture level.
-          quality: body.quality });
+      const swOpts = { exclude: body.exclude, reprobe: body.reprobe !== false, clientOrigin: origin(req), seekUnindexed: body.seekUnindexed === true,
+        season: body.season, episode: body.episode,
+        container: body.container, nativeHls: body.nativeHls === true,
+        audio: body.audio, sub: body.sub, audioMix: body.audioMix,
+        // Where the viewer already is, so the hub measures and pre-buffers the part of the file they are
+        // about to watch instead of the part they watched an hour ago.
+        positionMs: body.positionMs,
+        codecs: body.codecs, ladder: body.ladder === true, displayMaxHeight: body.displayMaxHeight,
+        // The failover ask carries the same capability as the first press; without it a switch would
+        // hand back a 404 for the very copies the press before had played on this screen's engine.
+        torrentClient: body.torrentClient === true, engineFreeMB: body.engineFreeMB,
+        // build 94: the downlink this panel measured on itself, so a clientEngine seat is priced
+        // against the pipe that will actually drink it. Absent keeps the old abstention.
+        clientMbps: body.clientMbps,
+        // A switch can change the level at the same time it changes the copy — which is the whole point
+        // of the mid-playback control: one press, same position, different picture level.
+        quality: body.quality };
+      let picked = await pickAndPlay(body.identity, profile,
+        body.source || (body.provider ? { provider: body.provider } : null), body.type, swOpts);
+      // Round 97 gave the hop the same one-degradation move as the first press: a switch carrying the
+      // viewer's spot must not freeze on a resume window the swarm never reached. A refusal (404) or a
+      // warming that will not end (503) past thirty seconds in gets one retry at zero; the saved spot
+      // stays stored either way, so the next open resumes where the viewer left.
+      if ((picked.status === 404 || picked.status === 503) && Number(body.positionMs) > 30_000) {
+        log('SWITCH RESUME-FALLBACK', body.identity, 'positionMs=' + body.positionMs,
+          'status=' + picked.status, '- retrying from zero');
+        const again = await pickAndPlay(body.identity, profile,
+          body.source || (body.provider ? { provider: body.provider } : null), body.type,
+          Object.assign({}, swOpts, { positionMs: 0 }));
+        if (again.status === 200) {
+          again.body = Object.assign({}, again.body, {
+            resumedFromZero: Number(body.positionMs),
+            note: 'The swarm had not reached this point yet - starting from the beginning; your spot stays saved.',
+          });
+          picked = again;
+        }
+      }
       return send(res, picked.status, picked.body);
     }
 
