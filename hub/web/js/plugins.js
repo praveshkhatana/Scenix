@@ -345,8 +345,14 @@ function card(item, ctx, { art: artSrc, ratio, rank, progress, extra } = {}) {
     a.classList.add('has-logo');
     a.appendChild(logo);
   }
-  const title = el('div', { class: 'ctitle', text: item.title || '' });
   const captionBelow = token('pack', 'card', 'overlay') === 'below';
+  const title = el('div', { class: 'ctitle' });
+  // The resume strip rides INSIDE the caption band above the name in overlay mode: one scrim carries both
+  // facts and neither can hide under the other, however the name wraps. Outside this band an absolutely
+  // placed strip at bottom zero sat beneath the caption's own gradient and simply vanished whenever its
+  // text was short enough to fit inside that band - which is most titles.
+  if (extra && !captionBelow) title.appendChild(extra);
+  title.appendChild(el('span', { class: 'ctt', text: item.title || '' }));
   if (!captionBelow) a.appendChild(title);
   node.appendChild(a);
   wireCardOptions(node, a, item, ctx);
@@ -368,7 +374,7 @@ function card(item, ctx, { art: artSrc, ratio, rank, progress, extra } = {}) {
   }
   if (captionBelow) node.appendChild(title);
   node.setAttribute('aria-label', item.title || '');
-  if (extra) node.appendChild(extra);
+  if (extra && captionBelow) node.appendChild(extra);
   node.appendChild(quickActions(item, ctx));
   // build 96 loop: the rank numeral belongs to the CARD kind, not to one renderer's mount path — the
   // home tab view mounts rows through a different door and silently dropped every number. Wherever a

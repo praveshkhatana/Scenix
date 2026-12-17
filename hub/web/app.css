@@ -628,6 +628,15 @@ html { caret-color: var(--ink); }
   padding: calc(3px * var(--s)) calc(10px * var(--s));
 }
 .card .now { position: absolute; left: 0; right: 0; bottom: 0; padding: calc(10px * var(--s)) calc(12px * var(--s)); font-size: var(--t-meta); color: var(--ink1); background: linear-gradient(0deg, rgba(0, 0, 0, .85), rgba(0, 0, 0, 0)); }
+/* The resume strip carries two facts - which episode, and how much is left - and a long episode title
+   used to push the second one off the tile, so the only number worth reading vanished while the words
+   kept clipping mid-syllable. Now the words take an honest ellipsis and the minutes stay pinned. */
+.card .now { display: flex; align-items: baseline; gap: calc(8px * var(--s)); }
+.card .now > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.card .now .left { flex: none; color: var(--ink2); }
+/* Inside the caption band the strip is just another line of it: no box of its own, no scrim of its own,
+   and the name below it carries the band's gradient like before. */
+.card .ctitle .now { position: static; padding: 0; background: none; margin-bottom: calc(4px * var(--s)); }
 
 /* Quick actions that appear on the focused card: revealed inside the tile, never outside its edges.
    Two rows: what makes the title worth watching (score, who is in it), then the verbs. The strip is not
