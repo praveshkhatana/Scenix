@@ -1291,6 +1291,9 @@ export function createPlayer() {
             message: hiddenByShelf
               ? `Hidden on this profile: its shelf stops at tier ${e.body.tier == null ? '?' : e.body.tier}, and this title asks for ${e.body.minAge == null ? '?' : e.body.minAge}+. Open an adult profile, or raise this profile's shelf in Manage.`
               : (e.body && e.body.error) || e.message || 'The hub could not answer',
+            // Round 58: which sources were quiet while this press failed. A refusal without that census
+            // reads as "the app is broken"; with it, the card names the carriers that went dark.
+            carriersNote: (e.body && e.body.carriersNote) || '',
             tried,
             waiting,
           });

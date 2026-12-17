@@ -1276,6 +1276,66 @@ function upstreamFailuresNow() {
 }
 
 /*
+ * Round 58: the failure ledger has no way to notice an outage has ended on its own. Hosts sit in their
+ * connection cooldown while presses short-circuit before probing them, so nothing clears a row and the
+ * instant "no playable source" gate keeps naming sources that recovered minutes ago - measured tonight:
+ * twenty-one sources ledgered during a DNS outage, all answering again by the time the last press ran.
+ * Reap quietly: every two minutes, force one manifest probe per ledgered source whose host cooldown has
+ * expired, and clear the row the moment the source answers again.
+ */
+const REAP_INTERVAL_MS = boundedInteger(process.env.ADDON_REAP_INTERVAL_MS, 120 * 1000, 10 * 1000, 10 * 60 * 1000);
+const REAP_BATCH = 12;
+let reaping = false;
+async function reapUpstreamFailures() {
+  if (reaping) return;
+  reaping = true;
+  try {
+    const now = Date.now();
+    let done = 0;
+    let attempts = 0;
+    let cleared = 0;
+    let failedNow = 0;
+    let skipped = 0;
+    for (const [id, row] of [...upstreamFailures]) {
+      /* The batch caps ASKS, not clears: counted on clears alone a dark fleet stretched one tick past two
+         minutes of six-second timeouts, and the tick summary arrived after the next tick had begun. */
+      if (attempts >= REAP_BATCH) break;
+      if ((now - row.lastAt) >= UPSTREAM_WINDOW_MS) { upstreamFailures.delete(id); continue; }
+      const a = installed.get(id);
+      const e = (a && a.entry) ? a.entry : a;
+      const base = String((e && e.url) || '');
+      if (!base) { skipped++; continue; }
+      let host = '';
+      try { host = new URL(base).host; } catch (err) { skipped++; continue; }
+      /* The connection cooldown is deliberately NOT honoured here. Measured tonight: an outage pushed every
+         host into escalating cooldown, presses then short-circuited before probing anything, and nothing
+         ever probed either - the cooldown kept extending itself off its own tail forever. A reaper that
+         waits for the cooldown to open first can never open it, so it probes anyway: twelve small manifest
+         asks every two minutes cannot hurt a household, and one success frees the host for every path. */
+      const probeUrl = /manifest\.json$/.test(base) ? base : base.replace(/\/+$/, '') + '/manifest.json';
+      attempts++;
+      try {
+        JSON.parse(await get(probeUrl, 6000, true, {}));
+        upstreamFailures.delete(id);
+        failing.delete(host);
+        log('ADDON REAPED', id, 'answers again - failure ledger cleared');
+        done++;
+        cleared++;
+      } catch (err) {
+        // Still dark. Push the host into its cooldown so the next tick waits instead of hammering.
+        failedNow++;
+        noteFailing(probeUrl);
+      }
+    }
+  } finally {
+    reaping = false;
+    log('ADDON REAP TICK', 'ledger=' + upstreamFailures.size,
+      'cleared=' + cleared, 'failed=' + failedNow, 'skipped=' + skipped);
+  }
+}
+setInterval(() => { void reapUpstreamFailures(); }, REAP_INTERVAL_MS);
+
+/*
  * The sibling rule for hosts that do not answer at all: connection refused, a dead catalog serving
  * HTML where JSON was promised, a TLS handshake that never completes. Without this, every keypress
  * re-pays the full fetch timeout for each broken source — measured as most of the play path's wait

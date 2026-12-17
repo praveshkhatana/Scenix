@@ -521,6 +521,27 @@ and a metadata-sourced title tonight cost ~8.9 s of walking and answered 503 "no
 stream from the hub yet", then memoised to 4 ms - the first-frame slowness complaint still has no fix behind
 it, and the warming budget's honesty is the place to look.
 
+Round 58 opened with "koi play he nahi hua - har title par no playable source". The carrier census
+(`scripts/tmp-carrier-census.js`, run against the live addon list) explained the drought in numbers: cinemeta
+404 after 6.5 s, fenixflix 403, midnight-org 403, raghav-sources 503, selection timeout, inmax TypeError at
+10.5 s, desiflix empty after 6.9 s - while torrentio answered 260 streams in 257 ms, torrentclaw-hi 17 and
+hdhub 9. Playback code was intact; the hosted carriers were dying around it, and three hub-side mechanisms
+turned that drought into a hard dead end. First, seats: six seats ranked warm first filled entirely with one
+dying carrier's refusing copies (log showed x13 `notorrent` links, zero torrents) so the living swarms never
+got asked - `PLAY_MAX_TRIES` now reserves two seats for the best torrent copies whenever this hub can serve
+swarms (`imdb:tt1375666`: 503 after 14.5 s before, 200 after 7.1 s after). Second, the failure ledger: a
+network-wide DNS outage ledgered twenty-one sources, host cooldowns escalated to five minutes, presses then
+short-circuited before probing anything, and nothing ever probed either - the instant "no playable source"
+gate kept naming sources that had recovered ten minutes earlier (`imdb:tt0816692`: 404 in 0.1 s forever). The
+gate now answers fast only while EVERY installed source is quiet (`allSourcesQuiet()`), and a reaper in
+`core/addons.js` force-probes twelve ledgered manifests every two minutes and clears a row the moment its
+source answers (`ADDON REAPED cinemeta/hdhub/torrentio...` lines prove the fleet healed on its own); the same
+press that used to 404 in 0.1 s now answers 200 in 8.5 s. Third, honesty: failure bodies carry a
+`carriersNote` census ("6 of 18 sources answering; quiet now: ...") rendered as one extra line under the
+error card's verdicts, `PLAY REJECT` logs name the refused address, and an all-refusals press that never
+opened a swarm copy answers the warming bargain instead of condemning the title. Remaining for later rounds:
+the warming budget's own slowness (~1.2 s per serialized measure) and first-frame latency.
+
 ## 9. House rules for changes here
 
 1. Change one layer at a time and prove it with evidence (log line, shot, or curl) before committing.

@@ -4094,6 +4094,30 @@ function isRefusal(text) {
 }
 
 /**
+ * Round 58: one sentence naming which sources were quiet while a press failed. shelfReport() already keeps
+ * per-source state; failure bodies carry this so the viewer's card can diagnose the outage instead of
+ * shrugging with "no playable source". Returns null when nothing is worth saying.
+ */
+function carrierCensus() {
+  try {
+    const rows = (addons.shelfReport() || []).filter((r) => r && r.enabled && !r.native);
+    if (!rows.length) return null;
+    const dead = rows.filter((r) => r.state !== 'answering');
+    if (!dead.length) return null;
+    return (rows.length - dead.length) + ' of ' + rows.length + ' sources answering; quiet now: '
+      + dead.slice(0, 4).map((r) => r.id + ' (' + String(r.state) + ')').join(', ');
+  } catch (e) { return null; }
+}
+
+/** True while every installed source this hub can serve from is in a refusal or failure cooldown. */
+function allSourcesQuiet() {
+  try {
+    const rows = (addons.shelfReport() || []).filter((r) => r && r.enabled && !r.native);
+    return rows.length > 0 && rows.every((r) => r.state !== 'answering');
+  } catch (e) { return false; }
+}
+
+/**
  * What this hub's engine already holds, read once per press and keyed by info hash.
  *
  * An add-on shelf is a photograph of a swarm taken whenever someone last looked at it. Measured on
@@ -4564,7 +4588,13 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
       } };
     }
     const upstreamEmpty = addons.upstreamFailures;
-    if (upstreamEmpty.length) {
+    /* Round 58: the failure ledger remembers a network-wide outage for half an hour after the network comes
+       back, and this gate used to answer every press with an instant "no playable source" for that whole
+       tail - naming sources that were already answering again. Measured twice tonight: once with the gate
+       open on any quiet source (cards during a merely bumpy night) and once shut entirely (walks paying
+       full budgets over a dead fleet). The shortcut now belongs to the total outage only: it answers fast
+       while EVERY installed source is quiet, and hands the press to the walk the moment one source speaks. */
+    if (upstreamEmpty.length && allSourcesQuiet()) {
       const namesEmpty = upstreamEmpty.slice(0, 4).map((u) => u.addon + ' (' + u.count + ')');
       log('PLAY UPSTREAM DOWN', identity, namesEmpty.join(', '),
         'no copy at all, and the sources are not answering');
@@ -4575,6 +4605,7 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
         detail: 'The sources that carry this title are not answering right now'
           + (namesEmpty.length ? ' (' + namesEmpty.join(', ') + ')' : '') + '.',
         nextAction: 'This is a fault at the source, not with this title. Wait a few minutes and try again.',
+        carriersNote: carrierCensus(),
         upstream: upstreamEmpty,
         tried: [],
       } };
@@ -5260,6 +5291,29 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
       [ranked[PLAY_MAX_TRIES - 1], ranked[fallback]] = [ranked[fallback], ranked[PLAY_MAX_TRIES - 1]];
     }
   }
+  /* Round 58: swarm reserve. A seated list built only from what ranks warm can fill every seat with one
+     carrier's HTTP copies - measured tonight: thirteen refusing hosted links took all six seats while
+     torrentio held 260 streams in the wings, and the press then answered "no playable source" over a live
+     swarm. Reserve two seats for the best torrent copies whenever this hub can serve swarms; ranking still
+     decides the winner, the reserve only decides who gets asked. */
+  if ((gateway.MODE === 'http' || debrid.ready()) && ranked.length > PLAY_MAX_TRIES) {
+    let seated = 0;
+    for (let i = 0; i < PLAY_MAX_TRIES; i++) {
+      if (ranked[i] && ranked[i].kind === 'torrent') seated++;
+    }
+    let need = 2 - seated;
+    for (let j = PLAY_MAX_TRIES; j < ranked.length && need > 0; j++) {
+      const tor = ranked[j];
+      if (!tor || tor.kind !== 'torrent' || tor.status === 'down' || tor.seeders === 0) continue;
+      let drop = -1;
+      for (let i = PLAY_MAX_TRIES - 1; i >= 0; i--) {
+        if (ranked[i] && ranked[i].kind !== 'torrent') { drop = i; break; }
+      }
+      if (drop < 0) break;
+      [ranked[drop], ranked[j]] = [ranked[j], ranked[drop]];
+      need--;
+    }
+  }
   const queue = ranked.slice(0, PLAY_MAX_TRIES);
   clock.counts.seats = queue.length;
   // What the seat order actually read, handed to whoever asked for it. scripts/check-seat-swarm-liveness.mjs
@@ -5644,6 +5698,7 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
   const walkAt = Date.now();
   let windowsPaid = 0; // timed measurement windows this press has paid for
   let deadMeasured = false; // this press already measured a copy at ~0 bytes — stop paying for more
+  let touchedTorrent = false; // did this press actually open any swarm copy before failing?
   for (let seat = 0; seat < queue.length; seat++) {
     // The parallel warm may have filled a source while the first provider was answering.
     const readySeat = queue.findIndex((copy, i) => i >= seat && readyToOpen(copy));
@@ -5655,6 +5710,7 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
     const cand = queue[seat];
     clock.counts.tries++;
     walkedIds.add(seatKey(cand));
+    if (cand.kind === 'torrent') touchedTorrent = true;
     const addon = addonOf(cand);
     if (!addon || typeof addon.play !== 'function') continue;
     // A short zero-byte sample cannot rule out an open reader. Keep it eligible until the full
@@ -5868,7 +5924,10 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
         mintedTries++;
         const refusal = await mintedRefusal(o, deadline);
         if (refusal) {
-          log('PLAY REJECT', identity, labelOf(cand), refusal);
+          // Round 58: a refusal without its address is a guess about which link died. The walk already
+          // knows it; printing it once here turns "six copies refused" into something a human can curl.
+          log('PLAY REJECT', identity, labelOf(cand), refusal,
+            'url=' + String(o.url || o.magnet || (cand && cand.magnet) || '').slice(0, 140));
           tried.push(labelOf(cand) + ': ' + refusal);
           // A direct copy that the hub's short validation window could not reach is not proof it
           // cannot play: a busy archive/CDN node often takes longer than the window to first byte.
@@ -7049,12 +7108,29 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
         error: 'warming', warming: true, retryable: true, retryAfterMs: 1500, identity, tried,
         quality: qualityBody(clock.quality),
         detail: 'the copies this hub was told about had no address behind them; asking the addons again',
+        carriersNote: carrierCensus(),
       } };
     }
     // A 4xx from every copy is not a sleeping swarm: it is the host refusing this hub (geo/Cloudflare
     // blocks are the common adult-catalogue case) or a cached address that is gone. There is nothing
     // to warm and the old "measured down" silence test wrongly put it behind a 503, which the app
     // retried for a minute. Say it once.
+    /* Round 58: a wall of host refusals condemns the hosted copies, not the title. Measured tonight: every
+       HTTP carrier answered dead while torrentio still held hundreds of seeds, yet this press spent its whole
+       budget minting and measuring the refusing links and never opened one torrent - so the viewer got a
+       "no playable source" card over a swarm that was alive all along. When the swarms were in the queue and
+       never touched, answer the warming bargain instead and let the retry open them. */
+    if (tried.length > 0 && tried.every((t) => isRefusal(t)) && hasTorrentFallback && !touchedTorrent) {
+      return { status: 503, body: {
+        error: 'warming', warming: true, retryable: true, retryAfterMs: PLAY_RETRY_AFTER_MS,
+        identity, title: kept.title || null, tried,
+        quality: qualityBody(clock.quality),
+        detail: 'Every hosted copy refused this hub, but this press never opened a torrent copy and this'
+          + ' household can serve swarms; asking again wakes the peers sharing them.',
+        carriersNote: carrierCensus(),
+        alternatives: listAlternatives(candidates, source, kept.title, ep),
+      } };
+    }
     if (tried.length > 0 && tried.every((t) => isRefusal(t))) {
       return { status: 404, body: {
         error: 'no playable source',
@@ -7065,6 +7141,7 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
         nextAction: tierAdvice(clock.quality)
           || 'Try another copy in Quality, or add a direct source that will serve this hub.',
         quality: qualityBody(clock.quality),
+        carriersNote: carrierCensus(),
         tried,
         alternatives: listAlternatives(candidates, source, kept.title, ep),
       } };

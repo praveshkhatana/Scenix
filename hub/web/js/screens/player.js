@@ -2085,6 +2085,10 @@ export function screen(ctx, identity) {
     if (verdicts.length > 3) {
       box.appendChild(el('div', { class: 'why', text: `· and ${verdicts.length - 3} more this hub tried` }));
     }
+    /* Round 58: the carrier census rides under the verdicts. "This copy would not play" next to a line
+       naming the sources that were quiet while the press walked turns a dead end into a diagnosis. */
+    const census = e && e.carriersNote ? String(e.carriersNote).trim() : '';
+    if (census) box.appendChild(el('div', { class: 'why carriers-line', text: `· sources: ${census}` }));
     if (isLiveFeed) {
       box.appendChild(el('div', { class: 'btns' },
         chip('Try again', true, () => { closeErrorDialog(); player.retry(); }),
