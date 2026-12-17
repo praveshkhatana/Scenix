@@ -1646,6 +1646,9 @@ body.kids .card.foc { box-shadow: 0 0 0 var(--ring-w) var(--focus-ring), 0 0 0 c
 .search-results::-webkit-scrollbar { display: none; }
 .search-results .grid { padding: 0; }
 .search-status { min-height: calc(28px * var(--s)); }
+/* Round 57: the adult-state chip hangs off the heading block, so it takes the rail's own spacing
+   instead of the global .chips gutter margins meant for page-level filter bars. */
+.search-head-chips { padding: 0; margin: calc(-6px * var(--s)) 0 calc(16px * var(--s)); }
 .field.native { padding: calc(14px * var(--s)) calc(20px * var(--s)); }
 /* A native field's pad holder is an empty div (js/keyboard.js); a text modal appends it whatever the mode,
    and an empty grid still spends its top margin. Nothing to draw: nothing to spend. */

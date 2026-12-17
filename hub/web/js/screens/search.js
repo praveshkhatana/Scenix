@@ -17,7 +17,7 @@ import { el, clear, posterImg } from '/ui/js/dom.js';
 import { pageBack } from '/ui/js/components/page-back.js';
 import * as focus from '/ui/js/focus.js';
 import { api, apiBase } from '/ui/js/api.js';
-import { returnMemoryFor } from '/ui/js/state.js';
+import { returnMemoryFor, effectivePrefs } from '/ui/js/state.js';
 import { cardFor } from '/ui/js/plugins.js';
 import { setTypingTarget, pushHandler, popHandler } from '/ui/js/input.js';
 import { entryField } from '/ui/js/keyboard.js';
@@ -84,6 +84,21 @@ export function screen(ctx, arg) {
   rail.appendChild(el('div', { class: 'page-head' },
     pageBack(ctx),
     el('h1', { text: rowId ? 'Browsing' : 'Search' }), status));
+
+  /* Round 57: the adult switch is a per-profile decision that silently decides half of every grid on
+     this screen. A wall of torrent titles on a profile where it is OFF reads as "the filter is broken";
+     the same wall on a profile where it is ON gives no credit to whoever allowed it. One chip beside
+     the heading now says which side of the switch this session sits on, refreshed with every answer. */
+  const adultChip = el('span', { class: 'chip search-adult-chip' });
+  const refreshAdultChip = () => {
+    const on = effectivePrefs().xxxEnabled === true;
+    adultChip.textContent = on ? 'Adult titles included' : 'Adult titles hidden';
+    adultChip.title = on
+      ? 'This profile keeps adult (tier-3) titles in its results.'
+      : 'This profile hides adult (tier-3) titles from its results.';
+  };
+  refreshAdultChip();
+  rail.appendChild(el('div', { class: 'chips search-head-chips' }, adultChip));
 
   let ready = false;
   const entry = entryField({
@@ -249,6 +264,7 @@ export function screen(ctx, arg) {
       const r = await api.search(q, profile.id || '');
       if (mine !== seq) return;
       items = (r && Array.isArray(r.items)) ? r.items : [];
+      refreshAdultChip();
       if (save && items.length) remember(historyKey, q);
       cardStyle = 'poster';
       setEmptyPanel('Find something to watch', 'Search by title, actor, language or mood.');

@@ -505,6 +505,22 @@ for "love" decoded 55 of 84 pictures with zero broken (`shots/r56-search-desktop
 those 60 cards carry no poster URL at all because their torrent-only metadata never had one - backfilling
 meta on search miss is the next cluster, not a silent pass here.
 
+Round 57 answered "agar toggle OFF hai to porn kyu aaye" with numbers instead of reassurance: a census over
+all five profiles (`scripts/tmp-adult-census.js`) printed the switches (Raj 1000 off, Nagraj 1001 off, both
+kids off, KK 1004 on) and then searched "love" per profile - every OFF profile answered sixty results with
+zero tier-3 tiles, KK answered with twelve, and the name-completion endpoint stayed clean everywhere too.
+The search route never leaked; the wall of torrent titles in round 56's screenshot was KK - the only profile
+whose switch is on - because headless probes stamp that profile to walk past the gate, and nothing drawn on
+the screen admitted which side of the switch the session sat on. So the screen now says it: one chip beside
+the heading reads "Adult titles included" or "Adult titles hidden" from `effectivePrefs().xxxEnabled`,
+refreshed with every answer, styled inside the rail's own spacing. Pixels: `shots/r57-search-nagraj-off.png`
+(chip hidden, no adult tiles), `shots/r57-search-kk-on.png` and its phone twin
+`shots/r57-search-kk-on-phone.png` (chip included, torrent titles present), zero broken images in all three
+runs. Recorded for the next round while probing playback: pressing `/app/v1/play` for both a torrent-sourced
+and a metadata-sourced title tonight cost ~8.9 s of walking and answered 503 "no copy of this is ready to
+stream from the hub yet", then memoised to 4 ms - the first-frame slowness complaint still has no fix behind
+it, and the warming budget's honesty is the place to look.
+
 ## 9. House rules for changes here
 
 1. Change one layer at a time and prove it with evidence (log line, shot, or curl) before committing.
