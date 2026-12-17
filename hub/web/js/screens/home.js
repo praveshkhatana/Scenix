@@ -834,6 +834,10 @@ export function screen(ctx) {
     // ?empty=1 shows this state against a hub that already has content, so it can be checked on a browser.
     if (new URLSearchParams(location.search).has('empty')) {
       mountOwnedNavigation(session.home || {});
+      // No billboard gets mounted on this path either, so release the hero-pull before painting the
+      // panel: left on under a pulling pack it lifts the first thing in the rails - the notice, or
+      // now the panel itself - over the top edge of the viewport where nobody can read it.
+      shelves.classList.remove('pulled');
       shelves.appendChild(firstRun());
       return;
     }
@@ -876,7 +880,9 @@ export function screen(ctx) {
       .map((x) => x.r);
 
     // No rows at all means a hub with nothing installed, not a screen that failed to paint.
-    if (!ordered.length) { shelves.appendChild(firstRun()); return; }
+    // Same release as the debug path above: this screen owns the top of the page now, so the
+    // rails must not start forty pixels above it under a pack that pulls for a hero.
+    if (!ordered.length) { shelves.classList.remove('pulled'); shelves.appendChild(firstRun()); return; }
 
     if (homeContract.hero === 'focused-hub' && homeContract.rails === 'hub' && mountFocusedHub(ordered)) return;
 
