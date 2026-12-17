@@ -36,6 +36,7 @@ const SCREENS = {
   browse:   () => import('/ui/js/screens/browse.js'),
   games:    () => import('/ui/js/screens/games.js'),
   list:     () => import('/ui/js/screens/list.js'),
+  party:    () => import('/ui/js/screens/party.js'),
   settings: () => import('/ui/js/screens/settings.js'),
   profiles: () => import('/ui/js/screens/profiles.js'),
   channels: () => import('/ui/js/screens/channels.js'),

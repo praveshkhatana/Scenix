@@ -49,6 +49,7 @@ export const DESTINATIONS = [
   { key: 'live', label: 'Live TV', route: 'channels', mark: 'tv' },
   { key: 'list', label: 'My list', route: 'list', mark: 'ribbon' },
   { key: 'gallery', label: 'Gallery', route: 'gallery', mark: 'photo' },
+  { key: 'party', label: 'Watch together', route: 'party', mark: 'people' },
   { key: 'settings', label: 'Settings', route: 'settings', mark: 'gear' },
 ];
 

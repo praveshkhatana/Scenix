@@ -312,6 +312,13 @@ export const api = {
   characters: (seed, limit = 40, refresh = false) => request(
     `/app/v1/avatars/characters?limit=${Number(limit) || 40}&seed=${encodeURIComponent(String(seed || 'scenix'))}${refresh ? '&refresh=1' : ''}`,
     { timeout: 9000 }),
+  // Watch parties, on the hub (core/party.js): rooms are five-letter codes over plain requests. The
+  // client polls state and pushes syncs; there is no socket channel to subscribe to yet.
+  partyCreate: (body) => request('/app/v1/party/create', { method: 'POST', body }),
+  partyJoin: (body) => request('/app/v1/party/join', { method: 'POST', body }),
+  partyState: (code) => request('/app/v1/party/' + encodeURIComponent(code)),
+  partySync: (code, body) => request('/app/v1/party/' + encodeURIComponent(code) + '/sync', { method: 'POST', body }),
+  partyLeave: (code, memberId) => request('/app/v1/party/' + encodeURIComponent(code) + '/leave', { method: 'POST', body: { memberId } }),
 };
 
 /**

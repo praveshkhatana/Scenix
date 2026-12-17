@@ -238,6 +238,7 @@ export function screen(ctx) {
     const utilities = el('div', { class: 'home-owned-utilities', 'aria-label': 'Household controls' });
     utilities.appendChild(homeProfile());
     utilities.appendChild(homeUtility('My list', 'star', 'list', 'home-owned-list'));
+    utilities.appendChild(homeUtility('Watch together', 'people', 'party', 'home-owned-party'));
     if (mode === 'utility') utilities.appendChild(homeUtility('Search', 'search', 'search', 'home-owned-search'));
     utilities.appendChild(homeUtility('Settings', 'gear', 'settings', 'home-owned-settings'));
 

@@ -669,6 +669,7 @@ hard way: an inserted object-literal method that lands inside another method's b
 not - `node --check` on a `.mjs` copy is now part of the deploy loop, after one such edit turned the whole app
 into the "This screen did not load / Unexpected token '{'" card.
 
+Round 67 gave watch parties a client. core/party.js has held rooms for builds but nothing on the web could open or join one - a door in the hub's wall with no room behind it on this side. screens/party.js is that room now: two doors on the landing (open one, or sit in someone's with a five-letter code), then a four-second poll repaints the roster, who leads, what is on screen and where each playhead stands, and a hub that stops answering says so in the header line instead of freezing the last roster into looking live. The rail and the home utilities carry the entry; phones stack the doors into one column. Three honest failures stayed visible while building it: the hidden attribute loses to display grid (a seated room kept showing both doors), an inline-block input lets a wide submit eat the field's border on a phone (now one flex row with a gap), and POST to the bare party code path is unknown-action, not join - my own probe hit that 404 first and read its body as if the seat were taken.
 ## 9. House rules for changes here
 
 1. Change one layer at a time and prove it with evidence (log line, shot, or curl) before committing.

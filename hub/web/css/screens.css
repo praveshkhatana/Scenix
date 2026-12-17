@@ -1615,3 +1615,30 @@ body.booted .prows .mrow { animation: fadeIn 380ms ease backwards; animation-del
   .gl-hint { flex-wrap: wrap; }
   .gl-keys { margin-left: 0; flex-basis: 100%; }
 }
+
+/* Watch parties (screens/party.js): two doors on the landing, one seated room once a code is in hand.
+   The doors stack into a single column on a phone so neither panel is ever half a screen wide. */
+.party-doors { display: grid; grid-template-columns: 1fr 1fr; gap: calc(18px * var(--s)); padding: calc(6px * var(--s)) var(--gutter) calc(24px * var(--s)); }
+/* The hidden attribute loses to any display rule of its own, so a seated room that still shows the
+   two doors would read as one screen doing two jobs at once. */
+.party-doors[hidden], .party-room[hidden] { display: none; }
+.party-panel { border: 1px solid var(--mat-border); border-radius: var(--r-badge); padding: calc(18px * var(--s)); background: color-mix(in srgb, var(--ink1) 4%, transparent); }
+.party-panel h2 { margin: 0 0 calc(8px * var(--s)); font-size: var(--t-mat); color: var(--ink1); }
+.party-panel p { margin: 0 0 calc(14px * var(--s)); font-size: var(--t-meta); color: var(--ink3); line-height: 1.5; }
+.party-code-input { width: calc(180px * var(--s)); max-width: 100%; padding: calc(10px * var(--s)) calc(12px * var(--s)); border: 1px solid var(--mat-border); border-radius: var(--r-badge); background: transparent; color: var(--ink); font-size: var(--t-mat); letter-spacing: .3em; text-transform: uppercase; }
+.party-code-input:focus { outline: 2px solid var(--hd-ink); outline-offset: 2px; }
+.party-err { color: var(--warn); font-size: var(--t-meta); margin: calc(10px * var(--s)) 0 0; }
+.party-codeline { display: flex; align-items: center; gap: calc(14px * var(--s)); flex-wrap: wrap; margin-bottom: calc(12px * var(--s)); }
+.party-room { padding: 0 var(--gutter); max-width: calc(1100px * var(--s)); }
+.party-joinrow { display: flex; align-items: stretch; gap: calc(10px * var(--s)); flex-wrap: wrap; }
+.party-kicker { font-size: var(--t-badge); font-weight: 700; letter-spacing: .12em; text-transform: uppercase; color: var(--ink3); }
+.party-code { font-family: 'Consolas', 'Menlo', monospace; font-size: calc(30px * var(--s)); font-weight: 800; letter-spacing: .35em; color: var(--ink); }
+.party-onscreen { margin: 0 0 calc(4px * var(--s)); font-size: var(--t-sub); color: var(--ink1); }
+.party-playhead { margin: 0 0 calc(16px * var(--s)); font-size: var(--t-meta); color: var(--ink3); }
+.party-roster { display: flex; flex-direction: column; gap: calc(6px * var(--s)); margin-bottom: calc(18px * var(--s)); }
+.party-member { display: flex; align-items: center; gap: calc(10px * var(--s)); font-size: var(--t-sub); color: var(--ink1); }
+.party-host { font-size: var(--t-badge); font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: var(--warn); border: 1px solid var(--mat-border); border-radius: var(--r-badge); padding: calc(1px * var(--s)) calc(8px * var(--s)); }
+.party-seen { margin-left: auto; font-size: var(--t-meta); color: var(--ink3); }
+@media (max-width: 760px) {
+  .party-doors { grid-template-columns: 1fr; }
+}

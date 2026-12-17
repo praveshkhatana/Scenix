@@ -61,6 +61,8 @@ const ICONS = {
   // Like / dislike: what the hub's `/app/v1/reaction` record stores, drawn as one pair.
   thumbUp: '<path d="M7 21V10l4.2-7a2 2 0 0 1 3.6 1.4L13.6 9H20a1.8 1.8 0 0 1 1.8 2.2l-1.3 6.4A2.2 2.2 0 0 1 18.3 21H7z"/><path d="M7 10H3.6v11H7"/>',
   thumbDown: '<path d="M17 3v11l-4.2 7a2 2 0 0 1-3.6-1.4L10.4 15H4a1.8 1.8 0 0 1-1.8-2.2l1.3-6.4A2.2 2.2 0 0 1 5.7 3H17z"/><path d="M17 14h3.4V3H17"/>',
+  // Watch parties: two heads sitting side by side. One mark for "someone else is in this room with you".
+  people: '<circle cx="9" cy="8" r="3.4"/><path d="M3.5 19.5a5.5 5.5 0 0 1 11 0"/><circle cx="16.6" cy="9.4" r="2.6"/><path d="M16.2 14.6a4.6 4.6 0 0 1 4.3 4.6"/>',
 };
 
 export function iconMarkup(name) {
