@@ -413,9 +413,18 @@ export function screen(ctx, identity) {
     if (!r || !r.height) return;
     node.style.bottom = `${Math.round(window.innerHeight - r.top + (gapPx || 0))}px`;
   }
+  /* The element reports its length only once metadata lands, which on a cold copy is after every press
+     that matters most has already happened: the shelf knew the runtime long ago, so the bar answers from
+     the record until the copy measures itself instead of refusing seeks in silence during the boot wait. */
+  function durKnown() {
+    const d = Number(player.state().durationMs);
+    if (d > 0) return d;
+    const t = player.target;
+    return t && Number(t.durationMs) > 0 ? Number(t.durationMs) : 0;
+  }
   function showGhost() {
     const st = player.state();
-    const dur = Number(st.durationMs) || 0;
+    const dur = durKnown();
     if (live || isLiveFeed || !dur) return;
     ghost.textContent = clock(Math.max(0, Math.min(dur, Number(st.positionMs) || 0)));
     ghost.hidden = false;
@@ -474,8 +483,7 @@ export function screen(ctx, identity) {
       else return;
     }
     if (gest.mode === 'scrub') {
-      const st = player.state();
-      const dur = Number(st.durationMs) || 0;
+      const dur = durKnown();
       if (dur <= 0) return;
       const at = Math.max(0, Math.min(dur, gest.anchorMs + (dx / Math.max(1, box.width)) * dur));
       player.seek(Math.round(at));
@@ -1920,7 +1928,10 @@ export function screen(ctx, identity) {
       if (!firstFrameSilent(st)) { stopFirstFrameWatch(); return; }
       const age = Math.round((Date.now() - t0) / 1000);
       dbg.age = age;
-      const tail = prepareSeeders ? ` — ${prepareSeeders} sharing` : '';
+      let tail = prepareSeeders ? ` — ${prepareSeeders} sharing` : '';
+      /* A resumed film boots its copy aimed halfway in; naming the spot turns the wait from "something is
+         happening" into "your place is being fetched", which is the same promise the shelf made. */
+      if (st.resumePending && Number(st.positionMs) > 30_000) tail += ` · picking up at ${clock(Number(st.positionMs))}`;
       showLoading(st.buffering
         ? `Buffering the first seconds… ${age}s${tail}`
         : `The picture has not arrived yet… ${age}s`, 68);
@@ -2415,8 +2426,8 @@ export function screen(ctx, identity) {
       return false;
     }
     if (/^[0-9]$/.test(key)) {
-      const st = player.state();
-      if (!live && st.durationMs) { player.seek(Math.floor(st.durationMs * (Number(key) / 10))); showGhost(); }
+      const dur = durKnown();
+      if (!live && dur) { player.seek(Math.floor(dur * (Number(key) / 10))); showGhost(); }
       return true;
     }
     // Volume: hardware keys arrive as VolumeUp/VolumeDown in the browser, and the signs are the
@@ -2495,21 +2506,20 @@ export function screen(ctx, identity) {
     const GHOST_MS = 250;
     const scrubReady = () => {
       const r = trk.getBoundingClientRect();
-      const st = player.state();
-      return !!r.width && !live && !openKind && Number(st.durationMs) > 0;
+      return !!r.width && !live && !openKind && durKnown() > 0;
     };
     const ratioAt = (ev) => {
       const r = trk.getBoundingClientRect();
       return r.width ? Math.max(0, Math.min(1, (ev.clientX - r.left) / r.width)) : 0;
     };
     const scrubTo = (ratio, soft) => {
-      const st = player.state();
-      if (!Number(st.durationMs)) return;
+      const dur = durKnown();
+      if (!dur) return;
       const now = Date.now();
       // Dragging fires tens of moves a second; the picture needs a handful, and the lift always lands.
       if (soft && now - lastScrubAt < SCRUB_MS) return;
       lastScrubAt = now;
-      player.seek(Math.max(0, Math.min(1, ratio)) * Number(st.durationMs));
+      player.seek(Math.max(0, Math.min(1, ratio)) * dur);
       if (!soft || now - lastGhostAt > GHOST_MS) { lastGhostAt = now; showGhost(); }
     };
     trk.addEventListener('pointerdown', (e) => {
@@ -2542,10 +2552,11 @@ export function screen(ctx, identity) {
     /* Home and End are the two keys a keyboard viewer looks for on a slider. Neither costs the navigator
        anything while the bar holds the ring, and both are answered here rather than by the page. */
     trk.addEventListener('keydown', (e) => {
-      const st = player.state();
-      if (!Number(st.durationMs) || openKind) return;
+      if (openKind) return;
       if (e.key !== 'Home' && e.key !== 'End') return;
-      player.seek(e.key === 'Home' ? 0 : Number(st.durationMs));
+      const dur = durKnown();
+      if (!dur) return;
+      player.seek(e.key === 'Home' ? 0 : dur);
       showGhost();
       e.preventDefault();
       e.stopPropagation();

@@ -1575,7 +1575,10 @@ export function createPlayer() {
 
     state() {
       const state = backend.state();
-      return pendingPosition == null ? state : { ...state, positionMs: pendingPosition };
+      // While a resume or seek sits pending the projected position is the TARGET, not the element clock;
+      // say so on the state itself so screens can tell "waiting to be picked up" from "already there".
+      return pendingPosition == null ? { ...state, resumePending: false }
+        : { ...state, positionMs: pendingPosition, resumePending: true };
     },
     tracks() {
       return {

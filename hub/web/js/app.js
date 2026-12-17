@@ -688,6 +688,12 @@ function mountModal(node, onClose) {
      whatever stop happens to be first on the page. */
   const entry = { node: wrap, onClose, handler, opener: focus.getFocus() };
   modals.push(entry);
+  /* One ring buffer for the whole session: whether a scrim is up decides which gestures reach the page
+     underneath, and headless captures kept landing on states nobody could reconstruct afterwards. Cheap
+     enough to keep permanently; each line names the card class and what happened to it. */
+  const dbgM = () => ((window.__modals || (window.__modals = [])));
+  dbgM().push({ a: 'open', t: Date.now(), c: (node.className || '').toString().split(' ')[0], kids: node.children.length });
+  if (dbgM().length > 24) dbgM().shift();
   pushHandler(handler);
   /* Tab walks the dialog's own buttons and never escapes behind the scrim into the page underneath —
      and the wrap-level cross counts as a stop, because it lives outside the card. Every modal gets
@@ -713,6 +719,7 @@ function closeTopModal() {
   setDigitSink(null);
   focus.popScope();
   if (entry.node.parentNode) entry.node.parentNode.removeChild(entry.node);
+  ((window.__modals || (window.__modals = []))).push({ a: 'close', t: Date.now(), n: modals.length });
   /* Give the ring back to whoever opened the dialog while they can still take it: popScope drops a
      ring that no longer sits under the new scope, and without this the viewer loses their place
      on the screen the dialog was opened over. */

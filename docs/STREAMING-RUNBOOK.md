@@ -620,6 +620,23 @@ different broken branches per load - media-error card, lying `playing`, resume-g
 refusal dialog - and headless captures need the closure's own view to tell them apart. Mobile 420x900 refusal
 layout re-passed clean after both changes.
 
+Round 63 - the waiting line names your place, and the bar answers before the copy measures itself. `state()` now
+carries `resumePending` next to the projected position (`js/player.js` knows when `pendingPosition` is a target
+and not a clock), and the first-frame overlay adds `· picking up at 1:41:26` to its count, so a resumed film
+booting cold reads as "your spot is being fetched" instead of anonymous buffering - same promise the shelf made,
+kept visible through the wait. Second, the timeline refused every press until the element reported metadata,
+which on a cold copy is after the press that matters: `durKnown()` now stands in the record's runtime for the
+element's silence across the scrub gate, drag math, Home/End, number keys, the stage gesture and the ghost, so
+a click sixty percent in during the boot wait lands there (synthetic-pointer proof: `pos6086405`, times
+1:41:26 / -1:07:33 over a still-unloaded element). Third, a false alarm retired with evidence: headless clicks
+on the track kept "doing nothing" because when the autoplay-refusal card is up its full-screen scrim is the top
+layer and consumes the press as a walk-out close - the `window.__modals` ring added here (`open:mbox@…s`,
+`close@…s`) plus a capture-phase hit logger showed `pointerdown:DIV.modal` at the exact coordinates, while the
+same seek dispatched straight at `.trk` landed; an open card owning the screen is the design, and the runbook
+records it so the next capture does not read it as a dead bar. Verification shots: pickup-line overlay over the
+cold resume (`r63-seek.png`), post-synthetic-seek knob at sixty percent with matching labels
+(`r63-seek3.png`), modal timeline naming the card (`r63-modals2.png`).
+
 ## 9. House rules for changes here
 
 1. Change one layer at a time and prove it with evidence (log line, shot, or curl) before committing.
