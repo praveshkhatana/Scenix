@@ -891,6 +891,38 @@ function withBudget(promise, ms, fallback, label) {
   return Promise.race([safe, guard]).finally(() => clearTimeout(timer));
 }
 
+/**
+ * Round 59: drain a fan-out as soon as one answer is worth having. Promise.all waited for the slowest
+ * leg even after the useful ones had spoken, so a single hung plugin held its whole budget hostage:
+ * measured tonight, one dead catalogue turned a successful play's meta phase into six seconds while the
+ * walk itself cost milliseconds. This waits the full budget only while nothing useful has arrived; once
+ * one does, the stragglers get a short grace window and the answer ships with whatever landed. Late
+ * arrivals still reach their own caches, so the next press merges the complete picture.
+ */
+function firstAnswerDrain(promises, budgetMs, isUseful, graceMs = 700) {
+  const seen = [];
+  const wrapped = promises.map((p) => Promise.resolve(p).then(
+    (v) => { const r = { v, hit: !!isUseful(v) }; seen.push(r); return r; },
+    () => { const r = { v: null, hit: false }; seen.push(r); return r; },
+  ));
+  const all = Promise.all(wrapped);
+  const early = new Promise((resolve) => {
+    let armed = false;
+    const tryArm = () => {
+      if (armed || !seen.some((r) => r && r.hit)) return;
+      armed = true;
+      const t = setTimeout(() => resolve(seen.filter(Boolean).map((r) => r.v)), graceMs);
+      if (t.unref) t.unref();
+    };
+    wrapped.forEach((w) => w.then(tryArm));
+  });
+  const cap = new Promise((resolve) => {
+    const t = setTimeout(() => resolve(all), budgetMs);
+    if (t.unref) t.unref();
+  });
+  return Promise.race([early, cap]);
+}
+
 // ---- the tile cache -------------------------------------------------------------------------------
 //
 // A row already carries fully resolved items. The detail and play routes used to throw that away and
@@ -1290,7 +1322,14 @@ function makeCtx(profile, metaBudget, languageHeader = '') {
     },
 
     /** One identity across every addon, merged into one tile with all its sources. */
-    async resolve(identity, hint, requestedEpisode) {
+    async resolve(identity, hint, requestedEpisode, opts = {}) {
+      // Round 59: the play route's meta phase bundled merge, settle, source contribution and stream
+      // expansion into one number, so "meta=6s" named no culprit. One line per resolve splits it.
+      const tResolve = Date.now();
+      let tMerge = 0;
+      let tSettle = 0;
+      let tContrib = 0;
+      let tExpand = 0;
       const known = cachedItem(identity);
       const parts = known ? [known] : [];
       // Ask the addons together, not one after another: ten providers at 300 ms each made a cold
@@ -1303,10 +1342,6 @@ function makeCtx(profile, metaBudget, languageHeader = '') {
       const askers = (owner ? [owner] : registry.providers)
         .filter((p) => typeof p.meta === 'function');
       const raw = askers.map((p) => Promise.resolve().then(() => p.meta(identity, hint)));
-      const answers = await Promise.all(
-        raw.map((pr, i) => withBudget(pr, metaBudget || 300, null, 'meta ' + askers[i].id)),
-      );
-      for (const it of answers) if (it) parts.push(it);
       // Task-57: merge.dedupe lets the FIRST part win every contested field, so "first wins" only
       // means "best wins" when the parts arrive in priority order. The cached leg sat at position
       // zero whatever its provider's priority, so a built-in copy remembered earlier silently beat
@@ -1326,6 +1361,78 @@ function makeCtx(profile, metaBudget, languageHeader = '') {
         }
         return best;
       };
+      /** The shared tail: episode addressing, cached source rows, then a drained stream expansion. */
+      const finishTail = async (it2) => {
+        store.touch(it2.identity);
+        // A series is addressed episode by episode. The detail page has to list the sources of the same
+        // episode Play will fetch, or the "Source 1..N" menu names torrents from a different episode than
+        // the one that starts. The tile's identity stays the show: rows, dedupe and Continue all depend
+        // on that.
+        if (it2.type === 'series') {
+          it2.progress = adultProgress(it2);
+          it2.inList = store.inList(ctx.profile.id, it2.identity);
+          const ep2 = episodeOf(it2, requestedEpisode?.season, requestedEpisode?.episode);
+          if (ep2) it2.streamId = episodeStreamId(it2, ep2);
+        }
+        const tContribAt = Date.now();
+        await contributeSources(it2);
+        tContrib = Date.now() - tContribAt;
+        // Details and Play can expand the active source list in one bounded round trip. Providers
+        // with a separate set of announced alternates may expand even after contributing cached rows.
+        const present = new Set((it2.sources || []).map((s) => s._addon));
+        const streamProviders = registry.providers.filter((p) => (!owner || p === owner)
+          && typeof p.fetchStreams === 'function' && (p.refreshStreamsOnResolve || !present.has(p.id)));
+        // Round 59: same drain for the stream expansion; one hung streams addon no longer adds its whole
+        // budget to every cold press while three others already listed this title's copies.
+        const tExpandAt = Date.now();
+        const expanded = await firstAnswerDrain(streamProviders.map((p) => withBudget(
+          Promise.resolve().then(() => p.fetchStreams(it2.streamId || identity)),
+          it2.type === 'series' ? Math.max(META_BUDGET_MS, p.episodeStreamBudgetMs || 0) : META_BUDGET_MS,
+          [], 'streams ' + p.id,
+        )), META_BUDGET_MS + 200, (v) => Array.isArray(v) && v.length > 0);
+        tExpand = Date.now() - tExpandAt;
+        for (const fresh of expanded) if (fresh && fresh.length) it2.sources.push(...fresh);
+        it2.sources = merge.rankSources(it2.sources, registry.priorities);
+        rememberItems([it2]);
+      };
+      /* Round 59: a remembered tile is good enough to PLAY from right now. Tonight's slowest cold press
+         spent six seconds merging and expanding catalogues that answered nothing for it, while the copies
+         the walk needed were already sitting in cache. When memory carries a usable item and the caller
+         said fast (the play route does), hand the tile over at once and let the fan-out refresh the
+         remembered copy in the background for the next reader. The detail page keeps the full resolve. */
+      if (known && known.type && opts && opts.fast) {
+        const base = { ...known };
+        if (base.type === 'series') {
+          base.progress = adultProgress(base);
+          base.inList = store.inList(ctx.profile.id, base.identity);
+          const ep0 = episodeOf(base, requestedEpisode?.season, requestedEpisode?.episode);
+          if (ep0) base.streamId = episodeStreamId(base, ep0);
+        }
+        store.touch(base.identity);
+        log('META PHASES', identity, 'fastlane=remembered tile',
+          'total=' + (Date.now() - tResolve) + 'ms');
+        void (async () => {
+          try {
+            const bg = await firstAnswerDrain(
+              raw.map((pr, i) => withBudget(pr, metaBudget || 300, null, 'meta bg ' + askers[i].id)),
+              (metaBudget || 300) + 200, (v) => !!v);
+            const bgParts = [base, ...bg.filter(Boolean)];
+            bgParts.sort((a, b) => trust(a) - trust(b));
+            const refreshed = merge.mergeItems(bgParts, registry.priorities);
+            if (refreshed) await finishTail(refreshed);
+            log('META REFRESHED', identity, 'background merge landed after the press went out');
+          } catch (e) {
+            log('META REFRESH FAILED', identity, e.message);
+          }
+        })();
+        return base;
+      }
+      // Round 59: drain on first useful answer instead of holding for the slowest catalogue leg.
+      const answers = await firstAnswerDrain(
+        raw.map((pr, i) => withBudget(pr, metaBudget || 300, null, 'meta ' + askers[i].id)),
+        (metaBudget || 300) + 200, (v) => !!v);
+      tMerge = Date.now() - tResolve;
+      for (const it of answers) if (it) parts.push(it);
       parts.sort((a, b) => trust(a) - trust(b));
       let item = merge.mergeItems(parts, registry.priorities);
       // Nothing answered inside the budget, but at least one addon is still talking to its upstream
@@ -1336,6 +1443,7 @@ function makeCtx(profile, metaBudget, languageHeader = '') {
         const settleMs = Math.min(9000, Math.max(2000, (metaBudget || 300) * 2));
         log('META SETTLE', identity, 'budget=' + (metaBudget || 300) + 'ms', 'waiting=' + settleMs + 'ms',
           'upstreams still answering');
+        const tSettleAt = Date.now();
         await Promise.race([
           Promise.allSettled(raw),
           new Promise((r) => { const t = setTimeout(r, settleMs); if (t.unref) t.unref(); }),
@@ -1346,35 +1454,14 @@ function makeCtx(profile, metaBudget, languageHeader = '') {
         for (const it of again) if (it) parts.push(it);
         parts.sort((a, b) => trust(a) - trust(b));
         item = merge.mergeItems(parts, registry.priorities);
+        tSettle = Date.now() - tSettleAt;
         if (item) log('META SETTLE', item.identity, 'answered once the upstream landed');
       }
-      if (item) {
-        store.touch(item.identity);
-        // A series is addressed episode by episode. The detail page has to list the sources of the same
-        // episode Play will fetch, or the "Source 1..N" menu names torrents from a different episode than
-        // the one that starts. The tile's identity stays the show: rows, dedupe and Continue all depend
-        // on that.
-        if (item.type === 'series') {
-          item.progress = adultProgress(item);
-          item.inList = store.inList(ctx.profile.id, item.identity);
-          const ep = episodeOf(item, requestedEpisode?.season, requestedEpisode?.episode);
-          if (ep) item.streamId = episodeStreamId(item, ep);
-        }
-        await contributeSources(item);
-        // Details and Play can expand the active source list in one bounded round trip. Providers
-        // with a separate set of announced alternates may expand even after contributing cached rows.
-        const present = new Set((item.sources || []).map((s) => s._addon));
-        const streamProviders = registry.providers.filter((p) => (!owner || p === owner)
-          && typeof p.fetchStreams === 'function' && (p.refreshStreamsOnResolve || !present.has(p.id)));
-        const expanded = await Promise.all(streamProviders.map((p) => withBudget(
-          Promise.resolve().then(() => p.fetchStreams(item.streamId || identity)),
-          item.type === 'series' ? Math.max(META_BUDGET_MS, p.episodeStreamBudgetMs || 0) : META_BUDGET_MS,
-          [], 'streams ' + p.id,
-        )));
-        for (const fresh of expanded) if (fresh && fresh.length) item.sources.push(...fresh);
-        item.sources = merge.rankSources(item.sources, registry.priorities);
-        rememberItems([item]);
-      }
+      if (item) await finishTail(item);
+      log('META PHASES', identity,
+        'merge=' + tMerge + 'ms', 'settle=' + tSettle + 'ms',
+        'contrib=' + tContrib + 'ms', 'expand=' + tExpand + 'ms',
+        'total=' + (Date.now() - tResolve) + 'ms');
       return item;
     },
 
@@ -4410,7 +4497,10 @@ async function pickMeasured(identity, profile, wanted, type, opts, clock) {
   // about a real press changes: `seatFixture` is null for every one of them, and the resolve runs.
   const item = opts.seatFixture
     ? { identity, type, name: 'Gate Fixture', sources: opts.seatFixture.map((s) => Object.assign({}, s)) }
-    : await clock.time('meta', () => ctx.resolve(identity, type));
+    // Round 59: the play lane asks for the fast resolve - a remembered tile goes out at once and the
+    // catalogue fan-out refreshes memory in the background, because tonight's cold presses spent six of
+    // their seconds on fan-outs that answered nothing while the walk needed milliseconds.
+    : await clock.time('meta', () => ctx.resolve(identity, type, null, { fast: true }));
   if (!item) {
     if (addons.pendingFor(identity)) {
       return { status: 503, body: {

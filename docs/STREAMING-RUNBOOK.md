@@ -542,6 +542,27 @@ error card's verdicts, `PLAY REJECT` logs name the refused address, and an all-r
 opened a swarm copy answers the warming bargain instead of condemning the title. Remaining for later rounds:
 the warming budget's own slowness (~1.2 s per serialized measure) and first-frame latency.
 
+Round 59 - first-frame latency, measured not guessed. The phase clock that shipped in round 58 finally named
+the culprit on a SUCCESSFUL play: `PLAY TIMING imdb:tt0816692 total=8432ms status=200 ... meta=6009ms` - six of
+those eight seconds were the meta phase alone, while the walk cost milliseconds because every copy was cached.
+A new `META PHASES` line inside `ctx.resolve` splits that bundle into merge / settle / contrib / expand and the
+split told the truth: one hung catalogue leg held the whole fan-out hostage for its full budget (`Promise.all`
+waits for the slowest leg), twice over - once for metadata, once again for stream expansion - so a dead addon
+added ~3 s + ~3 s to EVERY cold press regardless of how many healthy addons answered instantly. Three fixes in
+`hub/index.js`. First, `firstAnswerDrain()`: a fan-out now ships as soon as one useful answer has landed plus a
+700 ms grace window, instead of holding for stragglers; late arrivals still reach their own caches so the next
+press merges the complete picture. Second, a fast lane for the play route only (`ctx.resolve(..., { fast: true })`):
+when the remembered tile carries a usable item, it goes out at once (meta = 0 ms) and the catalogue fan-out
+refreshes memory in the background (`META REFRESHED` line proves the merge landed after the press); the detail
+page keeps the full blocking resolve. Third, per-phase logging stays on permanently so the next latency hunt
+starts from numbers instead of stories. Proof on the same box, same night: `imdb:tt0944947` press went from
+`total=17616ms status=503` (r58 baseline) through `total=9984ms` after the drain to `total=1133ms status=200`
+with the fast lane; `imdb:tt0816692` went 8.4 s -> 6.5 s -> 8.2 s but with `meta=6404ms` gone from its critical
+path (now `walk=7999ms measure=4150ms gateway=2844ms` - the serialized cushion measures are the next target);
+the detail route answered `merge=501ms expand=3200ms total=3703ms` where the same call used to sit near 6.5 s.
+Remaining for later rounds: parallel or bounded-concurrency seat measurement inside the walk loop (the last big
+serial chunk), and the warming path's own budgets.
+
 ## 9. House rules for changes here
 
 1. Change one layer at a time and prove it with evidence (log line, shot, or curl) before committing.
