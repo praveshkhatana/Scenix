@@ -1,0 +1,112 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-17T21:45:00+05:30",
+  "title": "Design System: Scenix",
+  "extensions": {
+    "colorMeta": {
+      "brand-near-white": { "role": "primary", "displayName": "Brand Near-White", "canonical": "#f2f3f5" },
+      "match-green": { "role": "secondary", "displayName": "Match Green", "canonical": "#8de2a0" },
+      "kids-gold": { "role": "secondary", "displayName": "Kids Gold", "canonical": "#ffd60a" },
+      "live-red": { "role": "secondary", "displayName": "Live Red", "canonical": "#ff453a" },
+      "stage-black": { "role": "neutral", "displayName": "Stage Black", "canonical": "#000000" },
+      "night-surface": { "role": "neutral", "displayName": "Night Surface", "canonical": "#0b0b0f" },
+      "raised-surface": { "role": "neutral", "displayName": "Raised Surface", "canonical": "#15161b" },
+      "high-surface": { "role": "neutral", "displayName": "High Surface", "canonical": "#1d1f26" },
+      "ink-soft": { "role": "neutral", "displayName": "Ink Soft", "canonical": "#f2f3f5" },
+      "ink-mute": { "role": "neutral", "displayName": "Ink Mute", "canonical": "#b9bbc3" },
+      "ink-faint": { "role": "neutral", "displayName": "Ink Faint", "canonical": "#7a7d86" }
+    },
+    "typographyMeta": {
+      "display": { "displayName": "Display", "purpose": "Hero title words on the billboard; one per screen." },
+      "headline": { "displayName": "Headline", "purpose": "Section openers and error-card headings." },
+      "title": { "displayName": "Title", "purpose": "Shelf headers and detail-page title lines." },
+      "body": { "displayName": "Body", "purpose": "Narration and diagnostics sentences in household language." },
+      "label": { "displayName": "Label", "purpose": "Metadata, badges and counters read up close." }
+    },
+    "shadows": [],
+    "motion": [
+      { "name": "fade-up-ease", "value": "cubic-bezier(.43, .13, .23, .96)", "purpose": "The single entrance curve for screens and shelves." },
+      { "name": "focus-ms", "value": "280ms", "purpose": "Focus ring and scale duration (apple-pack default; packs override)." },
+      { "name": "screen-ms", "value": "180ms", "purpose": "Screen cross-fade." },
+      { "name": "card-in-ms", "value": "220ms", "purpose": "Card entrance stagger step." },
+      { "name": "row-scroll-ms", "value": "240ms", "purpose": "Rail scroll-to-focus glide." },
+      { "name": "stagger", "value": "30ms", "purpose": "Per-child entrance delay inside a shelf." }
+    ],
+    "breakpoints": [
+      { "name": "tablet-compress", "value": "1100px" },
+      { "name": "phone", "value": "760px" }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "White pill with near-black label - the one lit invitation per region.",
+      "html": "<button class=\"ds-btn-primary\">Play</button>",
+      "css": ".ds-btn-primary { display: inline-flex; align-items: center; gap: calc(14px * var(--s)); padding: calc(16px * var(--s)) calc(34px * var(--s)); border-radius: var(--r-button); font-size: var(--t-button); font-weight: 700; border: 0; background: #fff; color: #101010; transition: transform var(--focus-ms), background var(--focus-ms); white-space: nowrap; } .ds-btn-primary:hover { transform: scale(var(--focus-scale)); } .ds-btn-primary:focus-visible { outline: var(--ring-w) solid var(--focus-ring); transform: scale(var(--focus-scale)); }"
+    },
+    {
+      "name": "Ghost Button",
+      "kind": "button",
+      "refersTo": "button-ghost",
+      "description": "Translucent wash tertiary action - present but never competing.",
+      "html": "<button class=\"ds-btn-ghost\">More info</button>",
+      "css": ".ds-btn-ghost { display: inline-flex; align-items: center; gap: calc(14px * var(--s)); padding: calc(16px * var(--s)) calc(34px * var(--s)); border-radius: var(--r-button); font-size: var(--t-button); font-weight: 700; border: 0; background: rgba(255, 255, 255, .10); color: var(--ink); transition: transform var(--focus-ms), background var(--focus-ms); } .ds-btn-ghost:hover { background: rgba(255, 255, 255, .16); } .ds-btn-ghost:focus-visible { outline: var(--ring-w) solid var(--focus-ring); transform: scale(var(--focus-scale)); }"
+    },
+    {
+      "name": "Chip",
+      "kind": "chip",
+      "refersTo": "chip",
+      "description": "Filter or category chip; selected state inverts to solid white.",
+      "html": "<button class=\"ds-chip\">Action</button><button class=\"ds-chip ds-chip-on\">Sci-Fi</button>",
+      "css": ".ds-chip { padding: calc(10px * var(--s)) calc(24px * var(--s)); border-radius: var(--r-chip); background: var(--chip-bg); border: 1px solid var(--border); font-size: var(--t-chip); color: var(--ink-soft); display: inline-flex; gap: calc(10px * var(--s)); align-items: center; } .ds-chip-on { background: #fff; color: #000; border-color: #fff; font-weight: 700; } .ds-chip:focus-visible { outline: var(--ring-w) solid var(--focus-ring); }"
+    },
+    {
+      "name": "Poster Card",
+      "kind": "card",
+      "refersTo": "card",
+      "description": "Art-first poster tile with corner badge cluster; flat at rest.",
+      "html": "<div class=\"ds-card\"><div class=\"ds-card-art\"></div><div class=\"ds-bset\"><span class=\"ds-badge ds-badge-new\">NEW</span></div></div>",
+      "css": ".ds-card { position: relative; width: var(--card-w); height: var(--card-h); border-radius: var(--r-card); overflow: hidden; background: var(--surface2); } .ds-card-art { position: absolute; inset: 0; background: linear-gradient(160deg, var(--surface3), var(--stage-black)); } .ds-bset { position: absolute; top: calc(12px * var(--s)); left: calc(12px * var(--s)); display: flex; gap: calc(8px * var(--s)); z-index: 3; } .ds-badge { font-size: var(--t-badge); font-weight: 700; padding: calc(5px * var(--s)) calc(10px * var(--s)); border-radius: var(--r-badge); background: rgba(0, 0, 0, .78); border: 1px solid var(--border); color: var(--ink); } .ds-badge-new { background: var(--brand); border-color: transparent; color: var(--on-brand); } @media (hover: hover) and (pointer: fine) { .ds-card:hover { transform: translateY(-4px); } } .ds-card:focus-visible { outline: var(--ring-w) solid var(--focus-ring); transform: scale(var(--focus-scale)); }"
+    },
+    {
+      "name": "Round Key",
+      "kind": "button",
+      "refersTo": null,
+      "description": "58px circular icon control for player transport and settings toggles.",
+      "html": "<button class=\"ds-round\" aria-label=\"Pause\"></button>",
+      "css": ".ds-round { width: calc(58px * var(--s)); height: calc(58px * var(--s)); border-radius: 50%; border: calc(2px * var(--s)) solid rgba(255, 255, 255, .55); display: grid; place-content: center; background: rgba(20, 20, 20, .55); color: var(--ink); transition: transform var(--focus-ms), border-color var(--focus-ms); } .ds-round.on { background: #fff; border-color: #fff; color: #000; } .ds-round:focus-visible { outline: var(--ring-w) solid var(--focus-ring); transform: scale(var(--focus-scale)); }"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Living Room Stage",
+    "overview": "The interface behaves like a stage in a dark room: the poster art is the performer, the chrome stays at the wings, and light arrives only when something deserves attention. Surfaces are near-black tonal steps; the brand voice is one near-white accent used sparingly on filled buttons, badges and active chips, so a lit element always reads as an invitation. Semantic colors exist only for facts with meaning - match green for agreement, gold for children's territory, red for live - never as decoration.\n\nDensity is deliberate and remote-sized: big type steps, pill controls with generous padding, and rails of posters that a D-pad can walk without ever guessing where the ring is. Motion carries state - a focused control scales and rings, a screen cross-fades - and nothing moves for decoration alone. Five curated theme packs repaint every token through the same geometry; the layout itself never changes under a pack.",
+    "keyCharacteristics": [
+      "Near-black stage with one near-white brand accent; semantic hues reserved for facts.",
+      "Tactile pill controls: full-round buttons, chunky round keys, bold badges.",
+      "Flat at rest; depth appears only as focus glow, scale and scrim.",
+      "One geometry invariant under all five theme packs; no zoom on web or mobile.",
+      "Hover lifts, tooltips and preview clips exist only under a fine pointer."
+    ],
+    "rules": [
+      { "name": "The One Accent Rule", "body": "The near-white brand appears on no more than one primary action plus its badges per viewport region; if two lit elements compete, one of them was never the answer.", "section": "colors" },
+      { "name": "The Fact Hues Rule", "body": "Match green, kids gold and live red never decorate; they appear only where the hub vouches for the fact they name.", "section": "colors" },
+      { "name": "The Distance Rule", "body": "Any line meant to be read from a couch is Title size or larger; anything smaller is for standing-close metadata only.", "section": "typography" },
+      { "name": "The Flat-At-Rest Rule", "body": "Shadows appear only as a response to interaction - focus glow, hover lift, scrim under a modal - never as permanent decoration on a surface.", "section": "elevation" }
+    ],
+    "dos": [
+      "Do step surfaces by tonal token (night -> raised -> high) when something must separate.",
+      "Do keep every control reachable by arrow keys and OK; the focus ring is a first-class design element.",
+      "Do gate hover-only affordances (lift, tooltip, preview clip) behind the fine-pointer media query.",
+      "Do multiply any new size by the shared scale variable so packs and viewports inherit it."
+    ],
+    "donts": [
+      "Don't add a resting shadow to any surface; depth at rest is tint and scrim only.",
+      "Don't introduce a second type family or a new font weight outside 400/500/700.",
+      "Don't change layout geometry per theme pack - packs repaint tokens, never structure.",
+      "Don't use match green, kids gold or live red decoratively; each names a fact.",
+      "Don't ship a zoom feature or pinch-scale layer on web or mobile."
+    ]
+  }
+}
