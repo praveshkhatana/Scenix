@@ -1207,7 +1207,7 @@ export function screen(ctx, identity) {
     // warning measured mid-silence says the same thing the count plus its alt-copy tail already says,
     // and letting it overwrite the count every half second makes the number jump around between words.
     const pageAge = prepareLineAge();
-    if (pageAge >= 8) return setStatus(prepareLineText(pageAge), 'wait');
+    if (pageAge >= 8) return setStatus(prepareLineShort(pageAge), 'wait');
     // The buffer line is true and useful once; left up for the whole film it is a debug readout. A viewer
     // who has been watching for a moment does not need to be told the hub is holding bytes for them.
     if (d && /^The hub (is holding|started with)/.test(d.text) && playingSince && Date.now() - playingSince > 7000) {
@@ -1222,7 +1222,7 @@ export function screen(ctx, identity) {
     // viewer actually asked for still says Paused.
     if (!playingSince && !pausedIntent && !player.ended) {
       const age = prepareLineAge();
-      return setStatus(age >= 8 ? prepareLineText(age) : 'Starting picture…', 'wait');
+      return setStatus(age >= 8 ? prepareLineShort(age) : 'Starting picture…', 'wait');
     }
     if (!st.playing && !player.ended) return setStatus('Paused', null);
     setStatus('', null);
@@ -1877,7 +1877,7 @@ export function screen(ctx, identity) {
   let prepareAlts = 0;
   let prepareSeeders = null;
   function prepareLineAge() {
-    if (!prepareWatch || waitingForTap) return 0;
+    if (waitingForTap) return 0;
     const st = player.state();
     // The gate is a decoded picture, nothing else: a resumed film carries positionMs and a play intent
     // before its first frame exists, and stopping on either would silence the count in the exact
@@ -1895,6 +1895,15 @@ export function screen(ctx, identity) {
         : '. Some sources take a minute to answer.');
     return `Still buffering — ${age}s${share}${tail}`;
   }
+  // The centred panel and the top strip tell one story at two volumes; printing the same full sentence in
+  // both made the most common wait state read as an echo. The centre keeps the patient whole sentence, the
+  // strip carries the glanceable count: same truth, different lengths, neither repeating the other word
+  // for word.
+  function prepareLineShort(age) {
+    const share = prepareSeeders === 0 ? ', nobody has it right now'
+      : (prepareSeeders !== null ? `, ${prepareSeeders} sharing` : '');
+    return `Still buffering — ${age}s${share}`;
+  }
   function stopPrepareWatch() {
     if (prepareWatch) { clearInterval(prepareWatch); prepareWatch = null; }
   }
@@ -1907,7 +1916,10 @@ export function screen(ctx, identity) {
   };
   function armPrepareWatch() {
     stopPrepareWatch();
-    prepareStartedAt = Date.now();
+    // One clock for every counted word on the screen. The first-frame watch may already have stamped an
+    // earlier start when the silence began; re-stamping here would rewind the centre's sentence while the
+    // chip counts forward from a later second, and two numbers for one wait read as a fault.
+    prepareStartedAt = prepareStartedAt || Date.now();
     prepareWatch = setInterval(() => {
       const age = prepareLineAge();
       if (age === 0) { stopPrepareWatch(); return; }
@@ -1917,8 +1929,11 @@ export function screen(ctx, identity) {
       // autoplay - and tells the same news twice at two volumes.
       if (voiceBlocked || waitingForTap) return;
       const text = prepareLineText(age);
-      setStatus(text, 'wait');
-      if (center.contains(loadBar)) loadText.textContent = text;
+      setStatus(prepareLineShort(age), 'wait');
+      // The first-frame watch owns the centred panel while a picture has never arrived: it names the
+      // pickup spot and the hub's own ranking phase, which this line cannot. Two one-hertz writers over
+      // one paragraph would flip the sentence back and forth every second.
+      if (center.contains(loadBar) && !firstFrameWatch) loadText.textContent = text;
     }, 1000);
   }
   offs.push(player.on('ready', () => {
@@ -2035,12 +2050,15 @@ export function screen(ctx, identity) {
     if (!firstFrameSilent(player.state())) return;
     if (firstFrameWatch) return;
     const t0 = Date.now();
+    // Whoever hears the silence first owns the clock: the counted words on the chip and in the centre must
+    // never disagree about how long the viewer has waited.
+    prepareStartedAt = prepareStartedAt || t0;
     firstFrameWatch = setInterval(() => {
       const dbg = window.__ffdbg || (window.__ffdbg = {});
       dbg.ticks = (dbg.ticks || 0) + 1;
       const st = player.state();
       if (!firstFrameSilent(st)) { stopFirstFrameWatch(); return; }
-      const age = Math.round((Date.now() - t0) / 1000);
+      const age = Math.max(prepareLineAge(), Math.round((Date.now() - t0) / 1000));
       dbg.age = age;
       let tail = prepareSeeders ? ` — ${prepareSeeders} sharing` : '';
       /* A resumed film boots its copy aimed halfway in; naming the spot turns the wait from "something is
