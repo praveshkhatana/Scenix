@@ -654,6 +654,10 @@
   .bb .kicker, .bb-cast, .bb-meta { display: none; }
   .bb .logo { max-height: clamp(40px, 10svh, 64px); }
   .bb-btns .btn { min-height: var(--touch-min); padding: calc(9px * var(--s)) calc(12px * var(--s)); }
+  /* Three answers shared one narrow row edge to edge: every border nearly touched its neighbour and the
+     primary led nothing. In a hand the play answer owns the first line by itself, the way the detail
+     command plate does, and the two secondary answers split the line below with room between them. */
+  .bb-btns .btn[data-act="play"] { flex: 1 0 100%; justify-content: center; }
   .bb .sub { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
   /* One-handed: the shelf title and its "Explore all" verb share a line that was measured for a remote. */
   .row > h3 { font-size: max(16px, var(--t-row-title)); gap: calc(8px * var(--s)); }
