@@ -34,6 +34,7 @@ import { clock, langName, qualityWord, codecName, episodeLabel, maturityLabel, s
   releasePrints, releaseLooksStretched } from '/ui/js/format.js';
 import { token, px } from '/ui/js/theme.js';
 import { setFeatureVisible, setSurfaceLive } from '/ui/js/video.js';
+import { readPartySeat, clearPartySeat } from '/ui/js/screens/party.js';
 import { pushHandler, popHandler } from '/ui/js/input.js';
 import { themeScreen, themeSlot } from '/ui/js/components/screen.js';
 import { themeTemplates } from '/ui/js/components/screen-contract.js';
@@ -147,6 +148,42 @@ export function screen(ctx, identity) {
   const resolution = el('span', { class: 'ply-resolution', hidden: true });
   const titleRow = themeSlot(root, 'title', el('div', { class: 'ply-title ply-fade' }, title, content, subtitle, resolution));
   const top = el('div', { class: 'ply-top ply-fade' });
+
+  /* Watch parties ride along into the film: a viewer seated in a room keeps that seat while the picture
+     plays, and the player says so beside the certificate instead of hiding it in another screen. The push
+     below names what is on screen once per attach; the slow beat keeps the roster's playhead honest
+     without a socket the hub does not own. A seat the hub has forgotten answers unknown-member, and the
+     pill leaves quietly rather than pretending the room still waits. */
+  const partySeat = readPartySeat();
+  let partyBeat = null;
+  let partyPill = null;
+  const partyDrop = (e) => {
+    const err = e && e.body && e.body.error;
+    if (err === 'unknown-member' || err === 'no-room') {
+      clearPartySeat();
+      if (partyPill) partyPill.hidden = true;
+      if (partyBeat) clearInterval(partyBeat);
+      partyBeat = null;
+    }
+  };
+  const partyPush = (body) => {
+    if (!partySeat) return;
+    void api.partySync(partySeat.code, Object.assign({ memberId: partySeat.memberId }, body)).catch(partyDrop);
+  };
+  if (partySeat) {
+    partyPill = el('button', {
+      class: 'ply-party', type: 'button', title: 'You are seated in a watch-party room',
+      text: 'room ' + String(partySeat.code).toUpperCase(),
+      onclick: () => ctx.navigate('party'),
+    });
+    focus.focusable(partyPill);
+    content.appendChild(partyPill);
+    partyPush({ identity: spec.identity, label: spec.title || (title.textContent || '') });
+    partyBeat = setInterval(() => {
+      const st = player.state();
+      partyPush({ positionMs: Math.max(0, Math.round(st.positionMs) || 0), playing: Boolean(st.playing) });
+    }, 15000);
+  }
 
   /*
     The television is always told what it is playing, because the screen that launched it names the thing. A
@@ -2000,6 +2037,11 @@ export function screen(ctx, identity) {
   offs.push(player.on('tracks', () => paintChips()));
   offs.push(player.on('resize', () => paintChips()));
   offs.push(player.on('speed', () => paintChips()));
+  // Play and pause reach the room the moment they happen; the slow beat keeps carrying the playhead.
+  offs.push(player.on('playstate', (p) => {
+    if (!partySeat) return;
+    partyPush({ playing: Boolean(p), positionMs: Math.max(0, Math.round(player.state().positionMs) || 0) });
+  }));
   offs.push(player.on('target', (t) => {
     playingSince = 0;
     trackedPosition = null;
@@ -2613,6 +2655,9 @@ export function screen(ctx, identity) {
     api.subs(spec.identity, session.profile && session.profile.id, langs)
       .then((r) => player.useHubSubs((r && r.subs) || []))
       .catch(() => {});
+    // The hub's answer names the feed and its number for live taps; for a film it confirms the title the
+    // room should show, so the push repeats once with whatever name survived the lookup above.
+    partyPush({ identity: spec.identity, label: target.title || spec.title });
   });
 
   // The hub keeps "continue watching" alive from what we post, so a TV that is turned off mid-film is not a
@@ -2728,6 +2773,9 @@ export function screen(ctx, identity) {
     stallNote.remove();
     // Round 61: the first-frame watch and its chip leave with the screen.
     if (firstFrameSweep) clearInterval(firstFrameSweep);
+    // The room's playhead stops following a screen that is no longer on it; the seat itself stays, because
+    // walking back into the player must resume telling the room where the film stands.
+    if (partyBeat) { clearInterval(partyBeat); partyBeat = null; }
     stopFirstFrameWatch();
     if (ffAsk) { ffAsk.remove(); ffAsk = null; }
     document.getElementById('video-host')?.classList.remove('fill', 'zoom');

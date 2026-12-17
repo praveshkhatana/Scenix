@@ -360,6 +360,10 @@ class VideoBackend {
     });
     v.addEventListener('playing', () => { this.everDecoded = true; emit('buffering', { buffering: false }); });
     v.addEventListener('ended', () => emit('ended', this.state()));
+    // Play and pause leave together from the one element that knows both truths, so a watch party's
+    // roster flips with the picture instead of on the next slow beat.
+    v.addEventListener('play', () => emit('playstate', true));
+    v.addEventListener('pause', () => emit('playstate', false));
     v.addEventListener('error', () => {
       if (!this.srcUrl) return;
       const e = v.error || {};

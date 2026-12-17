@@ -20,6 +20,27 @@ import { api } from '/ui/js/api.js';
 import { clock } from '/ui/js/format.js';
 
 const POLL_MS = 4000;
+const SEAT_KEY = 'scenix.party.seat';
+
+/* The seat outlives this screen: a viewer who opens a room and then walks into the player keeps their
+   membership, because the film is the whole reason for the room. Stored plainly so any screen can read
+   it; a stale seat (room gone) simply answers unknown-member and is dropped by whoever asks next. */
+export function readPartySeat() {
+  try {
+    const raw = localStorage.getItem(SEAT_KEY);
+    if (!raw) return null;
+    const seat = JSON.parse(raw);
+    return seat && seat.code && seat.memberId ? seat : null;
+  } catch (e) {
+    return null;
+  }
+}
+export function writePartySeat(seat) {
+  try { localStorage.setItem(SEAT_KEY, JSON.stringify(seat)); } catch (e) { /* private mode keeps no seat */ }
+}
+export function clearPartySeat() {
+  try { localStorage.removeItem(SEAT_KEY); } catch (e) { /* nothing to clear */ }
+}
 
 /* A member's last touch, read by a human: seconds old is "just now", minutes are minutes, hours are
    hours. Anything past a silent half hour has already been given away by the hub's own stray rule. */
@@ -131,6 +152,7 @@ export function screen(ctx, arg) {
       failingPolls = 0;
       if (!st) {           // the hub emptied the room under us: stand down honestly
         seat = null;
+        clearPartySeat();
         room.hidden = '';
         doors.hidden = '';
         stopPolling();
@@ -162,6 +184,7 @@ export function screen(ctx, arg) {
       const made = await api.partyCreate({ name: ctx.profile && ctx.profile.name, profile: ctx.profile && ctx.profile.id });
       if (dead) return;
       seat = { code: made.code, memberId: made.memberId };
+      writePartySeat(seat);
       doors.hidden = true;
       room.hidden = '';
       paintRoom(made.state);
@@ -183,6 +206,7 @@ export function screen(ctx, arg) {
       const joined = await api.partyJoin({ code, name: ctx.profile && ctx.profile.name, profile: ctx.profile && ctx.profile.id });
       if (dead) return;
       seat = { code: joined.code, memberId: joined.memberId };
+      writePartySeat(seat);
       doors.hidden = true;
       room.hidden = '';
       paintRoom(joined.state);
@@ -212,6 +236,7 @@ export function screen(ctx, arg) {
     try { await api.partyLeave(seat.code, seat.memberId); } catch (e) { /* the room forgets either way */ }
     if (dead) return;
     seat = null;
+    clearPartySeat();
     room.hidden = '';
     doors.hidden = '';
     say('You left the room. It waits for whoever sits next.');
@@ -219,7 +244,18 @@ export function screen(ctx, arg) {
 
   root.__dispose = () => { dead = true; stopPolling(); };
 
-  if (arg) {
+  /* A seat this device already holds re-seats without typing five letters twice: walking to the player
+     and back must not lose the room. If the hub dropped the seat as a stray in the meantime, the first
+     poll answers with an empty room and the stand-down line below tells it like it is. */
+  const carried = readPartySeat();
+  if (carried && !arg) {
+    seat = carried;
+    codeInput.value = carried.code;
+    say(`Sitting back in ${carried.code}…`);
+    doors.hidden = true;
+    room.hidden = '';
+    startPolling();
+  } else if (arg) {
     codeInput.value = String(arg).trim().toUpperCase();
     void joinRoom();
   }
