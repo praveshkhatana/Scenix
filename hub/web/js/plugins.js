@@ -363,6 +363,11 @@ function card(item, ctx, { art: artSrc, ratio, rank, progress, extra } = {}) {
     a.appendChild(logo);
   }
   const captionBelow = token('pack', 'card', 'overlay') === 'below';
+  /* A tile the library has no picture for must not read as an empty gradient with a floating name: the
+     bare flag keeps its nameplate standing without focus and carries a fact strip under the name, so year
+     and runtime answer "which title is this" even when the poster never arrives. */
+  const bare = !artSrc;
+  if (bare) node.classList.add('bare');
   const title = el('div', { class: 'ctitle' });
   // The resume strip rides INSIDE the caption band above the name in overlay mode: one scrim carries both
   // facts and neither can hide under the other, however the name wraps. Outside this band an absolutely
@@ -370,6 +375,10 @@ function card(item, ctx, { art: artSrc, ratio, rank, progress, extra } = {}) {
   // text was short enough to fit inside that band - which is most titles.
   if (extra && !captionBelow) title.appendChild(extra);
   title.appendChild(el('span', { class: 'ctt', text: item.title || '' }));
+  // The fact strip belongs to the bare tile only: over real artwork the badges already carry match and
+  // maturity, and a second copy of year under every poster would double what one plate says.
+  const ml = bare ? metaLine(item) : null;
+  if (ml) { ml.classList.add('cmeta'); title.appendChild(ml); }
   if (!captionBelow) a.appendChild(title);
   node.appendChild(a);
   wireCardOptions(node, a, item, ctx);

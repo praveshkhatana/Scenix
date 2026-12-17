@@ -689,6 +689,19 @@
   }
 }
 
+/* A bare tile: a title the library carries no picture for. Its nameplate must not wait for focus, and a
+   fact strip under the name - year, runtime - answers "which title is this" where no poster answers.
+   The selectors carry each pack's own prefix so the below pack's hide-the-caption rule cannot outvote it. */
+.card.bare .ctitle { opacity: 1; transform: none; }
+:root[data-card="below"] .cards .card.bare .ctitle,
+:root[data-card="below"] .search .grid .card.bare .ctitle { opacity: 1; transform: none; }
+.ctitle .cmeta {
+  display: block; margin-top: calc(2px * var(--s));
+  font-size: max(11px, calc(14px * var(--s))); line-height: 1.3;
+  color: var(--ink2); font-weight: 500; letter-spacing: 0.01em;
+}
+.ctitle .cmeta span + span::before { content: "\00B7"; margin: 0 0.45em; color: var(--ink2); opacity: 0.7; }
+
 /* A touchscreen neither hovers nor holds a focus ring on the tile a viewer is looking at, so the reveal
    that carries a card's name on a television never fires here. The name becomes part of the tile instead —
    the same treatment `card: below` packs already give their cards, applied to the packs that gate it. */
