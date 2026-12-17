@@ -219,13 +219,20 @@ export function screen(ctx) {
       buildRow(Object.assign({}, row, { items }), index++);
     }
 
+    // Same contract as home: the pull exists to tuck the rails under a hero, so a visit where no game
+    // qualified leaves the slot empty must not drag the whole page up over its own top edge.
+    if (!heroSlot.childElementCount) shelves.classList.remove('pulled');
+
     root.__defaultFocus = () => heroSlot.querySelector('.btn')
       || shelves.querySelector('.card') || head.querySelector('h1');
     return hero;
   }
 
   load().catch(() => {
-    if (!dead && root.isConnected) head.querySelector('.sub').textContent = 'The hub is not answering right now.';
+    if (!dead && root.isConnected) {
+      head.querySelector('.sub').textContent = 'The hub is not answering right now.';
+      if (!heroSlot.childElementCount) shelves.classList.remove('pulled');
+    }
   });
   return root;
 }
