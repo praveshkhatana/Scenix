@@ -593,6 +593,13 @@
     padding-left: calc(clamp(84px, 22vw, 150px) + 14px);
   }
 
+  /* The split hero puts its words beside an editorial poster in a two-track grid, and the copy column is
+     itself a single-auto-track grid. An auto track sizes to its content's widest line, so one row of
+     buttons decided the column and dragged it past the viewport mid-glyph. Pin the track to the column
+     the outer grid already paid for and let every wrapping row fold inside it. */
+  .screen.detail .detail-hero .dh { grid-template-columns: minmax(0, 1fr); }
+  .screen.detail .detail-hero .dh > * { min-width: 0; }
+
   /* ---- forms, which are typed into with a software keyboard ---- */
   .field.native { min-height: 48px; align-items: center; }
   .field-input { min-height: var(--touch-min); font-size: max(16px, var(--t-field)); }
