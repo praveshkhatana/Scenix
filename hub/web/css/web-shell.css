@@ -635,10 +635,12 @@
      from the width the tile actually got. */
   .grid .card { width: calc((100% - (var(--m-cols) - 1) * var(--m-gap)) / var(--m-cols)); }
   .grid .card .art { height: auto; aspect-ratio: calc(1 / var(--card-poster-aspect, 1.5)); }
-  /* Search answers are landscape tiles wearing their title as an overlay: at two columns the plate and
-     its menu dot cover most of the art, and a three-line title fills what is left. One answer per row
-     keeps the picture and gives the thumb one whole thing to decide on. */
-  .search .grid .card { width: 100%; }
+  /* Search answers were once full-row plates, on the theory that a landscape tile wearing its title as an
+     overlay needs a whole row. The packs we ship draw portrait posters with the name in a caption under
+     the art - the same wall geometry the home shelves use at this width - so one answer per screen made
+     sixty results a corridor of giant posters and hid every neighbour behind a scroll. Two honest columns
+     keep the picture, the caption and the thumb-sized tap target, and four answers fit one screen. */
+  .search .grid .card { width: calc((100% - (var(--m-cols) - 1) * var(--m-gap)) / var(--m-cols)); }
   /* Below two hands' width the hero keeps what a viewer decides with: artwork, title, rating, one line of
      synopsis, the actions. The recommendation kicker and the cast credit line are the first things a phone
     viewer stops reading, and they were costing three lines of an already full hero. */
