@@ -568,9 +568,13 @@ module.exports = {
       // measured keeps precisely the score steps 1-8 gave it, and says so out loud in the why chain
       // instead of pretending to be verified.
       //
-      // `status` is the three-value answer the app renders: "available" (measured fast, or not
-      // measurable here and nothing says otherwise), "unavailable" (it answered, but too slowly for
-      // this file - the buffering complaint), "down" (the hub opened it and it was not there).
+      // Round 113 (task-6): probing is INFORMATIONAL ONLY. A measurement moves the score and the why
+      // chain, and nothing else - it never sets `status` and never benches a host. The three-value
+      // `status` the app renders now comes only from bytes actually exchanged: a host that refused
+      // bytes with 404/410 (9b), a host whose reads kept timing out (9b2), or a 0-seeder swarm (10).
+      // A probe that could not open a link is a rumour until the player proves it otherwise - many of
+      // these stream fine in the reference app, because a plain browser GET with redirects followed
+      // succeeds where a short ranged probe saw a 403 or a timeout.
       if (probe.ENABLED) {
         let status = 'available';
         const p = s.checked === true && s.probe ? s.probe : null;
@@ -581,10 +585,13 @@ module.exports = {
           const got = (Number.isFinite(p.kbps) ? p.kbps : 0) / 1000; // kbps -> Mbps
           const when = 'measured ' + agoText(age);
           if (!p.ok) {
+            // Informational only: a probe that could not open this link is a rumour, not a verdict.
+            // It sits the copy below its neighbours on score, but never marks it down - only bytes the
+            // player actually exchanged bench a host (9b and 9b2 below).
             score += W.probeDead;
-            status = 'down';
-            why.push(when + ': the hub opened this and could not play it - ' + (p.error || 'no answer')
-              + (p.latencyMs != null ? ' (' + p.latencyMs + 'ms to answer)' : ''));
+            why.push(when + ': the probe could not open this link - ' + (p.error || 'no answer')
+              + (p.latencyMs != null ? ' (' + p.latencyMs + 'ms to answer)' : '')
+              + ' - ranked below, not marked down; the player is the judge');
           } else {
             score += W.probeOk;
             if (!p.rateReliable) {
@@ -606,8 +613,9 @@ module.exports = {
                 + p.sampleMs + 'ms - at least ' + got.toFixed(1) + ' Mbps, which is not yet proof of the '
                 + '~' + needs.toFixed(1) + ' Mbps this file needs');
             } else {
+              // Informational only: a slow probe warns through the score and the why chain; it does not
+              // flip `status`, because "slow" is not a fact about the host until the player proves it.
               score += W.probeSlow;
-              status = 'unavailable';
               why.push(when + ': only ' + got.toFixed(1) + ' Mbps over ' + Math.round(p.sampleMs)
                 + 'ms, under the ~' + needs.toFixed(1) + ' Mbps this file needs: expect buffering');
             }
