@@ -62,6 +62,15 @@ const hostrep = require('./hostrep');
 const ORIGIN_UA = 'Mozilla/5.0 (Linux; Android 11; Smart TV) AppleWebKit/537.36 '
   + '(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
 
+/**
+ * build 314: how many redirect hops one read may follow before the chain is itself the failure. The
+ * probe layer walks the same chains with the same cap; a stream address that answers 302 is a redirect
+ * to the real file, and a read that refuses to follow it holds zero bytes forever while the walk
+ * buries a copy that would have streamed. Five hops is one more than any host measured in the log
+ * needed (notorrent2 -> hostingersite, pixel.hubcloud -> rohitkiskk), and bounds a loop.
+ */
+const MAX_REDIRECT_HOPS = 5;
+
 const log = (...a) => console.log(new Date().toISOString(), ...a);
 
 /** Where this hub answers HTTP on its own box; the router sets it at listen so ffmpeg can read through it. */
@@ -330,30 +339,66 @@ class Copy {
     this.openReader(want);
   }
 
-  openReader(at) {
+  openReader(at, via, hops, seen) {
     this.closeReader();
     this.cursor = at;
     this.readerAt = at;
     if (!this.readers.size) this.anchor = this.sliding ? at : at;
     let u;
-    try { u = new URL(this.url); } catch (e) { this.error = 'bad engine url'; return; }
+    try { u = new URL(via || this.url); } catch (e) { this.error = 'bad engine url'; return; }
     // A live HLS playlist can hand us an https origin to keep pulling from, and this same copy then
     // reopens readers against it all evening. http.get on an https URL doesn't fail politely — it
     // throws and takes the whole hub with it, so the library is chosen from the URL, not the habit.
     const lib = u.protocol === 'https:' ? https : http;
-    const req = lib.get(u, { headers: {
+    const headers = {
       // A browser-less client is the cheapest bot fingerprint there is; hosts that die on a bare
       // Java/curl UA are a common enough free-host habit that every read asks as a browser first.
       // Copy-specific headers can still override these; the seek's own Range outranks all of them.
       'User-Agent': ORIGIN_UA,
-      Referer: u.protocol + '//' + u.host + '/',
       ...this.originHeaders,
       Range: 'bytes=' + at + '-',
-    }, agent: false, timeout: 120000 }, (got) => {
+    };
+    // Only the first hop names the origin it came from. A redirect target is a different host, and a
+    // Referer from the old origin is a bot fingerprint there, not a courtesy.
+    if (!via) headers.Referer = u.protocol + '//' + u.host + '/';
+    const req = lib.get(u, { headers, agent: false, timeout: 120000 }, (got) => {
       // build 96 loop: where this read began, so its settled bytes become a rate the ledger can judge.
       this.readFrom = at;
       const cr = got.headers && got.headers['content-range'];
       if (cr) { const m = /\/(\d+)\s*$/.exec(String(cr)); if (m) this.fileSize = Number(m[1]); }
+      // build 314: a stream address that answers 30x is a redirect to the real file, not a read. The
+      // probe layer walks these chains and the reference player follows them too; a reader that does
+      // not records the 3xx as its response and holds zero bytes forever, and the walk buries a copy
+      // that would have streamed. Measured in the log: TTFB status=302 on four sockets, heldMB=0,
+      // then HOST SICK on a host that was only redirecting. The Range rides along to the target; a
+      // target that answers a plain 200 to a ranged read is handled by the NO-RANGE fallback below.
+      const loc = got.headers && got.headers.location;
+      if (got.statusCode >= 300 && got.statusCode < 400 && loc) {
+        let next = null;
+        try { next = new URL(loc, u); } catch (e) { next = null; }
+        const chain = seen || new Set([u.toString()]);
+        got.resume();
+        if (!next || chain.has(next.toString()) || (hops || 0) >= MAX_REDIRECT_HOPS) {
+          this.error = !next ? 'bad redirect target'
+            : (chain.has(next.toString()) ? 'redirect loop' : 'redirect chain too long');
+          log('READAHEAD REDIRECT FAIL', this.tag(), 'status=' + got.statusCode,
+            'hop=' + (hops || 0), 'url=' + this.url, this.error);
+          repRecord(this.url, false, 0, this.openedAt);
+          noteDataFail(this.url);
+          this.closeReader();
+          this.wake();
+          return;
+        }
+        log('READAHEAD REDIRECT', this.tag(), 'hop=' + ((hops || 0) + 1), 'status=' + got.statusCode,
+          'from=' + u.host + u.pathname, '->', next.host + next.pathname, 'range=' + at + '-');
+        chain.add(next.toString());
+        // Detach the answered socket from bookkeeping and re-open the same offset at the target. The
+        // old request is left to drain on its own; the re-open closes whatever remains of it.
+        if (this.req === req) this.req = null;
+        if (this.up === got) this.up = null;
+        this.openReader(at, next.toString(), (hops || 0) + 1, chain);
+        return;
+      }
       if (got.statusCode === 416 || got.statusCode >= 400) {
         this.error = got.statusCode === 416 ? 'past end of file' : 'engine HTTP ' + got.statusCode;
         this.eof = this.eof || got.statusCode === 416;
@@ -507,26 +552,59 @@ class Copy {
     }
   }
 
-  startChunk(start, end) {
+  startChunk(start, end, via, hops, seen) {
     let u;
-    try { u = new URL(this.url); } catch (e) { this.error = 'bad url'; return; }
+    try { u = new URL(via || this.url); } catch (e) { this.error = 'bad url'; return; }
     const mod = u.protocol === 'https:' ? https : http;
     const ent = { start, end, got: 0, req: null, res: null, dead: false };
     this.inflight.set(start, ent);
+    const headers = {
+      Accept: '*/*',
+      'Accept-Encoding': 'identity',
+      'User-Agent': ORIGIN_UA,
+      ...this.originHeaders,
+      Range: 'bytes=' + start + '-' + end,
+    };
+    // Only the first hop names the origin it came from. A redirect target is a different host, and a
+    // Referer from the old origin is a bot fingerprint there, not a courtesy.
+    if (!via) headers.Referer = u.protocol + '//' + u.host + '/';
     const req = mod.get(u, {
-      headers: {
-        Accept: '*/*',
-        'Accept-Encoding': 'identity',
-        'User-Agent': ORIGIN_UA,
-        Referer: u.protocol + '//' + u.host + '/',
-        ...this.originHeaders,
-        Range: 'bytes=' + start + '-' + end,
-      },
+      headers,
       agent: false,
       timeout: 60000,
     }, (res) => {
       if (ent.dead) { res.resume(); return; }
       ent.res = res;
+      // build 314: a stream address that answers 30x is a redirect to the real file, not a read. Node
+      // does not follow redirects on our behalf, so a 302 here used to fall through to the data
+      // handlers with an empty body: the chunk "finished" with zero bytes, heldMB stayed 0, the walk
+      // measured "not one byte arrived", and the copy was buried while the reference player streamed
+      // it. Measured in the log: TTFB status=302 on four sockets. The Range rides along to the
+      // target; a target that answers a plain 200 to a ranged read falls through to NO-RANGE below.
+      const loc = res.headers && res.headers.location;
+      if (res.statusCode >= 300 && res.statusCode < 400 && loc) {
+        let next = null;
+        try { next = new URL(loc, u); } catch (e) { next = null; }
+        const chain = seen || new Set([u.toString()]);
+        res.resume();
+        if (!next || chain.has(next.toString()) || (hops || 0) >= MAX_REDIRECT_HOPS) {
+          this.failChunk(ent, !next ? 'bad redirect target'
+            : (chain.has(next.toString()) ? 'redirect loop' : 'redirect chain too long'));
+          this.wake();
+          return;
+        }
+        // Retire this socket without counting a failure: a redirect is the host answering, not
+        // refusing. Then re-issue the same range against the target and carry the chain along.
+        ent.dead = true;
+        try { if (ent.req) ent.req.destroy(); } catch (e) { /* already gone */ }
+        try { if (ent.res) ent.res.destroy(); } catch (e) { /* already gone */ }
+        if (this.inflight.get(start) === ent) this.inflight.delete(start);
+        log('READAHEAD REDIRECT', this.tag(), 'hop=' + ((hops || 0) + 1), 'status=' + res.statusCode,
+          'from=' + u.host + u.pathname, '->', next.host + next.pathname, 'range=' + start + '-' + end);
+        chain.add(next.toString());
+        this.startChunk(start, end, next.toString(), (hops || 0) + 1, chain);
+        return;
+      }
       const cr = res.headers && res.headers['content-range'];
       if (cr) { const m = /\/(\d+)\s*$/.exec(String(cr)); if (m) this.fileSize = Number(m[1]); }
       else if (res.statusCode === 200 && res.headers && res.headers['content-length'] && start === 0) {
@@ -613,6 +691,11 @@ class Copy {
   absorb(at, buf) {
     if (!buf || !buf.length) return;
     this.everBytes = true;
+    // Round 98's paydown on the ranges path too. This is where a streaming copy's bytes actually land -
+    // append() only runs on the sequential fallback - so a host that starts answering again has to climb
+    // out of the sick count HERE, or a recovered host stays benched the full 180 s with nothing able to
+    // clear it. Mirrors append(): bytes pay the count down by three, a steady pour climbs back at once.
+    noteDataOk(this.url);
     if (this.ttfbMs === null) this.ttfbMs = Date.now() - this.openedAt;
     this.queue.push({ start: at, buf });
     if (!this.win) this.newWindow();
