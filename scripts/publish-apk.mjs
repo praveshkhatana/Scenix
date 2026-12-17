@@ -57,9 +57,12 @@ console.log('VERSION bumped to appVersionCode=' + nextCode);
 // ---- 2. commit + push the bump first, so builtFromCommit is honest -------------
 let commit = sh('git', ['rev-parse', '--short', 'HEAD']).trim();
 if (!FLAG('no-commit')) {
-  commit = sh('git', ['-c', 'user.name=scenix-release', '-c', 'user.email=release@scenix.local',
-    'commit', '-m', 'Bump appVersionCode to ' + nextCode + ' for the next release', VERSION_FILE]).trim();
-  console.log('committed VERSION bump: ' + commit.split('\n')[0]);
+  sh('git', ['-c', 'user.name=scenix-release', '-c', 'user.email=release@scenix.local',
+    'commit', '-m', 'Bump appVersionCode to ' + nextCode + ' for the next release', VERSION_FILE]);
+  // The commit command's stdout opens with a "[branch sha] subject" banner, so reading the hash
+  // out of it publishes a fragment like "[codex/" as builtFromCommit; ask git directly instead.
+  commit = sh('git', ['rev-parse', '--short', 'HEAD']).trim();
+  console.log('committed VERSION bump: ' + commit);
   if (!FLAG('no-push')) {
     sh('git', ['-c', 'credential.helper=', '-c', 'credential.helper=!gh auth git-credential',
       'push', 'origin', 'HEAD']);
