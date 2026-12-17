@@ -1062,6 +1062,14 @@ export function screen(ctx, identity) {
 
   /** One honest line, refreshed whenever the hub or the backend says something new. */
   function refreshStatus(extra = {}) {
+    /* Round 61: bus events alone do not open the first-frame watch - tonight's capture proved a screen can
+       sit in buffering state with no waiting/stalled event on the element at all (the pill counted 21s of
+       silence over a black picture). State changes pass through here often enough to be the second trigger. */
+    if (!waitingForTap) {
+      const stw = player.state();
+      if (firstFrameSilent(stw)) armFirstFrameWatch();
+      else stopFirstFrameWatch();
+    }
     if (waitingForTap) return;
     // One voice at a time: while a blocking card owns the screen its centred words are the news, and a
     // counting status ticking underneath told the same story twice at two volumes - once on the phone's
@@ -1851,6 +1859,70 @@ export function screen(ctx, identity) {
       }
     }
   }));
+  /* Round 61: a picture that has not arrived yet can go quiet - Chrome stops emitting waiting/stalled
+     when a fetch hangs outright, and the clock rule in stall.js keeps its own startup grace and its
+     never-moved exclusions. Measured live under a 100kbps throttle: black screen, at most a stale stall
+     toast, and no word about the wait. This watch re-feeds the loading surface once a second while the
+     buffer stays empty and no frame has decoded, says how long that has been true (and how many peers are
+     sharing when the hub knows), and after FIRST_FRAME_ASK_MS puts a way out inside the overlay so a hung
+     copy is never the only thing on screen. */
+  const FIRST_FRAME_ASK_MS = 10000;
+  let firstFrameWatch = null;
+  let ffAsk = null;
+  /* One predicate for every trigger. Tonight's capture showed a screen where the engine claimed playing,
+     the element sat paused at zero, the pill fell through to silence and the loading overlay never rose:
+     every existing gate waited on st.buffering, which that copy never set. "Wanted, no frame yet, no move"
+     is the honest definition of the silence, whatever flags surround it - except a pause the viewer asked
+     for, which already has its own word on the status line. */
+  function firstFrameSilent(st) {
+    if (waitingForTap || player.ended) return false;
+    if (st.frameReady || st.positionMs >= 800) return false;
+    if (pausedIntent && !st.buffering) return false;
+    /* The element itself is the last witness: tonight's stuck copy left state.playing true on an element
+       that sat paused at zero seconds, and every gate trusting the flags stayed silent over a black screen.
+       A pause the viewer ordered was already refused above, so a paused element at zero here can only mean
+       the picture we wanted has not arrived. */
+    const v = fsVideo();
+    return !!st.buffering || !st.playing || !!(v && v.paused && v.currentTime < 0.3);
+  }
+  function stopFirstFrameWatch() {
+    if (firstFrameWatch) clearInterval(firstFrameWatch);
+    firstFrameWatch = null;
+  }
+  function mountFirstFrameAsk() {
+    if (ffAsk) return;
+    const alts = player.target && Array.isArray(player.target.alternatives)
+      ? player.target.alternatives.length : 0;
+    if (alts <= 0) return; // nothing else to offer: a chip here would be a lie
+    ffAsk = chip('Choose another stream', true, () => {
+      setStatus('Looking for another copy...', 'wait');
+      player.giveUpOnCurrent().then(null, () => setStatus('No other copy would open', 'bad'));
+    });
+    center.appendChild(ffAsk);
+  }
+  function armFirstFrameWatch() {
+    if (!firstFrameSilent(player.state())) return;
+    if (firstFrameWatch) return;
+    const t0 = Date.now();
+    firstFrameWatch = setInterval(() => {
+      const st = player.state();
+      if (!firstFrameSilent(st)) { stopFirstFrameWatch(); return; }
+      const age = Math.round((Date.now() - t0) / 1000);
+      const tail = prepareSeeders ? ` — ${prepareSeeders} sharing` : '';
+      showLoading(st.buffering
+        ? `Buffering the first seconds… ${age}s${tail}`
+        : `The picture has not arrived yet… ${age}s`, 68);
+      if (age * 1000 >= FIRST_FRAME_ASK_MS) mountFirstFrameAsk();
+    }, 1000);
+  }
+  /* A one-hertz sweep is the third trigger and the one that cannot miss: tonight's black-screen capture had
+     neither a bus event nor a refreshStatus pass arriving while the copy starved, so relying on either left
+     the overlay absent exactly when the viewer needed it. State is read here once a second and nothing else. */
+  let firstFrameSweep = null;
+  firstFrameSweep = setInterval(() => {
+    if (firstFrameSilent(player.state())) armFirstFrameWatch();
+    else stopFirstFrameWatch();
+  }, 1000);
   offs.push(player.on('buffering', (d) => {
     /* The event names its own state (`buffering`) and carries the seeder count with it: hand both to
        describePlayback or its "Buffering slowly — N people sharing" lines could never be reached.
@@ -1882,6 +1954,9 @@ export function screen(ctx, identity) {
       const st2 = player.state();
       showLoading(st2.positionMs < 800 ? 'Buffering the first seconds…' : 'Buffering…', 68);
     }
+    // Round 61: the watch owns the silence between events; the events only open and close it.
+    if (d?.buffering) armFirstFrameWatch();
+    else if (!firstFrameSilent(player.state())) stopFirstFrameWatch();
   }));
   offs.push(player.on('tracks', () => paintChips()));
   offs.push(player.on('resize', () => paintChips()));
@@ -2595,6 +2670,10 @@ export function screen(ctx, identity) {
     pv.remove();    // its frame source leaves with it; the next visit opens a fresh cache
     if (stallNoteTimer) clearTimeout(stallNoteTimer);
     stallNote.remove();
+    // Round 61: the first-frame watch and its chip leave with the screen.
+    if (firstFrameSweep) clearInterval(firstFrameSweep);
+    stopFirstFrameWatch();
+    if (ffAsk) { ffAsk.remove(); ffAsk = null; }
     document.getElementById('video-host')?.classList.remove('fill', 'zoom');
     if (btnFullscreen) {
       document.removeEventListener('fullscreenchange', paintFullscreen);

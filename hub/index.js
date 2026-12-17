@@ -3196,8 +3196,12 @@ async function fetchEpisodeSources(item) {
     // looked at a single copy. The calls are independent, `withBudget` caps each one on its own, and
     // the list is re-ranked below whatever order they land in.
     await Promise.all(askers.map(async (p) => {
+      const t0 = Date.now();
       const extra = await withBudget(Promise.resolve().then(() => p.fetchStreams(item.streamId)),
         Math.max(META_BUDGET_MS, p.episodeStreamBudgetMs || 0), [], 'episode streams ' + p.id);
+      // Round 61: name the leg that held the sources phase. A single slow or empty ask inside the
+      // Promise.all used to show up only as a fat `sources=` number on PLAY TIMING.
+      log('EPISODE ASK', p.id, (Date.now() - t0) + 'ms', 'n=' + ((extra && extra.length) || 0));
       if (extra && extra.length) item.sources.push(...extra);
     }));
   };

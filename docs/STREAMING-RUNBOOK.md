@@ -581,6 +581,25 @@ same-host duplicates log `PREWARM MISS ... host already warmed this press` inste
 Remaining serial chunk after this: the sources/meta fetch that precedes the walk on genuinely cold titles
 (`imdb:tt0944947` press spent `sources=6132ms` of its 6854 ms before any seat was even ranked).
 
+Round 61 - the first-frame silence now answers to a clock, not only to events. The cold-title sources phase was
+first measured per-asker (`EPISODE ASK <id> <ms> n=<extras>` lines inside the Promise.all): every asker lands in
+the same instant (~2894-3000 ms on the measured press), so the ~3 s is upstream latency shared by all legs, not one
+slow source holding back the seven fast ones; the log stays permanent for the next hunt. On the screen side, a
+throttled repro harness (webshot stepfile: trusted CDP click on the transport circle - `click:js:` returning `[x,y]`,
+because an untrusted `el.click()` grants no user activation and the autoplay refusal then masks every later gate -
+plus `throttle:kbps,latency`) captured the gap: under starvation the copy can leave `state.playing` true while the
+element sits paused at zero, the status pill falls through to silence and the loading overlay never rises, i.e. a
+black picture with nothing on it but a stale toast. Two traps made this hard to see: the screen can hold two
+`<video>` nodes (probe the last mounted one) and bus events alone do not mark the silence. The fix adds
+`firstFrameSilent()` - wanted, no frame, position under 800 ms, element not paused-at-zero-on-purpose - read by
+three triggers: the buffering handler, `refreshStatus()`, and a one-hertz sweep that cannot miss. While silent the
+overlay counts `Buffering the first seconds… Ns — X sharing` (or `The picture has not arrived yet… Ns` when the
+flags lie about buffering), and at 10 s mounts a `Choose another stream` chip over the center (guarded on real
+alternatives, torn down with the screen). Verification shots: pre-fix black+stale-toast capture vs post-fix
+`centerHidden=false` mid-starvation plus the honest error card taking over afterwards; healthy presses keep the
+overlay hidden (mobile 420x900 pass clean). Remaining: the engine's optimistic `playing` flag itself deserves the
+same element-level cross-check, and headless play-start flakiness still varies run to run.
+
 ## 9. House rules for changes here
 
 1. Change one layer at a time and prove it with evidence (log line, shot, or curl) before committing.
