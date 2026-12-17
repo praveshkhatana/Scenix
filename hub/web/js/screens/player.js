@@ -183,6 +183,25 @@ export function screen(ctx, identity) {
   let partyLocalTouchAt = 0;
   let partyFollowedAt = -1;
   let partyKnownContent = spec.identity || '';
+  let partyCard = null;
+  let partyCardTimer = 0;
+  let partyOffered = null;
+  const hidePartyCard = () => {
+    if (partyCardTimer) { clearTimeout(partyCardTimer); partyCardTimer = 0; }
+    if (partyCard) partyCard.hidden = true;
+  };
+  /* A member putting a different film on screen is an offer, not a command: the card names who and what,
+     and dies of its own accord after twelve seconds because a room that keeps asking becomes noise.
+     Following carries the name along so the next top line is right before the hub answers again. */
+  const showPartyCard = (who, identity, label) => {
+    if (!partyCard) return;
+    partyOffered = { identity, label: label || identity };
+    partyCard.querySelector('.ply-party-follow-txt').textContent =
+      who + ' put ' + (label || identity) + ' on screen';
+    partyCard.hidden = false;
+    if (partyCardTimer) clearTimeout(partyCardTimer);
+    partyCardTimer = setTimeout(hidePartyCard, 12000);
+  };
   if (partySeat) {
     partyPill = el('button', {
       class: 'ply-party', type: 'button', title: 'You are seated in a watch-party room',
@@ -191,6 +210,15 @@ export function screen(ctx, identity) {
     });
     focus.focusable(partyPill);
     content.appendChild(partyPill);
+    partyCard = el('div', { class: 'ply-party-follow', hidden: true },
+      el('span', { class: 'ply-party-follow-txt' }),
+      el('div', { class: 'ply-party-follow-btns' },
+        focus.focusable(scenixButton({ label: 'Follow', kind: 'primary', press: () => {
+          const off = partyOffered;
+          hidePartyCard();
+          if (off) ctx.play({ identity: off.identity, title: off.label });
+        } })),
+        focus.focusable(scenixButton({ label: 'Stay here', kind: 'ghost', press: () => hidePartyCard() }))));
     partyPush({ identity: spec.identity, label: spec.title || (title.textContent || '') });
     partyBeat = setInterval(() => {
       const st = player.state();
@@ -225,7 +253,7 @@ export function screen(ctx, identity) {
         if (st.content && st.content.identity && st.content.identity !== partyKnownContent) {
           partyKnownContent = st.content.identity;
           const who = (st.members || []).find((m) => m.id === (pos.by || ''));
-          setStatus(((who ? who.name + ' put ' : 'Someone put ') + (st.content.label || st.content.identity) + ' on screen'), 'wait');
+          showPartyCard(who ? who.name : 'Someone', st.content.identity, st.content.label);
         }
       }).catch(() => {});
     }, 5000);
@@ -660,6 +688,9 @@ export function screen(ctx, identity) {
     el('div', { class: 'ply-controls' }, transport, clockLine));
   top.appendChild(btnBack);
   const bottom = el('div', { class: 'ply-bottom ply-fade' }, titleRow, bar);
+  // The room's offer sits between the title row and the transport: above what it offers to move, below the
+  // names of the film it offers to change. It hides itself until a member actually changes something.
+  if (partyCard) bottom.insertBefore(partyCard, bar);
 
   function syncTransport() {
     for (const key of playerPresentation.liveHidden) {
@@ -2824,6 +2855,7 @@ export function screen(ctx, identity) {
     partyAlive = false;
     if (partyBeat) { clearInterval(partyBeat); partyBeat = null; }
     if (partyPull) { clearInterval(partyPull); partyPull = null; }
+    if (partyCardTimer) { clearTimeout(partyCardTimer); partyCardTimer = 0; }
     stopFirstFrameWatch();
     if (ffAsk) { ffAsk.remove(); ffAsk = null; }
     document.getElementById('video-host')?.classList.remove('fill', 'zoom');

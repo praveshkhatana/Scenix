@@ -1846,6 +1846,15 @@ body.kids .card.foc { box-shadow: 0 0 0 var(--ring-w) var(--focus-ring), 0 0 0 c
 .ply-party { font-size: calc(13px * var(--s)); font-weight: 700; letter-spacing: .06em; color: var(--brand);
   background: transparent; border: 1px solid var(--brand); border-radius: var(--r-badge);
   padding: calc(2px * var(--s)) calc(8px * var(--s)); cursor: pointer; }
+/* The room's offer to change the film sits above the transport as one quiet panel: the sentence on the
+   left, the two answers on the right, and nothing else competing with either. */
+.ply-party-follow { display: flex; align-items: center; justify-content: space-between; gap: calc(16px * var(--s));
+  flex-wrap: wrap; margin: 0 0 calc(14px * var(--s)); padding: calc(12px * var(--s)) calc(16px * var(--s));
+  background: rgba(14, 16, 20, .82); border: calc(1px * var(--s)) solid rgba(255, 255, 255, .22);
+  border-radius: calc(12px * var(--s)); }
+.ply-party-follow[hidden] { display: none; }
+.ply-party-follow-txt { font-size: calc(18px * var(--s)); font-weight: 600; color: var(--ink1); }
+.ply-party-follow-btns { display: flex; gap: calc(10px * var(--s)); flex: none; }
 
 /* The detail page keeps its two columns on a television (the CSS viewport is ~960 px there even though
    the panel is 1920). Only a genuine phone stacks it. */
