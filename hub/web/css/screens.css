@@ -1629,7 +1629,9 @@ body.booted .prows .mrow { animation: fadeIn 380ms ease backwards; animation-del
 .party-panel h2 { margin: 0 0 calc(8px * var(--s)); font-size: var(--t-mat); color: var(--ink1); }
 .party-panel p { margin: 0 0 calc(14px * var(--s)); font-size: var(--t-meta); color: var(--ink3); line-height: 1.5; }
 .party-code-input { width: calc(180px * var(--s)); max-width: 100%; padding: calc(10px * var(--s)) calc(12px * var(--s)); border: 1px solid var(--mat-border); border-radius: var(--r-badge); background: transparent; color: var(--ink); font-size: var(--t-mat); letter-spacing: .3em; text-transform: uppercase; }
-.party-code-input:focus { outline: 2px solid var(--hd-ink); outline-offset: 2px; }
+/* The ring uses the theme's own focus color; the header-ink token it used to borrow is near-black on
+   the dark themes, which made the field's focus invisible exactly where a typed code matters most. */
+.party-code-input:focus { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 .party-err { color: var(--warn); font-size: var(--t-meta); margin: calc(10px * var(--s)) 0 0; }
 .party-codeline { display: flex; align-items: center; gap: calc(14px * var(--s)); flex-wrap: wrap; margin-bottom: calc(12px * var(--s)); }
 .party-room { padding: 0 var(--gutter); max-width: calc(1100px * var(--s)); }
