@@ -379,8 +379,13 @@ class VideoBackend {
       // at the end of the wait, and anything that failed sooner never survived the wait at all.
       const warmingMs = Number((session.manifest && session.manifest.remux
         && session.manifest.remux.warmingMs) || 25000);
+      /* A copy that closed without ever handing over a byte is the hub running out of copies, not the browser
+         lacking a decoder: the picker only offers codecs this element can draw, so a fast code-4 failure with
+         nothing buffered describes a stall the element cannot see into, and naming the browser sends the viewer
+         to a quality menu that cannot help them. Blame the file only once some bytes proved unreadable. */
+      const starved = !this.everDecoded && v.buffered.length === 0 && v.networkState === 3;
       const waiting = this.rewindable && !this.everDecoded && (e.code === 4 || e.code === 2)
-        && waited >= Math.max(2000, warmingMs - 1500);
+        && (waited >= Math.max(2000, warmingMs - 1500) || starved);
       const why = waiting ? 'Nothing arrived from this copy yet'
         : e.code === 4 ? 'This browser cannot open this file'
         : e.code === 3 ? 'The stream broke while decoding'
