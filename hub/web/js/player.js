@@ -1575,10 +1575,18 @@ export function createPlayer() {
 
     state() {
       const state = backend.state();
+      /* The backend freezes its length at attach time, and an attach that outran the meta fetch keeps a
+         zero forever while the element reports nothing until metadata lands - a bar reading "Live" over a
+         film that merely has not measured itself yet. The chosen copy's own runtime stands in meanwhile. */
+      let base = state;
+      if (!Number(base.durationMs)) {
+        const d = Number(c.target && c.target.durationMs);
+        if (d > 0) base = { ...base, durationMs: d };
+      }
       // While a resume or seek sits pending the projected position is the TARGET, not the element clock;
       // say so on the state itself so screens can tell "waiting to be picked up" from "already there".
-      return pendingPosition == null ? { ...state, resumePending: false }
-        : { ...state, positionMs: pendingPosition, resumePending: true };
+      return pendingPosition == null ? { ...base, resumePending: false }
+        : { ...base, positionMs: pendingPosition, resumePending: true };
     },
     tracks() {
       return {

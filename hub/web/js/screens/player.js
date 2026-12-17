@@ -1932,6 +1932,9 @@ export function screen(ctx, identity) {
       /* A resumed film boots its copy aimed halfway in; naming the spot turns the wait from "something is
          happening" into "your place is being fetched", which is the same promise the shelf made. */
       if (st.resumePending && Number(st.positionMs) > 30_000) tail += ` · picking up at ${clock(Number(st.positionMs))}`;
+      /* Before a seat exists the count reads as if bytes were already coming, and a phone that spends
+         half a minute ranking copies looks frozen. Naming the phase keeps the wait honest either way. */
+      if (!player.target) tail += ' · the hub is still choosing a copy';
       showLoading(st.buffering
         ? `Buffering the first seconds… ${age}s${tail}`
         : `The picture has not arrived yet… ${age}s`, 68);
@@ -1952,7 +1955,9 @@ export function screen(ctx, identity) {
       const stb = player.state();
       window.__ffdbg = Object.assign(window.__ffdbg || {}, {
         s: silent ? 1 : 0, b: !!stb.buffering, p: !!stb.playing, f: !!stb.frameReady,
-        pos: Math.round(stb.positionMs || 0),
+        pos: Math.round(stb.positionMs || 0), td: Math.round(Number(player.target && player.target.durationMs) || 0),
+        d: Math.round(Number(stb.durationMs) || 0),
+        tk: player.target ? Object.keys(player.target).slice(0, 14).join(",") : "none",
       });
     } catch (e) { window.__ffdbg = Object.assign(window.__ffdbg || {}, { err: String(e && e.message || e) }); }
   }, 1000);

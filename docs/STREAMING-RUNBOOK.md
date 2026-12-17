@@ -637,6 +637,21 @@ records it so the next capture does not read it as a dead bar. Verification shot
 cold resume (`r63-seek.png`), post-synthetic-seek knob at sixty percent with matching labels
 (`r63-seek3.png`), modal timeline naming the card (`r63-modals2.png`).
 
+Round 64 - the phone bar wakes up with the record's length, and the wait names its phase. A phone cold boot of a
+resumed film landed with `player.target` still unset half a minute in: no seat chosen yet, so `state().durationMs`
+stayed zero, the bar read as live-ended ("0:00", knob pinned left) and refused every press while the overlay
+counted generic buffering bytes that were not coming yet. Three answers shipped. The controller's `state()` now
+stands the chosen copy's own runtime in for a backend that froze a zero at attach time (`js/player.js`). The
+first-frame watch adds `· the hub is still choosing a copy` to its count whenever no target exists, so the
+seat-less phase says what it is doing instead of pretending to stream (`screens/player.js`; the condition was
+observed live twice on 420x900 as `td:0` beacons before the line existed). And the beacon grew `td`, `d` and
+`tk` fields - the chosen copy's runtime, the projected duration and the first fourteen target keys - because the
+phone/desktop divergence was only distinguishable after those numbers arrived in a capture. Proof: post-seek
+phone shot with the knob at sixty percent, labels `1:41:26 / -1:07:33` and the pickup tail re-reading the new
+spot mid-wait (`r64-mob-seat.png`); desktop beacon dump naming `td:10140000 d:10140000` against the same title
+(`r64-desk-dbg.png`); a 40kbps reload crawl that leaves the boot screen alive past twenty seconds recorded here
+as evidence for the cold-boot backlog item, not as a regression.
+
 ## 9. House rules for changes here
 
 1. Change one layer at a time and prove it with evidence (log line, shot, or curl) before committing.
