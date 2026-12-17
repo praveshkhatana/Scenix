@@ -442,10 +442,26 @@ class PlayerActivity : Activity() {
                     playbackSourceKey(it) != playbackSourceKey(answer?.optJSONObject("picked")) } == true
             }
 
+    /** Stall count for this session's picture: every buffer edge AFTER this source played, web tally parity. */
+    private var stallCount = 0
+
     // ExoPlayer need not emit another BUFFERING edge when a seek replaces a pending load.
     private fun ensureBufferWatch(p: ExoPlayer) {
         if (p.playbackState != Player.STATE_BUFFERING || bufferingSince != 0L || recoveryScheduled) return
         bufferingSince = System.currentTimeMillis()
+        // A buffer edge after this source has put a picture on screen is a stall, not a late start.
+        // Count it the way the web's watchdog counts "waiting" events, and speak at the counts the
+        // web speaks at (2 and 5). A source that never played is a start failure: the preloader and
+        // dead-copy clocks own that story, and the tally must not borrow it.
+        if (!live && readyForThisSource) {
+            stallCount++
+            if (stallCount == 2 || stallCount == 5) {
+                setStatus(
+                    "This source has stalled $stallCount times since play began · Quality lists the others",
+                    "warn",
+                )
+            }
+        }
         handler.postDelayed(stallCheck, if (canRotate()) 8_000L else STALL_AFTER_MS)
     }
 
@@ -3772,6 +3788,7 @@ class PlayerActivity : Activity() {
                         showError(
                             "The hub is still preparing this copy. Give it a moment, then try again.",
                             title = "This copy is still being prepared",
+                            tag = "WARMING UP",
                         )
                     } else if (failOverToAlternative(reply, positionMs)) {
                         return@switchSource
@@ -4005,6 +4022,7 @@ class PlayerActivity : Activity() {
                     showError(
                         "This copy is taking too long to start. Try again or pick another copy.",
                         "This copy is taking too long",
+                        tag = "STALLED",
                     )
                 }
             }, 22_000L)
@@ -6393,6 +6411,12 @@ class PlayerActivity : Activity() {
     private var errorCard: View? = null
     /** The hub reply this card is quoting, when the failure was a copy switch rather than the open. */
     private var errorReply: JSONObject? = null
+    /**
+     * The kicker word the caller pinned for this card (WARMING UP / STALLED). The card's category is
+     * what actually happened, never a default: empty means derive it from the situation (see
+     * [failureTag]). Cleared with the card so the next failure picks its own word.
+     */
+    private var errorTag = ""
 
     /**
      * True once a picture from this session has actually reached the screen. The viewer's rule is
@@ -6448,12 +6472,13 @@ class PlayerActivity : Activity() {
         return if (next.isBlank()) base else "$base $next"
     }
 
-    private fun showError(rawMessage: String, title: String = "", reply: JSONObject? = null) {
+    private fun showError(rawMessage: String, title: String = "", reply: JSONObject? = null, tag: String = "") {
         val message = humaniseError(rawMessage)
         val heading = title.ifBlank { if (live) "This channel is off the air" else "This copy could not be played" }
         // The answer this card is about. On a failed copy switch it is the SWITCH reply, not the answer
         // still on screen, or the card would quote the verdicts of a copy the viewer never tried.
         errorReply = reply
+        errorTag = tag
         // A card over a running picture is the bug the viewer reported: the old copy is fine, the
         // hub was merely late with another one. Say it in the status line and leave the picture be.
         if (pictureLive()) {
@@ -6547,10 +6572,10 @@ class PlayerActivity : Activity() {
         elevation = theme.px(16f).toFloat()
     }
 
-    /** `OFF THE AIR  ·  12  ·  &TV` / `CANNOT PLAY  ·  1080p stream`. */
+    /** `WARMING UP  ·  1080p stream` / `STALLED  ·  12  ·  &TV` / `CANNOT PLAY  ·  1080p stream`. */
     private fun failureTag(): String {
         val parts = ArrayList<String>()
-        parts.add(if (live) "OFF THE AIR" else "CANNOT PLAY")
+        parts.add(errorTag.ifBlank { if (live) "OFF THE AIR" else "CANNOT PLAY" })
         if (live) {
             val number = liveChannels.firstOrNull { it.identity == spec?.identity }?.live?.number ?: 0
             if (number > 0) parts.add(number.toString())
@@ -6571,16 +6596,23 @@ class PlayerActivity : Activity() {
      * number left out is stated rather than dropped.
      */
     private fun failureReasons(): List<String> {
-        val list = evidence()?.optJSONArray("tried") ?: return emptyList()
+        val list = evidence()?.optJSONArray("tried")
         val reasons = ArrayList<String>()
-        for (i in 0 until list.length()) {
-            val r = list.optString(i).trim()
-            if (r.isNotEmpty()) reasons.add(r)
+        if (list != null) {
+            for (i in 0 until list.length()) {
+                val r = list.optString(i).trim()
+                if (r.isNotEmpty()) reasons.add(r)
+            }
         }
-        if (reasons.isEmpty()) return emptyList()
         val shown = reasons.take(3).map { "· $it" }
-        return if (reasons.size > shown.size)
-            shown + "· and ${reasons.size - shown.size} more this hub tried" else shown
+        val out = ArrayList<String>(shown)
+        if (reasons.size > shown.size) out.add("· and ${reasons.size - shown.size} more this hub tried")
+        // The hub's own sentence about which carriers were quiet while the press walked rides with
+        // the verdicts (web parity, "sources:" line): three dead ends next to the census read as one
+        // explained outage. Shown even when the hub left no per-source verdicts at all.
+        val census = str(evidence(), "carriersNote").trim()
+        if (census.isNotEmpty()) out.add("· sources: $census")
+        return out
     }
 
     private fun failureFootnote(): String = when {
@@ -6623,6 +6655,7 @@ class PlayerActivity : Activity() {
         errorCard?.let { overlay.removeView(it) }
         errorCard = null
         errorReply = null
+        errorTag = ""
     }
 
     // ---- next episode ---------------------------------------------------------------------
@@ -6653,6 +6686,24 @@ class PlayerActivity : Activity() {
             return
         }
         liveEndedRetries = 0
+        // A VOD item that ends far before its own duration is a copy that went quiet mid-film, not a
+        // finished programme: "Finished. Press Play to watch it again." would be a lie told over a
+        // truncated stream. The web's watchdog counts this as a stall (TRUNCATION_GRACE_MS = 20s), so
+        // give the viewer the same honest verdict: hop to another copy from this playhead, or name
+        // the early ending. saveProgress above already parked the resume point where the film died.
+        val duration = player?.duration ?: 0L
+        if (!live && duration > 0L && playhead() < duration - 20_000L) {
+            if (failovers < MAX_FAILOVERS && !strictSource) {
+                failoverToNext(preferLower = true)
+            } else {
+                showError(
+                    "This copy went quiet before the film did. Try again, or pick another copy in Quality.",
+                    "This copy ended early",
+                    tag = "STALLED",
+                )
+            }
+            return
+        }
         val next = nextEpisode
         if (next == null) {
             showChrome(focus = true)
