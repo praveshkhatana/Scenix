@@ -1,7 +1,8 @@
 /**
  * js/video.js — the only two <video> elements in the product.
  *
- *   1. the preview element   — muted, looping, 360p. It is a single element that js moves *into* whatever
+ *   1. the preview element   — audio-carrying, looping; muted only as the fallback when a browser blocks
+ *                              unrequested play with sound. It is a single element that js moves *into* whatever
  *                              is being previewed: the billboard, or a card the remote has rested on for
  *                              the preview delay. One element rather than one per card is what keeps a
  *                              40-card row cheap on a TV with a real lowmemorykiller.
@@ -88,7 +89,7 @@ export function previewSrc(target) {
   return p ? apiUrl(p) : '';
 }
 
-/** Start the muted preview in `slot`. Resolves false when there is nothing to play. */
+/** Start the preview in `slot`. Resolves false when there is nothing to play. */
 export async function startPreview(slot, target, poster) {
   const src = previewSrc(target);
   if (!src) return false;
