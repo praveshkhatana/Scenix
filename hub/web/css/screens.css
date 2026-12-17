@@ -39,7 +39,10 @@
   border: 1px solid var(--mat-border); border-radius: var(--r-badge);
   padding: calc(2px * var(--s)) calc(10px * var(--s));
   font-size: var(--t-badge); font-weight: 700; letter-spacing: .12em; text-transform: uppercase;
-  color: var(--hd-ink);
+  /* The source label rides on the dark hero panel in every theme, so its ink comes from the body scale
+     that stays readable there. The header ink some themes set nearly black for their light chrome used to
+     swallow the word inside its own border box on those themes. */
+  color: var(--ink2);
 }
 .bb-rating .rnum { font-weight: 800; color: var(--ink); letter-spacing: -.01em; }
 .bb-rating .ico { width: calc(26px * var(--s)); height: calc(26px * var(--s)); color: var(--warn); }

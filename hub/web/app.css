@@ -501,7 +501,7 @@ html { caret-color: var(--ink); }
 }
 
 .matbox { border: 1px solid var(--mat-border); padding: calc(1px * var(--s)) calc(12px * var(--s)); font-size: calc(19px * var(--s)); border-radius: var(--r-badge); }
-.hdbadge { border: 1px solid var(--mat-border); border-radius: var(--r-badge); padding: calc(2px * var(--s)) calc(8px * var(--s)); font-size: var(--t-badge); font-weight: 700; color: var(--hd-ink); }
+.hdbadge { border: 1px solid var(--mat-border); border-radius: var(--r-badge); padding: calc(2px * var(--s)) calc(8px * var(--s)); font-size: var(--t-badge); font-weight: 700; color: var(--ink2); }
 .mt { color: var(--match); font-weight: 700; }
 
 /* ==========================================================================
