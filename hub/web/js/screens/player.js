@@ -161,15 +161,28 @@ export function screen(ctx, identity) {
     const err = e && e.body && e.body.error;
     if (err === 'unknown-member' || err === 'no-room') {
       clearPartySeat();
+      partyAlive = false;
       if (partyPill) partyPill.hidden = true;
       if (partyBeat) clearInterval(partyBeat);
       partyBeat = null;
+      if (partyPull) clearInterval(partyPull);
+      partyPull = null;
     }
   };
   const partyPush = (body) => {
     if (!partySeat) return;
     void api.partySync(partySeat.code, Object.assign({ memberId: partySeat.memberId }, body)).catch(partyDrop);
   };
+  /* Following is the other half of a room. The pull below looks at where the room says the playhead stands
+     and only moves this screen when someone else moved it first, by more than jitter, and not within a few
+     seconds of this screen's own touch - otherwise two viewers seeking back and forth would fight over one
+     film. Every applied move says so in the status line, because a picture jumping without a word reads as
+     a bug even when the room caused it. */
+  let partyAlive = true;
+  let partyPull = null;
+  let partyLocalTouchAt = 0;
+  let partyFollowedAt = -1;
+  let partyKnownContent = spec.identity || '';
   if (partySeat) {
     partyPill = el('button', {
       class: 'ply-party', type: 'button', title: 'You are seated in a watch-party room',
@@ -183,6 +196,39 @@ export function screen(ctx, identity) {
       const st = player.state();
       partyPush({ positionMs: Math.max(0, Math.round(st.positionMs) || 0), playing: Boolean(st.playing) });
     }, 15000);
+    // A beat reports where this screen stands; it does not move it. Only a real seek or a play/pause marks
+    // a local touch, and those are marked here rather than guessed from position events.
+    const nativeSeek = player.seek.bind(player);
+    player.seek = (ms) => { partyLocalTouchAt = performance.now(); return nativeSeek(ms); };
+    partyPull = setInterval(() => {
+      if (!partyAlive || !partySeat) return;
+      void api.partyState(partySeat.code).then((st) => {
+        if (!partyAlive || !st || !st.pos) return;
+        const pos = st.pos;
+        const mine = player.state();
+        if (pos.by !== partySeat.memberId && pos.at > partyFollowedAt && performance.now() - partyLocalTouchAt > 5000) {
+          const delta = Math.abs(pos.positionMs - (Number(mine.positionMs) || 0));
+          const jumped = delta > 4000;
+          const flipped = Boolean(pos.playing) !== Boolean(mine.playing);
+          if (jumped || flipped) {
+            partyFollowedAt = pos.at;
+            if (jumped) player.seek(Math.max(0, Math.round(pos.positionMs)));
+            if (flipped) togglePlayback();
+            const mover = (st.members || []).find((m) => m.id === pos.by);
+            const who = mover ? mover.name : 'The room';
+            const say = [];
+            if (jumped) say.push('moved the playhead to ' + clock(pos.positionMs));
+            if (flipped) say.push(pos.playing ? 'started it' : 'paused it');
+            setStatus(who + ' ' + (say.join(' and ') || 'moved'), 'wait');
+          }
+        }
+        if (st.content && st.content.identity && st.content.identity !== partyKnownContent) {
+          partyKnownContent = st.content.identity;
+          const who = (st.members || []).find((m) => m.id === (pos.by || ''));
+          setStatus(((who ? who.name + ' put ' : 'Someone put ') + (st.content.label || st.content.identity) + ' on screen'), 'wait');
+        }
+      }).catch(() => {});
+    }, 5000);
   }
 
   /*
@@ -2775,7 +2821,9 @@ export function screen(ctx, identity) {
     if (firstFrameSweep) clearInterval(firstFrameSweep);
     // The room's playhead stops following a screen that is no longer on it; the seat itself stays, because
     // walking back into the player must resume telling the room where the film stands.
+    partyAlive = false;
     if (partyBeat) { clearInterval(partyBeat); partyBeat = null; }
+    if (partyPull) { clearInterval(partyPull); partyPull = null; }
     stopFirstFrameWatch();
     if (ffAsk) { ffAsk.remove(); ffAsk = null; }
     document.getElementById('video-host')?.classList.remove('fill', 'zoom');
