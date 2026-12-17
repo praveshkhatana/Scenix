@@ -2289,6 +2289,7 @@ export function screen(ctx, identity) {
        exactly where the television focuses it. A live channel has no "another copy": it has another
        channel, so its card offers what the television's card offers - Try again, Next channel, Back. */
     const heading = waiting ? 'This copy is still being prepared'
+      : (e && e.starvedFast) ? 'This copy went quiet on the hub'
       : (isLiveFeed ? 'This channel is off the air' : 'This copy would not play');
     closeErrorDialog();
     center.hidden = true;
@@ -2334,7 +2335,7 @@ export function screen(ctx, identity) {
        "cannot play" leaves the viewer guessing which of four things broke. A copy still arriving has not
        refused anything - peers are owed bytes, not a verdict - so its kicker says warming up and lets the
        heading keep the news of preparation; a terminal refusal keeps "Cannot play". */
-    const tag = [waiting ? 'Warming up' : (isLiveFeed ? 'Off the air' : 'Cannot play')];
+    const tag = [waiting ? 'Warming up' : (isLiveFeed ? 'Off the air' : ((e && e.starvedFast) ? 'Stalled' : 'Cannot play'))];
     if (isLiveFeed) {
       const n = channelNumber();
       if (n != null && n !== '') tag.push(String(n));
