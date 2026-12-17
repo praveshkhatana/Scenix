@@ -1030,6 +1030,13 @@ export function createPlayer() {
       if (seekIssued && data?.frameReady !== false && Math.abs((data?.positionMs ?? -Infinity) - pendingPosition) < 1500) pendingPosition = null;
       else data = { ...data, positionMs: pendingPosition };
     }
+    /* An element refusal carries no census of its own, so a card drawn from one reads as if the hub only
+       ever offered this copy. The chosen copy remembers every verdict the hub gave while ranking; handing
+       those along lets the same honest census ride under an element failure too. */
+    if (name === 'error' && data && !data.tried) {
+      const v = (c.target && Array.isArray(c.target.tried)) ? c.target.tried : [];
+      if (v.length) data = { ...data, tried: v };
+    }
     bus.emit(name, data);
   }
 
@@ -1587,6 +1594,12 @@ export function createPlayer() {
       // say so on the state itself so screens can tell "waiting to be picked up" from "already there".
       return pendingPosition == null ? { ...base, resumePending: false }
         : { ...base, positionMs: pendingPosition, resumePending: true };
+    },
+    /* A diagnostic window in the same spirit as the screen's beacon: whether the automatic copy-switch
+       budget was spent decides whether a "this copy would not play" card means we exhausted the answer
+       set or gave up on the first refusal, and that distinction is invisible from outside the closure. */
+    debug() {
+      return { switches: automaticSwitches, wanted, swapping };
     },
     tracks() {
       return {

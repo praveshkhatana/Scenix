@@ -1958,6 +1958,7 @@ export function screen(ctx, identity) {
         pos: Math.round(stb.positionMs || 0), td: Math.round(Number(player.target && player.target.durationMs) || 0),
         d: Math.round(Number(stb.durationMs) || 0),
         tk: player.target ? Object.keys(player.target).slice(0, 14).join(",") : "none",
+        sw: player.debug ? JSON.stringify(player.debug()) : "-",
       });
     } catch (e) { window.__ffdbg = Object.assign(window.__ffdbg || {}, { err: String(e && e.message || e) }); }
   }, 1000);
@@ -2101,9 +2102,14 @@ export function screen(ctx, identity) {
       /* An empty glass card holding one pill read as an unfinished screen. The refusal is news, so the
          card says it: which film waits behind the tap, and whose policy asked for the tap. */
       if (spec.title) box.appendChild(el('h2', { text: spec.title }));
+      /* A resumed film waits behind this tap too, and the shelf already promised a spot. Naming it here
+         keeps the refusal from reading as "start from zero" when the transport below says otherwise. */
+      const stTap = player.state();
+      const pickup = !isLiveFeed && stTap.resumePending && Number(stTap.positionMs) > 30_000
+        ? ` We'll pick up at ${clock(Number(stTap.positionMs))}.` : '';
       box.appendChild(el('p', {
-        text: isLiveFeed ? 'Your browser wants one tap before the live feed begins.'
-          : 'Your browser wants one tap before the picture and sound begin.',
+        text: (isLiveFeed ? 'Your browser wants one tap before the live feed begins.'
+          : 'Your browser wants one tap before the picture and sound begin.') + pickup,
       }));
       const start = chip('Play', true, () => {
         closeStartDialog();       // the close callback clears the awaiting state and seats the ring

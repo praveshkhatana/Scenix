@@ -652,6 +652,23 @@ spot mid-wait (`r64-mob-seat.png`); desktop beacon dump naming `td:10140000 d:10
 (`r64-desk-dbg.png`); a 40kbps reload crawl that leaves the boot screen alive past twenty seconds recorded here
 as evidence for the cold-boot backlog item, not as a regression.
 
+Round 65 - measuring a seek from mid-film, and letting refusals speak in numbers. First the metric itself: the
+element clock under an offset remux is clip-local, so "did the seek land" cannot compare `video.currentTime` to
+the absolute target; the harness now watches the beacon's projected position and frame flag instead, and its
+first warm-cache sample put a seek pressed at 50% of Interstellar onto decoded frames in ~216ms before the
+addon storm starved continuation again (`r65-seekmid3.png` shows the same pipeline healthy end to end: tap past
+an autoplay refusal, frames at 1:24:34, symmetric labels). Second, the autoplay-refusal card now names the spot
+a resumed film waits behind ("We'll pick up at …"), so a tap refusal no longer reads as "start from zero".
+Third, the controller grew a `debug()` window - automatic-switch budget spent, wanted, swapping - surfaced as
+the beacon's `sw` field, because a "this copy would not play" card was previously indistinguishable between
+"we exhausted the answer set" and "we gave up on the first refusal"; captures showed switches 0 and 1 across
+runs. Fourth, bare element errors now ride along with the chosen copy's verdict list so the failure card can
+census what the hub ruled out; on a night when the addons leave a single-copy answer set the census is empty
+and the card stays silent, which is the honest reading rather than a missing feature. House rule learned the
+hard way: an inserted object-literal method that lands inside another method's body parses fine until it does
+not - `node --check` on a `.mjs` copy is now part of the deploy loop, after one such edit turned the whole app
+into the "This screen did not load / Unexpected token '{'" card.
+
 ## 9. House rules for changes here
 
 1. Change one layer at a time and prove it with evidence (log line, shot, or curl) before committing.
