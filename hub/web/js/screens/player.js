@@ -2076,6 +2076,10 @@ export function screen(ctx, identity) {
   /* A one-hertz sweep is the third trigger and the one that cannot miss: tonight's black-screen capture had
      neither a bus event nor a refreshStatus pass arriving while the copy starved, so relying on either left
      the overlay absent exactly when the viewer needed it. State is read here once a second and nothing else. */
+  /* Round 101: the self-heal events were invisible to headless captures - every freeze proof had to scrape
+     rendered sentences out of the page text. Tally them here and let the same debug object carry the counts,
+     so a run can say "two heals, one question" instead of guessing from pixels. */
+  const stallTally = { heal: 0, stuck: 0 };
   let firstFrameSweep = null;
   firstFrameSweep = setInterval(() => {
     try {
@@ -2090,6 +2094,7 @@ export function screen(ctx, identity) {
         pos: Math.round(stb.positionMs || 0), td: Math.round(Number(player.target && player.target.durationMs) || 0),
         d: Math.round(Number(stb.durationMs) || 0),
         tk: player.target ? Object.keys(player.target).slice(0, 14).join(",") : "none",
+        hl: stallTally.heal, sk: stallTally.stuck,
         sw: player.debug ? JSON.stringify(player.debug()) : "-",
       });
     } catch (e) { window.__ffdbg = Object.assign(window.__ffdbg || {}, { err: String(e && e.message || e) }); }
@@ -2140,6 +2145,9 @@ export function screen(ctx, identity) {
   offs.push(player.on('target', (t) => {
     playingSince = 0;
     trackedPosition = null;
+    // A new copy is a new story: the heal and question counts belong to the copy being watched now.
+    stallTally.heal = 0;
+    stallTally.stuck = 0;
     // A channel played by identity (a deep link, a zap) has no `type` in the URL. The hub names the kind
     // in its answer, so the floor becomes a live floor even when the route did not say so.
     if (t && (t.live === true || String(t.type || '').toLowerCase() === 'channel')) {
@@ -2164,8 +2172,11 @@ export function screen(ctx, identity) {
   }));
   // Self-heal, in order: the playhead froze, we asked the hub for this same copy at this same point, and if
   // that brought it back the note disappears on its own. Only a second freeze interrupts anyone.
-  offs.push(player.on('healing', (d) => setStatus(
-    `This copy stopped at ${clock(Math.max(0, Number(d && d.positionMs) || 0))} - asking the hub for it again...`, 'wait')));
+  offs.push(player.on('healing', (d) => {
+    stallTally.heal += 1;
+    setStatus(
+      `This copy stopped at ${clock(Math.max(0, Number(d && d.positionMs) || 0))} - asking the hub for it again...`, 'wait');
+  }));
   // If the copy came back on its own while the question was still on screen, the question is moot.
   offs.push(player.on('healed', () => {
     closeStuckDialog();           // goes down the way "Keep watching" does, answering the hub too
@@ -2173,7 +2184,7 @@ export function screen(ctx, identity) {
     asking = false;
     refreshStatus();
   }));
-  offs.push(player.on('stuck', (d) => drawStuck(d)));
+  offs.push(player.on('stuck', (d) => { stallTally.stuck += 1; drawStuck(d); }));
   /* One error UI. The failure card is a dialog mounted over the film through the app's modal system:
      Back and Escape dismiss it the way every other dialog here is dismissed, and its buttons take the
      ring while it is open. `errorDialog` remembers what is up so a second failure replaces it instead
