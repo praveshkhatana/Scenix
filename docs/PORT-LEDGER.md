@@ -10,7 +10,7 @@ PLANNED (row agreed, port not started), BLOCKED (reason named).
 
 | Old path (p81) | New path (v2) | Fixture | Defects closed | Status |
 | --- | --- | --- | --- | --- |
-| hub/rules/source_ranking.js | packages/core/source-ranking.js | ranking-golden | probe false-positive benching (task-6, 90ed9f5) | PLANNED |
+| hub/rules/source_ranking.js | packages/core/source-ranking.js | ranking-golden | probe false-positive benching (task-6, 90ed9f5) | LANDED |
 | hub/core segcache (prefetch / urgent-ahead) | packages/core/segcache.js | segcache-golden | stale buffer served after seek | PLANNED |
 | hub/core stall watchdog (STALL_MS, heal cooldown) | packages/core/stall-watchdog.js | stall-golden | silent stalls, truncated-copy grace | PLANNED |
 | hub/core resume fallback (zero-retry path) | packages/core/resume.js | resume-golden | resume error on half-played items | BLOCKED on warm.js |
@@ -21,3 +21,13 @@ PLANNED (row agreed, port not started), BLOCKED (reason named).
 
 Reasons for blocked or refused ports are written under the table, never
 silently dropped.
+
+Notes:
+- source-ranking (LANDED): auto source selection now lives in v2 core. The rule takes
+  every hub-core fact as an injected deps object — `createSourceRanker(deps)` with seams
+  prefsResolve / liveHealth / probeMeasure / readahead / settings / quality / debridge /
+  options — so packages/core/source-ranking.js has zero runtime imports. Golden harness at
+  packages/core/__fixtures__/ranking-golden/: gen-golden.mjs records the real p81 module's
+  output over 19 cases (frozen clock), run.mjs re-runs the v2 module against the same stub
+  deps and deep-compares order, scores, status, checked, tagline, swarm flags and full
+  why-chains; 19/19 pass.

@@ -1,0 +1,849 @@
+{
+  "generator": "gen-golden.mjs: real p81 hub/rules/source_ranking.js via createRequire, seven core deps stubbed from fixtures.mjs",
+  "p81Rule": "D:/projects/Scenix-p81/hub/rules/source_ranking.js",
+  "frozenNow": 1700000000000,
+  "generatedAt": "2026-12-18T08:17:50.405Z",
+  "cases": [
+    {
+      "name": "hindi-stated-beats-english-claim",
+      "expected": [
+        {
+          "id": "fx-46ce20904c71b627b86c38acd5f610808ecc4ba7",
+          "label": "Spider-Verse.2023.720p.HiTATCHI.Hin.5.1",
+          "score": 1057,
+          "why": [
+            "1.9 GB under your 10 GB cap",
+            "~2.1 Mbps",
+            "audio: Hindi stated",
+            "720p — a step below your 1080p request",
+            "torrent: needs peers before it plays",
+            "not measured: a torrent is a promise about a swarm, not a URL to open"
+          ],
+          "status": "available",
+          "tagline": "720p · Torrent · 1.9 GB · Hindi audio E-AC3 5.1"
+        },
+        {
+          "id": "fx-034a297dba2c6ff5edc48dc2dd1b07ee521cad17",
+          "label": "Spider-Verse.2023.1080p.WEB-DL.DD+.5.1.Eng",
+          "score": 453,
+          "why": [
+            "3.9 GB under your 10 GB cap",
+            "~4.3 Mbps",
+            "audio: English claimed by the name, not stated in the file (fallback)",
+            "1080p (profile quality)",
+            "torrent: needs peers before it plays",
+            "not measured: a torrent is a promise about a swarm, not a URL to open"
+          ],
+          "status": "available",
+          "tagline": "1080p · Torrent · 3.9 GB · English audio"
+        }
+      ]
+    },
+    {
+      "name": "probe-fast-beats-probe-dead",
+      "expected": [
+        {
+          "id": "fx-db51d44e18ff50f9655deb3edc26b2147fd74454",
+          "label": "Probe.Case.1080p.CDN",
+          "score": 766,
+          "why": [
+            "4.5 GB under your 10 GB cap",
+            "~5.0 Mbps",
+            "audio: not stated",
+            "1080p (profile quality)",
+            "adaptive ladder, no peers to wait for",
+            "measured 4s ago: answered in 180ms, at 9.0 Mbps, enough for the ~5.0 Mbps this file needs",
+            "seeks: it accepts byte ranges"
+          ],
+          "status": "available",
+          "checked": true,
+          "tagline": "1080p · Adaptive HLS · 4.5 GB"
+        },
+        {
+          "id": "fx-563e6f287916a77fb6d8b3de91b6d8d75b2c4b8d",
+          "label": "Probe.Case.720p.Hindi",
+          "score": -343,
+          "why": [
+            "1.9 GB under your 10 GB cap",
+            "~2.1 Mbps",
+            "audio: Hindi stated",
+            "720p — a step below your 1080p request",
+            "torrent: needs peers before it plays",
+            "measured 4s ago: the probe could not open this link - HTTP 403 (250ms to answer) - ranked below, not marked down; the player is the judge"
+          ],
+          "status": "available",
+          "checked": true,
+          "tagline": "720p · Torrent · 1.9 GB · Hindi audio AAC stereo"
+        }
+      ]
+    },
+    {
+      "name": "size-and-bitrate-caps-push-to-bottom",
+      "expected": [
+        {
+          "id": "fx-cec2ae61083a0b1b4531caaf99dd1b3e10a4fde7",
+          "label": "Caps.720p.Small",
+          "score": 130,
+          "why": [
+            "1.5 GB under your 2 GB cap",
+            "~3.0 Mbps",
+            "audio: not stated",
+            "720p (profile quality)",
+            "torrent: needs peers before it plays",
+            "not measured: a torrent is a promise about a swarm, not a URL to open"
+          ],
+          "status": "available",
+          "tagline": "720p · Torrent · 1.5 GB"
+        },
+        {
+          "id": "fx-b452931f0d0e58c4f2d362a39109b857f9bcfe36",
+          "label": "Caps.1080p.Big",
+          "score": -1520,
+          "why": [
+            "6 GB over your 2 GB cap",
+            "~8.0 Mbps over your 4 Mbps limit",
+            "audio: not stated",
+            "1080p above your 720p request",
+            "torrent: needs peers before it plays",
+            "not measured: a torrent is a promise about a swarm, not a URL to open"
+          ],
+          "status": "available",
+          "tagline": "1080p · Torrent · 6 GB"
+        }
+      ]
+    },
+    {
+      "name": "starved-swarm-boundary",
+      "expected": [
+        {
+          "id": "fx-c1b44e5b65140db30208a90b30d2fb9e26314a75",
+          "label": "Swarm.12",
+          "score": 196,
+          "why": [
+            "2 GB under your 10 GB cap",
+            "~4.4 Mbps",
+            "audio: not stated",
+            "720p (profile quality)",
+            "torrent: needs peers before it plays",
+            "not measured: a torrent is a promise about a swarm, not a URL to open"
+          ],
+          "status": "available",
+          "tagline": "720p · Torrent · 2 GB"
+        },
+        {
+          "id": "fx-a63e0d18053093fe8ceca581a99a23da5da46e2e",
+          "label": "Swarm.5",
+          "score": 196,
+          "why": [
+            "2 GB under your 10 GB cap",
+            "~4.4 Mbps",
+            "audio: not stated",
+            "720p (profile quality)",
+            "torrent: needs peers before it plays",
+            "not measured: a torrent is a promise about a swarm, not a URL to open"
+          ],
+          "status": "available",
+          "tagline": "720p · Torrent · 2 GB"
+        },
+        {
+          "id": "fx-6dba94569af34268d4b57be14f9b96b03e72c97d",
+          "label": "Swarm.4",
+          "score": -254,
+          "why": [
+            "2 GB under your 10 GB cap",
+            "~4.4 Mbps",
+            "audio: not stated",
+            "720p (profile quality)",
+            "torrent: needs peers before it plays",
+            "not measured: a torrent is a promise about a swarm, not a URL to open",
+            "4 seeders: too few peers to feed this file at its own bitrate, so it stalls"
+          ],
+          "status": "available",
+          "tagline": "720p · Torrent · 2 GB",
+          "starvedSwarm": true
+        },
+        {
+          "id": "fx-72fc09501e13b9914c1272c1912eeb846d4dede7",
+          "label": "Swarm.0",
+          "score": -1304,
+          "why": [
+            "2 GB under your 10 GB cap",
+            "~4.4 Mbps",
+            "audio: not stated",
+            "720p (profile quality)",
+            "torrent: needs peers before it plays",
+            "not measured: a torrent is a promise about a swarm, not a URL to open",
+            "0 seeders: nobody is sharing this copy, so it will not start"
+          ],
+          "status": "down",
+          "tagline": "720p · Torrent · 2 GB · nobody is seeding it",
+          "deadSwarm": true
+        }
+      ]
+    },
+    {
+      "name": "probe-slow-vs-fast-headroom",
+      "expected": [
+        {
+          "id": "fx-b3d112dd4ff2f7492d7503d18fe3ec4d0bdf0b7c",
+          "label": "Fast.1080p",
+          "score": 652,
+          "why": [
+            "4 GB under your 10 GB cap",
+            "~4.4 Mbps",
+            "audio: not stated",
+            "1080p (profile quality)",
+            "measured 5s ago: answered in 200ms, at 12.0 Mbps, enough for the ~4.4 Mbps this file needs"
+          ],
+          "status": "available",
+          "checked": true,
+          "tagline": "1080p · Adaptive HLS · 4 GB"
+        },
+        {
+          "id": "fx-0dbe9888215c28ca825963f2f857147015bb8ce9",
+          "label": "Slow.1080p",
+          "score": 92,
+          "why": [
+            "4 GB under your 10 GB cap",
+            "~4.4 Mbps",
+            "audio: not stated",
+            "1080p (profile quality)",
+            "measured 5s ago: only 1.2 Mbps over 2000ms, under the ~4.4 Mbps this file needs: expect buffering"
+          ],
+          "status": "available",
+          "checked": true,
+          "tagline": "1080p · Adaptive HLS · 4 GB"
+        }
+      ]
+    },
+    {
+      "name": "probe-disabled-parity",
+      "expected": [
+        {
+          "id": "fx-41c264a4c374d59d1dca5e6991bc914e3ae482e7",
+          "label": "Off.BadProbe",
+          "score": 244,
+          "why": [
+            "3 GB under your 10 GB cap",
+            "~6.7 Mbps",
+            "audio: not stated",
+            "1080p (profile quality)"
+          ],
+          "checked": true
+        },
+        {
+          "id": "fx-90d6a2ce56befd0719cbd07308ded5d9ec49d6d3",
+          "label": "Off.Healthy",
+          "score": 156,
+          "why": [
+            "2 GB under your 10 GB cap",
+            "~4.4 Mbps",
+            "audio: not stated",
+            "720p — a step below your 1080p request",
+            "torrent: needs peers before it plays"
+          ]
+        },
+        {
+          "id": "fx-737ee50dca4fe6c6b2015c9cef5dec76e38106c8",
+          "label": "Off.Dead",
+          "score": -1344,
+          "why": [
+            "2 GB under your 10 GB cap",
+            "~4.4 Mbps",
+            "audio: not stated",
+            "720p — a step below your 1080p request",
+            "torrent: needs peers before it plays",
+            "0 seeders: nobody is sharing this copy, so it will not start"
+          ],
+          "deadSwarm": true
+        }
+      ]
+    },
+    {
+      "name": "debridge-cache-and-backed-bonus",
+      "expected": [
+        {
+          "id": "fx-21f9e850fc9059f52ee534831b44dcbae75e9aea",
+          "label": "Debrid.Cached",
+          "score": 172,
+          "why": [
+            "1.5 GB under your 10 GB cap",
+            "~3.3 Mbps",
+            "audio: not stated",
+            "hash is cached by a debrid service - instant start expected",
+            "720p (profile quality)",
+            "torrent: needs peers before it plays",
+            "not measured: a torrent is a promise about a swarm, not a URL to open",
+            "3 seeders: too few peers to feed this file at its own bitrate, so it stalls"
+          ],
+          "status": "available",
+          "tagline": "720p · Torrent · 1.5 GB",
+          "starvedSwarm": true
+        },
+        {
+          "id": "fx-f8609e7bff4f6cc949c501e7428295fff5d451ee",
+          "label": "Debrid.Backed",
+          "score": 12,
+          "why": [
+            "1.5 GB under your 10 GB cap",
+            "~3.3 Mbps",
+            "audio: not stated",
+            "debrid-backed instance, and local copies are thin",
+            "720p (profile quality)",
+            "torrent: needs peers before it plays",
+            "not measured: a torrent is a promise about a swarm, not a URL to open",
+            "3 seeders: too few peers to feed this file at its own bitrate, so it stalls"
+          ],
+          "status": "available",
+          "tagline": "720p · Torrent · 1.5 GB",
+          "starvedSwarm": true
+        },
+        {
+          "id": "fx-755ee0d4f2a5a2c80261f482d1b05b5158506338",
+          "label": "Debrid.Plain",
+          "score": -248,
+          "why": [
+            "1.5 GB under your 10 GB cap",
+            "~3.3 Mbps",
+            "audio: not stated",
+            "720p (profile quality)",
+            "torrent: needs peers before it plays",
+            "not measured: a torrent is a promise about a swarm, not a URL to open",
+            "3 seeders: too few peers to feed this file at its own bitrate, so it stalls"
+          ],
+          "status": "available",
+          "tagline": "720p · Torrent · 1.5 GB",
+          "starvedSwarm": true
+        }
+      ]
+    },
+    {
+      "name": "audio-fallback-steps",
+      "expected": [
+        {
+          "id": "fx-ccda938c0f2ecde01f1b811ceba37d043d0161a0",
+          "label": "Audio.First.Hindi",
+          "score": 1096,
+          "why": [
+            "2 GB under your 10 GB cap",
+            "~4.4 Mbps",
+            "audio: Hindi stated",
+            "720p (profile quality)",
+            "torrent: needs peers before it plays",
+            "not measured: a torrent is a promise about a swarm, not a URL to open"
+          ],
+          "status": "available",
+          "tagline": "720p · Torrent · 2 GB · Hindi audio AAC stereo"
+        },
+        {
+          "id": "fx-06e8c40742ca8de47a120b138428ffb8335cfbbc",
+          "label": "Audio.Multi.HinEng",
+          "score": 1096,
+          "why": [
+            "2 GB under your 10 GB cap",
+            "~4.4 Mbps",
+            "audio: Hindi stated, the file also carries English",
+            "720p (profile quality)",
+            "torrent: needs peers before it plays",
+            "not measured: a torrent is a promise about a swarm, not a URL to open"
+          ],
+          "status": "available",
+          "tagline": "720p · Torrent · 2 GB · Hindi audio AAC stereo · + English"
+        },
+        {
+          "id": "fx-0fb0a97728a4fd42a085620af15493fcc45e55a4",
+          "label": "Audio.Second.English",
+          "score": 496,
+          "why": [
+            "2 GB under your 10 GB cap",
+            "~4.4 Mbps",
+            "audio: English stated (your 2nd choice)",
+            "720p (profile quality)",
+            "torrent: needs peers before it plays",
+            "not measured: a torrent is a promise about a swarm, not a URL to open"
+          ],
+          "status": "available",
+          "tagline": "720p · Torrent · 2 GB · English audio AAC stereo"
+        },
+        {
+          "id": "fx-76792fa4f7c045ed01e4db45691553b25b42d82d",
+          "label": "Audio.Third.Punjabi",
+          "score": 496,
+          "why": [
+            "2 GB under your 10 GB cap",
+            "~4.4 Mbps",
+            "audio: Punjabi stated (your 3rd choice)",
+            "720p (profile quality)",
+            "torrent: needs peers before it plays",
+            "not measured: a torrent is a promise about a swarm, not a URL to open"
+          ],
+          "status": "available",
+          "tagline": "720p · Torrent · 2 GB · Punjabi audio AAC stereo"
+        },
+        {
+          "id": "fx-32c6bc89d4794859a38d85126260ad9e6fe91b38",
+          "label": "Audio.Wrong.Russian",
+          "score": -1254,
+          "why": [
+            "audio Russian outside your languages (stated in the file)",
+            "2 GB under your 10 GB cap",
+            "~4.4 Mbps",
+            "audio: Russian stated, not a language you watch",
+            "720p (profile quality)",
+            "torrent: needs peers before it plays",
+            "not measured: a torrent is a promise about a swarm, not a URL to open"
+          ],
+          "status": "available",
+          "tagline": "720p · Torrent · 2 GB · Russian audio AAC stereo"
+        }
+      ]
+    },
+    {
+      "name": "quality-tier-pick",
+      "expected": [
+        {
+          "id": "fx-324b79c0422d854523297957f1107a6de15760ea",
+          "label": "Tier.720p",
+          "score": 2042,
+          "why": [
+            "1.5 GB under your 10 GB cap",
+            "~3.3 Mbps",
+            "audio: not stated",
+            "720p — the level you chose for this title",
+            "torrent: needs peers before it plays",
+            "not measured: a torrent is a promise about a swarm, not a URL to open"
+          ],
+          "status": "available",
+          "tagline": "720p · Torrent · 1.5 GB"
+        },
+        {
+          "id": "fx-e445f4a040e724b3fb57eef741dba64b8f1258cf",
+          "label": "Tier.1080p",
+          "score": -576,
+          "why": [
+            "3 GB under your 10 GB cap",
+            "~6.7 Mbps",
+            "audio: not stated",
+            "1080p — not the 720p you chose (shown so you can switch back to it)",
+            "torrent: needs peers before it plays",
+            "not measured: a torrent is a promise about a swarm, not a URL to open"
+          ],
+          "status": "available",
+          "tagline": "1080p · Torrent · 3 GB"
+        }
+      ]
+    },
+    {
+      "name": "lowest-quality-preference",
+      "expected": [
+        {
+          "id": "fx-06bc6955ae2106812731b67ec671610ffb89a1b0",
+          "label": "Lowest.360p",
+          "score": 248,
+          "why": [
+            "1 GB under your 10 GB cap",
+            "~2.2 Mbps",
+            "audio: not stated",
+            "360p (lowest first)",
+            "torrent: needs peers before it plays",
+            "not measured: a torrent is a promise about a swarm, not a URL to open"
+          ],
+          "status": "available",
+          "tagline": "360p · Torrent · 1 GB"
+        },
+        {
+          "id": "fx-4c0e1cf13487da2589d1b1bed6625537eb2b4f3b",
+          "label": "Lowest.1080p",
+          "score": 92,
+          "why": [
+            "4 GB under your 10 GB cap",
+            "~8.9 Mbps",
+            "audio: not stated",
+            "1080p (lowest first)",
+            "torrent: needs peers before it plays",
+            "not measured: a torrent is a promise about a swarm, not a URL to open"
+          ],
+          "status": "available",
+          "tagline": "1080p · Torrent · 4 GB"
+        }
+      ]
+    },
+    {
+      "name": "grade-penalty-cam-vs-web",
+      "expected": [
+        {
+          "id": "fx-d50464ca4be59ce753ee424c87d5c42cebf25469",
+          "label": "Grade.Web",
+          "score": 184,
+          "why": [
+            "3 GB under your 10 GB cap",
+            "~6.7 Mbps",
+            "audio: not stated",
+            "1080p (profile quality)",
+            "WEB source",
+            "torrent: needs peers before it plays",
+            "not measured: a torrent is a promise about a swarm, not a URL to open"
+          ],
+          "status": "available",
+          "tagline": "1080p · Torrent · 3 GB"
+        },
+        {
+          "id": "fx-4117c864c2f89828be4664b237932e83a45b5cf7",
+          "label": "Grade.Cam",
+          "score": 44,
+          "why": [
+            "3 GB under your 10 GB cap",
+            "~6.7 Mbps",
+            "audio: not stated",
+            "1080p (profile quality)",
+            "CAM source, ranked under the better prints this title has",
+            "torrent: needs peers before it plays",
+            "not measured: a torrent is a promise about a swarm, not a URL to open"
+          ],
+          "status": "available",
+          "tagline": "1080p · Torrent · 3 GB"
+        }
+      ]
+    },
+    {
+      "name": "web-link-never-wins",
+      "expected": [
+        {
+          "id": "fx-ba9c2a1ca9d7801fe9f2e07649097874e386d721",
+          "label": "WebLink.720p.Torrent",
+          "score": 156,
+          "why": [
+            "2 GB under your 10 GB cap",
+            "~4.4 Mbps",
+            "audio: not stated",
+            "720p — a step below your 1080p request",
+            "torrent: needs peers before it plays",
+            "not measured: a torrent is a promise about a swarm, not a URL to open"
+          ],
+          "status": "available",
+          "tagline": "720p · Torrent · 2 GB"
+        },
+        {
+          "id": "fx-94ea42f8ba3cb12b7ddb793ef3c58099fe11c0bc",
+          "label": "Prime Video",
+          "score": -840,
+          "why": [
+            "no size cap (adaptive ladder)",
+            "~8.0 Mbps",
+            "audio: not stated",
+            "1080p (profile quality)",
+            "a link to Prime Video, not a file this TV can stream",
+            "not measured: a page to open, not a stream"
+          ],
+          "status": "available",
+          "tagline": "1080p · Opens Prime Video"
+        }
+      ]
+    },
+    {
+      "name": "dead-sick-freshfail-hosts",
+      "expected": [
+        {
+          "id": "fx-5bf18fc47d0b94c8106bb5db70dc141cd635c860",
+          "label": "Hosts.Clean",
+          "score": 256,
+          "why": [
+            "2 GB under your 10 GB cap",
+            "~4.4 Mbps",
+            "audio: not stated",
+            "720p (profile quality)",
+            "not measured: this addon mints its URL at play time"
+          ],
+          "status": "available",
+          "tagline": "720p · Direct MP4 · 2 GB"
+        },
+        {
+          "id": "fx-b6fa206410472a054506f587709c49abac3ce811",
+          "label": "Hosts.FreshFail",
+          "score": -544,
+          "why": [
+            "2 GB under your 10 GB cap",
+            "~4.4 Mbps",
+            "audio: not stated",
+            "720p (profile quality)",
+            "not measured: this addon mints its URL at play time",
+            "measured just now by the play walk: not one byte arrived against the ~4.0 Mbps this file needs - seated below the copies this press has not questioned yet"
+          ],
+          "status": "available",
+          "tagline": "720p · Direct MP4 · 2 GB"
+        },
+        {
+          "id": "fx-54278d34bc875109c48821def780d0dd85256ee6",
+          "label": "Hosts.Dead",
+          "score": -1144,
+          "why": [
+            "2 GB under your 10 GB cap",
+            "~4.4 Mbps",
+            "audio: not stated",
+            "720p (profile quality)",
+            "not measured: this addon mints its URL at play time",
+            "measured just now: another copy on dead.example answered HTTP 404 when the hub asked it for bytes - every link on that host is in the same cold water"
+          ],
+          "status": "down",
+          "tagline": "720p · Direct MP4 · 2 GB"
+        },
+        {
+          "id": "fx-b6631614f12539c63f46e4dd9576d5feed30d246",
+          "label": "Hosts.Sick",
+          "score": -1144,
+          "why": [
+            "2 GB under your 10 GB cap",
+            "~4.4 Mbps",
+            "audio: not stated",
+            "720p (profile quality)",
+            "not measured: this addon mints its URL at play time",
+            "measured just now: another copy on sick.example timed out 6 times when the hub asked it for bytes - every link on that host is in the same cold water"
+          ],
+          "status": "down",
+          "tagline": "720p · Direct MP4 · 2 GB"
+        }
+      ]
+    },
+    {
+      "name": "live-channel-watched-feed",
+      "expected": [
+        {
+          "id": "fx-57677514f4338cecca3c3a4a19d19a549e4c6f2f",
+          "label": "Live.Feed1",
+          "score": 180,
+          "why": [
+            "no size cap (adaptive ladder)",
+            "~5.0 Mbps",
+            "audio: not stated",
+            "720p — no 1080p source above the size cap",
+            "the feed the hub watched answer in 120ms",
+            "not measured: this addon mints its URL at play time"
+          ],
+          "status": "available",
+          "tagline": "720p · Live HLS"
+        },
+        {
+          "id": "fx-26fa700a2a2946d1ae7bf34b397e16ab329c1cfd",
+          "label": "Live.Feed2",
+          "score": 120,
+          "why": [
+            "no size cap (adaptive ladder)",
+            "~5.0 Mbps",
+            "audio: not stated",
+            "720p — no 1080p source above the size cap",
+            "not measured: this addon mints its URL at play time"
+          ],
+          "status": "available",
+          "tagline": "720p · Live HLS"
+        }
+      ]
+    },
+    {
+      "name": "live-channel-unreachable-feed",
+      "expected": [
+        {
+          "id": "fx-57677514f4338cecca3c3a4a19d19a549e4c6f2f",
+          "label": "Live.Feed1",
+          "score": 100,
+          "why": [
+            "no size cap (adaptive ladder)",
+            "~5.0 Mbps",
+            "audio: not stated",
+            "720p — no 1080p source above the size cap",
+            "the hub could not open this channel (ETIMEDOUT)",
+            "not measured: this addon mints its URL at play time"
+          ],
+          "status": "available",
+          "tagline": "720p · Live HLS"
+        },
+        {
+          "id": "fx-26fa700a2a2946d1ae7bf34b397e16ab329c1cfd",
+          "label": "Live.Feed2",
+          "score": 100,
+          "why": [
+            "no size cap (adaptive ladder)",
+            "~5.0 Mbps",
+            "audio: not stated",
+            "720p — no 1080p source above the size cap",
+            "the hub could not open this channel (ETIMEDOUT)",
+            "not measured: this addon mints its URL at play time"
+          ],
+          "status": "available",
+          "tagline": "720p · Live HLS"
+        }
+      ]
+    },
+    {
+      "name": "stale-probe-and-unmeasured",
+      "expected": [
+        {
+          "id": "fx-f0d0aed97df2dac8e66db73bf183f0bb04b07981",
+          "label": "Stale.1080p",
+          "score": 232,
+          "why": [
+            "4 GB under your 10 GB cap",
+            "~8.9 Mbps",
+            "audio: not stated",
+            "1080p (profile quality)",
+            "measured 5 min ago: 6.0 Mbps - too old to rank on"
+          ],
+          "status": "available",
+          "checked": true,
+          "tagline": "1080p · Adaptive HLS · 4 GB"
+        },
+        {
+          "id": "fx-dbc2fbfe3048547ac0f9e4de6267ba1199bc7c88",
+          "label": "Stale.NoUrl",
+          "score": 120,
+          "why": [
+            "no size cap (adaptive ladder)",
+            "~5.0 Mbps",
+            "audio: not stated",
+            "720p — a step below your 1080p request",
+            "not measured: this addon mints its URL at play time"
+          ],
+          "status": "available",
+          "checked": false,
+          "tagline": "720p · Direct stream"
+        }
+      ]
+    },
+    {
+      "name": "tie-break-size-peers-risk",
+      "expected": [
+        {
+          "id": "fx-ff63271f74eaf275d6821e1ea3d69b96d44b7463",
+          "label": "Tie.A.Safe",
+          "score": 596,
+          "why": [
+            "2 GB under your 10 GB cap",
+            "~4.4 Mbps",
+            "audio: English claimed by the name, not stated in the file",
+            "720p (profile quality)",
+            "torrent: needs peers before it plays",
+            "not measured: a torrent is a promise about a swarm, not a URL to open"
+          ],
+          "status": "available",
+          "tagline": "720p · Torrent · 2 GB · English audio"
+        },
+        {
+          "id": "fx-4202275e152bc7aac35ec134dd9c72dd6cfcc10e",
+          "label": "Tie.B.Risky",
+          "score": 596,
+          "why": [
+            "2 GB under your 10 GB cap",
+            "~4.4 Mbps",
+            "audio: English claimed by the name, not stated in the file",
+            "720p (profile quality)",
+            "torrent: needs peers before it plays",
+            "not measured: a torrent is a promise about a swarm, not a URL to open"
+          ],
+          "status": "available",
+          "tagline": "720p · Torrent · 2 GB · English audio"
+        },
+        {
+          "id": "fx-5098b599e4f4ce38024985b2ecbac81c9e1db54c",
+          "label": "Tie.C.FewPeers",
+          "score": 596,
+          "why": [
+            "2 GB under your 10 GB cap",
+            "~4.4 Mbps",
+            "audio: English claimed by the name, not stated in the file",
+            "720p (profile quality)",
+            "torrent: needs peers before it plays",
+            "not measured: a torrent is a promise about a swarm, not a URL to open"
+          ],
+          "status": "available",
+          "tagline": "720p · Torrent · 2 GB · English audio"
+        }
+      ]
+    },
+    {
+      "name": "manifest-probe-and-slow-start",
+      "expected": [
+        {
+          "id": "fx-609f1066f677439f1c67ba0439075c9d4056cb3f",
+          "label": "Manifest.1080p",
+          "score": 356,
+          "why": [
+            "2 GB under your 10 GB cap",
+            "~4.4 Mbps",
+            "audio: not stated",
+            "1080p (profile quality)",
+            "measured just now: answered in 1500ms, but the response ended at 400 bytes - that is a manifest, not a stream, so its speed was never measured",
+            "seeks: it accepts byte ranges",
+            "took 1500ms just to answer"
+          ],
+          "status": "available",
+          "checked": true,
+          "tagline": "1080p · Adaptive HLS · 2 GB"
+        },
+        {
+          "id": "fx-4367585f86c26290f1e9f83646975255c1afaf6e",
+          "label": "Unmeasured.1080p",
+          "score": 256,
+          "why": [
+            "2 GB under your 10 GB cap",
+            "~4.4 Mbps",
+            "audio: not stated",
+            "1080p (profile quality)",
+            "not measured: this addon mints its URL at play time"
+          ],
+          "status": "available",
+          "tagline": "1080p · Adaptive HLS · 2 GB"
+        }
+      ]
+    },
+    {
+      "name": "hard-constraints-keep-everything-listed",
+      "expected": [
+        {
+          "id": "fx-ec6df0013cedcdc78c636774d96f295451087a6c",
+          "label": "Hard.Hindi.Small",
+          "score": 496,
+          "why": [
+            "700 MB under your 1 GB cap",
+            "~1.6 Mbps",
+            "audio: Hindi claimed by the name, not stated in the file",
+            "480p — a step below your 720p request",
+            "torrent: needs peers before it plays",
+            "not measured: a torrent is a promise about a swarm, not a URL to open"
+          ],
+          "status": "available",
+          "tagline": "480p · Torrent · 700 MB · Hindi audio"
+        },
+        {
+          "id": "fx-822b2b7cb59b9ba8854799bc874a9f788179e383",
+          "label": "Service page",
+          "score": -440,
+          "why": [
+            "no size cap (adaptive ladder)",
+            "~5.0 Mbps",
+            "audio: Hindi claimed by the name, not stated in the file",
+            "720p (profile quality)",
+            "a link to Service page, not a file this TV can stream",
+            "not measured: a page to open, not a stream"
+          ],
+          "status": "available",
+          "tagline": "720p · Opens Service page · Hindi audio"
+        },
+        {
+          "id": "fx-35a74274ea8da153b834c65f0560559fe5cd82da",
+          "label": "Hard.English.Big",
+          "score": -2070,
+          "why": [
+            "audio English outside your languages",
+            "2 GB over your 1 GB cap",
+            "~4.4 Mbps",
+            "audio English — not your preference",
+            "1080p above your 720p request",
+            "torrent: needs peers before it plays",
+            "not measured: a torrent is a promise about a swarm, not a URL to open"
+          ],
+          "status": "available",
+          "tagline": "1080p · Torrent · 2 GB · English audio"
+        }
+      ]
+    }
+  ]
+}
