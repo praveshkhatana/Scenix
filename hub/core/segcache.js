@@ -111,6 +111,10 @@ function createSegCache(opts) {
     warmGraceMs: num(process.env.SEGCACHE_WARM_GRACE_MS, num(opts.warmGraceMs, 10000)),
     bodyWaitMs: num(process.env.SEGCACHE_BODY_WAIT_MS, num(opts.bodyWaitMs, 15000)),
     partOrphanMs: num(process.env.SEGCACHE_PART_ORPHAN_MS, num(opts.partOrphanMs, 3600000)),
+    // A session directory nobody owns any more is garbage, but a directory a session is still
+    // writing has not reached the maps yet. The grace window reaps only dirs untouched this long,
+    // so a slow first chunk or a press landing inside a sweep is never reaped out from under it.
+    orphanGraceMs: num(process.env.SEGCACHE_ORPHAN_GRACE_MS, num(opts.orphanGraceMs, 6 * 3600e3)),
     idleMs: num(process.env.SEGCACHE_IDLE_MS, num(opts.idleMs, 1800000)),
     // A session minted for a press has no reader attached yet: the screen spends its first seconds
     // parsing and negotiating, and the remux child only asks for bytes when it starts. Disk-pressure
@@ -176,14 +180,38 @@ function createSegCache(opts) {
   function sweepOrphans() {
     let total = 0;
     let parts = 0;
+    let reaped = 0;
+    let reapedBytes = 0;
     let entries;
-    try { entries = fs.readdirSync(cfg.dir); } catch (e) { return { total: 0, parts: 0 }; }
+    try { entries = fs.readdirSync(cfg.dir); } catch (e) { return { total: 0, parts: 0, reaped: 0, reapedBytes: 0 }; }
     const now = Date.now();
+    // A directory belongs to a live session or one retired and awaiting reap. Anything else is
+    // garbage left by a crash, a restart or a kill -9 - but only once it has sat untouched for the
+    // grace window, so a session whose directory is written before it reaches the maps, or a slow
+    // first chunk, is never reaped out from under it. The recall pool is never touched here.
+    const owned = new Set();
+    for (const s of sessions.values()) if (s.dir) owned.add(path.basename(s.dir));
+    for (const r of retired.values()) if (r.dir) owned.add(path.basename(r.dir));
     for (const name of entries) {
+      if (name === 'store') continue;
       const dir = path.join(cfg.dir, name);
       let st;
       try { st = fs.statSync(dir); } catch (e) { continue; }
       if (!st.isDirectory()) continue;
+      if (!owned.has(name) && now - st.mtimeMs > cfg.orphanGraceMs) {
+        let size = 0;
+        let ofiles;
+        try { ofiles = fs.readdirSync(dir); } catch (e) { ofiles = []; }
+        for (const f of ofiles) {
+          try { size += fs.statSync(path.join(dir, f)).size; } catch (e) { /* gone mid-sweep */ }
+        }
+        try {
+          fs.rmSync(dir, { recursive: true, force: true });
+          reaped++;
+          reapedBytes += size;
+          continue;
+        } catch (e) { /* next sweep retries */ }
+      }
       let files;
       try { files = fs.readdirSync(dir); } catch (e) { continue; }
       for (const f of files) {
@@ -199,8 +227,12 @@ function createSegCache(opts) {
       }
     }
     diskBytes = total;
-    if (parts) log('SEGS SWEEP', 'pruned ' + parts + ' orphan parts', 'disk=' + (diskBytes / MB).toFixed(0) + 'MB');
-    return { total, parts };
+    if (parts || reaped) {
+      log('SEGS SWEEP', 'pruned ' + parts + ' orphan parts',
+        'reaped ' + reaped + ' orphan dirs (' + (reapedBytes / MB).toFixed(0) + 'MB)',
+        'disk=' + (diskBytes / MB).toFixed(0) + 'MB');
+    }
+    return { total, parts, reaped, reapedBytes };
   }
 
   try {
@@ -1479,6 +1511,32 @@ function createSegCache(opts) {
     }));
   }
 
+  // The cache sizes an operator reads when the box is slow or the disk is full: what the segment
+  // cache holds on disk against its cap, how many sessions and retired dirs it carries, and what the
+  // recall pool mirrors. A function, not a snapshot, so the caller reads it live at log time.
+  function bounds() {
+    let storeBytes = 0;
+    let storeEntries = 0;
+    if (store) {
+      try {
+        const st = store.stats();
+        storeBytes = st.bytes;
+        storeEntries = st.entries.length;
+      } catch (e) { /* pool unreadable: report zeros, never throw into healthz */ }
+    }
+    return {
+      diskMB: Math.round(diskBytes / MB),
+      capMB: Math.round(cfg.maxBytes / MB),
+      sessions: sessions.size,
+      retired: retired.size,
+      storeMB: Math.round(storeBytes / MB),
+      storeCapMB: Math.round(cfg.storeMaxBytes / MB),
+      storeEntries,
+      memChunks: cfg.memChunks,
+      partials: partials.size,
+    };
+  }
+
   return {
     open,
     get,
@@ -1490,6 +1548,7 @@ function createSegCache(opts) {
     // A function, not a frozen snapshot: the caller (hub/index.js) reads live settings at log time,
     // mirroring readahead.cfg() so both caches answer the same way.
     cfg: () => Object.assign({}, cfg),
+    bounds,
     __test: {
       tickOnce,
       evictNow: evictIfNeeded,

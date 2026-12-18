@@ -8983,6 +8983,18 @@ async function handle(req, res) {
       try {
         if (body) body.hostrep = hostrep.snapshot();
       } catch (e) { /* keep the memoised snapshot */ }
+      // build 96 loop: the cache sizes an operator asks about when the box is slow or the disk is
+      // full. Live for the same reason as the blocks above - eviction, recall and the tile cache all
+      // move within a second of a press, and a memoised snapshot would misreport the present.
+      try {
+        const sc = segcache();
+        if (body) body.caches = {
+          segcache: sc && sc.bounds ? sc.bounds() : null,
+          itemCacheEntries: itemCache.size,
+          preparedCount: gateway.status().prepared,
+          readaheadHeldMB: readahead.status().heldMB,
+        };
+      } catch (e) { /* keep the memoised snapshot */ }
       return send(res, 200, body);
     }
 

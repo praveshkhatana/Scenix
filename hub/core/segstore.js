@@ -102,6 +102,9 @@ function createSegStore(opts) {
       const m = JSON.parse(fs.readFileSync(metaPath(e), 'utf8'));
       if (Number(m.fileSize) > 0) e.fileSize = Number(m.fileSize);
       if (Number(m.chunkBytes) > 0) e.chunkBytes = Number(m.chunkBytes);
+      // Recency survives a restart: without this every rebuilt entry carries Date.now() and the
+      // boot enforceCap below evicts in directory order, not least-recently-used order.
+      if (Number(m.updatedAt) > 0) e.lastAccessAt = Number(m.updatedAt);
       for (const k of Object.keys(m.chunks || {})) {
         const rec = m.chunks[k];
         e.chunks.set(Number(k), { sha: String(rec.sha || ''), bytes: Number(rec.bytes) || 0 });
@@ -255,6 +258,10 @@ function createSegStore(opts) {
 
   try { fs.mkdirSync(dir, { recursive: true }); } catch (e) { /* census handles a missing dir */ }
   census();
+  // A pool left over its cap by a crash, or simply idle since the cap was lowered, never corrects
+  // itself: enforceCap only ran when a new chunk arrived. Counting bytes at boot without acting on
+  // them leaves the disk over cap until the next press. Enforce now; pinned entries are respected.
+  enforceCap();
 
   return { lookup, readChunk, putChunk, pin, unpin, census, stats, enforceCap };
 }
