@@ -4,7 +4,7 @@
    shell says so in exactly one place - the badge string below. Nothing else
    degrades: the source, themes and player keep working exactly as before.
 
-   Probe: GET /healthz on the page's OWN origin with a 1200ms timeout. The hub
+   Probe: GET /healthz on the page's OWN origin with a 3000ms timeout. The hub
    serves /healthz at the root (port 8788) and the box watchdog curls that same
    path, so a shell served by the hub probes the hub that served it - no
    hardcoded localhost that lies on every other machine. On a plain dev server
@@ -14,7 +14,11 @@
 
 /* Same-origin by construction: the probe answers for whoever served the shell. */
 const HUB_URL_DEFAULT = '/healthz';
-const PROBE_TIMEOUT_MS = 1200;
+/* 3000ms, not 1200ms: under a hub load spike (addon fetch bursts) a tight
+   timeout aborted a healthy probe and painted a false "off" badge - an
+   honest-diagnostics violation. If the hub is truly down the off badge
+   arriving 3s late is acceptable; a false "on" never happens either way. */
+const PROBE_TIMEOUT_MS = 3000;
 
 /** The exact badge texts. One string per state, one owner, rendered verbatim. */
 export const HUB_BADGE = 'hub benefits off - standalone mode';
