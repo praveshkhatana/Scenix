@@ -1,0 +1,5 @@
+wait:7000
+eval:(function(){var b=document.querySelector('.sc-profile');if(b){b.click();return 'clicked '+b.dataset.profile;}return 'none';})()
+wait:2500
+eval:(function(){return 'bg='+getComputedStyle(document.body).backgroundColor+' packs='+(window.__scenix?window.__scenix.registry?'reg':'':'':'')+' theme='+(document.documentElement.getAttribute('data-theme')||document.documentElement.dataset.theme||'none');})()
+shot:D:/projects/Scenix-p81/.ui-shots/r120-v2-rename-home-desktop.png
