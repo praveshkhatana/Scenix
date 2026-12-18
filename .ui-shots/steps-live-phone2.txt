@@ -1,0 +1,4 @@
+wait:7000
+eval:(function(){var b=document.querySelector('.sc-profile');if(b){b.click();return 'clicked '+b.dataset.profile;}return 'none';})()
+wait:3500
+shot:D:/projects/Scenix-v2/.ui-shots/r119-v2-live-home-phone.png

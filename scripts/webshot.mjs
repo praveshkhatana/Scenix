@@ -24,6 +24,11 @@ import { writeFileSync, existsSync, readFileSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+// Fresh profile per run: a force-killed browser leaves Singleton* locks in a shared profile dir and the
+// next launch never becomes debuggable ("no debuggable page appeared"). mkdtemp keeps every run isolated,
+// and localStorage never leaks a profile pick from one run into the next.
+const PROFILE = process.env.WEBSHOT_PROFILE || mkdtempSync(join(tmpdir(), 'webshot-profile-'));
+
 // Forward slashes throughout: Windows resolves them everywhere, and a string literal cannot lose a
 // separator to an invalid escape sequence on the way here.
 const EDGE_CANDIDATES = [
@@ -62,9 +67,6 @@ const steps = argv.filter((_, i) => i > 0 && argv[i - 1] === '--step').filter(Bo
 const PORT = Number(opt('port', 9223));
 const TOUCH = argv.includes('--touch');
 
-// Fresh profile per run: a force-killed browser leaves Singleton* locks in a shared profile dir and the
-// next launch never becomes debuggable ("no debuggable page appeared"). mkdtemp keeps every run isolated.
-const PROFILE = process.env.WEBSHOT_PROFILE || mkdtempSync(join(tmpdir(), 'webshot-profile-'));
 const child = spawn(browser, [
   '--headless=new', '--disable-gpu', '--hide-scrollbars',
   `--remote-debugging-port=${PORT}`, `--window-size=${W},${H}`,
@@ -124,6 +126,14 @@ if (TOUCH) {
     ],
   });
   console.log('touch emulation on:', W + 'x' + H);
+}
+
+if (argv.includes('--reduced')) {
+  // The reduced-motion frame has to be a real emulated media state: prefers-reduced-motion is a media
+  // feature that both the CSS gate and the motion module read, and page JS alone cannot lie to a
+  // media query. Send it through CDP the same way the touch block sends pointer/hover.
+  await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+  console.log('reduced motion emulated');
 }
 await sleep(Number(opt('boot', 4000)));
 

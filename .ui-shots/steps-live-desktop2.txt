@@ -1,0 +1,9 @@
+wait:7000
+shot:D:/projects/Scenix-v2/.ui-shots/r119-v2-live-gate-desktop.png
+eval:(function(){var b=document.querySelector('.sc-profile');if(b){b.click();return 'clicked '+b.dataset.profile;}return 'none';})()
+wait:3500
+shot:D:/projects/Scenix-v2/.ui-shots/r119-v2-live-home-desktop.png
+eval:location.reload();
+wait:8000
+eval:JSON.stringify({stored:localStorage.getItem('scenix.profile'),txt:document.body.innerText.slice(0,60)})
+shot:D:/projects/Scenix-v2/.ui-shots/r119-v2-live-reload-desktop.png

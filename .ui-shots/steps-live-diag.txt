@@ -1,0 +1,9 @@
+wait:7000
+eval:localStorage.setItem("scenix.profile","1004");localStorage.setItem("scenix.unlock","1004:"+Date.now());location.reload();
+wait:9000
+eval:JSON.stringify({p:localStorage.getItem("scenix.profile"),hash:location.hash,txt:document.body.innerText.slice(0,140)})
+shot:D:/projects/Scenix-v2/.ui-shots/r119-v2-live-diag-desktop.png
+eval:(function(){var c=document.querySelector(".sc-card");if(c){c.click();return "clicked "+(c.innerText||"").slice(0,20);}return "no card";})()
+wait:3000
+eval:JSON.stringify({hash:location.hash,txt:document.body.innerText.slice(0,140)})
+shot:D:/projects/Scenix-v2/.ui-shots/r119-v2-live-afterclick-desktop.png
