@@ -251,6 +251,21 @@ class PlayerActivity : Activity() {
     private var seekApplied = false
     private var landingCheck: Runnable? = null
     private var retriedLanding = false
+    /**
+     * Cold-seek guard state (see [seekGuardCheck]): one warmer-copy switch and one revert per committed
+     * seek. [seekGuardTargetMs] < 0 disarms them; [seekWarmPlayed] remembers the copies that put a
+     * picture up this session, the strongest warmth evidence a client can honestly hold.
+     */
+    private var seekGuardTargetMs = -1L
+    private var seekGuardArmedAtMs = 0L
+    private var seekFailoverUsed = false
+    private var seekRevertUsed = false
+    private var seekFailoverFromSource: JSONObject? = null
+    private var seekFailoverFromKey = ""
+    private var seekFailoverSwitchedAtMs = 0L
+    private var seekRevertTicks = 0
+    private var seekCatchUpChipActive = false
+    private val seekWarmPlayed = HashSet<String>()
     /** The target of a seek still waiting for its remux; repeated presses accumulate from it. */
     private var pendingSeekTarget = -1L
     /** Latest position a user seek has asked for; coalesced and applied after a quiet period. */
@@ -399,6 +414,11 @@ class PlayerActivity : Activity() {
     // handlePlaybackError) plus its promise that the saved spot survives until the viewer passes it.
     private var resumeFallback = false
 
+    // build 96 loop fix: the spot the cold-swarm fallback is holding for the viewer. start(0) must not
+    // re-aim through pendingSeekTarget (that looped 403 -> fallback -> same offset forever), but the
+    // progress guard below still needs the saved spot to protect, which it now reads from here.
+    private var resumeHeldMs = 0L
+
     // build 96 loop: whether the cold-swarm sentence has already been spoken this viewing, so a press
     // that the hub restarted from zero mentions it once and not on every re-preparation.
     private var resumeFallbackSpoken = false
@@ -521,6 +541,121 @@ class PlayerActivity : Activity() {
             " — asking for another")
         showCenter("This copy never started — trying another one…", true)
         failoverToNext(preferLower = true)
+    }
+
+    /**
+     * Cold-seek guard. A committed seek on a cold copy spends seconds re-joining its swarm before the
+     * picture moves, and the hub cannot serve that wait away. If the picture has not reached the mark
+     * by 2.5 s and another listed copy is warmer — played with a picture this session, a file host that
+     * needs no swarm handshake, or a counted live swarm — switch to it once at the same offset. One
+     * attempt per seek, never during a resume fallback, never on top of a stall recovery already in
+     * flight, and the switch spends the same [MAX_FAILOVERS] budget the stall watchdog counts against.
+     */
+    private val seekGuardCheck: Runnable = Runnable {
+        if (isFinishing || isDestroyed) return@Runnable
+        val p = player ?: return@Runnable
+        val target = seekGuardTargetMs
+        if (target < 0 || live || resumeFallback || pendingSeekTarget < 0) return@Runnable
+        if (p.playbackState == Player.STATE_READY && filmPosition(p) >= target - 1000L) return@Runnable
+        // Bytes started arriving a beat ago: this copy is landing, the guard is spent.
+        if (bufferingSince != 0L && System.currentTimeMillis() - bufferingSince < 1200L) return@Runnable
+        val cur = answer ?: return@Runnable
+        val curKey = playbackSourceKey(cur.optJSONObject("picked"))
+        if (recoveryScheduled) {
+            Log.i(TAG, "SEEK GUARD: stall recovery already in flight on $curKey — the watchdog owns this seek")
+            return@Runnable
+        }
+        if (failovers >= MAX_FAILOVERS) {
+            Log.i(TAG, "SEEK GUARD: failover budget spent — staying on $curKey")
+            return@Runnable
+        }
+        if (seekFailoverUsed) return@Runnable
+        val spec = spec ?: return@Runnable
+        val warmer = warmerSeekAlternative(curKey)
+        if (warmer == null) {
+            Log.i(TAG, "SEEK GUARD: no warmer candidate in the shelf — the cold copy keeps this seek")
+            return@Runnable
+        }
+        val warmerKey = playbackSourceKey(warmer)
+        seekFailoverFromSource = cur.optJSONObject("picked")
+        seekFailoverFromKey = curKey
+        seekFailoverUsed = true
+        failovers++
+        if (curKey.isNotBlank()) tried.add(curKey)
+        val waitedMs = System.currentTimeMillis() - seekGuardArmedAtMs
+        Log.i(TAG, "SEEK FAILOVER $curKey->$warmerKey ms=$waitedMs target=$target")
+        setStatus("Catching up on a warmer copy…", "warn")
+        seekFailoverSwitchedAtMs = System.currentTimeMillis()
+        seekRevertTicks = 0
+        askSwitch(bodyFor(spec, target, warmer, tried.toMutableSet()), target,
+            playWhenReady = true, warmTries = 4, automatic = true, quiet = true, cause = "seek")
+        handler.postDelayed(seekRevertCheck, 500L)
+    }
+
+    /**
+     * The judge after the warmer switch: if that copy also fails to reach the mark, go back to the copy
+     * the viewer was on exactly once. A revert that stalls too is left to the stall watchdog — the pair
+     * can never ping-pong.
+     */
+    private val seekRevertCheck: Runnable = Runnable {
+        if (isFinishing || isDestroyed) return@Runnable
+        val target = seekGuardTargetMs
+        if (target < 0) return@Runnable
+        val p = player ?: return@Runnable
+        if (pendingSeekTarget < 0 ||
+            (p.playbackState == Player.STATE_READY && filmPosition(p) >= target - 1000L)) {
+            seekGuardTargetMs = -1L
+            return@Runnable
+        }
+        seekRevertTicks++
+        if (seekRevertTicks > 60) {
+            Log.i(TAG, "SEEK REVERT: judge gave up after 30s of checks — the stall watchdog owns it from here")
+            seekGuardTargetMs = -1L
+            seekFailoverFromSource = null
+            return@Runnable
+        }
+        // The warmer copy has not attached yet: the judge keeps polling instead of reverting onto the
+        // copy that is already running, which would cancel the switch mid-flight.
+        val curKeyNow = playbackSourceKey(answer?.optJSONObject("picked"))
+        val attached = curKeyNow.isNotBlank() && curKeyNow != seekFailoverFromKey
+        val waitedLongEnough = System.currentTimeMillis() - seekFailoverSwitchedAtMs >= 4000L
+        if (!attached || !waitedLongEnough) {
+            repostSeekRevertCheck()
+            return@Runnable
+        }
+        val back = seekFailoverFromSource
+        if (seekRevertUsed || back == null) {
+            seekGuardTargetMs = -1L
+            seekFailoverFromSource = null
+            return@Runnable
+        }
+        seekRevertUsed = true
+        val newKey = curKeyNow
+        val backKey = playbackSourceKey(back)
+        Log.i(TAG, "SEEK REVERT $newKey->$backKey ms=${System.currentTimeMillis() - seekFailoverSwitchedAtMs} target=$target")
+        setStatus("Going back to your first copy…", "warn")
+        askSwitch(bodyFor(spec ?: return@Runnable, target, back, tried.toMutableSet()), target,
+            playWhenReady = true, warmTries = 4, automatic = true, quiet = true, cause = "seek")
+        seekFailoverSwitchedAtMs = System.currentTimeMillis()
+    }
+
+    /** The revert judge re-checks itself every 500 ms; a named post keeps the val's initializer finite. */
+    private fun repostSeekRevertCheck() {
+        handler.postDelayed(seekRevertCheck, 500L)
+    }
+
+    /** Honest catch-up chip: 1.5 s without the picture at the mark is a wait the viewer should hear about. */
+    private val seekCatchUpChip: Runnable = Runnable {
+        if (isFinishing || isDestroyed) return@Runnable
+        if (seekCatchUpChipActive) return@Runnable
+        val p = player ?: return@Runnable
+        // Only a buffering player means "no picture at your mark"; a READY player sitting on an old
+        // position is the landingCheck's problem, not the chip's.
+        if (pendingSeekTarget >= 0 && !live && seekGuardTargetMs >= 0 && p.playbackState != Player.STATE_READY) {
+            seekCatchUpChipActive = true
+            Log.i(TAG, "SEEK CATCH-UP: no picture at target after 1500ms — chip shown")
+            setStatus("Catching up at your mark…", "warn")
+        }
     }
     private var liveChannels: List<Item> = emptyList()
     /** Channels this session already failed to tune. The zap ring parks them (see [markChannelDead]). */
@@ -927,6 +1062,9 @@ class PlayerActivity : Activity() {
                     // This copy has produced something playable, so it is no longer a source that never
                     // started; from here a stall is a rate problem and the cushion clock owns it.
                     readyForThisSource = true
+                    answer?.optJSONObject("picked")?.let { picked ->
+                        playbackSourceKey(picked).takeIf { it.isNotBlank() }?.let { seekWarmPlayed.add(it) }
+                    }
                     // The one line that says whether a Play press actually produced a moving image, and how
                     // long the viewer waited for it. Every other number in these logs is about a decision —
                     // which copy was seated, what it measured — while the promise on the box is about this one.
@@ -1317,6 +1455,7 @@ class PlayerActivity : Activity() {
         userSeekRunnable?.let(handler::removeCallbacks)
         userSeekRunnable = null
         pendingSeekTarget = -1L
+        resumeHeldMs = 0L
         seekApplied = false
         lastIntentPositionMs = positionMs.coerceAtLeast(0)
         loadedSpec = null
@@ -1736,6 +1875,8 @@ class PlayerActivity : Activity() {
                 // a fresh press at zero can, and usually does.
                 if (!resumeFallback && lastRequestedStartMs > 30_000 && !frameGeometryReady && !live) {
                     resumeFallback = true
+                    resumeHeldMs = lastRequestedStartMs
+                    pendingSeekTarget = -1L
                     Log.w(TAG, "RESUME FALLBACK at press level from " + lastRequestedStartMs + "ms")
                     showCenter("The swarm has not reached " + clock(lastRequestedStartMs) +
                         " yet — starting from the beginning; your spot stays saved.", true)
@@ -2607,7 +2748,13 @@ class PlayerActivity : Activity() {
         // build 96 loop: remember where this press aimed, and re-arm the cold-swarm self-fallback for
         // every fresh non-zero start. A zero-position call (the fallback itself) keeps both flags.
         lastRequestedStartMs = intended
-        if (intended > 0) { resumeFallback = false; frameGeometryReady = false }
+        // build 96 loop fix (part 2): a failover or retry start that still carries a non-zero intent
+        // must not re-arm the fallback flags while a saved spot is being held — that reset killed the
+        // progress guard mid-cascade and let cascade positions overwrite the viewer's saved spot.
+        if (intended > 0) {
+            if (resumeHeldMs == 0L) resumeFallback = false
+            frameGeometryReady = false
+        }
         val uri = Uri.parse(str(source, "url"))
         val reply = if (uri.path == "/app/v1/remux" && source.optJSONObject("remux")?.optLong("startMs") != intended) {
             val builder = uri.buildUpon().clearQuery()
@@ -3469,6 +3616,10 @@ class PlayerActivity : Activity() {
         // and still frameless at a resume offset gets the one honest restart.
         if (!resumeFallback && lastRequestedStartMs > 30_000 && !frameGeometryReady) {
             resumeFallback = true
+            resumeHeldMs = lastRequestedStartMs
+            // "from the beginning" must mean from the beginning: drop the stale seek target so start(0)
+            // is not re-aimed at the dead offset (that re-aim looped forever without a frame).
+            pendingSeekTarget = -1L
             quietOrCenter("The swarm has not reached " + clock(lastRequestedStartMs) +
                 " yet — starting from the beginning; your spot stays saved.")
             Log.w(TAG, "RESUME FALLBACK from " + lastRequestedStartMs + "ms — no frame ever appeared")
@@ -3706,6 +3857,37 @@ class PlayerActivity : Activity() {
             if (score > 0 && score < currentScore && score > bestScore) {
                 best = alt
                 bestScore = score
+            }
+        }
+        return best
+    }
+
+    /**
+     * The warmest untried sibling for a cold seek: a copy that already put a picture up this session
+     * (its engine and cushion are known hot), then a file host that needs no swarm handshake before its
+     * first byte, then a counted live swarm. Ties prefer the sharper picture. Null when the shelf holds
+     * nothing warmer — the guard then lets the cold copy keep the seek instead of guessing.
+     */
+    private fun warmerSeekAlternative(currentKey: String): JSONObject? {
+        var best: JSONObject? = null
+        var bestScore = 0
+        var bestQuality = -1
+        for (i in 0 until alternatives.length()) {
+            val cand = alternatives.optJSONObject(i) ?: continue
+            if (!usableAlternative(cand)) continue
+            val key = playbackSourceKey(cand)
+            if (key.isBlank() || key == currentKey || tried.contains(key)) continue
+            var score = 0
+            if (seekWarmPlayed.contains(key)) score += 3
+            val url = str(cand, "url")
+            if (url.isNotBlank() && !url.startsWith("magnet:")) score += 2
+            if (cand.optInt("peers", -1) > 0) score += 1
+            if (score <= 0) continue
+            val quality = qualityScore(str(cand, "label"))
+            if (score > bestScore || (score == bestScore && quality > bestQuality)) {
+                best = cand
+                bestScore = score
+                bestQuality = quality
             }
         }
         return best
@@ -5956,6 +6138,7 @@ class PlayerActivity : Activity() {
         val duration = fullDuration(p)
         val target = positionMs.coerceIn(0, if (duration > 0) duration - 1 else Long.MAX_VALUE)
         pendingSeekTarget = target
+        if (commit) resumeHeldMs = 0L
         lastIntentPositionMs = target
         seekApplied = false
         val generation = ++seekGeneration
@@ -5976,6 +6159,23 @@ class PlayerActivity : Activity() {
         sameCopyRetries = 0
         userSeekRunnable?.let(handler::removeCallbacks)
         userSeekRunnable = null
+        // Cold-seek guard arms on every committed seek that is not inside a resume fallback; a new
+        // seek disarms the previous guard, so two drags never stack two failover attempts.
+        seekGuardTargetMs = if (commit && !resumeFallback) target else -1L
+        seekGuardArmedAtMs = System.currentTimeMillis()
+        seekFailoverUsed = false
+        seekRevertUsed = false
+        seekFailoverFromSource = null
+        seekFailoverFromKey = ""
+        // The catch-up chip persists across a seek burst and clears only on landing, so a held
+        // fast-forward shows one chip and one line, not one per key repeat.
+        handler.removeCallbacks(seekGuardCheck)
+        handler.removeCallbacks(seekRevertCheck)
+        handler.removeCallbacks(seekCatchUpChip)
+        if (seekGuardTargetMs >= 0) {
+            handler.postDelayed(seekCatchUpChip, 1500L)
+            handler.postDelayed(seekGuardCheck, 2500L)
+        }
         showScrubTarget(target)
         updatePosition()
         armHide()
@@ -6065,6 +6265,10 @@ class PlayerActivity : Activity() {
             pendingSeekTarget = -1L
             landingCheck?.let(handler::removeCallbacks)
             landingCheck = null
+            if (seekCatchUpChipActive) {
+                seekCatchUpChipActive = false
+                setStatus("")
+            }
         } else if (seekApplied && pendingSeekTarget >= 0L && p.playbackState == Player.STATE_READY && landingCheck == null) {
             // Some unindexed files accept a start position but report READY at zero.
             val current = answer
@@ -7376,9 +7580,14 @@ class PlayerActivity : Activity() {
         // build 96 loop: while the cold-swarm fallback runs below the saved spot, posting this run's
         // playhead would overwrite the very resume point we are protecting. Hold those writes; the
         // moment the viewer passes the spot (or seeks past it), normal saving resumes by itself.
-        if (resumeFallback && pos < lastRequestedStartMs - 60_000) {
+        if (resumeFallback && resumeHeldMs > 0L && pos < resumeHeldMs - 60_000) {
             nextProgressAt = 0L
             return
+        }
+        // Viewer passed the held spot (or seeks past it): the hold has done its job, release it.
+        if (resumeFallback && resumeHeldMs > 0L) {
+            resumeFallback = false
+            resumeHeldMs = 0L
         }
         if (pos == lastSavedPosition) return
         val dur = fullDuration(p)
