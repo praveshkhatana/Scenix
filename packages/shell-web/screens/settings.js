@@ -60,6 +60,7 @@ export async function renderSettings(ctx) {
   switchBtn.setAttribute('variant', 'line');
   switchBtn.addEventListener('sc-press', () => {
     ctx.profile = null;
+    try { localStorage.removeItem('scenix.profile'); } catch { /* private mode */ }
     ctx.navigate('#/home');
   });
   const profileRow = document.createElement('div');

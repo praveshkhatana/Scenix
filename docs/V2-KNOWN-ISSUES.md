@@ -244,3 +244,10 @@ Every p81 module that lands in packages/core gets a row in docs/PORT-LEDGER.md
 (old path, new path, fixture name, defects closed). A module with no row does
 not exist in v2. A module that cannot be ported cleanly is recorded with its
 reason instead of being duplicated as a second truth.
+
+## Wave 3 (2026-12-18): profile persistence + fixture pairing
+
+| id | defect | status | proof |
+|----|--------|--------|-------|
+| V9 | The shell gate kept the picked profile in memory only; every reload dropped back to the gate and the webshot seed protocol could not land on home in any build. p81 persists the pick; v2 must too. | FIXED | gate click writes `scenix.profile`, boot re-resolves the stored id against the source (unknown id falls back to the gate), settings "Switch profile" clears it. Live re-shoot lands on home after seed: r119-v2-live-home-desktop.png, r119-v2-live-home-phone.png |
+| N1 | Billboard pairs a mock title with a mock art URL independently, so the headline can disagree with the art behind it ("Copper Sky" over Zee Dil Se artwork). Mock-only artefact; real catalog art arrives paired from the source. | OPEN nit | run11-home-desktop.png shows the mismatch; next fixture wave pairs title+art in one item() call |

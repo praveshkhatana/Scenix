@@ -345,6 +345,23 @@ async function boot() {
     badge.title = status.note || '';
   });
 
+  /* Profile persistence: the shelf survives a reload only for the profile the
+     user picked. The stored id is re-resolved against the source, so a removed
+     or renamed profile falls back to the gate instead of a ghost shelf. */
+  const storedProfileId = (() => {
+    try { return localStorage.getItem('scenix.profile'); } catch { return null; }
+  })();
+  if (storedProfileId) {
+    try {
+      const profiles = await source.getProfiles();
+      const match = profiles.find((p) => p.id === storedProfileId);
+      if (match) ctx.profile = match;
+      else localStorage.removeItem('scenix.profile');
+    } catch {
+      localStorage.removeItem('scenix.profile');
+    }
+  }
+
   await renderRoute();
 
   /* Proof-eval handle: webshot eval steps reach the container and the motion

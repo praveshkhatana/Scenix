@@ -186,6 +186,7 @@ async function gate(ctx) {
 
     b.addEventListener('click', () => {
       ctx.profile = p;
+      try { localStorage.setItem('scenix.profile', p.id); } catch { /* private mode: session-only */ }
       ctx.toast('Profile loaded', `Showing only ${p.name}'s shelf.`, 'match');
       ctx.navigate('#/home');
     });
