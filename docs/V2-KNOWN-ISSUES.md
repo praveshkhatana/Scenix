@@ -244,6 +244,25 @@ buffer edges on one source which the hub does not emit now, and early-end needs
 a truncated stream. Mechanism code is cited (PlayerActivity.kt:449-466
 ensureBufferWatch) and the resume path is proven live on device.
 
+## V2 web resume and the offset truth (wave 14 / 14.1)
+
+Browser-local resume rides the hub: the saved spot goes into the play POST as
+positionMs and the hub seeks the copy with ffmpeg -ss on the INPUT. That makes
+the element timeline 0-based relative to the offset while the media runs from
+the saved point, so every clock, save and gate in the v2 player reads media
+time = element time + the remux URL's start= offset (wave 14.1, commit 88d6c50;
+runbook bullet in docs/V2-DEPLOY-RUNBOOK.md). Proof: seeded 60000ms resume shows
+the offset clock at 01:00 before the first frame (r127-v2-w14-seeded-desktop.png)
+and a natural two-generation resume lands on the saved point (r127-v2-w14-
+offset-desktop.png).
+
+Two honest limits recorded, not hidden: (1) on non-seekable http seats the -ss
+discard delays the first byte, so a resumed copy can sit at readyState 0 for a
+while with the resume line telling the truth; (2) a dead seat fails at the hub
+body phase after the play POST already answered 200 (hub log 2026-12-18T12:24Z,
+"the engine served nothing to ffmpeg in 25000ms"), which no wave-13 refusal card
+covers - the silent-src first-frame watch closes that gap in wave 15.
+
 ## Port ledger rule
 
 Every p81 module that lands in packages/core gets a row in docs/PORT-LEDGER.md
