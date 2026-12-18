@@ -60,7 +60,26 @@ export function createHubPort() {
     };
   }
 
-  return { probe, status };
+  /* Wave 12: endpoint GETs for the hub-backed mode. Same origin, or the
+     ?hub= override origin; each call carries its own timeout. Any refusal -
+     401, 403, 404, timeout, bad JSON - resolves null: the screen falls back
+     to the mock shelf and says so on one honest line. Admin-locked paths
+     are never called from here. */
+  async function request(path, timeoutMs = 3000) {
+    const base = (override || '').replace(/\/+$/, '');
+    try {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+      const res = await fetch(base + path, { signal: ctrl.signal, cache: 'no-store' });
+      clearTimeout(timer);
+      if (!res.ok) return null;
+      return await res.json();
+    } catch {
+      return null;
+    }
+  }
+
+  return { probe, status, request };
 }
 
 export default createHubPort;

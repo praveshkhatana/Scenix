@@ -10,6 +10,7 @@ import { createMockSource, createAddonAdmin } from '../core/mock-source.js';
 import { createThemeSdk } from '../sdk/theme-sdk.js';
 import { createAddonTransport, defaultConfig } from '../sdk/addon-sdk.js';
 import { createHubPort } from './hub-port.js';
+import { createHubSource } from './hub-source.js';
 import * as motion from './motion.js';
 import { installFocus, pushToast, focused, ringTo } from '../design-kit/index.js';
 import { renderHome } from './screens/home.js';
@@ -307,6 +308,10 @@ async function boot() {
   const source = createMockSource();
   const theme = createThemeSdk(PACKS);
   const hub = createHubPort();
+  /* Wave 12: the hub-backed adapter sits beside the hub port. Screens ask
+     it for home/search/meta; it answers null on any refusal and the screen
+     says so on one honest line. The mock source is never touched beyond it. */
+  const hubSource = createHubSource(hub);
   const addon = createAddonTransport({ source, config: defaultConfig(source.getAddonManifest()) });
 
   registry.register('mock-source', ['source', 'catalog', 'progress', 'themes'], () => source);
@@ -320,6 +325,7 @@ async function boot() {
     source,
     theme,
     hub,
+    hubSource,
     addon,
     addonAdmin,
     motion,
@@ -432,6 +438,7 @@ async function boot() {
 
   /* The settings screen can re-probe the hub; the nav badge follows. */
   document.addEventListener('sc-hub-status', (e) => {
+    hubSource.invalidate();
     const badge = nav.querySelector('.sc-hub-badge');
     if (!badge || !e.detail) return;
     badge.textContent = e.detail.badge;

@@ -1874,3 +1874,10 @@
   font-size: var(--t-meta);
   color: var(--ink3);
 }
+
+/* ---- wave 12: dual-mode source lines (home rails, detail fallback) ---- */
+.sc-source-line {
+  margin: 0 0 var(--gap);
+  font-size: var(--t-meta);
+  color: var(--ink2);
+}

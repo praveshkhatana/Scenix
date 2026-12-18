@@ -6,6 +6,7 @@
    owns the checkbox on/absent semantics), and the diagnostics line.
    ========================================================================== */
 import { normalizeConfig } from '../../sdk/addon-sdk.js';
+import { MODE_LINE_HUB, MODE_LINE_MOCK } from '../hub-source.js';
 
 function section(headText, noteText) {
   const el = document.createElement('section');
@@ -27,6 +28,8 @@ function section(headText, noteText) {
 export async function renderSettings(ctx) {
   const root = document.createElement('div');
   root.className = 'sc-settings';
+  /* Wave 12: the diagnostics mode line; the hub re-probe below updates it. */
+  let modeLineEl = null;
 
   /* One lockup per screen (W7): the mark beside the title, never a second
      wordmark. */
@@ -202,6 +205,7 @@ export async function renderSettings(ctx) {
     hubSec.note.textContent = st.present
       ? 'Hub reachable - benefits are on.'
       : `${st.badge} ${st.note || ''}`.trim();
+    if (modeLineEl) modeLineEl.textContent = st.present ? MODE_LINE_HUB : MODE_LINE_MOCK;
     document.dispatchEvent(new CustomEvent('sc-hub-status', { detail: st }));
     ctx.toast('Hub probe done', st.present ? 'The hub answered.' : st.badge, st.present ? 'match' : 'neutral');
   });
@@ -313,7 +317,8 @@ export async function renderSettings(ctx) {
   const aboutSec = section('About', null);
   const verLine = document.createElement('p');
   verLine.className = 'sc-settings__note';
-  verLine.textContent = 'Scenix shell v2 - wave 11 build (0.11.0). Mock source, five theme packs, hub probe optional.';
+  verLine.textContent =
+    'Scenix shell v2 - wave 12 build (0.12.0). Dual-mode source: hub-backed when the hub answers on this network, mock fixture otherwise.';
   aboutSec.el.append(verLine);
   colB.append(aboutSec.el);
 
@@ -321,12 +326,19 @@ export async function renderSettings(ctx) {
   const names = ctx.registry.list().map((e) => `${e.name} (${e.slot.join('+')})`).join(', ');
   const diagSec = section(
     'Diagnostics',
-    'Every fact on this page comes from the mock source fixture. The only network call the shell makes is the hub probe; when nothing listens it fails honestly and the nav badge says so.',
+    'Facts come from the mock fixture, or from the hub on this network when it answers - the mode line below says which is live right now.',
   );
   const diagRow = document.createElement('p');
   diagRow.className = 'sc-settings__note';
   diagRow.textContent = `Registered: ${names}.`;
-  diagSec.el.append(diagRow);
+  const modeLine = document.createElement('p');
+  modeLine.className = 'sc-settings__note';
+  modeLine.textContent = 'Probing the hub for the live mode...';
+  modeLineEl = modeLine;
+  diagSec.el.append(diagRow, modeLine);
+  ctx.hub.probe().then((st) => {
+    modeLine.textContent = st.present ? MODE_LINE_HUB : MODE_LINE_MOCK;
+  });
   colB.append(diagSec.el);
 
   root.append(colA, colB);

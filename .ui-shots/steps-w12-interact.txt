@@ -1,0 +1,13 @@
+size:1406x803
+wait:6000
+eval:document.querySelector('.sc-profile').click()
+wait:4000
+eval:({mode:'hub', line:(document.querySelector('.sc-source-line')||{}).textContent||'NONE', firstCardId:(document.querySelector('sc-card')||{}).dataset?.id||'NONE'})
+eval:document.querySelector('sc-card').click()
+wait:6000
+eval:({hash:location.hash, detailTitle:(document.querySelector('.sc-detail__hero-title')||{}).textContent||'NONE', facts:(document.querySelector('.sc-facts')||{}).textContent||'NONE'})
+eval:location.href='http://127.0.0.1:8899/packages/shell-web/index.html?hub=off#/home'
+wait:4500
+eval:document.querySelector('.sc-profile')?document.querySelector('.sc-profile').click():'gate-absent'
+wait:2500
+eval:({mode:'mock', line:(document.querySelector('.sc-source-line')||{}).textContent||'NONE'})

@@ -1,0 +1,10 @@
+size:1406x803
+wait:5000
+eval:document.querySelector('.sc-profile').click()
+wait:2000
+eval:location.hash='#/search'
+wait:1500
+type:the
+wait:5000
+eval:({status:(document.querySelector('.sc-search__note')||{}).textContent||'NONE', cards:document.querySelectorAll('.sc-search__grid sc-card').length})
+shot:D:\projects\Scenix-v2\.ui-shots\w12-live-search-hub-desktop.png

@@ -9,6 +9,7 @@
 
 import { attachArt } from '../art.js';
 import { feature } from '../../sdk/features.js';
+import { DETAIL_FALLBACK_LINE, DETAIL_MISS_LINE } from '../hub-source.js';
 
 function fmtDuration(min) {
   const h = Math.floor(min / 60);
@@ -74,13 +75,56 @@ function notFound(ctx, id) {
   return el;
 }
 
+/* Wave 12: hub mode reached an id the hub refused and the mock shelf does
+   not carry. One honest line, no invented shelf. */
+function notFoundHub(ctx, id) {
+  const el = document.createElement('div');
+  el.className = 'sc-empty';
+  const t = document.createElement('p');
+  t.className = 'sc-empty__title';
+  t.textContent = `No answer for "${id}"`;
+  const n = document.createElement('p');
+  n.className = 'sc-empty__note';
+  n.textContent = `${DETAIL_MISS_LINE}. That is a fact, not a crash.`;
+  const back = document.createElement('sc-button');
+  back.setAttribute('label', 'Back home');
+  back.setAttribute('variant', 'line');
+  back.addEventListener('sc-press', () => ctx.navigate('#/home'));
+  el.append(t, n, back);
+  return el;
+}
+
 export async function renderDetail(ctx, params) {
   const id = params && params.id;
-  const item = await ctx.source.getDetail(id);
-  if (!item) return notFound(ctx, id);
+  /* Wave 12 dual mode: the hub meta answers when the hub is up; a refusal
+     falls back to the mock shelf with one honest line, and a hub id the
+     mock shelf does not carry gets the honest miss instead. */
+  const st = await ctx.hub.probe();
+  let item = null;
+  let extraLine = null;
+  let hubMode = false;
+  if (st.present) {
+    const hubItem = await ctx.hubSource.meta(id);
+    if (hubItem) {
+      item = ctx.hubSource.toItem(hubItem);
+      hubMode = true;
+    }
+  }
+  if (!item) {
+    item = await ctx.source.getDetail(id);
+    if (!item) return st.present ? notFoundHub(ctx, id) : notFound(ctx, id);
+    if (st.present) extraLine = DETAIL_FALLBACK_LINE;
+  }
 
-  const streams = await ctx.source.getStreams(id);
-  const facts = ctx.source.getFacts();
+  const streams = hubMode ? [] : await ctx.source.getStreams(id);
+  const facts = hubMode
+    ? {
+        sourceId: 'hub /app/v1/meta',
+        region: 'this network',
+        fetchedAt: Date.now(),
+        note: 'Meta answered by the hub on this network. Streams stay on the mock player.',
+      }
+    : ctx.source.getFacts();
 
   const root = document.createElement('div');
 
@@ -116,15 +160,15 @@ export async function renderDetail(ctx, params) {
 
   const synopsis = document.createElement('p');
   synopsis.className = 'sc-detail__synopsis';
-  synopsis.textContent = item.synopsis;
+  synopsis.textContent = item.synopsis || 'The hub meta answer carried no synopsis for this title.';
 
   const meta = document.createElement('div');
   meta.className = 'sc-detail__meta';
-  meta.append(
-    metaSpan(`${item.match}% match`),
-    metaSpan(String(item.year)),
-    metaSpan(fmtDuration(item.durationMin)),
-  );
+  const mparts = [];
+  if (typeof item.match === 'number') mparts.push(metaSpan(`${item.match}% match`));
+  if (item.year) mparts.push(metaSpan(String(item.year)));
+  if (item.durationMin) mparts.push(metaSpan(fmtDuration(item.durationMin)));
+  meta.append(...mparts);
 
   /* Wave 8 feature slots, each gated by the parity block (sdk/features.js):
      a slot paints only while the applied pack leaves its fact on. The rating
@@ -199,8 +243,14 @@ export async function renderDetail(ctx, params) {
   streamsPanel.className = 'sc-streams';
   const streamsTitle = document.createElement('p');
   streamsTitle.className = 'sc-streams__title';
-  streamsTitle.textContent = 'Streams (mock)';
+  streamsTitle.textContent = hubMode ? 'Streams' : 'Streams (mock)';
   streamsPanel.append(streamsTitle);
+  if (hubMode) {
+    const sNote = document.createElement('p');
+    sNote.className = 'sc-settings__note';
+    sNote.textContent = 'The hub meta answer carries no stream list; playback stays on the mock player.';
+    streamsPanel.append(sNote);
+  }
   for (const stream of streams) {
     const row = document.createElement('div');
     row.className = 'sc-stream';
@@ -219,7 +269,14 @@ export async function renderDetail(ctx, params) {
 
   side.append(factsPanel, streamsPanel);
   cols.append(main, side);
-  root.append(hero, cols);
+  if (extraLine) {
+    const line = document.createElement('p');
+    line.className = 'sc-source-line';
+    line.textContent = extraLine;
+    root.append(line, hero, cols);
+  } else {
+    root.append(hero, cols);
+  }
 
   /* The modal surface doubles as the T2 focus-trap proof: open it, Tab must
      cycle inside the panel, Esc must close and restore focus to the opener. */
@@ -232,7 +289,9 @@ export async function renderDetail(ctx, params) {
     p1.textContent = facts.note;
     const p2 = document.createElement('p');
     p2.className = 'sc-settings__note';
-    p2.textContent = `Add-on manifest: ${ctx.source.getAddonManifest().id} v${ctx.source.getAddonManifest().version}. Config lives in Settings; the hub badge in the nav says whether hub benefits are on.`;
+    p2.textContent = hubMode
+      ? 'This answer came from the hub on this network. Config lives in Settings; the hub badge in the nav says whether hub benefits are on.'
+      : `Add-on manifest: ${ctx.source.getAddonManifest().id} v${ctx.source.getAddonManifest().version}. Config lives in Settings; the hub badge in the nav says whether hub benefits are on.`;
     body.append(p1, p2);
     modal.open({ title: 'About this source', body });
   });

@@ -12,15 +12,22 @@
    what sc-chip's comment says it is for.
    ========================================================================== */
 
+import { SEARCH_SOURCE_HUB, SEARCH_FALLBACK_LINE } from '../hub-source.js';
+
 export async function renderSearch(ctx) {
   const root = document.createElement('div');
+  /* Wave 12 dual mode: one probe decides the source for this render. While
+     the hub answers, questions go to it; a refusal falls back to the mock
+     shelf and the status line says which one answered. */
+  const st = await ctx.hub.probe();
+  const hubOn = st.present;
 
   const field = document.createElement('div');
   field.className = 'sc-search__field';
   const label = document.createElement('label');
   label.className = 'sc-field__label';
   label.setAttribute('for', 'sc-search-input');
-  label.textContent = 'Search the mock catalogue';
+  label.textContent = hubOn ? 'Search titles on this network' : 'Search the mock catalogue';
   const input = document.createElement('input');
   input.id = 'sc-search-input';
   input.className = 'sc-search__input';
@@ -31,8 +38,9 @@ export async function renderSearch(ctx) {
 
   const status = document.createElement('p');
   status.className = 'sc-search__note';
-  status.textContent =
-    'The mock source holds 24 titles across three rails. Type to search it - an empty result is a fact, not an error.';
+  status.textContent = hubOn
+    ? SEARCH_SOURCE_HUB
+    : 'The mock source holds 24 titles across three rails. Type to search it - an empty result is a fact, not an error.';
 
   const filters = document.createElement('div');
   filters.className = 'sc-search__filters';
@@ -45,6 +53,7 @@ export async function renderSearch(ctx) {
 
   let seq = 0;
   let lastHits = [];
+  let lastFromHub = false;
   let activeGenre = null;
   let activeYear = null;
 
@@ -79,7 +88,10 @@ export async function renderSearch(ctx) {
         card.posterSpec = item.posterSpec;
         if (item.poster) card.art = item.poster;
         if (item.posterFallback) card.artFallback = item.posterFallback;
-        card.meta = `${item.year} · ${item.durationMin}m`;
+        const mparts = [];
+        if (item.year) mparts.push(String(item.year));
+        if (item.durationMin) mparts.push(`${item.durationMin}m`);
+        card.meta = mparts.join(' · ');
         return card;
       }),
     );
@@ -89,7 +101,7 @@ export async function renderSearch(ctx) {
      pressed carries the active filter, pressing again clears it. */
   function renderFilters() {
     const genres = [...new Set(lastHits.flatMap((h) => h.genres || []))].slice(0, 8);
-    const years = [...new Set(lastHits.map((h) => h.year))].sort((a, b) => b - a).slice(0, 6);
+    const years = [...new Set(lastHits.map((h) => h.year).filter((y) => y != null))].sort((a, b) => b - a).slice(0, 6);
     const frag = document.createDocumentFragment();
     for (const g of genres) {
       const chip = document.createElement('sc-chip');
@@ -122,12 +134,13 @@ export async function renderSearch(ctx) {
       (h) => (!activeGenre || (h.genres || []).includes(activeGenre)) && (!activeYear || h.year === activeYear),
     );
     renderFilters();
+    const what = lastFromHub ? 'hub titles' : 'mock titles';
     if (!shown.length) {
-      status.textContent = 'No mock title matches those chips. The empty state is honest, not an error.';
+      status.textContent = `No ${what} match those chips. The empty state is honest, not an error.`;
       showEmpty('No match for those filters', 'Press the chip again to clear it, or type a new question.');
       return;
     }
-    status.textContent = `${shown.length} of ${lastHits.length} mock titles match the chips.`;
+    status.textContent = `${shown.length} of ${lastHits.length} ${what} match the chips.`;
     renderCards(shown);
   }
 
@@ -143,20 +156,33 @@ export async function renderSearch(ctx) {
       return;
     }
     showSkeleton();
-    const hits = await ctx.search(q);
+    let hits = hubOn ? await ctx.hubSource.search(q) : null;
+    const fromHub = !!hits;
+    if (!hits) hits = await ctx.search(q);
     if (my !== seq) return;
     if (!hits.length) {
-      const facts = await ctx.source.searchFacts(q);
-      if (my !== seq) return;
       lastHits = [];
+      lastFromHub = fromHub;
       filters.hidden = true;
-      showEmpty(`No match for "${q}"`, facts.note);
+      if (fromHub) {
+        status.textContent = `The hub answered with nothing for "${q}". That is a fact, not an error.`;
+        showEmpty(`No hub title matches "${q}"`, 'The hub answered with an empty item list - an empty result is a fact, not an error.');
+      } else {
+        const facts = await ctx.source.searchFacts(q);
+        if (my !== seq) return;
+        showEmpty(`No match for "${q}"`, facts.note);
+      }
       return;
     }
     lastHits = hits;
+    lastFromHub = fromHub;
     activeGenre = null;
     activeYear = null;
-    status.textContent = `${hits.length} mock title${hits.length === 1 ? '' : 's'} match "${q}". Chips narrow them.`;
+    status.textContent = fromHub
+      ? `${hits.length} titles from the hub match "${q}". Chips narrow them.`
+      : hubOn
+        ? `${SEARCH_FALLBACK_LINE} ${hits.length} mock title${hits.length === 1 ? '' : 's'} match "${q}".`
+        : `${hits.length} mock title${hits.length === 1 ? '' : 's'} match "${q}". Chips narrow them.`;
     renderFilters();
     renderCards(hits);
   });

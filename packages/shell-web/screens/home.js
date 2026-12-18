@@ -7,6 +7,7 @@
    ========================================================================== */
 
 import { attachArt } from '../art.js';
+import { HOME_SOURCE_HUB, HOME_SOURCE_MOCK } from '../hub-source.js';
 
 function metaSpan(cls, text) {
   const s = document.createElement('span');
@@ -55,7 +56,12 @@ function makeCard(item, opts = {}) {
     if (item.poster) card.art = item.poster;
     if (item.posterFallback) card.artFallback = item.posterFallback;
   }
-  card.meta = `${item.year} · ${fmtDuration(item.durationMin)}`;
+  /* Wave 12: hub items may carry no year or runtime; the meta line shows
+     only the facts that arrived instead of printing nulls. */
+  const mparts = [];
+  if (item.year) mparts.push(String(item.year));
+  if (item.durationMin) mparts.push(fmtDuration(item.durationMin));
+  card.meta = mparts.join(' · ');
   if (typeof item.progress === 'number' && item.progress > 0) card.progress = item.progress;
   if (opts.rank) card.rank = opts.rank;
   return card;
@@ -139,11 +145,11 @@ function billboard(ctx, item) {
 
   const meta = document.createElement('div');
   meta.className = 'sc-billboard__meta';
-  meta.append(
-    metaSpan('sc-billboard__match', `${item.match}% match`),
-    metaSpan('', String(item.year)),
-    metaSpan('', fmtDuration(item.durationMin)),
-  );
+  const bparts = [];
+  if (typeof item.match === 'number') bparts.push(metaSpan('sc-billboard__match', `${item.match}% match`));
+  if (item.year) bparts.push(metaSpan('', String(item.year)));
+  if (item.durationMin) bparts.push(metaSpan('', fmtDuration(item.durationMin)));
+  meta.append(...bparts);
   if (item.rating) meta.append(metaSpan('sc-billboard__rating', item.rating));
 
   const actions = document.createElement('div');
@@ -222,13 +228,40 @@ async function gate(ctx) {
 export async function renderHome(ctx) {
   if (!ctx.profile) return gate(ctx);
 
-  const catalog = await ctx.source.getCatalog({ profileId: ctx.profile.id });
+  /* Wave 12 dual mode: one source per render, never a mix. The probe gates
+     the hub endpoints; a hub home that answers builds every rail, the chips
+     and the billboard from hub rows, and the state line says so. Anything
+     short of a full hub answer falls back to the mock rails with its own
+     line - the two never share a screen. */
+  const st = await ctx.hub.probe();
+  let catalog = null;
+  let heroItem = null;
+  let sourceLine = HOME_SOURCE_MOCK;
+  let hubRails = false;
+  if (st.present) {
+    const home = await ctx.hubSource.getHome();
+    const rails = home ? ctx.hubSource.toRails(home.rows) : [];
+    if (rails.length) {
+      catalog = { rails };
+      hubRails = true;
+      sourceLine = HOME_SOURCE_HUB;
+      const heroRow = home.rows.find((r) => r.id === 'hero' && Array.isArray(r.items) && r.items.length);
+      heroItem = ctx.hubSource.toItem(heroRow ? heroRow.items[0] : rails[0].items[0]);
+    }
+  }
+  if (!catalog) catalog = await ctx.source.getCatalog({ profileId: ctx.profile.id });
+
   const root = document.createElement('div');
 
-  const trending = catalog.rails.find((r) => r.key === 'trending');
-  const heroItem = trending && trending.items[0];
+  if (!hubRails) {
+    const trending = catalog.rails.find((r) => r.key === 'trending');
+    heroItem = trending && trending.items[0];
+  }
   if (heroItem) root.append(billboard(ctx, heroItem));
-  root.append(chipRail(catalog));
+  const srcLine = document.createElement('p');
+  srcLine.className = 'sc-source-line';
+  srcLine.textContent = sourceLine;
+  root.append(chipRail(catalog), srcLine);
 
   const rails = document.createElement('div');
   rails.className = 'sc-rails';
@@ -244,18 +277,21 @@ export async function renderHome(ctx) {
     });
     /* Wave 10: See all opens browse with the genre the row leads with. The
        link rides the rail head, right-aligned; the head is flex, so the
-       button needs no absolute positioning. */
-    const seeAll = document.createElement('button');
-    seeAll.type = 'button';
-    seeAll.className = 'sc-rail__seeall';
-    seeAll.textContent = 'See all';
-    const lead = dominantGenre(rail.items);
-    seeAll.setAttribute('aria-label', lead ? `See all, preset to ${lead}` : 'See all');
-    seeAll.addEventListener('click', () => {
-      ctx.navigate(lead ? `#/browse/${encodeURIComponent(lead)}` : '#/browse');
-    });
-    const headEl = railEl.querySelector('.sc-rail__head');
-    if (headEl) headEl.append(seeAll);
+       button needs no absolute positioning. Wave 12: hub rails skip it -
+       browse is a mock shelf, and a hub rail must not mix into it. */
+    if (!hubRails) {
+      const seeAll = document.createElement('button');
+      seeAll.type = 'button';
+      seeAll.className = 'sc-rail__seeall';
+      seeAll.textContent = 'See all';
+      const lead = dominantGenre(rail.items);
+      seeAll.setAttribute('aria-label', lead ? `See all, preset to ${lead}` : 'See all');
+      seeAll.addEventListener('click', () => {
+        ctx.navigate(lead ? `#/browse/${encodeURIComponent(lead)}` : '#/browse');
+      });
+      const headEl = railEl.querySelector('.sc-rail__head');
+      if (headEl) headEl.append(seeAll);
+    }
     rails.append(railEl);
   }
   root.append(rails);

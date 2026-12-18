@@ -1,0 +1,6 @@
+size:1406x803
+wait:6000
+eval:document.querySelector('.sc-profile').click()
+wait:4000
+eval:({line:(document.querySelector('.sc-source-line')||{}).textContent||'NONE', rails:document.querySelectorAll('sc-rail').length, cards:document.querySelectorAll('sc-card').length, bb:(document.querySelector('.sc-billboard__title')||{}).textContent||'NONE'})
+shot:D:\projects\Scenix-v2\.ui-shots\w12-live-home-hub-desktop.png
