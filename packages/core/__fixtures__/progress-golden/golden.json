@@ -1,0 +1,2362 @@
+{
+  "generator": "gen-golden.mjs: real p81 hub/core/store.js via createRequire (progress section; store.js requires only fs/path, no stubs needed)",
+  "p81Module": "D:/projects/Scenix-p81/hub/core/store.js",
+  "frozenNow": 1700000000000,
+  "generatedAt": "2026-12-18T14:23:11.434Z",
+  "cases": [
+    {
+      "name": "first-save",
+      "sessions": [
+        {
+          "results": [
+            {
+              "m": "setProgress",
+              "a": [
+                "p-a",
+                "t01",
+                {
+                  "positionMs": 60000,
+                  "durationMs": 3600000,
+                  "clientTag": "tv"
+                }
+              ],
+              "value": {
+                "positionMs": 60000,
+                "watchedMs": 0,
+                "durationMs": 3600000,
+                "quality": null,
+                "episode": null,
+                "updatedAt": 1700000000000,
+                "lastWatchedAt": 1700000000000
+              }
+            },
+            {
+              "m": "progressFor",
+              "a": [
+                "p-a",
+                "t01"
+              ],
+              "value": {
+                "positionMs": 60000,
+                "watchedMs": 0,
+                "durationMs": 3600000,
+                "episode": null
+              }
+            },
+            {
+              "m": "continueIdentities",
+              "a": [
+                "p-a"
+              ],
+              "value": [
+                "t01"
+              ]
+            }
+          ],
+          "logs": [
+            [
+              "PROGRESS JUMP",
+              "t01",
+              "profile=p-a",
+              "from=0s",
+              "to=60s",
+              "delta=60s",
+              "client=tv"
+            ],
+            [
+              "PROGRESS",
+              "t01",
+              "profile=p-a",
+              "pos=60s/3600s",
+              "client=tv"
+            ]
+          ],
+          "errorCount": 0,
+          "state": {
+            "p-a": {
+              "t01": {
+                "positionMs": 60000,
+                "watchedMs": 0,
+                "durationMs": 3600000,
+                "quality": null,
+                "episode": null,
+                "updatedAt": 1700000000000,
+                "lastWatchedAt": 1700000000000
+              }
+            }
+          },
+          "persisted": {
+            "p-a": {
+              "t01": {
+                "positionMs": 60000,
+                "watchedMs": 0,
+                "durationMs": 3600000,
+                "quality": null,
+                "episode": null,
+                "updatedAt": 1700000000000,
+                "lastWatchedAt": 1700000000000
+              }
+            }
+          },
+          "writes": 1
+        }
+      ]
+    },
+    {
+      "name": "overwrite-save",
+      "sessions": [
+        {
+          "results": [
+            {
+              "m": "setProgress",
+              "a": [
+                "p-a",
+                "t01",
+                {
+                  "positionMs": 900000,
+                  "durationMs": 3600000,
+                  "clientTag": "web"
+                }
+              ],
+              "value": {
+                "positionMs": 900000,
+                "watchedMs": 300000,
+                "durationMs": 3600000,
+                "quality": "1080p",
+                "episode": null,
+                "updatedAt": 1700000000000,
+                "lastWatchedAt": 1700000000000
+              }
+            },
+            {
+              "m": "progressFor",
+              "a": [
+                "p-a",
+                "t01"
+              ],
+              "value": {
+                "positionMs": 900000,
+                "watchedMs": 300000,
+                "durationMs": 3600000,
+                "episode": null
+              }
+            },
+            {
+              "m": "setProgress",
+              "a": [
+                "p-a",
+                "t01",
+                {
+                  "quality": "auto",
+                  "clientTag": "web"
+                }
+              ],
+              "value": {
+                "positionMs": 900000,
+                "watchedMs": 300000,
+                "durationMs": 3600000,
+                "quality": null,
+                "episode": null,
+                "updatedAt": 1700000000000,
+                "lastWatchedAt": 1700000000000
+              }
+            },
+            {
+              "m": "qualityFor",
+              "a": [
+                "p-a",
+                "t01"
+              ],
+              "value": null
+            },
+            {
+              "m": "progressFor",
+              "a": [
+                "p-a",
+                "t01"
+              ],
+              "value": {
+                "positionMs": 900000,
+                "watchedMs": 300000,
+                "durationMs": 3600000,
+                "episode": null
+              }
+            }
+          ],
+          "logs": [
+            [
+              "PROGRESS JUMP",
+              "t01",
+              "profile=p-a",
+              "from=300s",
+              "to=900s",
+              "delta=600s",
+              "client=web"
+            ],
+            [
+              "PROGRESS",
+              "t01",
+              "profile=p-a",
+              "pos=900s/3600s",
+              "client=web"
+            ]
+          ],
+          "errorCount": 0,
+          "state": {
+            "p-a": {
+              "t01": {
+                "positionMs": 900000,
+                "watchedMs": 300000,
+                "durationMs": 3600000,
+                "quality": null,
+                "episode": null,
+                "updatedAt": 1700000000000,
+                "lastWatchedAt": 1700000000000
+              }
+            }
+          },
+          "persisted": {
+            "p-a": {
+              "t01": {
+                "positionMs": 900000,
+                "watchedMs": 300000,
+                "durationMs": 3600000,
+                "quality": null,
+                "episode": null,
+                "updatedAt": 1700000000000,
+                "lastWatchedAt": 1700000000000
+              }
+            }
+          },
+          "writes": 1
+        }
+      ]
+    },
+    {
+      "name": "backward-jump",
+      "sessions": [
+        {
+          "results": [
+            {
+              "m": "setProgress",
+              "a": [
+                "p-a",
+                "t01",
+                {
+                  "positionMs": 60000,
+                  "clientTag": "tv"
+                }
+              ],
+              "value": {
+                "positionMs": 60000,
+                "watchedMs": 300000,
+                "durationMs": 3600000,
+                "quality": null,
+                "episode": null,
+                "updatedAt": 1700000000000,
+                "lastWatchedAt": 1699999940000
+              }
+            },
+            {
+              "m": "progressFor",
+              "a": [
+                "p-a",
+                "t01"
+              ],
+              "value": {
+                "positionMs": 60000,
+                "watchedMs": 300000,
+                "durationMs": 3600000,
+                "episode": null
+              }
+            }
+          ],
+          "logs": [
+            [
+              "PROGRESS JUMP",
+              "t01",
+              "profile=p-a",
+              "from=300s",
+              "to=60s",
+              "delta=-240s",
+              "client=tv"
+            ],
+            [
+              "PROGRESS",
+              "t01",
+              "profile=p-a",
+              "pos=60s/3600s",
+              "client=tv"
+            ]
+          ],
+          "errorCount": 0,
+          "state": {
+            "p-a": {
+              "t01": {
+                "positionMs": 60000,
+                "watchedMs": 300000,
+                "durationMs": 3600000,
+                "quality": null,
+                "episode": null,
+                "updatedAt": 1700000000000,
+                "lastWatchedAt": 1699999940000
+              }
+            }
+          },
+          "persisted": {
+            "p-a": {
+              "t01": {
+                "positionMs": 60000,
+                "watchedMs": 300000,
+                "durationMs": 3600000,
+                "quality": null,
+                "episode": null,
+                "updatedAt": 1700000000000,
+                "lastWatchedAt": 1699999940000
+              }
+            }
+          },
+          "writes": 1
+        }
+      ]
+    },
+    {
+      "name": "per-profile-isolation",
+      "sessions": [
+        {
+          "results": [
+            {
+              "m": "setProgress",
+              "a": [
+                "p-a",
+                "t01",
+                {
+                  "positionMs": 120000,
+                  "durationMs": 3600000,
+                  "clientTag": "tv"
+                }
+              ],
+              "value": {
+                "positionMs": 120000,
+                "watchedMs": 0,
+                "durationMs": 3600000,
+                "quality": null,
+                "episode": null,
+                "updatedAt": 1700000000000,
+                "lastWatchedAt": 1700000000000
+              }
+            },
+            {
+              "m": "setProgress",
+              "a": [
+                "p-b",
+                "t01",
+                {
+                  "positionMs": 240000,
+                  "durationMs": 3600000,
+                  "clientTag": "web"
+                }
+              ],
+              "value": {
+                "positionMs": 240000,
+                "watchedMs": 0,
+                "durationMs": 3600000,
+                "quality": null,
+                "episode": null,
+                "updatedAt": 1700000000000,
+                "lastWatchedAt": 1700000000000
+              }
+            },
+            {
+              "m": "progressFor",
+              "a": [
+                "p-a",
+                "t01"
+              ],
+              "value": {
+                "positionMs": 120000,
+                "watchedMs": 0,
+                "durationMs": 3600000,
+                "episode": null
+              }
+            },
+            {
+              "m": "progressFor",
+              "a": [
+                "p-b",
+                "t01"
+              ],
+              "value": {
+                "positionMs": 240000,
+                "watchedMs": 0,
+                "durationMs": 3600000,
+                "episode": null
+              }
+            },
+            {
+              "m": "continueIdentities",
+              "a": [
+                "p-a"
+              ],
+              "value": [
+                "t01"
+              ]
+            },
+            {
+              "m": "continueIdentities",
+              "a": [
+                "p-b"
+              ],
+              "value": [
+                "t01"
+              ]
+            },
+            {
+              "m": "topWatchedIdentities",
+              "a": [
+                "p-a",
+                1700000000000
+              ],
+              "value": [
+                "t01"
+              ]
+            },
+            {
+              "m": "topWatchedIdentities",
+              "a": [
+                "p-c",
+                1700000000000
+              ],
+              "value": []
+            },
+            {
+              "m": "setProgress",
+              "a": [
+                "",
+                "t01",
+                {
+                  "positionMs": 1
+                }
+              ],
+              "value": null
+            },
+            {
+              "m": "setProgress",
+              "a": [
+                "p-a",
+                "",
+                {
+                  "positionMs": 1
+                }
+              ],
+              "value": null
+            }
+          ],
+          "logs": [
+            [
+              "PROGRESS JUMP",
+              "t01",
+              "profile=p-a",
+              "from=0s",
+              "to=120s",
+              "delta=120s",
+              "client=tv"
+            ],
+            [
+              "PROGRESS",
+              "t01",
+              "profile=p-a",
+              "pos=120s/3600s",
+              "client=tv"
+            ],
+            [
+              "PROGRESS JUMP",
+              "t01",
+              "profile=p-b",
+              "from=0s",
+              "to=240s",
+              "delta=240s",
+              "client=web"
+            ],
+            [
+              "PROGRESS",
+              "t01",
+              "profile=p-b",
+              "pos=240s/3600s",
+              "client=web"
+            ]
+          ],
+          "errorCount": 0,
+          "state": {
+            "p-a": {
+              "t01": {
+                "positionMs": 120000,
+                "watchedMs": 0,
+                "durationMs": 3600000,
+                "quality": null,
+                "episode": null,
+                "updatedAt": 1700000000000,
+                "lastWatchedAt": 1700000000000
+              }
+            },
+            "p-b": {
+              "t01": {
+                "positionMs": 240000,
+                "watchedMs": 0,
+                "durationMs": 3600000,
+                "quality": null,
+                "episode": null,
+                "updatedAt": 1700000000000,
+                "lastWatchedAt": 1700000000000
+              }
+            }
+          },
+          "persisted": {
+            "p-a": {
+              "t01": {
+                "positionMs": 120000,
+                "watchedMs": 0,
+                "durationMs": 3600000,
+                "quality": null,
+                "episode": null,
+                "updatedAt": 1700000000000,
+                "lastWatchedAt": 1700000000000
+              }
+            },
+            "p-b": {
+              "t01": {
+                "positionMs": 240000,
+                "watchedMs": 0,
+                "durationMs": 3600000,
+                "quality": null,
+                "episode": null,
+                "updatedAt": 1700000000000,
+                "lastWatchedAt": 1700000000000
+              }
+            }
+          },
+          "writes": 1
+        }
+      ]
+    },
+    {
+      "name": "hold-release-across-sessions",
+      "sessions": [
+        {
+          "results": [
+            {
+              "m": "setProgress",
+              "a": [
+                "p-a",
+                "t01",
+                {
+                  "positionMs": 120000,
+                  "durationMs": 3600000,
+                  "clientTag": "tv"
+                }
+              ],
+              "value": {
+                "positionMs": 120000,
+                "watchedMs": 0,
+                "durationMs": 3600000,
+                "quality": null,
+                "episode": null,
+                "updatedAt": 1700000000000,
+                "lastWatchedAt": 1700000000000,
+                "dismissedAt": 1700000000000
+              }
+            },
+            {
+              "m": "dismissProgress",
+              "a": [
+                "p-a",
+                "t01"
+              ],
+              "value": true
+            },
+            {
+              "m": "continueIdentities",
+              "a": [
+                "p-a"
+              ],
+              "value": []
+            },
+            {
+              "m": "setProgress",
+              "a": [
+                "p-a",
+                "t02",
+                {
+                  "positionMs": 60000,
+                  "durationMs": 3600000,
+                  "clientTag": "tv"
+                }
+              ],
+              "value": {
+                "positionMs": 60000,
+                "watchedMs": 0,
+                "durationMs": 3600000,
+                "quality": null,
+                "episode": null,
+                "updatedAt": 1700000000000,
+                "lastWatchedAt": 1700000000000,
+                "dismissedAt": 1700000000000
+              }
+            },
+            {
+              "m": "dismissProgress",
+              "a": [
+                "p-a",
+                "t02"
+              ],
+              "value": true
+            }
+          ],
+          "logs": [
+            [
+              "PROGRESS JUMP",
+              "t01",
+              "profile=p-a",
+              "from=0s",
+              "to=120s",
+              "delta=120s",
+              "client=tv"
+            ],
+            [
+              "PROGRESS",
+              "t01",
+              "profile=p-a",
+              "pos=120s/3600s",
+              "client=tv"
+            ],
+            [
+              "PROGRESS JUMP",
+              "t02",
+              "profile=p-a",
+              "from=0s",
+              "to=60s",
+              "delta=60s",
+              "client=tv"
+            ],
+            [
+              "PROGRESS",
+              "t02",
+              "profile=p-a",
+              "pos=60s/3600s",
+              "client=tv"
+            ]
+          ],
+          "errorCount": 0,
+          "state": {
+            "p-a": {
+              "t01": {
+                "positionMs": 120000,
+                "watchedMs": 0,
+                "durationMs": 3600000,
+                "quality": null,
+                "episode": null,
+                "updatedAt": 1700000000000,
+                "lastWatchedAt": 1700000000000,
+                "dismissedAt": 1700000000000
+              },
+              "t02": {
+                "positionMs": 60000,
+                "watchedMs": 0,
+                "durationMs": 3600000,
+                "quality": null,
+                "episode": null,
+                "updatedAt": 1700000000000,
+                "lastWatchedAt": 1700000000000,
+                "dismissedAt": 1700000000000
+              }
+            }
+          },
+          "persisted": {
+            "p-a": {
+              "t01": {
+                "positionMs": 120000,
+                "watchedMs": 0,
+                "durationMs": 3600000,
+                "quality": null,
+                "episode": null,
+                "updatedAt": 1700000000000,
+                "lastWatchedAt": 1700000000000,
+                "dismissedAt": 1700000000000
+              },
+              "t02": {
+                "positionMs": 60000,
+                "watchedMs": 0,
+                "durationMs": 3600000,
+                "quality": null,
+                "episode": null,
+                "updatedAt": 1700000000000,
+                "lastWatchedAt": 1700000000000,
+                "dismissedAt": 1700000000000
+              }
+            }
+          },
+          "writes": 1
+        },
+        {
+          "results": [
+            {
+              "m": "progressFor",
+              "a": [
+                "p-a",
+                "t01"
+              ],
+              "value": {
+                "positionMs": 120000,
+                "watchedMs": 0,
+                "durationMs": 3600000,
+                "episode": null
+              }
+            },
+            {
+              "m": "continueIdentities",
+              "a": [
+                "p-a"
+              ],
+              "value": []
+            },
+            {
+              "m": "setProgress",
+              "a": [
+                "p-a",
+                "t01",
+                {
+                  "positionMs": 180000,
+                  "clientTag": "web"
+                }
+              ],
+              "value": {
+                "positionMs": 180000,
+                "watchedMs": 0,
+                "durationMs": 3600000,
+                "quality": null,
+                "episode": null,
+                "updatedAt": 1700000000000,
+                "lastWatchedAt": 1700000000000
+              }
+            },
+            {
+              "m": "continueIdentities",
+              "a": [
+                "p-a"
+              ],
+              "value": [
+                "t01"
+              ]
+            },
+            {
+              "m": "setProgress",
+              "a": [
+                "p-a",
+                "t02",
+                {
+                  "positionMs": 60000,
+                  "clientTag": "web"
+                }
+              ],
+              "value": {
+                "positionMs": 60000,
+                "watchedMs": 0,
+                "durationMs": 3600000,
+                "quality": null,
+                "episode": null,
+                "updatedAt": 1700000000000,
+                "lastWatchedAt": 1700000000000,
+                "dismissedAt": 1700000000000
+              }
+            },
+            {
+              "m": "continueIdentities",
+              "a": [
+                "p-a"
+              ],
+              "value": [
+                "t01"
+              ]
+            }
+          ],
+          "logs": [
+            [
+              "PROGRESS JUMP",
+              "t01",
+              "profile=p-a",
+              "from=120s",
+              "to=180s",
+              "delta=60s",
+              "client=web"
+            ],
+            [
+              "PROGRESS",
+              "t01",
+              "profile=p-a",
+              "pos=180s/3600s",
+              "client=web"
+            ]
+          ],
+          "errorCount": 0,
+          "state": {
+            "p-a": {
+              "t01": {
+                "positionMs": 180000,
+                "watchedMs": 0,
+                "durationMs": 3600000,
+                "quality": null,
+                "episode": null,
+                "updatedAt": 1700000000000,
+                "lastWatchedAt": 1700000000000
+              },
+              "t02": {
+                "positionMs": 60000,
+                "watchedMs": 0,
+                "durationMs": 3600000,
+                "quality": null,
+                "episode": null,
+                "updatedAt": 1700000000000,
+                "lastWatchedAt": 1700000000000,
+                "dismissedAt": 1700000000000
+              }
+            }
+          },
+          "persisted": {
+            "p-a": {
+              "t01": {
+                "positionMs": 180000,
+                "watchedMs": 0,
+                "durationMs": 3600000,
+                "quality": null,
+                "episode": null,
+                "updatedAt": 1700000000000,
+                "lastWatchedAt": 1700000000000
+              },
+              "t02": {
+                "positionMs": 60000,
+                "watchedMs": 0,
+                "durationMs": 3600000,
+                "quality": null,
+                "episode": null,
+                "updatedAt": 1700000000000,
+                "lastWatchedAt": 1700000000000,
+                "dismissedAt": 1700000000000
+              }
+            }
+          },
+          "writes": 1
+        }
+      ]
+    },
+    {
+      "name": "tail-drop-near-end",
+      "sessions": [
+        {
+          "results": [
+            {
+              "m": "continueIdentities",
+              "a": [
+                "p-a"
+              ],
+              "value": [
+                "t04",
+                "t03",
+                "t02",
+                "t01"
+              ]
+            },
+            {
+              "m": "continueIdentities",
+              "a": [
+                "p-a",
+                2
+              ],
+              "value": [
+                "t04",
+                "t03"
+              ]
+            }
+          ],
+          "logs": [],
+          "errorCount": 0,
+          "state": {
+            "p-a": {
+              "t01": {
+                "positionMs": 3483000,
+                "watchedMs": 3483000,
+                "durationMs": 3600000,
+                "updatedAt": 1699999995000,
+                "lastWatchedAt": 1699999995000
+              },
+              "t02": {
+                "positionMs": 3456000,
+                "watchedMs": 3456000,
+                "durationMs": 3600000,
+                "updatedAt": 1699999996000,
+                "lastWatchedAt": 1699999996000
+              },
+              "t03": {
+                "positionMs": 3590000,
+                "watchedMs": 3590000,
+                "durationMs": 3600000,
+                "episode": {
+                  "season": 1,
+                  "episode": 2,
+                  "title": "Pilot"
+                },
+                "updatedAt": 1699999997000,
+                "lastWatchedAt": 1699999997000
+              },
+              "t04": {
+                "positionMs": 3590000,
+                "watchedMs": 3590000,
+                "updatedAt": 1699999998000,
+                "lastWatchedAt": 1699999998000
+              },
+              "t05": {
+                "positionMs": 100000,
+                "watchedMs": 100000,
+                "durationMs": 3600000,
+                "dismissedAt": 1699999999000,
+                "updatedAt": 1699999999000,
+                "lastWatchedAt": 1699999999000
+              },
+              "t06": {
+                "positionMs": 0,
+                "watchedMs": 0,
+                "durationMs": 3600000,
+                "updatedAt": 1699999999500,
+                "lastWatchedAt": 0
+              }
+            }
+          },
+          "persisted": {
+            "p-a": {
+              "t01": {
+                "positionMs": 3483000,
+                "watchedMs": 3483000,
+                "durationMs": 3600000,
+                "updatedAt": 1699999995000,
+                "lastWatchedAt": 1699999995000
+              },
+              "t02": {
+                "positionMs": 3456000,
+                "watchedMs": 3456000,
+                "durationMs": 3600000,
+                "updatedAt": 1699999996000,
+                "lastWatchedAt": 1699999996000
+              },
+              "t03": {
+                "positionMs": 3590000,
+                "watchedMs": 3590000,
+                "durationMs": 3600000,
+                "episode": {
+                  "season": 1,
+                  "episode": 2,
+                  "title": "Pilot"
+                },
+                "updatedAt": 1699999997000,
+                "lastWatchedAt": 1699999997000
+              },
+              "t04": {
+                "positionMs": 3590000,
+                "watchedMs": 3590000,
+                "updatedAt": 1699999998000,
+                "lastWatchedAt": 1699999998000
+              },
+              "t05": {
+                "positionMs": 100000,
+                "watchedMs": 100000,
+                "durationMs": 3600000,
+                "dismissedAt": 1699999999000,
+                "updatedAt": 1699999999000,
+                "lastWatchedAt": 1699999999000
+              },
+              "t06": {
+                "positionMs": 0,
+                "watchedMs": 0,
+                "durationMs": 3600000,
+                "updatedAt": 1699999999500,
+                "lastWatchedAt": 0
+              }
+            }
+          },
+          "writes": 0
+        }
+      ]
+    },
+    {
+      "name": "throttle-window",
+      "sessions": [
+        {
+          "results": [
+            {
+              "m": "setProgress",
+              "a": [
+                "p-a",
+                "t01",
+                {
+                  "positionMs": 30000,
+                  "durationMs": 3600000,
+                  "clientTag": "tv"
+                }
+              ],
+              "value": {
+                "positionMs": 30000,
+                "watchedMs": 0,
+                "durationMs": 3600000,
+                "quality": null,
+                "episode": null,
+                "updatedAt": 1700000000000,
+                "lastWatchedAt": 0
+              }
+            },
+            {
+              "m": "setProgress",
+              "a": [
+                "p-a",
+                "t01",
+                {
+                  "positionMs": 40000,
+                  "clientTag": "tv"
+                }
+              ],
+              "value": {
+                "positionMs": 40000,
+                "watchedMs": 0,
+                "durationMs": 3600000,
+                "quality": null,
+                "episode": null,
+                "updatedAt": 1700000060000,
+                "lastWatchedAt": 0
+              }
+            },
+            {
+              "m": "setProgress",
+              "a": [
+                "p-a",
+                "t01",
+                {
+                  "positionMs": 65000,
+                  "clientTag": "tv"
+                }
+              ],
+              "value": {
+                "positionMs": 65000,
+                "watchedMs": 0,
+                "durationMs": 3600000,
+                "quality": null,
+                "episode": null,
+                "updatedAt": 1700000070000,
+                "lastWatchedAt": 1700000070000
+              }
+            },
+            {
+              "m": "setProgress",
+              "a": [
+                "p-a",
+                "t01",
+                {
+                  "positionMs": 66000,
+                  "clientTag": "tv"
+                }
+              ],
+              "value": {
+                "positionMs": 66000,
+                "watchedMs": 0,
+                "durationMs": 3600000,
+                "quality": null,
+                "episode": null,
+                "updatedAt": 1700000270000,
+                "lastWatchedAt": 1700000270000
+              }
+            },
+            {
+              "m": "setProgress",
+              "a": [
+                "p-a",
+                "t01",
+                {
+                  "positionMs": 200000,
+                  "clientTag": "tv"
+                }
+              ],
+              "value": {
+                "positionMs": 200000,
+                "watchedMs": 0,
+                "durationMs": 3600000,
+                "quality": null,
+                "episode": null,
+                "updatedAt": 1700000270000,
+                "lastWatchedAt": 1700000270000
+              }
+            }
+          ],
+          "logs": [
+            [
+              "PROGRESS",
+              "t01",
+              "profile=p-a",
+              "pos=30s/3600s",
+              "client=tv"
+            ],
+            [
+              "PROGRESS",
+              "t01",
+              "profile=p-a",
+              "pos=65s/3600s",
+              "client=tv"
+            ],
+            [
+              "PROGRESS",
+              "t01",
+              "profile=p-a",
+              "pos=66s/3600s",
+              "client=tv"
+            ],
+            [
+              "PROGRESS JUMP",
+              "t01",
+              "profile=p-a",
+              "from=66s",
+              "to=200s",
+              "delta=134s",
+              "client=tv"
+            ],
+            [
+              "PROGRESS",
+              "t01",
+              "profile=p-a",
+              "pos=200s/3600s",
+              "client=tv"
+            ]
+          ],
+          "errorCount": 0,
+          "state": {
+            "p-a": {
+              "t01": {
+                "positionMs": 200000,
+                "watchedMs": 0,
+                "durationMs": 3600000,
+                "quality": null,
+                "episode": null,
+                "updatedAt": 1700000270000,
+                "lastWatchedAt": 1700000270000
+              }
+            }
+          },
+          "persisted": {
+            "p-a": {
+              "t01": {
+                "positionMs": 200000,
+                "watchedMs": 0,
+                "durationMs": 3600000,
+                "quality": null,
+                "episode": null,
+                "updatedAt": 1700000270000,
+                "lastWatchedAt": 1700000270000
+              }
+            }
+          },
+          "writes": 1
+        }
+      ]
+    },
+    {
+      "name": "empty-store-recovery",
+      "sessions": [
+        {
+          "results": [
+            {
+              "m": "progressFor",
+              "a": [
+                "p-a",
+                "t01"
+              ],
+              "value": {
+                "positionMs": 0,
+                "watchedMs": 0,
+                "durationMs": 0,
+                "episode": null
+              }
+            },
+            {
+              "m": "continueIdentities",
+              "a": [
+                "p-a"
+              ],
+              "value": []
+            },
+            {
+              "m": "topWatchedIdentities",
+              "a": [
+                "p-a",
+                1700000000000
+              ],
+              "value": []
+            },
+            {
+              "m": "tubeHistoryIds",
+              "a": [
+                "p-a"
+              ],
+              "value": []
+            },
+            {
+              "m": "tubeHistoryEntry",
+              "a": [
+                "p-a",
+                "t01"
+              ],
+              "value": {}
+            },
+            {
+              "m": "dismissProgress",
+              "a": [
+                "p-a",
+                "t01"
+              ],
+              "value": false
+            },
+            {
+              "m": "resetProgress",
+              "a": [
+                "p-a",
+                "t01"
+              ],
+              "value": null
+            },
+            {
+              "m": "purgeProgress",
+              "a": [
+                "p-a",
+                "drop-all"
+              ],
+              "value": 0
+            },
+            {
+              "m": "qualityFor",
+              "a": [
+                "p-a",
+                "t01"
+              ],
+              "value": null
+            },
+            {
+              "m": "flush",
+              "a": [],
+              "value": true
+            }
+          ],
+          "logs": [],
+          "errorCount": 0,
+          "state": {},
+          "persisted": null,
+          "writes": 0
+        }
+      ]
+    },
+    {
+      "name": "corrupt-store-recovery",
+      "sessions": [
+        {
+          "results": [
+            {
+              "m": "progressFor",
+              "a": [
+                "p-a",
+                "t01"
+              ],
+              "value": {
+                "positionMs": 0,
+                "watchedMs": 0,
+                "durationMs": 0,
+                "episode": null
+              }
+            },
+            {
+              "m": "setProgress",
+              "a": [
+                "p-a",
+                "t01",
+                {
+                  "positionMs": 30000,
+                  "durationMs": 60000,
+                  "clientTag": "tv"
+                }
+              ],
+              "value": {
+                "positionMs": 30000,
+                "watchedMs": 0,
+                "durationMs": 60000,
+                "quality": null,
+                "episode": null,
+                "updatedAt": 1700000000000,
+                "lastWatchedAt": 0
+              }
+            },
+            {
+              "m": "continueIdentities",
+              "a": [
+                "p-a"
+              ],
+              "value": [
+                "t01"
+              ]
+            },
+            {
+              "m": "flush",
+              "a": [],
+              "value": true
+            }
+          ],
+          "logs": [
+            [
+              "PROGRESS",
+              "t01",
+              "profile=p-a",
+              "pos=30s/60s",
+              "client=tv"
+            ]
+          ],
+          "errorCount": 1,
+          "state": {
+            "p-a": {
+              "t01": {
+                "positionMs": 30000,
+                "watchedMs": 0,
+                "durationMs": 60000,
+                "quality": null,
+                "episode": null,
+                "updatedAt": 1700000000000,
+                "lastWatchedAt": 0
+              }
+            }
+          },
+          "persisted": {
+            "p-a": {
+              "t01": {
+                "positionMs": 30000,
+                "watchedMs": 0,
+                "durationMs": 60000,
+                "quality": null,
+                "episode": null,
+                "updatedAt": 1700000000000,
+                "lastWatchedAt": 0
+              }
+            }
+          },
+          "writes": 1
+        }
+      ]
+    },
+    {
+      "name": "scalar-store-fallback",
+      "sessions": [
+        {
+          "results": [
+            {
+              "m": "progressFor",
+              "a": [
+                "p-a",
+                "t01"
+              ],
+              "value": {
+                "positionMs": 0,
+                "watchedMs": 0,
+                "durationMs": 0,
+                "episode": null
+              }
+            },
+            {
+              "m": "flush",
+              "a": [],
+              "value": true
+            }
+          ],
+          "logs": [],
+          "errorCount": 0,
+          "state": {},
+          "persisted": "not-an-object",
+          "writes": 0
+        }
+      ]
+    },
+    {
+      "name": "quality-seam",
+      "sessions": [
+        {
+          "results": [
+            {
+              "m": "qualityFor",
+              "a": [
+                "p-a",
+                "t01"
+              ],
+              "value": null
+            },
+            {
+              "m": "setQuality",
+              "a": [
+                "p-a",
+                "t01",
+                "1080p"
+              ],
+              "value": "1080p"
+            },
+            {
+              "m": "qualityFor",
+              "a": [
+                "p-a",
+                "t01"
+              ],
+              "value": "1080p"
+            },
+            {
+              "m": "setQuality",
+              "a": [
+                "p-a",
+                "t02",
+                2.5
+              ],
+              "value": "2.5"
+            },
+            {
+              "m": "setQuality",
+              "a": [
+                "p-a",
+                "t03",
+                0
+              ],
+              "value": null
+            },
+            {
+              "m": "setQuality",
+              "a": [
+                "p-a",
+                "t04",
+                "auto"
+              ],
+              "value": null
+            },
+            {
+              "m": "setQuality",
+              "a": [
+                "",
+                "t05",
+                "x"
+              ],
+              "value": null
+            },
+            {
+              "m": "qualityFor",
+              "a": [
+                "p-a",
+                "t02"
+              ],
+              "value": "2.5"
+            },
+            {
+              "m": "topWatchedIdentities",
+              "a": [
+                "p-a",
+                1700000000000
+              ],
+              "value": []
+            }
+          ],
+          "logs": [],
+          "errorCount": 0,
+          "state": {
+            "p-a": {
+              "t01": {
+                "positionMs": 0,
+                "watchedMs": 0,
+                "quality": "1080p",
+                "lastWatchedAt": 0,
+                "updatedAt": 1700000000000
+              },
+              "t02": {
+                "positionMs": 0,
+                "watchedMs": 0,
+                "quality": "2.5",
+                "lastWatchedAt": 0,
+                "updatedAt": 1700000000000
+              },
+              "t03": {
+                "positionMs": 0,
+                "watchedMs": 0,
+                "quality": null,
+                "lastWatchedAt": 0,
+                "updatedAt": 1700000000000
+              },
+              "t04": {
+                "positionMs": 0,
+                "watchedMs": 0,
+                "quality": null,
+                "lastWatchedAt": 0,
+                "updatedAt": 1700000000000
+              }
+            }
+          },
+          "persisted": {
+            "p-a": {
+              "t01": {
+                "positionMs": 0,
+                "watchedMs": 0,
+                "quality": "1080p",
+                "lastWatchedAt": 0,
+                "updatedAt": 1700000000000
+              },
+              "t02": {
+                "positionMs": 0,
+                "watchedMs": 0,
+                "quality": "2.5",
+                "lastWatchedAt": 0,
+                "updatedAt": 1700000000000
+              },
+              "t03": {
+                "positionMs": 0,
+                "watchedMs": 0,
+                "quality": null,
+                "lastWatchedAt": 0,
+                "updatedAt": 1700000000000
+              },
+              "t04": {
+                "positionMs": 0,
+                "watchedMs": 0,
+                "quality": null,
+                "lastWatchedAt": 0,
+                "updatedAt": 1700000000000
+              }
+            }
+          },
+          "writes": 1
+        }
+      ]
+    },
+    {
+      "name": "top-watched-window",
+      "sessions": [
+        {
+          "results": [
+            {
+              "m": "topWatchedIdentities",
+              "a": [
+                "p-a"
+              ],
+              "value": [
+                "t01",
+                "t04",
+                "t07",
+                "t08",
+                "t02"
+              ]
+            },
+            {
+              "m": "topWatchedIdentities",
+              "a": [
+                "p-a",
+                1700000000000,
+                2
+              ],
+              "value": [
+                "t01",
+                "t04"
+              ]
+            },
+            {
+              "m": "setQuality",
+              "a": [
+                "p-a",
+                "t09",
+                "720p"
+              ],
+              "value": "720p"
+            },
+            {
+              "m": "topWatchedIdentities",
+              "a": [
+                "p-a"
+              ],
+              "value": [
+                "t01",
+                "t04",
+                "t07",
+                "t08",
+                "t02"
+              ]
+            }
+          ],
+          "logs": [],
+          "errorCount": 0,
+          "state": {
+            "p-a": {
+              "t01": {
+                "positionMs": 100000,
+                "watchedMs": 100000,
+                "durationMs": 3600000,
+                "lastWatchedAt": 1699999999000,
+                "updatedAt": 1699999999000
+              },
+              "t02": {
+                "positionMs": 100000,
+                "watchedMs": 100000,
+                "durationMs": 3600000,
+                "lastWatchedAt": 1697408000000,
+                "updatedAt": 1697408000000
+              },
+              "t03": {
+                "positionMs": 100000,
+                "watchedMs": 100000,
+                "durationMs": 3600000,
+                "lastWatchedAt": 1697407999999,
+                "updatedAt": 1697407999999
+              },
+              "t04": {
+                "positionMs": 90000,
+                "watchedMs": 90000,
+                "durationMs": 3600000,
+                "updatedAt": 1699999998000
+              },
+              "t05": {
+                "positionMs": 30000,
+                "watchedMs": 30000,
+                "durationMs": 3600000,
+                "updatedAt": 1699999998000
+              },
+              "t06": {
+                "positionMs": 100000,
+                "watchedMs": 100000,
+                "durationMs": 3600000,
+                "lastWatchedAt": 0,
+                "updatedAt": 1699999999500
+              },
+              "t07": {
+                "positionMs": 100000,
+                "watchedMs": 100000,
+                "durationMs": 3600000,
+                "lastWatchedAt": 1699999995000,
+                "updatedAt": 1699999995000
+              },
+              "t08": {
+                "positionMs": 100000,
+                "watchedMs": 100000,
+                "durationMs": 3600000,
+                "lastWatchedAt": 1699999995000,
+                "updatedAt": 1699999995000
+              },
+              "t09": {
+                "positionMs": 90000,
+                "watchedMs": 0,
+                "durationMs": 3600000,
+                "updatedAt": 1700000000000,
+                "quality": "720p",
+                "lastWatchedAt": 1697407999999
+              }
+            }
+          },
+          "persisted": {
+            "p-a": {
+              "t01": {
+                "positionMs": 100000,
+                "watchedMs": 100000,
+                "durationMs": 3600000,
+                "lastWatchedAt": 1699999999000,
+                "updatedAt": 1699999999000
+              },
+              "t02": {
+                "positionMs": 100000,
+                "watchedMs": 100000,
+                "durationMs": 3600000,
+                "lastWatchedAt": 1697408000000,
+                "updatedAt": 1697408000000
+              },
+              "t03": {
+                "positionMs": 100000,
+                "watchedMs": 100000,
+                "durationMs": 3600000,
+                "lastWatchedAt": 1697407999999,
+                "updatedAt": 1697407999999
+              },
+              "t04": {
+                "positionMs": 90000,
+                "watchedMs": 90000,
+                "durationMs": 3600000,
+                "updatedAt": 1699999998000
+              },
+              "t05": {
+                "positionMs": 30000,
+                "watchedMs": 30000,
+                "durationMs": 3600000,
+                "updatedAt": 1699999998000
+              },
+              "t06": {
+                "positionMs": 100000,
+                "watchedMs": 100000,
+                "durationMs": 3600000,
+                "lastWatchedAt": 0,
+                "updatedAt": 1699999999500
+              },
+              "t07": {
+                "positionMs": 100000,
+                "watchedMs": 100000,
+                "durationMs": 3600000,
+                "lastWatchedAt": 1699999995000,
+                "updatedAt": 1699999995000
+              },
+              "t08": {
+                "positionMs": 100000,
+                "watchedMs": 100000,
+                "durationMs": 3600000,
+                "lastWatchedAt": 1699999995000,
+                "updatedAt": 1699999995000
+              },
+              "t09": {
+                "positionMs": 90000,
+                "watchedMs": 0,
+                "durationMs": 3600000,
+                "updatedAt": 1700000000000,
+                "quality": "720p",
+                "lastWatchedAt": 1697407999999
+              }
+            }
+          },
+          "writes": 1
+        }
+      ]
+    },
+    {
+      "name": "tube-history-sync",
+      "sessions": [
+        {
+          "results": [
+            {
+              "m": "tubeHistoryIds",
+              "a": [
+                "p-a"
+              ],
+              "value": [
+                "yt:aaa"
+              ]
+            },
+            {
+              "m": "syncTubeHistory",
+              "a": [
+                "p-a",
+                "yt:bbb",
+                {
+                  "at": 1699999999000,
+                  "positionMs": 15000,
+                  "durationMs": 30000
+                }
+              ]
+            },
+            {
+              "m": "syncTubeHistory",
+              "a": [
+                "p-a",
+                "yt:bbb",
+                {
+                  "at": 1699999998000,
+                  "positionMs": 99999,
+                  "durationMs": 30000
+                }
+              ]
+            },
+            {
+              "m": "tubeHistoryIds",
+              "a": [
+                "p-a"
+              ],
+              "value": [
+                "yt:bbb",
+                "yt:aaa"
+              ]
+            },
+            {
+              "m": "tubeHistoryEntry",
+              "a": [
+                "p-a",
+                "yt:bbb"
+              ],
+              "value": {
+                "positionMs": 15000,
+                "durationMs": 30000,
+                "at": 1699999999000
+              }
+            },
+            {
+              "m": "tubeHistoryEntry",
+              "a": [
+                "p-a",
+                "zzz"
+              ],
+              "value": {}
+            }
+          ],
+          "logs": [],
+          "errorCount": 0,
+          "state": {
+            "p-a": {
+              "yt:aaa": {
+                "positionMs": 5000,
+                "watchedMs": 45000,
+                "durationMs": 60000,
+                "updatedAt": 1699999995000,
+                "lastWatchedAt": 0
+              },
+              "yt:bbb": {
+                "positionMs": 15000,
+                "watchedMs": 30000,
+                "durationMs": 30000,
+                "updatedAt": 1699999999000,
+                "lastWatchedAt": 1699999996000
+              },
+              "mv:ccc": {
+                "positionMs": 100000,
+                "watchedMs": 100000,
+                "durationMs": 3600000,
+                "updatedAt": 1699999997000,
+                "lastWatchedAt": 1699999997000
+              }
+            }
+          },
+          "persisted": {
+            "p-a": {
+              "yt:aaa": {
+                "positionMs": 5000,
+                "watchedMs": 45000,
+                "durationMs": 60000,
+                "updatedAt": 1699999995000,
+                "lastWatchedAt": 0
+              },
+              "yt:bbb": {
+                "positionMs": 15000,
+                "watchedMs": 30000,
+                "durationMs": 30000,
+                "updatedAt": 1699999999000,
+                "lastWatchedAt": 1699999996000
+              },
+              "mv:ccc": {
+                "positionMs": 100000,
+                "watchedMs": 100000,
+                "durationMs": 3600000,
+                "updatedAt": 1699999997000,
+                "lastWatchedAt": 1699999997000
+              }
+            }
+          },
+          "writes": 1
+        }
+      ]
+    },
+    {
+      "name": "purge-and-reset",
+      "sessions": [
+        {
+          "results": [
+            {
+              "m": "purgeProgress",
+              "a": [
+                "p-a",
+                "not-a-function"
+              ],
+              "value": 0
+            },
+            {
+              "m": "purgeProgress",
+              "a": [
+                "p-a",
+                null
+              ],
+              "value": 1
+            },
+            {
+              "m": "continueIdentities",
+              "a": [
+                "p-a"
+              ],
+              "value": [
+                "t02"
+              ]
+            },
+            {
+              "m": "purgeProgress",
+              "a": [
+                "p-a",
+                "not-a-function"
+              ],
+              "value": 0
+            },
+            {
+              "m": "purgeProgress",
+              "a": [
+                "p-b",
+                null
+              ],
+              "value": 0
+            },
+            {
+              "m": "resetProgress",
+              "a": [
+                "p-a",
+                "t02"
+              ],
+              "value": {
+                "positionMs": 0,
+                "watchedMs": 0,
+                "updatedAt": 1700000000000,
+                "episode": {
+                  "season": 1,
+                  "episode": 1,
+                  "title": "Pilot"
+                }
+              }
+            },
+            {
+              "m": "continueIdentities",
+              "a": [
+                "p-a"
+              ],
+              "value": []
+            },
+            {
+              "m": "resetProgress",
+              "a": [
+                "p-a",
+                "zzz"
+              ],
+              "value": null
+            }
+          ],
+          "logs": [],
+          "errorCount": 0,
+          "state": {
+            "p-a": {
+              "t02": {
+                "positionMs": 0,
+                "watchedMs": 0,
+                "updatedAt": 1700000000000,
+                "episode": {
+                  "season": 1,
+                  "episode": 1,
+                  "title": "Pilot"
+                }
+              }
+            }
+          },
+          "persisted": {
+            "p-a": {
+              "t02": {
+                "positionMs": 0,
+                "watchedMs": 0,
+                "updatedAt": 1700000000000,
+                "episode": {
+                  "season": 1,
+                  "episode": 1,
+                  "title": "Pilot"
+                }
+              }
+            }
+          },
+          "writes": 1
+        }
+      ]
+    },
+    {
+      "name": "episode-resume",
+      "sessions": [
+        {
+          "results": [
+            {
+              "m": "setProgress",
+              "a": [
+                "p-a",
+                "s1",
+                {
+                  "positionMs": 60000,
+                  "durationMs": 2700000,
+                  "episode": {
+                    "season": 1,
+                    "episode": 2,
+                    "title": "Pilot"
+                  },
+                  "clientTag": "tv"
+                }
+              ],
+              "value": {
+                "positionMs": 60000,
+                "watchedMs": 0,
+                "durationMs": 2700000,
+                "quality": null,
+                "episode": {
+                  "season": 1,
+                  "episode": 2,
+                  "title": "Pilot"
+                },
+                "updatedAt": 1700000000000,
+                "lastWatchedAt": 1700000000000
+              }
+            },
+            {
+              "m": "progressFor",
+              "a": [
+                "p-a",
+                "s1"
+              ],
+              "value": {
+                "positionMs": 60000,
+                "watchedMs": 0,
+                "durationMs": 2700000,
+                "episode": {
+                  "season": 1,
+                  "episode": 2,
+                  "title": "Pilot"
+                }
+              }
+            },
+            {
+              "m": "setProgress",
+              "a": [
+                "p-a",
+                "s1",
+                {
+                  "episode": {
+                    "season": 2,
+                    "episode": 1,
+                    "title": "Premiere"
+                  },
+                  "positionMs": 30000,
+                  "clientTag": "tv"
+                }
+              ],
+              "value": {
+                "positionMs": 30000,
+                "watchedMs": 0,
+                "durationMs": 0,
+                "quality": null,
+                "episode": {
+                  "season": 2,
+                  "episode": 1,
+                  "title": "Premiere"
+                },
+                "updatedAt": 1700000000000,
+                "lastWatchedAt": 1700000000000
+              }
+            },
+            {
+              "m": "continueIdentities",
+              "a": [
+                "p-a"
+              ],
+              "value": [
+                "s1"
+              ]
+            },
+            {
+              "m": "setProgress",
+              "a": [
+                "p-a",
+                "s1",
+                {
+                  "positionMs": 2619000,
+                  "durationMs": 2700000,
+                  "clientTag": "tv"
+                }
+              ],
+              "value": {
+                "positionMs": 2619000,
+                "watchedMs": 0,
+                "durationMs": 2700000,
+                "quality": null,
+                "episode": {
+                  "season": 2,
+                  "episode": 1,
+                  "title": "Premiere"
+                },
+                "updatedAt": 1700000000000,
+                "lastWatchedAt": 1700000000000
+              }
+            },
+            {
+              "m": "progressFor",
+              "a": [
+                "p-a",
+                "s1"
+              ],
+              "value": {
+                "positionMs": 2619000,
+                "watchedMs": 0,
+                "durationMs": 2700000,
+                "episode": {
+                  "season": 2,
+                  "episode": 1,
+                  "title": "Premiere"
+                }
+              }
+            },
+            {
+              "m": "setProgress",
+              "a": [
+                "p-a",
+                "s2",
+                {
+                  "episode": {
+                    "season": 0,
+                    "episode": 5
+                  },
+                  "positionMs": 10000,
+                  "durationMs": 60000,
+                  "clientTag": "tv"
+                }
+              ],
+              "value": {
+                "positionMs": 10000,
+                "watchedMs": 0,
+                "durationMs": 60000,
+                "quality": null,
+                "episode": null,
+                "updatedAt": 1700000000000,
+                "lastWatchedAt": 0
+              }
+            },
+            {
+              "m": "progressFor",
+              "a": [
+                "p-a",
+                "s2"
+              ],
+              "value": {
+                "positionMs": 10000,
+                "watchedMs": 0,
+                "durationMs": 60000,
+                "episode": null
+              }
+            }
+          ],
+          "logs": [
+            [
+              "PROGRESS JUMP",
+              "s1",
+              "profile=p-a",
+              "from=0s",
+              "to=60s",
+              "delta=60s",
+              "client=tv"
+            ],
+            [
+              "PROGRESS",
+              "s1",
+              "profile=p-a",
+              "pos=60s/2700s",
+              "client=tv"
+            ],
+            [
+              "PROGRESS",
+              "s1",
+              "profile=p-a",
+              "pos=30s/0s",
+              "client=tv"
+            ],
+            [
+              "PROGRESS JUMP",
+              "s1",
+              "profile=p-a",
+              "from=30s",
+              "to=2619s",
+              "delta=2589s",
+              "client=tv"
+            ],
+            [
+              "PROGRESS",
+              "s1",
+              "profile=p-a",
+              "pos=2619s/2700s",
+              "client=tv"
+            ],
+            [
+              "PROGRESS",
+              "s2",
+              "profile=p-a",
+              "pos=10s/60s",
+              "client=tv"
+            ]
+          ],
+          "errorCount": 0,
+          "state": {
+            "p-a": {
+              "s1": {
+                "positionMs": 2619000,
+                "watchedMs": 0,
+                "durationMs": 2700000,
+                "quality": null,
+                "episode": {
+                  "season": 2,
+                  "episode": 1,
+                  "title": "Premiere"
+                },
+                "updatedAt": 1700000000000,
+                "lastWatchedAt": 1700000000000
+              },
+              "s2": {
+                "positionMs": 10000,
+                "watchedMs": 0,
+                "durationMs": 60000,
+                "quality": null,
+                "episode": null,
+                "updatedAt": 1700000000000,
+                "lastWatchedAt": 0
+              }
+            }
+          },
+          "persisted": {
+            "p-a": {
+              "s1": {
+                "positionMs": 2619000,
+                "watchedMs": 0,
+                "durationMs": 2700000,
+                "quality": null,
+                "episode": {
+                  "season": 2,
+                  "episode": 1,
+                  "title": "Premiere"
+                },
+                "updatedAt": 1700000000000,
+                "lastWatchedAt": 1700000000000
+              },
+              "s2": {
+                "positionMs": 10000,
+                "watchedMs": 0,
+                "durationMs": 60000,
+                "quality": null,
+                "episode": null,
+                "updatedAt": 1700000000000,
+                "lastWatchedAt": 0
+              }
+            }
+          },
+          "writes": 1
+        }
+      ]
+    },
+    {
+      "name": "watchms-additive-delta",
+      "sessions": [
+        {
+          "results": [
+            {
+              "m": "setProgress",
+              "a": [
+                "p-a",
+                "ch:live",
+                {
+                  "watchMs": 45000,
+                  "clientTag": "tv"
+                }
+              ],
+              "value": {
+                "positionMs": 0,
+                "watchedMs": 165000,
+                "durationMs": 0,
+                "quality": null,
+                "episode": null,
+                "updatedAt": 1700000000000,
+                "lastWatchedAt": 1700000000000
+              }
+            },
+            {
+              "m": "continueIdentities",
+              "a": [
+                "p-a"
+              ],
+              "value": [
+                "ch:live"
+              ]
+            },
+            {
+              "m": "setProgress",
+              "a": [
+                "p-a",
+                "ch:live",
+                {
+                  "watchMs": 900000,
+                  "clientTag": "tv"
+                }
+              ],
+              "value": {
+                "positionMs": 0,
+                "watchedMs": 765000,
+                "durationMs": 0,
+                "quality": null,
+                "episode": null,
+                "updatedAt": 1700000000000,
+                "lastWatchedAt": 1700000000000
+              }
+            },
+            {
+              "m": "topWatchedIdentities",
+              "a": [
+                "p-a",
+                1700000000000
+              ],
+              "value": [
+                "ch:live"
+              ]
+            },
+            {
+              "m": "progressFor",
+              "a": [
+                "p-a",
+                "ch:live"
+              ],
+              "value": {
+                "positionMs": 0,
+                "watchedMs": 765000,
+                "durationMs": 0,
+                "episode": null
+              }
+            }
+          ],
+          "logs": [
+            [
+              "PROGRESS",
+              "ch:live",
+              "profile=p-a",
+              "pos=0s/0s",
+              "client=tv"
+            ]
+          ],
+          "errorCount": 0,
+          "state": {
+            "p-a": {
+              "ch:live": {
+                "positionMs": 0,
+                "watchedMs": 765000,
+                "durationMs": 0,
+                "quality": null,
+                "episode": null,
+                "updatedAt": 1700000000000,
+                "lastWatchedAt": 1700000000000
+              }
+            }
+          },
+          "persisted": {
+            "p-a": {
+              "ch:live": {
+                "positionMs": 0,
+                "watchedMs": 765000,
+                "durationMs": 0,
+                "quality": null,
+                "episode": null,
+                "updatedAt": 1700000000000,
+                "lastWatchedAt": 1700000000000
+              }
+            }
+          },
+          "writes": 1
+        }
+      ]
+    }
+  ]
+}
