@@ -749,6 +749,8 @@ Round 113 stopped the probe from benching hosts and made measurement information
 
 Round 114 bounded the segment caches and warmed the engine on meta-open, after the box had told the story plainly: the hub was found down with resident memory at fifteen gigabytes - the kernel OOM-killed it - and the segment cache had grown to thirteen gigabytes on disk. Commit 891c6e8 fixes the disk half: the orphan sweep counted directories it never reaped (eviction only walked live sessions, so a crash or a retired session leaked its directory for good) and the store's boot census recounted bytes without enforcing the cap; the sweep now reaps any directory past a six-hour grace that no live or retired session owns, the store enforces its cap at boot, and /healthz carries a caches breakdown. Boot proof: SEGS SWEEP reaped 15 orphan dirs (9083MB), the cache fell from thirteen to 3.8 GB, and the disk from 173 to 164 GB used. Commit d1af151 warms the engine on meta-open with a thirty-second budget and a two-copy queue while the press budget stays tight, because prepareTorrent polls on the engine clock; on the cold hub the resume title fell from thirty to seventeen seconds and prewarm hits appeared where every copy had been a miss. Section 11 carries the numbers, the cold-hub TTFB caveat table, the resident-memory observation and the heap-snapshot decision.
 
+Round 115 closed the seek-latency report without a hub change, because both players were already optimistic and the hub already pre-positions. The TV player moves the bar the instant the finger lifts, with the real seek a 90 ms debounce later (PlayerActivity.kt:5998-6032); the web player scrubs on pointerdown and lift, bypassing its 120 ms drag throttle (screens/player.js:2701 and 2708), and projects the target position while a seek is pending (player.js:1461, 1631-1634, 1041). The hub re-positions its reader at the exact target byte before answering (readahead.js:1885) under a 45 s engine header budget that never became the constraint (PROXY_ENGINE_HEADERS_MS). A seek landing in the read-ahead window or the segment cache answers in 0-77 ms; a forward seek into a cold torrent swarm takes about 3.1 s, and that is the peers delivering bytes. All three candidate hub fixes fail on evidence - a seek-target prewarm is redundant, a shorter resolve budget only turns slow-but-working seeks into 503s, and optimistic UI is already shipped - so the residual forward-seek latency is declared fundamental (cold-swarm peer-fetch), tv-native owns a guarded cold-seek failover, web-uiux owns the report-only web check, and no hub change ships. Section 12 carries the evidence table, the honest TTFB/seek/resume target ranges with the loadavg caveat and the quiet-window rule, and the resident-memory plateau.
+
 ## 9. House rules for changes here
 
 1. Change one layer at a time and prove it with evidence (log line, shot, or curl) before committing.
@@ -833,3 +835,39 @@ Log rotation. hub.log rotates by size (index.js:29-31); 269 MB hub.log.1 holds p
 Concurrent zero-file fan-out. Prewarm fans four info-hashes within 3ms, all answer 'Torrent getting info, 0 files' - the fan-out failure at gateway.js:915-927, systemic for tt5197544/tt40856286/tt43655467. Evidence for width 4->2.
 
 What could not be proved, honestly: final honest TTFB (probe ran 7 min after cold restart, caches cold); RSS slope verdict (observation running); whether the OOM kill was kernel or cgroup (no FATAL line, swap 96% at the time).
+
+## 12. Dated diagnosis - 2026-12-18 (round 115): seek latency closure and honest targets
+
+The report: 'seek/drag pe bhi content jaldi se waha se play hona chahiye' - buffered content plays before any action lands, seek/drag is not instant. Three hypotheses were put to the chain and all three resolved against a hub-side cause, so the round closes as investigated with no hub change.
+
+**Measure chain - UI is optimistic on both players.** TV: PlayerActivity.kt:5998-6032 - showScrubTarget and updatePosition fire on ACTION_UP, the real p.seekTo follows a 90 ms debounce (handler.postDelayed(run, 90L)), so the played range jumps before bytes land. Web: screens/player.js:2701 and 2708 - pointerdown and pointerup call scrubTo with soft=false, bypassing the 120 ms drag throttle (SCRUB_MS, screens/player.js:2675 and 2690); player.js:1461 sets pendingPosition synchronously and emits position at the target, state() projects the target while a seek or resume is pending (player.js:1631-1634), and the element clock takes over again once the element lands within 1500 ms of the target (player.js:1041). TV 90 ms versus web 120 ms drag throttle is a cosmetic parity nit, not a defect.
+
+**Measure chain - hub pre-positions and the budget never binds.** readahead.js:1885 re-positions the reader at the exact target byte (seekTo then openReader on a ranged GET) before answering; the engine is given PROXY_ENGINE_HEADERS_MS = 45000 (index.js:263, selected at index.js:2484), a budget that never became the constraint. Measured on the box (loadavg 3.00 2.72 3.36 at 04:35 UTC, mild caveat): a seek landing in the read-ahead window or the segment cache answers in 0-77 ms (SEGS TTFB, note=segcache); a forward seek into a cold swarm - a 3.1 GB offset on a fresh hub - took ms=3095, about 3.1 s. READAHEAD SEEK events show the reader moving to the target offset, not waiting.
+
+**The three hub-side options, each rejected on evidence.**
+
+| Option | Verdict | Evidence |
+| --- | --- | --- |
+| Seek-target prewarm | REDUNDANT | openReader already fetches at the target (readahead.js:1885); gateway.prewarm primes the resume fraction, and the drag target is unknown until the finger moves |
+| Reduced resolve budget at seek | REJECT | the 45 s PROXY_ENGINE_HEADERS_MS is not the bottleneck; a shorter budget only turns slow-but-working seeks into 503s, and the player retries the same source with no seek-time failover |
+| Optimistic UI update | ALREADY SHIPPED | TV showScrubTarget and updatePosition on ACTION_UP (PlayerActivity.kt:5998-6032); web scrubTo on pointerdown and lift plus pendingPosition projection (screens/player.js:2701 and 2708, player.js:1461 and 1631-1634) |
+
+**Verdict.** The residual ~3 s forward-seek latency is cold-swarm peer-fetch - the peers delivering the bytes at the new offset - which is fundamental and no hub setting shortens it. Hub-side fix REJECT; task-7(b) CLOSED investigated. tv-native owns a guarded cold-seek failover (a slower seat re-ranked at seek time); web-uiux owns the report-only web optimistic check. No hub change ships.
+
+**Honest targets.** TTFB is a range, not a point; every row is a quiet-window expectation and must be recorded with its loadavg. These are estimates from limited measurements and need quiet-window validation before they are quoted as steady state.
+
+| Path | Target | Basis |
+| --- | --- | --- |
+| Seek, read-ahead window or segcache hit | under 100 ms | measured 0-77 ms |
+| Seek, forward warm swarm | 0.5-3 s | extrapolated; cold swarm measured 3.1 s |
+| Seek, forward cold swarm | 3-15 s, no hard target | peer-fetch fundamental; report the measured value |
+| PLAY press, warm engine, quiet, viable source | 4-10 s | tt15047880 9.9 s warm-ish (walk 3.1 s, audio-probe plus audio plus prebuffer about 6.1 s) |
+| PLAY press, cold engine | 10-30 s | tt43655467 17-30 s (cold, 503) |
+| PLAY press, dead or unviable source | under 1 s refusal, not a play | tt34498564 580 ms instant refusal |
+| Resume | follows the cache state at the saved position | buffered fast, cold same as a forward seek |
+
+**Loadavg caveat protocol.** Record loadavg with every TTFB and seek number. Below 2 is a clean baseline; 2-5 a mild caveat; 5-10 a heavy caveat (CI or load, numbers inflated); above 10 saturated and not comparable to any earlier reading.
+
+**Quiet-window rule.** Honest baselines are collected only in a quiet window - loadavg below 2, no CI, no concurrent playback. Post-restart numbers are cold artifacts (caches empty) and are labelled as such, never treated as steady state. A number counts as honest only when the window, the loadavg and the cache state are all recorded.
+
+**Resident memory.** The fresh hub plateaus at 540-557 MB while oscillating with GC-like drops, not the old hub's steady climb of about 156 MB per minute that reached 15 GB before the OOM kill. The heap-snapshot trigger (climb resumes) has not fired; the sampler runs to 07:22 UTC and the trigger condition stays as section 11 recorded it.
