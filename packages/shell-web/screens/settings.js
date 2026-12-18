@@ -1,0 +1,229 @@
+/* ==========================================================================
+   packages/shell-web/screens/settings.js - composition only.
+
+   Profile gate, theme packs (tokens only, geometry never changes - U3), hub
+   honesty, the addon config form rendered from the manifest (normalizeConfig
+   owns the checkbox on/absent semantics), and the diagnostics line.
+   ========================================================================== */
+import { normalizeConfig } from '../../sdk/addon-sdk.js';
+
+function section(headText, noteText) {
+  const el = document.createElement('section');
+  el.className = 'sc-settings__section';
+  const h2 = document.createElement('h2');
+  h2.className = 'sc-settings__head';
+  h2.textContent = headText;
+  el.append(h2);
+  let note = null;
+  if (noteText) {
+    note = document.createElement('p');
+    note.className = 'sc-settings__note';
+    note.textContent = noteText;
+    el.append(note);
+  }
+  return { el, note };
+}
+
+export async function renderSettings(ctx) {
+  const root = document.createElement('div');
+  root.className = 'sc-settings';
+
+  const title = document.createElement('h1');
+  title.className = 'sc-settings__title';
+  title.textContent = 'Settings';
+  root.append(title);
+
+  /* Two deliberate columns so the wide layout never strands a dead half. */
+  const colA = document.createElement('div');
+  colA.className = 'sc-settings__col';
+  const colB = document.createElement('div');
+  colB.className = 'sc-settings__col';
+
+  /* ---- profile ---- */
+  const profile = section(
+    'Profile',
+    "History belongs to a profile. Switching clears the shelf - Scenix never carries one profile's titles into another view.",
+  );
+  const who = document.createElement('p');
+  who.className = 'sc-settings__note';
+  who.textContent = ctx.profile
+    ? `Current profile: ${ctx.profile.name}${ctx.profile.kids ? ' (kids)' : ''}.`
+    : 'No profile selected - the gate will ask on Home.';
+  const switchBtn = document.createElement('sc-button');
+  switchBtn.setAttribute('label', 'Switch profile');
+  switchBtn.setAttribute('variant', 'line');
+  switchBtn.addEventListener('sc-press', () => {
+    ctx.profile = null;
+    ctx.navigate('#/home');
+  });
+  const profileRow = document.createElement('div');
+  profileRow.className = 'sc-settings__row';
+  profileRow.append(who, switchBtn);
+  profile.el.append(profileRow);
+  colA.append(profile.el);
+
+  /* ---- theme packs ---- */
+  const themeSec = section(
+    'Theme pack',
+    'Packs repaint tokens only. Geometry is identical across all five - U3 holds by construction.',
+  );
+  const packs = await ctx.theme.list();
+  for (const p of packs) {
+    let dotBg = 'var(--surface3)';
+    let dotRing = 'var(--line)';
+    try {
+      const pack = await ctx.theme.get(p.id);
+      const c = (pack.tokens && pack.tokens.color) || {};
+      if (c.bg) dotBg = c.bg;
+      if (c.brand) dotRing = c.brand;
+    } catch {
+      /* a pack that cannot load simply shows a neutral dot */
+    }
+    const row = document.createElement('button');
+    row.type = 'button';
+    row.className = 'sc-theme-row';
+    row.dataset.pack = p.id;
+    row.dataset.active = ctx.currentPack === p.id ? '1' : '0';
+    const dot = document.createElement('span');
+    dot.className = 'sc-theme-row__dot';
+    dot.style.background = dotBg;
+    dot.style.border = `1px solid ${dotRing}`;
+    const name = document.createElement('span');
+    name.className = 'sc-theme-row__name';
+    name.textContent = p.name;
+    const packLabel = document.createElement('span');
+    packLabel.className = 'sc-theme-row__pack';
+    packLabel.textContent = p.id;
+    row.append(dot, name, packLabel);
+    row.addEventListener('click', async () => {
+      const res = await ctx.theme.apply(p.id);
+      if (res.ok) {
+        ctx.currentPack = p.id;
+        for (const r of themeSec.el.querySelectorAll('.sc-theme-row')) {
+          r.dataset.active = r.dataset.pack === p.id ? '1' : '0';
+        }
+        ctx.toast('Theme applied', `${p.name} - tokens repainted, geometry unchanged.`, 'match');
+      } else {
+        ctx.toast('Pack refused', res.errors.join('; '), 'warn');
+      }
+    });
+    themeSec.el.append(row);
+  }
+  colA.append(themeSec.el);
+
+  /* ---- hub ---- */
+  const status = ctx.hub.status();
+  const hubSec = section(
+    'Hub',
+    status.present ? 'Hub reachable - benefits are on.' : `${status.badge} ${status.note || ''}`.trim(),
+  );
+  const hubRow = document.createElement('div');
+  hubRow.className = 'sc-settings__row';
+  const reprobe = document.createElement('sc-button');
+  reprobe.setAttribute('label', 'Probe again');
+  reprobe.setAttribute('variant', 'line');
+  reprobe.addEventListener('sc-press', async () => {
+    const st = await ctx.hub.probe();
+    hubSec.note.textContent = st.present
+      ? 'Hub reachable - benefits are on.'
+      : `${st.badge} ${st.note || ''}`.trim();
+    document.dispatchEvent(new CustomEvent('sc-hub-status', { detail: st }));
+    ctx.toast('Hub probe done', st.present ? 'The hub answered.' : st.badge, st.present ? 'match' : 'neutral');
+  });
+  hubRow.append(reprobe);
+  hubSec.el.append(hubRow);
+  colB.append(hubSec.el);
+
+  /* ---- addon config (rendered from the manifest, never hardcoded) ---- */
+  const manifest = ctx.source.getAddonManifest();
+  const addonSec = section(manifest.name, manifest.description);
+  const current = ctx.addon.config;
+  const fields = {};
+  for (const c of manifest.config) {
+    const field = document.createElement('div');
+    field.className = 'sc-field';
+    if (c.type === 'checkbox') {
+      const wrap = document.createElement('label');
+      wrap.className = 'sc-field__check';
+      const input = document.createElement('input');
+      input.type = 'checkbox';
+      input.checked = !!current[c.key];
+      const span = document.createElement('span');
+      span.className = 'sc-field__label';
+      span.textContent = c.label;
+      wrap.append(input, span);
+      field.append(wrap);
+      fields[c.key] = () => input.checked;
+    } else {
+      const label = document.createElement('label');
+      label.className = 'sc-field__label';
+      label.textContent = c.label;
+      let input;
+      if (c.type === 'select') {
+        input = document.createElement('select');
+        input.className = 'sc-field__select';
+        for (const o of c.options) {
+          const opt = document.createElement('option');
+          opt.value = o.value;
+          opt.textContent = o.label;
+          if (current[c.key] === o.value) opt.selected = true;
+          input.append(opt);
+        }
+      } else {
+        input = document.createElement('input');
+        input.className = 'sc-field__input';
+        input.type = c.type === 'number' ? 'number' : 'text';
+        if (c.type === 'number') {
+          input.min = String(c.min);
+          input.max = String(c.max);
+        }
+        input.value = String(current[c.key] != null ? current[c.key] : c.default);
+      }
+      field.append(label, input);
+      fields[c.key] = () => (c.type === 'number' ? Number(input.value) : input.value);
+    }
+    if (c.hint) {
+      const hint = document.createElement('p');
+      hint.className = 'sc-field__hint';
+      hint.textContent = c.hint;
+      field.append(hint);
+    }
+    addonSec.el.append(field);
+  }
+  const saveRow = document.createElement('div');
+  saveRow.className = 'sc-settings__row';
+  const save = document.createElement('sc-button');
+  save.setAttribute('label', 'Save config');
+  save.addEventListener('sc-press', () => {
+    const values = {};
+    for (const [key, get] of Object.entries(fields)) values[key] = get();
+    const next = normalizeConfig(manifest, values);
+    ctx.addon.setConfig(next);
+    const keys = Object.keys(next);
+    ctx.toast(
+      'Config saved',
+      `Keys present: ${keys.length ? keys.join(', ') : 'none'} - an unchecked checkbox is omitted, never stored as false.`,
+      'match',
+    );
+  });
+  saveRow.append(save);
+  addonSec.el.append(saveRow);
+  colB.append(addonSec.el);
+
+  /* ---- diagnostics ---- */
+  const names = ctx.registry.list().map((e) => `${e.name} (${e.slot.join('+')})`).join(', ');
+  const diagSec = section(
+    'Diagnostics',
+    'Every fact on this page comes from the mock source fixture. The only network call the shell makes is the hub probe; when nothing listens it fails honestly and the nav badge says so.',
+  );
+  const diagRow = document.createElement('p');
+  diagRow.className = 'sc-settings__note';
+  diagRow.textContent = `Registered: ${names}.`;
+  diagSec.el.append(diagRow);
+  colB.append(diagSec.el);
+
+  root.append(colA, colB);
+  return root;
+}
+
+export default renderSettings;

@@ -1,0 +1,197 @@
+/* ==========================================================================
+   packages/design-kit/motion.css - motion tokens, keyframes and the
+   reduced-motion gate. SSOT rule 1: a motion token exists only here.
+   Durations are the MOTION-SPEC table; the legacy durations
+   (--focus-ms, --screen-ms, --card-in-ms, --row-scroll-ms) stay authoritative
+   exactly where they overlap.
+
+   Budget: transform and opacity only on animated properties; blur is confined
+   to modal backdrops; rails keep `contain: paint`. The JS gate in
+   packages/shell-web/motion.js mirrors the media query below for the focal
+   morph, which GSAP drives inline and CSS cannot reach.
+   ========================================================================== */
+
+:root {
+  /* ---- the scale of time (MOTION-SPEC token table) ---- */
+  --motion-instant: 120ms;   /* press feedback, chip tick, checkbox tick */
+  --motion-fast: 160ms;      /* scrim in, hover lift, toast exit */
+  --motion-med: 240ms;       /* toast in, control fade, small reveals */
+  --motion-slow: 420ms;      /* modal panel, screen slide, hero settle */
+  --motion-focal: 640ms;     /* the focal morph and the billboard entrance */
+  --morph-ms: 480ms;         /* card-to-detail travel; MOTION-SPEC choreography
+                                3 puts the window at 420-520ms */
+
+  /* ---- the curves ---- */
+  --ease-arrive: cubic-bezier(.16, 1, .3, 1);    /* decelerate into place */
+  --ease-exit: cubic-bezier(.3, 0, .4, 1);       /* accelerate away */
+  --ease-spring: cubic-bezier(.34, 1.3, .5, 1);  /* one soft overshoot */
+
+  /* ---- stagger ---- */
+  --stagger: 30ms;           /* per-child entrance delay inside a rail */
+  --stagger-cap: 12;         /* items that stagger; beyond the cap children
+                                share the last delay (12 x 30ms = 360ms) */
+  --stagger-cap-total: 360ms;
+
+  /* ---- legacy durations, authoritative where they overlap (MOTION-SPEC) ---- */
+  --focus-ms: 280ms;         /* focus ring and scale duration */
+  --row-scroll-ms: 240ms;    /* rail scroll-to-focus and ring glide */
+  --screen-ms: 180ms;        /* screen cross-fade */
+  --card-in-ms: 220ms;       /* card entrance fade-up step */
+  --fade-up-ease: cubic-bezier(.43, .13, .23, .96);
+  --fade-up-shift: calc(20px * var(--s));
+  --hero-settle-scale: 1.04; /* billboard art settles from this to 1 */
+  --delay-children: 100ms;
+
+  /* ---- focal morph choreography ---- */
+  --morph-exit-at: 60%;      /* the leaving chrome crosses out at 60% of the
+                                morph, on --ease-exit, faster than the arrive */
+}
+
+/* ---- keyframes: every animated surface names one of these ---- */
+
+/* Rail cards and screen children fade up on entrance. */
+@keyframes sc-fade-up {
+  from { opacity: 0; transform: translateY(var(--fade-up-shift)); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+/* Screen transitions (MOTION-SPEC choreography 2): the cross-fade runs on
+   --screen-ms, the 8px slide on --motion-slow. Two keyframes, one gesture. */
+@keyframes sc-screen-fade {
+  from { opacity: 0; }
+  to   { opacity: 1; }
+}
+
+@keyframes sc-screen-slide {
+  from { transform: translateY(calc(8px * var(--s))); }
+  to   { transform: translateY(0); }
+}
+
+/* Billboard art settles from --hero-settle-scale to 1 over --motion-focal. */
+@keyframes sc-settle {
+  from { transform: scale(var(--hero-settle-scale)); }
+  to   { transform: scale(1); }
+}
+
+/* Billboard title: a line-mask reveal, once per mount, over --motion-focal. */
+@keyframes sc-mask-reveal {
+  from { transform: translateY(110%); }
+  to   { transform: translateY(0); }
+}
+
+/* Modal scrim: fade plus the one place blur is allowed. */
+@keyframes sc-scrim-in {
+  from { opacity: 0; backdrop-filter: blur(0); }
+  to   { opacity: 1; backdrop-filter: blur(calc(10px * var(--s))); }
+}
+
+/* Modal panel: 0.96 to 1 with the one soft overshoot. */
+@keyframes sc-panel-in {
+  from { opacity: 0; transform: scale(.96); }
+  to   { opacity: 1; transform: scale(1); }
+}
+
+/* Toast in on --motion-med; the exit keyframe runs on --motion-fast. */
+@keyframes sc-toast-in {
+  from { opacity: 0; transform: translateY(calc(12px * var(--s))); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+@keyframes sc-toast-out {
+  from { opacity: 1; transform: translateY(0); }
+  to   { opacity: 0; transform: translateY(calc(8px * var(--s))); }
+}
+
+/* Player controls fade in with the 8px rise. */
+@keyframes sc-controls-in {
+  from { opacity: 0; transform: translateY(calc(8px * var(--s))); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+/* Stall copy: an opacity pulse, never a layout jump (MOTION-SPEC 4). */
+@keyframes sc-state-pulse {
+  0%, 100% { opacity: 1; }
+  50%      { opacity: .55; }
+}
+
+/* Skeleton shimmer: a travelling highlight over the raised surface. */
+@keyframes sc-shimmer {
+  from { background-position: -200% 0; }
+  to   { background-position: 200% 0; }
+}
+
+/* Chip tick on select: one instant press, no bounce. */
+@keyframes sc-chip-tick {
+  0%   { transform: scale(1); }
+  40%  { transform: scale(.94); }
+  100% { transform: scale(1); }
+}
+
+/* ---- the focus ring: one element, glided at --row-scroll-ms ----
+   focus.js positions the ring with left/top/width/height (never transform, so
+   the reduced-motion gate can still hold it still); the glide is the
+   transition below. */
+.sc-focus-ring {
+  position: fixed;
+  left: 0;
+  top: 0;
+  width: 0;
+  height: 0;
+  margin: 0;
+  border: var(--ring-w) solid var(--focus-ring);
+  border-radius: var(--r-card);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, .55), 0 0 var(--focus-glow) rgba(255, 255, 255, .28);
+  pointer-events: none;
+  opacity: 0;
+  z-index: 400;
+  transition:
+    left var(--row-scroll-ms) var(--ease-arrive),
+    top var(--row-scroll-ms) var(--ease-arrive),
+    width var(--row-scroll-ms) var(--ease-arrive),
+    height var(--row-scroll-ms) var(--ease-arrive),
+    opacity var(--motion-fast) linear,
+    border-radius var(--row-scroll-ms) var(--ease-arrive);
+  will-change: left, top, width, height;
+}
+.sc-focus-ring[data-on="1"] { opacity: 1; }
+
+/* ---- phone tier halves the stagger cap (MOTION-SPEC) ---- */
+@media (max-width: 760px) {
+  :root { --stagger-cap: 6; }
+}
+
+/* ==========================================================================
+   The reduced-motion gate. Two halves:
+   1. This media query - transforms collapse to stillness, infinite pulses
+      stop, the ring stops gliding. Opacity and colour feedback survives as
+      instant state changes, so meaning is never erased by the stillness.
+   2. The JS gate in shell-web/motion.js reads the same media query and swaps
+      the GSAP focal morph for a 120ms opacity cross-fade; GSAP writes inline
+      styles that CSS cannot reach, so the two gates must agree.
+   ========================================================================== */
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --fade-up-shift: 0px;
+    --focus-scale: 1;
+    --hero-settle-scale: 1;
+    --morph-ms: 1ms;
+    --stagger: 0ms;
+    --delay-children: 0ms;
+  }
+  *, *::before, *::after {
+    animation-duration: 1ms !important;
+    animation-delay: 0ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 1ms !important;
+    transition-delay: 0ms !important;
+    scroll-behavior: auto !important;
+  }
+  /* What would move, holds still. */
+  .sc-card__art,
+  .sc-btn,
+  .sc-chip,
+  .sc-modal__panel { transform: none !important; }
+  .sc-focus-ring { transition: none !important; will-change: auto; }
+  /* State feedback that is not movement survives, instantly but visibly. */
+  .sc-state-pulse { animation: none !important; opacity: .8; }
+  .sc-skeleton__fill { animation: none !important; }
+}

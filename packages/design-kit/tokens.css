@@ -1,0 +1,216 @@
+/* ==========================================================================
+   packages/design-kit/tokens.css - the base scale tokens. SSOT rule 1: a token
+   exists only here (motion tokens live only in motion.css). Values are the
+   design system's measured 1920x1080 steps multiplied by --s, so a 720p TV,
+   a laptop and a phone get the same design, not a different one.
+
+   --s is the runtime viewport scale, set by the shell bootstrap (app.js) the
+   same way the legacy theme.js did: min(w/1920, h/1080) on wide screens with a
+   readability floor on narrow ones. The declaration here is the fallback that
+   paints correctly before any script runs.
+
+   Theme packs (packages/sdk/themes/*.json) repaint these values through the
+   ThemePort; packs change colour, type and radius tokens, never layout
+   structure. The defaults below mirror the design system's near-white brand
+   stage (DESIGN.md front matter).
+   ========================================================================== */
+
+@font-face {
+  font-family: 'Scenix Sans';
+  src: url('font/ScenixSans-Regular.woff2') format('woff2');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Scenix Sans';
+  src: url('font/ScenixSans-Medium.woff2') format('woff2');
+  font-weight: 500;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Scenix Sans';
+  src: url('font/ScenixSans-Bold.woff2') format('woff2');
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+
+:root {
+  /* ---- colour tokens (defaults; a pack repaints them) ----
+     These defaults mirror the design system's near-white brand stage: the page
+     paints the right look before any script runs. */
+  --bg: #000000;
+  --surface: #0b0b0f;
+  --surface2: #15161b;
+  --surface3: #1d1f26;
+  --line: #2a2c34;
+  --border: rgba(255, 255, 255, .14);
+  --ink: #ffffff;
+  --ink1: #f2f3f5;
+  --ink2: #b9bbc3;
+  --ink3: #7a7d86;
+  --brand: #f2f3f5;
+  --brand-deep: #c9cbd1;
+  --match: #8de2a0;
+  --kids: #ffd60a;
+  --kids-deep: #c7a500;
+  --live: #ff453a;
+  --warn: #ffd60a;
+  --focus-ring: #ffffff;
+  --track: #2a2c34;
+  --chip-bg: rgba(255, 255, 255, .14);
+  --key-bg: rgba(50, 54, 62, .66);
+  --modal-scrim: rgba(0, 0, 0, .82);
+  --panel-scrim: rgba(12, 13, 17, .94);
+  --mat-border: rgba(255, 255, 255, .28);
+  --hd-ink: #f2f3f5;
+  --numeral-stroke: #ffffff;
+  /* The ink used ON a filled brand button. The brand is near-white, so the
+     label over it is the page's own black rather than a charcoal. */
+  --on-brand: #000000;
+
+  /* ---- scale ---- */
+  --s: 1;
+
+  /* ---- spacing ---- */
+  --gutter: calc(72px * var(--s));
+  --gap: calc(20px * var(--s));
+  --row-gap: calc(34px * var(--s));
+  --caption-gap: calc(12px * var(--s));
+  --meta-gap: calc(6px * var(--s));
+  --nav-h: calc(96px * var(--s));
+  /* The bar is fixed to the top of a page that asks for `viewport-fit=cover`,
+     so on a notched phone it has to clear the inset. In a browser window with
+     no notch these resolve to zero. */
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+  --chrome-top: calc(var(--nav-h) + var(--safe-top));
+  --billboard-h: calc(800px * var(--s));
+  --nav-gap: calc(40px * var(--s));
+  --chip-gap: calc(14px * var(--s));
+  --button-gap: calc(22px * var(--s));
+  --hero-bottom: calc(100px * var(--s));
+  --panel-pad: calc(28px * var(--s));
+  /* The first rail is pulled up under the billboard so the home screen reads
+     as one stage, not two stacked pages. */
+  --hero-pull: calc(-60px * var(--s));
+  --mobile-gutter: calc(18px * var(--s));
+
+  /* ---- type ---- */
+  --t-brand: calc(34px * var(--s));
+  --t-nav: calc(18px * var(--s));
+  --t-mark: calc(40px * var(--s));
+  --t-h1: calc(88px * var(--s));
+  --t-h2: calc(56px * var(--s));
+  --t-h3: calc(34px * var(--s));
+  --t-sub: calc(24px * var(--s));
+  --t-mat: calc(26px * var(--s));
+  --t-button: calc(26px * var(--s));
+  --t-chip: calc(20px * var(--s));
+  --t-row-title: calc(28px * var(--s));
+  --t-explore: calc(18px * var(--s));
+  --t-caption: calc(18px * var(--s));
+  --t-meta: calc(15px * var(--s));
+  --t-badge: calc(12px * var(--s));
+  --t-li: calc(22px * var(--s));
+  --t-li-meta: calc(20px * var(--s));
+  --t-readout: calc(20px * var(--s));
+  --t-field: calc(22px * var(--s));
+  --t-profile: calc(32px * var(--s));
+  --t-avatar: calc(64px * var(--s));
+  --t-key: calc(48px * var(--s));
+  --t-panel-title: calc(26px * var(--s));
+  --t-panel-row: calc(23px * var(--s));
+  --t-panel-note: calc(18px * var(--s));
+
+  --font: 'Scenix Sans', 'Helvetica Neue', Helvetica, Arial, 'Segoe UI', Roboto, system-ui, sans-serif;
+
+  /* ---- rounded corners ---- */
+  --r-badge: calc(8px * var(--s));
+  --r-card: calc(14px * var(--s));
+  --r-chip: calc(8px * var(--s));
+  --r-modal: calc(18px * var(--s));
+  --r-field: calc(12px * var(--s));
+  --r-panel: calc(18px * var(--s));
+  /* Buttons and the profile row are pills. 999px times a fractional scale is
+     still a pill - it just scales with everything else. */
+  --r-button: calc(999px * var(--s));
+  --r-avatar: calc(999px * var(--s));
+  --r-list: calc(14px * var(--s));
+  --r-key: calc(14px * var(--s));
+
+  /* ---- card geometry (tokenized; packs re-cut, never re-invent) ----
+     Default shelf shape is the poster (280x420); landscape stills (480x270)
+     are available to a row that asks for them. */
+  --card-w: calc(280px * var(--s));
+  --card-h: calc(420px * var(--s));
+  --card-land-w: calc(480px * var(--s));
+  --card-land-h: calc(270px * var(--s));
+
+  /* ---- focus geometry (durations live in motion.css) ---- */
+  --ring-w: calc(3px * var(--s));
+  --focus-scale: 1.055;
+  --focus-glow: calc(24px * var(--s));
+
+  /* ---- top-10 rank numeral (the numeral borrows the card's height) ---- */
+  --numeral-w: calc(200px * var(--s));
+  --numeral-h: calc(330px * var(--s));
+
+  /* ---- panels, modals, keys, avatars ---- */
+  --panel-w: calc(560px * var(--s));
+  --panel-row-h: calc(60px * var(--s));
+  --panel-row-gap: calc(10px * var(--s));
+  --modal-w: calc(620px * var(--s));
+  --settings-w: calc(1160px * var(--s));
+  --key-w: calc(128px * var(--s));
+  --key-h: calc(128px * var(--s));
+  --key-gap: calc(16px * var(--s));
+  --avatar: calc(280px * var(--s));
+  --avatar-sm: calc(64px * var(--s));
+}
+
+/* ---- tablet compress: the wide gutter stops being wide before the phone
+        pass takes over (breakpoints per .impeccable/design.json) ---- */
+@media (max-width: 1100px) {
+  :root {
+    --gutter: calc(44px * var(--s));
+    --nav-gap: calc(24px * var(--s));
+  }
+}
+
+/* ---- phone pass: a phone is not a small television. Narrow screens keep a
+        readable scale (the bootstrap floors --s) and the shell re-cuts the
+        two-pane shapes; card and gutter tokens re-measure here. ---- */
+@media (max-width: 760px) {
+  :root {
+    --gutter: var(--mobile-gutter);
+    --card-w: calc(190px * var(--s));
+    --card-h: calc(285px * var(--s));
+    --billboard-h: calc(560px * var(--s));
+    --panel-w: calc(100vw - var(--gutter) * 2);
+    --modal-w: calc(100vw - var(--gutter) * 2);
+    --hero-pull: calc(-28px * var(--s));
+  }
+}
+
+/* ---- base layer: element defaults every surface inherits ---- */
+*, *::before, *::after { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--font);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+body { overflow: hidden; }
+
+/* No zoom feature on web or mobile: the surfaces ship at their measured sizes
+   (PRODUCT.md brand promise). Pinch-zoom stays off; text stays selectable. */

@@ -1,0 +1,682 @@
+/* ==========================================================================
+   packages/shell-web/shell.css - the shell's own surface: chrome (nav, hub
+   badge), and the five screens composed from design-kit components. Every
+   length, colour and radius here is a var(--token); this file introduces no
+   raw values of its own. Screen layout lives here; component internals live
+   in design-kit/components.css; motion lives in design-kit/motion.css.
+   ========================================================================== */
+
+/* ---- chrome: the fixed bar over the stage ---- */
+.sc-nav {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 200;
+  height: var(--chrome-top);
+  padding-top: var(--safe-top);
+  padding-inline: var(--gutter);
+  display: flex;
+  align-items: center;
+  gap: var(--nav-gap);
+  background: linear-gradient(to bottom, var(--modal-scrim), transparent);
+}
+
+.sc-nav__brand {
+  font-size: var(--t-brand);
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: var(--ink);
+  background: none;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+  font-family: inherit;
+}
+
+/* W7 (V2-KNOWN-ISSUES): the wordmark exists exactly once, in the nav; the hero
+   never repeats it. Below the tablet step it collapses to the mark alone. */
+.sc-nav__mark { display: none; }
+@media (max-width: 1100px) {
+  .sc-nav__word { display: none; }
+  .sc-nav__mark { display: inline; }
+}
+
+.sc-nav__links {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: var(--nav-gap);
+}
+
+.sc-nav__link {
+  font-size: var(--t-nav);
+  font-weight: 500;
+  color: var(--ink2);
+  text-decoration: none;
+  background: none;
+  border: none;
+  padding: calc(6px * var(--s)) calc(4px * var(--s));
+  cursor: pointer;
+  font-family: inherit;
+}
+
+.sc-nav__link:hover { color: var(--ink); }
+.sc-nav__link[data-active='1'] { color: var(--ink); }
+
+.sc-hub-badge {
+  font-size: var(--t-badge);
+  font-weight: 500;
+  color: var(--ink3);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r-badge);
+  padding: calc(6px * var(--s)) calc(12px * var(--s));
+  white-space: nowrap;
+}
+
+.sc-hub-badge[hidden] { display: none; }
+
+/* ---- the screen well ---- */
+.sc-main {
+  height: 100%;
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+
+/* Scroll affordance: the fold fades content out instead of slicing a rail in
+   half, so a half-visible row always reads as "more below", never as crop. */
+.sc-main::after {
+  content: '';
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: calc(72px * var(--s));
+  background: linear-gradient(to top, var(--bg) 18%, rgba(0, 0, 0, 0));
+  pointer-events: none;
+  z-index: 6;
+}
+
+.sc-screen {
+  padding: 0 var(--gutter) calc(var(--gutter) * 1.4);
+  animation:
+    sc-screen-fade var(--screen-ms) linear,
+    sc-screen-slide var(--motion-slow) var(--ease-arrive);
+}
+
+/* ---- home: billboard stage, then rails pulled up under it ---- */
+.sc-billboard {
+  position: relative;
+  height: var(--billboard-h);
+  margin: 0 calc(var(--gutter) * -1);
+  overflow: hidden;
+}
+
+.sc-billboard__art {
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(120% 90% at 78% 18%, hsl(var(--hue-a, 222) 72% 46% / 0.85), transparent 62%),
+    radial-gradient(110% 80% at 22% 78%, hsl(var(--hue-b, 262) 68% 34% / 0.8), transparent 58%),
+    linear-gradient(160deg, var(--surface2), var(--bg) 70%);
+  animation: sc-settle var(--motion-focal) var(--ease-arrive) both;
+  transform-origin: 60% 40%;
+}
+
+.sc-billboard__veil {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(to top, var(--bg) 4%, transparent 52%);
+  pointer-events: none;
+}
+
+.sc-billboard__copy {
+  position: absolute;
+  left: var(--gutter);
+  right: var(--gutter);
+  bottom: var(--hero-bottom);
+  max-width: var(--modal-w);
+  display: flex;
+  flex-direction: column;
+  gap: var(--caption-gap);
+}
+
+.sc-billboard__mask { overflow: hidden; }
+
+.sc-billboard__title {
+  margin: 0;
+  font-size: var(--t-h1);
+  font-weight: 700;
+  line-height: 1.02;
+  color: var(--ink);
+  animation: sc-mask-reveal var(--motion-focal) var(--ease-arrive) both;
+  animation-delay: var(--delay-children);
+}
+
+.sc-billboard__meta {
+  display: flex;
+  align-items: center;
+  gap: var(--chip-gap);
+  flex-wrap: wrap;
+  font-size: var(--t-meta);
+  color: var(--ink2);
+}
+
+.sc-billboard__match { color: var(--match); font-weight: 700; }
+
+.sc-billboard__rating {
+  border: 1px solid var(--mat-border);
+  border-radius: var(--r-badge);
+  padding: calc(2px * var(--s)) calc(8px * var(--s));
+  font-size: var(--t-badge);
+  color: var(--ink1);
+}
+
+.sc-billboard__actions {
+  display: flex;
+  gap: var(--button-gap);
+  margin-top: calc(8px * var(--s));
+}
+
+.sc-rails {
+  position: relative;
+  z-index: 2;
+  margin-top: var(--hero-pull);
+  display: flex;
+  flex-direction: column;
+  gap: var(--row-gap);
+}
+
+/* ---- profile gate: the privacy seam, rendered before any history ---- */
+.sc-gate {
+  /* The nav is fixed, so the gate starts at y=0; pulling it down by the chrome
+     height and capping its height to the visible well centers the question in
+     the space the viewer actually sees, and the :has rule keeps the screen from
+     growing a pointless scrollbar. */
+  margin-top: var(--chrome-top);
+  min-height: calc(100vh - var(--chrome-top));
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--gap);
+  text-align: center;
+}
+
+.sc-screen:has(> .sc-gate) { padding-bottom: 0; }
+
+.sc-gate__title {
+  margin: 0;
+  font-size: var(--t-h2);
+  font-weight: 700;
+}
+
+.sc-gate__note {
+  margin: 0;
+  font-size: var(--t-meta);
+  color: var(--ink3);
+  max-width: var(--panel-w);
+}
+
+.sc-gate__row {
+  display: flex;
+  gap: calc(var(--gutter) * 0.5);
+  flex-wrap: wrap;
+  justify-content: center;
+  margin-top: var(--caption-gap);
+}
+
+.sc-profile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: calc(10px * var(--s));
+  background: none;
+  border: none;
+  padding: calc(12px * var(--s));
+  cursor: pointer;
+  font-family: inherit;
+  color: var(--ink2);
+}
+
+.sc-profile__avatar {
+  width: var(--avatar-sm);
+  height: var(--avatar-sm);
+  border-radius: var(--r-avatar);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: var(--t-avatar);
+  font-weight: 700;
+  color: var(--on-brand);
+  background: var(--chip-bg);
+  border: calc(2px * var(--s)) solid transparent;
+}
+
+.sc-profile__name { font-size: var(--t-li); color: var(--ink1); }
+.sc-profile__kids { font-size: var(--t-badge); color: var(--kids); }
+
+/* ---- detail: the morph hero, honest facts, streams ---- */
+/* The hero paints its own poster stage from the item's hue facts, so a deep
+   link or a failed morph still lands on art, never on an empty dark band.
+   When a morph is pending the migrated card nodes cover this fallback. */
+.sc-detail__hero {
+  position: relative;
+  height: calc(var(--billboard-h) * 0.62);
+  margin: 0 calc(var(--gutter) * -1) var(--gap);
+  overflow: hidden;
+  background:
+    radial-gradient(130% 90% at 16% -6%, rgba(255, 255, 255, .30), rgba(255, 255, 255, 0) 52%),
+    radial-gradient(90% 70% at 88% 108%, rgba(255, 255, 255, .10), rgba(255, 255, 255, 0) 55%),
+    linear-gradient(168deg, hsl(var(--hue-a) 64% 40%) 0%, hsl(var(--hue-b) 70% 16%) 82%);
+}
+
+.sc-detail__hero::after {
+  content: '';
+  position: absolute;
+  inset: auto 0 0 0;
+  height: 52%;
+  background: linear-gradient(to top, rgba(0, 0, 0, .66), rgba(0, 0, 0, 0));
+  pointer-events: none;
+}
+
+.sc-detail__hero-title {
+  position: absolute;
+  left: var(--gutter);
+  right: var(--gutter);
+  bottom: var(--panel-pad);
+  margin: 0;
+  font-size: var(--t-h2);
+  font-weight: 700;
+  color: var(--ink);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, .6);
+  z-index: 2;
+}
+
+/* the migrated card nodes fill the hero; the component's small-title styling
+   is overridden here so the same nodes read as the stage copy */
+.sc-detail__hero .sc-card__art {
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.sc-detail__hero .sc-card__title {
+  position: absolute;
+  left: var(--gutter);
+  right: var(--gutter);
+  bottom: var(--panel-pad);
+  top: auto;
+  font-size: var(--t-h2);
+  font-weight: 700;
+  color: var(--ink);
+  text-shadow: 0 calc(2px * var(--s)) calc(18px * var(--s)) var(--modal-scrim);
+}
+
+.sc-detail__cols {
+  display: flex;
+  gap: calc(var(--gutter) * 0.6);
+  align-items: flex-start;
+  flex-wrap: wrap;
+}
+
+.sc-detail__main {
+  flex: 2 1 calc(420px * var(--s));
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap);
+  min-width: 0;
+}
+
+.sc-detail__side {
+  flex: 1 1 calc(300px * var(--s));
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap);
+  min-width: 0;
+}
+
+.sc-detail__synopsis {
+  margin: 0;
+  font-size: var(--t-sub);
+  line-height: 1.45;
+  color: var(--ink1);
+}
+
+.sc-detail__meta {
+  display: flex;
+  gap: var(--chip-gap);
+  flex-wrap: wrap;
+  font-size: var(--t-meta);
+  color: var(--ink2);
+}
+
+.sc-detail__actions { display: flex; gap: var(--button-gap); flex-wrap: wrap; }
+
+/* source facts: the honest diagnostics panel (PRODUCT.md) */
+.sc-facts {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r-panel);
+  padding: var(--panel-pad);
+  display: flex;
+  flex-direction: column;
+  gap: var(--meta-gap);
+}
+
+.sc-facts__title {
+  margin: 0 0 calc(6px * var(--s));
+  font-size: var(--t-panel-title);
+  font-weight: 700;
+  color: var(--ink1);
+}
+
+.sc-facts__row {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--gap);
+  padding: calc(6px * var(--s)) 0;
+  border-bottom: 1px solid var(--line);
+  font-size: var(--t-panel-note);
+}
+
+.sc-facts__row:last-child { border-bottom: none; }
+.sc-facts__key { color: var(--ink3); }
+.sc-facts__val { color: var(--ink2); text-align: right; }
+
+/* streams and their audio[] facts */
+.sc-streams { display: flex; flex-direction: column; gap: calc(10px * var(--s)); }
+
+.sc-streams__title {
+  margin: 0;
+  font-size: var(--t-panel-title);
+  font-weight: 700;
+  color: var(--ink1);
+}
+
+.sc-stream {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r-list);
+  padding: calc(14px * var(--s)) var(--panel-pad);
+  display: flex;
+  flex-direction: column;
+  gap: var(--meta-gap);
+}
+
+.sc-stream__head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--gap);
+}
+
+.sc-stream__label { font-size: var(--t-li); font-weight: 500; color: var(--ink1); }
+
+.sc-stream__quality {
+  font-size: var(--t-badge);
+  color: var(--ink2);
+  background: var(--chip-bg);
+  border-radius: var(--r-badge);
+  padding: calc(3px * var(--s)) calc(9px * var(--s));
+}
+
+.sc-audio { display: flex; gap: calc(8px * var(--s)); flex-wrap: wrap; }
+
+.sc-audio__fact {
+  font-size: var(--t-badge);
+  color: var(--ink2);
+  background: var(--chip-bg);
+  border-radius: var(--r-badge);
+  padding: calc(4px * var(--s)) calc(10px * var(--s));
+}
+
+.sc-audio__fact[data-default='1'] { color: var(--match); }
+
+.sc-audio__note { font-size: var(--t-badge); color: var(--ink3); }
+
+/* ---- player: placeholder stage, honest state narration ---- */
+.sc-player__stage {
+  position: relative;
+  height: calc(100vh - var(--chrome-top));
+  margin: 0 calc(var(--gutter) * -1);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background:
+    radial-gradient(90% 70% at 50% 42%, hsl(var(--hue-a, 222) 60% 30% / 0.55), transparent 70%),
+    var(--bg);
+  overflow: hidden;
+}
+
+.sc-player__glyph {
+  font-size: var(--t-h1);
+  font-weight: 700;
+  color: var(--ink);
+  opacity: 0.9;
+  letter-spacing: 0.04em;
+}
+
+.sc-player__state {
+  position: absolute;
+  left: 50%;
+  bottom: calc(var(--hero-bottom) * 0.9);
+  transform: translateX(-50%);
+  font-size: var(--t-readout);
+  color: var(--ink1);
+  background: var(--panel-scrim);
+  border: 1px solid var(--line);
+  border-radius: var(--r-button);
+  padding: calc(10px * var(--s)) calc(20px * var(--s));
+  max-width: min(var(--modal-w), 86vw);
+  text-align: center;
+}
+
+.sc-player__state[data-pulse='1'] { animation: sc-state-pulse 1.6s ease-in-out infinite; }
+
+.sc-player__controls {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--chip-gap);
+  flex-wrap: wrap;
+  padding: var(--gap) var(--gutter);
+  background: linear-gradient(to top, var(--bg), transparent);
+  animation: sc-controls-in var(--motion-med) var(--ease-arrive) both;
+}
+
+.sc-player__note {
+  margin-left: auto;
+  font-size: var(--t-badge);
+  color: var(--ink3);
+}
+
+/* W5: the stall tally rides inside the state chip, never replaces the
+   status line, and hides itself after 7 seconds (the runbook's rule). */
+.sc-player__tally {
+  display: inline-flex;
+  gap: calc(6px * var(--s));
+  margin-left: calc(14px * var(--s));
+  color: var(--warn);
+}
+.sc-player__tally[hidden] { display: none; }
+.sc-player__tally b { font-weight: 700; color: var(--ink1); }
+
+.sc-select {
+  appearance: none;
+  background: var(--surface2);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: var(--r-field);
+  padding: calc(9px * var(--s)) calc(14px * var(--s));
+  font-size: var(--t-meta);
+  font-family: inherit;
+  cursor: pointer;
+}
+
+/* ---- search ---- */
+.sc-search__field {
+  width: min(var(--modal-w), 100%);
+  margin: var(--gap) 0 var(--row-gap);
+}
+
+.sc-search__input {
+  width: 100%;
+  background: var(--surface2);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: var(--r-field);
+  padding: calc(14px * var(--s)) calc(18px * var(--s));
+  font-size: var(--t-field);
+  font-family: inherit;
+}
+
+.sc-search__input::placeholder { color: var(--ink3); }
+
+.sc-search__note {
+  margin: 0 0 var(--gap);
+  font-size: var(--t-panel-note);
+  color: var(--ink3);
+  max-width: var(--panel-w);
+}
+
+.sc-search__grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(var(--card-w), 1fr));
+  gap: var(--gap);
+}
+
+.sc-empty {
+  padding: calc(48px * var(--s)) 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--meta-gap);
+}
+
+.sc-empty__title { margin: 0; font-size: var(--t-sub); font-weight: 500; color: var(--ink1); }
+.sc-empty__note { margin: 0; font-size: var(--t-meta); color: var(--ink3); max-width: var(--panel-w); }
+
+/* ---- settings ---- */
+/* Two deliberate columns: identity and theme on the left, operations and
+   diagnostics on the right. One column of cards beside dead space is not a
+   layout; the phone pass collapses back to a single column. */
+.sc-settings {
+  max-width: var(--settings-w);
+  display: grid;
+  grid-template-columns: minmax(0, 1.08fr) minmax(0, .92fr);
+  gap: var(--row-gap) var(--gap);
+  align-items: start;
+  padding-top: var(--gap);
+}
+
+.sc-settings__title { grid-column: 1 / -1; margin: 0; font-size: var(--t-h3); font-weight: 700; }
+
+.sc-settings__col {
+  display: flex;
+  flex-direction: column;
+  gap: var(--row-gap);
+  min-width: 0;
+}
+
+.sc-settings__section {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r-panel);
+  padding: var(--panel-pad);
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap);
+}
+
+.sc-settings__head {
+  margin: 0;
+  font-size: var(--t-panel-title);
+  font-weight: 700;
+  color: var(--ink1);
+}
+
+.sc-settings__note { margin: 0; font-size: var(--t-panel-note); color: var(--ink3); }
+
+.sc-theme-row {
+  display: flex;
+  align-items: center;
+  gap: var(--gap);
+  width: 100%;
+  text-align: left;
+  padding: calc(12px * var(--s)) calc(14px * var(--s));
+  border-radius: var(--r-list);
+  border: 1px solid transparent;
+  background: none;
+  cursor: pointer;
+  font-family: inherit;
+  color: var(--ink1);
+}
+
+.sc-theme-row:hover { background: var(--surface2); }
+
+.sc-theme-row[data-active='1'] {
+  border-color: var(--mat-border);
+  background: var(--surface2);
+}
+
+.sc-theme-row__dot {
+  width: calc(18px * var(--s));
+  height: calc(18px * var(--s));
+  border-radius: var(--r-avatar);
+  flex: none;
+}
+
+.sc-theme-row__name { font-size: var(--t-li); font-weight: 500; }
+.sc-theme-row__pack { font-size: var(--t-meta); color: var(--ink3); margin-left: auto; }
+
+/* addon config form, rendered from the manifest */
+.sc-field { display: flex; flex-direction: column; gap: calc(6px * var(--s)); }
+
+.sc-field__label { font-size: var(--t-meta); font-weight: 500; color: var(--ink2); }
+
+.sc-field__input,
+.sc-field__select {
+  width: 100%;
+  background: var(--surface2);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: var(--r-field);
+  padding: calc(10px * var(--s)) calc(14px * var(--s));
+  font-size: var(--t-field);
+  font-family: inherit;
+}
+
+.sc-field__check { display: flex; align-items: center; gap: calc(10px * var(--s)); }
+.sc-field__check input { width: calc(18px * var(--s)); height: calc(18px * var(--s)); accent-color: var(--brand); }
+
+.sc-field__hint { font-size: var(--t-badge); color: var(--ink3); }
+
+.sc-settings__row { display: flex; gap: var(--button-gap); flex-wrap: wrap; align-items: center; }
+
+/* ---- phone pass for the shell ---- */
+@media (max-width: 760px) {
+  .sc-nav { gap: calc(14px * var(--s)); }
+  .sc-nav__brand { font-size: var(--t-h3); }
+  .sc-billboard__title { font-size: var(--t-h2); }
+  .sc-detail__hero { height: auto; min-height: calc(var(--billboard-h) * 0.62); }
+  .sc-detail__hero-title, .sc-detail__hero .sc-card__title { font-size: var(--t-h3); }
+  .sc-player__state { bottom: calc(var(--gap) * 5); }
+  /* the gate asks one question; it does not shout it in billboard type */
+  .sc-gate__title { font-size: var(--t-h3); }
+  /* the badge collapses to a dot with its sentence in the title tooltip */
+  .sc-hub-badge {
+    font-size: 0;
+    width: calc(10px * var(--s));
+    height: calc(10px * var(--s));
+    padding: 0;
+    border: none;
+    border-radius: var(--r-button);
+    background: var(--ink3);
+    color: transparent;
+  }
+  /* one column: a phone stacks, it never shrinks into two strands */
+  .sc-settings { grid-template-columns: 1fr; }
+}

@@ -1,0 +1,227 @@
+/* ==========================================================================
+   packages/design-kit/focus.js - ONE focus manager for pointer, keyboard and
+   D-pad. SSOT rule: focus logic lives only here. Screens never implement
+   their own arrow handling; the manager owns the ring element, the spatial
+   search and the rail scroll-into-view.
+
+   The ring is a single fixed element (.sc-focus-ring, styled in motion.css)
+   that glides between targets at --row-scroll-ms. Keyboard arrows, Tab order
+   and pointer hover all feed the same ring, so the three input devices read
+   as one system. D-pad keys arrive as arrow keys from the TV shell, so the
+   same handler covers them.
+   ========================================================================== */
+
+const FOCUSABLE = [
+  'a[href]',
+  'button:not([disabled])',
+  'input:not([disabled])',
+  'select:not([disabled])',
+  'textarea:not([disabled])',
+  '[tabindex]:not([tabindex="-1"])',
+  'sc-card[tabindex]',
+].join(',');
+
+let ring = null;
+let current = null;
+let installed = false;
+
+function ensureRing() {
+  if (ring && ring.isConnected) return ring;
+  ring = document.createElement('div');
+  ring.className = 'sc-focus-ring';
+  ring.setAttribute('aria-hidden', 'true');
+  ring.dataset.on = '0';
+  document.body.append(ring);
+  return ring;
+}
+
+function rectOf(el) {
+  const r = el.getBoundingClientRect();
+  // Round to whole pixels: sub-pixel ring positions shimmer on some panels.
+  return { x: Math.round(r.left), y: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height) };
+}
+
+function ringRadius(el) {
+  const cs = getComputedStyle(el);
+  return cs.borderRadius || '0px';
+}
+
+/** Move the ring onto an element. Pass null to hide it. */
+export function ringTo(el) {
+  const r = ensureRing();
+  if (!el || !el.isConnected) {
+    r.dataset.on = '0';
+    current = null;
+    return;
+  }
+  const rect = rectOf(el);
+  const pad = Math.max(2, Math.round(rect.w * 0.012));
+  r.style.left = `${rect.x - pad}px`;
+  r.style.top = `${rect.y - pad}px`;
+  r.style.width = `${rect.w + pad * 2}px`;
+  r.style.height = `${rect.h + pad * 2}px`;
+  r.style.borderRadius = ringRadius(el);
+  r.dataset.on = '1';
+  current = el;
+}
+
+export function focused() {
+  return current;
+}
+
+function visibleFocusables(root = document) {
+  return [...root.querySelectorAll(FOCUSABLE)].filter((el) => {
+    if (!el.isConnected) return false;
+    const r = el.getBoundingClientRect();
+    if (r.width === 0 && r.height === 0) return false;
+    const cs = getComputedStyle(el);
+    return cs.visibility !== 'hidden' && cs.display !== 'none';
+  });
+}
+
+/* ---- spatial search: nearest focusable in a direction ---- */
+function nearest(from, dir) {
+  const a = rectOf(from);
+  const ac = { x: a.x + a.w / 2, y: a.y + a.h / 2 };
+  let best = null;
+  let bestScore = Infinity;
+  for (const el of visibleFocusables()) {
+    if (el === from) continue;
+    const b = rectOf(el);
+    const bc = { x: b.x + b.w / 2, y: b.y + b.h / 2 };
+    const dx = bc.x - ac.x;
+    const dy = bc.y - ac.y;
+    // The direction quadrant must contain the target, with a tolerance so a
+    // slightly-off-centre neighbour still counts as "in that direction".
+    let forward;
+    if (dir === 'left') forward = dx < -8;
+    else if (dir === 'right') forward = dx > 8;
+    else if (dir === 'up') forward = dy < -8;
+    else forward = dy > 8;
+    if (!forward) continue;
+    // Cross-axis distance is weighted so the search prefers alignment.
+    const primary = dir === 'left' || dir === 'right' ? Math.abs(dx) : Math.abs(dy);
+    const cross = dir === 'left' || dir === 'right' ? Math.abs(dy) : Math.abs(dx);
+    const score = primary + cross * 2.2;
+    if (score < bestScore) {
+      bestScore = score;
+      best = el;
+    }
+  }
+  return best;
+}
+
+function railOf(el) {
+  return el.closest('sc-rail');
+}
+
+function focusAndGlide(el, { scrollRail = true } = {}) {
+  if (!el) return;
+  if (document.activeElement !== el) {
+    // focus({preventScroll}) keeps the browser from double-scrolling; the
+    // manager does its own rail scroll with the motion budget in mind.
+    el.focus({ preventScroll: true });
+  }
+  ringTo(el);
+  if (scrollRail) {
+    const rail = railOf(el);
+    if (rail) {
+      const track = rail.querySelector('.sc-rail__track');
+      if (track) {
+        const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+        el.scrollIntoView({
+          block: 'nearest',
+          inline: 'nearest',
+          behavior: reduce ? 'auto' : 'smooth',
+        });
+      }
+    }
+  }
+}
+
+function onKeyDown(e) {
+  const dirs = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down' };
+  const dir = dirs[e.key];
+  if (!dir) return;
+  const from = current && current.isConnected ? current : document.activeElement;
+  if (!from || from === document.body) {
+    // Nothing focused yet: enter at the first focusable.
+    const first = visibleFocusables()[0];
+    if (first) {
+      e.preventDefault();
+      focusAndGlide(first);
+    }
+    return;
+  }
+  // Within a rail, left/right stay in the rail; up/down leave it.
+  const inRail = railOf(from);
+  if (inRail && (dir === 'left' || dir === 'right')) {
+    const cards = [...inRail.querySelectorAll('sc-card')];
+    const i = cards.indexOf(from);
+    const next = cards[i + (dir === 'right' ? 1 : -1)];
+    if (next) {
+      e.preventDefault();
+      focusAndGlide(next);
+      return;
+    }
+    // Edge of the rail: fall through to spatial search.
+  }
+  const target = nearest(from, dir);
+  if (target) {
+    e.preventDefault();
+    focusAndGlide(target, { scrollRail: !inRail });
+  }
+}
+
+function onPointerOver(e) {
+  // Pointer hover rings the target only on fine pointers; a touch screen has
+  // no hover, and ringing on tap would fight the click.
+  if (!matchMedia('(hover: hover) and (pointer: fine)').matches) return;
+  const el = e.target instanceof Element ? e.target.closest(FOCUSABLE) : null;
+  if (el && el.isConnected) ringTo(el);
+}
+
+function onPointerOut(e) {
+  if (!matchMedia('(hover: hover) and (pointer: fine)').matches) return;
+  const el = e.target instanceof Element ? e.target.closest(FOCUSABLE) : null;
+  if (!el) return;
+  const to = e.relatedTarget;
+  if (to instanceof Element && to.closest(FOCUSABLE) === el) return;
+  // Leaving to nothing: keep the last ring until something else takes it,
+  // matching the television behaviour where the ring rests on the last card.
+  if (!to || !(to instanceof Element && to.closest(FOCUSABLE))) ringTo(null);
+}
+
+function onFocusIn(e) {
+  const el = e.target instanceof Element ? e.target.closest(FOCUSABLE) : null;
+  if (el) ringTo(el);
+}
+
+/** Install the manager on the document. Idempotent. */
+export function installFocus() {
+  if (installed) return { ringTo, focused };
+  installed = true;
+  ensureRing();
+  document.addEventListener('keydown', onKeyDown);
+  document.addEventListener('focusin', onFocusIn);
+  document.addEventListener('pointerover', onPointerOver, { passive: true });
+  document.addEventListener('pointerout', onPointerOut, { passive: true });
+  // Keep the ring glued to its target across layout changes (rail scrolls,
+  // screen swaps, pack repaints). rAF-throttled so a scroll storm stays cheap.
+  let queued = false;
+  const resync = () => {
+    queued = false;
+    if (current && current.isConnected) ringTo(current);
+    else ringTo(null);
+  };
+  const queue = () => {
+    if (queued) return;
+    queued = true;
+    requestAnimationFrame(resync);
+  };
+  window.addEventListener('scroll', queue, true);
+  window.addEventListener('resize', queue);
+  return { ringTo, focused };
+}
+
+export default { installFocus, ringTo, focused };

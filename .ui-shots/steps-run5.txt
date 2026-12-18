@@ -1,0 +1,7 @@
+# run 5: U2 hub badge with hub pointed nowhere (?hub=off skips the probe)
+wait:2500
+eval:document.querySelector('.sc-profile[data-profile="p-aarav"]').click()
+wait:1300
+shot:.ui-shots/r116-v2-nohub.png
+eval:document.querySelector('.sc-hub-badge').textContent
+eval:document.querySelector('.sc-hub-badge').hidden

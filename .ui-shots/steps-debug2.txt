@@ -1,0 +1,6 @@
+# debug2: click:js vs eval: with the same expression
+wait:2500
+eval:document.querySelector('.sc-profile[data-profile="p-aarav"]').click()
+wait:1400
+click:js:(() => { const cards = [...document.querySelectorAll('sc-card')]; const c = cards.find(el => { const r = el.getBoundingClientRect(); return r.top > 100 && r.bottom < innerHeight - 20 && r.width > 0; }) || cards[0]; const r = c.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()
+eval:(() => { const cards = [...document.querySelectorAll('sc-card')]; const c = cards.find(el => { const r = el.getBoundingClientRect(); return r.top > 100 && r.bottom < innerHeight - 20 && r.width > 0; }) || cards[0]; const r = c.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()

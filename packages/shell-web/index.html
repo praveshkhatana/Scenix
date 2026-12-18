@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Scenix v2</title>
+  <link rel="stylesheet" href="../design-kit/tokens.css">
+  <link rel="stylesheet" href="../design-kit/motion.css">
+  <link rel="stylesheet" href="../design-kit/components.css">
+  <link rel="stylesheet" href="shell.css">
+</head>
+<body>
+  <div id="sc-root"></div>
+  <!-- Persistent layer the focal morph moves captured nodes through; it never
+       holds content of its own, so route changes cannot orphan a node here. -->
+  <div id="morph-layer" aria-hidden="true"></div>
+  <script src="../design-kit/vendor/gsap.min.js"></script>
+  <script src="../design-kit/vendor/Flip.min.js"></script>
+  <script type="module" src="app.js"></script>
+</body>
+</html>

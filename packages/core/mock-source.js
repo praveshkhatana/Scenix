@@ -1,0 +1,381 @@
+/* ==========================================================================
+   packages/core/mock-source.js - the mock content source. One module owns
+   every mock fact: the 24 library items, the three home rails, the streams
+   with their audio[] facts, the profiles and their watch progress, the
+   addon manifest, and the honest player state machine. Screens and sdk read
+   from here; nothing else invents data.
+
+   Everything here is deterministic: the same id always yields the same item,
+   the same poster hues and the same streams, so proof shots are reproducible.
+   ========================================================================== */
+
+/* ---- helpers ---- */
+
+function audioTrack(lang, channels, label, isDefault) {
+  return { lang, channels, label, isDefault };
+}
+
+/** Two to three honest mock streams; exactly one audio track is default. */
+function makeStreams(id, with51 = false) {
+  const base = [
+    {
+      id: `${id}-fhd`,
+      label: '1080p - mock',
+      quality: 'fhd',
+      video: { codec: 'h264 (mock)', resolution: '1920x1080', bitrateKbps: 4800 },
+      audio: [
+        audioTrack('en', 'stereo', 'English - Stereo', true),
+        audioTrack('hi', 'stereo', 'Hindi - Stereo', false),
+      ],
+    },
+    {
+      id: `${id}-hd`,
+      label: '720p - mock',
+      quality: 'hd',
+      video: { codec: 'h264 (mock)', resolution: '1280x720', bitrateKbps: 2200 },
+      audio: [
+        audioTrack('en', 'stereo', 'English - Stereo', true),
+        audioTrack('hi', 'stereo', 'Hindi - Stereo', false),
+      ],
+    },
+  ];
+  if (with51) {
+    base.push({
+      id: `${id}-51`,
+      label: '1080p 5.1 - mock',
+      quality: 'fhd',
+      video: { codec: 'h264 (mock)', resolution: '1920x1080', bitrateKbps: 6200 },
+      audio: [
+        audioTrack('en', '5.1', 'English - 5.1', true),
+        audioTrack('hi', 'stereo', 'Hindi - Stereo', false),
+      ],
+    });
+  }
+  return base;
+}
+
+function item(id, title, year, kind, genres, match, durationMin, rating, hueA, hueB, synopsis, with51 = false) {
+  return {
+    id,
+    title,
+    year,
+    kind,
+    synopsis,
+    genres,
+    match,
+    durationMin,
+    rating,
+    posterSpec: { hueA, hueB, title },
+    streams: makeStreams(id, with51),
+    progress: null,
+  };
+}
+
+/* ---- the library: 24 items, rails take disjoint slices ---- */
+
+const LIBRARY = [
+  /* continue rail (1-6) */
+  item('t01', 'Night Signal', 2024, 'series', ['thriller', 'mystery'], 96, 52, 'UA', 222, 262, 'A night-shift radio operator starts receiving broadcasts from a station that closed decades ago.', true),
+  item('t02', 'The Long Commute', 2023, 'movie', ['drama'], 91, 118, 'UA', 205, 240, 'Two strangers share the last train of the year and decide to rewrite the ending together.'),
+  item('t03', 'Paper Lanterns', 2022, 'doc', ['culture'], 88, 74, 'U', 32, 18, 'The last makers of a hundred-year-old lantern craft carry it into a digital age.'),
+  item('t04', 'Static Garden', 2024, 'series', ['sci-fi'], 93, 48, 'UA', 150, 190, 'A botanist discovers the city parks are broadcasting a signal only plants can hear.', true),
+  item('t05', 'Off Season', 2021, 'movie', ['comedy', 'drama'], 84, 104, 'UA', 12, 40, 'A closure-happy resort keeper spends one last off-season proving the place still matters.'),
+  item('t06', 'Blue Hour Transit', 2023, 'doc', ['travel'], 87, 66, 'U', 210, 250, 'Six cities photographed in the twenty minutes between day and night.'),
+  /* trending rail (7-14) */
+  item('t07', 'Copper Sky', 2024, 'movie', ['action'], 90, 126, 'UA', 18, 34, 'A storm-chasing pilot grounds her fleet and finds the sky has started charging a debt.', true),
+  item('t08', 'The Quiet Frequency', 2023, 'series', ['drama'], 89, 44, 'UA', 262, 300, 'A sound engineer who is going deaf starts mixing films she can only feel.'),
+  item('t09', 'The Monsoon Ledger of Ports Half-Remembered', 2024, 'movie', ['crime'], 92, 132, 'A', 195, 225, 'A ledger clerk accidentally becomes the most wanted witness in the city.', true),
+  item('t10', 'Ironwood Pass', 2022, 'series', ['western'], 85, 50, 'UA', 28, 10, 'Two families bordering a mountain pass discover the border itself is moving.'),
+  item('t11', 'Half Light Hotel', 2023, 'doc', ['history'], 83, 58, 'U', 45, 70, 'The staff of a shuttered grand hotel recall the hundred guests who never checked out.'),
+  item('t12', "The Cartographer's Daughter", 2024, 'movie', ['adventure'], 94, 121, 'UA', 160, 200, 'An unfinished map leads two sisters across a country that keeps redrawing itself.', true),
+  item('t13', 'Signal Lost', 2021, 'series', ['thriller'], 86, 46, 'A', 340, 20, 'A deep-space relay station loses contact with Earth and starts inventing replacements.'),
+  item('t14', 'Glassharbor', 2023, 'movie', ['drama'], 88, 112, 'UA', 200, 170, 'A glassblowing family watches their harbor - and their craft - slowly freeze over.'),
+  /* top-10 rail (15-24) */
+  item('t15', 'Ember Court', 2024, 'series', ['fantasy'], 97, 55, 'UA', 8, 350, 'A court of fire-walkers holds its trial of the century - against itself.', true),
+  item('t16', 'The Last Projectionist', 2022, 'doc', ['culture'], 95, 81, 'U', 30, 55, 'The man who keeps a single-reel cinema alive in a city that streamed everything away.'),
+  item('t17', 'Salt and Static', 2023, 'movie', ['horror'], 92, 108, 'A', 210, 240, 'A coastal radio host takes a request from a listener who died the year before.'),
+  item('t18', 'Ninety Six Hours', 2024, 'series', ['thriller'], 96, 42, 'A', 355, 25, 'A strike deadline forces a hospital, a newsroom and a courtroom into one shared night.', true),
+  item('t19', 'The Understudy', 2021, 'movie', ['drama'], 89, 116, 'UA', 280, 320, 'An understudy finally gets the lead - three hours before the curtain is meant to fall.'),
+  item('t20', 'Windward', 2023, 'doc', ['nature'], 91, 69, 'U', 185, 215, 'Island sailors navigate by a sky map only they can read, and it is fading.'),
+  item('t21', 'Chalkline', 2024, 'series', ['mystery'], 94, 47, 'UA', 90, 120, 'A math teacher finds the same impossible equation chalked on doors across town.'),
+  item('t22', "The Ferryman's Clock", 2022, 'movie', ['mystery'], 90, 124, 'UA', 230, 260, 'A ferry that is always on time starts arriving eleven minutes early, then eleven minutes late.', true),
+  item('t23', 'Static Bloom', 2023, 'doc', ['science'], 88, 62, 'U', 130, 160, 'Researchers grow flowers in radio silence and discover what the silence was hiding.'),
+  item('t24', 'North of Nowhere', 2024, 'series', ['adventure'], 93, 49, 'UA', 200, 230, 'Four friends follow a deleted GPS track into a valley that is not on any map.', true),
+];
+
+const BY_ID = new Map(LIBRARY.map((it) => [it.id, it]));
+
+const RAILS = {
+  continue: { title: 'Continue watching', note: 'from your last session', ids: ['t01', 't02', 't03', 't04', 't05', 't06'] },
+  trending: { title: 'Trending now', note: 'mock popularity, honest labels', ids: ['t07', 't08', 't09', 't10', 't11', 't12', 't13', 't14'] },
+  top10: { title: 'Top 10 today', note: 'ranked by the mock chart', ids: ['t15', 't16', 't17', 't18', 't19', 't20', 't21', 't22', 't23', 't24'] },
+};
+
+/* ---- profiles: the privacy gate ----
+   Progress belongs to a profile. The shell shows the gate until a profile is
+   explicitly chosen; getContinue() then answers only for that profile, so a
+   profile switch can never surface the previous profile's history. */
+
+const PROFILES = [
+  { id: 'p-aarav', name: 'Aarav', swatch: '#8de2a0', kids: false },
+  { id: 'p-isha', name: 'Isha', swatch: '#7aa7ff', kids: false },
+  { id: 'p-ruhi', name: 'Ruhi', swatch: '#ffd60a', kids: true },
+];
+
+/** Each profile carries its own mid-watch facts; ids are disjoint on purpose. */
+const PROFILE_PROGRESS = {
+  'p-aarav': {
+    t01: { positionSec: 1560, durationSec: 3120 },
+    t04: { positionSec: 900, durationSec: 2880 },
+    t09: { positionSec: 3300, durationSec: 7920 },
+  },
+  'p-isha': {
+    t02: { positionSec: 2400, durationSec: 7080 },
+    t12: { positionSec: 1800, durationSec: 7260 },
+    t17: { positionSec: 600, durationSec: 6480 },
+  },
+  'p-ruhi': {
+    t03: { positionSec: 1200, durationSec: 4440 },
+    t06: { positionSec: 2100, durationSec: 3960 },
+    t20: { positionSec: 480, durationSec: 4140 },
+  },
+};
+
+/* ---- the addon manifest: config schema with all four field types ---- */
+
+export const ADDON_MANIFEST = {
+  id: 'scenix-mock-addon',
+  name: 'Mock Source Addon',
+  version: '1.0.0',
+  description: 'Stand-in for a real source addon. Its config form is rendered by the settings screen from this manifest.',
+  config: [
+    { key: 'apiBase', type: 'text', label: 'API base', default: 'http://127.0.0.1:8902/mock', hint: 'Where the addon would fetch from. Mock mode ignores it.' },
+    { key: 'maxResults', type: 'number', label: 'Max results', default: 24, min: 1, max: 100, hint: 'How many titles one catalog call may return.' },
+    { key: 'includeAdult', type: 'checkbox', label: 'Include adult titles', default: false, hint: 'Checked means include; unchecked means the key is absent from the saved config.' },
+    { key: 'sortMode', type: 'select', label: 'Sort by', default: 'match', options: [
+      { value: 'match', label: 'Match score' },
+      { value: 'year', label: 'Year' },
+      { value: 'title', label: 'Title' },
+    ], hint: 'Default ordering for catalog results.' },
+  ],
+};
+
+/* ---- the honest player state machine ----
+   The player screen narrates what the mock source would do: buffer, play,
+   stall, heal, tally, end. The clock lives here so the screen only renders
+   states. W5/S4/T1 (V2-KNOWN-ISSUES): the runbook copy - the status words,
+   the heal string and the stall tally at 2 and 5 - is one fixture in this
+   module, never per-screen strings. */
+
+const STALL_NOTES_AT = [2, 5];
+
+/** mm:ss from seconds, the clock shape the runbook's heal string uses. */
+function clock(totalSec) {
+  const m = Math.floor(totalSec / 60);
+  const s = Math.max(0, Math.round(totalSec)) % 60;
+  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+}
+
+const PLAYER_SCRIPT = [
+  {
+    state: 'buffering', ms: 1800, status: 'Starting picture…', pulse: true,
+    note: 'The mock source is fetching the first segments. Nothing has been streamed yet.',
+  },
+  {
+    state: 'playing', ms: 2600, status: '', pulse: false,
+    note: 'Playing - 1080p mock stream, English stereo (default audio track).',
+  },
+  {
+    state: 'stall', ms: 2400, status: 'Buffering…', pulse: true,
+    note: 'Stall 1 - the mock source dropped a segment. Resuming from the last keyframe.',
+  },
+  {
+    state: 'healing', ms: 1500, status: `This copy stopped at ${clock(44)} - asking the hub for it again...`, pulse: true,
+    note: 'Self-heal: one silent heal per copy per film, at the position already reached.',
+  },
+  {
+    state: 'playing', ms: 2400, status: '', pulse: false,
+    note: 'Healed - the copy came back at the same position. Audio: English - Stereo (default).',
+  },
+  {
+    state: 'stall', ms: 2400, status: 'Buffering…', pulse: true, tally: 2,
+    note: 'Stall 2 - the tally speaks at the second and fifth stall and never replaces the status line.',
+  },
+  {
+    state: 'healing', ms: 1500, status: `This copy stopped at ${clock(88)} - asking the hub for it again...`, pulse: true,
+    note: 'Second heal, same rule: the position already reached, one silent attempt.',
+  },
+  {
+    state: 'playing', ms: 2600, status: '', pulse: false,
+    note: 'Playing again - 1080p mock stream, English stereo.',
+  },
+  {
+    state: 'ended', ms: 0, status: 'Finished', pulse: false,
+    note: 'End of the mock clip. Nothing real was streamed.',
+  },
+];
+
+/**
+ * @param {{onState?: (s: {state: string, status: string, pulse: boolean, tally: number | null,
+ *   tallyNote: string | null, tallyStrong: string | null, note: string, index: number, stallCount: number}) => void}} [opts]
+ */
+export function createPlayerSession(opts = {}) {
+  const onState = opts.onState || (() => {});
+  let index = -1;
+  let timer = 0;
+  let stopped = false;
+
+  const step = () => {
+    if (stopped) return;
+    index += 1;
+    if (index >= PLAYER_SCRIPT.length) return;
+    const beat = PLAYER_SCRIPT[index];
+    const stallCount = PLAYER_SCRIPT.slice(0, index + 1).filter((b) => b.state === 'stall').length;
+    const speaks = beat.tally != null && STALL_NOTES_AT.includes(beat.tally);
+    onState({
+      state: beat.state,
+      status: beat.status || '',
+      pulse: !!beat.pulse,
+      tally: beat.tally != null ? beat.tally : null,
+      tallyNote: speaks ? `This source has stalled ${beat.tally} times since play began` : null,
+      tallyStrong: speaks ? 'Quality lists the others' : null,
+      note: beat.note,
+      index,
+      stallCount,
+    });
+    if (beat.ms > 0) {
+      timer = setTimeout(step, beat.ms);
+    }
+  };
+
+  return {
+    start() {
+      stopped = false;
+      index = -1;
+      clearTimeout(timer);
+      step();
+    },
+    stop() {
+      stopped = true;
+      clearTimeout(timer);
+    },
+    get state() {
+      return index >= 0 ? PLAYER_SCRIPT[index].state : 'idle';
+    },
+  };
+}
+
+/* ---- the source port implementation ---- */
+
+function facts(sourceId, note) {
+  return {
+    sourceId,
+    region: 'mock-global',
+    fetchedAt: Date.now(),
+    note,
+  };
+}
+
+/**
+ * Build the SourcePort + CatalogPort + ProgressPort implementation over the
+ * fixture above. One call per shell boot; the returned object is what the
+ * registry stores for the "source" and "progress" slots.
+ */
+export function createMockSource() {
+  const sourceId = 'mock-source';
+
+  function withProgress(profileId, it) {
+    const p = PROFILE_PROGRESS[profileId] && PROFILE_PROGRESS[profileId][it.id];
+    if (!p) return { ...it, progress: null };
+    return { ...it, progress: Math.min(1, p.positionSec / p.durationSec) };
+  }
+
+  function railItems(railKey, profileId) {
+    const rail = RAILS[railKey];
+    // Continue watching is personal history: only the titles this profile has
+    // mid-watch facts for, so no switch can ever surface another profile's shelf.
+    const ids = railKey === 'continue' ? Object.keys(PROFILE_PROGRESS[profileId] || {}) : rail.ids;
+    return ids.map((id) => withProgress(profileId, BY_ID.get(id)));
+  }
+
+  return {
+    /* SourcePort */
+    getId: () => sourceId,
+
+    async getCatalog(opts = {}) {
+      if (opts.rail) {
+        return { items: railItems(opts.rail, opts.profileId || null), facts: facts(sourceId, `Rail "${opts.rail}" from the mock library.`) };
+      }
+      return {
+        rails: Object.keys(RAILS).map((key) => ({
+          key,
+          title: RAILS[key].title,
+          note: RAILS[key].note,
+          items: railItems(key, opts.profileId || null),
+        })),
+        facts: facts(sourceId, 'Three mock rails: continue, trending, top 10.'),
+      };
+    },
+
+    async getDetail(id) {
+      const it = BY_ID.get(id);
+      return it ? { ...it } : null;
+    },
+
+    async getStreams(id) {
+      const it = BY_ID.get(id);
+      return it ? it.streams.map((s) => ({ ...s })) : [];
+    },
+
+    async getContinue(profileId) {
+      if (!profileId) return [];
+      return railItems('continue', profileId);
+    },
+
+    async getProfiles() {
+      return PROFILES.map((p) => ({ ...p }));
+    },
+
+    /* CatalogPort */
+    async search(q) {
+      const needle = String(q || '').trim().toLowerCase();
+      if (!needle) return [];
+      return LIBRARY
+        .filter((it) =>
+          it.title.toLowerCase().includes(needle) ||
+          it.genres.some((g) => g.includes(needle)) ||
+          it.synopsis.toLowerCase().includes(needle))
+        .map((it) => ({ ...it }));
+    },
+
+    async searchFacts(q) {
+      const hits = await this.search(q);
+      return facts(sourceId, hits.length
+        ? `${hits.length} mock title${hits.length === 1 ? '' : 's'} match "${q}".`
+        : `No mock title matches "${q}". The empty state is honest, not an error.`);
+    },
+
+    /* ProgressPort */
+    async getProgress(profileId, id) {
+      const p = PROFILE_PROGRESS[profileId] && PROFILE_PROGRESS[profileId][id];
+      return p ? p.positionSec : null;
+    },
+
+    async setProgress() {
+      /* mock: progress is fixture data; writes are acknowledged, not stored */
+    },
+
+    /* Addon manifest facts (the settings screen renders the config form) */
+    getAddonManifest() {
+      return { ...ADDON_MANIFEST, config: ADDON_MANIFEST.config.map((c) => ({ ...c })) };
+    },
+
+    /* Catalog facts for the detail plane's honesty panel. */
+    getFacts() {
+      return facts(sourceId, 'Mock library - deterministic fixture, no network.');
+    },
+  };
+}
+
+export { RAILS, PROFILES, PLAYER_SCRIPT };
+export default createMockSource;

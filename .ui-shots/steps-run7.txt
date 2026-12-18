@@ -1,0 +1,12 @@
+# run 7: continue rail is per-profile now - Aarav shelf vs Isha shelf
+wait:2500
+eval:document.querySelector('.sc-profile[data-profile="p-aarav"]').click()
+wait:1200
+eval:(() => { const rail = document.querySelectorAll('sc-rail')[0]; return [...rail.querySelectorAll('sc-card')].map(c => c.querySelector('.sc-card__title').textContent); })()
+shot:.ui-shots/r116-v2-continue-aarav.png
+eval:window.location.reload()
+wait:2800
+eval:document.querySelector('.sc-profile[data-profile="p-isha"]').click()
+wait:1200
+eval:(() => { const rail = document.querySelectorAll('sc-rail')[0]; return [...rail.querySelectorAll('sc-card')].map(c => c.querySelector('.sc-card__title').textContent); })()
+shot:.ui-shots/r116-v2-continue-isha.png

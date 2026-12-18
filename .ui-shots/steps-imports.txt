@@ -1,0 +1,2 @@
+wait:1200
+eval:Promise.all(['../core/registry.js','../core/mock-source.js','../sdk/theme-sdk.js','../sdk/addon-sdk.js','./hub-port.js','./motion.js','../design-kit/index.js','./screens/home.js','./screens/search.js','./screens/detail.js','./screens/player.js','./screens/settings.js'].map(u=>import(u).then(()=>'ok:'+u,e=>'ERR:'+u+' :: '+(e&&e.message||e))))

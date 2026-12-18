@@ -1,0 +1,251 @@
+/* ==========================================================================
+   packages/shell-web/app.js - the thin bootstrap.
+
+   Owns exactly three things: the hash router, the DI container, and the
+   scale computation (ported from p81 hub/web/theme.js computeScale). Screens
+   compose facts from ports; this file never computes a fact of its own.
+   ========================================================================== */
+import { createRegistry } from '../core/registry.js';
+import { createMockSource } from '../core/mock-source.js';
+import { createThemeSdk } from '../sdk/theme-sdk.js';
+import { createAddonTransport, defaultConfig } from '../sdk/addon-sdk.js';
+import { createHubPort } from './hub-port.js';
+import * as motion from './motion.js';
+import { installFocus, pushToast } from '../design-kit/index.js';
+import { renderHome } from './screens/home.js';
+import { renderSearch } from './screens/search.js';
+import { renderDetail } from './screens/detail.js';
+import { renderPlayer } from './screens/player.js';
+import { renderSettings } from './screens/settings.js';
+
+/* The five theme packs, in settings order. scenix-ps5 is the default per
+   DESIGN.md. Packs repaint tokens; they never change geometry (U3). */
+const PACKS = [
+  { id: 'scenix-apple', url: '../sdk/themes/scenix-apple.json' },
+  { id: 'scenix-dark', url: '../sdk/themes/scenix-dark.json' },
+  { id: 'scenix-ember', url: '../sdk/themes/scenix-ember.json' },
+  { id: 'scenix-kids', url: '../sdk/themes/scenix-kids.json' },
+  { id: 'scenix-ps5', url: '../sdk/themes/scenix-ps5.json' },
+];
+const DEFAULT_PACK = 'scenix-ps5';
+
+/* ---- scale: the one place that turns the viewport into --s ----
+   Ported from p81 hub/web/theme.js computeScale. Phone tier (<=760px)
+   clamps 0.72..1 against a 700px reference; desktop fits 1920x1080 and
+   clamps 0.5..1.2. Packs never touch this. */
+function computeScale() {
+  const w = window.innerWidth;
+  const h = window.innerHeight;
+  if (w <= 760) return Math.min(1, Math.max(0.72, w / 700));
+  const fit = Math.min(w / 1920, h / 1080);
+  return Math.min(1.2, Math.max(0.5, fit));
+}
+
+function applyScale() {
+  document.documentElement.style.setProperty('--s', String(computeScale()));
+}
+
+/* Debounced promise factory: every call resolves with the last result after
+   `ms` of quiet. The search screen races tokens on top of it. */
+function debounce(fn, ms) {
+  let timer = 0;
+  return (...args) =>
+    new Promise((resolve) => {
+      clearTimeout(timer);
+      timer = setTimeout(() => resolve(fn(...args)), ms);
+    });
+}
+
+/* ---- hash router ---- */
+function parseHash() {
+  const raw = window.location.hash.replace(/^#\/?/, '');
+  const [name, ...rest] = raw.split('/');
+  if (!name || name === 'home') return { name: 'home', params: {} };
+  if (name === 'search') return { name: 'search', params: {} };
+  if (name === 'detail' && rest[0]) return { name: 'detail', params: { id: decodeURIComponent(rest[0]) } };
+  if (name === 'player' && rest[0]) return { name: 'player', params: { id: decodeURIComponent(rest[0]) } };
+  if (name === 'settings') return { name: 'settings', params: {} };
+  return { name: 'home', params: {} };
+}
+
+/* ---- chrome ---- */
+function buildNav(ctx) {
+  const nav = document.createElement('header');
+  nav.className = 'sc-nav';
+
+  /* W7: the wordmark lives here, exactly once. Below the tablet step the CSS
+     swaps the word for the mark alone - never two wordmarks on one screen. */
+  const brand = document.createElement('button');
+  brand.type = 'button';
+  brand.className = 'sc-nav__brand';
+  brand.setAttribute('aria-label', 'Scenix home');
+  const word = document.createElement('span');
+  word.className = 'sc-nav__word';
+  word.textContent = 'SCENIX';
+  const mark = document.createElement('span');
+  mark.className = 'sc-nav__mark';
+  mark.textContent = 'S';
+  brand.append(word, mark);
+  brand.addEventListener('click', () => ctx.navigate('#/home'));
+
+  const links = document.createElement('nav');
+  links.className = 'sc-nav__links';
+  links.setAttribute('aria-label', 'Primary');
+  for (const [href, label] of [
+    ['#/home', 'Home'],
+    ['#/search', 'Search'],
+    ['#/settings', 'Settings'],
+  ]) {
+    const a = document.createElement('a');
+    a.className = 'sc-nav__link';
+    a.href = href;
+    a.textContent = label;
+    links.append(a);
+  }
+
+  /* U2: the hub badge. Hidden until the probe answers; then it says plainly
+     whether hub benefits are on or the shell is standalone. */
+  const badge = document.createElement('span');
+  badge.className = 'sc-hub-badge';
+  badge.hidden = true;
+
+  nav.append(brand, links, badge);
+  return nav;
+}
+
+function errorScreen(err) {
+  const el = document.createElement('div');
+  el.className = 'sc-empty';
+  const t = document.createElement('p');
+  t.className = 'sc-empty__title';
+  t.textContent = 'This screen could not be composed';
+  const n = document.createElement('p');
+  n.className = 'sc-empty__note';
+  n.textContent = String((err && err.message) || err);
+  el.append(t, n);
+  return el;
+}
+
+/* ---- boot ---- */
+async function boot() {
+  motion.initMotion();
+  installFocus();
+
+  const registry = createRegistry();
+  const source = createMockSource();
+  const theme = createThemeSdk(PACKS);
+  const hub = createHubPort();
+  const addon = createAddonTransport({ source, config: defaultConfig(source.getAddonManifest()) });
+
+  registry.register('mock-source', ['source', 'catalog', 'progress', 'themes'], () => source);
+
+  const ctx = {
+    registry,
+    source,
+    theme,
+    hub,
+    addon,
+    motion,
+    profile: null,
+    currentPack: DEFAULT_PACK,
+    screens: { home: renderHome, search: renderSearch, detail: renderDetail, player: renderPlayer, settings: renderSettings },
+    navigate(hash) {
+      if (window.location.hash === hash) renderRoute();
+      else window.location.hash = hash;
+    },
+    toast(title, body, tone) {
+      pushToast({ title, body: body || '', tone: tone || 'neutral', ms: 3200 });
+    },
+  };
+  ctx.search = debounce((q) => source.search(q), 240);
+
+  const root = document.getElementById('sc-root');
+  const nav = buildNav(ctx);
+  const main = document.createElement('main');
+  main.className = 'sc-main';
+  root.append(nav, main);
+
+  /* One delegated activation path: any sc-card anywhere routes to detail and
+     arms the focal morph before the route change kills in-flight timelines. */
+  root.addEventListener('sc-activate', (e) => {
+    const card = e.target && e.target.closest ? e.target.closest('sc-card') : null;
+    if (!card || !card.dataset.id) return;
+    motion.captureMorph(card);
+    ctx.navigate(`#/detail/${encodeURIComponent(card.dataset.id)}`);
+  });
+
+  let renderSeq = 0;
+  async function renderRoute() {
+    const seq = ++renderSeq;
+    motion.killRoute();
+    const route = parseHash();
+    const render = ctx.screens[route.name] || ctx.screens.home;
+    let el = null;
+    try {
+      el = await render(ctx, route.params);
+    } catch (err) {
+      console.error('[shell] screen render failed:', err);
+      el = errorScreen(err);
+    }
+    if (seq !== renderSeq) return; /* a newer route won the race */
+
+    const prev = main.firstElementChild;
+    if (prev && typeof prev.__scCleanup === 'function') prev.__scCleanup();
+    main.replaceChildren(el);
+    motion.screenEnter(el);
+
+    if (route.name === 'detail' && motion.hasPendingMorph()) {
+      const slot = el.querySelector('.sc-detail__hero');
+      if (slot) {
+        /* the migrated card title lands in the same place; the fallback
+           headline steps aside so the stage copy never doubles */
+        const fallback = slot.querySelector('.sc-detail__hero-title');
+        if (fallback) fallback.hidden = true;
+        motion.playMorph(slot);
+      } else {
+        motion.cancelMorph();
+      }
+    } else {
+      motion.cancelMorph();
+    }
+
+    for (const a of nav.querySelectorAll('.sc-nav__link')) {
+      a.dataset.active = a.getAttribute('href') === `#/${route.name}` ? '1' : '0';
+    }
+  }
+
+  window.addEventListener('hashchange', renderRoute);
+
+  /* The settings screen can re-probe the hub; the nav badge follows. */
+  document.addEventListener('sc-hub-status', (e) => {
+    const badge = nav.querySelector('.sc-hub-badge');
+    if (!badge || !e.detail) return;
+    badge.textContent = e.detail.badge;
+    badge.hidden = !e.detail.badge;
+    badge.title = e.detail.note || '';
+  });
+  let resizeTimer = 0;
+  window.addEventListener('resize', () => {
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(applyScale, 80);
+  });
+  applyScale();
+
+  await theme.apply(DEFAULT_PACK).catch((err) => console.warn('[shell] default pack failed:', err));
+
+  hub.probe().then((status) => {
+    const badge = nav.querySelector('.sc-hub-badge');
+    if (!badge) return;
+    badge.textContent = status.badge;
+    badge.hidden = !status.badge;
+    badge.title = status.note || '';
+  });
+
+  await renderRoute();
+
+  /* Proof-eval handle: webshot eval steps reach the container and the motion
+     module through this one object. It is the only window surface we expose. */
+  window.__scenix = { ctx, motion, registry, theme, hub, addon };
+}
+
+boot();

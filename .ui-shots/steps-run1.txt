@@ -1,0 +1,13 @@
+# run 1: home entrance + hover gate (desktop 1440x900)
+wait:2500
+eval:document.querySelector('.sc-profile[data-profile="p-aarav"]').click()
+shot:.ui-shots/r116-v2-home-t0.png
+wait:240
+shot:.ui-shots/r116-v2-home-t240.png
+wait:400
+shot:.ui-shots/r116-v2-home-t640.png
+mouse:js:(() => { const cards = [...document.querySelectorAll('sc-card')]; const c = cards.find(el => { const r = el.getBoundingClientRect(); return r.top > 100 && r.bottom < innerHeight - 20 && r.width > 0; }) || cards[0]; const r = c.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()
+wait:450
+shot:.ui-shots/r116-v2-hover.png
+eval:matchMedia('(hover: hover) and (pointer: fine)').matches
+eval:[...document.styleSheets].some(ss => { try { return [...ss.cssRules].some(r => r.conditionText && r.conditionText.includes('hover: hover')); } catch { return false; } })

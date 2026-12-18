@@ -1,0 +1,47 @@
+# run 3: settings, five packs + geometry fingerprint, search, stall tally, narrow hero
+wait:2500
+eval:document.querySelector('.sc-profile[data-profile="p-aarav"]').click()
+wait:900
+eval:window.location.hash = '#/settings'
+wait:1100
+shot:.ui-shots/r116-v2-settings.png
+eval:(() => { const g = getComputedStyle(document.documentElement); return ['--gutter','--row-gap','--gap','--card-w','--card-h','--billboard-h','--nav-h','--panel-pad','--t-h1','--r-card'].map(k => k + '=' + g.getPropertyValue(k).trim()).join(' '); })()
+eval:document.querySelector('.sc-theme-row[data-pack="scenix-ps5"]').click()
+wait:600
+shot:.ui-shots/r116-v2-pack-ps5.png
+eval:(() => { const g = getComputedStyle(document.documentElement); return ['--gutter','--row-gap','--gap','--card-w','--card-h','--billboard-h','--nav-h','--panel-pad','--t-h1','--r-card'].map(k => k + '=' + g.getPropertyValue(k).trim()).join(' '); })()
+eval:document.querySelector('.sc-theme-row[data-pack="scenix-apple"]').click()
+wait:600
+shot:.ui-shots/r116-v2-pack-apple.png
+eval:(() => { const g = getComputedStyle(document.documentElement); return ['--gutter','--row-gap','--gap','--card-w','--card-h','--billboard-h','--nav-h','--panel-pad','--t-h1','--r-card'].map(k => k + '=' + g.getPropertyValue(k).trim()).join(' '); })()
+eval:document.querySelector('.sc-theme-row[data-pack="scenix-dark"]').click()
+wait:600
+shot:.ui-shots/r116-v2-pack-dark.png
+eval:(() => { const g = getComputedStyle(document.documentElement); return ['--gutter','--row-gap','--gap','--card-w','--card-h','--billboard-h','--nav-h','--panel-pad','--t-h1','--r-card'].map(k => k + '=' + g.getPropertyValue(k).trim()).join(' '); })()
+eval:document.querySelector('.sc-theme-row[data-pack="scenix-ember"]').click()
+wait:600
+shot:.ui-shots/r116-v2-pack-ember.png
+eval:(() => { const g = getComputedStyle(document.documentElement); return ['--gutter','--row-gap','--gap','--card-w','--card-h','--billboard-h','--nav-h','--panel-pad','--t-h1','--r-card'].map(k => k + '=' + g.getPropertyValue(k).trim()).join(' '); })()
+eval:document.querySelector('.sc-theme-row[data-pack="scenix-kids"]').click()
+wait:600
+shot:.ui-shots/r116-v2-pack-kids.png
+eval:(() => { const g = getComputedStyle(document.documentElement); return ['--gutter','--row-gap','--gap','--card-w','--card-h','--billboard-h','--nav-h','--panel-pad','--t-h1','--r-card'].map(k => k + '=' + g.getPropertyValue(k).trim()).join(' '); })()
+eval:window.location.hash = '#/search'
+wait:800
+eval:(() => { const i = document.getElementById('sc-search-input'); i.value = 'monsoon'; i.dispatchEvent(new Event('input', { bubbles: true })); return i.value; })()
+wait:1100
+shot:.ui-shots/r116-v2-search.png
+eval:(() => { const i = document.getElementById('sc-search-input'); i.value = 'zzz'; i.dispatchEvent(new Event('input', { bubbles: true })); return i.value; })()
+wait:1100
+shot:.ui-shots/r116-v2-search-empty.png
+eval:window.location.hash = '#/player/t01'
+wait:900
+shot:.ui-shots/r116-v2-player-buffering.png
+wait:10400
+shot:.ui-shots/r116-v2-stall.png
+eval:(() => { const t = document.querySelector('.sc-player__tally'); return t ? { hidden: t.hidden, text: t.textContent.trim() } : 'no-tally'; })()
+eval:window.location.hash = '#/home'
+wait:1000
+size:900x740
+wait:700
+shot:.ui-shots/r116-v2-hero-narrow.png

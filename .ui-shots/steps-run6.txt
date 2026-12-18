@@ -1,0 +1,16 @@
+# run 6: phone tier 390x844 with --touch (W2/W3) + phone long-title caption
+wait:2500
+shot:.ui-shots/r116-v2-phone-gate.png
+eval:document.querySelector('.sc-profile[data-profile="p-aarav"]').click()
+wait:1600
+shot:.ui-shots/r116-v2-phone-home.png
+eval:(() => { const m = document.querySelector('.sc-main'); m.scrollTo(0, 780); return m.scrollTop; })()
+wait:600
+shot:.ui-shots/r116-v2-phone-rails.png
+eval:matchMedia('(hover: hover) and (pointer: fine)').matches
+mouse:js:(() => { const cards = [...document.querySelectorAll('sc-card')]; const c = cards.find(el => { const r = el.getBoundingClientRect(); return r.top > 60 && r.bottom < innerHeight - 20 && r.width > 0; }) || cards[0]; const r = c.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()
+wait:500
+shot:.ui-shots/r116-v2-touch-nohover.png
+eval:window.location.hash = '#/detail/t09'
+wait:1300
+shot:.ui-shots/r116-v2-caption-longtitle-phone.png

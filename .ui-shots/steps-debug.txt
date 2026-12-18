@@ -1,0 +1,6 @@
+# debug: why did the card-coord eval fail in run 2
+wait:2500
+eval:document.querySelector('.sc-profile[data-profile="p-aarav"]').click()
+wait:1400
+eval:(() => { const cards = [...document.querySelectorAll('sc-card')]; return { count: cards.length, ih: innerHeight, first: cards[0] ? (() => { const r = cards[0].getBoundingClientRect(); return [r.x, r.y, r.width, r.height]; })() : null }; })()
+eval:(() => { const cards = [...document.querySelectorAll('sc-card')]; const c = cards.find(el => { const r = el.getBoundingClientRect(); return r.top > 100 && r.bottom < innerHeight - 20 && r.width > 0; }) || cards[0]; const r = c.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()

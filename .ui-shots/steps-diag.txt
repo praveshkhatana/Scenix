@@ -1,0 +1,6 @@
+wait:1500
+eval:location.href
+eval:getComputedStyle(document.body).backgroundColor
+eval:document.getElementById('sc-root') ? document.getElementById('sc-root').childElementCount : 'no-root'
+eval:typeof window.gsap
+eval:document.styleSheets.length
