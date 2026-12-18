@@ -18,6 +18,15 @@
  * quoting a long JS body through the shell loses quotes no escape survives, and this path never touches it.
  * `--touch` turns the run into a phone: mobile device metrics, touch events, and coarse/no-hover media
  * features, so the touch layout passes that gate on (pointer: coarse) actually execute.
+ * `--reduced` emulates prefers-reduced-motion: reduce at the CDP media layer, so the reduced-motion
+ * paths (short cross-fades, no transforms) execute exactly as they would for a user with that OS setting.
+ * `key:<Name>` sends one real key press (Tab, Enter, Escape, arrows, Space) through the browser input
+ * pipeline - default actions included - and `key:<Mod>+<Name>` carries modifiers (Shift+Tab and friends);
+ * `type:<text>` types character by character the same way. Together they make keyboard-only flows
+ * provable: focus moves, activation and typed input all travel as trusted events, never synthetic ones.
+ * Known harness quirk, measured not guessed: on this headless build the Enter keydown default action
+ * does not click native buttons (Space does; links and in-app Enter handlers do fire), so button
+ * activation in keyboard proofs uses Space while links and cards use Enter.
  */
 import { spawn } from 'node:child_process';
 import { writeFileSync, existsSync, readFileSync, mkdtempSync } from 'node:fs';
@@ -226,6 +235,50 @@ for (const step of steps) {
     await send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', buttons: 1, clickCount: 1 });
     await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', buttons: 0, clickCount: 1 });
     console.log('clicked at', Math.round(x), Math.round(y));
+  } else if (kind === 'key' || kind === 'type') {
+    // Real CDP key events, not synthetic dispatches: Tab, Enter and typed text
+    // must travel the browser's own input pipeline so default actions (focus
+    // move, button activation, input events) happen exactly as for a human.
+    const KEY_MAP = {
+      Tab: { key: 'Tab', code: 'Tab', vk: 9 },
+      Enter: { key: 'Enter', code: 'Enter', vk: 13 },
+      Escape: { key: 'Escape', code: 'Escape', vk: 27 },
+      ArrowLeft: { key: 'ArrowLeft', code: 'ArrowLeft', vk: 37 },
+      ArrowUp: { key: 'ArrowUp', code: 'ArrowUp', vk: 38 },
+      ArrowRight: { key: 'ArrowRight', code: 'ArrowRight', vk: 39 },
+      ArrowDown: { key: 'ArrowDown', code: 'ArrowDown', vk: 40 },
+      Space: { key: ' ', code: 'Space', vk: 32 },
+    };
+    if (kind === 'key') {
+      // Modifier prefixes like 'Shift+Tab' ride in the same step: the CDP
+      // modifiers bitmask must match the keyDown/keyUp pair or the browser
+      // reads the combo as the bare key.
+      const parts = arg.split('+');
+      const base = parts[parts.length - 1];
+      let mods = 0;
+      for (const m of parts.slice(0, -1)) {
+        if (m === 'Shift') mods |= 8;
+        else if (m === 'Ctrl') mods |= 2;
+        else if (m === 'Alt') mods |= 1;
+        else if (m === 'Meta') mods |= 4;
+      }
+      const d = KEY_MAP[base];
+      if (!d) { console.log('unknown key:', arg); }
+      else {
+        // nativeVirtualKeyCode alongside windowsVirtualKeyCode: some Chromium
+        // builds only run the platform default action (button click on Enter)
+        // when both virtual key codes are present.
+        await send('Input.dispatchKeyEvent', { type: 'keyDown', key: d.key, code: d.code, windowsVirtualKeyCode: d.vk, nativeVirtualKeyCode: d.vk, modifiers: mods });
+        await send('Input.dispatchKeyEvent', { type: 'keyUp', key: d.key, code: d.code, windowsVirtualKeyCode: d.vk, nativeVirtualKeyCode: d.vk, modifiers: mods });
+        console.log('key', arg);
+      }
+    } else {
+      for (const ch of arg) {
+        await send('Input.dispatchKeyEvent', { type: 'keyDown', key: ch, text: ch });
+        await send('Input.dispatchKeyEvent', { type: 'keyUp', key: ch });
+      }
+      console.log('typed', arg);
+    }
   } else if (kind === 'shot') {
     const r = await send('Page.captureScreenshot', { format: 'png' });
     if (r.result && r.result.data) { writeFileSync(arg, Buffer.from(r.result.data, 'base64')); console.log('saved', arg); }
