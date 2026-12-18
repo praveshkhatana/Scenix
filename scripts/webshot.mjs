@@ -20,7 +20,14 @@
  * features, so the touch layout passes that gate on (pointer: coarse) actually execute.
  */
 import { spawn } from 'node:child_process';
-import { writeFileSync, existsSync, readFileSync } from 'node:fs';
+import { writeFileSync, existsSync, readFileSync, mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+// Fresh profile per run: a force-killed browser leaves Singleton* locks in a shared profile dir and the
+// next launch never becomes debuggable ("no debuggable page appeared"). mkdtemp keeps every run isolated,
+// and localStorage never leaks a profile pick from one run into the next.
+const PROFILE = process.env.WEBSHOT_PROFILE || mkdtempSync(join(tmpdir(), 'webshot-profile-'));
 
 // Forward slashes throughout: Windows resolves them everywhere, and a string literal cannot lose a
 // separator to an invalid escape sequence on the way here.
@@ -63,7 +70,7 @@ const TOUCH = argv.includes('--touch');
 const child = spawn(browser, [
   '--headless=new', '--disable-gpu', '--hide-scrollbars',
   `--remote-debugging-port=${PORT}`, `--window-size=${W},${H}`,
-  '--no-first-run', '--no-default-browser-check', '--user-data-dir=' + process.env.TEMP + '/webshot-profile',
+  '--no-first-run', '--no-default-browser-check', '--user-data-dir=' + PROFILE,
   url,
 ], { stdio: 'ignore' });
 
