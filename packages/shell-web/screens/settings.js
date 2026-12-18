@@ -28,10 +28,16 @@ export async function renderSettings(ctx) {
   const root = document.createElement('div');
   root.className = 'sc-settings';
 
+  /* One lockup per screen (W7): the mark beside the title, never a second
+     wordmark. */
+  const titleRow = document.createElement('div');
+  titleRow.className = 'sc-settings__title-row';
+  const mark = document.createElement('sc-brand');
   const title = document.createElement('h1');
   title.className = 'sc-settings__title';
   title.textContent = 'Settings';
-  root.append(title);
+  titleRow.append(mark, title);
+  root.append(titleRow);
 
   /* Two deliberate columns so the wide layout never strands a dead half. */
   const colA = document.createElement('div');

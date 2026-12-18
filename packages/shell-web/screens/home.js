@@ -23,6 +23,9 @@ function makeCard(item, opts = {}) {
   const card = document.createElement('sc-card');
   card.dataset.id = item.id;
   card.posterSpec = item.posterSpec;
+  /* Brief section 7: the fixture carries real poster art; the card paints it
+     over the gradient stage-light and falls back when the fetch fails. */
+  if (item.poster) card.art = item.poster;
   if (typeof item.progress === 'number' && item.progress > 0) card.progress = item.progress;
   if (opts.rank) card.rank = opts.rank;
   return card;
@@ -39,6 +42,18 @@ function billboard(ctx, item) {
   art.className = 'sc-billboard__art';
   art.style.setProperty('--hue-a', String(item.posterSpec.hueA));
   art.style.setProperty('--hue-b', String(item.posterSpec.hueB));
+
+  /* Real backdrop art over the gradient stage-light (brief section 7): first
+     child, so the veil and copy siblings paint above it and stay readable;
+     a failed fetch removes the img and the gradient stands. */
+  if (item.backdrop) {
+    const img = document.createElement('img');
+    img.alt = '';
+    img.decoding = 'async';
+    img.addEventListener('error', () => img.remove(), { once: true });
+    img.src = item.backdrop;
+    art.append(img);
+  }
 
   const veil = document.createElement('div');
   veil.className = 'sc-billboard__veil';
@@ -127,7 +142,10 @@ async function gate(ctx) {
     row.append(b);
   }
 
-  el.append(t, note, row);
+  /* Brief section 4: the gate is a centered stage - the mark over the
+     question, not bare faces on black. */
+  const mark = document.createElement('sc-brand');
+  el.append(mark, t, note, row);
   return el;
 }
 

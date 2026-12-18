@@ -5,6 +5,7 @@
    ========================================================================== */
 
 export { installFocus, ringTo, focused } from './focus.js';
+export { ScBrand } from './brand-mark.js';
 export { ScCard } from './components/sc-card.js';
 export { ScRail } from './components/sc-rail.js';
 export { ScModal } from './components/sc-modal.js';

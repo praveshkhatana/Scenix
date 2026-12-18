@@ -1,6 +1,2 @@
-wait:1500
-eval:location.href
-eval:getComputedStyle(document.body).backgroundColor
-eval:document.getElementById('sc-root') ? document.getElementById('sc-root').childElementCount : 'no-root'
-eval:typeof window.gsap
-eval:document.styleSheets.length
+wait:2600
+eval:(function(){ const b = document.querySelector('sc-brand'); if (!b) return 'no sc-brand'; const cs = getComputedStyle(b); const p = b.querySelector('path'); return JSON.stringify({ color: cs.color, w: cs.inlineSize, h: cs.blockSize, pathFill: p && p.getAttribute('fill'), pathComputedColor: p ? getComputedStyle(p).color : null, tokenBrand: getComputedStyle(document.documentElement).getPropertyValue('--brand'), brandSizeVar: cs.getPropertyValue('--brand-size') }); })()

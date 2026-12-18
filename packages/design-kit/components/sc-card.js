@@ -21,6 +21,7 @@ export class ScCard extends HTMLElement {
     super();
     this._spec = null;
     this._progress = null;
+    this._artUrl = null;
     this._built = false;
   }
 
@@ -42,6 +43,17 @@ export class ScCard extends HTMLElement {
   }
   get posterSpec() {
     return this._spec;
+  }
+
+  /** Poster art URL (brief section 7). Painted over the gradient
+      stage-light; a failed fetch removes the image and the gradient
+      underneath stands as the honest fallback. */
+  set art(url) {
+    this._artUrl = url || null;
+    this._render();
+  }
+  get art() {
+    return this._artUrl;
   }
 
   /** Watch progress 0..1; null or 0 hides the bar. */
@@ -97,6 +109,7 @@ export class ScCard extends HTMLElement {
     this._rank = rankEl;
     this._bar = bar;
     this._fill = fill;
+    this._renderArt();
     this.addEventListener('click', () => {
       this.dispatchEvent(new CustomEvent('sc-activate', { bubbles: true, composed: true }));
     });
@@ -127,7 +140,28 @@ export class ScCard extends HTMLElement {
     this._bar.hidden = p == null;
     if (p != null) this._fill.style.width = `${Math.round(p * 100)}%`;
 
+    this._renderArt();
     this.setAttribute('aria-label', `${spec.title} - open details`);
+  }
+
+  _renderArt() {
+    if (!this._built) return;
+    let img = this._art.querySelector('.sc-card__img');
+    if (!this._artUrl) {
+      if (img) img.remove();
+      return;
+    }
+    if (!img) {
+      img = document.createElement('img');
+      img.className = 'sc-card__img';
+      img.alt = '';
+      img.loading = 'lazy';
+      img.decoding = 'async';
+      /* The v1 idiom: a dead URL removes the img, never leaves a hole. */
+      img.addEventListener('error', () => img.remove(), { once: true });
+      this._art.prepend(img);
+    }
+    if (img.getAttribute('src') !== this._artUrl) img.src = this._artUrl;
   }
 }
 

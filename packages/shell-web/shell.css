@@ -34,35 +34,100 @@
   font-family: inherit;
 }
 
-/* W7 (V2-KNOWN-ISSUES): the wordmark exists exactly once, in the nav; the hero
-   never repeats it. Below the tablet step it collapses to the mark alone. */
-.sc-nav__mark { display: none; }
-@media (max-width: 1100px) {
-  .sc-nav__word { display: none; }
-  .sc-nav__mark { display: inline; }
-}
-
-.sc-nav__links {
-  margin-left: auto;
+/* W7 (V2-KNOWN-ISSUES): the lockup exists exactly once, in the nav; the hero
+   never repeats it. The mark is the owner's vector through sc-brand; below
+   the tablet step the word retires and the mark alone carries the bar. */
+.sc-nav__brand {
   display: flex;
   align-items: center;
-  gap: var(--nav-gap);
+  gap: calc(10px * var(--s));
+}
+.sc-nav__brand sc-brand { --brand-size: calc(26px * var(--s)); }
+@media (max-width: 1100px) {
+  .sc-nav__word { display: none; }
 }
 
+/* Brief section 3: the pill nav container, centred between brand and the
+   right cluster like the incumbent bar. The active link is a filled pill,
+   not a coloured word; search rides as an icon button inside the pill. */
+.sc-nav__pill {
+  margin-inline: auto;
+  display: flex;
+  align-items: center;
+  gap: calc(2px * var(--s));
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: calc(5px * var(--s));
+}
+.sc-nav__pill[hidden] { display: none; }
+
 .sc-nav__link {
+  display: flex;
+  align-items: center;
+  gap: calc(8px * var(--s));
   font-size: var(--t-nav);
   font-weight: 500;
   color: var(--ink2);
   text-decoration: none;
   background: none;
   border: none;
-  padding: calc(6px * var(--s)) calc(4px * var(--s));
+  border-radius: 999px;
+  padding: calc(7px * var(--s)) calc(16px * var(--s));
   cursor: pointer;
   font-family: inherit;
 }
+.sc-nav__link svg { width: calc(17px * var(--s)); height: calc(17px * var(--s)); }
+.sc-nav__link--icon { padding: calc(9px * var(--s)); }
 
 .sc-nav__link:hover { color: var(--ink); }
-.sc-nav__link[data-active='1'] { color: var(--ink); }
+.sc-nav__link[data-active='1'] { background: var(--surface3); color: var(--ink); }
+
+/* Right cluster: hub badge, profile chip, gear. The chip is a dark pill with
+   the profile's swatch avatar and name; the gear is a bare icon button. */
+.sc-nav__right { display: flex; align-items: center; gap: calc(10px * var(--s)); }
+
+.sc-nav__chip {
+  display: flex;
+  align-items: center;
+  gap: calc(8px * var(--s));
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: calc(4px * var(--s)) calc(12px * var(--s)) calc(4px * var(--s)) calc(5px * var(--s));
+  color: var(--ink1);
+  font-family: inherit;
+  font-size: var(--t-nav);
+  font-weight: 500;
+  cursor: pointer;
+}
+.sc-nav__chip[hidden] { display: none; }
+.sc-nav__chip:hover { border-color: var(--ink3); }
+.sc-nav__chip-avatar {
+  width: calc(26px * var(--s));
+  height: calc(26px * var(--s));
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-size: var(--t-badge);
+  font-weight: 700;
+  color: var(--bg);
+}
+.sc-nav__chip svg { width: calc(14px * var(--s)); height: calc(14px * var(--s)); color: var(--ink3); }
+
+.sc-nav__icon {
+  display: grid;
+  place-items: center;
+  background: none;
+  border: none;
+  color: var(--ink2);
+  padding: calc(8px * var(--s));
+  border-radius: 50%;
+  cursor: pointer;
+}
+.sc-nav__icon svg { width: calc(20px * var(--s)); height: calc(20px * var(--s)); }
+.sc-nav__icon:hover { color: var(--ink); background: var(--surface); }
+.sc-nav__icon[hidden] { display: none; }
 
 .sc-hub-badge {
   font-size: var(--t-badge);
@@ -78,6 +143,13 @@
 .sc-hub-badge[hidden] { display: none; }
 
 /* ---- the screen well ---- */
+/* The scroll seam (brief section 6): #sc-root is the full viewport, so the
+   .sc-main well below is the one vertical scroller. A percentage height with
+   no sized parent resolves to auto - the well would grow with its content
+   and the page would never scroll; this line is what makes every screen
+   scroll inside the well instead. */
+#sc-root { height: 100%; }
+
 .sc-main {
   height: 100%;
   overflow-y: auto;
@@ -98,8 +170,12 @@
   z-index: 6;
 }
 
+/* The nav is fixed, so the well starts at y=0: content screens carry the
+   chrome height as top padding or their first card lands under the wordmark.
+   Gate and player opt out - the gate reserves the chrome itself and the
+   player stage is meant to run full-bleed under the nav, cinema style. */
 .sc-screen {
-  padding: 0 var(--gutter) calc(var(--gutter) * 1.4);
+  padding: var(--chrome-top) var(--gutter) calc(var(--gutter) * 1.4);
   animation:
     sc-screen-fade var(--screen-ms) linear,
     sc-screen-slide var(--motion-slow) var(--ease-arrive);
@@ -202,9 +278,24 @@
   justify-content: center;
   gap: var(--gap);
   text-align: center;
+  position: relative;
 }
 
-.sc-screen:has(> .sc-gate) { padding-bottom: 0; }
+/* The gate is a centered stage, not bare faces on black (brief section 4):
+   a stage-light pools from above the question, and the mark sits over it so
+   the first thing the household sees is the brand, then the question. */
+.sc-gate::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(90% 62% at 50% 8%, var(--surface2), transparent 70%);
+  pointer-events: none;
+}
+.sc-gate > * { position: relative; }
+.sc-gate sc-brand { --brand-size: calc(56px * var(--s)); }
+
+.sc-screen:has(> .sc-gate) { padding-bottom: 0; padding-top: 0; }
+.sc-screen:has(> .sc-player__stage) { padding-top: 0; }
 
 .sc-gate__title {
   margin: 0;
@@ -232,12 +323,24 @@
   flex-direction: column;
   align-items: center;
   gap: calc(10px * var(--s));
-  background: none;
-  border: none;
-  padding: calc(12px * var(--s));
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r-card);
+  padding: calc(18px * var(--s)) calc(26px * var(--s));
   cursor: pointer;
   font-family: inherit;
   color: var(--ink2);
+  transition: transform var(--motion-fast) var(--ease-arrive),
+              box-shadow var(--motion-fast) var(--ease-arrive),
+              border-color var(--motion-fast) var(--ease-arrive);
+}
+
+/* Interaction, never decoration: the tile lifts under the hand that reaches
+   for it (Flat-At-Rest). */
+.sc-profile:hover {
+  transform: translateY(calc(-3px * var(--s)));
+  border-color: var(--ink3);
+  box-shadow: 0 calc(10px * var(--s)) calc(26px * var(--s)) rgba(0, 0, 0, .38);
 }
 
 .sc-profile__avatar {
@@ -279,6 +382,30 @@
   height: 52%;
   background: linear-gradient(to top, rgba(0, 0, 0, .66), rgba(0, 0, 0, 0));
   pointer-events: none;
+}
+
+/* Real art over stage-light, one rule for the three photo surfaces (brief
+   section 7). The image is the first child of its stage, so the veil and
+   scrim siblings still paint above it and every caption stays readable;
+   a failed fetch removes the image and the gradient underneath stands. */
+.sc-billboard__art img,
+.sc-detail__hero > img,
+.sc-player__stage > img {
+  position: absolute;
+  inset: 0;
+  inline-size: 100%;
+  block-size: 100%;
+  object-fit: cover;
+}
+
+/* The mark in the player chrome, small and alone: the wordmark stays out of
+   the playback surface (W7). */
+.sc-player__brand {
+  position: absolute;
+  top: calc(16px * var(--s));
+  left: calc(18px * var(--s));
+  --brand-size: calc(24px * var(--s));
+  z-index: 2;
 }
 
 .sc-detail__hero-title {
@@ -449,7 +576,26 @@
   overflow: hidden;
 }
 
+/* The stage carries real backdrop art (brief section 7); white copy over a
+   bright photo needs a floor under it. The scrim sits above the img layer and
+   below the copy. */
+.sc-player__stage::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    to top,
+    rgb(8 9 12 / 0.85),
+    rgb(8 9 12 / 0.38) 26%,
+    rgb(8 9 12 / 0.06) 52%,
+    rgb(8 9 12 / 0.42)
+  );
+  pointer-events: none;
+}
+
 .sc-player__glyph {
+  position: relative;
+  z-index: 2;
   font-size: var(--t-h1);
   font-weight: 700;
   color: var(--ink);
@@ -459,6 +605,7 @@
 
 .sc-player__state {
   position: absolute;
+  z-index: 2;
   left: 50%;
   bottom: calc(var(--hero-bottom) * 0.9);
   transform: translateX(-50%);
@@ -569,7 +716,6 @@
   grid-template-columns: minmax(0, 1.08fr) minmax(0, .92fr);
   gap: var(--row-gap) var(--gap);
   align-items: start;
-  padding-top: var(--gap);
 }
 
 .sc-settings__title { grid-column: 1 / -1; margin: 0; font-size: var(--t-h3); font-weight: 700; }
@@ -622,6 +768,11 @@
   background: var(--surface2);
 }
 
+/* Settings head: the mark beside the title - one lockup per screen (W7).
+   Named title-row, not head: section headings already own .sc-settings__head. */
+.sc-settings__title-row { grid-column: 1 / -1; display: flex; align-items: center; gap: calc(12px * var(--s)); }
+.sc-settings__title-row sc-brand { --brand-size: calc(30px * var(--s)); }
+
 .sc-theme-row__dot {
   width: calc(18px * var(--s));
   height: calc(18px * var(--s));
@@ -630,7 +781,9 @@
 }
 
 .sc-theme-row__name { font-size: var(--t-li); font-weight: 500; }
-.sc-theme-row__pack { font-size: var(--t-meta); color: var(--ink3); margin-left: auto; }
+/* The raw pack id is standing-close metadata, not a label: tiny and muted,
+   the friendly name carries the row (brief section 4). */
+.sc-theme-row__pack { font-size: var(--t-badge); color: var(--ink3); opacity: .7; margin-left: auto; }
 
 /* addon config form, rendered from the manifest */
 .sc-field { display: flex; flex-direction: column; gap: calc(6px * var(--s)); }
@@ -658,7 +811,13 @@
 
 /* ---- phone pass for the shell ---- */
 @media (max-width: 760px) {
-  .sc-nav { gap: calc(14px * var(--s)); }
+  /* nav chrome on a phone: the pill stays compact, the chip keeps its
+     avatar but drops the name, the mark stays visible (word already retired) */
+  .sc-nav { gap: calc(8px * var(--s)); }
+  .sc-nav__chip-name { display: none; }
+  .sc-nav__chip { padding: calc(4px * var(--s)); }
+  .sc-nav__pill { padding: calc(4px * var(--s)); }
+  .sc-nav__link { padding: calc(7px * var(--s)) calc(10px * var(--s)); }
   .sc-nav__brand { font-size: var(--t-h3); }
   .sc-billboard__title { font-size: var(--t-h2); }
   .sc-detail__hero { height: auto; min-height: calc(var(--billboard-h) * 0.62); }

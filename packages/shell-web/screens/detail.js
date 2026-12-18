@@ -90,6 +90,17 @@ export async function renderDetail(ctx, params) {
   hero.dataset.morphSlot = '1';
   hero.style.setProperty('--hue-a', String(item.posterSpec.hueA));
   hero.style.setProperty('--hue-b', String(item.posterSpec.hueB));
+  /* Real backdrop art over the gradient stage-light (brief section 7): first
+     child, so the scrim and headline siblings paint above it; a failed fetch
+     removes the img and the gradient stands. */
+  if (item.backdrop) {
+    const img = document.createElement('img');
+    img.alt = '';
+    img.decoding = 'async';
+    img.addEventListener('error', () => img.remove(), { once: true });
+    img.src = item.backdrop;
+    hero.append(img);
+  }
   const heroTitle = document.createElement('h1');
   heroTitle.className = 'sc-detail__hero-title';
   heroTitle.textContent = item.posterSpec.title;

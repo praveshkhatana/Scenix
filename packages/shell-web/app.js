@@ -11,7 +11,7 @@ import { createThemeSdk } from '../sdk/theme-sdk.js';
 import { createAddonTransport, defaultConfig } from '../sdk/addon-sdk.js';
 import { createHubPort } from './hub-port.js';
 import * as motion from './motion.js';
-import { installFocus, pushToast } from '../design-kit/index.js';
+import { installFocus, pushToast, focused, ringTo } from '../design-kit/index.js';
 import { renderHome } from './screens/home.js';
 import { renderSearch } from './screens/search.js';
 import { renderDetail } from './screens/detail.js';
@@ -69,39 +69,77 @@ function parseHash() {
 }
 
 /* ---- chrome ---- */
+
+/* Stroke icons, drawn inline in one weight (24 face, stroke 2, round caps):
+   a glyph font would be a second type family borrowing shapes it does not
+   own. Home and search ride the pill; the gear is the settings control and
+   the caret rides inside the profile chip. */
+const ICON_PATHS = {
+  home: 'M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z',
+  search: 'M18 11a7 7 0 1 1-14 0 7 7 0 0 1 14 0zM16.2 16.2 21 21',
+  gear: 'M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z',
+  caret: 'M6 9l6 6 6-6',
+};
+
+function navIcon(name) {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('aria-hidden', 'true');
+  svg.setAttribute('focusable', 'false');
+  svg.setAttribute('fill', 'none');
+  svg.setAttribute('stroke', 'currentColor');
+  svg.setAttribute('stroke-width', '2');
+  svg.setAttribute('stroke-linecap', 'round');
+  svg.setAttribute('stroke-linejoin', 'round');
+  const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+  path.setAttribute('d', ICON_PATHS[name]);
+  svg.append(path);
+  return svg;
+}
+
 function buildNav(ctx) {
   const nav = document.createElement('header');
   nav.className = 'sc-nav';
 
-  /* W7: the wordmark lives here, exactly once. Below the tablet step the CSS
-     swaps the word for the mark alone - never two wordmarks on one screen. */
+  /* Brief section 2: the mark + word lockup lives here, exactly once. The
+     mark is the owner's vector through sc-brand; the word is the letterspaced
+     SCENIX from the QA shot. Below the tablet step the CSS retires the word
+     and the mark alone carries the nav - never two wordmarks on one screen. */
   const brand = document.createElement('button');
   brand.type = 'button';
   brand.className = 'sc-nav__brand';
   brand.setAttribute('aria-label', 'Scenix home');
+  const mark = document.createElement('sc-brand');
   const word = document.createElement('span');
   word.className = 'sc-nav__word';
   word.textContent = 'SCENIX';
-  const mark = document.createElement('span');
-  mark.className = 'sc-nav__mark';
-  mark.textContent = 'S';
-  brand.append(word, mark);
+  brand.append(mark, word);
   brand.addEventListener('click', () => ctx.navigate('#/home'));
 
-  const links = document.createElement('nav');
-  links.className = 'sc-nav__links';
-  links.setAttribute('aria-label', 'Primary');
-  for (const [href, label] of [
-    ['#/home', 'Home'],
-    ['#/search', 'Search'],
-    ['#/settings', 'Settings'],
-  ]) {
-    const a = document.createElement('a');
-    a.className = 'sc-nav__link';
-    a.href = href;
-    a.textContent = label;
-    links.append(a);
-  }
+  /* Brief section 3: pill nav - Home with its label, Search as the icon
+     button. The whole pill is post-profile only: before the gate there is no
+     shelf to search and nothing to highlight, so the chrome is the brand
+     alone in the bar. */
+  const pill = document.createElement('nav');
+  pill.className = 'sc-nav__pill';
+  pill.setAttribute('aria-label', 'Primary');
+  pill.hidden = true;
+
+  const home = document.createElement('a');
+  home.className = 'sc-nav__link';
+  home.href = '#/home';
+  const homeLabel = document.createElement('span');
+  homeLabel.textContent = 'Home';
+  home.append(navIcon('home'), homeLabel);
+
+  const search = document.createElement('a');
+  search.className = 'sc-nav__link sc-nav__link--icon';
+  search.href = '#/search';
+  search.setAttribute('aria-label', 'Search');
+  search.title = 'Search';
+  search.append(navIcon('search'));
+
+  pill.append(home, search);
 
   /* U2: the hub badge. Hidden until the probe answers; then it says plainly
      whether hub benefits are on or the shell is standalone. */
@@ -109,8 +147,58 @@ function buildNav(ctx) {
   badge.className = 'sc-hub-badge';
   badge.hidden = true;
 
-  nav.append(brand, links, badge);
+  /* Right cluster: profile chip + gear, visible only after a profile is
+     selected (brief section 3). The chip returns to the gate; the gear opens
+     settings. Both carry drawn icons, no glyph stand-ins. */
+  const chip = document.createElement('button');
+  chip.type = 'button';
+  chip.className = 'sc-nav__chip';
+  chip.hidden = true;
+  chip.setAttribute('aria-label', 'Switch profile');
+  chip.title = 'Switch profile';
+  const chipAvatar = document.createElement('span');
+  chipAvatar.className = 'sc-nav__chip-avatar';
+  const chipName = document.createElement('span');
+  chipName.className = 'sc-nav__chip-name';
+  chip.append(chipAvatar, chipName, navIcon('caret'));
+  chip.addEventListener('click', () => {
+    ctx.profile = null;
+    ctx.toast('Switch profile', 'Pick a profile for this screen.', 'neutral');
+    ctx.navigate('#/home');
+  });
+
+  const gear = document.createElement('button');
+  gear.type = 'button';
+  gear.className = 'sc-nav__icon';
+  gear.setAttribute('aria-label', 'Settings');
+  gear.title = 'Settings';
+  gear.append(navIcon('gear'));
+  gear.addEventListener('click', () => ctx.navigate('#/settings'));
+
+  const right = document.createElement('div');
+  right.className = 'sc-nav__right';
+  right.append(badge, chip, gear);
+
+  nav.append(brand, pill, right);
   return nav;
+}
+
+/* The chrome follows the privacy seam: pill and chip exist only once a
+   profile is chosen; the gate leaves the brand alone in the bar. */
+function syncNav(ctx, nav) {
+  const has = !!ctx.profile;
+  const pill = nav.querySelector('.sc-nav__pill');
+  const chip = nav.querySelector('.sc-nav__chip');
+  const gear = nav.querySelector('.sc-nav__icon');
+  if (pill) pill.hidden = !has;
+  if (gear) gear.hidden = !has;
+  if (!chip) return;
+  chip.hidden = !has;
+  if (!has) return;
+  const avatar = chip.querySelector('.sc-nav__chip-avatar');
+  avatar.style.background = ctx.profile.swatch;
+  avatar.textContent = ctx.profile.name.slice(0, 1);
+  chip.querySelector('.sc-nav__chip-name').textContent = ctx.profile.name;
 }
 
 function errorScreen(err) {
@@ -179,6 +267,15 @@ async function boot() {
     const seq = ++renderSeq;
     motion.killRoute();
     const route = parseHash();
+    syncNav(ctx, nav);
+    /* Brief section 3: search is a privacy lie before a profile - no shelf,
+       no history, nothing honest to search. The route refuses and says why
+       instead of rendering a field that can answer nothing. */
+    if (route.name === 'search' && !ctx.profile) {
+      ctx.toast('Choose a profile first', 'Search needs a profile - pick one to open a shelf.', 'warn');
+      ctx.navigate('#/home');
+      return;
+    }
     const render = ctx.screens[route.name] || ctx.screens.home;
     let el = null;
     try {
@@ -192,6 +289,13 @@ async function boot() {
     const prev = main.firstElementChild;
     if (prev && typeof prev.__scCleanup === 'function') prev.__scCleanup();
     main.replaceChildren(el);
+    /* A new screen starts at its top: carrying the previous scroll depth into
+       new content opens mid-page, mid-sentence. */
+    main.scrollTop = 0;
+    /* The ring follows the last focused node; a route swap unmounts it, and a
+       ring left pointing at a disconnected element hovers over the chrome. */
+    const focusedEl = focused();
+    if (focusedEl && !focusedEl.isConnected) ringTo(null);
     motion.screenEnter(el);
 
     if (route.name === 'detail' && motion.hasPendingMorph()) {

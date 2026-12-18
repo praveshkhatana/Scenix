@@ -66,6 +66,12 @@ function item(id, title, year, kind, genres, match, durationMin, rating, hueA, h
     durationMin,
     rating,
     posterSpec: { hueA, hueB, title },
+    /* Brief section 7: fixtures carry real art URLs fetched at runtime, the
+       same poster/backdrop field shape the hub catalog serves. Seeds are
+       deterministic so a title always draws the same frame; the gradient
+       stage-light stays painted underneath every image as the fallback. */
+    poster: `https://picsum.photos/seed/scenix-${id}/300/450`,
+    backdrop: `https://picsum.photos/seed/scenix-${id}-bd/1280/720`,
     streams: makeStreams(id, with51),
     progress: null,
   };

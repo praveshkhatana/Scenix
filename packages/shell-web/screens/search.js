@@ -80,6 +80,7 @@ export async function renderSearch(ctx) {
         const card = document.createElement('sc-card');
         card.dataset.id = item.id;
         card.posterSpec = item.posterSpec;
+        if (item.poster) card.art = item.poster;
         return card;
       }),
     );

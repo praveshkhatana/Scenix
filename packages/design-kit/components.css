@@ -39,6 +39,18 @@ sc-card:focus { outline: none; } /* the ring manager draws the focus */
               box-shadow var(--motion-fast) var(--ease-arrive);
 }
 
+/* Real poster art layer. The gradient stage-light stays painted underneath as
+   the honest fallback; a fetched poster sits on top of it and removes itself
+   when the fetch fails, so a dead URL degrades to stage-light, never to a
+   hole. No z-index: tree order keeps the caption scrim above the photo. */
+.sc-card__img {
+  position: absolute;
+  inset: 0;
+  inline-size: 100%;
+  block-size: 100%;
+  object-fit: cover;
+}
+
 /* Stage-lighting floor: a soft scrim so the caption always reads. */
 .sc-card__art::after {
   content: '';
@@ -369,3 +381,18 @@ sc-skeleton[data-kind='line'] {
   --sk-h: calc(18px * var(--s));
   border-radius: calc(6px * var(--s));
 }
+
+/* ============================== sc-brand ============================== */
+/* The mark draws in currentColor; every surface sizes it and paints it. The
+   lockup colour is the brand token, so the mark repaints with the pack like
+   everything else - the vector itself carries no colour of its own. */
+
+sc-brand {
+  display: inline-block;
+  inline-size: var(--brand-size, calc(24px * var(--s)));
+  block-size: var(--brand-size, calc(24px * var(--s)));
+  color: var(--brand);
+  line-height: 0;
+  flex: 0 0 auto;
+}
+sc-brand svg { display: block; inline-size: 100%; block-size: 100%; }

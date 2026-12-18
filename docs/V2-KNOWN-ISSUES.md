@@ -174,10 +174,9 @@ V3 theme ids PASS: run9-settings-desktop.png shows friendly names as primary
 labels with muted pack ids.
 V4 real art PASS: hero and rails carry photographic art, no gradient
 rectangles; gradient stays the fallback only.
-V5 brand mark PARTIAL: run9-home-desktop.png shows the mark glyph clean
-beside the wordmark, but run9-settings-desktop.png shows the glyph
-overlapping the wordmark "S" on the settings route. Defect V8 below; home
-re-shoot required after the fix.
+V5 brand mark PASS: run9-home-desktop.png shows the mark glyph clean beside
+the wordmark, and the settings re-shoot after the V8 fix shows the same
+clean lockup on every route; the letter-span mark is deleted.
 V6 chrome parity PASS: pill nav plus post-profile chip and gear on desktop
 (run9-home), mark plus dot collapse on phone (run10-home).
 V7 research pass: docs/V2-DESIGN-BRIEF.md is the recorded research artifact.

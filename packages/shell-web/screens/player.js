@@ -48,6 +48,21 @@ export async function renderPlayer(ctx, params) {
   stage.style.setProperty('--hue-a', String(item.posterSpec.hueA));
   stage.style.setProperty('--hue-b', String(item.posterSpec.hueB));
 
+  /* The playback surface carries real backdrop art when the fixture has it
+     (brief section 7), the mark alone in the corner chrome, and the honest
+     placeholder glyph on top - the gradient stands if the fetch fails. */
+  if (item.backdrop) {
+    const img = document.createElement('img');
+    img.alt = '';
+    img.decoding = 'async';
+    img.addEventListener('error', () => img.remove(), { once: true });
+    img.src = item.backdrop;
+    stage.append(img);
+  }
+  const brandEl = document.createElement('sc-brand');
+  brandEl.className = 'sc-player__brand';
+  stage.append(brandEl);
+
   const glyph = document.createElement('div');
   glyph.className = 'sc-player__glyph';
   glyph.textContent = item.title;
