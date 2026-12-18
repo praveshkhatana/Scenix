@@ -527,6 +527,39 @@
   color: var(--ink2);
 }
 
+/* wave 8 detail slots: cast line, rating chip, trailer preview. Each hides
+   with [hidden] when the parity block turns its fact off. */
+.sc-detail__cast { margin: 0; font-size: var(--t-meta); color: var(--ink2); }
+.sc-detail__cast[hidden] { display: none; }
+
+.sc-detail__chips { display: flex; gap: var(--chip-gap); flex-wrap: wrap; }
+.sc-detail__chips[hidden] { display: none; }
+
+.sc-detail__chip {
+  font-size: var(--t-badge);
+  color: var(--ink1);
+  background: var(--chip-bg);
+  border: 1px solid var(--line);
+  border-radius: var(--r-badge);
+  padding: calc(4px * var(--s)) calc(12px * var(--s));
+}
+
+.sc-detail__trailer {
+  border: 1px solid var(--line);
+  border-radius: var(--r-panel);
+  background:
+    radial-gradient(90% 120% at 18% 0%, hsl(var(--hue-a, 222) 55% 26% / 0.5), transparent 70%),
+    var(--surface);
+  padding: var(--panel-pad);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: calc(8px * var(--s));
+}
+.sc-detail__trailer[hidden] { display: none; }
+.sc-detail__trailer-title { margin: 0; font-size: var(--t-sub); font-weight: 700; color: var(--ink); }
+.sc-detail__trailer-note { margin: 0; font-size: var(--t-meta); color: var(--ink2); }
+
 .sc-detail__actions { display: flex; gap: var(--button-gap); flex-wrap: wrap; }
 
 /* source facts: the honest diagnostics panel (PRODUCT.md) */
@@ -656,7 +689,9 @@
   position: absolute;
   z-index: 2;
   left: 50%;
-  bottom: calc(var(--hero-bottom) * 0.9);
+  /* above the control bar, not inside it: the wave-8 bar is two rows deep
+     and the chip must never sit on the buttons */
+  bottom: calc(210px * var(--s));
   transform: translateX(-50%);
   font-size: var(--t-readout);
   color: var(--ink1);
@@ -666,7 +701,11 @@
   padding: calc(10px * var(--s)) calc(20px * var(--s));
   max-width: min(var(--modal-w), 86vw);
   text-align: center;
+  transition: opacity var(--motion-med) var(--ease-exit);
 }
+
+/* idle folds the whole chrome, status chip included - a clean frame. */
+.sc-player[data-idle='1'] .sc-player__state { opacity: 0; }
 
 .sc-player__state[data-pulse='1'] { animation: sc-state-pulse 1.6s ease-in-out infinite; }
 
@@ -675,10 +714,11 @@
   left: 0;
   right: 0;
   bottom: 0;
+  z-index: 3;
   display: flex;
-  align-items: center;
-  gap: var(--chip-gap);
-  flex-wrap: wrap;
+  flex-direction: column;
+  align-items: stretch;
+  gap: calc(10px * var(--s));
   padding: var(--gap) var(--gutter);
   background: linear-gradient(to top, var(--bg), transparent);
   /* backwards, not both: the entry slide must not pin the final opacity,
@@ -696,6 +736,98 @@
   margin-left: auto;
   font-size: var(--t-meta);
   color: var(--ink3);
+}
+
+/* Wave 8 control bar: seek row, then the button row. The seek hand is the
+   one optimistic control - it moves and the note says the clock followed. */
+.sc-player__seekrow {
+  display: flex;
+  align-items: center;
+  gap: calc(12px * var(--s));
+  width: 100%;
+}
+
+.sc-player__seek {
+  flex: 1;
+  accent-color: var(--brand);
+  cursor: pointer;
+}
+
+.sc-player__time {
+  font-size: var(--t-meta);
+  color: var(--ink2);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.sc-player__btns {
+  display: flex;
+  align-items: center;
+  gap: calc(8px * var(--s));
+  flex-wrap: wrap;
+}
+
+/* Text labels, not glyph icons: the design brief bans unicode-glyph icons
+   and the labels read better over a stage anyway. */
+.sc-player__btn {
+  appearance: none;
+  background: var(--surface2);
+  color: var(--ink1);
+  border: 1px solid var(--line);
+  border-radius: var(--r-button);
+  padding: calc(8px * var(--s)) calc(14px * var(--s));
+  font-size: var(--t-meta);
+  font-family: inherit;
+  cursor: pointer;
+}
+.sc-player__btn:hover { border-color: var(--border); color: var(--ink); }
+
+.sc-player__vol {
+  width: calc(96px * var(--s));
+  accent-color: var(--brand);
+  cursor: pointer;
+}
+
+/* The seat line: what the hand last did. Sits left of the session note. */
+.sc-player__seat {
+  font-size: var(--t-meta);
+  color: var(--ink2);
+  max-width: 62%;
+}
+
+/* Stall cards: centered over the stage while the script warms or stalls.
+   Warming rides the match colour, stalled the warn colour - the same two
+   colours the tally already uses, so the stage never invents a third. */
+.sc-player__card {
+  position: absolute;
+  z-index: 2;
+  left: 50%;
+  top: 26%;
+  transform: translate(-50%, -50%);
+  width: min(calc(420px * var(--s)), 86vw);
+  background: var(--panel-scrim);
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--match);
+  border-radius: var(--r-panel);
+  padding: calc(16px * var(--s)) calc(20px * var(--s));
+  text-align: left;
+}
+.sc-player__card[hidden] { display: none; }
+.sc-player__card[data-kind='stalled'] { border-left-color: var(--warn); }
+
+.sc-player__card-title {
+  margin: 0 0 calc(6px * var(--s));
+  font-size: var(--t-badge);
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  color: var(--match);
+}
+.sc-player__card[data-kind='stalled'] .sc-player__card-title { color: var(--warn); }
+
+.sc-player__card-note {
+  margin: 0;
+  font-size: var(--t-meta);
+  color: var(--ink2);
 }
 
 /* W5: the stall tally rides inside the state chip, never replaces the
@@ -746,6 +878,15 @@
   color: var(--ink3);
   max-width: var(--panel-w);
 }
+
+/* wave 8 filter row: genre and year chips narrow the last answer locally */
+.sc-search__filters {
+  display: flex;
+  gap: var(--chip-gap);
+  flex-wrap: wrap;
+  margin: 0 0 var(--row-gap);
+}
+.sc-search__filters[hidden] { display: none; }
 
 .sc-search__grid {
   display: grid;
@@ -890,7 +1031,11 @@
   .sc-billboard__title { font-size: var(--t-h2); }
   .sc-detail__hero { height: auto; min-height: calc(var(--billboard-h) * 0.62); }
   .sc-detail__hero-title, .sc-detail__hero .sc-card__title { font-size: var(--t-h3); }
-  .sc-player__state { bottom: calc(var(--gap) * 5); }
+  .sc-player__state { bottom: calc(255px * var(--s)); }
+  /* phone player bar: smaller text buttons, narrower volume, card higher */
+  .sc-player__btn { padding: calc(6px * var(--s)) calc(10px * var(--s)); font-size: var(--t-badge); }
+  .sc-player__vol { width: calc(72px * var(--s)); }
+  .sc-player__card { top: 24%; }
   /* the gate asks one question; it does not shout it in billboard type */
   .sc-gate__title { font-size: var(--t-h3); }
   /* the badge collapses to a dot with its sentence in the title tooltip */

@@ -11,6 +11,8 @@
       <html>, which override the stylesheet defaults;
    4. sets the legacy surface-mode attributes (data-hero, data-rows,
       data-card, data-focus, data-motion, data-detail) from tokens.pack.
+    5. feeds the pack's features group to sdk/features.js and mirrors the
+       resolved deciding-facts table onto <html> as data-fx-* (wave 8).
 
    Geometry invariant (U3): a pack repaints COLOUR and identity only. The
    space, radius, type, focus, anim and player sections are validated at
@@ -20,6 +22,8 @@
    numbers in those sections are proof of the rule, not a licence to drift -
    the geometry eval in the proof run measures equal boxes under every pack.
    ========================================================================== */
+
+import { setFeatureTokens, applyFlags } from './features.js';
 
 /* camelCase pack key -> kebab CSS custom property. Explicit table: an
    unmapped key is exposed as --pack-<kebab> instead of being guessed. */
@@ -132,6 +136,12 @@ export function applyPackTokens(pack) {
   if (packMeta.detail) root.dataset.detail = packMeta.detail;
   if (packMeta.focusColor) writeVar('--focus-ring', String(packMeta.focusColor));
   if (packMeta.name) root.dataset.packName = packMeta.name;
+
+  /* Wave 8 parity block: the pack's features group decides which deciding
+     facts surfaces draw; ON unless the pack says off. Mirrored onto <html>
+     as data-fx-* so CSS follows the same decision. */
+  setFeatureTokens(tokens.features || {});
+  applyFlags();
 
   return { id: pack.id, name: pack.name, pack: packMeta.name || pack.name };
 }

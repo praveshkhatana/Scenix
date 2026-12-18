@@ -1,0 +1,18 @@
+wait:4000
+eval:(()=>{const g=document.querySelector('.sc-profile'); if(g){g.click();} return g ? 1 : 0})()
+wait:600
+eval:window.location.hash = '#/player/t01'
+wait:1200
+eval:(()=>{const b=[...document.querySelectorAll('.sc-player__btn')].find(x=>x.textContent==='Mute'); if(b){b.click();} return b ? 1 : 0})()
+text:.sc-player__seat
+eval:(()=>{const b=[...document.querySelectorAll('.sc-player__btn')].find(x=>x.textContent==='Pause'); if(b){b.click();} return b ? 1 : 0})()
+text:.sc-player__seat
+eval:window.location.hash = '#/search'
+wait:1000
+eval:(()=>{const i=document.querySelector('.sc-search__input'); if(i){i.focus();} return i ? 1 : 0})()
+type:a
+wait:900
+eval:(()=>{const c=document.querySelector('.sc-search__filters .sc-chip'); if(c){c.click();} return c ? 1 : 0})()
+wait:500
+text:.sc-search__note
+eval:(()=>{const c=document.querySelector('.sc-search__filters .sc-chip'); return c ? c.getAttribute('aria-pressed') : 'none'})()

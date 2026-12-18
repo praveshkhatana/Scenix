@@ -118,6 +118,64 @@ export async function renderSettings(ctx) {
   }
   colA.append(themeSec.el);
 
+  /* ---- playback defaults (wave 8): the selects seed the player ---- */
+  const playSec = section(
+    'Playback',
+    "These defaults seed the player's selects every time a title re-seats. They live in this browser only.",
+  );
+  const LANGS = [
+    { value: 'en', label: 'English' },
+    { value: 'hi', label: 'Hindi' },
+  ];
+  function prefRow(labelText, current, options, onPick) {
+    const row = document.createElement('div');
+    row.className = 'sc-settings__row';
+    const label = document.createElement('span');
+    label.className = 'sc-field__label';
+    label.textContent = labelText;
+    const sel = document.createElement('select');
+    sel.className = 'sc-field__select';
+    for (const o of options) {
+      const opt = document.createElement('option');
+      opt.value = o.value;
+      opt.textContent = o.label;
+      if (current === o.value) opt.selected = true;
+      sel.append(opt);
+    }
+    sel.addEventListener('change', () => onPick(sel.value));
+    row.append(label, sel);
+    return row;
+  }
+  playSec.el.append(prefRow('Default audio lang', ctx.prefs.audioLang, LANGS, (v) => {
+    ctx.savePrefs({ audioLang: v });
+    ctx.toast('Preference saved', `Default audio: ${LANGS.find((l) => l.value === v).label}.`, 'match');
+  }));
+  playSec.el.append(prefRow('Default subtitle lang', ctx.prefs.subLang, [{ value: 'off', label: 'Off' }, ...LANGS], (v) => {
+    ctx.savePrefs({ subLang: v });
+    ctx.toast('Preference saved', `Default subtitles: ${v === 'off' ? 'Off' : LANGS.find((l) => l.value === v).label}.`, 'match');
+  }));
+  /* autoplay-next rides the chip: the design kit's own note says chips carry
+     settings toggles where a checkbox would be too heavy. */
+  const autoRow = document.createElement('div');
+  autoRow.className = 'sc-settings__row';
+  const autoChip = document.createElement('sc-chip');
+  autoChip.setAttribute('label', 'Autoplay next episode');
+  autoChip.setAttribute('value', 'autoplay-next');
+  if (ctx.prefs.autoplayNext) autoChip.setAttribute('pressed', '');
+  autoChip.addEventListener('sc-toggle', (e) => {
+    ctx.savePrefs({ autoplayNext: e.detail.pressed });
+    ctx.toast(
+      'Preference saved',
+      e.detail.pressed
+        ? 'Autoplay-next on - the player re-seats the next episode at the end.'
+        : 'Autoplay-next off - the player holds at the end.',
+      'match',
+    );
+  });
+  autoRow.append(autoChip);
+  playSec.el.append(autoRow);
+  colA.append(playSec.el);
+
   /* ---- hub ---- */
   const status = ctx.hub.status();
   const hubSec = section(
@@ -216,6 +274,29 @@ export async function renderSettings(ctx) {
   saveRow.append(save);
   addonSec.el.append(saveRow);
   colB.append(addonSec.el);
+
+  /* ---- storage (wave 8): the mock cache clear ---- */
+  const storageSec = section(
+    'Storage',
+    'The mock cache holds no files - clearing it resets the mock progress facts, so the continue shelf and resume points come back empty.',
+  );
+  const clearBtn = document.createElement('sc-button');
+  clearBtn.setAttribute('label', 'Clear cache');
+  clearBtn.setAttribute('variant', 'line');
+  clearBtn.addEventListener('sc-press', () => {
+    ctx.source.clearCache();
+    ctx.toast('Cache cleared', 'Mock progress reset - continue shelf and resume points are empty.', 'match');
+  });
+  storageSec.el.append(clearBtn);
+  colB.append(storageSec.el);
+
+  /* ---- about: one honest version line ---- */
+  const aboutSec = section('About', null);
+  const verLine = document.createElement('p');
+  verLine.className = 'sc-settings__note';
+  verLine.textContent = 'Scenix shell v2 - wave 8 build (0.8.0). Mock source, five theme packs, hub probe optional.';
+  aboutSec.el.append(verLine);
+  colB.append(aboutSec.el);
 
   /* ---- diagnostics ---- */
   const names = ctx.registry.list().map((e) => `${e.name} (${e.slot.join('+')})`).join(', ');

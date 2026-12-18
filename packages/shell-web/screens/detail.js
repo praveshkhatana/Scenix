@@ -8,6 +8,7 @@
    ========================================================================== */
 
 import { attachArt } from '../art.js';
+import { feature } from '../../sdk/features.js';
 
 function fmtDuration(min) {
   const h = Math.floor(min / 60);
@@ -124,7 +125,41 @@ export async function renderDetail(ctx, params) {
     metaSpan(String(item.year)),
     metaSpan(fmtDuration(item.durationMin)),
   );
-  if (item.rating) meta.append(metaSpan(item.rating));
+
+  /* Wave 8 feature slots, each gated by the parity block (sdk/features.js):
+     a slot paints only while the applied pack leaves its fact on. The rating
+     left the meta row and became its own chip - a slot, not a stray span. */
+  const castLine = document.createElement('p');
+  castLine.className = 'sc-detail__cast';
+  castLine.textContent = `Cast: ${(item.cast || []).join(', ')}`;
+  castLine.hidden = !feature('detailCast') || !(item.cast || []).length;
+
+  const chipRow = document.createElement('div');
+  chipRow.className = 'sc-detail__chips';
+  const ratingChip = document.createElement('span');
+  ratingChip.className = 'sc-detail__chip';
+  ratingChip.textContent = item.rating || 'Not rated';
+  chipRow.append(ratingChip);
+  chipRow.hidden = !feature('detailRating');
+
+  const trailer = document.createElement('div');
+  trailer.className = 'sc-detail__trailer';
+  trailer.style.setProperty('--hue-a', String(item.posterSpec.hueA));
+  trailer.style.setProperty('--hue-b', String(item.posterSpec.hueB));
+  const trTitle = document.createElement('p');
+  trTitle.className = 'sc-detail__trailer-title';
+  trTitle.textContent = 'Trailer preview (mock)';
+  const trNote = document.createElement('p');
+  trNote.className = 'sc-detail__trailer-note';
+  trNote.textContent = 'The slot is real; the clip is not. The mock source carries no trailer.';
+  const trBtn = document.createElement('sc-button');
+  trBtn.setAttribute('label', 'Preview trailer');
+  trBtn.setAttribute('variant', 'line');
+  trBtn.addEventListener('sc-press', () => {
+    ctx.toast('Trailer preview', 'No trailer rides the mock shell - the slot stays honest.', 'neutral');
+  });
+  trailer.append(trTitle, trNote, trBtn);
+  trailer.hidden = !feature('detailTrailer');
 
   const actions = document.createElement('div');
   actions.className = 'sc-detail__actions';
@@ -141,7 +176,7 @@ export async function renderDetail(ctx, params) {
   back.addEventListener('sc-press', () => ctx.navigate('#/home'));
   actions.append(play, about, back);
 
-  main.append(synopsis, meta, actions);
+  main.append(synopsis, meta, castLine, chipRow, trailer, actions);
 
   const side = document.createElement('aside');
   side.className = 'sc-detail__side';

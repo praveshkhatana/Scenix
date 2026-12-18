@@ -17,11 +17,22 @@ function audioTrack(lang, channels, label, isDefault) {
 
 /** Two to three honest mock streams; exactly one audio track is default. */
 function makeStreams(id, with51 = false) {
+  /* peers + sizeMB ride the stream facts (wave 8): the quality picker shows
+     the copy's real mock shape - how many peers hold it, how big it is - so
+     switching re-seats on a fact, not on a label alone. Deterministic per
+     quality: the same copy always carries the same numbers. */
+  const COPY_SHAPE = {
+    fhd: { peers: 42, sizeMB: 2100 },
+    hd: { peers: 17, sizeMB: 1100 },
+    fhd51: { peers: 9, sizeMB: 2600 },
+  };
   const base = [
     {
       id: `${id}-fhd`,
       label: '1080p - mock',
       quality: 'fhd',
+      peers: COPY_SHAPE.fhd.peers,
+      sizeMB: COPY_SHAPE.fhd.sizeMB,
       video: { codec: 'h264 (mock)', resolution: '1920x1080', bitrateKbps: 4800 },
       audio: [
         audioTrack('en', 'stereo', 'English - Stereo', true),
@@ -32,6 +43,8 @@ function makeStreams(id, with51 = false) {
       id: `${id}-hd`,
       label: '720p - mock',
       quality: 'hd',
+      peers: COPY_SHAPE.hd.peers,
+      sizeMB: COPY_SHAPE.hd.sizeMB,
       video: { codec: 'h264 (mock)', resolution: '1280x720', bitrateKbps: 2200 },
       audio: [
         audioTrack('en', 'stereo', 'English - Stereo', true),
@@ -44,6 +57,8 @@ function makeStreams(id, with51 = false) {
       id: `${id}-51`,
       label: '1080p 5.1 - mock',
       quality: 'fhd',
+      peers: COPY_SHAPE.fhd51.peers,
+      sizeMB: COPY_SHAPE.fhd51.sizeMB,
       video: { codec: 'h264 (mock)', resolution: '1920x1080', bitrateKbps: 6200 },
       audio: [
         audioTrack('en', '5.1', 'English - 5.1', true),
@@ -52,6 +67,50 @@ function makeStreams(id, with51 = false) {
     });
   }
   return base;
+}
+
+/* ---- wave 8 detail facts: cast, subtitles, episodes ----
+   One deterministic generator each, keyed by the item id, so the same title
+   always carries the same cast list and the same episode shelf. These are
+   mock facts - the parity point is that the detail surface shows the slot,
+   not that the names are real. */
+
+const CAST_POOL = [
+  'R. Mehta', 'A. Kaur', 'D. Sharma', 'S. Iyer', 'M. Nair', 'P. Bose',
+  'K. Ghosh', 'V. Rao', 'T. Qureshi', 'N. Deshmukh', 'J. Pillai', 'H. Saxena',
+];
+
+function hashOf(text, mod) {
+  let h = 0;
+  for (const ch of String(text)) h = (h * 31 + ch.charCodeAt(0)) % mod;
+  return h;
+}
+
+function castFor(id) {
+  const start = hashOf(id, CAST_POOL.length);
+  return [0, 1, 2, 3].map((i) => CAST_POOL[(start + i) % CAST_POOL.length]);
+}
+
+/* Every title carries two subtitle languages; the player offers Off plus
+   these. Deterministic pool order keeps proof shots reproducible. */
+const SUBTITLE_LANGS = [
+  { lang: 'en', label: 'English' },
+  { lang: 'hi', label: 'Hindi' },
+];
+
+/* A series carries an episode shelf; a movie carries none and the player
+   hides the prev/next controls rather than drawing dead ones. */
+function episodeList(id, title) {
+  const seed = hashOf(id, 97);
+  const out = [];
+  for (let n = 1; n <= 6; n += 1) {
+    out.push({
+      num: n,
+      title: `${title} - Episode ${n}`,
+      durationMin: 38 + ((seed + n * 5) % 12),
+    });
+  }
+  return out;
 }
 
 /* ---- real-art fixtures (box item-cache, 2026-12-18) ----
@@ -94,6 +153,12 @@ function item(id, title, year, kind, genres, match, durationMin, rating, hueA, h
     backdrop: a.backdrop || `https://picsum.photos/seed/scenix-${id}-bd/1280/720`,
     backdropFallback: `https://picsum.photos/seed/scenix-${id}-bd/1280/720`,
     streams: makeStreams(id, with51),
+    /* wave 8 detail facts: cast line, subtitle languages, episode shelf
+       (series only). The player and detail screens read these; nothing else
+       invents them. */
+    cast: castFor(id),
+    subtitles: SUBTITLE_LANGS.map((s) => ({ ...s })),
+    episodes: kind === 'series' ? episodeList(id, title) : null,
     progress: null,
   };
 }
@@ -168,6 +233,12 @@ const PROFILE_PROGRESS = {
     t20: { positionSec: 480, durationSec: 4140 },
   },
 };
+
+/* Wave 8 storage: the mock cache clear. There are no files to delete - the
+   clear resets the mock progress facts, so the continue shelf and every
+   resume point come back empty until the page reloads. One flag, read at
+   both progress read sites, so no surface can keep a stale position. */
+let cacheCleared = false;
 
 /* ---- the addon manifest: config schema with all four field types ---- */
 
@@ -313,6 +384,7 @@ export function createMockSource() {
   const sourceId = 'mock-source';
 
   function withProgress(profileId, it) {
+    if (cacheCleared) return { ...it, progress: null };
     const p = PROFILE_PROGRESS[profileId] && PROFILE_PROGRESS[profileId][it.id];
     if (!p) return { ...it, progress: null };
     return { ...it, progress: Math.min(1, p.positionSec / p.durationSec) };
@@ -385,12 +457,19 @@ export function createMockSource() {
 
     /* ProgressPort */
     async getProgress(profileId, id) {
+      if (cacheCleared) return null;
       const p = PROFILE_PROGRESS[profileId] && PROFILE_PROGRESS[profileId][id];
       return p ? p.positionSec : null;
     },
 
     async setProgress() {
       /* mock: progress is fixture data; writes are acknowledged, not stored */
+    },
+
+    /* Storage (wave 8): the settings clear-cache button calls this. It resets
+       the mock progress facts and says so; the shell toasts the reset. */
+    clearCache() {
+      cacheCleared = true;
     },
 
     /* Addon manifest facts (the settings screen renders the config form) */
@@ -405,5 +484,5 @@ export function createMockSource() {
   };
 }
 
-export { RAILS, PROFILES, PLAYER_SCRIPT };
+export { RAILS, PROFILES, PLAYER_SCRIPT, clock };
 export default createMockSource;

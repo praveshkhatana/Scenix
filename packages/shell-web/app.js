@@ -29,6 +29,31 @@ const PACKS = [
 ];
 const DEFAULT_PACK = 'scenix-console';
 
+/* ---- wave 8 playback prefs: one small persisted object ----
+   Default audio lang, default subtitle lang, autoplay-next. The player
+   seeds its selects from here; settings writes through ctx.savePrefs().
+   Missing or corrupt storage falls back to the defaults, never throws. */
+const PREFS_KEY = 'scenix.prefs';
+const DEFAULT_PREFS = { audioLang: 'en', subLang: 'off', autoplayNext: false };
+
+function loadPrefs() {
+  try {
+    const raw = localStorage.getItem(PREFS_KEY);
+    if (!raw) return { ...DEFAULT_PREFS };
+    return { ...DEFAULT_PREFS, ...(JSON.parse(raw) || {}) };
+  } catch {
+    return { ...DEFAULT_PREFS };
+  }
+}
+
+function savePrefs(prefs) {
+  try {
+    localStorage.setItem(PREFS_KEY, JSON.stringify(prefs));
+  } catch {
+    /* private mode or quota: the session keeps the value in memory */
+  }
+}
+
 /* ---- scale: the one place that turns the viewport into --s ----
    Ported from p81 hub/web/theme.js computeScale. Phone tier (<=760px)
    clamps 0.72..1 against a 700px reference; desktop fits 1920x1080 and
@@ -236,6 +261,11 @@ async function boot() {
     motion,
     profile: null,
     currentPack: DEFAULT_PACK,
+    prefs: loadPrefs(),
+    savePrefs(next) {
+      ctx.prefs = { ...ctx.prefs, ...next };
+      savePrefs(ctx.prefs);
+    },
     screens: { home: renderHome, search: renderSearch, detail: renderDetail, player: renderPlayer, settings: renderSettings },
     navigate(hash) {
       if (window.location.hash === hash) renderRoute();

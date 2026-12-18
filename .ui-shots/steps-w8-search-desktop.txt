@@ -1,0 +1,10 @@
+wait:4000
+eval:(()=>{const g=document.querySelector('.sc-profile'); if(g){g.click();} return g ? 1 : 0})()
+wait:600
+eval:window.location.hash = '#/search'
+wait:900
+type:a
+wait:900
+eval:(()=>{const f=document.querySelector('.sc-search__filters'); if(f){f.scrollIntoView({block:'center'});} return 1})()
+shot:.ui-shots/w8-live-search-desktop.png
+text:.sc-search__note

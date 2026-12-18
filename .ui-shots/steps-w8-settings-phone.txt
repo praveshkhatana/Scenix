@@ -1,0 +1,4 @@
+wait:4000
+eval:(()=>{const h=[...document.querySelectorAll('.sc-settings__head')].find(x=>x.textContent==='Playback'); if(h){h.scrollIntoView();} return 1})()
+shot:.ui-shots/w8-live-settings-phone.png
+eval:[...document.querySelectorAll('.sc-settings__head')].map(h=>h.textContent).join(' | ')
