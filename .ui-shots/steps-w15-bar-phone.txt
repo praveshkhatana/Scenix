@@ -1,0 +1,10 @@
+size:390x844
+wait:6000
+eval:(function(){var b=document.querySelector('.sc-profile');if(b){b.click();return 'clicked';}return 'none';})()
+wait:2500
+eval:location.hash='#/player/imdb%3Att27730178'
+wait:25000
+eval:(function(){var row=document.querySelector('.sc-player__audios');var seekRow=document.querySelector('.sc-player__seekrow');var btns=document.querySelector('.sc-player__btns');var controls=document.querySelector('.sc-player__controls');var v=document.querySelector('.sc-player__video');var sr=seekRow?seekRow.getBoundingClientRect():null;var br=btns?btns.getBoundingClientRect():null;var vr=v?v.getBoundingClientRect():null;return {vw:innerWidth,vh:innerHeight,chipsHidden:row?row.hidden:null,chipCount:row?row.querySelectorAll('.sc-player__chip').length:0,seekRow:sr?{x:Math.round(sr.x),y:Math.round(sr.y),w:Math.round(sr.width),h:Math.round(sr.height)}:null,btns:br?{x:Math.round(br.x),y:Math.round(br.y),w:Math.round(br.width),h:Math.round(br.height)}:null,video:vr?{x:Math.round(vr.x),y:Math.round(vr.y),w:Math.round(vr.width),h:Math.round(vr.height)}:null,controlsOverflowX:controls?controls.scrollWidth-controls.clientWidth:null,docOverflowX:document.documentElement.scrollWidth-document.documentElement.clientWidth};})()
+eval:(function(){var el=document.querySelector('.sc-player');if(el){el.dispatchEvent(new PointerEvent('pointermove',{bubbles:true}));}return 'woken';})()
+wait:700
+shot:D:/projects/Scenix-v2/.ui-shots/r127b-v2-w15-bar-phone.png

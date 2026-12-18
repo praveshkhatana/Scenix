@@ -1,0 +1,10 @@
+size:1406x803
+wait:6000
+eval:(function(){var b=document.querySelector('.sc-profile');if(b){b.click();return 'clicked';}return 'none';})()
+wait:2500
+eval:location.hash='#/player/imdb%3Att27730178'
+wait:30000
+eval:(function(){var row=document.querySelector('.sc-player__audios');var chips=row?row.querySelectorAll('.sc-player__chip'):[];var fact=document.querySelector('.sc-player__fact');var st=document.querySelector('.sc-player__state');var seat=document.querySelector('.sc-player__seat');return {rowExists:!!row,hidden:row?row.hidden:null,chipCount:chips.length,fact:(fact||{}).textContent||'NONE',line:(st||{}).textContent||'NONE',seat:(seat||{}).textContent||'NONE'};})()
+eval:(function(){var el=document.querySelector('.sc-player');if(el){el.dispatchEvent(new PointerEvent('pointermove',{bubbles:true}));}return 'woken';})()
+wait:700
+shot:D:/projects/Scenix-v2/.ui-shots/r127b-v2-w15-audio-desktop.png

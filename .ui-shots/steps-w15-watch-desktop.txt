@@ -1,0 +1,15 @@
+size:1406x803
+wait:6000
+eval:(function(){var b=document.querySelector('.sc-profile');if(b){b.click();return 'clicked';}return 'none';})()
+wait:2500
+eval:location.hash='#/player/imdb%3Att27730178'
+wait:30000
+eval:(function(){var w=window.__scenix&&window.__scenix.ctx&&window.__scenix.ctx.__firstFrameWatch;if(!w)return {hook:false};return {hook:true,armedAfterSeat:w.armed(),firstFrame:w.firstFrame()};})()
+eval:(function(){var v=document.querySelector('.sc-player__video');if(v)v.pause();return 'paused';})()
+wait:800
+eval:(function(){var w=window.__scenix.ctx.__firstFrameWatch;w.simulateSilent();w.arm(400);return {simArmed:w.armed(),firstFrame:w.firstFrame()};})()
+wait:700
+eval:(function(){var st=document.querySelector('.sc-player__state');var v=document.querySelector('.sc-player__video');return {line:(st||{}).textContent||'NONE',paused:v?v.paused:null};})()
+eval:(function(){var el=document.querySelector('.sc-player');if(el){el.dispatchEvent(new PointerEvent('pointermove',{bubbles:true}));}return 'woken';})()
+wait:700
+shot:D:/projects/Scenix-v2/.ui-shots/r127b-v2-w15-watch-desktop.png

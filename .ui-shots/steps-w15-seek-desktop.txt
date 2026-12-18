@@ -1,0 +1,18 @@
+size:1406x803
+wait:6000
+eval:(function(){var b=document.querySelector('.sc-profile');if(b){b.click();return 'clicked';}return 'none';})()
+wait:2500
+eval:location.hash='#/player/imdb%3Att27730178'
+wait:30000
+click:js:(function(){var b=Array.prototype.slice.call(document.querySelectorAll('.sc-player__btn')).find(function(x){return x.textContent==='Play';});if(!b)return [-100,-100];var r=b.getBoundingClientRect();return [r.left+r.width/2,r.top+r.height/2];})()
+wait:2000
+eval:(function(){var s=document.querySelector('.sc-player__seek');var v=document.querySelector('.sc-player__video');if(!s||!v)return 'NOEL';var max=Number(s.max)||0;if(max<100)return 'NOTREADY:'+max;var aimed=Math.round(max*0.4);s.value=String(aimed);s.dispatchEvent(new Event('input',{bubbles:true}));s.dispatchEvent(new Event('change',{bubbles:true}));return {aimedSec:aimed,max:max,ctBefore:Math.round(v.currentTime*10)/10,rsBefore:v.readyState,pausedBefore:v.paused};})()
+wait:3000
+eval:(function(){var s=document.querySelector('.sc-player__seek');var v=document.querySelector('.sc-player__video');if(!s||!v)return 'NOEL';var max=Number(s.max)||0;if(max<100)return 'NOTREADY:'+max;var aimed=Math.round(max*0.4);s.value=String(aimed);s.dispatchEvent(new Event('input',{bubbles:true}));s.dispatchEvent(new Event('change',{bubbles:true}));return {retryAimedSec:aimed,max:max};})()
+wait:45000
+eval:(function(){var v=document.querySelector('.sc-player__video');var t=document.querySelector('.sc-player__time');var st=document.querySelector('.sc-player__state');var seat=document.querySelector('.sc-player__seat');var saved=null;try{var m=JSON.parse(localStorage.getItem('scenix.progress')||'{}');saved=m['imdb:tt27730178']||null;}catch(e){saved='ERR';}var src=(v.currentSrc||v.src||'');var sm=src.match(/[?&]start=(\d+)/);return {ct:Math.round(v.currentTime*10)/10,rs:v.readyState,paused:v.paused,startParam:sm?Number(sm[1]):-1,time:(t||{}).textContent||'NONE',line:(st||{}).textContent||'NONE',seat:(seat||{}).textContent||'NONE',saved:saved};})()
+eval:(function(){var el=document.querySelector('.sc-player');if(el){el.dispatchEvent(new PointerEvent('pointermove',{bubbles:true}));}return 'woken';})()
+wait:400
+eval:(function(){var r=document.querySelector('.sc-player');var c=document.querySelector('.sc-player__controls');var cs=getComputedStyle(c);return {idle:r.dataset.idle,opacity:cs.opacity};})()
+eval:(function(){var el=document.querySelector('.sc-player');if(el){el.dispatchEvent(new PointerEvent('pointermove',{bubbles:true}));}return 'woken2';})()
+shot:D:/projects/Scenix-v2/.ui-shots/r127b-v2-w15-seek-desktop.png

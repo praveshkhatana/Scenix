@@ -118,16 +118,24 @@ export function createHubSource(hub) {
   const PLAY_CODECS = ['avc1.42E01E', 'vp9', 'av01.0.05M.08'];
   async function playIdentity(identity, opts = {}) {
     if (!(await hubOn())) return null;
+    /* Wave 15: p81's negotiate body carries the viewer's track picks
+       (audio / sub / audioMix) so a re-open keeps whatever the viewer is
+       hearing now. Send them only when set - a plain re-open or the first
+       seat leaves the hub free to pick its own defaults. */
+    const body = {
+      identity,
+      positionMs: opts.positionMs || 0,
+      quality: 'auto',
+      container: 'mp4',
+      codecs: PLAY_CODECS,
+    };
+    if (opts.audio) body.audio = opts.audio;
+    if (opts.sub) body.sub = opts.sub;
+    if (opts.audioMix) body.audioMix = opts.audioMix;
     const res = await hub.requestFull('/app/v1/play', 35000, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({
-        identity,
-        positionMs: opts.positionMs || 0,
-        quality: 'auto',
-        container: 'mp4',
-        codecs: PLAY_CODECS,
-      }),
+      body: JSON.stringify(body),
     });
     if (res.status === 200 && res.data) return res.data;
     return { refusal: res.status };

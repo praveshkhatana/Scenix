@@ -183,11 +183,20 @@ function buildHubPlayer(ctx, id) {
   fsBtn.disabled = false;
   btns.append(playBtn, backBtn, fwdBtn, muteBtn, vol, fsBtn);
 
+  /* Wave 15: audio-track chips. Hidden until the negotiated copy actually
+     carries a choice; one track means no selector row at all, never a dead
+     piece of UI. */
+  const audioRow = document.createElement('div');
+  audioRow.className = 'sc-player__audios';
+  audioRow.hidden = true;
+  audioRow.setAttribute('role', 'group');
+  audioRow.setAttribute('aria-label', 'Audio track');
+
   const factEl = document.createElement('span');
   factEl.className = 'sc-player__fact';
   factEl.textContent = 'Audio and subtitle facts arrive with the hub answer.';
 
-  controls.append(seekRow, btns, factEl, seatEl, noteEl);
+  controls.append(seekRow, btns, audioRow, factEl, seatEl, noteEl);
   stage.append(controls);
   root.append(stage);
 
@@ -210,7 +219,7 @@ function buildHubPlayer(ctx, id) {
     if (teardownExtra) teardownExtra();
   };
   wireHubPlayback(ctx, id, {
-    root, video, glyph, statusText, note, seat,
+    root, video, glyph, statusText, note, seat, audioRow,
     seek, timeEl, playBtn, backBtn, fwdBtn, muteBtn, vol, fsBtn, factEl,
   }, (fn) => { teardownExtra = fn; });
   return root;
@@ -288,8 +297,59 @@ async function wireHubPlayback(ctx, id, r, onTeardown) {
     r.root.replaceChildren(hubRefusalCard(ctx, id, (target && target.refusal) || 0));
     return;
   }
+  /* Wave 15 addendum: silent-src first-frame watch. The box can answer a play
+     POST with 200 and then serve zero bytes to ffmpeg (hub log: "the engine
+     served nothing in 25000ms"); the element then sits at readyState 0 with
+     no error and no stall, leaving a stale line over a black stage forever.
+     Arm a watch whenever a src is attached; if no picture arrives within 25s,
+     one honest warn line. Any sign of life - metadata, first frame, stall
+     line, error, end - clears it. Never auto re-opens: one line, then the
+     hand decides. */
+  let firstFrameWatch = 0;
+  let silentLineUntil = 0;
+  const SILENT_TEXT =
+    'The engine has not sent picture yet - it is still walking to this copy.';
+  const silentLineActive = () =>
+    silentLineUntil > 0 && Date.now() < silentLineUntil && !firstFrame;
+  function fireSilentLine() {
+    if (firstFrame) return;
+    silentLineUntil = Date.now() + 20000;
+    r.statusText.textContent = SILENT_TEXT;
+  }
+  function armFirstFrameWatch() {
+    clearFirstFrameWatch();
+    firstFrameWatch = setTimeout(() => {
+      firstFrameWatch = 0;
+      fireSilentLine();
+    }, 25000);
+  }
+  const clearFirstFrameWatch = () => {
+    clearTimeout(firstFrameWatch);
+    firstFrameWatch = 0;
+  };
+  /* Test hook for the wave 15 proof (lead addendum): proof evals simulate a
+     silent engine and shorten the window so the honest line path is proven
+     without waiting for a real silence. Production code never calls it;
+     teardown removes it with the screen. */
+  ctx.__firstFrameWatch = {
+    armed: () => firstFrameWatch !== 0,
+    firstFrame: () => firstFrame,
+    arm: (ms) => {
+      clearTimeout(firstFrameWatch);
+      firstFrameWatch = setTimeout(() => {
+        firstFrameWatch = 0;
+        fireSilentLine();
+      }, ms > 0 ? ms : 25000);
+    },
+    simulateSilent: () => {
+      firstFrame = false;
+    },
+    fire: fireSilentLine,
+  };
+
   r.video.src = ctx.hubSource.streamUrl(target);
   r.video.preload = 'auto';
+  armFirstFrameWatch();
 
   /* Wave 14.1: the hub seeks the copy with ffmpeg -ss on the INPUT, so the
      element timeline is 0-based relative to the resume offset while the media
@@ -298,17 +358,20 @@ async function wireHubPlayback(ctx, id, r, onTeardown) {
      clock, save and gate reads media time = element time + offset. A hub
      resume-fallback re-press without offset leaves start absent and the
      offset stays 0 - the numbers then agree on their own. */
-  const offsetSec = (() => {
-    const m = String(r.video.src || '').match(/[?&]start=(\d+)/);
+  const offsetFromSrc = (src) => {
+    const m = String(src || '').match(/[?&]start=(\d+)/);
     return m ? Number(m[1]) / 1000 : 0;
-  })();
+  };
+  /* Wave 15: the offset is mutable - every re-open swaps in a fresh stream
+     whose start= param re-seats the offset. */
+  let offsetSec = offsetFromSrc(r.video.src);
   const mediaPos = () => r.video.currentTime + offsetSec;
 
   /* Lead-verified gotcha: the remux stream reports a tiny element duration
      mid-stream (11s for a 2.2h film). The hub's durationMs is the honest
      span until the element itself agrees - readyState >= 1 and over 100s -
      so the seek bar and the nudges never clamp to a phantom 11 seconds. */
-  const hubSpanSec =
+  let hubSpanSec =
     typeof target.durationMs === 'number' && target.durationMs > 0
       ? target.durationMs / 1000
       : 0;
@@ -346,12 +409,14 @@ async function wireHubPlayback(ctx, id, r, onTeardown) {
     b.disabled = false;
   }
 
-  /* Audio mix and subtitle facts: the selected seat only. Track switching and
-     subtitle rendering stay out of this wave; the line says so. */
-  const tracks = Array.isArray(target.audioTracks) ? target.audioTracks : [];
-  const sel = tracks.find((t) => t && t.id === target.selectedAudio)
-    || tracks.find((t) => t && t.default)
+  /* Audio mix and subtitle facts: the selected seat only. Wave 15 adds the
+     audio-track chips; subtitle rendering stays out and the line says so. */
+  let currentTracks = Array.isArray(target.audioTracks) ? target.audioTracks : [];
+  let selectedAudioId = target.selectedAudio || null;
+  const sel = currentTracks.find((t) => t && t.id === target.selectedAudio)
+    || currentTracks.find((t) => t && t.default)
     || null;
+  if (!selectedAudioId && sel && sel.id) selectedAudioId = sel.id;
   const mix = target.audioMix && typeof target.audioMix === 'object' ? target.audioMix : null;
   const lang = (mix && (mix.languageName || mix.language)) || (sel && sel.language) || '';
   const trackTitle = sel && sel.title ? sel.title : '';
@@ -360,16 +425,81 @@ async function wireHubPlayback(ctx, id, r, onTeardown) {
     : 'Audio: the hub copy carried no audio mix facts.';
   const subs = Array.isArray(target.subtitleTracks) ? target.subtitleTracks : [];
   if (subs.length) {
-    fact += ` ${subs.length} subtitle tracks on this copy - track rendering lands with the audio-mix wave.`;
+    fact += ` ${subs.length} subtitle tracks on this copy - the subtitle picker lands in a later wave.`;
   }
   r.factEl.textContent = fact;
-  if (!savedMs) r.note('Resuming mid-copy is not wired this wave - the copy starts at zero.');
+  if (!savedMs) r.note('No saved point for this copy - the hub seat starts at zero.');
   r.seat(`Seat: ${fileName || id} - negotiated by the hub.`);
+
+  /* Wave 15: honest seek = hub re-open. The remux copy is sequential and
+     unseekable, so writing video.currentTime never lands; p81 solved this
+     years ago by asking the hub to re-open the copy at the aimed point. One
+     generation counter supersedes any in-flight re-open, and a drag queues a
+     single re-open on a trailing timer so a walking hand costs one walk. */
+  let reOpenGen = 0;
+  let reOpenTimer = 0;
+  let reOpenBusy = false;
+  let lastIssuedMs = -1;
+  let pendingSeekMs = 0;
+  let reOpenWalking = false;
+  let reOpenText = '';
+  let reseatMs = 0;
+  let reseatLineUntil = 0;
+  let reseatLabel = '';
+  const reseatLineActive = () =>
+    reseatLineUntil > 0 &&
+    Date.now() < reseatLineUntil &&
+    mediaPos() < reseatMs / 1000 + 30;
+  /* One voice for every narrative line: the re-open walk outranks resume and
+     playing so a walking copy never claims it has already landed. Stall and
+     error lines still override everything - buffer truth beats position
+     truth. */
+  const lineFor = () => {
+    if (reOpenWalking) return reOpenText;
+    /* Silence outranks resume: with no picture at all, "picking up where you
+       left off" would be a promise the stage cannot keep yet. */
+    if (silentLineActive()) return SILENT_TEXT;
+    if (resumeLineActive()) return resumeText;
+    if (reseatLineActive()) {
+      return `Re-seated at ${clock(Math.floor(reseatMs / 1000))}.`;
+    }
+    return 'Playing the hub copy.';
+  };
+  const audioLabelFor = (tid) => {
+    const tr = currentTracks.find((x) => x && x.id === tid);
+    return (tr && (tr.label || tr.languageName || tr.language || tr.title)) || '';
+  };
+  /* Chips only when there is a choice: one track means no selector row at
+     all. A tap re-opens the copy on the picked track at the current point,
+     the p81 setAudio move. */
+  const paintAudioChips = () => {
+    r.audioRow.replaceChildren();
+    if (!Array.isArray(currentTracks) || currentTracks.length <= 1) {
+      r.audioRow.hidden = true;
+      return;
+    }
+    r.audioRow.hidden = false;
+    for (const tr of currentTracks) {
+      if (!tr || !tr.id) continue;
+      const chip = document.createElement('button');
+      chip.type = 'button';
+      chip.className = 'sc-player__chip';
+      chip.textContent = tr.label || tr.languageName || tr.language || tr.title || tr.id;
+      chip.setAttribute('aria-pressed', tr.id === selectedAudioId ? 'true' : 'false');
+      chip.addEventListener('click', () => {
+        if (tr.id === selectedAudioId) return;
+        void reOpen(Math.round(mediaPos() * 1000), { audio: tr.id });
+      });
+      r.audioRow.append(chip);
+    }
+  };
+  paintAudioChips();
 
   let stallTimer = 0;
   let firstFrame = false;
   const clearStall = () => { clearTimeout(stallTimer); stallTimer = 0; };
   const markPlaying = () => {
+    clearFirstFrameWatch(); /* picture exists - the silent watch is done */
     if (!firstFrame) { firstFrame = true; r.glyph.hidden = true; }
     r.playBtn.textContent = 'Pause';
   };
@@ -381,7 +511,10 @@ async function wireHubPlayback(ctx, id, r, onTeardown) {
       r.timeEl.textContent = `${clock(Math.floor(mediaPos()))} / ${clock(Math.floor(d))}`;
     }
   };
-  r.video.addEventListener('loadedmetadata', paintPos);
+  r.video.addEventListener('loadedmetadata', () => {
+    clearFirstFrameWatch(); /* metadata is the engine talking */
+    paintPos();
+  });
   r.video.addEventListener('loadedmetadata', () => {
     /* Phone stage: give the picture band its real aspect once metadata lands,
        so the black voids collapse. Desktop ignores it - inset:0 pins the box. */
@@ -391,11 +524,9 @@ async function wireHubPlayback(ctx, id, r, onTeardown) {
   });
   r.video.addEventListener('timeupdate', () => {
     markPlaying();
-    if (resumeLineActive()) {
-      r.statusText.textContent = resumeText;
-    } else {
-      r.statusText.textContent = 'Playing the hub copy.';
-    }
+    /* Wave 15: one voice for the narrative line - the re-open walk, the
+       resume line, then the plain playing line, in that order. */
+    r.statusText.textContent = lineFor();
     paintPos();
     /* Throttled save: at most one write per 5s of playback. */
     const now = Date.now();
@@ -408,6 +539,7 @@ async function wireHubPlayback(ctx, id, r, onTeardown) {
     clearStall();
     r.statusText.textContent = 'Buffering the copy the hub handed over.';
     stallTimer = setTimeout(() => {
+      clearFirstFrameWatch(); /* the stall line owns the truth now */
       r.statusText.textContent =
         'This copy is stalling - holding the frame while the hub keeps working.';
     }, 3000);
@@ -418,21 +550,19 @@ async function wireHubPlayback(ctx, id, r, onTeardown) {
     if (resumeLineUntil > 0) {
       resumeLineUntil = Math.max(resumeLineUntil, Date.now() + 20000);
     }
-    if (resumeLineActive()) {
-      r.statusText.textContent = resumeText;
-    } else {
-      r.statusText.textContent = 'Playing the hub copy.';
-    }
+    r.statusText.textContent = lineFor();
   });
   r.video.addEventListener('pause', () => { r.playBtn.textContent = 'Play'; });
   r.video.addEventListener('ended', () => {
     clearStall();
+    clearFirstFrameWatch();
     dropProgress(id);
     r.playBtn.textContent = 'Play';
     r.statusText.textContent = 'The copy reached its end.';
   });
   r.video.addEventListener('error', () => {
     clearStall();
+    clearFirstFrameWatch();
     r.statusText.textContent =
       'The hub handed back a copy this browser cannot play - the honest fallback below.';
     r.root.append(notFound(ctx, id));
@@ -452,8 +582,10 @@ async function wireHubPlayback(ctx, id, r, onTeardown) {
   const nudge = (delta) => {
     const d = span();
     if (d <= 0) return;
-    r.video.currentTime = Math.min(d, Math.max(0, r.video.currentTime + delta));
-    r.seat(`${delta > 0 ? 'Moved +10s' : 'Moved -10s'} - the copy follows the hand.`);
+    /* Wave 15: a nudge is an aim too - the hub re-opens the copy at the new
+       point instead of the bar writing a currentTime the stream refuses. */
+    const to = Math.min(d, Math.max(0, mediaPos() + delta));
+    void reOpen(Math.round(to * 1000));
   };
   r.backBtn.addEventListener('click', () => nudge(-10));
   r.fwdBtn.addEventListener('click', () => nudge(10));
@@ -465,6 +597,95 @@ async function wireHubPlayback(ctx, id, r, onTeardown) {
     r.muteBtn.setAttribute('aria-pressed', v ? 'true' : 'false');
   };
   r.muteBtn.addEventListener('click', () => setMuted(!muted));
+  /* Wave 13 autoplay policy, now shared by the first seat and every re-open:
+     try unmuted, and if the browser holds it, mute and retry - the note says
+     the copy runs muted until the hand unmutes. */
+  const startPlayback = () => {
+    const p = r.video.play();
+    if (p && p.catch) {
+      p.catch(() => {
+        setMuted(true);
+        r.note('The browser held autoplay - the copy runs muted; unmute from the controls.');
+        const p2 = r.video.play();
+        if (p2 && p2.catch) {
+          p2.catch(() => r.note('The browser held autoplay - the play button starts the copy.'));
+        }
+      });
+    }
+  };
+  /* The re-open itself. targetMs is media time; the hub walks a fresh stream
+     from there and the new URL's start= param re-seats the offset (wave 14.1
+     mechanism), so every clock, save and gate stays offset-aware. A refusal
+     never kills the copy that is already playing: the truth line says the
+     seat kept running. */
+  async function reOpen(targetMs, opts = {}) {
+    const gen = ++reOpenGen;
+    const at = Math.max(0, Math.round(targetMs));
+    const wasPlaying = !r.video.paused;
+    reOpenBusy = true;
+    lastIssuedMs = at;
+    reOpenWalking = true;
+    reOpenText =
+      `Re-opening the copy at ${clock(Math.floor(at / 1000))} - the hub walks a new stream from that point.`;
+    r.statusText.textContent = reOpenText;
+    let fresh = null;
+    try {
+      fresh = await ctx.hubSource.playIdentity(id, {
+        positionMs: at,
+        audio: opts.audio,
+        sub: opts.sub,
+        audioMix: opts.audioMix,
+      });
+    } catch {
+      fresh = null;
+    }
+    reOpenBusy = false;
+    if (gen !== reOpenGen) return; /* a newer aim or audio pick supersedes */
+    reOpenWalking = false;
+    if (!fresh || fresh.refusal !== undefined) {
+      r.statusText.textContent =
+        `The hub would not re-open at ${clock(Math.floor(at / 1000))} - the current copy keeps playing.`;
+      r.seat('Re-open refused - the seat did not move.');
+      return;
+    }
+    target = fresh;
+    hubSpanSec =
+      typeof fresh.durationMs === 'number' && fresh.durationMs > 0
+        ? fresh.durationMs / 1000
+        : hubSpanSec;
+    spanSec = hubSpanSec;
+    if (Array.isArray(fresh.audioTracks) && fresh.audioTracks.length) {
+      currentTracks = fresh.audioTracks;
+    }
+    if (opts.audio) {
+      selectedAudioId = opts.audio;
+      reseatLabel = audioLabelFor(opts.audio);
+    }
+    r.video.src = ctx.hubSource.streamUrl(fresh);
+    r.video.preload = 'auto';
+    offsetSec = offsetFromSrc(r.video.src);
+    reseatMs = at;
+    reseatLineUntil = Date.now() + 60000;
+    paintAudioChips();
+    /* Repaint at once: the bar and the clock jump to the new seat from the
+       new offset even before the first frame of the walked stream lands. */
+    paintPos();
+    armFirstFrameWatch(); /* the walked stream can go silent too */
+    /* The re-opened stream starts playing on arrival and honours the intent
+       the viewer had before aiming: a paused seat stays paused with an
+       honest line instead of sneaking into playback. */
+    if (wasPlaying) startPlayback();
+    else {
+      try { r.video.pause(); } catch { /* nothing seated yet */ }
+      r.statusText.textContent =
+        `Paused at ${clock(Math.floor(reseatMs / 1000))} - press play to run from here.`;
+    }
+    r.seat(
+      `Seat: ${clock(Math.floor(reseatMs / 1000))}` +
+      (reseatLabel ? ` - Audio: ${reseatLabel}` : '') +
+      ' - re-opened by the hub.'
+    );
+  }
   r.vol.addEventListener('input', () => {
     r.video.volume = Number(r.vol.value) / 100;
     r.seat(`Volume ${r.vol.value}%.`);
@@ -474,11 +695,26 @@ async function wireHubPlayback(ctx, id, r, onTeardown) {
     if (d <= 0) return;
     const max = Math.max(1, Number(r.seek.max));
     const t = (Number(r.seek.value) / max) * d;
-    /* t is media time; the element timeline runs relative to the resume
-       offset, so the element only ever sees the delta below the offset. */
-    r.video.currentTime = Math.max(0, t - offsetSec);
+    /* Optimistic scrub: the clock and the seat line follow the hand at once;
+       the element only moves when the hub re-open lands. */
+    pendingSeekMs = Math.round(t * 1000);
     r.timeEl.textContent = `${clock(Math.floor(t))} / ${clock(Math.floor(d))}`;
-    r.seat(`Seeked to ${clock(Math.floor(t))} - the copy follows the hand.`);
+    r.seat(`Aiming at ${clock(Math.floor(t))} - the hub re-opens the copy there.`);
+    /* One pending re-open on a trailing timer; a newer drag supersedes the
+       in-flight walk (the generation guard inside reOpen drops its answer). */
+    clearTimeout(reOpenTimer);
+    reOpenTimer = setTimeout(() => {
+      reOpenTimer = 0;
+      void reOpen(pendingSeekMs);
+    }, 150);
+  });
+  r.seek.addEventListener('change', () => {
+    /* Pointer lift or keyboard commit: land the aim now, no trailing wait -
+       unless the trailing walk for this same point is already in flight. */
+    clearTimeout(reOpenTimer);
+    reOpenTimer = 0;
+    if (reOpenBusy && lastIssuedMs === pendingSeekMs) return;
+    if (pendingSeekMs > 0) void reOpen(pendingSeekMs);
   });
   const toggleFullscreen = () => {
     const on = r.root.dataset.fs === '1';
@@ -542,6 +778,10 @@ async function wireHubPlayback(ctx, id, r, onTeardown) {
 
   onTeardown(() => {
     clearStall();
+    clearTimeout(reOpenTimer);
+    clearFirstFrameWatch();
+    delete ctx.__firstFrameWatch; /* the test hook leaves with the screen */
+    reOpenGen++; /* drop any in-flight re-open answer with the screen */
     window.removeEventListener('keydown', onKey, true);
     try { r.video.pause(); } catch { /* the copy never seated */ }
   });
@@ -554,17 +794,7 @@ async function wireHubPlayback(ctx, id, r, onTeardown) {
      pattern: try unmuted, and if the policy holds it, mute and retry - the
      note says the copy runs muted until the hand unmutes. A second refusal
      leaves the play button as the hand's move. */
-  const p = r.video.play();
-  if (p && p.catch) {
-    p.catch(() => {
-      setMuted(true);
-      r.note('The browser held autoplay - the copy runs muted; unmute from the controls.');
-      const p2 = r.video.play();
-      if (p2 && p2.catch) {
-        p2.catch(() => r.note('The browser held autoplay - the play button starts the copy.'));
-      }
-    });
-  }
+  startPlayback();
 }
 
 export async function renderPlayer(ctx, params) {

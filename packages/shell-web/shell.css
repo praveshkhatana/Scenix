@@ -752,7 +752,8 @@
 }
 
 /* Wave 8 control bar: seek row, then the button row. The seek hand is the
-   one optimistic control - it moves and the note says the clock followed. */
+   optimistic control - it moves and the clock follows the hand, while the
+   hub re-opens the copy at the aimed point (wave 15). */
 .sc-player__seekrow {
   display: flex;
   align-items: center;
@@ -794,6 +795,32 @@
   cursor: pointer;
 }
 .sc-player__btn:hover { border-color: var(--border); color: var(--ink); }
+
+/* Wave 15: audio-track chips. Rendered only when the negotiated copy carries
+   more than one track - one track means no selector row, never dead UI. Same
+   button vocabulary as the transport row; the pressed chip names the track
+   the hub is serving now. */
+.sc-player__audios {
+  display: flex;
+  align-items: center;
+  gap: calc(8px * var(--s));
+  flex-wrap: wrap;
+  width: 100%;
+}
+.sc-player__audios[hidden] { display: none; }
+.sc-player__chip {
+  appearance: none;
+  background: var(--surface2);
+  color: var(--ink2);
+  border: 1px solid var(--line);
+  border-radius: var(--r-button);
+  padding: calc(6px * var(--s)) calc(12px * var(--s));
+  font-size: var(--t-badge);
+  font-family: inherit;
+  cursor: pointer;
+}
+.sc-player__chip:hover { border-color: var(--border); color: var(--ink); }
+.sc-player__chip[aria-pressed='true'] { border-color: var(--brand); color: var(--ink); }
 
 .sc-player__vol {
   width: calc(96px * var(--s));
