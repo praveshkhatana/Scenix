@@ -1,0 +1,5 @@
+wait:6000
+eval:(function(){var b=document.querySelector('.sc-profile');if(b){b.click();return 'clicked '+b.dataset.profile;}return 'none';})()
+wait:4500
+eval:(function(){var b=document.querySelector('.sc-hub-badge');return JSON.stringify({hidden:b.hidden,text:b.textContent,title:b.title});})()
+shot:D:/projects/Scenix-v2/.ui-shots/w4-live-home-phone.png
