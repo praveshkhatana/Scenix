@@ -59,24 +59,17 @@ function makeStreams(id, with51 = false) {
    real URL -> deterministic picsum seed -> painted gradient; a dead
    fixture degrades to stage-light, never to a hole. Aspects match the
    slot: posters are portrait crops, backdrops are landscape stills.
-   The one 320x180 fixture rides a backdrop slot for the same reason. */
-const FIXTURE_POSTERS = {
-  t01: 'https://images.justwatch.com/poster/11087098/s332/img',
-  t02: 'https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcR9HJ1d-xOsWKg7ZYyU7algdOhJspVrXQUvQnCxqKfsrw&s=10',
-};
+   Title and art are paired in ONE item() call (the `art` argument): an
+   artwork only ever rides next to a title its own logo carries, or next
+   to a generic seed frame. A billboard can no longer silently put
+   "Copper Sky" over "Zee Dil Se" art - a mismatch now needs someone to
+   write that pair on purpose, at the same line as the title.
+   Dropped from the 2026-12-18 batch: two channel ident splashes (srkTV,
+   CTV) are branding, not show art, and one BMS URL 404s at fetch time;
+   those ids ride seeds instead. */
 
-const FIXTURE_BACKDROPS = {
-  t01: 'https://akamaividz2.zee5.com/image/upload/w_1920,h_1080,c_scale/resources/0-0-1z51018288/list_original/1920x1080list8eabbd8fe95e44c993c2b66363f1c445fe94eb7dcabf413da2348fce30a31e2b.jpg',
-  t02: 'https://asset.bioscopelive.com/uploads/images/2025/08/11/thumbnail_backgrounds_01b5b56aa2e80823f23cc9d708141d1a_goplay_srk_tv_landscape.jpg',
-  t03: 'https://assets-in.bmscdn.com/iedb/movies/images/mobile/listing/xxlarge/mahaprabhu-jagannath-et00500543-1788416052.jpg',
-  t04: 'https://assets-in.bmscdn.com/iedb/movies/images/tr:w-1920/mobile/listing/xxlarge/aadi-anant-et00521921-1791724793.jpg',
-  t05: 'https://cdn.district.in/movies-assets/images/cinema/_Cover%20(19)-7e2ca0a0-79ed-11f1-b895-858708eb020d.jpg',
-  t06: 'https://cdn.district.in/movies-assets/images/cinema/_Cover-78239970-81c7-11f1-9c3c-57708fd1bd44.jpg',
-  t07: 'https://d2mxb63djushzm.cloudfront.net/images/Zee_Dil_Se.png',
-  t08: 'https://d3jnkp3lrs2hd5.cloudfront.net/images/320x180/38fc08d3-8427-4330-b42e-23e92744c146.jpg',
-};
-
-function item(id, title, year, kind, genres, match, durationMin, rating, hueA, hueB, synopsis, with51 = false) {
+function item(id, title, year, kind, genres, match, durationMin, rating, hueA, hueB, synopsis, art = null, with51 = false) {
+  const a = art || {};
   return {
     id,
     title,
@@ -93,10 +86,12 @@ function item(id, title, year, kind, genres, match, durationMin, rating, hueA, h
        deterministic so a title always draws the same frame; the gradient
        stage-light stays painted underneath every image as the fallback.
        *Fallback fields are the picsum seed the consumer swaps to once the
-       real fixture URL fails; the gradient needs no field, it is paint. */
-    poster: FIXTURE_POSTERS[id] || `https://picsum.photos/seed/scenix-${id}/300/450`,
+       real fixture URL fails; the gradient needs no field, it is paint.
+       Art rides the `art` argument beside the title in the same call, so
+       the pairing is decided at one site and readable on one line. */
+    poster: a.poster || `https://picsum.photos/seed/scenix-${id}/300/450`,
     posterFallback: `https://picsum.photos/seed/scenix-${id}/300/450`,
-    backdrop: FIXTURE_BACKDROPS[id] || `https://picsum.photos/seed/scenix-${id}-bd/1280/720`,
+    backdrop: a.backdrop || `https://picsum.photos/seed/scenix-${id}-bd/1280/720`,
     backdropFallback: `https://picsum.photos/seed/scenix-${id}-bd/1280/720`,
     streams: makeStreams(id, with51),
     progress: null,
@@ -107,32 +102,33 @@ function item(id, title, year, kind, genres, match, durationMin, rating, hueA, h
 
 const LIBRARY = [
   /* continue rail (1-6) */
-  item('t01', 'Night Signal', 2024, 'series', ['thriller', 'mystery'], 96, 52, 'UA', 222, 262, 'A night-shift radio operator starts receiving broadcasts from a station that closed decades ago.', true),
-  item('t02', 'The Long Commute', 2023, 'movie', ['drama'], 91, 118, 'UA', 205, 240, 'Two strangers share the last train of the year and decide to rewrite the ending together.'),
+  /* title + art paired in one call: each artwork's own logo names its title */
+  item('t01', 'The Great Grand Superhero', 2024, 'series', ['comedy', 'family'], 96, 52, 'UA', 222, 262, 'A washed-up caped hero answers an alien visitation on the worst possible Tuesday.', { backdrop: 'https://akamaividz2.zee5.com/image/upload/w_1920,h_1080,c_scale/resources/0-0-1z51018288/list_original/1920x1080list8eabbd8fe95e44c993c2b66363f1c445fe94eb7dcabf413da2348fce30a31e2b.jpg' }, true),
+  item('t02', 'Little Fockers', 2010, 'movie', ['comedy'], 91, 98, 'UA', 205, 240, 'The grown children grow older and the parents grow louder.', { poster: 'https://images.justwatch.com/poster/11087098/s332/img' }),
   item('t03', 'Paper Lanterns', 2022, 'doc', ['culture'], 88, 74, 'U', 32, 18, 'The last makers of a hundred-year-old lantern craft carry it into a digital age.'),
-  item('t04', 'Static Garden', 2024, 'series', ['sci-fi'], 93, 48, 'UA', 150, 190, 'A botanist discovers the city parks are broadcasting a signal only plants can hear.', true),
-  item('t05', 'Off Season', 2021, 'movie', ['comedy', 'drama'], 84, 104, 'UA', 12, 40, 'A closure-happy resort keeper spends one last off-season proving the place still matters.'),
-  item('t06', 'Blue Hour Transit', 2023, 'doc', ['travel'], 87, 66, 'U', 210, 250, 'Six cities photographed in the twenty minutes between day and night.'),
+  item('t04', 'Aadi Anant', 2024, 'series', ['drama', 'family'], 93, 48, 'UA', 150, 190, 'Two generations of one family settle the debts and the blessings that bind them.', { backdrop: 'https://assets-in.bmscdn.com/iedb/movies/images/tr:w-1920/mobile/listing/xxlarge/aadi-anant-et00521921-1791724793.jpg' }, true),
+  item('t05', 'Ohh My Dog', 2021, 'movie', ['comedy', 'drama'], 84, 104, 'UA', 12, 40, 'A city boy and a village stray rewrite the rules his grandfather died by.', { backdrop: 'https://cdn.district.in/movies-assets/images/cinema/_Cover%20(19)-7e2ca0a0-79ed-11f1-b895-858708eb020d.jpg' }),
+  item('t06', 'Dulhaniya Le Aaegi', 2023, 'movie', ['romance', 'comedy'], 87, 66, 'UA', 210, 250, 'A wedding season turns into a race against the bride\'s own arrival time.', { backdrop: 'https://cdn.district.in/movies-assets/images/cinema/_Cover-78239970-81c7-11f1-9c3c-57708fd1bd44.jpg' }),
   /* trending rail (7-14) */
-  item('t07', 'Copper Sky', 2024, 'movie', ['action'], 90, 126, 'UA', 18, 34, 'A storm-chasing pilot grounds her fleet and finds the sky has started charging a debt.', true),
+  item('t07', 'Dil Se', 2024, 'series', ['drama'], 90, 44, 'UA', 18, 34, 'A late-night host takes a call from a listener who knows too much.', { backdrop: 'https://d2mxb63djushzm.cloudfront.net/images/Zee_Dil_Se.png' }, true),
   item('t08', 'The Quiet Frequency', 2023, 'series', ['drama'], 89, 44, 'UA', 262, 300, 'A sound engineer who is going deaf starts mixing films she can only feel.'),
-  item('t09', 'The Monsoon Ledger of Ports Half-Remembered', 2024, 'movie', ['crime'], 92, 132, 'A', 195, 225, 'A ledger clerk accidentally becomes the most wanted witness in the city.', true),
+  item('t09', 'The Monsoon Ledger of Ports Half-Remembered', 2024, 'movie', ['crime'], 92, 132, 'A', 195, 225, 'A ledger clerk accidentally becomes the most wanted witness in the city.', null, true),
   item('t10', 'Ironwood Pass', 2022, 'series', ['western'], 85, 50, 'UA', 28, 10, 'Two families bordering a mountain pass discover the border itself is moving.'),
   item('t11', 'Half Light Hotel', 2023, 'doc', ['history'], 83, 58, 'U', 45, 70, 'The staff of a shuttered grand hotel recall the hundred guests who never checked out.'),
-  item('t12', "The Cartographer's Daughter", 2024, 'movie', ['adventure'], 94, 121, 'UA', 160, 200, 'An unfinished map leads two sisters across a country that keeps redrawing itself.', true),
+  item('t12', "The Cartographer's Daughter", 2024, 'movie', ['adventure'], 94, 121, 'UA', 160, 200, 'An unfinished map leads two sisters across a country that keeps redrawing itself.', null, true),
   item('t13', 'Signal Lost', 2021, 'series', ['thriller'], 86, 46, 'A', 340, 20, 'A deep-space relay station loses contact with Earth and starts inventing replacements.'),
   item('t14', 'Glassharbor', 2023, 'movie', ['drama'], 88, 112, 'UA', 200, 170, 'A glassblowing family watches their harbor - and their craft - slowly freeze over.'),
   /* top-10 rail (15-24) */
-  item('t15', 'Ember Court', 2024, 'series', ['fantasy'], 97, 55, 'UA', 8, 350, 'A court of fire-walkers holds its trial of the century - against itself.', true),
+  item('t15', 'Ember Court', 2024, 'series', ['fantasy'], 97, 55, 'UA', 8, 350, 'A court of fire-walkers holds its trial of the century - against itself.', null, true),
   item('t16', 'The Last Projectionist', 2022, 'doc', ['culture'], 95, 81, 'U', 30, 55, 'The man who keeps a single-reel cinema alive in a city that streamed everything away.'),
   item('t17', 'Salt and Static', 2023, 'movie', ['horror'], 92, 108, 'A', 210, 240, 'A coastal radio host takes a request from a listener who died the year before.'),
-  item('t18', 'Ninety Six Hours', 2024, 'series', ['thriller'], 96, 42, 'A', 355, 25, 'A strike deadline forces a hospital, a newsroom and a courtroom into one shared night.', true),
+  item('t18', 'Ninety Six Hours', 2024, 'series', ['thriller'], 96, 42, 'A', 355, 25, 'A strike deadline forces a hospital, a newsroom and a courtroom into one shared night.', null, true),
   item('t19', 'The Understudy', 2021, 'movie', ['drama'], 89, 116, 'UA', 280, 320, 'An understudy finally gets the lead - three hours before the curtain is meant to fall.'),
   item('t20', 'Windward', 2023, 'doc', ['nature'], 91, 69, 'U', 185, 215, 'Island sailors navigate by a sky map only they can read, and it is fading.'),
   item('t21', 'Chalkline', 2024, 'series', ['mystery'], 94, 47, 'UA', 90, 120, 'A math teacher finds the same impossible equation chalked on doors across town.'),
-  item('t22', "The Ferryman's Clock", 2022, 'movie', ['mystery'], 90, 124, 'UA', 230, 260, 'A ferry that is always on time starts arriving eleven minutes early, then eleven minutes late.', true),
+  item('t22', "The Ferryman's Clock", 2022, 'movie', ['mystery'], 90, 124, 'UA', 230, 260, 'A ferry that is always on time starts arriving eleven minutes early, then eleven minutes late.', null, true),
   item('t23', 'Static Bloom', 2023, 'doc', ['science'], 88, 62, 'U', 130, 160, 'Researchers grow flowers in radio silence and discover what the silence was hiding.'),
-  item('t24', 'North of Nowhere', 2024, 'series', ['adventure'], 93, 49, 'UA', 200, 230, 'Four friends follow a deleted GPS track into a valley that is not on any map.', true),
+  item('t24', 'North of Nowhere', 2024, 'series', ['adventure'], 93, 49, 'UA', 200, 230, 'Four friends follow a deleted GPS track into a valley that is not on any map.', null, true),
 ];
 
 const BY_ID = new Map(LIBRARY.map((it) => [it.id, it]));

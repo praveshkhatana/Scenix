@@ -91,8 +91,11 @@
  * the hub is absent every method reports that honestly; nothing else degrades.
  * @interface HubPort
  * @property {() => Promise<{present: boolean, note: string}>} probe
+ *   Probes /healthz on the shell's own origin by default (?hub=<url> overrides,
+ *   ?hub=off skips), so the answer describes the hub that served the shell.
  * @property {() => {present: boolean, badge: string}} status
- *   badge is the exact string "hub benefits off - standalone mode".
+ *   badge is the exact string "hub benefits off - standalone mode" when the
+ *   probe fails, and "hub benefits on" when the hub answers healthy.
  */
 
 /**
