@@ -1,0 +1,7 @@
+wait:9000
+eval:(function(){var b=document.querySelector('.sc-profile');if(b){b.click();return 'clicked '+b.dataset.profile;}return 'none';})()
+wait:2000
+eval:(function(){location.href='http://192.168.0.24:8788/ui/v2/packages/shell-web/index.html?hub=off#/player/t01';return 'nav';})()
+wait:10000
+eval:(function(){var v=document.querySelector('video');var s=document.querySelector('.sc-player');return JSON.stringify({video:v?('rs'+v.readyState):'none',player:s?'yes':'no'});})()
+shot:D:/projects/Scenix-v2/.ui-shots/r126-v2-w13-live-player-mock-desktop.png
