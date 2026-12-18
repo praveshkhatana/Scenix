@@ -24,6 +24,9 @@ import { renderBrowse } from './screens/browse.js';
 import { renderCategories } from './screens/categories.js';
 import { renderChannels } from './screens/channels.js';
 import { renderMyList } from './screens/mylist.js';
+import { renderGames } from './screens/games.js';
+import { renderGallery } from './screens/gallery.js';
+import { renderParty } from './screens/party.js';
 import { STAR_PATH } from './mylist.js';
 
 /* The five theme packs, in settings order. scenix-console is the default per
@@ -114,6 +117,11 @@ function parseHash() {
   if (name === 'categories') return { name: 'categories', params: {} };
   if (name === 'channels') return { name: 'channels', params: {} };
   if (name === 'mylist') return { name: 'mylist', params: {} };
+  /* Wave 11: the three fixture planes. None of them is the player route -
+     the games play slot is an in-shell panel, not a session. */
+  if (name === 'games') return { name: 'games', params: {} };
+  if (name === 'gallery') return { name: 'gallery', params: {} };
+  if (name === 'party') return { name: 'party', params: {} };
   return { name: 'home', params: {} };
 }
 
@@ -335,6 +343,9 @@ async function boot() {
       categories: renderCategories,
       channels: renderChannels,
       mylist: renderMyList,
+      games: renderGames,
+      gallery: renderGallery,
+      party: renderParty,
     },
     navigate(hash) {
       if (window.location.hash === hash) renderRoute();

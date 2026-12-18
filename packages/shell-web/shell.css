@@ -1507,7 +1507,10 @@
 .sc-browse__title-row,
 .sc-cats__title-row,
 .sc-channels__title-row,
-.sc-mylist__title-row {
+.sc-mylist__title-row,
+.sc-games__title-row,
+.sc-gallery__title-row,
+.sc-party__title-row {
   display: flex;
   align-items: center;
   gap: calc(12px * var(--s));
@@ -1515,12 +1518,18 @@
 .sc-browse__title-row sc-brand,
 .sc-cats__title-row sc-brand,
 .sc-channels__title-row sc-brand,
-.sc-mylist__title-row sc-brand { --brand-size: calc(30px * var(--s)); }
+.sc-mylist__title-row sc-brand,
+.sc-games__title-row sc-brand,
+.sc-gallery__title-row sc-brand,
+.sc-party__title-row sc-brand { --brand-size: calc(30px * var(--s)); }
 
 .sc-browse__title,
 .sc-cats__title,
 .sc-channels__title,
-.sc-mylist__title {
+.sc-mylist__title,
+.sc-games__title,
+.sc-gallery__title,
+.sc-party__title {
   margin: 0;
   font-size: var(--t-h3);
   font-weight: 700;
@@ -1530,7 +1539,10 @@
 .sc-browse__note,
 .sc-cats__note,
 .sc-channels__note,
-.sc-mylist__note {
+.sc-mylist__note,
+.sc-games__note,
+.sc-gallery__note,
+.sc-party__note {
   margin: 0;
   font-size: var(--t-panel-note);
   color: var(--ink3);
@@ -1540,7 +1552,10 @@
 .sc-browse,
 .sc-cats,
 .sc-channels,
-.sc-mylist {
+.sc-mylist,
+.sc-games,
+.sc-gallery,
+.sc-party {
   display: flex;
   flex-direction: column;
   gap: calc(18px * var(--s));
@@ -1573,13 +1588,15 @@
 
 /* ---- category directory ---- */
 .sc-cats__list,
-.sc-channels__list {
+.sc-channels__list,
+.sc-party__list {
   display: flex;
   flex-direction: column;
   gap: var(--row-gap);
 }
 .sc-cats__row,
-.sc-channels__row {
+.sc-channels__row,
+.sc-party__row {
   display: flex;
   align-items: center;
   gap: calc(18px * var(--s));
@@ -1589,21 +1606,24 @@
   border-radius: var(--r-card);
 }
 .sc-cats__body,
-.sc-channels__body {
+.sc-channels__body,
+.sc-party__body {
   flex: 1;
   display: flex;
   flex-direction: column;
   gap: calc(6px * var(--s));
 }
 .sc-cats__name,
-.sc-channels__name {
+.sc-channels__name,
+.sc-party__name {
   margin: 0;
   font-size: var(--t-sub);
   font-weight: 700;
   color: var(--ink1);
 }
 .sc-cats__desc,
-.sc-channels__now {
+.sc-channels__now,
+.sc-party__members {
   margin: 0;
   font-size: var(--t-meta);
   color: var(--ink3);
@@ -1632,7 +1652,7 @@
 /* ---- home: the two columns under the rails ---- */
 .sc-home__more {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: 1fr 1fr 1fr;
   gap: calc(28px * var(--s));
   margin-top: calc(10px * var(--s));
 }
@@ -1678,10 +1698,179 @@
   .sc-nav__link--auto { padding: calc(9px * var(--s)); }
   .sc-home__more { grid-template-columns: 1fr; }
   .sc-cats__row,
-  .sc-channels__row {
+  .sc-channels__row,
+  .sc-party__row {
     flex-direction: column;
     align-items: flex-start;
   }
   .sc-cats__body,
-  .sc-channels__body { width: 100%; }
+  .sc-channels__body,
+  .sc-party__body { width: 100%; }
+}
+
+/* ---- wave 11: games shelf, play slot, gallery lightbox, party gate ---- */
+.sc-games__status,
+.sc-gallery__status {
+  margin: 0;
+  font-size: var(--t-meta);
+  color: var(--ink3);
+}
+.sc-games__grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(var(--card-w), 1fr));
+  gap: var(--gap);
+}
+.sc-game {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: calc(8px * var(--s));
+  padding: 0;
+  background: transparent;
+  border: 0;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.sc-game__art,
+.sc-photo__art,
+.sc-lightbox__frame {
+  display: block;
+  width: 100%;
+  border: 1px solid var(--line);
+  border-radius: var(--r-card);
+  background: linear-gradient(135deg, var(--surface2), var(--surface3));
+  overflow: hidden;
+}
+.sc-game__art { aspect-ratio: 16 / 10; }
+.sc-photo__art { aspect-ratio: 8 / 5; }
+.sc-lightbox__frame { position: relative; aspect-ratio: 8 / 5; }
+.sc-game__art img,
+.sc-photo__art img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.sc-game__name {
+  font-size: var(--t-row-title);
+  font-weight: 700;
+  color: var(--ink1);
+}
+.sc-game__desc {
+  font-size: var(--t-meta);
+  color: var(--ink3);
+}
+.sc-game__state {
+  padding: calc(4px * var(--s)) calc(10px * var(--s));
+  border: 1px solid var(--line);
+  border-radius: var(--r-badge);
+  font-size: var(--t-badge);
+  font-weight: 700;
+  color: var(--ink2);
+}
+.sc-game__state--missing { color: var(--warn); border-color: var(--warn); }
+
+/* The play slot: one full-screen panel, one honest line, one Close. The
+   fixture ratio lives here; the grid keeps one calm landscape tile. */
+.sc-gameplay {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: calc(16px * var(--s));
+  padding: calc(24px * var(--s));
+  background: var(--surface);
+}
+.sc-gameplay__frame {
+  width: min(92vw, calc(980px * var(--s)));
+  max-height: 62vh;
+  border-radius: var(--r-modal);
+}
+.sc-gameplay__frame img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.sc-gameplay__line {
+  margin: 0;
+  font-size: var(--t-panel-note);
+  color: var(--ink2);
+  text-align: center;
+  max-width: var(--panel-w);
+}
+.sc-gameplay__name {
+  margin: 0;
+  font-size: var(--t-meta);
+  color: var(--ink3);
+  text-align: center;
+}
+
+.sc-gallery__grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(calc(220px * var(--s)), 1fr));
+  gap: var(--gap);
+}
+.sc-photo {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r-card);
+  overflow: hidden;
+  cursor: pointer;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+.sc-photo__cap {
+  display: flex;
+  justify-content: space-between;
+  gap: calc(10px * var(--s));
+  padding: calc(8px * var(--s)) calc(10px * var(--s));
+  font-size: var(--t-meta);
+  color: var(--ink2);
+}
+.sc-photo__num { color: var(--ink3); white-space: nowrap; }
+
+.sc-lightbox {
+  display: flex;
+  flex-direction: column;
+  gap: calc(12px * var(--s));
+}
+.sc-lightbox__img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.sc-lightbox__img--dead { visibility: hidden; }
+.sc-lightbox__cap {
+  margin: 0;
+  font-size: var(--t-meta);
+  color: var(--ink3);
+}
+.sc-lightbox__nav {
+  display: flex;
+  gap: var(--chip-gap);
+}
+
+.sc-party__off-line {
+  margin: 0;
+  font-size: var(--t-panel-note);
+  font-weight: 700;
+  color: var(--ink1);
+  max-width: var(--panel-w);
+}
+.sc-party__off-why {
+  margin: 0;
+  font-size: var(--t-meta);
+  color: var(--ink3);
 }

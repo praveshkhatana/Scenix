@@ -263,9 +263,11 @@ export async function renderHome(ctx) {
   /* Wave 10: categories and channels ride home as two honest columns. The
      category links preset browse with the shelf's genre; the channels column
      opens the channel list and never invents a now-playing line here. */
-  const [cats, chans] = await Promise.all([
+  const [cats, chans, games, gal] = await Promise.all([
     ctx.source.getCategories(),
     ctx.source.getChannels(),
+    ctx.source.getGames(),
+    ctx.source.getGallery(),
   ]);
   const more = document.createElement('section');
   more.className = 'sc-home__more';
@@ -301,7 +303,29 @@ export async function renderHome(ctx) {
   openCh.addEventListener('sc-press', () => ctx.navigate('#/channels'));
   colB.append(colBT, colBNote, openCh);
 
-  more.append(colA, colB);
+  /* Wave 11: the third column carries the fixture planes. Counts are read
+     from the fixtures at render time; the party count stays a gate label,
+     because a lobby that does not exist yet must not claim one. */
+  const colC = document.createElement('div');
+  colC.className = 'sc-home__more-col';
+  const colCT = document.createElement('h2');
+  colCT.className = 'sc-home__more-title';
+  colCT.textContent = 'Games, photos and party';
+  colC.append(colCT);
+  const planes = [
+    { href: '#/games', name: 'Games', count: `${games.length} games, local bundle` },
+    { href: '#/gallery', name: 'Gallery', count: `${gal.length} fixture photos` },
+    { href: '#/party', name: 'Party', count: 'hub-gated lobby' },
+  ];
+  for (const p of planes) {
+    const a = document.createElement('a');
+    a.className = 'sc-home__more-link';
+    a.href = p.href;
+    a.append(metaSpan('', p.name), metaSpan('sc-home__more-count', p.count));
+    colC.append(a);
+  }
+
+  more.append(colA, colB, colC);
   root.append(more);
   return root;
 }

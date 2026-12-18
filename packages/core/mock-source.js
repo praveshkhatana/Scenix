@@ -227,6 +227,46 @@ const CHANNELS = [
   { id: 'ch-lantern', name: 'Lantern Kids', itemId: 't01', until: '21:00' },
 ];
 
+/* ---- wave 11: games shelf, photo gallery, party rooms ----
+   Three fixture planes, one honesty rule each. Games live in the shell's
+   local bundle: the play slot says so and never claims online play or a
+   store, and the two uninstalled rows say so instead of hiding them.
+   Gallery photos are picsum seeds under the same rule as item() art:
+   deterministic fixture frames, stated on screen. Party rooms are a mock
+   lobby; the party screen shows them only while the hub probe answers
+   healthy, because a lobby with no hub behind it would be a fake promise. */
+const GAMES = [
+  { id: 'g-drift', name: 'Tile Drift', desc: 'Slide the tiles into order against a quiet clock.', ratio: '16:10', state: 'ready', seed: 'scenix-g-drift' },
+  { id: 'g-harvest', name: 'Small Harvest', desc: 'One field, four seasons, no timers that shout.', ratio: '4:3', state: 'ready', seed: 'scenix-g-harvest' },
+  { id: 'g-orbit', name: 'Orbit Keeper', desc: 'Keep six satellites in polite formation.', ratio: '1:1', state: 'ready', seed: 'scenix-g-orbit' },
+  { id: 'g-lantern', name: 'Lantern Run', desc: 'Carry the light across a sleeping town.', ratio: '16:9', state: 'ready', seed: 'scenix-g-lantern' },
+  { id: 'g-cipher', name: 'Cipher Garden', desc: 'Grow words out of broken letters.', ratio: '4:3', state: 'ready', seed: 'scenix-g-cipher' },
+  { id: 'g-tide', name: 'Tide Charts', desc: 'Read the sea the way old harbours did.', ratio: '16:10', state: 'ready', seed: 'scenix-g-tide' },
+  { id: 'g-quiet', name: 'Quiet Rooms', desc: 'Arrange furniture until a room feels inhabited.', ratio: '1:1', state: 'missing', seed: 'scenix-g-quiet' },
+  { id: 'g-static', name: 'Static Bloom II', desc: 'The sequel is not in the local bundle yet.', ratio: '16:9', state: 'missing', seed: 'scenix-g-static' },
+];
+
+const GALLERY = [
+  { id: 'ph-01', seed: 'scenix-gal-harbour', title: 'Harbour light' },
+  { id: 'ph-02', seed: 'scenix-gal-market', title: 'Market morning' },
+  { id: 'ph-03', seed: 'scenix-gal-crossing', title: 'Quiet crossing' },
+  { id: 'ph-04', seed: 'scenix-gal-roofs', title: 'Paper roofs' },
+  { id: 'ph-05', seed: 'scenix-gal-salt', title: 'Salt wind' },
+  { id: 'ph-06', seed: 'scenix-gal-nightbus', title: 'Night bus' },
+  { id: 'ph-07', seed: 'scenix-gal-terrace', title: 'Terrace tea' },
+  { id: 'ph-08', seed: 'scenix-gal-shutters', title: 'Old shutters' },
+  { id: 'ph-09', seed: 'scenix-gal-rain', title: 'Rain counter' },
+  { id: 'ph-10', seed: 'scenix-gal-ferry', title: 'Ferry wake' },
+  { id: 'ph-11', seed: 'scenix-gal-hill', title: 'Hill path' },
+  { id: 'ph-12', seed: 'scenix-gal-lamp', title: 'Lamp hour' },
+];
+
+const PARTY_ROOMS = [
+  { id: 'room-kitchen', name: 'Kitchen table', members: 3 },
+  { id: 'room-roof', name: 'Roof seat', members: 2 },
+  { id: 'room-den', name: 'The den', members: 4 },
+];
+
 /* ---- profiles: the privacy gate ----
    Progress belongs to a profile. The shell shows the gate until a profile is
    explicitly chosen; getContinue() then answers only for that profile, so a
@@ -733,6 +773,21 @@ export function createMockSource() {
           now: it ? { itemId: it.id, title: it.title, until: c.until } : null,
         };
       });
+    },
+
+    /* Wave 11 planes: the local-bundle games shelf, the fixture photo
+       gallery, and the mock party rooms. The party screen gates its lobby
+       on the hub probe itself; none of these answers claim a live network. */
+    async getGames() {
+      return GAMES.map((g) => ({ ...g }));
+    },
+
+    async getGallery() {
+      return GALLERY.map((p) => ({ ...p }));
+    },
+
+    async getPartyRooms() {
+      return PARTY_ROOMS.map((r) => ({ ...r }));
     },
 
     /* ProgressPort */
