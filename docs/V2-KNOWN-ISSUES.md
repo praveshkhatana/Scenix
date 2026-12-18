@@ -164,6 +164,45 @@ FIXED-BY-DESIGN. docs/V2-DESIGN-BRIEF.md is the governing document; no visual
 slice ships without brief-compliant proof shots. Proof: this section plus the
 brief commit 6c984dc.
 
+## QA closure addendum (2026-12-18, web-uiux p81 closure + tv-native interim)
+
+U3 re-scope, accepted. p81 packs carry per-layout spacing BY DESIGN, so
+"geometry identical across all five packs" does not hold there: fingerprint
+(gutter/gap/rowGap/panelPad/listItem/heroBottom) is dark=ember=76/20/34/28/14/110,
+apple=72/20/34/28/88/100, kids=60/20/34/28/112/100, ps5=80/24/38/30/88/96.
+Client-side pack apply is unreachable (module-internal) and ?theme= is not
+honored, so cross-pack fingerprinting needs the household Settings PIN.
+v2 keeps its own rule (DESIGN.md: packs never change geometry; color and
+identity repaint only) for the shell phase; per-pack spacing variants are
+recorded here as a post-shell enhancement candidate, not lost.
+
+W1 p81-side below-caption shot stays PENDING the Settings PIN; the v2 row
+proof (r116-v2-caption-longtitle.png) is unaffected.
+
+W6 p81 natural proof is ENVIRONMENTAL-blocked with evidence: the degraded
+catalog exposes no stream.audio[] facts on ids tt39045215, tt40855841,
+tt21357150, tt48310712, tt38589436, tt32890033. The v2 row proof stands.
+
+W7 p81 natural proof is ENVIRONMENTAL-blocked with evidence: the degraded
+catalog has no hero row (billboards:0), and detail surfaces show the movie
+title, not the Scenix hero wordmark. Re-proven on p81 when a hero-bearing
+catalog returns; the v2 row proof stands.
+
+T4 Saved spot drifts across sessions (tv-native BUG-2): the hold guard reset
+the stored spot at failover start (start() around line 2610), moving
+6316690 to 114255 between sessions. Policy: PORT-WITH-FIX — the progress core
+module owns hold semantics; the TV fix skips the reset while a hold is active
+and releases on viewer pass. Proof: post-fix log line plus a two-session
+spot check; interim device proof r118-tv-28 shows the resume fallback firing
+once and first frame at +20.5s after the earlier loop fix.
+
+TV cards not naturally fireable tonight are recorded with their attempts, not
+forced: WARMING UP and STALLED need stall shapes this LAN does not produce
+(every copy either connects or dies inside 10-15s), the 2/5 tally needs two
+buffer edges on one source which the hub does not emit now, and early-end needs
+a truncated stream. Mechanism code is cited (PlayerActivity.kt:449-466
+ensureBufferWatch) and the resume path is proven live on device.
+
 ## Port ledger rule
 
 Every p81 module that lands in packages/core gets a row in docs/PORT-LEDGER.md
