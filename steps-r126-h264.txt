@@ -1,0 +1,5 @@
+wait:1500
+eval:(function(){var v=document.createElement('video');v.muted=true;v.playsInline=true;v.src='http://192.168.0.24:8788/app/v1/remux?u=https%3A%2F%2Fpixeldrain.dev%2Fapi%2Ffile%2FTpH9sEmJ%3Fdownload&v=mp4&a=a%3A1&dur=9120000&tc=1&au=http%3A%2F%2F192.168.0.24%3A8090%2Fplay%2F4b9f06f202dc5f4db829e082c06d90fb3c1e1ef9%2F1&ao=1&ap=copy';document.body.appendChild(v);var p=v.play();if(p&&p.catch)p.catch(function(e){window.__playerr=String(e);});window.__v=v;return 'attached';})()
+wait:9000
+eval:(function(){var v=window.__v;return JSON.stringify({rs:v.readyState,paused:v.paused,ct:Math.round(v.currentTime*10)/10,dur:Math.round(v.duration||0),err:v.error?v.error.code:null,playerr:window.__playerr||null});})()
+shot:D:/projects/Scenix-p81/.ui-shots/r126-h264-decode-probe.png

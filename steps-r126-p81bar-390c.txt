@@ -1,0 +1,11 @@
+wait:12000
+eval:(function(){var b=document.querySelector('[data-profile], .profile-card, .prof-card, button.profile');if(b){b.click();return 'gate clicked';}return 'no gate';})()
+wait:2500
+eval:(function(){location.hash='#/play/imdb%3Att27730178?plydbg=1';return 'hash';})()
+wait:8000
+click:js:[195,514]
+wait:20000
+mouse:195,400
+wait:1200
+eval:(function(){function r(s){var e=document.querySelector(s);if(!e)return null;var b=e.getBoundingClientRect();return {t:Math.round(b.top),b:Math.round(b.bottom),l:Math.round(b.left),r:Math.round(b.right)};}var c=r('.ply-controls'),p=r('.pbtns'),t=r('.ptimes');var overlap=null;if(p&&t){overlap=!(p.r<=t.l||t.r<=p.l||p.b<=t.t||t.b<=p.t);}return JSON.stringify({controls:c,pbtns:p,ptimes:t,overlap:overlap,vp:{w:innerWidth,h:innerHeight}});})()
+shot:D:/projects/Scenix-p81/.ui-shots/r126-p81-bar-390-chrome.png

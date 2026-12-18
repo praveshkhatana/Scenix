@@ -1,0 +1,2 @@
+wait:1000
+eval:(function(){var v=document.createElement('video');return JSON.stringify({mp4:v.canPlayType('video/mp4'),avc:v.canPlayType('video/mp4; codecs="avc1.42E01E"'),webm:v.canPlayType('video/webm'),vp9:v.canPlayType('video/webm; codecs="vp9"'),av1:v.canPlayType('video/webm; codecs="av01.0.05M.08"'),ua:navigator.userAgent});})()

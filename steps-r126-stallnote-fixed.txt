@@ -1,0 +1,12 @@
+wait:12000
+eval:(function(){var b=document.querySelector('[data-profile], .profile-card, .prof-card, button.profile');if(b){b.click();return 'gate clicked';}return 'no gate';})()
+wait:2500
+eval:(function(){location.hash='#/play/imdb%3Att27730178?plydbg=1';return 'hash';})()
+wait:8000
+click:js:[195,514]
+wait:6000
+mouse:195,400
+wait:1200
+eval:(function(){var n=document.querySelector('.ply-stallnote');if(!n)return 'no note node';n.hidden=false;n.textContent='';var s=document.createElement('span');s.textContent='This source has stalled 2 times since play began';var b=document.createElement('b');b.textContent='Quality lists the others';n.appendChild(s);n.appendChild(b);var r=n.getBoundingClientRect();return JSON.stringify({t:Math.round(r.top),b:Math.round(r.bottom),l:Math.round(r.left),r:Math.round(r.right),w:Math.round(r.width),h:Math.round(r.height),lines:Math.round(r.height/parseFloat(getComputedStyle(n).lineHeight||16))});})()
+wait:600
+shot:D:/projects/Scenix-p81/.ui-shots/r126-p81-stallnote-fixed-390.png
