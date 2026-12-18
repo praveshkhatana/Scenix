@@ -1,0 +1,6 @@
+wait:9000
+eval:(function(){var b=document.querySelector('.sc-profile');if(b){b.click();return 'clicked '+b.dataset.profile;}return 'none';})()
+wait:2000
+eval:(function(){location.hash='#/party';return 1})()
+wait:5000
+shot:D:/projects/Scenix-v2/.ui-shots/r124-v2-w11-party-desktop.png
