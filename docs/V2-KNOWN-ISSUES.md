@@ -125,6 +125,45 @@ code, comments, commits, filenames and shots alike.
 X2 Zoom and per-theme font scaling on web or mobile. Policy: DO-NOT-PORT.
 DESIGN.md rule: no zoom; sizes multiply by --s only.
 
+## Visual layer rows (user verdict 2026-12-18)
+
+The skeleton shell's visual layer was rejected by the user ("pura bakwas,
+current UI-UX se acha; bina kisi study/research k kuch bhi screens"). These
+rows record every flagged defect with its brief-driven fix. All V rows stay
+open until the named proof lands; the preview URL stays frozen meanwhile.
+Vocabulary extension: PENDING means the fix is assigned and the brief section
+is named, but no proof shot exists yet.
+
+V1 Screens do not scroll vertically. Policy: FIXED-BY-DESIGN. Route containers
+own vertical scroll, rails keep horizontal scroll. Proof: PENDING, brief
+section 6, scrolled-bottom shot per screen.
+
+V2 Search reachable before a profile is selected, which is a privacy lie
+because no shelf exists to search. Policy: FIXED-BY-DESIGN. Link hidden and
+route blocked pre-profile with an honest toast. Proof: PENDING, brief section
+3, gate-time nav shot.
+
+V3 Raw theme ids exposed as primary labels in settings. Policy:
+FIXED-BY-DESIGN. Friendly name primary, id muted secondary. Proof: PENDING,
+brief section 4, settings shot.
+
+V4 Gradient-only fixtures made every screen look empty next to the incumbent.
+Policy: FIXED-BY-DESIGN. Fixtures carry real poster and backdrop URLs from the
+hub catalog; gradient is fallback only. Proof: PENDING, brief section 7.
+
+V5 Letter-span brand mark instead of the real mark. Policy: FIXED-BY-DESIGN.
+design-kit brand-mark.js inline SVG ported from the p81 vector. Proof:
+PENDING, brief section 2, nav and gate shots.
+
+V6 Chrome weaker than the incumbent (no pill nav, no profile chip cluster).
+Policy: FIXED-BY-DESIGN. Pill nav container plus post-profile chip and gear.
+Proof: PENDING, brief section 3.
+
+V7 Visual slices were built without a research or brief pass. Policy:
+FIXED-BY-DESIGN. docs/V2-DESIGN-BRIEF.md is the governing document; no visual
+slice ships without brief-compliant proof shots. Proof: this section plus the
+brief commit 6c984dc.
+
 ## Port ledger rule
 
 Every p81 module that lands in packages/core gets a row in docs/PORT-LEDGER.md
