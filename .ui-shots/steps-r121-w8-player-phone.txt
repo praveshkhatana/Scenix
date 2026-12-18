@@ -1,0 +1,9 @@
+wait:12000
+eval:(function(){var b=document.querySelector('.sc-profile');if(b){b.click();return 'clicked '+b.dataset.profile;}return 'none';})()
+wait:2500
+eval:(function(){location.hash='#/player/t01';return 1})()
+wait:8000
+eval:(function(){var p=document.querySelector('.sc-player');if(p){p.dispatchEvent(new Event('pointermove'));}return 1})()
+wait:900
+eval:(function(){var p=document.querySelector('.sc-player');if(p){p.dispatchEvent(new Event('pointermove'));}return 1})()
+shot:D:/projects/Scenix-v2/.ui-shots/r121-v2-w8-player-phone.png
