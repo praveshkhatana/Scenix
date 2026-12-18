@@ -192,9 +192,19 @@ T4 Saved spot drifts across sessions (tv-native BUG-2): the hold guard reset
 the stored spot at failover start (start() around line 2610), moving
 6316690 to 114255 between sessions. Policy: PORT-WITH-FIX — the progress core
 module owns hold semantics; the TV fix skips the reset while a hold is active
-and releases on viewer pass. Proof: post-fix log line plus a two-session
-spot check; interim device proof r118-tv-28 shows the resume fallback firing
-once and first frame at +20.5s after the earlier loop fix.
+and releases on viewer pass. Proof: post-fix three-session spot check
+A/B/C (log timestamps 07:12-07:43) shows a single fallback fire, the hold
+intact across a zero-play session, and the spot persisted from B to C with no
+zero-reset; device shots r118-tv-29 through r118-tv-32; interim proof
+r118-tv-28 shows the resume fallback firing once and first frame at +20.5s
+after the earlier loop fix.
+
+T5 TV runtime proof on the Sony device (adb authorized). Policy: CARRY-GATE.
+Honest error cards (CANNOT PLAY with carrier census, failover-exhaustion with
+per-copy starvation measurements, quality sheet with seed counts and a
+mislabeled-copy flag), mid-play buffering with an honest audio note, and
+mid-film resume on device all carry the same words the web shell renders.
+Proof: r118-tv-12 through r118-tv-32 plus the post-fix log timestamps above.
 
 TV cards not naturally fireable tonight are recorded with their attempts, not
 forced: WARMING UP and STALLED need stall shapes this LAN does not produce
