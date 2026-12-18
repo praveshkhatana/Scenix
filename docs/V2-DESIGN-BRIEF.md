@@ -12,6 +12,8 @@ Reference incumbent: `D:\projects\Scenix-p81\qa\glass\rr_hero_logos_final.png` â
 
 Rule: no v2 screen ships looking weaker than that bar on desktop AND phone. Placeholders (gradient-only fixtures, letter marks) are defects, not style.
 
+Reference-app conformance appendix (player-first rebuild ground truth): docs/V2-REF-CONFORMANCE.md.
+
 ## 2. Brand (user-flagged defect)
 
 - Real mark source: `D:\projects\Scenix-p81\app\src\main\res\drawable\brand_mark.xml` (vector). Port its path into `packages/design-kit/brand-mark.js` as an inline SVG component, `currentColor`, size from tokens.
