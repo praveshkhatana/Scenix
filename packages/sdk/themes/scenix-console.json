@@ -1,8 +1,8 @@
 {
-  "id": "scenix-ps5",
+  "id": "scenix-console",
   "name": "Console",
   "pack": "Console Scene",
-  "asset": "theme-ps5.json",
+  "asset": "theme-console.json",
   "version": 1,
   "tokens": {
     "color": {
@@ -171,7 +171,7 @@
       "statusBad": "#FF6B6B",
       "statusWarn": "#FFD60A",
       "name": "Console Rail",
-      "homeLayout": "ps5",
+      "homeLayout": "console",
       "homeNavigation": "utility",
       "homeHero": "focused-hub",
       "homeRails": "hub",
@@ -185,7 +185,7 @@
       "heroDots": "none",
       "heroTitleScale": 0.78,
       "heroTitleLines": 2,
-      "ps5HomeHeight": 780,
+      "consoleHomeHeight": 780,
       "railHeight": 300,
       "railBottom": 150,
       "tileWidth": 192,
@@ -196,7 +196,7 @@
       "focusColor": "#75C6FF",
       "motion": "fade",
       "detail": "backdrop",
-      "nav": "ps5",
+      "nav": "console",
       "cardNewLabel": "badge",
       "searchBadges": "show",
       "stage": "off",

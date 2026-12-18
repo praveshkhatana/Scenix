@@ -41,7 +41,7 @@ in-app auto-updater that follows an integer versionCode contract.
 | TV app (repo) | `app/`, package `com.scenix.tv` | `app/src/main/java/com/scenix/tv/` |
 | Web client (repo) | `hub/web/` | `hub/web/js/`, `hub/web/js/screens/` |
 | Live hub box | `192.168.0.24`, user `nagraj` | ssh |
-| Live hub path | `~/scenix/hub`, branch `ps5-games-theme`, DIRTY | `git -C ~/scenix/hub status` |
+| Live hub path | `~/scenix/hub`, branch `console-games-theme`, DIRTY | `git -C ~/scenix/hub status` |
 | Hub port | `8788` (0.0.0.0) | `ss -ltnp`, healthz |
 | Live hub version | `0.1.7` (repo VERSION file says `0.1.7`) | healthz `{"status":"ok","hub":"scenix-hub","version":"0.1.7","port":8788}` |
 | Torrent engine box/path | same `.24`, `~/torrserver` | process + settings |
@@ -227,8 +227,8 @@ The restart cured the HANG, not the ROUTE mismatch.
 
 ## 7. Themes & branding (PROVEN)
 
-- Three themes: **Game** (ps5), **Scene** (apple-asset), **Dark**.
-- Default fallback: **Game / `theme-ps5.json` / "Console Scene"**.
+- Three themes: **Game** (console), **Scene** (scene-asset), **Dark**.
+- Default fallback: **Game / `theme-console.json` / "Console Scene"**.
 - Theme→native + web auto-conversion is a standing requirement (no bouncing decisions
   back to the user).
 - A `check-theme-features.mjs` README-drift item and a golden-cleanup item are low

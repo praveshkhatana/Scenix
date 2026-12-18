@@ -23,7 +23,7 @@ See docs/FINDINGS.md for the running journal.
 
 ## THE BOX THAT RUNS IT ALL
 - Live hub box: 192.168.0.24 , login user nagraj .
-- Live hub path: ~/scenix/hub . Git branch there: ps5-games-theme . Folder is DIRTY (uncommitted edits).
+- Live hub path: ~/scenix/hub . Git branch there: console-games-theme . Folder is DIRTY (uncommitted edits).
 - Hub listens on port 8788 (all interfaces).
 - Health check: curl http://127.0.0.1:8788/healthz -> {"status":"ok","hub":"scenix-hub","version":"0.1.7","port":8788}
 - Live hub version says 0.1.7 . Repo VERSION file says 0.1.7 . They agree. (verified)
@@ -88,8 +88,8 @@ See docs/FINDINGS.md for the running journal.
 - Debrid is OFF by default: {"enabled":false,"provider":"","token":""} . Debrid costs money. User wants a FREE fast path instead.
 
 ## THEME LAW
-- Three themes: Game (ps5), Scene (apple-asset), Dark .
-- Default fallback: Game / theme-ps5.json / name "Console Scene" .
+- Three themes: Game (console), Scene (scene-asset), Dark .
+- Default fallback: Game / theme-console.json / name "Console Scene" .
 
 ## HARDFEW RULES (do not break)
 - Keep ScenixTube working. Keep Gallery (Immich) working. Keep CDN/HLS playback working.

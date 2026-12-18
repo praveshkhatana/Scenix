@@ -194,7 +194,7 @@ re-shots plus a home re-shoot after D1.
 U3 re-scope, accepted. p81 packs carry per-layout spacing BY DESIGN, so
 "geometry identical across all five packs" does not hold there: fingerprint
 (gutter/gap/rowGap/panelPad/listItem/heroBottom) is dark=ember=76/20/34/28/14/110,
-apple=72/20/34/28/88/100, kids=60/20/34/28/112/100, ps5=80/24/38/30/88/96.
+scene=72/20/34/28/88/100, kids=60/20/34/28/112/100, console=80/24/38/30/88/96.
 Client-side pack apply is unreachable (module-internal) and ?theme= is not
 honored, so cross-pack fingerprinting needs the household Settings PIN.
 v2 keeps its own rule (DESIGN.md: packs never change geometry; color and

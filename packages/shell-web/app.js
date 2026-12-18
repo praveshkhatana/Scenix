@@ -18,16 +18,16 @@ import { renderDetail } from './screens/detail.js';
 import { renderPlayer } from './screens/player.js';
 import { renderSettings } from './screens/settings.js';
 
-/* The five theme packs, in settings order. scenix-ps5 is the default per
+/* The five theme packs, in settings order. scenix-console is the default per
    DESIGN.md. Packs repaint tokens; they never change geometry (U3). */
 const PACKS = [
-  { id: 'scenix-apple', url: '../sdk/themes/scenix-apple.json' },
+  { id: 'scenix-scene', url: '../sdk/themes/scenix-scene.json' },
   { id: 'scenix-dark', url: '../sdk/themes/scenix-dark.json' },
   { id: 'scenix-ember', url: '../sdk/themes/scenix-ember.json' },
   { id: 'scenix-kids', url: '../sdk/themes/scenix-kids.json' },
-  { id: 'scenix-ps5', url: '../sdk/themes/scenix-ps5.json' },
+  { id: 'scenix-console', url: '../sdk/themes/scenix-console.json' },
 ];
-const DEFAULT_PACK = 'scenix-ps5';
+const DEFAULT_PACK = 'scenix-console';
 
 /* ---- scale: the one place that turns the viewport into --s ----
    Ported from p81 hub/web/theme.js computeScale. Phone tier (<=760px)

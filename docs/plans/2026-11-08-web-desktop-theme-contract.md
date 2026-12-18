@@ -49,9 +49,9 @@ keyboard, and window-management affordances without becoming a separate dashboar
 
 ## Pack extension assumptions
 
-- **Observed:** Dark, Midnight, Ember, Apple, and Netflix already share exact web
+- **Observed:** Dark, Midnight, Ember, scene, and Netflix already share exact web
   theme assets with television.
-- **Observed:** PS5, Kids, and Glass have television token assets and distinct
+- **Observed:** console, Kids, and Glass have television token assets and distinct
   layout/focus rules.
 - **Inferred:** Their web renderers should preserve console rail, child-safe stage,
   and liquid-glass material language respectively, while retaining mouse and keyboard

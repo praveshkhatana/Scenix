@@ -1,8 +1,8 @@
 {
-  "id": "scenix-apple",
+  "id": "scenix-scene",
   "name": "Scene",
   "pack": "Scene",
-  "asset": "theme-apple.json",
+  "asset": "theme-scene.json",
   "version": 1,
   "tokens": {
     "color": {
@@ -171,7 +171,7 @@
       "statusBad": "#FF6B6B",
       "statusWarn": "#FFD60A",
       "name": "Scene",
-      "homeLayout": "apple",
+      "homeLayout": "scene",
       "homeNavigation": "pack",
       "homeHero": "shared-slider",
       "homeRails": "stacked",
