@@ -88,8 +88,11 @@ const SPAWN_TRIES = Number(process.env.GATEWAY_SPAWN_TRIES || 3);
 // has seen before and longer for one it has not. The Play button can afford seconds — a film that
 // starts 5 s late beats one that buffers every 20 s — but it must not be unbounded.
 const PREPARE_BUDGET_MS = Number(process.env.GATEWAY_BUDGET_MS || 6000);
-// A title page has all the time in the world; the Play button has none, so warming runs long.
-const WARM_BUDGET_MS = Number(process.env.GATEWAY_WARM_MS || 15000);
+// A title page has all the time in the world; the Play button has none, so warming runs long. This is
+// the engine's own clock for a metadata conversation, not the press's: the Play button waits its own tight
+// budget and joins whatever this conversation has learned by then. 30 s gives a cold swarm - one this
+// box's routing table has never met - two BEP 9 windows to answer while the synopsis is still on screen.
+const WARM_BUDGET_MS = Number(process.env.GATEWAY_WARM_MS || 30000);
 // How long to wait for the engine's answer to `add` itself. Different from the metadata wait above:
 // on this engine a cold magnet takes 10-20 s just to answer the add, and the engine keeps working on
 // it whether or not anyone is still holding the socket. Giving up at three seconds — which is what
@@ -917,15 +920,15 @@ function prewarm(sources, want, { estimateNeed, openingHashes, primeAt } = {}) {
   // started. Fanning out four conversations at once does not warm four copies in parallel -- measured on a
   // real title against the built-in engine, all four sat at "Torrent getting info, 0 files" for the whole
   // budget while the viewer's first two presses came back 503, and only the third press found a file list
-  // with bytes in it. So the queue holds its slots: the copies the ranking put first learn their file lists
-  // first, and the rest wait their turn instead of each being a little bit incomplete. The width itself is a
-  // knob (`GATEWAY_PREWARM_MAX`) because I have not yet priced which width is right.
-  // Default keeps today's fan-out width exactly, so nothing here is shipped on my one inconclusive A/B: both
-  // widths returned 503 on every press within the window I could give them, because each arm spent its presses
-  // inside a cold engine's metadata wait (`meta=` was 2.7-6.1 s of a 2.7-6.1 s press, `tries=6`). Lowering it
-  // to 1 or 2 is the experiment worth running against a *warm* engine -- see the note above about why four
-  // simultaneous BEP 9 conversations on one cold routing table looked like the thing to question.
-  const slots = Math.max(1, Number(process.env.GATEWAY_PREWARM_MAX || 4));
+  // with bytes in it. So the queue is capped at the slot count: the copies the ranking put first get the
+  // whole conversation, and the queue never grows past them, so each is a complete answer instead of four
+  // half-read ones. The width is a knob (`GATEWAY_PREWARM_MAX`) because I have not yet priced which width
+  // is right, and it now caps the queue as well as the concurrency.
+  // The default ships at 2. The fan-out above is the failure to avoid; two conversations on one routing
+  // table is the width to measure before/after. The earlier A/B left both arms at 503 only because each
+  // spent its presses inside a cold engine's metadata wait - this runs the width-2 arm now, against a warm
+  // engine, with the meta-open budget extended to meet it.
+  const slots = Math.max(1, Number(process.env.GATEWAY_PREWARM_MAX || 2));
   const ready = [];
   const seen = new Set();
   const incoming = sources || [];
@@ -945,7 +948,7 @@ function prewarm(sources, want, { estimateNeed, openingHashes, primeAt } = {}) {
     if (!hash || seen.has(hash)) continue;
     seen.add(hash);
     ready.push(s);
-    if (ready.length === 4) break;
+    if (ready.length >= slots) break;
   }
   let running = 0;
   const pump = () => {
