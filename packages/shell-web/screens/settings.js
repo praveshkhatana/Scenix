@@ -63,9 +63,19 @@ export async function renderSettings(ctx) {
     try { localStorage.removeItem('scenix.profile'); } catch { /* private mode */ }
     ctx.navigate('#/home');
   });
+  /* Wave 9: the manage and add screens live behind these two links - the
+     profile card is where a household goes to edit a person, not to switch. */
+  const manageBtn = document.createElement('sc-button');
+  manageBtn.setAttribute('label', 'Manage profiles');
+  manageBtn.setAttribute('variant', 'line');
+  manageBtn.addEventListener('sc-press', () => ctx.navigate('#/manage'));
+  const addBtn = document.createElement('sc-button');
+  addBtn.setAttribute('label', 'Add profile');
+  addBtn.setAttribute('variant', 'line');
+  addBtn.addEventListener('sc-press', () => ctx.navigate('#/add'));
   const profileRow = document.createElement('div');
   profileRow.className = 'sc-settings__row';
-  profileRow.append(who, switchBtn);
+  profileRow.append(who, switchBtn, manageBtn, addBtn);
   profile.el.append(profileRow);
   colA.append(profile.el);
 
@@ -272,7 +282,16 @@ export async function renderSettings(ctx) {
     );
   });
   saveRow.append(save);
-  addonSec.el.append(saveRow);
+  /* Wave 9: the shelf itself - installed list, directory, discover and the
+     URL add - lives on its own screen; this card links into it. */
+  const sourcesBtn = document.createElement('sc-button');
+  sourcesBtn.setAttribute('label', 'Manage sources');
+  sourcesBtn.setAttribute('variant', 'line');
+  sourcesBtn.addEventListener('sc-press', () => ctx.navigate('#/sources'));
+  const sourcesRow = document.createElement('div');
+  sourcesRow.className = 'sc-settings__row';
+  sourcesRow.append(sourcesBtn);
+  addonSec.el.append(saveRow, sourcesRow);
   colB.append(addonSec.el);
 
   /* ---- storage (wave 8): the mock cache clear ---- */
@@ -294,7 +313,7 @@ export async function renderSettings(ctx) {
   const aboutSec = section('About', null);
   const verLine = document.createElement('p');
   verLine.className = 'sc-settings__note';
-  verLine.textContent = 'Scenix shell v2 - wave 8 build (0.8.0). Mock source, five theme packs, hub probe optional.';
+  verLine.textContent = 'Scenix shell v2 - wave 9 build (0.9.0). Mock source, five theme packs, hub probe optional.';
   aboutSec.el.append(verLine);
   colB.append(aboutSec.el);
 

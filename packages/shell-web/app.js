@@ -6,7 +6,7 @@
    compose facts from ports; this file never computes a fact of its own.
    ========================================================================== */
 import { createRegistry } from '../core/registry.js';
-import { createMockSource } from '../core/mock-source.js';
+import { createMockSource, createAddonAdmin } from '../core/mock-source.js';
 import { createThemeSdk } from '../sdk/theme-sdk.js';
 import { createAddonTransport, defaultConfig } from '../sdk/addon-sdk.js';
 import { createHubPort } from './hub-port.js';
@@ -17,6 +17,9 @@ import { renderSearch } from './screens/search.js';
 import { renderDetail } from './screens/detail.js';
 import { renderPlayer } from './screens/player.js';
 import { renderSettings } from './screens/settings.js';
+import { renderSources } from './screens/sources.js';
+import { renderProfileManage } from './screens/profile-manage.js';
+import { renderProfileAdd } from './screens/profile-add.js';
 
 /* The five theme packs, in settings order. scenix-console is the default per
    DESIGN.md. Packs repaint tokens; they never change geometry (U3). */
@@ -90,6 +93,9 @@ function parseHash() {
   if (name === 'detail' && rest[0]) return { name: 'detail', params: { id: decodeURIComponent(rest[0]) } };
   if (name === 'player' && rest[0]) return { name: 'player', params: { id: decodeURIComponent(rest[0]) } };
   if (name === 'settings') return { name: 'settings', params: {} };
+  if (name === 'sources') return { name: 'sources', params: {} };
+  if (name === 'manage') return { name: 'manage', params: {} };
+  if (name === 'add') return { name: 'add', params: {} };
   return { name: 'home', params: {} };
 }
 
@@ -251,6 +257,10 @@ async function boot() {
   const addon = createAddonTransport({ source, config: defaultConfig(source.getAddonManifest()) });
 
   registry.register('mock-source', ['source', 'catalog', 'progress', 'themes'], () => source);
+  /* Wave 9: the addon admin rides the registry beside the source, same
+     multi-slot registration pattern - two slots, one factory. */
+  const addonAdmin = createAddonAdmin();
+  registry.register('mock-addon-admin', ['addons', 'addon-admin'], () => addonAdmin);
 
   const ctx = {
     registry,
@@ -258,6 +268,7 @@ async function boot() {
     theme,
     hub,
     addon,
+    addonAdmin,
     motion,
     profile: null,
     currentPack: DEFAULT_PACK,
@@ -266,7 +277,16 @@ async function boot() {
       ctx.prefs = { ...ctx.prefs, ...next };
       savePrefs(ctx.prefs);
     },
-    screens: { home: renderHome, search: renderSearch, detail: renderDetail, player: renderPlayer, settings: renderSettings },
+    screens: {
+      home: renderHome,
+      search: renderSearch,
+      detail: renderDetail,
+      player: renderPlayer,
+      settings: renderSettings,
+      sources: renderSources,
+      manage: renderProfileManage,
+      add: renderProfileAdd,
+    },
     navigate(hash) {
       if (window.location.hash === hash) renderRoute();
       else window.location.hash = hash;

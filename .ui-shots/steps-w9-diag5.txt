@@ -1,0 +1,5 @@
+wait:4500
+click:js:document.querySelector('.sc-padd__kind[data-kind="kids"]').click()
+wait:400
+eval:(document.querySelector('.sc-padd__kindbadge')||{}).textContent||'NO-BADGE'
+eval:(document.querySelector('.sc-padd__initials')||{}).textContent||'NO-INIT'

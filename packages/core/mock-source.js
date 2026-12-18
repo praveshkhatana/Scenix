@@ -9,6 +9,8 @@
    the same poster hues and the same streams, so proof shots are reproducible.
    ========================================================================== */
 
+import { normalizeConfig } from '../sdk/addon-sdk.js';
+
 /* ---- helpers ---- */
 
 function audioTrack(lang, channels, label, isDefault) {
@@ -209,10 +211,13 @@ const RAILS = {
    explicitly chosen; getContinue() then answers only for that profile, so a
    profile switch can never surface the previous profile's history. */
 
+/* Wave 9: the editable fields ride the same fixture rows - kind, the
+   languages a profile may watch, and whether a PIN is on it. The PINs are
+   mock facts kept in this page only; nothing leaves the browser. */
 const PROFILES = [
-  { id: 'p-aarav', name: 'Aarav', swatch: '#8de2a0', kids: false },
-  { id: 'p-isha', name: 'Isha', swatch: '#7aa7ff', kids: false },
-  { id: 'p-ruhi', name: 'Ruhi', swatch: '#ffd60a', kids: true },
+  { id: 'p-aarav', name: 'Aarav', swatch: '#8de2a0', kids: false, languages: ['en'], pinSet: true, pin: '1234' },
+  { id: 'p-isha', name: 'Isha', swatch: '#7aa7ff', kids: false, languages: ['en', 'hi'], pinSet: false, pin: null },
+  { id: 'p-ruhi', name: 'Ruhi', swatch: '#ffd60a', kids: true, languages: ['hi'], pinSet: true, pin: '4321' },
 ];
 
 /** Each profile carries its own mid-watch facts; ids are disjoint on purpose. */
@@ -258,6 +263,54 @@ export const ADDON_MANIFEST = {
     ], hint: 'Default ordering for catalog results.' },
   ],
 };
+
+/* ---- wave 9: the addon shelf fixtures ----
+   Five sources, each carrying one fact the Sources screen must show: two
+   vetted by the registry fixture, one community-installable (not installed
+   here), one dead - last answer two hours ago - and one carrying the
+   four-field config manifest. The shelf state and the last-answer age ride
+   the same row, the way p81's /app/v1/addons/shelf answers per source. */
+
+const ADDON_FIXTURES = [
+  {
+    id: 'a-lantern', name: 'Lantern Catalog', vetted: true, installed: true, enabled: true,
+    state: 'ready', lastAnswerSecAgo: 45, promoted: false,
+    description: 'Vetted registry entry - the hub-reviewed catalog source.',
+    config: [], savedConfig: {},
+  },
+  {
+    id: 'a-local', name: 'Household Local Files', vetted: true, installed: true, enabled: true,
+    state: 'ready', lastAnswerSecAgo: 3, promoted: false,
+    description: 'Vetted registry entry - the local file source on this hub.',
+    config: [], savedConfig: {},
+  },
+  {
+    id: 'a-mock', name: 'Mock Source Addon', vetted: false, installed: true, enabled: true,
+    state: 'ready', lastAnswerSecAgo: 12, promoted: false,
+    description: "The shell's own stand-in addon - carries the four-field config form.",
+    config: ADDON_MANIFEST.config,
+    savedConfig: { apiBase: 'http://127.0.0.1:8902/mock', maxResults: 24, sortMode: 'match' },
+  },
+  {
+    id: 'a-satellite', name: 'Old Satellite Mirror', vetted: false, installed: true, enabled: true,
+    state: 'dead', lastAnswerSecAgo: 7200, promoted: false,
+    description: 'Installed but quiet - the shelf says dead, not removed.',
+    config: [], savedConfig: {},
+  },
+  {
+    id: 'a-nightmarket', name: 'Night Market Streams', vetted: false, installed: false, enabled: false,
+    state: 'ready', lastAnswerSecAgo: 300, promoted: false,
+    description: 'A community-published source. It is not reviewed or endorsed by this hub.',
+    config: [], savedConfig: {},
+  },
+];
+
+/* Discover listings: what installed sources publish for the home shelf. */
+const DISCOVER_LISTINGS = [
+  { sourceId: 'a-lantern', resource: 'catalog', label: 'Lantern catalog v3', note: 'Published for the home shelf; 240 titles in the mock set.' },
+  { sourceId: 'a-mock', resource: 'catalog', label: 'Mock rails v1', note: 'Continue, trending and top-10 rails from the mock library.' },
+  { sourceId: 'a-local', resource: 'catalog', label: 'Local file index', note: 'Answers for files this household already holds.' },
+];
 
 /* ---- the honest player state machine ----
    The player screen narrates what the mock source would do: buffer, play,
@@ -375,6 +428,138 @@ function facts(sourceId, note) {
   };
 }
 
+/* ---- wave 9: the addon admin port ----
+   The Sources screen reads and writes this port. Mutations live in module
+   state so every surface sees one shelf; the config write runs normalizeConfig
+   from the sdk, so the checkbox on/absent rule holds here and never per-screen.
+   The registry keeps its multi-slot registration pattern: app.js registers
+   this port under the "addons" + "addon-admin" slots beside the source's own. */
+
+let addonRows = ADDON_FIXTURES.map((r) => ({
+  ...r,
+  config: r.config.map((c) => ({ ...c })),
+  savedConfig: { ...r.savedConfig },
+}));
+
+/** Mutable profile rows: the gate reads them, the manage screen edits them. */
+let profileRows = PROFILES.map((p) => ({ ...p, languages: [...p.languages] }));
+
+export function createAddonAdmin() {
+  function row(id) {
+    return addonRows.find((r) => r.id === id) || null;
+  }
+  function copy(r) {
+    return { ...r, config: r.config.map((c) => ({ ...c })), savedConfig: { ...r.savedConfig } };
+  }
+
+  return {
+    /** Installed sources with their shelf state, the newest fact first. */
+    listAddons() {
+      return addonRows.filter((r) => r.installed).map(copy);
+    },
+
+    /** Redacted descriptors only - never invent a directory that did not answer. */
+    communityDirectory() {
+      return {
+        entries: addonRows
+          .filter((r) => !r.vetted)
+          .map((r) => ({ id: r.id, name: r.name, description: r.description, installed: r.installed, state: r.state })),
+        note: 'Mock community directory - descriptors only, no live index is claimed.',
+      };
+    },
+
+    /** Listings the installed, enabled sources publish for the home shelf. */
+    discoverListings() {
+      return DISCOVER_LISTINGS.filter((l) => {
+        const r = row(l.sourceId);
+        return r && r.installed && r.enabled;
+      }).map((l) => ({ ...l, sourceName: row(l.sourceId).name }));
+    },
+
+    setEnabled(id, on) {
+      const r = row(id);
+      if (!r || !r.installed) return { ok: false, error: 'unknown-addon' };
+      r.enabled = !!on;
+      if (!on) r.state = 'disabled';
+      else r.state = r.lastAnswerSecAgo != null && r.lastAnswerSecAgo > 3600 ? 'dead' : 'ready';
+      return { ok: true, row: copy(r) };
+    },
+
+    installCommunity(id) {
+      const r = row(id);
+      if (!r) return { ok: false, error: 'unknown-addon' };
+      if (r.installed) return { ok: false, error: 'already-installed' };
+      r.installed = true;
+      r.enabled = true;
+      r.lastAnswerSecAgo = 0;
+      r.state = 'ready';
+      return { ok: true, row: copy(r) };
+    },
+
+    removeAddon(id) {
+      const r = row(id);
+      if (!r || !r.installed) return { ok: false, error: 'unknown-addon' };
+      r.installed = false;
+      r.enabled = false;
+      r.state = 'removed';
+      r.lastAnswerSecAgo = null;
+      return { ok: true, row: copy(r) };
+    },
+
+    promoteAddon(id) {
+      const r = row(id);
+      if (!r || !r.installed) return { ok: false, error: 'unknown-addon' };
+      if (r.promoted) return { ok: false, error: 'already-promoted' };
+      r.promoted = true;
+      return { ok: true, row: copy(r) };
+    },
+
+    /** Saved config goes through normalizeConfig: checkbox false is absent. */
+    saveAddonConfig(id, values) {
+      const r = row(id);
+      if (!r || !r.installed) return { ok: false, error: 'unknown-addon' };
+      const manifest = { id: r.id, name: r.name, version: '1.0.0', config: r.config };
+      r.savedConfig = normalizeConfig(manifest, values);
+      return { ok: true, config: { ...r.savedConfig } };
+    },
+
+    /** Origin validation: https-only, honest refusal line for everything else. */
+    validateSourceUrl(raw) {
+      let url;
+      try {
+        url = new URL(String(raw || '').trim());
+      } catch {
+        return { ok: false, error: 'That is not a URL the shell can read. Paste a full https address.' };
+      }
+      if (url.protocol !== 'https:') {
+        return { ok: false, error: `Only https origins can be added - "${url.protocol}" is refused here.` };
+      }
+      if (!url.hostname) return { ok: false, error: 'The URL carries no host, so there is nothing to add.' };
+      return { ok: true, origin: url.origin };
+    },
+
+    addSourceByUrl(raw) {
+      const check = this.validateSourceUrl(raw);
+      if (!check.ok) return check;
+      const r = {
+        id: `a-url-${addonRows.length + 1}`,
+        name: check.origin,
+        vetted: false,
+        installed: true,
+        enabled: true,
+        state: 'warming',
+        lastAnswerSecAgo: 0,
+        promoted: false,
+        description: `Added by URL from ${check.origin} - not in any directory.`,
+        config: [],
+        savedConfig: {},
+      };
+      addonRows.push(r);
+      return { ok: true, row: copy(r) };
+    },
+  };
+}
+
 /**
  * Build the SourcePort + CatalogPort + ProgressPort implementation over the
  * fixture above. One call per shell boot; the returned object is what the
@@ -433,7 +618,56 @@ export function createMockSource() {
     },
 
     async getProfiles() {
-      return PROFILES.map((p) => ({ ...p }));
+      return profileRows.map((p) => ({ ...p, languages: [...p.languages] }));
+    },
+
+    /* Wave 9 profile admin: the manage and add screens edit these rows. The
+       PIN facts stay in this page; a wrong number is refused honestly. */
+    updateProfile(id, patch) {
+      const p = profileRows.find((x) => x.id === id);
+      if (!p) return { ok: false, error: 'unknown-profile' };
+      if (patch.name != null && String(patch.name).trim()) p.name = String(patch.name).trim();
+      if (patch.kids != null) p.kids = !!patch.kids;
+      if (patch.swatch) p.swatch = patch.swatch;
+      if (Array.isArray(patch.languages)) {
+        const kept = patch.languages.filter((l) => l === 'en' || l === 'hi');
+        if (kept.length) p.languages = kept;
+      }
+      return { ok: true, profile: { ...p, languages: [...p.languages] } };
+    },
+
+    verifyProfilePin(id, pin) {
+      const p = profileRows.find((x) => x.id === id);
+      if (!p || !p.pinSet) return false;
+      return String(pin) === String(p.pin);
+    },
+
+    setProfilePin(id, pin) {
+      const p = profileRows.find((x) => x.id === id);
+      if (!p) return { ok: false, error: 'unknown-profile' };
+      if (!/^\d{4}$/.test(String(pin))) return { ok: false, error: 'A PIN is four digits.' };
+      p.pin = String(pin);
+      p.pinSet = true;
+      return { ok: true, profile: { ...p, languages: [...p.languages] } };
+    },
+
+    addProfile(input) {
+      const name = String((input && input.name) || '').trim();
+      if (!name) return { ok: false, error: 'A name is required - the gate shows it.' };
+      if (profileRows.some((p) => p.name.toLowerCase() === name.toLowerCase())) {
+        return { ok: false, error: `A profile named "${name}" already exists.` };
+      }
+      const p = {
+        id: `p-new-${profileRows.length + 1}`,
+        name,
+        swatch: (input && input.swatch) || '#7aa7ff',
+        kids: !!(input && input.kids),
+        languages: Array.isArray(input && input.languages) && input.languages.length ? input.languages.slice() : ['en'],
+        pinSet: false,
+        pin: null,
+      };
+      profileRows.push(p);
+      return { ok: true, profile: { ...p, languages: [...p.languages] } };
     },
 
     /* CatalogPort */
