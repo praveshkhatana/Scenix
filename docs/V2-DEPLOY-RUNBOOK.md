@@ -26,6 +26,23 @@ user is told when the freeze lifts.
    shots land in .ui-shots as r<NN>-v2-<screen>.png.
 5. Lift the freeze and tell the user with the shots attached.
 
+## Origin guard (wave 13 finding, decision recorded)
+
+The hub's CSRF guard 403s POST /app/v1/play whenever the request Origin is not
+the hub's own origin. Verified live 2026-12-18: no Origin -> 200; Origin
+http://192.168.0.24:8788 -> 200; Origin http://127.0.0.1:8899 -> 403 with an
+empty body. A browser always sends Origin on a cross-origin POST, so a shell
+served from a different origin can never negotiate a copy.
+
+Decision: production keeps the shell same-origin (the hub serves it under
+/ui/v2/), which passes the guard natively. The hub origin guard is NOT
+allowlisted open - it is a security boundary. Dev-server proofs that must talk
+to a remote hub use scripts/hubproxy.mjs (test scaffolding: forwards to the
+box, strips Origin, adds wildcard CORS); it is never deployed and never
+referenced by shipped code. The player's refusal card names this truth when it
+happens ("The hub refused this copy"), so a remote-address shell degrades
+honestly instead of lying with the mock-miss note.
+
 ## Facts that keep biting
 
 - Hub serves /ui/* from hub/web/*; static files go live instantly, no hub
