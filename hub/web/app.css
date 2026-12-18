@@ -2194,11 +2194,16 @@ html[data-rail-mode="drawer"][data-rail="on"] .wl-collapse { display: none; }
    honesty chips never stack on the same pixels. It speaks once per threshold crossing and leaves on its
    own timer; the count inside is the whole message, and the second clause is the door out - the Quality
    sheet already prints every other copy with its health. */
+/* Width note: the note is absolutely positioned at left 50%, so shrink-to-fit would cap it at half the
+   viewport and squeeze the flex row into one-word-per-line on a phone (captured on the 390px tier).
+   max-content plus a viewport-relative cap gives the sentence real width; wrap keeps the two clauses
+   stacked when even that cap is tighter than one line. */
 .ply-stallnote {
   position: absolute; left: 50%; transform: translateX(-50%);
   bottom: calc(330px * var(--s)); z-index: 10;
-  display: flex; align-items: center; gap: calc(12px * var(--s));
-  max-width: calc(760px * var(--s));
+  display: flex; align-items: center; flex-wrap: wrap; gap: calc(12px * var(--s));
+  width: max-content;
+  max-width: min(calc(760px * var(--s)), 92vw);
   padding: calc(7px * var(--s)) calc(16px * var(--s));
   border-radius: var(--r-badge);
   background: var(--panel-scrim); border: 1px solid var(--border);
