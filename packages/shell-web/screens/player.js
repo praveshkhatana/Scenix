@@ -92,7 +92,9 @@ function hubRefusalCard(ctx, id, refusal) {
    above, never the mock-miss note. */
 function buildHubPlayer(ctx, id) {
   const root = document.createElement('div');
-  root.className = 'sc-player';
+  /* The --hub class scopes the wave-14 phone-stage CSS to the real picture;
+     the mock stage keeps its wave-8 layout on every tier. */
+  root.className = 'sc-player sc-player--hub';
 
   const stage = document.createElement('section');
   stage.className = 'sc-player__stage';
@@ -214,11 +216,73 @@ function buildHubPlayer(ctx, id) {
   return root;
 }
 
+/* Wave 14: browser-local resume. A localStorage map identity -> {ms, ts} is
+   the whole persistence layer: standalone-safe, no hub round trip, no profile
+   semantics (the profile-backed progress POST stays out of this wave). */
+const PROGRESS_KEY = 'scenix.progress';
+function readProgress(identity) {
+  try {
+    const raw = localStorage.getItem(PROGRESS_KEY);
+    if (!raw) return null;
+    const map = JSON.parse(raw);
+    const entry = map && typeof map === 'object' ? map[identity] : null;
+    return entry && typeof entry.ms === 'number' && isFinite(entry.ms) ? entry : null;
+  } catch {
+    return null;
+  }
+}
+function writeProgress(identity, ms) {
+  try {
+    let map = {};
+    const raw = localStorage.getItem(PROGRESS_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object') map = parsed;
+    }
+    map[identity] = { ms: Math.round(ms), ts: Date.now() };
+    localStorage.setItem(PROGRESS_KEY, JSON.stringify(map));
+  } catch {
+    /* private mode: resume simply stays unavailable, nothing crashes */
+  }
+}
+function dropProgress(identity) {
+  try {
+    const raw = localStorage.getItem(PROGRESS_KEY);
+    if (!raw) return;
+    const map = JSON.parse(raw);
+    if (map && typeof map === 'object' && map[identity]) {
+      delete map[identity];
+      localStorage.setItem(PROGRESS_KEY, JSON.stringify(map));
+    }
+  } catch {
+    /* nothing to drop */
+  }
+}
+
 /* The async half: negotiate the copy, seat it in the <video>, and bind every
    control to the real element. Runs after the stage is already on screen, so
    the negotiating line shows while the hub thinks. */
 async function wireHubPlayback(ctx, id, r, onTeardown) {
-  const target = await ctx.hubSource.playIdentity(id, { positionMs: 0 });
+  /* Wave 14: browser-local resume, hub mode only. The remux copy is a
+     sequential stream: seekable stays [0,0] and the element duration lies
+     mid-stream, so an element-side currentTime seek can never land. The saved
+     point therefore rides in the play POST as positionMs - the hub starts the
+     copy there and the element timeline starts with it. The mock screen keeps
+     its wave-8 position behavior by contract; two progress models must not
+     fight over the same card. */
+  const savedEntry = readProgress(id);
+  let savedMs = savedEntry && savedEntry.ms > 5000 ? savedEntry.ms : 0;
+  let target = await ctx.hubSource.playIdentity(id, { positionMs: savedMs });
+  if (target && !target.refusal && savedMs > 0) {
+    const durMs =
+      typeof target.durationMs === 'number' && target.durationMs > 0 ? target.durationMs : 0;
+    if (durMs > 0 && savedMs >= durMs - 10000) {
+      /* The saved point sits at the tail of the copy: drop it, ask the start. */
+      dropProgress(id);
+      savedMs = 0;
+      target = await ctx.hubSource.playIdentity(id, { positionMs: 0 });
+    }
+  }
   if (!target || target.refusal !== undefined) {
     /* Refusal or silence: its own honest card, never the mock-miss note. */
     r.root.replaceChildren(hubRefusalCard(ctx, id, (target && target.refusal) || 0));
@@ -241,6 +305,27 @@ async function wireHubPlayback(ctx, id, r, onTeardown) {
     if (r.video.readyState >= 1 && isFinite(d) && d > 100) spanSec = d;
     return spanSec;
   };
+
+  /* One honest line for the resume; the normal playing line takes over once
+     the resumed frame has run for a beat. The hold is content-time: it lives
+     until the clock passes the saved point by twelve seconds, capped by a
+     wall clock so a stalled copy cannot pin the line forever. A stall or an
+     error still overrides it - buffer truth beats position truth. */
+  let resumeLineUntil = 0;
+  let lastSaveAt = 0;
+  let resumeText = '';
+  const resumeCtGate = savedMs > 0 ? savedMs / 1000 + 30 : 0;
+  const resumeLineActive = () =>
+    resumeLineUntil > 0 &&
+    Date.now() < resumeLineUntil &&
+    r.video.currentTime < resumeCtGate;
+  if (savedMs > 0) {
+    resumeText =
+      `Picking up where you left off at ${clock(Math.floor(savedMs / 1000))}.`;
+    r.statusText.textContent = resumeText;
+    r.note('Resume is local to this browser - the saved point never leaves the device.');
+    resumeLineUntil = Date.now() + 45000;
+  }
 
   const fileName = target.probe && target.probe.fileName;
   if (fileName) r.glyph.textContent = fileName;
@@ -284,10 +369,27 @@ async function wireHubPlayback(ctx, id, r, onTeardown) {
     }
   };
   r.video.addEventListener('loadedmetadata', paintPos);
+  r.video.addEventListener('loadedmetadata', () => {
+    /* Phone stage: give the picture band its real aspect once metadata lands,
+       so the black voids collapse. Desktop ignores it - inset:0 pins the box. */
+    if (r.video.videoWidth > 0 && r.video.videoHeight > 0) {
+      r.video.style.aspectRatio = `${r.video.videoWidth} / ${r.video.videoHeight}`;
+    }
+  });
   r.video.addEventListener('timeupdate', () => {
     markPlaying();
-    r.statusText.textContent = 'Playing the hub copy.';
+    if (resumeLineActive()) {
+      r.statusText.textContent = resumeText;
+    } else {
+      r.statusText.textContent = 'Playing the hub copy.';
+    }
     paintPos();
+    /* Throttled save: at most one write per 5s of playback. */
+    const now = Date.now();
+    if (now - lastSaveAt >= 5000) {
+      lastSaveAt = now;
+      writeProgress(id, r.video.currentTime * 1000);
+    }
   });
   r.video.addEventListener('waiting', () => {
     clearStall();
@@ -300,11 +402,19 @@ async function wireHubPlayback(ctx, id, r, onTeardown) {
   r.video.addEventListener('playing', () => {
     clearStall();
     markPlaying();
-    r.statusText.textContent = 'Playing the hub copy.';
+    if (resumeLineUntil > 0) {
+      resumeLineUntil = Math.max(resumeLineUntil, Date.now() + 20000);
+    }
+    if (resumeLineActive()) {
+      r.statusText.textContent = resumeText;
+    } else {
+      r.statusText.textContent = 'Playing the hub copy.';
+    }
   });
   r.video.addEventListener('pause', () => { r.playBtn.textContent = 'Play'; });
   r.video.addEventListener('ended', () => {
     clearStall();
+    dropProgress(id);
     r.playBtn.textContent = 'Play';
     r.statusText.textContent = 'The copy reached its end.';
   });

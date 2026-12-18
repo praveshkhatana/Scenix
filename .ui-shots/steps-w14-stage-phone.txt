@@ -1,0 +1,10 @@
+size:390x844
+wait:6000
+eval:(function(){var b=document.querySelector('.sc-profile');if(b){b.click();return 'clicked';}return 'none';})()
+wait:2500
+eval:location.hash='#/player/imdb%3Att27730178'
+wait:15000
+eval:(function(){var v=document.querySelector('.sc-player__video');if(!v)return {hasVideo:false};var r=v.getBoundingClientRect();var vw=v.videoWidth||0,vh=v.videoHeight||0;var st=document.querySelector('.sc-player__stage');var sr=st?st.getBoundingClientRect():null;var c=document.querySelector('.sc-player__controls');return {hasVideo:true,rectW:Math.round(r.width),rectH:Math.round(r.height),vw:vw,vh:vh,expectH:vw&&vh?Math.round(r.width/(vw/vh)):-1,stageH:sr?Math.round(sr.height):-1,videoBottom:Math.round(r.bottom),controlsTop:c?Math.round(c.getBoundingClientRect().top):-1};})()
+eval:(function(){var el=document.querySelector('.sc-player');if(el){el.dispatchEvent(new PointerEvent('pointermove',{bubbles:true}));}return 'woken';})()
+wait:700
+shot:D:/projects/Scenix-v2/.ui-shots/w14-live-stage-phone.png

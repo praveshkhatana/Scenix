@@ -872,6 +872,51 @@
   color: var(--ink2);
 }
 
+/* Wave 14 phone stage: at <=760px the hub stage stops being a full-viewport
+   portrait box with the picture letterboxed into a strip. The picture band
+   takes its own aspect (JS sets the real videoWidth/videoHeight once metadata
+   lands; 16/9 is the honest guess before that) and the control column flows
+   directly under it instead of floating in black void. Desktop untouched. */
+@media (max-width: 760px) {
+  .sc-player--hub .sc-player__stage {
+    height: auto;
+    flex-direction: column;
+    align-items: stretch;
+    justify-content: flex-start;
+    padding-bottom: calc(16px * var(--s));
+  }
+
+  .sc-player--hub .sc-player__video {
+    position: relative;
+    inset: auto;
+    inline-size: 100%;
+    block-size: auto;
+    aspect-ratio: 16 / 9;
+  }
+
+  .sc-player--hub .sc-player__glyph {
+    position: absolute;
+    top: 38%;
+    left: 0;
+    right: 0;
+    padding: 0 var(--gutter);
+    text-align: center;
+  }
+
+  .sc-player--hub .sc-player__state {
+    position: static;
+    transform: none;
+    align-self: center;
+    margin-top: calc(12px * var(--s));
+  }
+
+  .sc-player--hub .sc-player__controls {
+    position: static;
+    background: none;
+    margin-top: calc(10px * var(--s));
+  }
+}
+
 .sc-select {
   appearance: none;
   background: var(--surface2);
