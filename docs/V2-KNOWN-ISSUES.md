@@ -164,6 +164,32 @@ FIXED-BY-DESIGN. docs/V2-DESIGN-BRIEF.md is the governing document; no visual
 slice ships without brief-compliant proof shots. Proof: this section plus the
 brief commit 6c984dc.
 
+## V-row proof pass (lead review, 2026-12-18, run9/run10 shots)
+
+V1 scroll PASS: run9-home-bottom-desktop.png and run10-home-bottom-phone.png
+show rails below the fold with working vertical scroll.
+V2 search pre-profile PASS: run9-search-blocked.png shows the blocked search
+with the "Choose a profile first" toast.
+V3 theme ids PASS: run9-settings-desktop.png shows friendly names as primary
+labels with muted pack ids.
+V4 real art PASS: hero and rails carry photographic art, no gradient
+rectangles; gradient stays the fallback only.
+V5 brand mark PARTIAL: run9-home-desktop.png shows the mark glyph clean
+beside the wordmark, but run9-settings-desktop.png shows the glyph
+overlapping the wordmark "S" on the settings route. Defect V8 below; home
+re-shoot required after the fix.
+V6 chrome parity PASS: pill nav plus post-profile chip and gear on desktop
+(run9-home), mark plus dot collapse on phone (run10-home).
+V7 research pass: docs/V2-DESIGN-BRIEF.md is the recorded research artifact.
+
+V8 Settings route defects (lead review). D1 brand mark overlaps the
+wordmark on the settings route only; D2 settings layout is not deliberate -
+the first card hides under the floating nav and cards sit in a narrow center
+column with one orphan card; D3 the fifth pack friendly name reads "Game"
+where the pack identity is Console. Policy: FIX-BY-DESIGN in the brand-mark
+component and the settings screen grid. Proof: settings desktop and phone
+re-shots plus a home re-shoot after D1.
+
 ## QA closure addendum (2026-12-18, web-uiux p81 closure + tv-native interim)
 
 U3 re-scope, accepted. p81 packs carry per-layout spacing BY DESIGN, so
