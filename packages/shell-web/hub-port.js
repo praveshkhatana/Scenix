@@ -65,12 +65,23 @@ export function createHubPort() {
      401, 403, 404, timeout, bad JSON - resolves null: the screen falls back
      to the mock shelf and says so on one honest line. Admin-locked paths
      are never called from here. */
-  async function request(path, timeoutMs = 3000) {
-    const base = (override || '').replace(/\/+$/, '');
+  /* The probe base: '' means same-origin, the ?hub= override otherwise.
+     streamUrl() needs the same base to turn a relative hub path absolute. */
+  function base() {
+    return (override || '').replace(/\/+$/, '');
+  }
+
+  /* init carries method/headers/body for the few POST endpoints (wave 13
+     playback); GET callers pass nothing and keep the old shape. */
+  async function request(path, timeoutMs = 3000, init = null) {
     try {
       const ctrl = new AbortController();
       const timer = setTimeout(() => ctrl.abort(), timeoutMs);
-      const res = await fetch(base + path, { signal: ctrl.signal, cache: 'no-store' });
+      const res = await fetch(base() + path, {
+        signal: ctrl.signal,
+        cache: 'no-store',
+        ...(init || {}),
+      });
       clearTimeout(timer);
       if (!res.ok) return null;
       return await res.json();
@@ -79,7 +90,29 @@ export function createHubPort() {
     }
   }
 
-  return { probe, status, request };
+  /* Wave 13: the copy POST needs the status code, not just null. The hub
+     answers a cross-origin copy request with 403 (correct CSRF hygiene: the
+     Origin header is not the hub's own), and the player must say WHICH door
+     closed instead of painting a mock-miss lie. requestFull returns
+     {status, data}; status 0 means the fetch never answered. */
+  async function requestFull(path, timeoutMs = 3000, init = null) {
+    try {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+      const res = await fetch(base() + path, {
+        signal: ctrl.signal,
+        cache: 'no-store',
+        ...(init || {}),
+      });
+      clearTimeout(timer);
+      if (!res.ok) return { status: res.status, data: null };
+      return { status: res.status, data: await res.json().catch(() => null) };
+    } catch {
+      return { status: 0, data: null };
+    }
+  }
+
+  return { probe, status, request, requestFull, base };
 }
 
 export default createHubPort;

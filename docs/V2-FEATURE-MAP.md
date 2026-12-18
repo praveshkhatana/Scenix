@@ -14,7 +14,7 @@ Audit source: p81 worktree, branch codex/release-p81. Web UI lives in `hub/web/j
 |---|---|---|---|---|---|
 | 1 | home.js | billboard hero, rails, continue-watching, source-health notice | shell-web/screens/home.js | LANDED (rails, gate, billboard, chips) | — |
 | 2 | detail.js | title page: hero stage, cast, rating, trailer, meta, shelves | screens/detail.js | PARTIAL (hero + rails; cast/rating/trailer slots missing) | 8 |
-| 3 | player.js | full player: controls, seek, audio/subtitle/source switch, stall UI | screens/player.js | PARTIAL (stub: wake chrome, badge; no real control set) | 8 |
+| 3 | player.js | full player: controls, seek, audio/subtitle/source switch, stall UI | screens/player.js | LANDED wave 8 control set; wave 13: hub-backed real playback (POST /app/v1/play into a real <video>, honest status lines) when the hub answers; mock session otherwise | 8 |
 | 4 | search.js | query + results grid + filters | screens/search.js | PARTIAL (query + grid; filters missing) | 8 |
 | 5 | settings.js | ALL options: playback langs, addon langs, maxSources, minSizeMB, size bands, cache clear, theme, household, about | screens/settings.js | PARTIAL (profile/theme/hub/addon cards only) | 8 |
 | 6 | manage.js | household list: every profile row, kind, PIN state, per-person settings entry | screens/manage.js | MISSING | 9 |
@@ -108,5 +108,9 @@ set over mock state in wave 8, each control real against mock playback:
 - Wave 10: browse + categories + channels + my list.
 - Wave 11: games + gallery + party (optional-core features, queued last, cut candidates
   marked here so nothing disappears silently).
+- Wave 12: dual-mode source - hub-backed home/search/detail with honest
+  fallback lines; mock shelf stays the floor.
+- Wave 13: hub-backed playback - the player POSTs /app/v1/play and seats the
+  hub copy in a real <video>; audio mix and subtitle facts on one line each.
 
 Every wave ships with desktop + phone proofs per V2-DESIGN-BRIEF §8 before the lead deploys.

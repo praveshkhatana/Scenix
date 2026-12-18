@@ -854,6 +854,24 @@
 .sc-player__tally[hidden] { display: none; }
 .sc-player__tally b { font-weight: 700; color: var(--ink1); }
 
+/* ---- wave 13: the real hub copy ----
+   The <video> sits under the stage scrim like the backdrop img did; contain
+   letterboxes honestly instead of cropping. The fact line carries the audio
+   and subtitle facts the hub returned, in the same meta voice as the seat. */
+.sc-player__video {
+  position: absolute;
+  inset: 0;
+  inline-size: 100%;
+  block-size: 100%;
+  object-fit: contain;
+  background: #000;
+}
+
+.sc-player__fact {
+  font-size: var(--t-meta);
+  color: var(--ink2);
+}
+
 .sc-select {
   appearance: none;
   background: var(--surface2);

@@ -1,0 +1,8 @@
+size:1406x803
+wait:6000
+eval:(function(){var b=document.querySelector('.sc-profile');if(b){b.click();return 'clicked';}return 'none';})()
+wait:2500
+eval:location.hash='#/player/t01'
+wait:5000
+eval:(function(){return {hash:location.hash,hasVideo:!!document.querySelector('.sc-player__video'),status:(document.querySelector('.sc-player__state')||{}).textContent||'NONE',note:(document.querySelector('.sc-player__note')||{}).textContent||'NONE',seat:(document.querySelector('.sc-player__seat')||{}).textContent||'NONE'};})()
+shot:D:/projects/Scenix-v2/.ui-shots/w13-live-player-mock-desktop.png

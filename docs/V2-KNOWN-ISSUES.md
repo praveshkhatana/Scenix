@@ -61,6 +61,12 @@ in report.
 
 ## Streaming core rows
 
+Wave 13 progress: web playback is live in hub-backed mode - the shell player
+POSTs /app/v1/play and seats the hub copy in a real <video> with honest
+status lines (negotiating, buffering, playing, stalling, ended, refusal).
+Mock mode keeps the session demo untouched; audio track switching and
+subtitle rendering stay out of this wave.
+
 S1 Redirect-blind reads (fixed p81 e099be8 in readahead). Policy:
 PORT-WITH-FIX, stronger. In v2 every read path shares ONE chain walker with
 the probe, so probe and read can never disagree again. Golden fixture: a

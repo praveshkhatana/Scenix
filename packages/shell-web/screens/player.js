@@ -51,8 +51,406 @@ function notFound(ctx, id) {
   return el;
 }
 
+/* Wave 13: the hub answered the copy request with a door closed. One card
+   per truth - refused (the hub's CSRF guard answers 403 to a shell whose
+   origin is not its own), some other status, or silence. The player never
+   paints the mock-miss note for these: the hub DID answer, just not with a
+   copy, and saying "the mock library has no title" would be a lie. */
+function hubRefusalCard(ctx, id, refusal) {
+  const el = document.createElement('div');
+  el.className = 'sc-empty';
+  const t = document.createElement('p');
+  t.className = 'sc-empty__title';
+  const n = document.createElement('p');
+  n.className = 'sc-empty__note';
+  if (refusal === 401 || refusal === 403) {
+    t.textContent = 'The hub refused this copy';
+    n.textContent =
+      `The hub answered ${refusal} - it refuses copy requests from addresses outside its own origin. Hub-backed playback needs the shell served beside the hub.`;
+  } else if (refusal) {
+    t.textContent = 'The hub did not answer with a copy';
+    n.textContent =
+      `The hub answered ${refusal} for "${id}" - no copy to seat, and the player refuses to fake a stream.`;
+  } else {
+    t.textContent = 'The hub stayed silent';
+    n.textContent =
+      `The play request for "${id}" got no answer within 35 seconds - a cold source can take longer, or the hub is down. The player refuses to fake a stream.`;
+  }
+  const back = document.createElement('sc-button');
+  back.setAttribute('label', 'Back home');
+  back.setAttribute('variant', 'line');
+  back.addEventListener('sc-press', () => ctx.navigate('#/home'));
+  el.append(t, n, back);
+  return el;
+}
+
+/* ---- wave 13: the hub-backed player ----
+   Same stage and the same honest control language, but the frame is a real
+   <video> fed by the hub copy. One status line at a time, each saying what
+   is true: negotiating, buffering, playing, stalling, ended, or the browser
+   refusing the copy. A refusal or a silent hub gets its own honest card
+   above, never the mock-miss note. */
+function buildHubPlayer(ctx, id) {
+  const root = document.createElement('div');
+  root.className = 'sc-player';
+
+  const stage = document.createElement('section');
+  stage.className = 'sc-player__stage';
+  stage.style.setProperty('--hue-a', '214');
+  stage.style.setProperty('--hue-b', '252');
+
+  const video = document.createElement('video');
+  video.className = 'sc-player__video';
+  video.playsInline = true;
+  video.setAttribute('aria-label', 'Hub playback surface');
+  stage.append(video);
+
+  const brandEl = document.createElement('sc-brand');
+  brandEl.className = 'sc-player__brand';
+  stage.append(brandEl);
+
+  /* The title line: the identity until the hub answers with a file name. */
+  const glyph = document.createElement('div');
+  glyph.className = 'sc-player__glyph';
+  glyph.textContent = id;
+  stage.append(glyph);
+
+  const stateEl = document.createElement('div');
+  stateEl.className = 'sc-player__state';
+  stateEl.setAttribute('role', 'status');
+  stateEl.setAttribute('aria-live', 'polite');
+  const statusText = document.createElement('span');
+  statusText.textContent =
+    'Asking the hub for a copy - a cold source can take ten to thirty seconds.';
+  stateEl.append(statusText);
+  stage.append(stateEl);
+
+  const controls = document.createElement('div');
+  controls.className = 'sc-player__controls';
+  const noteEl = document.createElement('span');
+  noteEl.className = 'sc-player__note';
+  noteEl.textContent = 'The hub copy is still on its way.';
+  const note = (text) => { noteEl.textContent = text; };
+  const seatEl = document.createElement('span');
+  seatEl.className = 'sc-player__seat';
+  seatEl.textContent = 'Seat: waiting on the hub answer.';
+  const seat = (text) => { seatEl.textContent = text; };
+
+  const seekRow = document.createElement('div');
+  seekRow.className = 'sc-player__seekrow';
+  const seek = document.createElement('input');
+  seek.type = 'range';
+  seek.className = 'sc-player__seek';
+  seek.min = '0';
+  seek.max = '0';
+  seek.step = '1';
+  seek.value = '0';
+  seek.disabled = true;
+  seek.setAttribute('aria-label', 'Seek position');
+  const timeEl = document.createElement('span');
+  timeEl.className = 'sc-player__time';
+  timeEl.textContent = '--:-- / --:--';
+  seekRow.append(seek, timeEl);
+
+  const btns = document.createElement('div');
+  btns.className = 'sc-player__btns';
+  const textBtn = (label, ariaLabel) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'sc-player__btn';
+    b.textContent = label;
+    if (ariaLabel) b.setAttribute('aria-label', ariaLabel);
+    b.disabled = true;
+    return b;
+  };
+  const playBtn = textBtn('Play', 'Play or pause');
+  const backBtn = textBtn('-10s');
+  const fwdBtn = textBtn('+10s');
+  const muteBtn = textBtn('Mute', 'Mute or unmute');
+  muteBtn.setAttribute('aria-pressed', 'false');
+  const vol = document.createElement('input');
+  vol.type = 'range';
+  vol.className = 'sc-player__vol';
+  vol.min = '0';
+  vol.max = '100';
+  vol.step = '5';
+  vol.value = '80';
+  vol.disabled = true;
+  vol.setAttribute('aria-label', 'Volume');
+  const fsBtn = textBtn('Full screen');
+  fsBtn.disabled = false;
+  btns.append(playBtn, backBtn, fwdBtn, muteBtn, vol, fsBtn);
+
+  const factEl = document.createElement('span');
+  factEl.className = 'sc-player__fact';
+  factEl.textContent = 'Audio and subtitle facts arrive with the hub answer.';
+
+  controls.append(seekRow, btns, factEl, seatEl, noteEl);
+  stage.append(controls);
+  root.append(stage);
+
+  /* Chrome auto-hide, same contract as the mock stage. */
+  let idleTimer = 0;
+  const IDLE_MS = 2600;
+  const wake = () => {
+    root.dataset.idle = '0';
+    clearTimeout(idleTimer);
+    idleTimer = setTimeout(() => { root.dataset.idle = '1'; }, IDLE_MS);
+  };
+  for (const ev of ['pointermove', 'pointerdown', 'keydown', 'focusin']) {
+    root.addEventListener(ev, wake, { passive: true });
+  }
+  wake();
+
+  let teardownExtra = null;
+  root.__scCleanup = () => {
+    clearTimeout(idleTimer);
+    if (teardownExtra) teardownExtra();
+  };
+  wireHubPlayback(ctx, id, {
+    root, video, glyph, statusText, note, seat,
+    seek, timeEl, playBtn, backBtn, fwdBtn, muteBtn, vol, fsBtn, factEl,
+  }, (fn) => { teardownExtra = fn; });
+  return root;
+}
+
+/* The async half: negotiate the copy, seat it in the <video>, and bind every
+   control to the real element. Runs after the stage is already on screen, so
+   the negotiating line shows while the hub thinks. */
+async function wireHubPlayback(ctx, id, r, onTeardown) {
+  const target = await ctx.hubSource.playIdentity(id, { positionMs: 0 });
+  if (!target || target.refusal !== undefined) {
+    /* Refusal or silence: its own honest card, never the mock-miss note. */
+    r.root.replaceChildren(hubRefusalCard(ctx, id, (target && target.refusal) || 0));
+    return;
+  }
+  r.video.src = ctx.hubSource.streamUrl(target);
+  r.video.preload = 'auto';
+
+  /* Lead-verified gotcha: the remux stream reports a tiny element duration
+     mid-stream (11s for a 2.2h film). The hub's durationMs is the honest
+     span until the element itself agrees - readyState >= 1 and over 100s -
+     so the seek bar and the nudges never clamp to a phantom 11 seconds. */
+  const hubSpanSec =
+    typeof target.durationMs === 'number' && target.durationMs > 0
+      ? target.durationMs / 1000
+      : 0;
+  let spanSec = hubSpanSec;
+  const span = () => {
+    const d = r.video.duration;
+    if (r.video.readyState >= 1 && isFinite(d) && d > 100) spanSec = d;
+    return spanSec;
+  };
+
+  const fileName = target.probe && target.probe.fileName;
+  if (fileName) r.glyph.textContent = fileName;
+  for (const b of [r.playBtn, r.backBtn, r.fwdBtn, r.muteBtn, r.vol, r.seek]) {
+    b.disabled = false;
+  }
+
+  /* Audio mix and subtitle facts: the selected seat only. Track switching and
+     subtitle rendering stay out of this wave; the line says so. */
+  const tracks = Array.isArray(target.audioTracks) ? target.audioTracks : [];
+  const sel = tracks.find((t) => t && t.id === target.selectedAudio)
+    || tracks.find((t) => t && t.default)
+    || null;
+  const mix = target.audioMix && typeof target.audioMix === 'object' ? target.audioMix : null;
+  const lang = (mix && (mix.languageName || mix.language)) || (sel && sel.language) || '';
+  const trackTitle = sel && sel.title ? sel.title : '';
+  let fact = lang
+    ? `Audio: ${lang}${trackTitle ? ` - ${trackTitle}` : ''}.`
+    : 'Audio: the hub copy carried no audio mix facts.';
+  const subs = Array.isArray(target.subtitleTracks) ? target.subtitleTracks : [];
+  if (subs.length) {
+    fact += ` ${subs.length} subtitle tracks on this copy - track rendering lands with the audio-mix wave.`;
+  }
+  r.factEl.textContent = fact;
+  r.note('Resuming mid-copy is not wired this wave - the copy starts at zero.');
+  r.seat(`Seat: ${fileName || id} - negotiated by the hub.`);
+
+  let stallTimer = 0;
+  let firstFrame = false;
+  const clearStall = () => { clearTimeout(stallTimer); stallTimer = 0; };
+  const markPlaying = () => {
+    if (!firstFrame) { firstFrame = true; r.glyph.hidden = true; }
+    r.playBtn.textContent = 'Pause';
+  };
+  const paintPos = () => {
+    const d = span();
+    if (d > 0) {
+      r.seek.max = String(Math.floor(d));
+      r.seek.value = String(Math.floor(r.video.currentTime));
+      r.timeEl.textContent = `${clock(Math.floor(r.video.currentTime))} / ${clock(Math.floor(d))}`;
+    }
+  };
+  r.video.addEventListener('loadedmetadata', paintPos);
+  r.video.addEventListener('timeupdate', () => {
+    markPlaying();
+    r.statusText.textContent = 'Playing the hub copy.';
+    paintPos();
+  });
+  r.video.addEventListener('waiting', () => {
+    clearStall();
+    r.statusText.textContent = 'Buffering the copy the hub handed over.';
+    stallTimer = setTimeout(() => {
+      r.statusText.textContent =
+        'This copy is stalling - holding the frame while the hub keeps working.';
+    }, 3000);
+  });
+  r.video.addEventListener('playing', () => {
+    clearStall();
+    markPlaying();
+    r.statusText.textContent = 'Playing the hub copy.';
+  });
+  r.video.addEventListener('pause', () => { r.playBtn.textContent = 'Play'; });
+  r.video.addEventListener('ended', () => {
+    clearStall();
+    r.playBtn.textContent = 'Play';
+    r.statusText.textContent = 'The copy reached its end.';
+  });
+  r.video.addEventListener('error', () => {
+    clearStall();
+    r.statusText.textContent =
+      'The hub handed back a copy this browser cannot play - the honest fallback below.';
+    r.root.append(notFound(ctx, id));
+  });
+
+  const toggle = () => {
+    if (r.video.paused) {
+      const p = r.video.play();
+      if (p && p.catch) {
+        p.catch(() => r.note('The browser held autoplay - the play button starts the copy.'));
+      }
+    } else {
+      r.video.pause();
+    }
+  };
+  r.playBtn.addEventListener('click', toggle);
+  const nudge = (delta) => {
+    const d = span();
+    if (d <= 0) return;
+    r.video.currentTime = Math.min(d, Math.max(0, r.video.currentTime + delta));
+    r.seat(`${delta > 0 ? 'Moved +10s' : 'Moved -10s'} - the copy follows the hand.`);
+  };
+  r.backBtn.addEventListener('click', () => nudge(-10));
+  r.fwdBtn.addEventListener('click', () => nudge(10));
+  let muted = false;
+  const setMuted = (v) => {
+    muted = v;
+    r.video.muted = v;
+    r.muteBtn.textContent = v ? 'Unmute' : 'Mute';
+    r.muteBtn.setAttribute('aria-pressed', v ? 'true' : 'false');
+  };
+  r.muteBtn.addEventListener('click', () => setMuted(!muted));
+  r.vol.addEventListener('input', () => {
+    r.video.volume = Number(r.vol.value) / 100;
+    r.seat(`Volume ${r.vol.value}%.`);
+  });
+  r.seek.addEventListener('input', () => {
+    const d = span();
+    if (d <= 0) return;
+    const max = Math.max(1, Number(r.seek.max));
+    const t = (Number(r.seek.value) / max) * d;
+    r.video.currentTime = t;
+    r.timeEl.textContent = `${clock(Math.floor(t))} / ${clock(Math.floor(d))}`;
+    r.seat(`Seeked to ${clock(Math.floor(t))} - the copy follows the hand.`);
+  });
+  const toggleFullscreen = () => {
+    const on = r.root.dataset.fs === '1';
+    if (on) {
+      r.root.dataset.fs = '0';
+      r.fsBtn.textContent = 'Full screen';
+      if (document.fullscreenElement && document.exitFullscreen) {
+        document.exitFullscreen().catch(() => {});
+      }
+    } else {
+      r.root.dataset.fs = '1';
+      r.fsBtn.textContent = 'Exit full screen';
+      const req = document.documentElement.requestFullscreen
+        && document.documentElement.requestFullscreen();
+      if (req && req.catch) {
+        req.catch(() => r.seat('Fullscreen refused by the window - the stage stays in-page full-bleed.'));
+      }
+    }
+  };
+  r.fsBtn.addEventListener('click', toggleFullscreen);
+
+  /* Keyboard parity with the mock stage: space, arrows, m, f, esc. */
+  const onKey = (e) => {
+    const t = e.target;
+    const inField = t && t.tagName
+      && ['INPUT', 'SELECT', 'BUTTON', 'TEXTAREA'].includes(t.tagName);
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      ctx.navigate('#/home');
+      return;
+    }
+    if (inField) return;
+    switch (e.key) {
+      case ' ':
+        e.preventDefault();
+        toggle();
+        break;
+      case 'ArrowLeft':
+        e.preventDefault();
+        e.stopPropagation();
+        nudge(-10);
+        break;
+      case 'ArrowRight':
+        e.preventDefault();
+        e.stopPropagation();
+        nudge(10);
+        break;
+      case 'm':
+      case 'M':
+        r.muteBtn.click();
+        break;
+      case 'f':
+      case 'F':
+        toggleFullscreen();
+        break;
+      default:
+        break;
+    }
+  };
+  window.addEventListener('keydown', onKey, true);
+
+  onTeardown(() => {
+    clearStall();
+    window.removeEventListener('keydown', onKey, true);
+    try { r.video.pause(); } catch { /* the copy never seated */ }
+  });
+
+  /* Seat the span from the hub answer right away: the bar knows the film's
+     length before the first metadata event lands. */
+  paintPos();
+
+  /* Autoplay attempt: strict browsers hold unmuted autoplay. The honest
+     pattern: try unmuted, and if the policy holds it, mute and retry - the
+     note says the copy runs muted until the hand unmutes. A second refusal
+     leaves the play button as the hand's move. */
+  const p = r.video.play();
+  if (p && p.catch) {
+    p.catch(() => {
+      setMuted(true);
+      r.note('The browser held autoplay - the copy runs muted; unmute from the controls.');
+      const p2 = r.video.play();
+      if (p2 && p2.catch) {
+        p2.catch(() => r.note('The browser held autoplay - the play button starts the copy.'));
+      }
+    });
+  }
+}
+
 export async function renderPlayer(ctx, params) {
   const id = params && params.id;
+  /* Wave 13: hub-backed playback. A hub-style identity (colon-prefixed like
+     imdb:tt...) with the hub answering gets a real copy from POST
+     /app/v1/play; mock ids and hub-off stay on the session path below,
+     untouched. */
+  if (typeof id === 'string' && id.includes(':') && (await ctx.hubSource.hubOn())) {
+    return buildHubPlayer(ctx, id);
+  }
   const item = await ctx.source.getDetail(id);
   if (!item) return notFound(ctx, id);
   const streams = await ctx.source.getStreams(id);

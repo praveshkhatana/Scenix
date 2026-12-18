@@ -10,7 +10,7 @@
    from exactly one source, and the state line names that source.
 
    Endpoints touched (all open, same-origin or ?hub= override):
-     /app/v1/home, /app/v1/search?q=, /app/v1/meta/<id>, /app/v1/profiles.
+     /app/v1/home, /app/v1/search?q=, /app/v1/meta/<id>, /app/v1/profiles, and the wave-13 POST /app/v1/play.
    Admin-locked paths are never called from here.
    ========================================================================== */
 
@@ -109,11 +109,56 @@ export function createHubSource(hub) {
     }));
   }
 
+  /* Wave 13: playback. POST /app/v1/play with the body shape p81 carries
+     (identity + position + quality + container + codecs); profile stays out -
+     the hub answers anonymously. 35s timeout because a cold source negotiates
+     for ten to thirty seconds on the box. A refusal is NOT null: the hub
+     answered, just not with a copy, so the player gets {refusal: status} and
+     says which door closed. null stays reserved for "no hub on this network". */
+  const PLAY_CODECS = ['avc1.42E01E', 'vp9', 'av01.0.05M.08'];
+  async function playIdentity(identity, opts = {}) {
+    if (!(await hubOn())) return null;
+    const res = await hub.requestFull('/app/v1/play', 35000, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        identity,
+        positionMs: opts.positionMs || 0,
+        quality: 'auto',
+        container: 'mp4',
+        codecs: PLAY_CODECS,
+      }),
+    });
+    if (res.status === 200 && res.data) return res.data;
+    return { refusal: res.status };
+  }
+
+  /* apiUrl in v2 terms: absolute URLs ride through, hub-relative paths get
+     the probe base prefixed. */
+  function apiUrl(u) {
+    return /^https?:/i.test(u) ? u : hub.base() + u;
+  }
+
+  /* Ported verbatim from p81 hub/web/js/api.js:342-356 - proxied copy first,
+     then relative url, then the header-carrying proxy form, then raw url. */
+  function streamUrl(target) {
+    if (!target) return '';
+    if (target.proxied && target.proxiedUrl) return apiUrl(target.proxiedUrl);
+    if (target.url && !/^https?:/i.test(target.url)) return apiUrl(target.url);
+    if (target.url && target.headers && Object.keys(target.headers).length) {
+      const h = Object.entries(target.headers).map(([k, v]) => `${k}:${v}`).join('||');
+      return apiUrl(`/app/v1/proxy?u=${encodeURIComponent(target.url)}&h=${h}`);
+    }
+    return target.url || '';
+  }
+
   return {
     hubOn,
     invalidate,
     toItem,
     toRails,
+    playIdentity,
+    streamUrl,
     async getHome() {
       if (!(await hubOn())) return null;
       const j = await hub.request('/app/v1/home', 4000);

@@ -318,7 +318,7 @@ export async function renderSettings(ctx) {
   const verLine = document.createElement('p');
   verLine.className = 'sc-settings__note';
   verLine.textContent =
-    'Scenix shell v2 - wave 12 build (0.12.0). Dual-mode source: hub-backed when the hub answers on this network, mock fixture otherwise.';
+    'Scenix shell v2 - wave 13 build (0.13.0). Dual-mode source: hub-backed when the hub answers on this network, mock fixture otherwise. Hub-backed mode plays real copies in the player.';
   aboutSec.el.append(verLine);
   colB.append(aboutSec.el);
 
