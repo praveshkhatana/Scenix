@@ -1,0 +1,7 @@
+# run18 - nav frost verification: home bottom, phone
+wait:2600
+eval:(function(){ const b = document.querySelector('.sc-profile'); if (!b) return 'no-profile'; b.click(); return 'clicked'; })()
+wait:2800
+eval:document.querySelector('.sc-main').scrollTo({ top: 999999 }); 'scrolled'
+wait:900
+shot:.ui-shots/run18-home-bottom-phone.png

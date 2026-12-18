@@ -54,6 +54,28 @@ function makeStreams(id, with51 = false) {
   return base;
 }
 
+/* ---- real-art fixtures (box item-cache, 2026-12-18) ----
+   External CDNs can die, so every art consumer walks the chain
+   real URL -> deterministic picsum seed -> painted gradient; a dead
+   fixture degrades to stage-light, never to a hole. Aspects match the
+   slot: posters are portrait crops, backdrops are landscape stills.
+   The one 320x180 fixture rides a backdrop slot for the same reason. */
+const FIXTURE_POSTERS = {
+  t01: 'https://images.justwatch.com/poster/11087098/s332/img',
+  t02: 'https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcR9HJ1d-xOsWKg7ZYyU7algdOhJspVrXQUvQnCxqKfsrw&s=10',
+};
+
+const FIXTURE_BACKDROPS = {
+  t01: 'https://akamaividz2.zee5.com/image/upload/w_1920,h_1080,c_scale/resources/0-0-1z51018288/list_original/1920x1080list8eabbd8fe95e44c993c2b66363f1c445fe94eb7dcabf413da2348fce30a31e2b.jpg',
+  t02: 'https://asset.bioscopelive.com/uploads/images/2025/08/11/thumbnail_backgrounds_01b5b56aa2e80823f23cc9d708141d1a_goplay_srk_tv_landscape.jpg',
+  t03: 'https://assets-in.bmscdn.com/iedb/movies/images/mobile/listing/xxlarge/mahaprabhu-jagannath-et00500543-1788416052.jpg',
+  t04: 'https://assets-in.bmscdn.com/iedb/movies/images/tr:w-1920/mobile/listing/xxlarge/aadi-anant-et00521921-1791724793.jpg',
+  t05: 'https://cdn.district.in/movies-assets/images/cinema/_Cover%20(19)-7e2ca0a0-79ed-11f1-b895-858708eb020d.jpg',
+  t06: 'https://cdn.district.in/movies-assets/images/cinema/_Cover-78239970-81c7-11f1-9c3c-57708fd1bd44.jpg',
+  t07: 'https://d2mxb63djushzm.cloudfront.net/images/Zee_Dil_Se.png',
+  t08: 'https://d3jnkp3lrs2hd5.cloudfront.net/images/320x180/38fc08d3-8427-4330-b42e-23e92744c146.jpg',
+};
+
 function item(id, title, year, kind, genres, match, durationMin, rating, hueA, hueB, synopsis, with51 = false) {
   return {
     id,
@@ -69,9 +91,13 @@ function item(id, title, year, kind, genres, match, durationMin, rating, hueA, h
     /* Brief section 7: fixtures carry real art URLs fetched at runtime, the
        same poster/backdrop field shape the hub catalog serves. Seeds are
        deterministic so a title always draws the same frame; the gradient
-       stage-light stays painted underneath every image as the fallback. */
-    poster: `https://picsum.photos/seed/scenix-${id}/300/450`,
-    backdrop: `https://picsum.photos/seed/scenix-${id}-bd/1280/720`,
+       stage-light stays painted underneath every image as the fallback.
+       *Fallback fields are the picsum seed the consumer swaps to once the
+       real fixture URL fails; the gradient needs no field, it is paint. */
+    poster: FIXTURE_POSTERS[id] || `https://picsum.photos/seed/scenix-${id}/300/450`,
+    posterFallback: `https://picsum.photos/seed/scenix-${id}/300/450`,
+    backdrop: FIXTURE_BACKDROPS[id] || `https://picsum.photos/seed/scenix-${id}-bd/1280/720`,
+    backdropFallback: `https://picsum.photos/seed/scenix-${id}-bd/1280/720`,
     streams: makeStreams(id, with51),
     progress: null,
   };

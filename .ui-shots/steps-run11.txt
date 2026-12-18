@@ -1,0 +1,38 @@
+# run11 - desktop 1440x900 proof walk: gate, home + chip rail, chip jump, detail, settings, search-empty, search, player, idle, fallback
+wait:2600
+size:1440x900
+wait:800
+shot:.ui-shots/run11-gate-desktop.png
+eval:(function(){ const b = document.querySelector('.sc-profile'); if (!b) return 'no-profile'; b.click(); return 'clicked'; })()
+wait:2800
+shot:.ui-shots/run11-home-desktop.png
+eval:(function(){ const c = document.querySelectorAll('.sc-chiprail__item'); if (c.length < 3) return 'no-chips'; c[2].click(); return 'clicked-' + c[2].textContent.trim(); })()
+wait:1400
+shot:.ui-shots/run11-home-chipjump-desktop.png
+eval:document.querySelector('.sc-main').scrollTo({ top: 0 }); 'top'
+eval:document.querySelector('.sc-main').scrollTo({ top: 999999 }); 'scrolled'
+wait:900
+shot:.ui-shots/run11-home-bottom-desktop.png
+eval:location.hash = '#/detail/t07'; 'detail'
+wait:2400
+shot:.ui-shots/run11-detail-desktop.png
+eval:location.hash = '#/settings'; 'settings'
+wait:1100
+shot:.ui-shots/run11-settings-desktop.png
+eval:location.hash = '#/search'; 'search'
+wait:1200
+eval:(function(){ const inp = document.querySelector('input'); if (!inp) return 'no-input'; inp.value = 'zzzz'; inp.dispatchEvent(new Event('input', { bubbles: true })); return 'typed'; })()
+wait:1400
+shot:.ui-shots/run11-search-empty-desktop.png
+eval:(function(){ const inp = document.querySelector('input'); if (!inp) return 'no-input'; inp.value = 'a'; inp.dispatchEvent(new Event('input', { bubbles: true })); return 'typed'; })()
+wait:1800
+shot:.ui-shots/run11-search-desktop.png
+eval:location.hash = '#/player/t01'; 'player'
+wait:2200
+shot:.ui-shots/run11-player-desktop.png
+wait:3400
+shot:.ui-shots/run11-player-idle-desktop.png
+eval:(function(){ const i = document.querySelector('.sc-player__stage img'); if (!i) return 'no-img'; i.src = 'https://invalid.invalid/x.jpg'; return 'poisoned'; })()
+wait:1800
+eval:String(!document.querySelector('.sc-player__stage img'))
+shot:.ui-shots/run11-player-fallback-desktop.png

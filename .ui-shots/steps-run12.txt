@@ -1,0 +1,20 @@
+# run12 - phone 390x844 --touch proof walk: gate, home + chip rail, home-bottom, detail, settings, player, idle
+wait:2600
+shot:.ui-shots/run12-gate-phone.png
+eval:(function(){ const b = document.querySelector('.sc-profile'); if (!b) return 'no-profile'; b.click(); return 'clicked'; })()
+wait:2800
+shot:.ui-shots/run12-home-phone.png
+eval:document.querySelector('.sc-main').scrollTo({ top: 999999 }); 'scrolled'
+wait:900
+shot:.ui-shots/run12-home-bottom-phone.png
+eval:location.hash = '#/detail/t07'; 'detail'
+wait:2400
+shot:.ui-shots/run12-detail-phone.png
+eval:location.hash = '#/settings'; 'settings'
+wait:1100
+shot:.ui-shots/run12-settings-phone.png
+eval:location.hash = '#/player/t01'; 'player'
+wait:2200
+shot:.ui-shots/run12-player-phone.png
+wait:3400
+shot:.ui-shots/run12-player-idle-phone.png

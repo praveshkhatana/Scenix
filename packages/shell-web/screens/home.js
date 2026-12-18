@@ -1,10 +1,12 @@
 /* ==========================================================================
    packages/shell-web/screens/home.js - composition only.
 
-   Billboard + rails composed from the source port's facts. When no profile
-   is picked, the gate renders instead (W4: the gate never shows the previous
-   profile's history - not even a skeleton of it).
+   Billboard + chip rail + rails composed from the source port's facts. When
+   no profile is picked, the gate renders instead (W4: the gate never shows
+   the previous profile's history - not even a skeleton of it).
    ========================================================================== */
+
+import { attachArt } from '../art.js';
 
 function metaSpan(cls, text) {
   const s = document.createElement('span');
@@ -23,12 +25,61 @@ function makeCard(item, opts = {}) {
   const card = document.createElement('sc-card');
   card.dataset.id = item.id;
   card.posterSpec = item.posterSpec;
-  /* Brief section 7: the fixture carries real poster art; the card paints it
-     over the gradient stage-light and falls back when the fetch fails. */
-  if (item.poster) card.art = item.poster;
+  /* Brief section 7: the fixture carries real art; the card paints it over
+     the gradient stage-light and walks real -> seed -> gradient on failure.
+     Landscape rows (continue watching) ride the backdrop still. */
+  if (opts.land) {
+    card.dataset.shape = 'land';
+    if (item.backdrop) card.art = item.backdrop;
+    if (item.backdropFallback) card.artFallback = item.backdropFallback;
+  } else {
+    if (item.poster) card.art = item.poster;
+    if (item.posterFallback) card.artFallback = item.posterFallback;
+  }
+  card.meta = `${item.year} · ${fmtDuration(item.durationMin)}`;
   if (typeof item.progress === 'number' && item.progress > 0) card.progress = item.progress;
   if (opts.rank) card.rank = opts.rank;
   return card;
+}
+
+/* Hand-authored stroke icons, one per rail (craft floor: no glyph fonts). */
+const RAIL_ICONS = {
+  continue: '<path d="M8 5.5l10.5 6.5L8 18.5z"/><path d="M3.5 12h3"/>',
+  trending: '<path d="M3.5 16.5l5.5-5.5 4 4 7.5-8.5"/><path d="M14.5 6.5h6v6"/>',
+  top10: '<path d="M12 3.5l2.6 5.4 6 .8-4.4 4.2 1.1 5.9-5.3-2.9-5.3 2.9 1.1-5.9L3.4 9.7l6-.8z"/>',
+};
+
+/* Brief section 4: the chip rail under the billboard. One glass pill per
+   real rail - the chips jump to the rail, they never invent rails. */
+function chipRail(catalog) {
+  const nav = document.createElement('nav');
+  nav.className = 'sc-chiprail';
+  nav.setAttribute('aria-label', 'Jump to a rail');
+  for (const rail of catalog.rails) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'sc-chiprail__item';
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('fill', 'none');
+    svg.setAttribute('stroke', 'currentColor');
+    svg.setAttribute('stroke-width', '2');
+    svg.setAttribute('stroke-linecap', 'round');
+    svg.setAttribute('stroke-linejoin', 'round');
+    svg.setAttribute('aria-hidden', 'true');
+    svg.innerHTML = RAIL_ICONS[rail.key] || RAIL_ICONS.trending;
+    const label = document.createElement('span');
+    label.textContent = rail.title;
+    b.append(svg, label);
+    b.addEventListener('click', () => {
+      for (const sib of nav.querySelectorAll('.sc-chiprail__item')) sib.removeAttribute('data-active');
+      b.dataset.active = '1';
+      const target = document.getElementById(`sc-rail-${rail.key}`);
+      if (target) target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+    nav.append(b);
+  }
+  return nav;
 }
 
 /* The hero takes the stage (MOTION-SPEC thesis). The title reveal is a
@@ -45,13 +96,12 @@ function billboard(ctx, item) {
 
   /* Real backdrop art over the gradient stage-light (brief section 7): first
      child, so the veil and copy siblings paint above it and stay readable;
-     a failed fetch removes the img and the gradient stands. */
+     the fetch chain (real -> seed -> gradient) lives in art.js. */
   if (item.backdrop) {
     const img = document.createElement('img');
     img.alt = '';
     img.decoding = 'async';
-    img.addEventListener('error', () => img.remove(), { once: true });
-    img.src = item.backdrop;
+    attachArt(img, item.backdrop, item.backdropFallback);
     art.append(img);
   }
 
@@ -158,15 +208,19 @@ export async function renderHome(ctx) {
   const trending = catalog.rails.find((r) => r.key === 'trending');
   const heroItem = trending && trending.items[0];
   if (heroItem) root.append(billboard(ctx, heroItem));
+  root.append(chipRail(catalog));
 
   const rails = document.createElement('div');
   rails.className = 'sc-rails';
   for (const rail of catalog.rails) {
     const railEl = document.createElement('sc-rail');
+    railEl.id = `sc-rail-${rail.key}`;
     railEl.heading = rail.title;
     railEl.note = rail.note;
     rail.items.forEach((item, i) => {
-      railEl.track.append(makeCard(item, { rank: rail.key === 'top10' ? i + 1 : null }));
+      railEl.track.append(
+        makeCard(item, { land: rail.key === 'continue', rank: rail.key === 'top10' ? i + 1 : null }),
+      );
     });
     rails.append(railEl);
   }

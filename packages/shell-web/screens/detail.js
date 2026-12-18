@@ -7,6 +7,8 @@
    facts, and a stream with no facts gets no chip (W6).
    ========================================================================== */
 
+import { attachArt } from '../art.js';
+
 function fmtDuration(min) {
   const h = Math.floor(min / 60);
   const m = Math.round(min % 60);
@@ -91,14 +93,13 @@ export async function renderDetail(ctx, params) {
   hero.style.setProperty('--hue-a', String(item.posterSpec.hueA));
   hero.style.setProperty('--hue-b', String(item.posterSpec.hueB));
   /* Real backdrop art over the gradient stage-light (brief section 7): first
-     child, so the scrim and headline siblings paint above it; a failed fetch
-     removes the img and the gradient stands. */
+     child, so the scrim and headline siblings paint above it; the fetch chain
+     (real -> seed -> gradient) lives in art.js. */
   if (item.backdrop) {
     const img = document.createElement('img');
     img.alt = '';
     img.decoding = 'async';
-    img.addEventListener('error', () => img.remove(), { once: true });
-    img.src = item.backdrop;
+    attachArt(img, item.backdrop, item.backdropFallback);
     hero.append(img);
   }
   const heroTitle = document.createElement('h1');

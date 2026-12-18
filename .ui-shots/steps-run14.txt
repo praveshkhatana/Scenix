@@ -1,0 +1,17 @@
+# run14 - desktop mini: chip active state + double-poison fallback proof
+wait:2600
+size:1440x900
+wait:800
+eval:(function(){ const b = document.querySelector('.sc-profile'); if (!b) return 'no-profile'; b.click(); return 'clicked'; })()
+wait:2800
+eval:(function(){ const c = document.querySelectorAll('.sc-chiprail__item'); if (c.length < 2) return 'no-chips'; c[1].click(); return 'clicked-' + c[1].textContent.trim(); })()
+wait:1400
+shot:.ui-shots/run14-home-chip-active-desktop.png
+eval:location.hash = '#/player/t01'; 'player'
+wait:2200
+eval:(function(){ const i = document.querySelector('.sc-player__stage img'); if (!i) return 'no-img'; i.src = 'https://invalid.invalid/x.jpg'; return 'poisoned-1'; })()
+wait:1500
+eval:(function(){ const i = document.querySelector('.sc-player__stage img'); if (!i) return 'img-gone-early'; i.src = 'https://invalid.invalid/y.jpg'; return 'poisoned-2'; })()
+wait:1500
+eval:String(!document.querySelector('.sc-player__stage img'))
+shot:.ui-shots/run14-player-fallback-desktop.png

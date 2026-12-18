@@ -1,0 +1,7 @@
+# probe3 - which cards carry progress bars
+wait:2600
+size:1440x900
+wait:800
+eval:(function(){ const b = document.querySelector('.sc-profile'); if (!b) return 'no-profile'; b.click(); return 'clicked'; })()
+wait:2800
+eval:JSON.stringify([...document.querySelectorAll('.sc-rails sc-card')].filter(c => c.querySelector('.sc-card__progress')).map(c => ({ id: c.dataset.id, rail: c.closest('sc-rail').id, bar: c.querySelector('.sc-card__progress').outerHTML.slice(0, 120) })))

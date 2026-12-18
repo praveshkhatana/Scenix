@@ -46,14 +46,31 @@ export class ScCard extends HTMLElement {
   }
 
   /** Poster art URL (brief section 7). Painted over the gradient
-      stage-light; a failed fetch removes the image and the gradient
-      underneath stands as the honest fallback. */
+      stage-light; a failed fetch swaps once to artFallback (the picsum
+      seed) and only then removes the image so the gradient stands. */
   set art(url) {
     this._artUrl = url || null;
     this._render();
   }
   get art() {
     return this._artUrl;
+  }
+
+  /** The seed URL the card swaps to once the primary art fails. */
+  set artFallback(url) {
+    this._artFallback = url || null;
+  }
+  get artFallback() {
+    return this._artFallback;
+  }
+
+  /** One muted line under the caption title, e.g. "2024 · 52m". */
+  set meta(text) {
+    this._metaText = text || '';
+    this._render();
+  }
+  get meta() {
+    return this._metaText;
   }
 
   /** Watch progress 0..1; null or 0 hides the bar. */
@@ -86,11 +103,13 @@ export class ScCard extends HTMLElement {
 
   _build() {
     this._built = true;
+    /* The card is a column: art on top, caption below (the QA idiom -
+       captions never ride on the photo). Badges and the progress underline
+       stay anchored to the art node, so the morph capture that migrates the
+       art carries its own overlays with it. */
     const art = document.createElement('div');
     art.className = 'sc-card__art';
     art.setAttribute('part', 'art');
-    const title = document.createElement('p');
-    title.className = 'sc-card__title';
     const now = document.createElement('div');
     now.className = 'sc-card__now';
     now.hidden = true;
@@ -102,9 +121,19 @@ export class ScCard extends HTMLElement {
     bar.hidden = true;
     const fill = document.createElement('i');
     bar.append(fill);
-    this.append(art, title, now, rankEl, bar);
+    art.append(now, rankEl, bar);
+    const caption = document.createElement('div');
+    caption.className = 'sc-card__caption';
+    const title = document.createElement('p');
+    title.className = 'sc-card__title';
+    const meta = document.createElement('p');
+    meta.className = 'sc-card__meta';
+    meta.hidden = true;
+    caption.append(title, meta);
+    this.append(art, caption);
     this._art = art;
     this._title = title;
+    this._meta = meta;
     this._now = now;
     this._rank = rankEl;
     this._bar = bar;
@@ -127,6 +156,10 @@ export class ScCard extends HTMLElement {
     this._art.style.setProperty('--hue-a', String(spec.hueA));
     this._art.style.setProperty('--hue-b', String(spec.hueB));
     this._title.textContent = spec.title;
+
+    const metaText = this._metaText || '';
+    this._meta.hidden = !metaText;
+    if (metaText) this._meta.textContent = metaText;
 
     const nowText = this.now;
     this._now.hidden = !nowText;
@@ -157,8 +190,17 @@ export class ScCard extends HTMLElement {
       img.alt = '';
       img.loading = 'lazy';
       img.decoding = 'async';
-      /* The v1 idiom: a dead URL removes the img, never leaves a hole. */
-      img.addEventListener('error', () => img.remove(), { once: true });
+      /* The v1 idiom, upgraded (brief section 7): a dead primary URL swaps
+         once to the seed, and only a dead seed removes the img - the
+         gradient stage-light underneath is the final, honest floor. */
+      img.addEventListener('error', () => {
+        if (this._artFallback && img.dataset.artStep !== 'seed') {
+          img.dataset.artStep = 'seed';
+          img.src = this._artFallback;
+          return;
+        }
+        img.remove();
+      });
       this._art.prepend(img);
     }
     if (img.getAttribute('src') !== this._artUrl) img.src = this._artUrl;

@@ -19,7 +19,10 @@
   display: flex;
   align-items: center;
   gap: var(--nav-gap);
-  background: linear-gradient(to bottom, var(--modal-scrim), transparent);
+  /* Frosted chrome: the bar keeps the art under it reading as a stage, but
+     scrolling captions must never ghost through the lockup (lead proof). */
+  background: linear-gradient(to bottom, var(--modal-scrim) 0%, rgba(0, 0, 0, .55) 55%, transparent 100%);
+  backdrop-filter: blur(calc(14px * var(--s)));
 }
 
 .sc-nav__brand {
@@ -225,6 +228,7 @@
   font-size: var(--t-h1);
   font-weight: 700;
   line-height: 1.02;
+  letter-spacing: -0.015em;
   color: var(--ink);
   animation: sc-mask-reveal var(--motion-focal) var(--ease-arrive) both;
   animation-delay: var(--delay-children);
@@ -255,10 +259,51 @@
   margin-top: calc(8px * var(--s));
 }
 
+/* Brief section 4: the chip rail between billboard and shelves. Glass pills
+   with a hand-authored stroke icon; the active pill wears the brand fill. */
+.sc-chiprail {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--chip-gap);
+  margin-top: calc(var(--gap) * 1.1);
+}
+
+.sc-chiprail__item {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(10px * var(--s));
+  padding: calc(12px * var(--s)) calc(22px * var(--s));
+  border: 0;
+  border-radius: var(--r-button);
+  background: var(--chip-bg);
+  color: var(--ink1);
+  font-family: var(--font);
+  font-size: var(--t-chip);
+  font-weight: 600;
+  line-height: 1;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  transition: background-color var(--motion-fast) linear,
+              color var(--motion-fast) linear,
+              transform var(--motion-instant) var(--ease-exit);
+}
+.sc-chiprail__item svg {
+  inline-size: calc(17px * var(--s));
+  block-size: calc(17px * var(--s));
+  flex: 0 0 auto;
+}
+.sc-chiprail__item:hover { background: rgba(255, 255, 255, .22); }
+.sc-chiprail__item:active { transform: scale(.97); }
+.sc-chiprail__item[data-active='1'] { background: var(--brand); color: var(--on-brand); }
+.sc-chiprail__item[data-active='1']:hover { background: var(--brand-deep); }
+
 .sc-rails {
   position: relative;
   z-index: 2;
-  margin-top: var(--hero-pull);
+  margin-top: var(--row-gap);
   display: flex;
   flex-direction: column;
   gap: var(--row-gap);
@@ -424,6 +469,10 @@
 /* the migrated card nodes fill the hero; the component's small-title styling
    is overridden here so the same nodes read as the stage copy */
 .sc-detail__hero .sc-card__art {
+  position: absolute;
+  inset: 0;
+  aspect-ratio: auto;
+  inline-size: auto;
   border-radius: 0;
   box-shadow: none;
 }
@@ -632,12 +681,20 @@
   flex-wrap: wrap;
   padding: var(--gap) var(--gutter);
   background: linear-gradient(to top, var(--bg), transparent);
-  animation: sc-controls-in var(--motion-med) var(--ease-arrive) both;
+  /* backwards, not both: the entry slide must not pin the final opacity,
+     or the idle fade below has nothing to move. */
+  animation: sc-controls-in var(--motion-med) var(--ease-arrive) backwards;
+  transition: opacity var(--motion-med) var(--ease-exit);
 }
+
+/* Chrome auto-hide (lead nit): the player is a stage, not a form. Idle hands
+   get the full frame; any pointer or key wakes the controls. */
+.sc-player[data-idle='1'] .sc-player__controls { opacity: 0; pointer-events: none; }
+.sc-player[data-idle='1'] { cursor: none; }
 
 .sc-player__note {
   margin-left: auto;
-  font-size: var(--t-badge);
+  font-size: var(--t-meta);
   color: var(--ink3);
 }
 
@@ -696,11 +753,19 @@
   gap: var(--gap);
 }
 
+/* The honest empty state is a designed moment, not leftover text: a centered
+   panel on the page background, the note never wider than the panel copy. */
 .sc-empty {
-  padding: calc(48px * var(--s)) 0;
+  grid-column: 1 / -1;
+  padding: calc(56px * var(--s)) var(--gutter);
   display: flex;
   flex-direction: column;
+  align-items: center;
   gap: var(--meta-gap);
+  text-align: center;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r-panel);
 }
 
 .sc-empty__title { margin: 0; font-size: var(--t-sub); font-weight: 500; color: var(--ink1); }
@@ -712,6 +777,9 @@
    layout; the phone pass collapses back to a single column. */
 .sc-settings {
   max-width: var(--settings-w);
+  /* The width is a decision, not an accident: the grid centers in the well
+     so 1440 does not leave the shelf hugging the left edge (lead nit). */
+  margin-inline: auto;
   display: grid;
   grid-template-columns: minmax(0, 1.08fr) minmax(0, .92fr);
   gap: var(--row-gap) var(--gap);

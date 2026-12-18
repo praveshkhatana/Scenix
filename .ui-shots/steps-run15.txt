@@ -1,0 +1,12 @@
+# run15 - detail re-shoot after the detail.js import fix (desktop + phone share this walk shape)
+wait:2600
+size:1440x900
+wait:800
+eval:(function(){ const b = document.querySelector('.sc-profile'); if (!b) return 'no-profile'; b.click(); return 'clicked'; })()
+wait:2800
+eval:location.hash = '#/detail/t07'; 'detail'
+wait:2400
+shot:.ui-shots/run15-detail-desktop.png
+eval:document.querySelector('.sc-main').scrollTo({ top: 999999 }); 'scrolled'
+wait:800
+shot:.ui-shots/run15-detail-bottom-desktop.png

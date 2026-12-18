@@ -7,6 +7,7 @@
    in exactly one module - core/mock-source.js - and never here (W5).
    ========================================================================== */
 import { createPlayerSession } from '../../core/mock-source.js';
+import { attachArt } from '../art.js';
 
 const PHASE_WORD = {
   idle: 'Idle',
@@ -42,6 +43,7 @@ export async function renderPlayer(ctx, params) {
   const streams = await ctx.source.getStreams(id);
 
   const root = document.createElement('div');
+  root.className = 'sc-player';
 
   const stage = document.createElement('section');
   stage.className = 'sc-player__stage';
@@ -55,8 +57,7 @@ export async function renderPlayer(ctx, params) {
     const img = document.createElement('img');
     img.alt = '';
     img.decoding = 'async';
-    img.addEventListener('error', () => img.remove(), { once: true });
-    img.src = item.backdrop;
+    attachArt(img, item.backdrop, item.backdropFallback);
     stage.append(img);
   }
   const brandEl = document.createElement('sc-brand');
@@ -128,9 +129,24 @@ export async function renderPlayer(ctx, params) {
     },
   });
 
+  /* Chrome auto-hide: the stage owns the frame until the hand returns. Any
+     pointer or key wakes the controls; 2.6s of stillness folds them away. */
+  let idleTimer = 0;
+  const IDLE_MS = 2600;
+  const wake = () => {
+    root.dataset.idle = '0';
+    clearTimeout(idleTimer);
+    idleTimer = setTimeout(() => { root.dataset.idle = '1'; }, IDLE_MS);
+  };
+  for (const ev of ['pointermove', 'pointerdown', 'keydown', 'focusin']) {
+    root.addEventListener(ev, wake, { passive: true });
+  }
+  wake();
+
   root.__scCleanup = () => {
     session.stop();
     clearTimeout(tallyTimer);
+    clearTimeout(idleTimer);
   };
   session.start();
   return root;

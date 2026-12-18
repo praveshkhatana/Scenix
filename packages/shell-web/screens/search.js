@@ -81,6 +81,8 @@ export async function renderSearch(ctx) {
         card.dataset.id = item.id;
         card.posterSpec = item.posterSpec;
         if (item.poster) card.art = item.poster;
+        if (item.posterFallback) card.artFallback = item.posterFallback;
+        card.meta = `${item.year} · ${item.durationMin}m`;
         return card;
       }),
     );
