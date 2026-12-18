@@ -56,6 +56,14 @@ export async function renderPlayer(ctx, params) {
   const item = await ctx.source.getDetail(id);
   if (!item) return notFound(ctx, id);
   const streams = await ctx.source.getStreams(id);
+  /* Wave 10: a channel tap carries its channel identity as a second hash
+     segment. The channel line names the channel and its fixture clock; an
+     unknown channel id is ignored, never faked. */
+  let channel = null;
+  if (params && params.channel) {
+    const chans = await ctx.source.getChannels();
+    channel = chans.find((c) => c.id === params.channel) || null;
+  }
   const durationSec = Math.max(1, item.durationMin * 60);
   const episodes = item.episodes || null;
 
@@ -80,6 +88,15 @@ export async function renderPlayer(ctx, params) {
   const brandEl = document.createElement('sc-brand');
   brandEl.className = 'sc-player__brand';
   stage.append(brandEl);
+
+  /* Wave 10: a channel tap names the channel it is tuned to. This line lives
+     outside the session's note slot, which every phase beat overwrites. */
+  if (channel) {
+    const chanEl = document.createElement('span');
+    chanEl.className = 'sc-player__chan';
+    chanEl.textContent = `Live on ${channel.name} - now: ${channel.now ? channel.now.title : 'nothing scheduled'}, on now until ${channel.now ? channel.now.until : 'unknown'}.`;
+    stage.append(chanEl);
+  }
 
   const glyph = document.createElement('div');
   glyph.className = 'sc-player__glyph';

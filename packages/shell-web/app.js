@@ -20,6 +20,11 @@ import { renderSettings } from './screens/settings.js';
 import { renderSources } from './screens/sources.js';
 import { renderProfileManage } from './screens/profile-manage.js';
 import { renderProfileAdd } from './screens/profile-add.js';
+import { renderBrowse } from './screens/browse.js';
+import { renderCategories } from './screens/categories.js';
+import { renderChannels } from './screens/channels.js';
+import { renderMyList } from './screens/mylist.js';
+import { STAR_PATH } from './mylist.js';
 
 /* The five theme packs, in settings order. scenix-console is the default per
    DESIGN.md. Packs repaint tokens; they never change geometry (U3). */
@@ -91,11 +96,24 @@ function parseHash() {
   if (!name || name === 'home') return { name: 'home', params: {} };
   if (name === 'search') return { name: 'search', params: {} };
   if (name === 'detail' && rest[0]) return { name: 'detail', params: { id: decodeURIComponent(rest[0]) } };
-  if (name === 'player' && rest[0]) return { name: 'player', params: { id: decodeURIComponent(rest[0]) } };
+  /* Wave 10: the player accepts a second segment carrying the channel it is
+     tuned to; browse accepts a genre preset from a home row or category. */
+  if (name === 'player' && rest[0]) {
+    return {
+      name: 'player',
+      params: rest[1]
+        ? { id: decodeURIComponent(rest[0]), channel: decodeURIComponent(rest[1]) }
+        : { id: decodeURIComponent(rest[0]) },
+    };
+  }
   if (name === 'settings') return { name: 'settings', params: {} };
   if (name === 'sources') return { name: 'sources', params: {} };
   if (name === 'manage') return { name: 'manage', params: {} };
   if (name === 'add') return { name: 'add', params: {} };
+  if (name === 'browse') return { name: 'browse', params: rest[0] ? { genre: decodeURIComponent(rest[0]) } : {} };
+  if (name === 'categories') return { name: 'categories', params: {} };
+  if (name === 'channels') return { name: 'channels', params: {} };
+  if (name === 'mylist') return { name: 'mylist', params: {} };
   return { name: 'home', params: {} };
 }
 
@@ -110,6 +128,10 @@ const ICON_PATHS = {
   search: 'M18 11a7 7 0 1 1-14 0 7 7 0 0 1 14 0zM16.2 16.2 21 21',
   gear: 'M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z',
   caret: 'M6 9l6 6 6-6',
+  /* Wave 10: browse rides a drawn four-pane grid; my list reuses the star
+     path from the save toggle so the nav and the card speak one shape. */
+  browse: 'M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z',
+  star: STAR_PATH,
 };
 
 function navIcon(name) {
@@ -163,6 +185,29 @@ function buildNav(ctx) {
   homeLabel.textContent = 'Home';
   home.append(navIcon('home'), homeLabel);
 
+  /* Wave 10: browse and my list join the pill with drawn icons and labels.
+     On the phone tier the two labels retire to icon-only, like search
+     already does; the links themselves stay on both tiers. */
+  const browse = document.createElement('a');
+  browse.className = 'sc-nav__link sc-nav__link--auto';
+  browse.href = '#/browse';
+  browse.setAttribute('aria-label', 'Browse');
+  browse.title = 'Browse';
+  const browseLabel = document.createElement('span');
+  browseLabel.className = 'sc-nav__link-label';
+  browseLabel.textContent = 'Browse';
+  browse.append(navIcon('browse'), browseLabel);
+
+  const mylist = document.createElement('a');
+  mylist.className = 'sc-nav__link sc-nav__link--auto';
+  mylist.href = '#/mylist';
+  mylist.setAttribute('aria-label', 'My list');
+  mylist.title = 'My list';
+  const mylistLabel = document.createElement('span');
+  mylistLabel.className = 'sc-nav__link-label';
+  mylistLabel.textContent = 'My list';
+  mylist.append(navIcon('star'), mylistLabel);
+
   const search = document.createElement('a');
   search.className = 'sc-nav__link sc-nav__link--icon';
   search.href = '#/search';
@@ -170,7 +215,7 @@ function buildNav(ctx) {
   search.title = 'Search';
   search.append(navIcon('search'));
 
-  pill.append(home, search);
+  pill.append(home, browse, mylist, search);
 
   /* U2: the hub badge. Hidden until the probe answers; then it says plainly
      whether hub benefits are on or the shell is standalone. */
@@ -286,6 +331,10 @@ async function boot() {
       sources: renderSources,
       manage: renderProfileManage,
       add: renderProfileAdd,
+      browse: renderBrowse,
+      categories: renderCategories,
+      channels: renderChannels,
+      mylist: renderMyList,
     },
     navigate(hash) {
       if (window.location.hash === hash) renderRoute();

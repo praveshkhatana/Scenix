@@ -21,6 +21,25 @@ function fmtDuration(min) {
   return h ? `${h}h ${m}m` : `${m}m`;
 }
 
+/* The genre a row leads with: the most common genre among its titles, ties
+   broken by fixture order. Browse presets with it; the chip stays pressable,
+   so a preset is always clearable. */
+function dominantGenre(items) {
+  const counts = new Map();
+  for (const it of items) {
+    for (const g of it.genres || []) counts.set(g, (counts.get(g) || 0) + 1);
+  }
+  let best = null;
+  let bestN = 0;
+  for (const [g, n] of counts) {
+    if (n > bestN) {
+      best = g;
+      bestN = n;
+    }
+  }
+  return best;
+}
+
 function makeCard(item, opts = {}) {
   const card = document.createElement('sc-card');
   card.dataset.id = item.id;
@@ -223,9 +242,67 @@ export async function renderHome(ctx) {
         makeCard(item, { land: rail.key === 'continue', rank: rail.key === 'top10' ? i + 1 : null }),
       );
     });
+    /* Wave 10: See all opens browse with the genre the row leads with. The
+       link rides the rail head, right-aligned; the head is flex, so the
+       button needs no absolute positioning. */
+    const seeAll = document.createElement('button');
+    seeAll.type = 'button';
+    seeAll.className = 'sc-rail__seeall';
+    seeAll.textContent = 'See all';
+    const lead = dominantGenre(rail.items);
+    seeAll.setAttribute('aria-label', lead ? `See all, preset to ${lead}` : 'See all');
+    seeAll.addEventListener('click', () => {
+      ctx.navigate(lead ? `#/browse/${encodeURIComponent(lead)}` : '#/browse');
+    });
+    const headEl = railEl.querySelector('.sc-rail__head');
+    if (headEl) headEl.append(seeAll);
     rails.append(railEl);
   }
   root.append(rails);
+
+  /* Wave 10: categories and channels ride home as two honest columns. The
+     category links preset browse with the shelf's genre; the channels column
+     opens the channel list and never invents a now-playing line here. */
+  const [cats, chans] = await Promise.all([
+    ctx.source.getCategories(),
+    ctx.source.getChannels(),
+  ]);
+  const more = document.createElement('section');
+  more.className = 'sc-home__more';
+
+  const colA = document.createElement('div');
+  colA.className = 'sc-home__more-col';
+  const colAT = document.createElement('h2');
+  colAT.className = 'sc-home__more-title';
+  colAT.textContent = 'Browse by category';
+  colA.append(colAT);
+  for (const c of cats) {
+    const a = document.createElement('a');
+    a.className = 'sc-home__more-link';
+    a.href = `#/browse/${encodeURIComponent(c.key)}`;
+    a.append(
+      metaSpan('', c.name),
+      metaSpan('sc-home__more-count', `${c.count} title${c.count === 1 ? '' : 's'}`),
+    );
+    colA.append(a);
+  }
+
+  const colB = document.createElement('div');
+  colB.className = 'sc-home__more-col';
+  const colBT = document.createElement('h2');
+  colBT.className = 'sc-home__more-title';
+  colBT.textContent = 'Live channels';
+  const colBNote = document.createElement('p');
+  colBNote.className = 'sc-home__more-note';
+  colBNote.textContent = `${chans.length} mock channels, each with a fixture clock. The now-playing line lives on the channel list, not here.`;
+  const openCh = document.createElement('sc-button');
+  openCh.setAttribute('label', 'Open channels');
+  openCh.setAttribute('variant', 'line');
+  openCh.addEventListener('sc-press', () => ctx.navigate('#/channels'));
+  colB.append(colBT, colBNote, openCh);
+
+  more.append(colA, colB);
+  root.append(more);
   return root;
 }
 

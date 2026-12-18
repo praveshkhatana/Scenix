@@ -453,6 +453,19 @@
   z-index: 2;
 }
 
+/* Wave 10: the channel identity line under the mark; the session never
+   touches it, so what a channel tap promised stays on screen. */
+.sc-player__chan {
+  position: absolute;
+  top: calc(52px * var(--s));
+  left: calc(18px * var(--s));
+  z-index: 2;
+  max-width: var(--panel-w);
+  font-size: var(--t-meta);
+  color: var(--ink2);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, .6);
+}
+
 .sc-detail__hero-title {
   position: absolute;
   left: var(--gutter);
@@ -1434,4 +1447,241 @@
   .sc-padd__tile { width: calc(160px * var(--s)); height: calc(160px * var(--s)); }
   .sc-padd__initials { font-size: calc(52px * var(--s)); }
   .sc-sources__form { align-items: stretch; flex-direction: column; }
+}
+
+/* ==========================================================================
+   Wave 10 - browse grid, category directory, channel list, my list, and the
+   two new nav links. Same contract as wave 9: every size multiplies var(--s),
+   hues come from the pack, nothing rests on a shadow (Flat-At-Rest), and the
+   one accent (var(--brand)) paints the saved star and nothing else.
+   ========================================================================== */
+
+/* ---- nav: labels ride desktop, retire to icons on the phone tier ---- */
+.sc-nav__link-label { white-space: nowrap; }
+
+/* ---- rail See all ---- */
+.sc-rail__seeall {
+  margin-left: auto;
+  padding: calc(4px * var(--s)) calc(8px * var(--s));
+  border: none;
+  border-radius: var(--r-badge);
+  background: none;
+  color: var(--ink2);
+  font-family: inherit;
+  font-size: var(--t-meta);
+  font-weight: 500;
+  cursor: pointer;
+}
+.sc-rail__seeall:hover { color: var(--ink); }
+
+/* ---- the save star that rides every card ---- */
+.sc-card__save {
+  position: absolute;
+  top: calc(8px * var(--s));
+  right: calc(8px * var(--s));
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: calc(34px * var(--s));
+  height: calc(34px * var(--s));
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--r-badge);
+  background: var(--surface);
+  color: var(--ink2);
+  cursor: pointer;
+}
+.sc-card__save svg {
+  width: calc(18px * var(--s));
+  height: calc(18px * var(--s));
+}
+.sc-card__save:hover { color: var(--ink); }
+.sc-card__save[aria-pressed='true'] {
+  color: var(--brand);
+  border-color: var(--brand);
+}
+.sc-card__save[aria-pressed='true'] svg path { fill: currentColor; }
+
+/* ---- shared title row idiom (wave 9 pattern) ---- */
+.sc-browse__title-row,
+.sc-cats__title-row,
+.sc-channels__title-row,
+.sc-mylist__title-row {
+  display: flex;
+  align-items: center;
+  gap: calc(12px * var(--s));
+}
+.sc-browse__title-row sc-brand,
+.sc-cats__title-row sc-brand,
+.sc-channels__title-row sc-brand,
+.sc-mylist__title-row sc-brand { --brand-size: calc(30px * var(--s)); }
+
+.sc-browse__title,
+.sc-cats__title,
+.sc-channels__title,
+.sc-mylist__title {
+  margin: 0;
+  font-size: var(--t-h3);
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.sc-browse__note,
+.sc-cats__note,
+.sc-channels__note,
+.sc-mylist__note {
+  margin: 0;
+  font-size: var(--t-panel-note);
+  color: var(--ink3);
+  max-width: var(--panel-w);
+}
+
+.sc-browse,
+.sc-cats,
+.sc-channels,
+.sc-mylist {
+  display: flex;
+  flex-direction: column;
+  gap: calc(18px * var(--s));
+  max-width: calc(1040px * var(--s));
+}
+
+/* ---- browse ---- */
+.sc-browse__chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--chip-gap);
+}
+.sc-browse__status,
+.sc-mylist__status {
+  margin: 0;
+  font-size: var(--t-meta);
+  color: var(--ink3);
+}
+.sc-browse__grid,
+.sc-mylist__grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(var(--card-w), 1fr));
+  gap: var(--gap);
+}
+.sc-browse__more {
+  display: flex;
+  justify-content: center;
+  margin-top: calc(6px * var(--s));
+}
+
+/* ---- category directory ---- */
+.sc-cats__list,
+.sc-channels__list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--row-gap);
+}
+.sc-cats__row,
+.sc-channels__row {
+  display: flex;
+  align-items: center;
+  gap: calc(18px * var(--s));
+  padding: calc(16px * var(--s)) calc(18px * var(--s));
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r-card);
+}
+.sc-cats__body,
+.sc-channels__body {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: calc(6px * var(--s));
+}
+.sc-cats__name,
+.sc-channels__name {
+  margin: 0;
+  font-size: var(--t-sub);
+  font-weight: 700;
+  color: var(--ink1);
+}
+.sc-cats__desc,
+.sc-channels__now {
+  margin: 0;
+  font-size: var(--t-meta);
+  color: var(--ink3);
+  max-width: var(--panel-w);
+}
+.sc-cats__count {
+  padding: calc(4px * var(--s)) calc(10px * var(--s));
+  border: 1px solid var(--line);
+  border-radius: var(--r-badge);
+  font-size: var(--t-badge);
+  font-weight: 700;
+  color: var(--ink2);
+  white-space: nowrap;
+}
+.sc-live-badge {
+  padding: calc(4px * var(--s)) calc(10px * var(--s));
+  border-radius: var(--r-badge);
+  background: var(--live);
+  color: var(--ink);
+  font-size: var(--t-badge);
+  font-weight: 700;
+  letter-spacing: calc(.08em * var(--s));
+  white-space: nowrap;
+}
+
+/* ---- home: the two columns under the rails ---- */
+.sc-home__more {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: calc(28px * var(--s));
+  margin-top: calc(10px * var(--s));
+}
+.sc-home__more-col {
+  display: flex;
+  flex-direction: column;
+  gap: calc(10px * var(--s));
+  padding: calc(18px * var(--s));
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r-card);
+}
+.sc-home__more-title {
+  margin: 0 0 calc(6px * var(--s));
+  font-size: var(--t-sub);
+  font-weight: 700;
+  color: var(--ink1);
+}
+.sc-home__more-link {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: calc(10px * var(--s));
+  color: var(--ink2);
+  text-decoration: none;
+  font-size: var(--t-panel-row);
+}
+.sc-home__more-link:hover { color: var(--ink); }
+.sc-home__more-count {
+  font-size: var(--t-meta);
+  color: var(--ink3);
+  white-space: nowrap;
+}
+.sc-home__more-note {
+  margin: 0;
+  font-size: var(--t-meta);
+  color: var(--ink3);
+}
+
+/* ---- phone tier: the two new links go icon-only, like search ---- */
+@media (max-width: 760px) {
+  .sc-nav__link--auto .sc-nav__link-label { display: none; }
+  .sc-nav__link--auto { padding: calc(9px * var(--s)); }
+  .sc-home__more { grid-template-columns: 1fr; }
+  .sc-cats__row,
+  .sc-channels__row {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+  .sc-cats__body,
+  .sc-channels__body { width: 100%; }
 }

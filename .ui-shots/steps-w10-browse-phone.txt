@@ -1,0 +1,6 @@
+wait:4500
+eval:(function(){var b=document.querySelector('.sc-profile');if(b){b.click();return 'clicked '+b.dataset.profile;}return 'none';})()
+wait:1500
+eval:(function(){location.hash='#/browse';return 1})()
+wait:3500
+shot:D:/projects/Scenix-v2/.ui-shots/w10-live-browse-phone.png

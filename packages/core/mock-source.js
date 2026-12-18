@@ -206,6 +206,27 @@ const RAILS = {
   top10: { title: 'Top 10 today', note: 'ranked by the mock chart', ids: ['t15', 't16', 't17', 't18', 't19', 't20', 't21', 't22', 't23', 't24'] },
 };
 
+/* ---- wave 10: category directory and mock live channels ----
+   Counts are computed from LIBRARY at read time, so a category can never
+   claim a title the library does not hold. The channel now-playing line is
+   a fixture clock: the title resolves from the library, the until-line is
+   written here. No screen invents either fact. */
+const CATEGORIES = [
+  { key: 'comedy', name: 'Comedy', desc: 'The loudest shelf in the mock catalog; chips narrow it, the grid shows all of it.' },
+  { key: 'drama', name: 'Drama', desc: 'Slow stories whose characters take their time arriving.' },
+  { key: 'thriller', name: 'Thriller', desc: 'Tight plots and a shelf of held breath.' },
+  { key: 'family', name: 'Family', desc: 'Titles a kids-mode profile can watch without a caveat.' },
+  { key: 'culture', name: 'Culture', desc: 'Places, people, and how they live - documentary-adjacent rows.' },
+  { key: 'mystery', name: 'Mystery', desc: 'Questions the catalog refuses to answer on page one.' },
+];
+
+const CHANNELS = [
+  { id: 'ch-spice', name: 'Spice TV', itemId: 't02', until: '21:30' },
+  { id: 'ch-cinema', name: 'Cinema One', itemId: 't09', until: '22:15' },
+  { id: 'ch-field', name: 'Field Notes', itemId: 't20', until: '20:45' },
+  { id: 'ch-lantern', name: 'Lantern Kids', itemId: 't01', until: '21:00' },
+];
+
 /* ---- profiles: the privacy gate ----
    Progress belongs to a profile. The shell shows the gate until a profile is
    explicitly chosen; getContinue() then answers only for that profile, so a
@@ -687,6 +708,31 @@ export function createMockSource() {
       return facts(sourceId, hits.length
         ? `${hits.length} mock title${hits.length === 1 ? '' : 's'} match "${q}".`
         : `No mock title matches "${q}". The empty state is honest, not an error.`);
+    },
+
+    /* Wave 10 browse plane: the whole library in fixture order, the category
+       directory with counted titles, and the channel list with its resolved
+       now-playing line. */
+    async getLibrary() {
+      return LIBRARY.map((it) => ({ ...it }));
+    },
+
+    async getCategories() {
+      return CATEGORIES.map((c) => ({
+        ...c,
+        count: LIBRARY.filter((it) => it.genres.includes(c.key)).length,
+      }));
+    },
+
+    async getChannels() {
+      return CHANNELS.map((c) => {
+        const it = BY_ID.get(c.itemId);
+        return {
+          id: c.id,
+          name: c.name,
+          now: it ? { itemId: it.id, title: it.title, until: c.until } : null,
+        };
+      });
     },
 
     /* ProgressPort */

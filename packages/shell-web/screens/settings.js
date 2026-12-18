@@ -313,7 +313,7 @@ export async function renderSettings(ctx) {
   const aboutSec = section('About', null);
   const verLine = document.createElement('p');
   verLine.className = 'sc-settings__note';
-  verLine.textContent = 'Scenix shell v2 - wave 9 build (0.9.0). Mock source, five theme packs, hub probe optional.';
+  verLine.textContent = 'Scenix shell v2 - wave 10 build (0.10.0). Mock source, five theme packs, hub probe optional.';
   aboutSec.el.append(verLine);
   colB.append(aboutSec.el);
 
