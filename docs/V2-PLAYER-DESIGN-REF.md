@@ -135,8 +135,11 @@ sc-brand). Motion timelines live in the v2 motion.js and MOTION-SPEC tokens only
 - Best in class: TV apps (Netflix, Disney+, Jellyfin, Plex) define a player focus order
   (scrubber -> play cluster -> utilities), OK = play/pause, Back = hide chrome then exit,
   and a focus ring that glides between chrome controls.
-- Why TV-first: this is the primary input on a living-room screen; undefined player focus
-  order means the remote walks the page behind the video.
+- Why all tiers: the remote/D-pad is the primary input on a living-room screen, but
+  desktop keyboard and phone must honor one coherent focus order and OK/Back semantics
+  too; undefined player focus order means the remote walks the page behind the video on
+  every tier. User decision: one focus manager, three tiers — remote ergonomics is not a
+  future-TV-only concern.
 - v2 status: MISSING player-specific order. The generic ring manager reaches controls but
   the player defines no order/OK/Back semantics (screens/player.js has no focus-order or
   keydown map for chrome).
@@ -226,15 +229,20 @@ sc-brand). Motion timelines live in the v2 motion.js and MOTION-SPEC tokens only
 | H3 logo-vs-poster | Netflix logo wordmark hero | partial | S |
 | H4 detail hero + cast + CTA | Netflix/Disney+ detail | partial | M |
 
-Rebuild order (pixel-perfect first, full flow): P2 + P3 + P11 first — they are the
-"designed vs toolbar" verdict in one pass (centered cluster, stable clock, status rail).
-Then P1 + P5 (auto-hide + scrim + title overlay) to make the stage read as art. Then P4 +
-P7 (scrub underlay/preview + settings sheet) for control depth. Then P6 + P8 + P9 for
-flow and input. P10 rides along (motion.js). H2-H4 after the player, since the player is
-the surface the user judged.
+Rebuild order (user decision 2026-12-18): PLAYER CHROME FIRST, then the home+detail
+cascade in the same visual language — not whole-app-at-once. Remote-first across all
+tiers: desktop and phone chrome honor the same D-pad focus order + OK/Back semantics as
+the TV; one focus manager, three tiers. So the order starts from the player patterns that
+make D-pad focus legible on the chrome: P9 (focus order + OK/Back map) together with P2 +
+P3 + P11 — the "designed vs toolbar" verdict and a legible focus ring in one pass. Then
+P1 + P5 (auto-hide + scrim + title overlay) so the stage reads as art. Then P4 + P7
+(scrub underlay/preview + settings sheet) for control depth. Then P6 + P8 for flow and
+touch. P10 rides along (motion.js). H2-H4 cascade after the player, sharing the player's
+visual language.
 
-Patterns that must land before any v2 screen can honestly claim parity: P1, P2, P3, P11.
-Without them the player is still the toolbar the user rejected.
+Patterns that must land before any v2 screen can honestly claim parity: P1, P2, P3, P9,
+P11. Without them the player is still the toolbar the user rejected and its focus is
+illegible on every tier.
 
 ---
 
@@ -250,5 +258,8 @@ Without them the player is still the toolbar the user rejected.
   where a token must grow, add it to tokens.css with a name stated in this doc
   (--scrim-top, --scrim-bottom, --player-bar-h, --t-clock, --track-buffered) — never invent
   a competing scale.
+- Remote-first across all tiers (user decision): one focus manager governs desktop, phone
+  and TV; focus order and OK/Back semantics are defined once and honored on every tier.
+  Remote ergonomics is not a future-TV-only concern.
 - No banned terms; zero CJK glyphs anywhere in code, comments, commit messages or docs.
 - Research-only: this task edits no code in packages/ and no product behaviour.
