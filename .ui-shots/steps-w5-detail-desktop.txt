@@ -1,0 +1,7 @@
+wait:6000
+eval:(function(){var b=document.querySelector('.sc-profile');if(b){b.click();return 'clicked';}return 'none';})()
+wait:4500
+eval:(function(){var c=document.querySelector('sc-card');if(!c)return 'no card';c.click();return 'card clicked';})()
+wait:2500
+eval:location.hash
+shot:D:/projects/Scenix-v2/.ui-shots/w5-live-detail-desktop.png
