@@ -648,6 +648,21 @@ async function wireHubPlayback(ctx, id, r, onTeardown) {
       r.seat('Re-open refused - the seat did not move.');
       return;
     }
+    /* Wave 15.2: a 200 answer must actually carry the seat. The hub only
+       re-seats when it appends start= to the fresh URL (remux.js honours
+       p.startMs); a 200 without it hands a seat that begins at zero, and
+       swapping onto it would lie - a clock at 00:00 under a "Re-seated at
+       53:34" line - while the throttled save clobbers the saved point with
+       element-relative time. Refuse those and keep the copy already playing.
+       Near-zero aims (under a minute) are exempt: their offset is ~0 anyway. */
+    const freshUrl = ctx.hubSource.streamUrl(fresh);
+    const freshHasOffset = /[?&]start=\d+/.test(freshUrl);
+    if (!freshHasOffset && at >= 30000) {
+      r.statusText.textContent =
+        `The hub re-opened but handed a seat without an offset - the current copy keeps playing at ${clock(Math.floor(mediaPos()))}.`;
+      r.seat('Re-open refused - the seat did not move.');
+      return;
+    }
     target = fresh;
     hubSpanSec =
       typeof fresh.durationMs === 'number' && fresh.durationMs > 0
@@ -661,7 +676,7 @@ async function wireHubPlayback(ctx, id, r, onTeardown) {
       selectedAudioId = opts.audio;
       reseatLabel = audioLabelFor(opts.audio);
     }
-    r.video.src = ctx.hubSource.streamUrl(fresh);
+    r.video.src = freshUrl; /* the very URL the offset check above blessed */
     r.video.preload = 'auto';
     offsetSec = offsetFromSrc(r.video.src);
     reseatMs = at;
