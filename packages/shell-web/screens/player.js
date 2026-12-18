@@ -291,6 +291,19 @@ async function wireHubPlayback(ctx, id, r, onTeardown) {
   r.video.src = ctx.hubSource.streamUrl(target);
   r.video.preload = 'auto';
 
+  /* Wave 14.1: the hub seeks the copy with ffmpeg -ss on the INPUT, so the
+     element timeline is 0-based relative to the resume offset while the media
+     runs from the saved point. The offset rides in the remux URL's start=
+     parameter (the hub sets it only when it honoured positionMs), so every
+     clock, save and gate reads media time = element time + offset. A hub
+     resume-fallback re-press without offset leaves start absent and the
+     offset stays 0 - the numbers then agree on their own. */
+  const offsetSec = (() => {
+    const m = String(r.video.src || '').match(/[?&]start=(\d+)/);
+    return m ? Number(m[1]) / 1000 : 0;
+  })();
+  const mediaPos = () => r.video.currentTime + offsetSec;
+
   /* Lead-verified gotcha: the remux stream reports a tiny element duration
      mid-stream (11s for a 2.2h film). The hub's durationMs is the honest
      span until the element itself agrees - readyState >= 1 and over 100s -
@@ -318,7 +331,7 @@ async function wireHubPlayback(ctx, id, r, onTeardown) {
   const resumeLineActive = () =>
     resumeLineUntil > 0 &&
     Date.now() < resumeLineUntil &&
-    r.video.currentTime < resumeCtGate;
+    mediaPos() < resumeCtGate;
   if (savedMs > 0) {
     resumeText =
       `Picking up where you left off at ${clock(Math.floor(savedMs / 1000))}.`;
@@ -350,7 +363,7 @@ async function wireHubPlayback(ctx, id, r, onTeardown) {
     fact += ` ${subs.length} subtitle tracks on this copy - track rendering lands with the audio-mix wave.`;
   }
   r.factEl.textContent = fact;
-  r.note('Resuming mid-copy is not wired this wave - the copy starts at zero.');
+  if (!savedMs) r.note('Resuming mid-copy is not wired this wave - the copy starts at zero.');
   r.seat(`Seat: ${fileName || id} - negotiated by the hub.`);
 
   let stallTimer = 0;
@@ -364,8 +377,8 @@ async function wireHubPlayback(ctx, id, r, onTeardown) {
     const d = span();
     if (d > 0) {
       r.seek.max = String(Math.floor(d));
-      r.seek.value = String(Math.floor(r.video.currentTime));
-      r.timeEl.textContent = `${clock(Math.floor(r.video.currentTime))} / ${clock(Math.floor(d))}`;
+      r.seek.value = String(Math.floor(mediaPos()));
+      r.timeEl.textContent = `${clock(Math.floor(mediaPos()))} / ${clock(Math.floor(d))}`;
     }
   };
   r.video.addEventListener('loadedmetadata', paintPos);
@@ -388,7 +401,7 @@ async function wireHubPlayback(ctx, id, r, onTeardown) {
     const now = Date.now();
     if (now - lastSaveAt >= 5000) {
       lastSaveAt = now;
-      writeProgress(id, r.video.currentTime * 1000);
+      writeProgress(id, mediaPos() * 1000);
     }
   });
   r.video.addEventListener('waiting', () => {
@@ -461,7 +474,9 @@ async function wireHubPlayback(ctx, id, r, onTeardown) {
     if (d <= 0) return;
     const max = Math.max(1, Number(r.seek.max));
     const t = (Number(r.seek.value) / max) * d;
-    r.video.currentTime = t;
+    /* t is media time; the element timeline runs relative to the resume
+       offset, so the element only ever sees the delta below the offset. */
+    r.video.currentTime = Math.max(0, t - offsetSec);
     r.timeEl.textContent = `${clock(Math.floor(t))} / ${clock(Math.floor(d))}`;
     r.seat(`Seeked to ${clock(Math.floor(t))} - the copy follows the hand.`);
   });

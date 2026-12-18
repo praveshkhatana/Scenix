@@ -60,3 +60,11 @@ honestly instead of lying with the mock-miss note.
   gh: echo protocol=https + host=github.com into `git credential-manager
   erase`, then push again - the chain falls through to gh and succeeds.
   Verified 2026-12-18 (88f9c0c..859aada pushed after the erase).
+- Hub-side resume rides ffmpeg -ss on the INPUT, so the element timeline is
+  0-based relative to the resume offset while the media runs from the saved
+  point. The offset rides in the remux URL's start= parameter (hub sets it
+  only when it honoured positionMs); every clock, save and gate in the v2
+  player must read media time = element time + that offset (wave 14.1).
+  On non-seekable http seats the -ss discard means the first byte lands late,
+  so a resumed copy can sit at readyState 0 for a while - the resume line and
+  offset clock tell the truth during that window.
