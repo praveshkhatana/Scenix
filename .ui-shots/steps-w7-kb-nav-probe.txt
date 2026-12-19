@@ -1,0 +1,14 @@
+wait:6000
+key:Tab
+key:Tab
+key:Tab
+key:Tab
+key:Space
+wait:4000
+eval:(function(){var nav=document.querySelector('.sc-nav');var kids=nav?[...nav.children].map(function(c){return c.className+':'+(c.hidden?'H':'V');}).join('|'):'no nav';var brand=document.querySelector('.sc-nav__brand');var pill=document.querySelector('.sc-nav__pill');return JSON.stringify({navKids:kids,brandDisplay:brand?getComputedStyle(brand).display:'?',pillHidden:pill?pill.hidden:'?'});})()
+key:Tab
+eval:(function(){var a=document.activeElement;return JSON.stringify({t1:a.tagName+'.'+String(a.className).slice(0,24)});})()
+key:Tab
+eval:(function(){var a=document.activeElement;return JSON.stringify({t2:a.tagName+'.'+String(a.className).slice(0,24)});})()
+key:Tab
+eval:(function(){var a=document.activeElement;return JSON.stringify({t3:a.tagName+'.'+String(a.className).slice(0,24)});})()

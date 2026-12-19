@@ -17,6 +17,7 @@
    ========================================================================== */
 import { createPlayerSession, clock } from '../../core/mock-source.js';
 import { attachArt } from '../art.js';
+import { icon } from '../icons.js';
 
 const PHASE_WORD = {
   idle: 'Idle',
@@ -34,15 +35,17 @@ const PHASE_WORD = {
 const CARD_KIND = { buffering: 'warming', stall: 'stalled', healing: 'stalled' };
 const CARD_TITLE = { warming: 'WARMING UP', stalled: 'STALLED' };
 
-function notFound(ctx, id) {
+function notFound(ctx, id, opts = {}) {
   const el = document.createElement('div');
   el.className = 'sc-empty';
   const t = document.createElement('p');
   t.className = 'sc-empty__title';
-  t.textContent = 'Nothing to play';
+  t.textContent = opts.title || 'Nothing to play';
   const n = document.createElement('p');
   n.className = 'sc-empty__note';
-  n.textContent = `The mock library has no title "${id}". The player refuses to fake a stream for it.`;
+  n.textContent =
+    opts.note ||
+    `The mock library has no title "${id}". The player refuses to fake a stream for it.`;
   const back = document.createElement('sc-button');
   back.setAttribute('label', 'Back home');
   back.setAttribute('variant', 'line');
@@ -107,39 +110,63 @@ function buildHubPlayer(ctx, id) {
   video.setAttribute('aria-label', 'Hub playback surface');
   stage.append(video);
 
+  /* P1: the gradient scrims. Top and bottom bands keep the chrome legible
+     over bright art; they fade with the chrome on idle so the frame is art. */
+  const scrimTop = document.createElement('div');
+  scrimTop.className = 'sc-player__scrim sc-player__scrim--top';
+  const scrimBottom = document.createElement('div');
+  scrimBottom.className = 'sc-player__scrim sc-player__scrim--bottom';
+  stage.append(scrimTop, scrimBottom);
+
   const brandEl = document.createElement('sc-brand');
   brandEl.className = 'sc-player__brand';
   stage.append(brandEl);
 
-  /* The title line: the identity until the hub answers with a file name. */
-  const glyph = document.createElement('div');
-  glyph.className = 'sc-player__glyph';
-  glyph.textContent = id;
-  stage.append(glyph);
+  /* P5: the title card over the scrim - what am I watching, in the viewer's
+     terms. The identity line until the hub answers with a file name. */
+  const titlecard = document.createElement('div');
+  titlecard.className = 'sc-player__titlecard';
+  const titleEl = document.createElement('p');
+  titleEl.className = 'sc-player__title';
+  titleEl.textContent = id;
+  const titleMeta = document.createElement('p');
+  titleMeta.className = 'sc-player__titlemeta';
+  titleMeta.textContent = 'The hub is negotiating the copy.';
+  titlecard.append(titleEl, titleMeta);
+  stage.append(titlecard);
 
-  const stateEl = document.createElement('div');
-  stateEl.className = 'sc-player__state';
-  stateEl.setAttribute('role', 'status');
-  stateEl.setAttribute('aria-live', 'polite');
+  /* P11: the honest status rail - one card, bottom-left over the scrim, with
+     the state word as a chip and the narration as meta text. One fact, one
+     place; the stall card still owns the centered WARMING/STALLED moments. */
+  const statusrail = document.createElement('div');
+  statusrail.className = 'sc-player__statusrail';
+  statusrail.setAttribute('role', 'status');
+  statusrail.setAttribute('aria-live', 'polite');
+  const stateChip = document.createElement('span');
+  stateChip.className = 'sc-player__stateword';
+  stateChip.textContent = 'Negotiating';
   const statusText = document.createElement('span');
+  statusText.className = 'sc-player__statustext';
   statusText.textContent =
     'Asking the hub for a copy - a cold source can take ten to thirty seconds.';
-  stateEl.append(statusText);
-  stage.append(stateEl);
+  statusrail.append(stateChip, statusText);
+  stage.append(statusrail);
 
   const controls = document.createElement('div');
   controls.className = 'sc-player__controls';
-  const noteEl = document.createElement('span');
-  noteEl.className = 'sc-player__note';
-  noteEl.textContent = 'The hub copy is still on its way.';
-  const note = (text) => { noteEl.textContent = text; };
-  const seatEl = document.createElement('span');
-  seatEl.className = 'sc-player__seat';
-  seatEl.textContent = 'Seat: waiting on the hub answer.';
-  const seat = (text) => { seatEl.textContent = text; };
 
+  /* P4: the scrub row - position clock left, buffered-underlay scrubber
+     centre, duration right. The buffered <i> paints what the engine has
+     already walked; the hand paints over it optimistically. */
   const seekRow = document.createElement('div');
   seekRow.className = 'sc-player__seekrow';
+  const posEl = document.createElement('span');
+  posEl.className = 'sc-player__clock sc-player__clock--pos';
+  posEl.textContent = '--:--';
+  const scrubWrap = document.createElement('div');
+  scrubWrap.className = 'sc-player__scrub';
+  const buffered = document.createElement('i');
+  buffered.className = 'sc-player__buffered';
   const seek = document.createElement('input');
   seek.type = 'range';
   seek.className = 'sc-player__seek';
@@ -149,26 +176,37 @@ function buildHubPlayer(ctx, id) {
   seek.value = '0';
   seek.disabled = true;
   seek.setAttribute('aria-label', 'Seek position');
-  const timeEl = document.createElement('span');
-  timeEl.className = 'sc-player__time';
-  timeEl.textContent = '--:-- / --:--';
-  seekRow.append(seek, timeEl);
+  scrubWrap.append(buffered, seek);
+  const durEl = document.createElement('span');
+  durEl.className = 'sc-player__clock sc-player__clock--dur';
+  durEl.textContent = '--:--';
+  seekRow.append(posEl, scrubWrap, durEl);
 
+  /* P2: the centered transport cluster - back10, play, fwd10 - with the
+     utility corner (mute + volume, settings, fullscreen) at the right edge.
+     Drawn icons with aria labels; the word labels retired to tooltips. */
   const btns = document.createElement('div');
   btns.className = 'sc-player__btns';
-  const textBtn = (label, ariaLabel) => {
+  const iconBtn = (name, ariaLabel, small) => {
     const b = document.createElement('button');
     b.type = 'button';
-    b.className = 'sc-player__btn';
-    b.textContent = label;
-    if (ariaLabel) b.setAttribute('aria-label', ariaLabel);
+    b.className = small
+      ? 'sc-player__iconbtn sc-player__iconbtn--sm'
+      : 'sc-player__iconbtn';
+    b.setAttribute('aria-label', ariaLabel);
+    b.title = ariaLabel;
+    b.append(icon(name));
     b.disabled = true;
     return b;
   };
-  const playBtn = textBtn('Play', 'Play or pause');
-  const backBtn = textBtn('-10s');
-  const fwdBtn = textBtn('+10s');
-  const muteBtn = textBtn('Mute', 'Mute or unmute');
+  const backBtn = iconBtn('skipBack', 'Back 10 seconds');
+  const playBtn = iconBtn('play', 'Play or pause');
+  const fwdBtn = iconBtn('skipFwd', 'Forward 10 seconds');
+  btns.append(backBtn, playBtn, fwdBtn);
+
+  const utils = document.createElement('div');
+  utils.className = 'sc-player__utils';
+  const muteBtn = iconBtn('mute', 'Mute or unmute', true);
   muteBtn.setAttribute('aria-pressed', 'false');
   const vol = document.createElement('input');
   vol.type = 'range';
@@ -179,13 +217,19 @@ function buildHubPlayer(ctx, id) {
   vol.value = '80';
   vol.disabled = true;
   vol.setAttribute('aria-label', 'Volume');
-  const fsBtn = textBtn('Full screen');
+  const gearBtn = iconBtn('gear', 'Audio and subtitle settings', true);
+  gearBtn.disabled = false;
+  const fsBtn = iconBtn('fullscreen', 'Full screen', true);
   fsBtn.disabled = false;
-  btns.append(playBtn, backBtn, fwdBtn, muteBtn, vol, fsBtn);
+  utils.append(muteBtn, vol, gearBtn, fsBtn);
 
-  /* Wave 15: audio-track chips. Hidden until the negotiated copy actually
-     carries a choice; one track means no selector row at all, never a dead
-     piece of UI. */
+  /* P2: one row carries the centered cluster and the right utility corner. */
+  const transportRow = document.createElement('div');
+  transportRow.className = 'sc-player__transportrow';
+  transportRow.append(btns, utils);
+
+  /* P7: the settings sheet - one gear-opened sc-modal with grouped chip rows
+     (Audio, Subtitles). The inline audio chip row retires into the sheet. */
   const audioRow = document.createElement('div');
   audioRow.className = 'sc-player__audios';
   audioRow.hidden = true;
@@ -196,11 +240,21 @@ function buildHubPlayer(ctx, id) {
   factEl.className = 'sc-player__fact';
   factEl.textContent = 'Audio and subtitle facts arrive with the hub answer.';
 
-  controls.append(seekRow, btns, audioRow, factEl, seatEl, noteEl);
+  const noteEl = document.createElement('span');
+  noteEl.className = 'sc-player__note';
+  noteEl.textContent = 'The hub copy is still on its way.';
+  const note = (text) => { noteEl.textContent = text; };
+  const seatEl = document.createElement('span');
+  seatEl.className = 'sc-player__seat';
+  seatEl.textContent = 'Seat: waiting on the hub answer.';
+  const seat = (text) => { seatEl.textContent = text; };
+
+  controls.append(seekRow, transportRow, audioRow, factEl, seatEl, noteEl);
   stage.append(controls);
   root.append(stage);
 
-  /* Chrome auto-hide, same contract as the mock stage. */
+  /* Chrome auto-hide, same contract as the mock stage - but the scrims and
+     the title card fade with it, so idle hands get the full frame (P1). */
   let idleTimer = 0;
   const IDLE_MS = 2600;
   const wake = () => {
@@ -219,8 +273,8 @@ function buildHubPlayer(ctx, id) {
     if (teardownExtra) teardownExtra();
   };
   wireHubPlayback(ctx, id, {
-    root, video, glyph, statusText, note, seat, audioRow,
-    seek, timeEl, playBtn, backBtn, fwdBtn, muteBtn, vol, fsBtn, factEl,
+    root, video, glyph: titleEl, titleMeta, statusText, stateChip, note, seat, audioRow,
+    seek, posEl, durEl, buffered, playBtn, backBtn, fwdBtn, muteBtn, vol, fsBtn, gearBtn, factEl,
   }, (fn) => { teardownExtra = fn; });
   return root;
 }
@@ -404,7 +458,10 @@ async function wireHubPlayback(ctx, id, r, onTeardown) {
   }
 
   const fileName = target.probe && target.probe.fileName;
-  if (fileName) r.glyph.textContent = fileName;
+  if (fileName) {
+    r.glyph.textContent = fileName;
+    r.titleMeta.textContent = 'The hub copy is seated - picture and audio facts below.';
+  }
   for (const b of [r.playBtn, r.backBtn, r.fwdBtn, r.muteBtn, r.vol, r.seek]) {
     b.disabled = false;
   }
@@ -495,21 +552,114 @@ async function wireHubPlayback(ctx, id, r, onTeardown) {
   };
   paintAudioChips();
 
+  /* P7: the settings sheet. One gear-opened sc-modal with grouped chip rows -
+     Audio and Subtitles - instead of scattered inline selects. The sheet is
+     built lazily on first open and repainted each time, so the tracks it
+     shows are the tracks the hub last answered with. */
+  const sheet = document.createElement('sc-modal');
+  r.root.append(sheet);
+  const sheetGroup = (labelText, chips, emptyNote) => {
+    const group = document.createElement('div');
+    group.className = 'sc-player__sheetgroup';
+    const label = document.createElement('p');
+    label.className = 'sc-player__sheetlabel';
+    label.textContent = labelText;
+    group.append(label);
+    if (chips.length) {
+      const row = document.createElement('div');
+      row.className = 'sc-player__sheetrow';
+      for (const chip of chips) row.append(chip);
+      group.append(row);
+    } else if (emptyNote) {
+      const note = document.createElement('p');
+      note.className = 'sc-player__sheetnote';
+      note.textContent = emptyNote;
+      group.append(note);
+    }
+    return group;
+  };
+  const openSheet = () => {
+    const body = document.createElement('div');
+    const audioChips = [];
+    for (const tr of currentTracks) {
+      if (!tr || !tr.id) continue;
+      const chip = document.createElement('button');
+      chip.type = 'button';
+      chip.className = 'sc-player__chip';
+      chip.textContent = tr.label || tr.languageName || tr.language || tr.title || tr.id;
+      chip.setAttribute('aria-pressed', tr.id === selectedAudioId ? 'true' : 'false');
+      chip.addEventListener('click', () => {
+        if (tr.id === selectedAudioId) return;
+        sheet.close();
+        void reOpen(Math.round(mediaPos() * 1000), { audio: tr.id });
+      });
+      audioChips.push(chip);
+    }
+    body.append(sheetGroup(
+      'Audio',
+      audioChips,
+      currentTracks.length <= 1
+        ? 'This copy carries one audio track - nothing to switch.'
+        : 'No audio facts yet - the hub answer has not landed.',
+    ));
+    const subCount = Array.isArray(target.subtitleTracks) ? target.subtitleTracks.length : 0;
+    body.append(sheetGroup(
+      'Subtitles',
+      [],
+      subCount
+        ? `${subCount} subtitle tracks are on this copy - the subtitle picker lands in a later wave.`
+        : 'This copy carries no subtitle tracks.',
+    ));
+    sheet.open({ title: 'Playback settings', body });
+  };
+  r.gearBtn.addEventListener('click', openSheet);
+
   let stallTimer = 0;
   let firstFrame = false;
   const clearStall = () => { clearTimeout(stallTimer); stallTimer = 0; };
+  /* P2: the transport button carries drawn icons; the state lives in
+     data-state and aria-label, never in swapped text nodes. */
+  const setPlayIcon = (playing) => {
+    r.playBtn.replaceChildren(icon(playing ? 'pause' : 'play'));
+    r.playBtn.setAttribute('aria-label', playing ? 'Pause' : 'Play');
+    r.playBtn.dataset.state = playing ? 'pause' : 'play';
+  };
+  /* The title card doubles as the identity glyph: once the picture lands the
+     card stays (it names the title) and the meta line takes the live note. */
+  const setStateWord = (word) => { r.stateChip.textContent = word; };
   const markPlaying = () => {
     clearFirstFrameWatch(); /* picture exists - the silent watch is done */
-    if (!firstFrame) { firstFrame = true; r.glyph.hidden = true; }
-    r.playBtn.textContent = 'Pause';
+    if (!firstFrame) {
+      firstFrame = true;
+      r.titleMeta.textContent = 'Playing the hub copy.';
+    }
+    setPlayIcon(true);
+    setStateWord('Playing');
   };
   const paintPos = () => {
     const d = span();
     if (d > 0) {
       r.seek.max = String(Math.floor(d));
       r.seek.value = String(Math.floor(mediaPos()));
-      r.timeEl.textContent = `${clock(Math.floor(mediaPos()))} / ${clock(Math.floor(d))}`;
+      r.posEl.textContent = clock(Math.floor(mediaPos()));
+      r.durEl.textContent = clock(Math.floor(d));
+      paintBuffered();
     }
+  };
+  /* P4: the buffered underlay. The remux copy is sequential, so the element
+     reports its buffered range from zero to the walked edge; the hub span
+     scales it into the bar. One honest band, no invented progress. */
+  const paintBuffered = () => {
+    const d = span();
+    let end = 0;
+    try {
+      const b = r.video.buffered;
+      for (let i = 0; i < b.length; i += 1) {
+        if (b.start(i) <= r.video.currentTime && b.end(i) > end) end = b.end(i);
+      }
+    } catch { /* no buffered facts yet */ }
+    const pct = d > 0 ? Math.min(100, (end / d) * 100) : 0;
+    r.buffered.style.width = `${pct}%`;
   };
   r.video.addEventListener('loadedmetadata', () => {
     clearFirstFrameWatch(); /* metadata is the engine talking */
@@ -537,9 +687,11 @@ async function wireHubPlayback(ctx, id, r, onTeardown) {
   });
   r.video.addEventListener('waiting', () => {
     clearStall();
+    setStateWord('Buffering');
     r.statusText.textContent = 'Buffering the copy the hub handed over.';
     stallTimer = setTimeout(() => {
       clearFirstFrameWatch(); /* the stall line owns the truth now */
+      setStateWord('Stalled');
       r.statusText.textContent =
         'This copy is stalling - holding the frame while the hub keeps working.';
     }, 3000);
@@ -552,12 +704,13 @@ async function wireHubPlayback(ctx, id, r, onTeardown) {
     }
     r.statusText.textContent = lineFor();
   });
-  r.video.addEventListener('pause', () => { r.playBtn.textContent = 'Play'; });
+  r.video.addEventListener('pause', () => { setPlayIcon(false); setStateWord('Paused'); });
   r.video.addEventListener('ended', () => {
     clearStall();
     clearFirstFrameWatch();
     dropProgress(id);
-    r.playBtn.textContent = 'Play';
+    setPlayIcon(false);
+    setStateWord('Finished');
     r.statusText.textContent = 'The copy reached its end.';
   });
   r.video.addEventListener('error', () => {
@@ -565,7 +718,14 @@ async function wireHubPlayback(ctx, id, r, onTeardown) {
     clearFirstFrameWatch();
     r.statusText.textContent =
       'The hub handed back a copy this browser cannot play - the honest fallback below.';
-    r.root.append(notFound(ctx, id));
+    /* The chrome stays: this is a playback failure, not a missing title. The
+       mock-library wording would be a lie on the hub path. */
+    r.root.append(
+      notFound(ctx, id, {
+        title: 'This copy will not play',
+        note: 'The hub handed back a copy this browser cannot play. The chrome above stays honest - retry, or go back and pick another copy.',
+      }),
+    );
   });
 
   const toggle = () => {
@@ -593,7 +753,9 @@ async function wireHubPlayback(ctx, id, r, onTeardown) {
   const setMuted = (v) => {
     muted = v;
     r.video.muted = v;
-    r.muteBtn.textContent = v ? 'Unmute' : 'Mute';
+    r.muteBtn.replaceChildren(icon(v ? 'mute' : 'volume'));
+    r.muteBtn.setAttribute('aria-label', v ? 'Unmute' : 'Mute');
+    r.muteBtn.title = v ? 'Unmute' : 'Mute';
     r.muteBtn.setAttribute('aria-pressed', v ? 'true' : 'false');
   };
   r.muteBtn.addEventListener('click', () => setMuted(!muted));
@@ -713,7 +875,7 @@ async function wireHubPlayback(ctx, id, r, onTeardown) {
     /* Optimistic scrub: the clock and the seat line follow the hand at once;
        the element only moves when the hub re-open lands. */
     pendingSeekMs = Math.round(t * 1000);
-    r.timeEl.textContent = `${clock(Math.floor(t))} / ${clock(Math.floor(d))}`;
+    r.posEl.textContent = clock(Math.floor(t));
     r.seat(`Aiming at ${clock(Math.floor(t))} - the hub re-opens the copy there.`);
     /* One pending re-open on a trailing timer; a newer drag supersedes the
        in-flight walk (the generation guard inside reOpen drops its answer). */
@@ -735,13 +897,17 @@ async function wireHubPlayback(ctx, id, r, onTeardown) {
     const on = r.root.dataset.fs === '1';
     if (on) {
       r.root.dataset.fs = '0';
-      r.fsBtn.textContent = 'Full screen';
+      r.fsBtn.replaceChildren(icon('fullscreen'));
+      r.fsBtn.setAttribute('aria-label', 'Full screen');
+      r.fsBtn.title = 'Full screen';
       if (document.fullscreenElement && document.exitFullscreen) {
         document.exitFullscreen().catch(() => {});
       }
     } else {
       r.root.dataset.fs = '1';
-      r.fsBtn.textContent = 'Exit full screen';
+      r.fsBtn.replaceChildren(icon('exitFullscreen'));
+      r.fsBtn.setAttribute('aria-label', 'Exit full screen');
+      r.fsBtn.title = 'Exit full screen';
       const req = document.documentElement.requestFullscreen
         && document.documentElement.requestFullscreen();
       if (req && req.catch) {
@@ -756,14 +922,23 @@ async function wireHubPlayback(ctx, id, r, onTeardown) {
     const t = e.target;
     const inField = t && t.tagName
       && ['INPUT', 'SELECT', 'BUTTON', 'TEXTAREA'].includes(t.tagName);
+    /* P9: Back hides the chrome first; only a second Back leaves the stage.
+       One semantic, every tier - the remote's Back key arrives as Escape. */
     if (e.key === 'Escape') {
       e.preventDefault();
+      if (r.root.dataset.idle !== '1') {
+        wake();
+        r.root.dataset.idle = '1';
+        return;
+      }
       ctx.navigate('#/home');
       return;
     }
     if (inField) return;
     switch (e.key) {
       case ' ':
+      case 'k':
+      case 'K':
         e.preventDefault();
         toggle();
         break;

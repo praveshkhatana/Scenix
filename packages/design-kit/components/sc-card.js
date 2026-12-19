@@ -101,6 +101,16 @@ export class ScCard extends HTMLElement {
     return this.getAttribute('now');
   }
 
+  /** Wave 17: the match percent (0..100) the hover overlay shows next to the
+      meta line. Null hides the match span - no invented percentage. */
+  set match(v) {
+    this._matchPct = typeof v === 'number' ? v : null;
+    this._render();
+  }
+  get match() {
+    return this._matchPct;
+  }
+
   _build() {
     this._built = true;
     /* The card is a column: art on top, caption below (the QA idiom -
@@ -130,6 +140,37 @@ export class ScCard extends HTMLElement {
     meta.className = 'sc-card__meta';
     meta.hidden = true;
     caption.append(title, meta);
+    /* Wave 17 (Netflix layout): the hover overlay rides INSIDE the art - a
+       bottom scrim with the match line, the meta line, and one play button.
+       The play button dispatches "sc-play" (bubbles) so the shell routes it;
+       the card itself still dispatches "sc-activate" for detail. The overlay
+       never paints on touch tiers (CSS gates it on hover:hover). */
+    const overlay = document.createElement('div');
+    overlay.className = 'sc-card__overlay';
+    const ovMatch = document.createElement('span');
+    ovMatch.className = 'sc-card__overlay-match';
+    const ovMeta = document.createElement('span');
+    ovMeta.className = 'sc-card__overlay-meta';
+    ovMeta.hidden = true;
+    const ovPlay = document.createElement('button');
+    ovPlay.type = 'button';
+    ovPlay.className = 'sc-card__overlay-play';
+    ovPlay.setAttribute('aria-label', 'Play');
+    ovPlay.tabIndex = -1; /* the card host carries the focus ring */
+    const playSvg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    playSvg.setAttribute('viewBox', '0 0 24 24');
+    playSvg.setAttribute('aria-hidden', 'true');
+    const playPath = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    playPath.setAttribute('d', 'M8 5.5v13a1 1 0 0 0 1.54.84l10-6.5a1 1 0 0 0 0-1.68l-10-6.5A1 1 0 0 0 8 5.5z');
+    playPath.setAttribute('fill', 'currentColor');
+    playSvg.append(playPath);
+    ovPlay.append(playSvg);
+    ovPlay.addEventListener('click', (e) => {
+      e.stopPropagation(); /* the card's own click must not also fire */
+      this.dispatchEvent(new CustomEvent('sc-play', { bubbles: true, composed: true }));
+    });
+    overlay.append(ovMatch, ovMeta, ovPlay);
+    art.append(overlay);
     this.append(art, caption);
     this._art = art;
     this._title = title;
@@ -138,6 +179,8 @@ export class ScCard extends HTMLElement {
     this._rank = rankEl;
     this._bar = bar;
     this._fill = fill;
+    this._ovMatch = ovMatch;
+    this._ovMeta = ovMeta;
     this._renderArt();
     this.addEventListener('click', () => {
       this.dispatchEvent(new CustomEvent('sc-activate', { bubbles: true, composed: true }));
@@ -172,6 +215,14 @@ export class ScCard extends HTMLElement {
     const p = this._progress;
     this._bar.hidden = p == null;
     if (p != null) this._fill.style.width = `${Math.round(p * 100)}%`;
+
+    /* Wave 17: the overlay mirrors the caption facts - match, meta - and says
+       nothing the card does not know. No match fact, no match span. */
+    const pct = this._matchPct;
+    this._ovMatch.textContent = pct == null ? '' : `${pct}% match`;
+    this._ovMatch.hidden = pct == null;
+    this._ovMeta.hidden = !metaText;
+    if (metaText) this._ovMeta.textContent = metaText;
 
     this._renderArt();
     this.setAttribute('aria-label', `${spec.title} - open details`);

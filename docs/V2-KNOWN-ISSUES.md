@@ -59,6 +59,25 @@ every timeline; route change kills in-flight timelines; no per-screen timers.
 Proof: interrupt eval (rapid route changes) leaving no orphan timeline, noted
 in report.
 
+W9 Hub-proof wiring: the `?hub=` override is a probe URL that may carry a path;
+the request base must be its ORIGIN only, or endpoint paths stack onto the
+probe path (`…/healthz/app/v1/play` → 404 → "hub did not answer" card on a
+healthy hub). Policy: FIXED-BY-DESIGN. `hub-port.js` `base()` parses the
+override with `new URL(...).origin`; an unparseable override falls back to
+same-origin instead of sending requests to a broken base. Proof: mock-hub
+(8897) + `?hub=http://127.0.0.1:8897/healthz` seats a copy end-to-end;
+shots w16-hubchrome-1920.png / w16-hubchrome-phone3.png.
+
+W10 Playback-failure copy honesty on the hub path. Policy: FIXED-BY-DESIGN.
+The element `error` card says "This copy will not play" with a retry/back
+note; the mock-library wording (`notFound`) is reserved for mock ids only,
+and the designed chrome stays up over the card. Proof: w16-hubchrome-phone3.png.
+
+W11 Phone-tier titlecard overlap. Policy: FIXED-BY-DESIGN. On the phone tier
+the title card sits in flow beneath the video (static position), never
+absolutely over the status rail. Proof: w16-hubchrome-phone3.png at 390x844
+--touch.
+
 ## Streaming core rows
 
 Wave 13 progress: web playback is live in hub-backed mode - the shell player
@@ -66,6 +85,12 @@ POSTs /app/v1/play and seats the hub copy in a real <video> with honest
 status lines (negotiating, buffering, playing, stalling, ended, refusal).
 Mock mode keeps the session demo untouched; audio track switching and
 subtitle rendering stay out of this wave.
+
+Wave 16 progress: the hub player's chrome is rebuilt to the designed spec -
+scrims, auto-hide, centered transport cluster, tabular clocks, title card,
+status rail, gear-opened settings sheet with audio chips (switching re-seats
+via the hub). The `?hub=` override now resolves to the origin (W9). Proof
+shots under .audit-shots/ (w16-*).
 
 S1 Redirect-blind reads (fixed p81 e099be8 in readahead). Policy:
 PORT-WITH-FIX, stronger. In v2 every read path shares ONE chain walker with

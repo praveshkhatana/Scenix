@@ -67,6 +67,22 @@
   --mat-border: rgba(255, 255, 255, .28);
   --hd-ink: #f2f3f5;
   --numeral-stroke: #ffffff;
+  /* Wave 17 (Netflix layout): the red accent. Netflix owns one red - logo,
+     progress bars, the live dot - and nothing else wears it. Packs may
+     repaint it; the shell never hard-codes a red. */
+  --accent: #e50914;
+  --accent-deep: #b20710;
+  /* The rail arrow size: a circle that clears the card edge on hover. */
+  --rail-arrow: calc(40px * var(--s));
+  /* Player chrome (V2-PLAYER-DESIGN-REF P1/P2/P4). The scrims are gradients
+     over the stage art - --modal-scrim is a flat rgba and cannot carry one.
+     --track-buffered is the underlay the scrubber paints behind the hand. */
+  --scrim-top: linear-gradient(to bottom, rgb(5 6 9 / 0.72), rgb(5 6 9 / 0));
+  --scrim-bottom: linear-gradient(to top, rgb(5 6 9 / 0.82), rgb(5 6 9 / 0.38) 46%, rgb(5 6 9 / 0));
+  --track-buffered: rgba(255, 255, 255, 0.28);
+  --player-bar-h: calc(120px * var(--s));
+  --player-btn: calc(56px * var(--s));
+  --player-btn-sm: calc(46px * var(--s));
   /* The ink used ON a filled brand button. The brand is near-white, so the
      label over it is the page's own black rather than a charcoal. */
   --on-brand: #000000;
@@ -125,6 +141,10 @@
   --t-panel-title: calc(26px * var(--s));
   --t-panel-row: calc(23px * var(--s));
   --t-panel-note: calc(18px * var(--s));
+  /* P3: the player clock. Position reads larger and brighter than duration;
+     tabular-nums is applied at the component, never a new font family. */
+  --t-clock: calc(24px * var(--s));
+  --t-clock-dim: calc(18px * var(--s));
 
   --font: 'Scenix Sans', 'Helvetica Neue', Helvetica, Arial, 'Segoe UI', Roboto, system-ui, sans-serif;
 
@@ -143,10 +163,14 @@
   --r-key: calc(14px * var(--s));
 
   /* ---- card geometry (tokenized; packs re-cut, never re-invent) ----
-     Default shelf shape is the poster (280x420); landscape stills (480x270)
-     are available to a row that asks for them. */
-  --card-w: calc(280px * var(--s));
-  --card-h: calc(420px * var(--s));
+     Wave 17 (Netflix layout): the shelf box is 16:9 landscape (320x180) -
+     Netflix's row box. The portrait poster (data-shape='poster') is the
+     Top-10 exception; the wide continue still (480x270) stays for rows that
+     ask for it. */
+  --card-w: calc(320px * var(--s));
+  --card-h: calc(180px * var(--s));
+  --card-poster-w: calc(200px * var(--s));
+  --card-poster-h: calc(300px * var(--s));
   --card-land-w: calc(480px * var(--s));
   --card-land-h: calc(270px * var(--s));
 
@@ -187,8 +211,10 @@
 @media (max-width: 760px) {
   :root {
     --gutter: var(--mobile-gutter);
-    --card-w: calc(190px * var(--s));
-    --card-h: calc(285px * var(--s));
+    --card-w: calc(240px * var(--s));
+    --card-h: calc(135px * var(--s));
+    --card-poster-w: calc(150px * var(--s));
+    --card-poster-h: calc(225px * var(--s));
     --billboard-h: calc(560px * var(--s));
     --panel-w: calc(100vw - var(--gutter) * 2);
     --modal-w: calc(100vw - var(--gutter) * 2);

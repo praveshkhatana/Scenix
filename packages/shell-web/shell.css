@@ -18,10 +18,17 @@
   padding-inline: var(--gutter);
   display: flex;
   align-items: center;
-  gap: var(--nav-gap);
-  /* Frosted chrome: the bar keeps the art under it reading as a stage, but
-     scrolling captions must never ghost through the lockup (lead proof). */
-  background: linear-gradient(to bottom, var(--modal-scrim) 0%, rgba(0, 0, 0, .55) 55%, transparent 100%);
+  gap: calc(34px * var(--s));
+  /* Wave 17 (Netflix layout): the bar starts TRANSPARENT over the hero art -
+     Netflix's bar has no glass until you scroll. The .sc-nav--solid class
+     (app.js scroll listener) fades the frosted fill in, so the first screen
+     is art under the logo and the links. */
+  background: transparent;
+  transition: background-color var(--motion-fast) linear,
+    backdrop-filter var(--motion-fast) linear;
+}
+.sc-nav--solid {
+  background: linear-gradient(to bottom, rgba(0, 0, 0, .92) 0%, rgba(0, 0, 0, .78) 60%, rgba(0, 0, 0, .62) 100%);
   backdrop-filter: blur(calc(14px * var(--s)));
 }
 
@@ -50,54 +57,64 @@
   .sc-nav__word { display: none; }
 }
 
-/* Brief section 3: the pill nav container, centred between brand and the
-   right cluster like the incumbent bar. The active link is a filled pill,
-   not a coloured word; search rides as an icon button inside the pill. */
-.sc-nav__pill {
-  margin-inline: auto;
+/* Wave 17 (Netflix layout): the links are a plain text row left of centre -
+   no pill, no container fill. The active link is bright ink at full weight;
+   the rest sit at 70% and brighten on hover. Search rides in the right
+   cluster as an icon, not inside the row. */
+.sc-nav__links {
   display: flex;
   align-items: center;
-  gap: calc(2px * var(--s));
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: 999px;
-  padding: calc(5px * var(--s));
+  gap: calc(22px * var(--s));
 }
-.sc-nav__pill[hidden] { display: none; }
+.sc-nav__links[hidden] { display: none; }
 
 .sc-nav__link {
   display: flex;
   align-items: center;
   gap: calc(8px * var(--s));
   font-size: var(--t-nav);
-  font-weight: 500;
-  color: var(--ink2);
+  font-weight: 400;
+  color: rgba(255, 255, 255, .72);
   text-decoration: none;
   background: none;
   border: none;
-  border-radius: 999px;
-  padding: calc(7px * var(--s)) calc(16px * var(--s));
+  padding: calc(6px * var(--s)) 0;
   cursor: pointer;
   font-family: inherit;
+  white-space: nowrap;
+  transition: color var(--motion-fast) linear;
 }
 .sc-nav__link svg { width: calc(17px * var(--s)); height: calc(17px * var(--s)); }
 .sc-nav__link--icon { padding: calc(9px * var(--s)); }
 
-.sc-nav__link:hover { color: var(--ink); }
-.sc-nav__link[data-active='1'] { background: var(--surface3); color: var(--ink); }
+.sc-nav__link:hover { color: #ffffff; }
+.sc-nav__link[data-active='1'] { color: #ffffff; font-weight: 700; }
+/* The phone tier hides the browse/list labels; their icons come back. */
+.sc-nav__link-icon { display: none; }
+@media (max-width: 760px) {
+  .sc-nav__link--auto .sc-nav__link-icon { display: block; }
+}
 
-/* Right cluster: hub badge, profile chip, gear. The chip is a dark pill with
-   the profile's swatch avatar and name; the gear is a bare icon button. */
-.sc-nav__right { display: flex; align-items: center; gap: calc(10px * var(--s)); }
+/* The phone tier drops the text link row entirely - Netflix's phone chrome
+   is the logo plus the right cluster alone; the search row icon retires with
+   it because the right cluster carries its own search button. */
+@media (max-width: 760px) {
+  .sc-nav__links { display: none; }
+  .sc-nav__link--searchrow { display: none; }
+}
+
+/* Wave 17 (Netflix layout): the right cluster is search, bell, avatar chip,
+   gear - all bare icon buttons except the avatar. The chip is an avatar square
+   with the profile's swatch and a caret; no name text (Netflix shows none). */
+.sc-nav__right { display: flex; align-items: center; gap: calc(18px * var(--s)); margin-left: auto; }
 
 .sc-nav__chip {
   display: flex;
   align-items: center;
-  gap: calc(8px * var(--s));
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: 999px;
-  padding: calc(4px * var(--s)) calc(12px * var(--s)) calc(4px * var(--s)) calc(5px * var(--s));
+  gap: calc(6px * var(--s));
+  background: none;
+  border: none;
+  padding: 0;
   color: var(--ink1);
   font-family: inherit;
   font-size: var(--t-nav);
@@ -105,31 +122,34 @@
   cursor: pointer;
 }
 .sc-nav__chip[hidden] { display: none; }
-.sc-nav__chip:hover { border-color: var(--ink3); }
+.sc-nav__chip:hover .sc-nav__chip-avatar { outline: 2px solid rgba(255, 255, 255, .5); }
 .sc-nav__chip-avatar {
-  width: calc(26px * var(--s));
-  height: calc(26px * var(--s));
-  border-radius: 50%;
+  width: calc(32px * var(--s));
+  height: calc(32px * var(--s));
+  border-radius: calc(4px * var(--s));
   display: grid;
   place-items: center;
   font-size: var(--t-badge);
   font-weight: 700;
   color: var(--bg);
 }
-.sc-nav__chip svg { width: calc(14px * var(--s)); height: calc(14px * var(--s)); color: var(--ink3); }
+.sc-nav__chip svg { width: calc(14px * var(--s)); height: calc(14px * var(--s)); color: var(--ink2); }
+/* The name text retires on the Netflix bar: the avatar carries identity. */
+.sc-nav__chip-name { display: none; }
 
 .sc-nav__icon {
   display: grid;
   place-items: center;
   background: none;
   border: none;
-  color: var(--ink2);
-  padding: calc(8px * var(--s));
+  color: rgba(255, 255, 255, .85);
+  padding: calc(6px * var(--s));
   border-radius: 50%;
   cursor: pointer;
+  transition: color var(--motion-fast) linear, transform var(--motion-fast) linear;
 }
-.sc-nav__icon svg { width: calc(20px * var(--s)); height: calc(20px * var(--s)); }
-.sc-nav__icon:hover { color: var(--ink); background: var(--surface); }
+.sc-nav__icon svg { width: calc(21px * var(--s)); height: calc(21px * var(--s)); }
+.sc-nav__icon:hover { color: #ffffff; transform: scale(1.08); }
 .sc-nav__icon[hidden] { display: none; }
 
 .sc-hub-badge {
@@ -255,9 +275,49 @@
 
 .sc-billboard__actions {
   display: flex;
+  align-items: center;
   gap: var(--button-gap);
   margin-top: calc(8px * var(--s));
 }
+
+/* Wave 17 (Netflix layout): the hero's two buttons. Play is a big white
+   pill with a drawn triangle; More Info is a translucent grey pill with a
+   drawn "i" in a circle. Both keep their text labels - the icon never
+   stands in for the word. */
+.sc-billplay,
+.sc-billinfo {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(10px * var(--s));
+  padding: calc(12px * var(--s)) calc(26px * var(--s));
+  border: none;
+  border-radius: calc(6px * var(--s));
+  font-family: inherit;
+  font-size: var(--t-nav);
+  font-weight: 700;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition: background-color var(--motion-fast) linear,
+              transform var(--motion-instant) var(--ease-exit);
+}
+.sc-billplay svg,
+.sc-billinfo svg {
+  inline-size: calc(22px * var(--s));
+  block-size: calc(22px * var(--s));
+  flex: 0 0 auto;
+}
+.sc-billplay {
+  background: #ffffff;
+  color: #161616;
+}
+.sc-billplay:hover { background: rgba(255, 255, 255, .82); }
+.sc-billinfo {
+  background: rgba(109, 109, 110, .7);
+  color: #ffffff;
+}
+.sc-billinfo:hover { background: rgba(109, 109, 110, .52); }
+.sc-billplay:active,
+.sc-billinfo:active { transform: scale(.97); }
 
 /* Brief section 4: the chip rail between billboard and shelves. Glass pills
    with a hand-authored stroke icon; the active pill wears the brand fill. */
@@ -480,7 +540,9 @@
 }
 
 /* the migrated card nodes fill the hero; the component's small-title styling
-   is overridden here so the same nodes read as the stage copy */
+   is overridden here so the same nodes read as the stage copy. The wave-17
+   hover overlay retires in the morph slot: the hero stage carries its own
+   copy, a second match line inside the art would double it. */
 .sc-detail__hero .sc-card__art {
   position: absolute;
   inset: 0;
@@ -489,6 +551,7 @@
   border-radius: 0;
   box-shadow: none;
 }
+.sc-detail__hero .sc-card__overlay { display: none; }
 
 .sc-detail__hero .sc-card__title {
   position: absolute;
@@ -722,6 +785,93 @@
 
 .sc-player__state[data-pulse='1'] { animation: sc-state-pulse 1.6s ease-in-out infinite; }
 
+/* ---- wave 16: the designed chrome (V2-PLAYER-DESIGN-REF P1-P11) ----
+   The stage is art first. Gradient scrims keep the chrome legible over
+   bright frames; the title card, the status rail and the transport cluster
+   fade together on idle so a still frame is the picture alone. */
+.sc-player__scrim {
+  position: absolute;
+  left: 0;
+  right: 0;
+  z-index: 1;
+  pointer-events: none;
+  transition: opacity var(--motion-med) var(--ease-exit);
+}
+.sc-player__scrim--top {
+  top: 0;
+  height: 26%;
+  background: var(--scrim-top);
+}
+.sc-player__scrim--bottom {
+  bottom: 0;
+  height: 46%;
+  background: var(--scrim-bottom);
+}
+.sc-player[data-idle='1'] .sc-player__scrim { opacity: 0; }
+
+/* P5: the title card over the scrim - title, meta, and the honest line.
+   Fades with the chrome; the art stays the hero. */
+.sc-player__titlecard {
+  position: absolute;
+  z-index: 2;
+  left: var(--gutter);
+  bottom: calc(var(--player-bar-h) + var(--gap));
+  max-width: min(calc(640px * var(--s)), 70vw);
+  transition: opacity var(--motion-med) var(--ease-exit),
+    transform var(--motion-med) var(--ease-exit);
+}
+.sc-player[data-idle='1'] .sc-player__titlecard {
+  opacity: 0;
+  transform: translateY(calc(8px * var(--s)));
+}
+.sc-player__title {
+  margin: 0 0 var(--meta-gap);
+  font-size: var(--t-h3);
+  font-weight: 700;
+  color: var(--ink);
+  letter-spacing: 0.01em;
+  overflow-wrap: anywhere;
+}
+.sc-player__titlemeta {
+  margin: 0;
+  font-size: var(--t-meta);
+  color: var(--ink2);
+}
+
+/* P11: the honest status rail - one card bottom-left over the scrim. The
+   state word is a chip; the narration is meta text. One fact, one place. */
+.sc-player__statusrail {
+  position: absolute;
+  z-index: 2;
+  left: var(--gutter);
+  bottom: calc(var(--player-bar-h) + var(--gap) + 96px);
+  display: inline-flex;
+  align-items: center;
+  gap: calc(10px * var(--s));
+  max-width: min(calc(560px * var(--s)), 76vw);
+  background: var(--panel-scrim);
+  border: 1px solid var(--line);
+  border-radius: var(--r-panel);
+  padding: calc(10px * var(--s)) calc(16px * var(--s));
+  transition: opacity var(--motion-med) var(--ease-exit);
+}
+.sc-player[data-idle='1'] .sc-player__statusrail { opacity: 0; }
+.sc-player__stateword {
+  flex: none;
+  font-size: var(--t-badge);
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--on-brand);
+  background: var(--brand);
+  border-radius: var(--r-button);
+  padding: calc(4px * var(--s)) calc(10px * var(--s));
+}
+.sc-player__statustext {
+  font-size: var(--t-meta);
+  color: var(--ink2);
+}
+
 .sc-player__controls {
   position: absolute;
   left: 0;
@@ -732,69 +882,164 @@
   flex-direction: column;
   align-items: stretch;
   gap: calc(10px * var(--s));
-  padding: var(--gap) var(--gutter);
-  background: linear-gradient(to top, var(--bg), transparent);
+  padding: var(--gap) var(--gutter) calc(18px * var(--s));
   /* backwards, not both: the entry slide must not pin the final opacity,
      or the idle fade below has nothing to move. */
   animation: sc-controls-in var(--motion-med) var(--ease-arrive) backwards;
-  transition: opacity var(--motion-med) var(--ease-exit);
+  transition: opacity var(--motion-med) var(--ease-exit),
+    transform var(--motion-med) var(--ease-exit);
 }
 
 /* Chrome auto-hide (lead nit): the player is a stage, not a form. Idle hands
    get the full frame; any pointer or key wakes the controls. */
-.sc-player[data-idle='1'] .sc-player__controls { opacity: 0; pointer-events: none; }
+.sc-player[data-idle='1'] .sc-player__controls {
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(calc(8px * var(--s)));
+}
 .sc-player[data-idle='1'] { cursor: none; }
 
+/* P2: the transport row - the cluster centered, the utility corner right.
+   The scrub row spans the full width above it. */
+.sc-player__transportrow {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--player-btn);
+}
+.sc-player__btns {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--button-gap);
+}
+.sc-player__utils {
+  position: absolute;
+  right: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  display: flex;
+  align-items: center;
+  gap: calc(10px * var(--s));
+}
+
+/* P2/P3: drawn-icon buttons. The transport cluster is round and generous -
+   the remote target and the eye's resting point over art. */
+.sc-player__iconbtn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--player-btn);
+  height: var(--player-btn);
+  border-radius: var(--r-avatar);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ink1);
+  cursor: pointer;
+  transition: background var(--motion-fast) var(--ease-arrive),
+    color var(--motion-fast) var(--ease-arrive),
+    transform var(--motion-fast) var(--ease-spring);
+}
+.sc-player__iconbtn svg { width: 62%; height: 62%; }
+.sc-player__iconbtn:hover { background: var(--chip-bg); color: var(--ink); }
+.sc-player__iconbtn:active { transform: scale(0.94); }
+.sc-player__iconbtn:disabled { opacity: 0.4; cursor: default; }
+/* The play button is the stage's focal control: a filled brand disc. */
+.sc-player__btns > .sc-player__iconbtn:nth-child(2) {
+  width: calc(var(--player-btn) * 1.24);
+  height: calc(var(--player-btn) * 1.24);
+  background: var(--brand);
+  color: var(--on-brand);
+}
+.sc-player__btns > .sc-player__iconbtn:nth-child(2):hover { background: var(--brand-deep); }
+.sc-player__iconbtn--sm {
+  width: var(--player-btn-sm);
+  height: var(--player-btn-sm);
+}
+.sc-player__iconbtn--sm svg { width: 56%; height: 56%; }
+
+/* P4: the scrub row - position clock, buffered-underlay bar, duration. */
+.sc-player__seekrow {
+  display: flex;
+  align-items: center;
+  gap: calc(14px * var(--s));
+  width: 100%;
+}
+.sc-player__scrub {
+  position: relative;
+  flex: 1;
+  display: flex;
+  align-items: center;
+  height: calc(22px * var(--s));
+}
+/* The buffered band sits under the range input: what the engine has already
+   walked, in the hub's own words. */
+.sc-player__buffered {
+  position: absolute;
+  left: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  height: calc(4px * var(--s));
+  width: 0;
+  border-radius: var(--r-button);
+  background: var(--track-buffered);
+  pointer-events: none;
+}
+.sc-player__seek {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  margin: 0;
+  appearance: none;
+  height: calc(4px * var(--s));
+  border-radius: var(--r-button);
+  background: var(--track);
+  accent-color: var(--brand);
+  cursor: pointer;
+}
+.sc-player__seek::-webkit-slider-thumb {
+  appearance: none;
+  width: calc(14px * var(--s));
+  height: calc(14px * var(--s));
+  border-radius: var(--r-avatar);
+  background: var(--brand);
+  border: none;
+  cursor: pointer;
+}
+.sc-player__seek::-moz-range-thumb {
+  width: calc(14px * var(--s));
+  height: calc(14px * var(--s));
+  border-radius: var(--r-avatar);
+  background: var(--brand);
+  border: none;
+  cursor: pointer;
+}
+/* P3: tabular clocks - position larger and brighter, duration smaller. */
+.sc-player__clock {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  color: var(--ink2);
+}
+.sc-player__clock--pos {
+  font-size: var(--t-clock);
+  color: var(--ink1);
+  min-width: calc(72px * var(--s));
+  text-align: right;
+}
+.sc-player__clock--dur {
+  font-size: var(--t-clock-dim);
+  min-width: calc(72px * var(--s));
+}
+
+/* The note and seat lines ride under the transport as quiet meta text -
+   the honest narration stays, but inside the designed column, not floating. */
 .sc-player__note {
   margin-left: auto;
   font-size: var(--t-meta);
   color: var(--ink3);
 }
-
-/* Wave 8 control bar: seek row, then the button row. The seek hand is the
-   optimistic control - it moves and the clock follows the hand, while the
-   hub re-opens the copy at the aimed point (wave 15). */
-.sc-player__seekrow {
-  display: flex;
-  align-items: center;
-  gap: calc(12px * var(--s));
-  width: 100%;
-}
-
-.sc-player__seek {
-  flex: 1;
-  accent-color: var(--brand);
-  cursor: pointer;
-}
-
-.sc-player__time {
-  font-size: var(--t-meta);
-  color: var(--ink2);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-
-.sc-player__btns {
-  display: flex;
-  align-items: center;
-  gap: calc(8px * var(--s));
-  flex-wrap: wrap;
-}
-
-/* Text labels, not glyph icons: the design brief bans unicode-glyph icons
-   and the labels read better over a stage anyway. */
-.sc-player__btn {
-  appearance: none;
-  background: var(--surface2);
-  color: var(--ink1);
-  border: 1px solid var(--line);
-  border-radius: var(--r-button);
-  padding: calc(8px * var(--s)) calc(14px * var(--s));
-  font-size: var(--t-meta);
-  font-family: inherit;
-  cursor: pointer;
-}
-.sc-player__btn:hover { border-color: var(--border); color: var(--ink); }
 
 /* Wave 15: audio-track chips. Rendered only when the negotiated copy carries
    more than one track - one track means no selector row, never dead UI. Same
@@ -821,6 +1066,28 @@
 }
 .sc-player__chip:hover { border-color: var(--border); color: var(--ink); }
 .sc-player__chip[aria-pressed='true'] { border-color: var(--brand); color: var(--ink); }
+
+/* P7: the settings sheet groups - one label per group, chips in a row, and
+   an honest note when a group has nothing to offer. */
+.sc-player__sheetgroup { margin-bottom: calc(18px * var(--s)); }
+.sc-player__sheetlabel {
+  margin: 0 0 calc(8px * var(--s));
+  font-size: var(--t-badge);
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--ink3);
+}
+.sc-player__sheetrow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: calc(8px * var(--s));
+}
+.sc-player__sheetnote {
+  margin: 0;
+  font-size: var(--t-meta);
+  color: var(--ink3);
+}
 
 .sc-player__vol {
   width: calc(96px * var(--s));
@@ -903,7 +1170,9 @@
    portrait box with the picture letterboxed into a strip. The picture band
    takes its own aspect (JS sets the real videoWidth/videoHeight once metadata
    lands; 16/9 is the honest guess before that) and the control column flows
-   directly under it instead of floating in black void. Desktop untouched. */
+   directly under it instead of floating in black void. Desktop untouched.
+   Wave 16: the designed chrome rides along - the title card and the status
+   rail fold into the flow under the picture, the scrims stay over the art. */
 @media (max-width: 760px) {
   .sc-player--hub .sc-player__stage {
     height: auto;
@@ -921,26 +1190,37 @@
     aspect-ratio: 16 / 9;
   }
 
-  .sc-player--hub .sc-player__glyph {
-    position: absolute;
-    top: 38%;
-    left: 0;
-    right: 0;
-    padding: 0 var(--gutter);
-    text-align: center;
+  /* The phone stage is a column: the title card sits in flow beneath the
+     video, never absolutely over the status rail. */
+  .sc-player--hub .sc-player__titlecard {
+    position: static;
+    margin: calc(14px * var(--s)) var(--gutter) 0;
+    max-width: none;
   }
 
-  .sc-player--hub .sc-player__state {
+  .sc-player--hub .sc-player__statusrail {
     position: static;
-    transform: none;
-    align-self: center;
-    margin-top: calc(12px * var(--s));
+    align-self: flex-start;
+    margin: calc(12px * var(--s)) var(--gutter) 0;
+    max-width: none;
   }
 
   .sc-player--hub .sc-player__controls {
     position: static;
     background: none;
     margin-top: calc(10px * var(--s));
+  }
+
+  /* The utility corner stops being absolute on a phone: the row wraps into
+     a centered cluster plus a centered utility row beneath it. */
+  .sc-player--hub .sc-player__transportrow {
+    flex-direction: column;
+    gap: calc(10px * var(--s));
+  }
+  .sc-player--hub .sc-player__utils {
+    position: static;
+    transform: none;
+    justify-content: center;
   }
 }
 
@@ -1123,20 +1403,20 @@
 
 /* ---- phone pass for the shell ---- */
 @media (max-width: 760px) {
-  /* nav chrome on a phone: the pill stays compact, the chip keeps its
-     avatar but drops the name, the mark stays visible (word already retired) */
-  .sc-nav { gap: calc(8px * var(--s)); }
+  /* nav chrome on a phone: the link row tightens, the chip keeps its avatar,
+     the mark stays visible (word already retired) */
+  .sc-nav { gap: calc(14px * var(--s)); }
   .sc-nav__chip-name { display: none; }
-  .sc-nav__chip { padding: calc(4px * var(--s)); }
-  .sc-nav__pill { padding: calc(4px * var(--s)); }
-  .sc-nav__link { padding: calc(7px * var(--s)) calc(10px * var(--s)); }
+  .sc-nav__chip { padding: 0; }
+  .sc-nav__links { gap: calc(14px * var(--s)); }
+  .sc-nav__link { padding: calc(7px * var(--s)) 0; }
+  .sc-nav__right { gap: calc(10px * var(--s)); }
   .sc-nav__brand { font-size: var(--t-h3); }
   .sc-billboard__title { font-size: var(--t-h2); }
   .sc-detail__hero { height: auto; min-height: calc(var(--billboard-h) * 0.62); }
   .sc-detail__hero-title, .sc-detail__hero .sc-card__title { font-size: var(--t-h3); }
   .sc-player__state { bottom: calc(255px * var(--s)); }
   /* phone player bar: smaller text buttons, narrower volume, card higher */
-  .sc-player__btn { padding: calc(6px * var(--s)) calc(10px * var(--s)); font-size: var(--t-badge); }
   .sc-player__vol { width: calc(72px * var(--s)); }
   .sc-player__card { top: 24%; }
   /* the gate asks one question; it does not shout it in billboard type */
@@ -1782,10 +2062,11 @@
   color: var(--ink3);
 }
 
-/* ---- phone tier: the two new links go icon-only, like search ---- */
+/* ---- phone tier: the two new links go icon-only, like search ----
+   (the icon comes back through .sc-nav__link-icon, shown at the nav block) */
 @media (max-width: 760px) {
   .sc-nav__link--auto .sc-nav__link-label { display: none; }
-  .sc-nav__link--auto { padding: calc(9px * var(--s)); }
+  .sc-nav__link--auto { padding: calc(6px * var(--s)) 0; }
   .sc-home__more { grid-template-columns: 1fr; }
   .sc-cats__row,
   .sc-channels__row,
@@ -1970,4 +2251,60 @@
   margin: 0 0 var(--gap);
   font-size: var(--t-meta);
   color: var(--ink2);
+}
+
+/* ---- wave 17: the page footer (Netflix closes the shelf with a quiet grid) ---- */
+.sc-footer {
+  padding: calc(48px * var(--s)) var(--gutter) calc(40px * var(--s));
+  border-top: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: calc(18px * var(--s));
+}
+.sc-footer[hidden] { display: none; }
+.sc-footer__brand {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(10px * var(--s));
+  border: none;
+  background: none;
+  padding: 0;
+  cursor: pointer;
+  color: var(--ink1);
+  align-self: flex-start;
+}
+.sc-footer__brand sc-brand { --brand-size: calc(20px * var(--s)); }
+.sc-footer__word {
+  font-size: var(--t-badge);
+  font-weight: 700;
+  letter-spacing: calc(.22em * var(--s));
+  color: var(--ink2);
+}
+.sc-footer__links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: calc(10px * var(--s)) calc(26px * var(--s));
+}
+.sc-footer__link {
+  border: none;
+  background: none;
+  padding: 0;
+  cursor: pointer;
+  font-family: var(--font);
+  font-size: var(--t-meta);
+  color: var(--ink2);
+}
+.sc-footer__link:hover { color: var(--ink); }
+.sc-footer__line {
+  margin: 0;
+  font-size: var(--t-meta);
+  color: var(--ink3);
+}
+
+/* ---- wave 17: detail "More like this" row sits under the two columns ---- */
+.sc-detail__like { margin-top: calc(8px * var(--s)); }
+
+@media (max-width: 760px) {
+  .sc-footer { padding: calc(32px * var(--s)) var(--gutter) calc(28px * var(--s)); }
+  .sc-footer__links { gap: calc(8px * var(--s)) calc(18px * var(--s)); }
 }

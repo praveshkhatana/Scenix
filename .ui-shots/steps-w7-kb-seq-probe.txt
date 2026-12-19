@@ -1,0 +1,32 @@
+wait:6000
+key:Tab
+key:Tab
+key:Tab
+key:Tab
+key:Space
+wait:3500
+eval:(function(){var a=document.activeElement;var r=document.querySelector('.sc-focus-ring');return JSON.stringify({pre:a.tagName+'.'+String(a.className).slice(0,24),ring:r?r.dataset.on:'none'});})()
+key:Tab
+eval:(function(){var a=document.activeElement;return JSON.stringify({s1:a.tagName+'.'+String(a.className).slice(0,24)});})()
+key:Tab
+eval:(function(){var a=document.activeElement;return JSON.stringify({s2:a.tagName+'.'+String(a.className).slice(0,24)});})()
+key:Tab
+eval:(function(){var a=document.activeElement;return JSON.stringify({s3:a.tagName+'.'+String(a.className).slice(0,24)});})()
+key:Tab
+eval:(function(){var a=document.activeElement;return JSON.stringify({s4:a.tagName+'.'+String(a.className).slice(0,24)});})()
+key:Tab
+eval:(function(){var a=document.activeElement;return JSON.stringify({s5:a.tagName+'.'+String(a.className).slice(0,24)});})()
+key:Tab
+eval:(function(){var a=document.activeElement;return JSON.stringify({s6:a.tagName+'.'+String(a.className).slice(0,24)});})()
+key:Tab
+eval:(function(){var a=document.activeElement;return JSON.stringify({s7:a.tagName+'.'+String(a.className).slice(0,24)});})()
+key:Tab
+eval:(function(){var a=document.activeElement;return JSON.stringify({s8:a.tagName+'.'+String(a.className).slice(0,24)});})()
+key:Tab
+eval:(function(){var a=document.activeElement;return JSON.stringify({s9:a.tagName+'.'+String(a.className).slice(0,24)});})()
+key:Tab
+eval:(function(){var a=document.activeElement;return JSON.stringify({s10:a.tagName+'.'+String(a.className).slice(0,24)});})()
+key:Tab
+eval:(function(){var a=document.activeElement;return JSON.stringify({s11:a.tagName+'.'+String(a.className).slice(0,24)});})()
+key:Tab
+eval:(function(){var a=document.activeElement;return JSON.stringify({s12:a.tagName+'.'+String(a.className).slice(0,24)});})()

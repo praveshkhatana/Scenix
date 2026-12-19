@@ -66,9 +66,18 @@ export function createHubPort() {
      to the mock shelf and says so on one honest line. Admin-locked paths
      are never called from here. */
   /* The probe base: '' means same-origin, the ?hub= override otherwise.
-     streamUrl() needs the same base to turn a relative hub path absolute. */
+     streamUrl() needs the same base to turn a relative hub path absolute.
+     The override is a PROBE url (it may carry a path, e.g. /healthz); the
+     request base is its ORIGIN only, or endpoint paths would stack onto the
+     probe path (…/healthz/app/v1/play -> 404). Unparseable override falls
+     back to same-origin rather than sending requests to a broken base. */
   function base() {
-    return (override || '').replace(/\/+$/, '');
+    if (!override) return '';
+    try {
+      return new URL(override).origin;
+    } catch {
+      return '';
+    }
   }
 
   /* init carries method/headers/body for the few POST endpoints (wave 13

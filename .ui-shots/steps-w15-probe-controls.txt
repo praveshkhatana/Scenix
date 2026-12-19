@@ -1,0 +1,10 @@
+size:1406x803
+wait:6000
+eval:(function(){var b=document.querySelector('.sc-profile');if(b){b.click();return 'clicked';}return 'none';})()
+wait:2500
+eval:location.hash='#/player/imdb%3Att27730178'
+wait:15000
+eval:(function(){var r=document.querySelector('.sc-player');if(!r){var v=document.querySelector('.sc-player__video');return {r:false,vid:!!v};}var c=document.querySelector('.sc-player__controls');r.dispatchEvent(new PointerEvent('pointermove',{bubbles:true}));var cs=getComputedStyle(c);var cr=c.getBoundingClientRect();return {r:true,idle:r.dataset.idle,opacity:cs.opacity,rect:{y:Math.round(cr.y),h:Math.round(cr.height)},vh:innerHeight};})()
+wait:700
+eval:(function(){var r=document.querySelector('.sc-player');var c=document.querySelector('.sc-player__controls');var cs=getComputedStyle(c);var cr=c.getBoundingClientRect();return {idle2:r.dataset.idle,opacity2:cs.opacity,y2:Math.round(cr.y),h2:Math.round(cr.height)};})()
+shot:D:/projects/Scenix-v2/.ui-shots/probe-w15-controls.png

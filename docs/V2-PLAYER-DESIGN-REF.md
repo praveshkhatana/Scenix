@@ -30,8 +30,10 @@ sc-brand). Motion timelines live in the v2 motion.js and MOTION-SPEC tokens only
   over bright art; any input brings chrome back with a fade+slide.
 - Why TV-first: a living-room screen should be art, not UI. Permanent chrome is the
   "toolbar" failure the user named. Auto-hide + scrim is the single highest-impact fix.
-- v2 status: MISSING. Current chrome is always-on (screens/player.js `.sc-player__controls`
-  appended at :199 / :1089, no hide timer, no scrim element).
+- v2 status: LANDED (wave 16, hub player). `.sc-player__scrim--top/--bottom` gradient
+  bands; `wake()` + `root.dataset.idle='1'` after pointer/key idle; chrome exits at
+  --motion-med with the 8px slide; any input re-enters. Escape hides chrome first, then
+  leaves the stage. Proven: idle-hidden frame shot (w16-hubchrome-1920.png).
 - Adaptation: add a `.sc-player__scrim` (top+bottom linear-gradient) and an idle timer in
   motion.js that toggles `.sc-player--idle` on the root; chrome enters/exits at
   --motion-med with an 8px slide (MOTION-SPEC §6). Reuse --motion-med/--ease-arrive/--ease-exit.
@@ -44,9 +46,11 @@ sc-brand). Motion timelines live in the v2 motion.js and MOTION-SPEC tokens only
   YouTube is the outlier (left-aligned) and reads as a utility, not a stage.
 - Why TV-first: a centered cluster is the remote/D-pad target and the eye's resting
   point over art; equal left-aligned buttons read as a settings row.
-- v2 status: PRESENT-BUT-WRONG. Left-aligned equal text buttons
-  (screens/player.js :158-184 `btns.append(playBtn, backBtn, fwdBtn, muteBtn, vol, fsBtn)`),
-  time readout right of the seek row (:153-155). This is the "toolbar" the user rejected.
+- v2 status: LANDED (wave 16, hub player). Seek row carries [position] [scrubber]
+  [duration]; the transport cluster (skip-back, play, skip-forward) is centered beneath
+  it; mute/volume, gear and fullscreen sit in a right utility corner. Play is a filled
+  brand disc at 1.24x; the rest are round icon buttons (icons.js, drawn SVG). The
+  left-aligned text-button toolbar is gone.
 - Adaptation: rebuild the control row as a centered cluster: [position] [scrubber]
   [duration] on one line, then a centered play/prev/next group beneath; mute/volume and
   fullscreen move to a right utility corner. Use sc-button for the cluster, sc-chip for
@@ -58,8 +62,9 @@ sc-brand). Motion timelines live in the v2 motion.js and MOTION-SPEC tokens only
   the width never jitters as seconds roll; position is larger/brighter than duration.
 - Why TV-first: a jittering clock over art is the cheapest "not designed" tell; a TV
   viewed from across a room needs a stable, readable clock.
-- v2 status: PARTIAL. `.sc-player__time` renders "00:00 / 152:00" but with default
-  proportional digits and one size (screens/player.js :153, :921-926).
+- v2 status: LANDED (wave 16, hub player). `posEl`/`durEl` are separate spans: position
+  at --t-clock (24px*--s) in --ink, duration at --t-clock-dim (18px*--s) in --ink3, both
+  tabular-nums. The old single `.sc-player__time` span is retired.
 - Adaptation: split position and duration into two spans; position uses a larger
   --t-clock with font-variant-numeric: tabular-nums, duration smaller in --ink3.
 - Token growth: NEW --t-clock (size token) + apply tabular-nums at the component, not a
@@ -86,9 +91,10 @@ sc-brand). Motion timelines live in the v2 motion.js and MOTION-SPEC tokens only
   chrome-enter, fading with it; the art stays the hero.
 - Why TV-first: confirms "what am I watching" without leaving the stage; replaces the
   current floating text lines that sit over the art with no hierarchy.
-- v2 status: MISSING as a designed overlay. Title/art is implied by the stage but there
-  is no title+year+rating+continue-watching line over a scrim (screens/player.js stage
-  :100-107, :827-842 carries only the brand glyph).
+- v2 status: LANDED (wave 16, hub player). `.sc-player__titlecard` over the bottom scrim:
+  title (--t-h3) + meta line (--t-meta, --ink2); the identity line until the hub answers,
+  then the seat file name. Fades with the chrome on idle. On the phone tier it sits in
+  flow beneath the video (never absolutely over the status rail).
 - Adaptation: a `.sc-player__titlecard` over the scrim: title (--t-title), meta line
   (--t-meta, --ink2), and the honest continue-watching line when a saved point exists.
   Fades with chrome (P1).
@@ -112,9 +118,11 @@ sc-brand). Motion timelines live in the v2 motion.js and MOTION-SPEC tokens only
   and quality in one gear-opened sheet with grouped lists, not inline controls.
 - Why TV-first: one sheet is one D-pad focus context; inline selects scatter focus and
   read as a form.
-- v2 status: PARTIAL/SCATTERED. Audio is chips (screens/player.js :186-199, :476-493),
-  subtitle is a `<select>` marked "lands in a later wave" (:428, :992-1000), quality a
-  `<select>` (:1011-1015), speed absent. Not a sheet.
+- v2 status: PARTIAL (wave 16, hub player). The gear icon opens one sc-modal
+  ("Playback settings") with grouped chip rows: Audio (chips per track, aria-pressed on
+  the selected one, switching re-seats via the hub) and Subtitles (honest count note).
+  Speed/quality groups land with the auto-play wave; the inline audio chip row stays as
+  the at-a-glance affordance.
 - Adaptation: a gear sc-chip opens one sc-modal (components.css sc-modal) with four
   groups (Audio, Subtitles, Speed, Quality) as sc-chip rows; reuse the modal spring
   (--motion-slow/--ease-spring). Consume existing sc-modal; no new component.
@@ -169,8 +177,10 @@ sc-brand). Motion timelines live in the v2 motion.js and MOTION-SPEC tokens only
   engine-walking line). The design job is to make honesty look designed, not floating.
 - Why TV-first: an honest line that floats as plain text over art reads as a debug overlay
   (exactly r127b-v2-w15-bar-phone.png). Inside a designed status rail it reads as product.
-- v2 status: PRESENT-BUT-FLOATING. Status/seat/note are plain spans over the stage
-  (screens/player.js :121-137 `.sc-player__state/.note/.seat`, :870-897).
+- v2 status: LANDED (wave 16, hub player). `.sc-player__statusrail` — one bottom-left
+  card over the scrim: state word as a chip (role=status, aria-live=polite) + narration
+  as --t-meta text. The stall card (WARMING UP / STALLED) stays centered. One fact,
+  one place.
 - Adaptation: move the three honest lines into a `.sc-player__statusrail` — a single
   bottom-left card over the scrim with an sc-chip for the state word and --t-meta text;
   the stall card (WARMING UP / STALLED) stays centered. One fact, one place (SSOT).
@@ -213,17 +223,17 @@ sc-brand). Motion timelines live in the v2 motion.js and MOTION-SPEC tokens only
 
 | Pattern | Best-in-class behaviour | v2 status | Effort |
 |---|---|---|---|
-| P1 chrome auto-hide + scrim | Netflix/Disney+/Prime/YouTube fade + gradient scrim | missing | M |
-| P2 centered transport cluster | Netflix/Disney+/Prime centered cluster + flanking clocks | present-but-wrong (left toolbar) | M |
-| P3 tabular time typography | Netflix/YouTube stable monospaced clocks, position>duration | partial | S |
+| P1 chrome auto-hide + scrim | Netflix/Disney+/Prime/YouTube fade + gradient scrim | landed (wave 16) | M |
+| P2 centered transport cluster | Netflix/Disney+/Prime centered cluster + flanking clocks | landed (wave 16) | M |
+| P3 tabular time typography | Netflix/YouTube stable monospaced clocks, position>duration | landed (wave 16) | S |
 | P4 scrub buffered/preview/chapters | Netflix hover preview + buffered underlay; Disney+ chapters | partial (optimistic only) | M |
-| P5 title overlay over scrim | Netflix/Disney+ title+meta over scrim | missing | S |
+| P5 title overlay over scrim | Netflix/Disney+ title+meta over scrim | landed (wave 16) | S |
 | P6 skip-intro / next-up / picker | Netflix skip-intro + next-up; YouTube picker | missing | M |
-| P7 settings sheet (sc-modal) | Netflix/Disney+/YouTube gear sheet | partial/scattered | M |
+| P7 settings sheet (sc-modal) | Netflix/Disney+/YouTube gear sheet | partial (audio+subtitles landed wave 16; speed/quality pending) | M |
 | P8 phone gesture layer | YouTube/Netflix double-tap + swipe | missing | M |
 | P9 D-pad focus order / OK/Back | Netflix/Disney+/Jellyfin/Plex player focus map | missing | S |
 | P10 chrome motion + morph + reduced | MOTION-SPEC §6 | partial | S |
-| P11 honest status in designed chrome | Scenix-specific (status rail) | present-but-floating | S |
+| P11 honest status in designed chrome | Scenix-specific (status rail) | landed (wave 16) | S |
 | H1 rail hover/focus | Netflix/Disney+ child lift + ring | present | — |
 | H2 billboard hierarchy | Netflix/Disney+ hero | partial | M |
 | H3 logo-vs-poster | Netflix logo wordmark hero | partial | S |

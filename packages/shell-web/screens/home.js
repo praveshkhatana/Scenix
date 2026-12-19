@@ -47,14 +47,23 @@ function makeCard(item, opts = {}) {
   card.posterSpec = item.posterSpec;
   /* Brief section 7: the fixture carries real art; the card paints it over
      the gradient stage-light and walks real -> seed -> gradient on failure.
-     Landscape rows (continue watching) ride the backdrop still. */
+     Wave 17 (Netflix layout): every row is a 16:9 landscape box now. The
+     Top-10 row keeps the portrait poster (rank numerals read on a portrait);
+     the continue row keeps the wide still. Everything else rides backdrop
+     stills in 16:9 - a title with no backdrop degrades to the stage-light. */
   if (opts.land) {
     card.dataset.shape = 'land';
     if (item.backdrop) card.art = item.backdrop;
-    if (item.backdropFallback) card.artFallback = item.backdropFallback;
-  } else {
+    else if (item.poster) card.art = item.poster;
+    card.artFallback = item.backdropFallback || item.posterFallback || null;
+  } else if (opts.poster) {
+    card.dataset.shape = 'poster';
     if (item.poster) card.art = item.poster;
     if (item.posterFallback) card.artFallback = item.posterFallback;
+  } else {
+    if (item.backdrop) card.art = item.backdrop;
+    else if (item.poster) card.art = item.poster;
+    card.artFallback = item.backdropFallback || item.posterFallback || null;
   }
   /* Wave 12: hub items may carry no year or runtime; the meta line shows
      only the facts that arrived instead of printing nulls. */
@@ -62,6 +71,9 @@ function makeCard(item, opts = {}) {
   if (item.year) mparts.push(String(item.year));
   if (item.durationMin) mparts.push(fmtDuration(item.durationMin));
   card.meta = mparts.join(' · ');
+  /* Wave 17 (Netflix layout): the hover overlay shows the match percent the
+     fixture carries; a hub item with no match fact shows no match span. */
+  if (typeof item.match === 'number') card.match = item.match;
   if (typeof item.progress === 'number' && item.progress > 0) card.progress = item.progress;
   if (opts.rank) card.rank = opts.rank;
   return card;
@@ -154,13 +166,51 @@ function billboard(ctx, item) {
 
   const actions = document.createElement('div');
   actions.className = 'sc-billboard__actions';
-  const play = document.createElement('sc-button');
-  play.setAttribute('label', 'Play');
-  play.addEventListener('sc-press', () => ctx.navigate(`#/player/${encodeURIComponent(item.id)}`));
-  const more = document.createElement('sc-button');
-  more.setAttribute('label', 'More info');
-  more.setAttribute('variant', 'ghost');
-  more.addEventListener('sc-press', () => ctx.navigate(`#/detail/${encodeURIComponent(item.id)}`));
+  /* Wave 17 (Netflix layout): the hero carries two buttons - a big white
+     Play with a drawn triangle, and a circular grey More Info with a drawn
+     "i". Both are icon buttons with text labels (the label rides, the
+     glyph never stands in for it). */
+  const play = document.createElement('button');
+  play.type = 'button';
+  play.className = 'sc-billplay';
+  play.setAttribute('aria-label', `Play ${item.title}`);
+  const playSvg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  playSvg.setAttribute('viewBox', '0 0 24 24');
+  playSvg.setAttribute('aria-hidden', 'true');
+  const playPath = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+  playPath.setAttribute('d', 'M8 5.5v13a1 1 0 0 0 1.54.84l10-6.5a1 1 0 0 0 0-1.68l-10-6.5A1 1 0 0 0 8 5.5z');
+  playPath.setAttribute('fill', 'currentColor');
+  playSvg.append(playPath);
+  const playLabel = document.createElement('span');
+  playLabel.textContent = 'Play';
+  play.append(playSvg, playLabel);
+  play.addEventListener('click', () => ctx.navigate(`#/player/${encodeURIComponent(item.id)}`));
+
+  const more = document.createElement('button');
+  more.type = 'button';
+  more.className = 'sc-billinfo';
+  more.setAttribute('aria-label', `More info about ${item.title}`);
+  const infoSvg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  infoSvg.setAttribute('viewBox', '0 0 24 24');
+  infoSvg.setAttribute('fill', 'none');
+  infoSvg.setAttribute('stroke', 'currentColor');
+  infoSvg.setAttribute('stroke-width', '2');
+  infoSvg.setAttribute('stroke-linecap', 'round');
+  infoSvg.setAttribute('aria-hidden', 'true');
+  const infoCircle = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+  infoCircle.setAttribute('cx', '12');
+  infoCircle.setAttribute('cy', '12');
+  infoCircle.setAttribute('r', '9');
+  const infoStem = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+  infoStem.setAttribute('d', 'M12 11v5');
+  const infoDot = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+  infoDot.setAttribute('d', 'M12 8h.01');
+  infoSvg.append(infoCircle, infoStem, infoDot);
+  const infoLabel = document.createElement('span');
+  infoLabel.textContent = 'More Info';
+  more.append(infoSvg, infoLabel);
+  more.addEventListener('click', () => ctx.navigate(`#/detail/${encodeURIComponent(item.id)}`));
+
   actions.append(play, more);
 
   copy.append(mask, meta, actions);
@@ -272,7 +322,11 @@ export async function renderHome(ctx) {
     railEl.note = rail.note;
     rail.items.forEach((item, i) => {
       railEl.track.append(
-        makeCard(item, { land: rail.key === 'continue', rank: rail.key === 'top10' ? i + 1 : null }),
+        makeCard(item, {
+          land: rail.key === 'continue',
+          poster: rail.key === 'top10',
+          rank: rail.key === 'top10' ? i + 1 : null,
+        }),
       );
     });
     /* Wave 10: See all opens browse with the genre the row leads with. The

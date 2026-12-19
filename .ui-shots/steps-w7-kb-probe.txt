@@ -1,0 +1,50 @@
+wait:6000
+eval:(function(){var b=document.querySelector('.sc-profile');if(b){b.click();return 'clicked';}return 'none';})()
+wait:4500
+eval:(function(){var a=document.activeElement;var r=document.querySelector('.sc-focus-ring');return JSON.stringify({pre:a.tagName,ring:r?r.dataset.on:'none'});})()
+key:Tab
+eval:(function(){var a=document.activeElement;return JSON.stringify({t1:a.tagName+'.'+String(a.className).slice(0,20)});})()
+key:Tab
+eval:(function(){var a=document.activeElement;return JSON.stringify({t2:a.tagName+'.'+String(a.className).slice(0,20)});})()
+key:Tab
+eval:(function(){var a=document.activeElement;return JSON.stringify({t3:a.tagName+'.'+String(a.className).slice(0,20)});})()
+key:Tab
+eval:(function(){var a=document.activeElement;return JSON.stringify({t4:a.tagName+'.'+String(a.className).slice(0,20),profile:a.dataset?a.dataset.profile:''});})()
+key:Enter
+wait:3500
+eval:(function(){var a=document.activeElement;return JSON.stringify({home:a.tagName,hash:location.hash});})()
+key:Tab
+eval:(function(){var a=document.activeElement;return JSON.stringify({h1:a.tagName+'.'+String(a.className).slice(0,20)});})()
+key:Tab
+eval:(function(){var a=document.activeElement;return JSON.stringify({h2:a.tagName+'.'+String(a.className).slice(0,20)});})()
+key:Tab
+eval:(function(){var a=document.activeElement;return JSON.stringify({h3:a.tagName+'.'+String(a.className).slice(0,20)});})()
+key:Tab
+eval:(function(){var a=document.activeElement;return JSON.stringify({h4:a.tagName+'.'+String(a.className).slice(0,20)});})()
+key:Tab
+eval:(function(){var a=document.activeElement;return JSON.stringify({h5:a.tagName+'.'+String(a.className).slice(0,20)});})()
+key:Tab
+eval:(function(){var a=document.activeElement;return JSON.stringify({h6:a.tagName+'.'+String(a.className).slice(0,20)});})()
+key:Tab
+eval:(function(){var a=document.activeElement;return JSON.stringify({h7:a.tagName+'.'+String(a.className).slice(0,20)});})()
+key:Tab
+eval:(function(){var a=document.activeElement;return JSON.stringify({h8:a.tagName+'.'+String(a.className).slice(0,20)});})()
+eval:(function(){location.hash='#/detail/t07';return 'probe jump';})()
+wait:2200
+eval:(function(){return JSON.stringify({hash:location.hash,act:document.activeElement.tagName});})()
+key:Tab
+eval:(function(){var a=document.activeElement;return JSON.stringify({d1:a.tagName+'.'+String(a.className).slice(0,20)});})()
+key:Tab
+eval:(function(){var a=document.activeElement;return JSON.stringify({d2:a.tagName+'.'+String(a.className).slice(0,20)});})()
+key:Tab
+eval:(function(){var a=document.activeElement;return JSON.stringify({d3:a.tagName+'.'+String(a.className).slice(0,20)});})()
+key:Tab
+eval:(function(){var a=document.activeElement;return JSON.stringify({d4:a.tagName+'.'+String(a.className).slice(0,20)});})()
+key:Tab
+eval:(function(){var a=document.activeElement;return JSON.stringify({d5:a.tagName+'.'+String(a.className).slice(0,20)});})()
+key:Tab
+eval:(function(){var a=document.activeElement;return JSON.stringify({d6:a.tagName+'.'+String(a.className).slice(0,20)});})()
+key:Tab
+eval:(function(){var a=document.activeElement;return JSON.stringify({d7:a.tagName+'.'+String(a.className).slice(0,20)});})()
+key:Tab
+eval:(function(){var a=document.activeElement;return JSON.stringify({d8:a.tagName+'.'+String(a.className).slice(0,20)});})()

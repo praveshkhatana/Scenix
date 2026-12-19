@@ -67,8 +67,12 @@ export async function renderBrowse(ctx, params) {
     const card = document.createElement('sc-card');
     card.dataset.id = it.id;
     card.posterSpec = it.posterSpec;
-    if (it.poster) card.art = it.poster;
-    if (it.posterFallback) card.artFallback = it.posterFallback;
+    /* Wave 17 (Netflix layout): the grid card is a 16:9 box now, so it rides
+       the backdrop still when the title has one; a portrait poster would be
+       stretched to fill. The fallback chain still walks real -> seed -> light. */
+    if (it.backdrop) card.art = it.backdrop;
+    else if (it.poster) card.art = it.poster;
+    card.artFallback = it.backdropFallback || it.posterFallback || null;
     card.meta = `${it.year} · ${it.durationMin}m`;
     const star = makeSaveToggle(it, (saved) => {
       ctx.toast(saved ? 'Saved to My list' : `Removed from ${LIST_NAME}`, it.title, 'neutral');

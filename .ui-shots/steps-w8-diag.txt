@@ -1,0 +1,8 @@
+﻿wait:4000
+eval:(()=>{const g=document.querySelector('.sc-profile'); if(g){g.click();} return 1})()
+wait:600
+eval:window.location.hash = '#/player/t01'
+wait:1200
+eval:window.location.hash = '#/search'
+wait:1200
+eval:document.querySelector('.sc-main').textContent.replace(/\s+/g,' ').slice(0,160)

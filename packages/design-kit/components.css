@@ -24,6 +24,11 @@ sc-card {
   -webkit-tap-highlight-color: transparent;
   touch-action: manipulation;
 }
+/* Wave 17 (Netflix layout): the shelf box is 16:9 landscape, not a poster.
+   The Top-10 row opts back into the portrait poster with data-shape='poster' -
+   the big rank numeral reads on a portrait, never on a letterbox. */
+sc-card[data-shape='poster'] { inline-size: var(--card-poster-w, calc(200px * var(--s))); }
+sc-card[data-shape='poster'] .sc-card__art { aspect-ratio: 2 / 3; }
 sc-card:focus { outline: none; } /* the ring manager draws the focus */
 
 /* Landscape stills for rows that ask for them (the continue-watching rail);
@@ -32,7 +37,7 @@ sc-card[data-shape='land'] { inline-size: var(--card-land-w); }
 
 .sc-card__art {
   position: relative;
-  aspect-ratio: 2 / 3;
+  aspect-ratio: 16 / 9;
   inline-size: 100%;
   border-radius: var(--r-card);
   overflow: hidden;
@@ -91,16 +96,80 @@ sc-card[data-shape='land'] .sc-card__art { aspect-ratio: 16 / 9; }
 .sc-card__progress {
   position: absolute;
   inset: auto 0 0 0;
-  height: calc(4px * var(--s));
-  background: rgba(0, 0, 0, .55);
+  height: calc(5px * var(--s));
+  background: var(--track);
   z-index: 3;
 }
 .sc-card__progress i {
   display: block;
   height: 100%;
-  background: var(--brand);
+  background: var(--accent);
   border-radius: 0 calc(2px * var(--s)) calc(2px * var(--s)) 0;
 }
+
+/* Wave 17 (Netflix layout): the hover overlay lives INSIDE the art - a bottom
+   scrim carrying the match line, the meta line, and one play button. It paints
+   only on fine pointers (the touch tier has no hover); the caption below the
+   art keeps the title for every tier. The overlay is the last child of the art
+   node, so the morph capture that migrates the art carries it along - the
+   caption title it duplicates is overridden in shell.css for the morph slot. */
+.sc-card__overlay {
+  position: absolute;
+  inset: auto 0 0 0;
+  display: flex;
+  align-items: center;
+  gap: calc(10px * var(--s));
+  padding: calc(26px * var(--s)) calc(12px * var(--s)) calc(10px * var(--s));
+  background: linear-gradient(to top, rgba(0, 0, 0, .82) 0%, rgba(0, 0, 0, .45) 55%, transparent 100%);
+  opacity: 0;
+  transition: opacity var(--motion-fast) linear;
+  pointer-events: none;
+  z-index: 4;
+}
+@media (hover: hover) and (pointer: fine) {
+  sc-card:hover .sc-card__overlay,
+  sc-card:focus-visible .sc-card__overlay {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+.sc-card__overlay[hidden] { display: none; }
+.sc-card__overlay-match {
+  font-size: var(--t-badge);
+  font-weight: 700;
+  color: var(--match);
+  white-space: nowrap;
+}
+.sc-card__overlay-match[hidden] { display: none; }
+.sc-card__overlay-meta {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--t-badge);
+  color: var(--ink2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sc-card__overlay-meta[hidden] { display: none; }
+.sc-card__overlay-play {
+  display: grid;
+  place-items: center;
+  inline-size: calc(30px * var(--s));
+  block-size: calc(30px * var(--s));
+  flex: 0 0 auto;
+  border: 1px solid rgba(255, 255, 255, .5);
+  border-radius: 50%;
+  background: rgba(0, 0, 0, .5);
+  color: #ffffff;
+  cursor: pointer;
+  padding: 0;
+}
+.sc-card__overlay-play svg {
+  inline-size: calc(14px * var(--s));
+  block-size: calc(14px * var(--s));
+  margin-left: calc(2px * var(--s)); /* optical centring of the triangle */
+}
+.sc-card__overlay-play:hover { background: rgba(255, 255, 255, .92); color: var(--bg); border-color: transparent; }
 
 .sc-card__rank {
   position: absolute;
@@ -166,6 +235,48 @@ sc-rail {
   font-size: var(--t-meta);
   color: var(--ink3);
 }
+/* Wave 17 (Netflix layout): the row frame holds the track and the two edge
+   arrows. The arrows are dark circles that fade in on hover and sit half over
+   the first/last card; the phone tier keeps them (they are tap targets), just
+   smaller. Hidden at the ends by the component's scroll listener. */
+.sc-rail__frame {
+  position: relative;
+}
+.sc-rail__arrow {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 6;
+  display: grid;
+  place-items: center;
+  inline-size: var(--rail-arrow, calc(40px * var(--s)));
+  block-size: var(--rail-arrow, calc(40px * var(--s)));
+  border: none;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, .6);
+  color: #ffffff;
+  cursor: pointer;
+  padding: 0;
+  opacity: 0;
+  transition: opacity var(--motion-fast) linear, background-color var(--motion-fast) linear;
+}
+.sc-rail__frame:hover .sc-rail__arrow,
+.sc-rail__arrow:focus-visible {
+  opacity: 1;
+}
+.sc-rail__arrow:hover { background: rgba(0, 0, 0, .82); }
+.sc-rail__arrow[hidden] { display: none; }
+.sc-rail__arrow svg {
+  inline-size: calc(20px * var(--s));
+  block-size: calc(20px * var(--s));
+}
+.sc-rail__arrow--prev { left: calc(var(--gutter) * -.12 - var(--rail-arrow, calc(40px * var(--s))) / 2 + 6px); }
+.sc-rail__arrow--next { right: calc(var(--gutter) * -.12 - var(--rail-arrow, calc(40px * var(--s))) / 2 + 6px); }
+@media (hover: none) {
+  /* touch tiers get the arrows always visible, smaller */
+  .sc-rail__arrow { opacity: 1; inline-size: calc(32px * var(--s)); block-size: calc(32px * var(--s)); }
+}
+
 .sc-rail__track {
   display: flex;
   gap: var(--gap);

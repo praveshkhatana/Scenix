@@ -1,0 +1,18 @@
+wait:6000
+key:Tab
+key:Tab
+key:Tab
+key:Tab
+key:Space
+wait:3500
+eval:(function(){return JSON.stringify({hash:location.hash});})()
+key:Tab
+key:Tab
+key:Tab
+eval:(function(){var a=document.activeElement;return JSON.stringify({focus:a.tagName+'.'+String(a.className).slice(0,24),href:a.href||''});})()
+key:Enter
+wait:1500
+eval:(function(){return JSON.stringify({afterEnterHash:location.hash});})()
+key:Space
+wait:1500
+eval:(function(){return JSON.stringify({afterSpaceHash:location.hash});})()

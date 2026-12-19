@@ -1,0 +1,13 @@
+wait:6000
+eval:(function(){var a=document.activeElement;return JSON.stringify({pre:a.tagName,gate:!!document.querySelector('.sc-gate')});})()
+key:Tab
+eval:(function(){var a=document.activeElement;return JSON.stringify({g1:a.tagName+'.'+String(a.className).slice(0,24)});})()
+key:Tab
+eval:(function(){var a=document.activeElement;return JSON.stringify({g2:a.tagName+'.'+String(a.className).slice(0,24)});})()
+key:Tab
+eval:(function(){var a=document.activeElement;return JSON.stringify({g3:a.tagName+'.'+String(a.className).slice(0,24)});})()
+key:Tab
+eval:(function(){var a=document.activeElement;return JSON.stringify({g4:a.tagName+'.'+String(a.className).slice(0,24),profile:a.dataset?a.dataset.profile:''});})()
+key:Enter
+wait:3500
+eval:(function(){var a=document.activeElement;return JSON.stringify({afterEnter:a.tagName,hash:location.hash,gate:!!document.querySelector('.sc-gate')});})()

@@ -26,3 +26,9 @@ hub/media/
 
 # design-system capture scratch (goldens are committed; the transient shots are not)
 design-system/.captures/
+
+# scratch: headless proof runs leave these behind
+.audit-shots/
+.proof/
+.tmp-errprofile/
+.ws-profile/

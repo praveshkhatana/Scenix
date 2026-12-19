@@ -269,6 +269,45 @@ export async function renderDetail(ctx, params) {
 
   side.append(factsPanel, streamsPanel);
   cols.append(main, side);
+
+  /* Wave 17 (Netflix layout): "More like this" closes the page. The row is
+     the shelf's own library minus this title, led by shared genres; an empty
+     shelf hides the row instead of painting an empty frame. */
+  let likeItems = [];
+  try {
+    const lib = await ctx.source.getCatalog({ profileId: ctx.profile ? ctx.profile.id : null });
+    const pool = [];
+    for (const r of lib.rails) {
+      for (const it of r.items) {
+        if (it.id !== item.id && !pool.some((x) => x.id === it.id)) pool.push(it);
+      }
+    }
+    const mine = new Set(item.genres || []);
+    likeItems = pool
+      .map((it) => ({ it, shared: (it.genres || []).filter((g) => mine.has(g)).length }))
+      .sort((a, b) => b.shared - a.shared)
+      .slice(0, 12)
+      .map((x) => x.it);
+  } catch {
+    likeItems = [];
+  }
+  if (likeItems.length) {
+    const like = document.createElement('sc-rail');
+    like.className = 'sc-detail__like';
+    like.heading = 'More like this';
+    for (const it of likeItems) {
+      const card = document.createElement('sc-card');
+      card.dataset.id = it.id;
+      card.posterSpec = it.posterSpec;
+      if (it.backdrop) card.art = it.backdrop;
+      else if (it.poster) card.art = it.poster;
+      card.artFallback = it.backdropFallback || it.posterFallback || null;
+      if (typeof it.match === 'number') card.match = it.match;
+      like.track.append(card);
+    }
+    root.append(like);
+  }
+
   if (extraLine) {
     const line = document.createElement('p');
     line.className = 'sc-source-line';

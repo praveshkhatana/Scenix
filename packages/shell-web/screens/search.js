@@ -86,8 +86,11 @@ export async function renderSearch(ctx) {
         const card = document.createElement('sc-card');
         card.dataset.id = item.id;
         card.posterSpec = item.posterSpec;
-        if (item.poster) card.art = item.poster;
-        if (item.posterFallback) card.artFallback = item.posterFallback;
+        /* Wave 17 (Netflix layout): 16:9 grid - backdrop still first, portrait
+           poster only as the degrade. */
+        if (item.backdrop) card.art = item.backdrop;
+        else if (item.poster) card.art = item.poster;
+        card.artFallback = item.backdropFallback || item.posterFallback || null;
         const mparts = [];
         if (item.year) mparts.push(String(item.year));
         if (item.durationMin) mparts.push(`${item.durationMin}m`);

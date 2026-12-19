@@ -52,8 +52,11 @@ export async function renderMyList(ctx) {
     const card = document.createElement('sc-card');
     card.dataset.id = it.id;
     card.posterSpec = it.posterSpec;
-    if (it.poster) card.art = it.poster;
-    if (it.posterFallback) card.artFallback = it.posterFallback;
+    /* Wave 17 (Netflix layout): the grid card is a 16:9 box now - backdrop
+       still first, portrait poster only as the degrade. */
+    if (it.backdrop) card.art = it.backdrop;
+    else if (it.poster) card.art = it.poster;
+    card.artFallback = it.backdropFallback || it.posterFallback || null;
     card.meta = `${it.year} · ${it.durationMin}m`;
     const star = makeSaveToggle(it, (saved) => {
       ctx.toast(saved ? 'Saved to My list' : `Removed from ${LIST_NAME}`, it.title, 'neutral');

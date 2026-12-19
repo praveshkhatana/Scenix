@@ -134,6 +134,8 @@ function parseHash() {
    the caret rides inside the profile chip. */
 const ICON_PATHS = {
   home: 'M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z',
+  bell: 'M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9M13.7 21a2 2 0 0 1-3.4 0',
+  play: 'M8 5.5v13a1 1 0 0 0 1.54.84l10-6.5a1 1 0 0 0 0-1.68l-10-6.5A1 1 0 0 0 8 5.5z',
   search: 'M18 11a7 7 0 1 1-14 0 7 7 0 0 1 14 0zM16.2 16.2 21 21',
   gear: 'M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z',
   caret: 'M6 9l6 6 6-6',
@@ -178,12 +180,13 @@ function buildNav(ctx) {
   brand.append(mark, word);
   brand.addEventListener('click', () => ctx.navigate('#/home'));
 
-  /* Brief section 3: pill nav - Home with its label, Search as the icon
-     button. The whole pill is post-profile only: before the gate there is no
-     shelf to search and nothing to highlight, so the chrome is the brand
-     alone in the bar. */
+  /* Wave 17 (Netflix layout): the links are plain text buttons in a row,
+     left of centre - no pill container, no icons on the links. The active
+     link is the brightest ink; the rest stay dimmed. The row is post-profile
+     only: before the gate there is no shelf to search and nothing to
+     highlight, so the chrome is the brand alone in the bar. */
   const pill = document.createElement('nav');
-  pill.className = 'sc-nav__pill';
+  pill.className = 'sc-nav__links';
   pill.setAttribute('aria-label', 'Primary');
   pill.hidden = true;
 
@@ -192,11 +195,11 @@ function buildNav(ctx) {
   home.href = '#/home';
   const homeLabel = document.createElement('span');
   homeLabel.textContent = 'Home';
-  home.append(navIcon('home'), homeLabel);
+  home.append(homeLabel);
 
-  /* Wave 10: browse and my list join the pill with drawn icons and labels.
-     On the phone tier the two labels retire to icon-only, like search
-     already does; the links themselves stay on both tiers. */
+  /* Wave 10: browse and my list join the row with labels. On the phone tier
+     the two labels retire to icon-only, like search already does; the links
+     themselves stay on both tiers. */
   const browse = document.createElement('a');
   browse.className = 'sc-nav__link sc-nav__link--auto';
   browse.href = '#/browse';
@@ -205,7 +208,11 @@ function buildNav(ctx) {
   const browseLabel = document.createElement('span');
   browseLabel.className = 'sc-nav__link-label';
   browseLabel.textContent = 'Browse';
-  browse.append(navIcon('browse'), browseLabel);
+  const browseIcon = navIcon('browse');
+  // SVG elements expose className as a read-only SVGAnimatedString; the class
+  // list is the one writable surface.
+  browseIcon.setAttribute('class', 'sc-nav__link-icon');
+  browse.append(browseIcon, browseLabel);
 
   const mylist = document.createElement('a');
   mylist.className = 'sc-nav__link sc-nav__link--auto';
@@ -215,10 +222,12 @@ function buildNav(ctx) {
   const mylistLabel = document.createElement('span');
   mylistLabel.className = 'sc-nav__link-label';
   mylistLabel.textContent = 'My list';
-  mylist.append(navIcon('star'), mylistLabel);
+  const mylistIcon = navIcon('star');
+  mylistIcon.setAttribute('class', 'sc-nav__link-icon');
+  mylist.append(mylistIcon, mylistLabel);
 
   const search = document.createElement('a');
-  search.className = 'sc-nav__link sc-nav__link--icon';
+  search.className = 'sc-nav__link sc-nav__link--icon sc-nav__link--searchrow';
   search.href = '#/search';
   search.setAttribute('aria-label', 'Search');
   search.title = 'Search';
@@ -232,9 +241,29 @@ function buildNav(ctx) {
   badge.className = 'sc-hub-badge';
   badge.hidden = true;
 
-  /* Right cluster: profile chip + gear, visible only after a profile is
-     selected (brief section 3). The chip returns to the gate; the gear opens
-     settings. Both carry drawn icons, no glyph stand-ins. */
+  /* Wave 17 (Netflix layout): the right cluster is the search icon, the
+     notifications bell, and the profile avatar with a caret. The gear rides
+     beside the avatar (settings stays one tap away). All post-profile. */
+  const searchIcon = document.createElement('button');
+  searchIcon.type = 'button';
+  searchIcon.className = 'sc-nav__icon sc-nav__icon--search';
+  searchIcon.hidden = true;
+  searchIcon.setAttribute('aria-label', 'Search');
+  searchIcon.title = 'Search';
+  searchIcon.append(navIcon('search'));
+  searchIcon.addEventListener('click', () => ctx.navigate('#/search'));
+
+  const bell = document.createElement('button');
+  bell.type = 'button';
+  bell.className = 'sc-nav__icon sc-nav__icon--bell';
+  bell.hidden = true;
+  bell.setAttribute('aria-label', 'Notifications');
+  bell.title = 'Notifications';
+  bell.append(navIcon('bell'));
+  bell.addEventListener('click', () => {
+    ctx.toast('Notifications', 'No new notifications on this profile.', 'neutral');
+  });
+
   const chip = document.createElement('button');
   chip.type = 'button';
   chip.className = 'sc-nav__chip';
@@ -262,7 +291,7 @@ function buildNav(ctx) {
 
   const right = document.createElement('div');
   right.className = 'sc-nav__right';
-  right.append(badge, chip, gear);
+  right.append(badge, searchIcon, bell, chip, gear);
 
   nav.append(brand, pill, right);
   return nav;
@@ -272,11 +301,15 @@ function buildNav(ctx) {
    profile is chosen; the gate leaves the brand alone in the bar. */
 function syncNav(ctx, nav) {
   const has = !!ctx.profile;
-  const pill = nav.querySelector('.sc-nav__pill');
+  const links = nav.querySelector('.sc-nav__links');
   const chip = nav.querySelector('.sc-nav__chip');
-  const gear = nav.querySelector('.sc-nav__icon');
-  if (pill) pill.hidden = !has;
+  const gear = nav.querySelector('.sc-nav__icon:not(.sc-nav__icon--search):not(.sc-nav__icon--bell)');
+  const searchIcon = nav.querySelector('.sc-nav__icon--search');
+  const bell = nav.querySelector('.sc-nav__icon--bell');
+  if (links) links.hidden = !has;
   if (gear) gear.hidden = !has;
+  if (searchIcon) searchIcon.hidden = !has;
+  if (bell) bell.hidden = !has;
   if (!chip) return;
   chip.hidden = !has;
   if (!has) return;
@@ -363,11 +396,60 @@ async function boot() {
   };
   ctx.search = debounce((q) => source.search(q), 240);
 
-  const root = document.getElementById('sc-root');
+  /* ==========================================================================
+   Wave 17 (Netflix layout): the page footer. Netflix closes the shelf with a
+   quiet link grid and a small brand line; this shell carries the same shape -
+   no filler links that go nowhere, every entry routes to a real screen. The
+   footer sits under the scroll well, so it only shows on screens that end the
+   page (home, detail); a route flags el.__scFootHidden to keep it away.
+   ========================================================================== */
+function buildFooter(ctx) {
+  const foot = document.createElement('footer');
+  foot.className = 'sc-footer';
+
+  const brand = document.createElement('button');
+  brand.type = 'button';
+  brand.className = 'sc-footer__brand';
+  brand.setAttribute('aria-label', 'Scenix home');
+  brand.append(document.createElement('sc-brand'));
+  const word = document.createElement('span');
+  word.className = 'sc-footer__word';
+  word.textContent = 'SCENIX';
+  brand.append(word);
+  brand.addEventListener('click', () => ctx.navigate('#/home'));
+
+  const links = document.createElement('nav');
+  links.className = 'sc-footer__links';
+  links.setAttribute('aria-label', 'Footer');
+  const go = (label, hash) => {
+    const a = document.createElement('button');
+    a.type = 'button';
+    a.className = 'sc-footer__link';
+    a.textContent = label;
+    a.addEventListener('click', () => ctx.navigate(hash));
+    return a;
+  };
+  links.append(
+    go('Home', '#/home'),
+    go('Browse', '#/browse'),
+    go('My list', '#/mylist'),
+    go('Settings', '#/settings'),
+  );
+
+  const line = document.createElement('p');
+  line.className = 'sc-footer__line';
+  line.textContent = '\u00a9 2026 Scenix. One household, one shelf.';
+
+  foot.append(brand, links, line);
+  return foot;
+}
+
+const root = document.getElementById('sc-root');
   const nav = buildNav(ctx);
+  const footer = root.querySelector('footer.sc-footer');
   const main = document.createElement('main');
   main.className = 'sc-main';
-  root.append(nav, main);
+  root.append(nav, main, buildFooter(ctx));
 
   /* One delegated activation path: any sc-card anywhere routes to detail and
      arms the focal morph before the route change kills in-flight timelines. */
@@ -376,6 +458,16 @@ async function boot() {
     if (!card || !card.dataset.id) return;
     motion.captureMorph(card);
     ctx.navigate(`#/detail/${encodeURIComponent(card.dataset.id)}`);
+  });
+
+  /* Wave 17 (Netflix layout): the card's hover-overlay Play button dispatches
+     "sc-play" instead - it routes straight to the player and never arms the
+     morph (the frame, not the card, is what the viewer asked for). The button
+     stops propagation, so the card's own sc-activate never fires beside it. */
+  root.addEventListener('sc-play', (e) => {
+    const card = e.target && e.target.closest ? e.target.closest('sc-card') : null;
+    if (!card || !card.dataset.id) return;
+    ctx.navigate(`#/player/${encodeURIComponent(card.dataset.id)}`);
   });
 
   let renderSeq = 0;
@@ -401,10 +493,16 @@ async function boot() {
       el = errorScreen(err);
     }
     if (seq !== renderSeq) return; /* a newer route won the race */
+    /* The profile gate owns the whole page: no footer under a sign-in wall. */
+    if (route.name === 'home' && !ctx.profile) el.__scFootHidden = true;
 
     const prev = main.firstElementChild;
     if (prev && typeof prev.__scCleanup === 'function') prev.__scCleanup();
     main.replaceChildren(el);
+    /* The footer lives under the well, not inside it: a shelf owns the scroll
+       well alone, so a screen render can never clobber the page furniture. */
+    if (el.__scFootHidden) footer.hidden = true;
+    else footer.hidden = false;
     /* A new screen starts at its top: carrying the previous scroll depth into
        new content opens mid-page, mid-sentence. */
     main.scrollTop = 0;
@@ -451,6 +549,16 @@ async function boot() {
     resizeTimer = setTimeout(applyScale, 80);
   });
   applyScale();
+
+  /* Wave 17 (Netflix layout): the bar starts transparent over the hero art
+     and fades to solid once the page scrolls - the one scroll behaviour the
+     Netflix bar owns. The well is .sc-main (the one vertical scroller). */
+  const syncNavSolid = () => {
+    const solid = main.scrollTop > 24;
+    nav.classList.toggle('sc-nav--solid', solid);
+  };
+  main.addEventListener('scroll', syncNavSolid, { passive: true });
+  syncNavSolid();
 
   await theme.apply(DEFAULT_PACK).catch((err) => console.warn('[shell] default pack failed:', err));
 

@@ -1,0 +1,12 @@
+wait:9000
+eval:(function(){var b=document.querySelector('.sc-profile');if(b){b.click();return 'clicked '+b.dataset.profile;}return 'none';})()
+wait:2000
+eval:(function(){location.hash='#/player/imdb%3Att27730178';return 'hash';})()
+wait:30000
+eval:(function(){var v=document.querySelector('video');var s=localStorage.getItem('scenix.progress');return JSON.stringify({ct:v?Math.round(v.currentTime):null,saved:s});})()
+eval:(function(){location.reload();return 'reload';})()
+wait:14000
+eval:(function(){location.hash='#/player/imdb%3Att27730178';return 'hash2';})()
+wait:32000
+eval:(function(){var v=document.querySelector('video');var p=document.querySelector('.sc-player');var m=p?p.innerText.match(/Picking up[^\n]*/):null;return JSON.stringify({ct:v?Math.round(v.currentTime):null,rs:v?v.readyState:null,line:m?m[0]:'none',saved:localStorage.getItem('scenix.progress')});})()
+shot:D:/projects/Scenix-v2/.ui-shots/r127-v2-w14-resume-desktop.png

@@ -1,0 +1,9 @@
+wait:12000
+eval:(function(){var b=document.querySelector('.sc-profile');if(b){b.click();return 'clicked '+b.dataset.profile;}return 'none';})()
+wait:2000
+eval:(function(){location.hash='#/player/imdb%3Att27730178';return 'hash';})()
+wait:30000
+click:js:[195,422]
+wait:1200
+eval:(function(){var v=document.querySelector('video');var vr=v.getBoundingClientRect();var c=document.querySelector('.sc-player');var bars=c?c.querySelectorAll('button'):[];var top=1e9;for(var i=0;i<bars.length;i++){var r=bars[i].getBoundingClientRect();if(r.top>vr.bottom&&r.top<top)top=Math.round(r.top);}return JSON.stringify({vw:Math.round(vr.width),vh:Math.round(vr.height),ratio:v.videoWidth+'/'+v.videoHeight,expectH:Math.round(vr.width*(v.videoHeight/v.videoWidth)),controlsTop:top,vp:{w:innerWidth,h:innerHeight}});})()
+shot:D:/projects/Scenix-v2/.ui-shots/r127-v2-w14-stage-phone.png
