@@ -72,6 +72,27 @@ const br = await launchBrowser({
   tag: 'webshot',
 });
 const send = br.send;
+// A launch-time network lie belongs before the boot sleep, not as a step: probes that must watch the very
+// first module graph arrive (a cold profile under a weak connection) cannot see past the post-boot steps
+// otherwise. The same helper serves the per-run `throttle:` step further down.
+const applyThrottle = async (kbps, lat) => {
+  await send('Network.enable');
+  await send('Network.emulateNetworkConditions', {
+    offline: false,
+    latency: lat || 0,
+    downloadThroughput: Math.max(1, Math.round((kbps * 1024) / 8)),
+    uploadThroughput: Math.max(1, Math.round((kbps * 1024) / 32)),
+    connectionType: 'cellular4g',
+  });
+};
+{
+  const thr = opt('throttle', null);
+  if (thr && thr !== 'off') {
+    const [kbps, lat] = thr.split(',').map(Number);
+    await applyThrottle(kbps, lat || 0);
+    console.log('launch-throttled to', kbps + 'kbps,', (lat || 0) + 'ms latency');
+  }
+}
 await sleep(Number(opt('boot', 4000))); // let the hub answer on its own schedule before any step reads state
 
 for (const step of steps) {
@@ -95,14 +116,7 @@ for (const step of steps) {
       console.log('throttle off');
     } else {
       const [kbps, lat] = arg.split(',').map(Number);
-      await send('Network.enable');
-      await send('Network.emulateNetworkConditions', {
-        offline: false,
-        latency: lat || 0,
-        downloadThroughput: Math.max(1, Math.round((kbps * 1024) / 8)),
-        uploadThroughput: Math.max(1, Math.round((kbps * 1024) / 32)),
-        connectionType: 'cellular4g',
-      });
+      await applyThrottle(kbps, lat || 0);
       console.log('throttled to', kbps + 'kbps,', (lat || 0) + 'ms latency');
     }
   } else if (kind === 'eval') {
