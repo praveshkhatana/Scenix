@@ -1628,11 +1628,16 @@ body.kids .card.foc { box-shadow: 0 0 0 var(--ring-w) var(--focus-ring), 0 0 0 c
 .avatar-manage .nm { white-space: normal; overflow: visible; text-overflow: clip; line-height: 1.12; }
 
 /* First run: the hub answers, but nothing is installed to fill a shelf. This is a setup page, not an error,
-   and it puts the remote on the fix instead of leaving a black rectangle under the nav. */
+   and it puts the remote on the fix instead of leaving a black rectangle under the nav.
+   Measured at a 1406 px desktop viewport the capped column parked against the left gutter and left more than
+   half the screen empty - an unfinished-looking page for the household's very first impression. Auto margins
+   centre the column the way the profile gate and the fatal-error surfaces already centre theirs; where the
+   box already fills its container (the phone tier) the margins resolve to zero and nothing moves. */
 .firstrun {
   display: grid; justify-items: start; gap: calc(22px * var(--s));
   padding: calc(130px * var(--s)) var(--gutter) calc(120px * var(--s));
   max-width: calc(1020px * var(--s));
+  margin-inline: auto;
 }
 .firstrun .kicker {
   display: flex; align-items: center; gap: calc(10px * var(--s));
