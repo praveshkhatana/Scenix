@@ -11,10 +11,20 @@
  * Every --step runs in order after load; `wait:` sleeps, `eval:` runs JS in the page, `shot:` saves a
  * PNG of the current frame, `text:` prints an element's textContent for assertions without screenshots,
  * and `size:` re-measures the viewport mid-run so one playback session can audit many widths.
- * `throttle:<kbps>,<latencyMs>` (or `throttle:off`) then lies about the network at the CDP layer -
- * throughput and latency reach every media fetch the way a weak real connection would, while the UI keeps
- * running so whatever stall card appears is the one a viewer actually gets.
- * `--stepfile <path>` reads the same steps from a file, one per line, blank and #-comment lines skipped:
+  * `throttle:<kbps>,<latencyMs>` (or `throttle:off`) then lies about the network at the CDP layer -
+  * throughput and latency reach every media fetch the way a weak real connection would, while the UI keeps
+  * running so whatever stall card appears is the one a viewer actually gets.
+ * Two starvation regimes exist and probes must name which one they are in, because the numbers differ by
+ * an order of magnitude. Regime A, conditions on BEFORE the module graph lands (`--throttle` with
+ * `--boot 0`, or a `throttle:` step before any nav): the deep import chain itself trickles, screens/player.js
+ * can start its download only after the whole boot chain ahead of it (measured: start at t=43s under
+ * 60kbps/300ms), and the play wait cover counts up for tens of seconds - honest, and that is its job.
+ * Regime B, conditions applied AFTER warm modules are resident (default boot sleep, then a `throttle:` step,
+ * then nav): the home-to-play mount takes ~200ms even at 200kbps/150ms (probe20 transition timeline), and
+ * the trickle shows up later as video stalls the player owns. A "controls lag" seen only in regime A is the
+ * waterfall plus the stepfile's own waits, not a mount defect; measure with a 200ms DOM-transition poll
+ * before believing any gap.
+  * `--stepfile <path>` reads the same steps from a file, one per line, blank and #-comment lines skipped:
  * quoting a long JS body through the shell loses quotes no escape survives, and this path never touches it.
   * `--touch` turns the run into a phone: mobile device metrics, touch events, and coarse/no-hover media
   * features, so the touch layout passes that gate on (pointer: coarse) actually execute.
