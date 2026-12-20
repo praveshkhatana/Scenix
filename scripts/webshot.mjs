@@ -63,21 +63,19 @@ const pointXY = (arg) => {
   return nums.length === 2 && nums.every((n) => Number.isFinite(n)) ? nums : null;
 };
 const portFlag = argv.indexOf('--port');
-const br = await launchBrowser({
-  url, width: W, height: H,
-  touch: TOUCH,
-  reduced: argv.includes('--reduced'),
-  port: portFlag >= 0 && argv[portFlag + 1] ? Number(argv[portFlag + 1]) : null,
-  profileDir: process.env.WEBSHOT_PROFILE || null,
-  tag: 'webshot',
-});
-const send = br.send;
-// A launch-time network lie belongs before the boot sleep, not as a step: probes that must watch the very
-// first module graph arrive (a cold profile under a weak connection) cannot see past the post-boot steps
-// otherwise. The same helper serves the per-run `throttle:` step further down.
-const applyThrottle = async (kbps, lat) => {
-  await send('Network.enable');
-  await send('Network.emulateNetworkConditions', {
+// One applier for every throttle path: the launch flag below and the per-run `throttle:` step both call it,
+// so the two can never drift into different condition shapes. It takes the raw send because the launch-flag
+// invocation happens inside launchBrowser's preNavigate hook, before this module has a handle of its own.
+const applyThrottle = async (snd, kbps, lat) => {
+  await snd('Network.enable');
+  // kbps null means "undo": unlimited throughputs clear the lie entirely, one shape for every caller.
+  const off = kbps === null;
+  await snd('Network.emulateNetworkConditions', off ? {
+    offline: false,
+    latency: 0,
+    downloadThroughput: -1,
+    uploadThroughput: -1,
+  } : {
     offline: false,
     latency: lat || 0,
     downloadThroughput: Math.max(1, Math.round((kbps * 1024) / 8)),
@@ -85,14 +83,35 @@ const applyThrottle = async (kbps, lat) => {
     connectionType: 'cellular4g',
   });
 };
-{
-  const thr = opt('throttle', null);
-  if (thr && thr !== 'off') {
-    const [kbps, lat] = thr.split(',').map(Number);
-    await applyThrottle(kbps, lat || 0);
-    console.log('launch-throttled to', kbps + 'kbps,', (lat || 0) + 'ms latency');
-  }
-}
+// A launch-time network lie must precede the FIRST request, not merely the boot sleep: cdp-browser spawns on
+// about:blank and navigates only after this hook, so conditions applied here starve the initial document
+// graph itself - the cold-profile-under-a-weak-connection probe this flag exists for finally sees real bytes
+// trickling in instead of an already-warm cache. The old spawn-arg URL requested everything pre-CDP.
+const launchThr = (() => {
+  // Accept both spellings: `--throttle 60,300` and the colon form `--throttle:60,300`. opt() only sees the
+  // spaced one, and every probe on this box was written in the colon form - silently reading null once turned
+  // into a week of blaming CDP for resetting conditions across commits when the flag had simply never parsed.
+  const colon = argv.filter((a) => a.startsWith('--throttle:')).pop() || '';
+  const thr = colon ? colon.slice('--throttle:'.length) : opt('throttle', null);
+  if (!thr || thr === 'off') return null;
+  const [kbps, lat] = thr.split(',').map(Number);
+  return { kbps, lat: lat || 0 };
+})();
+const br = await launchBrowser({
+  url, width: W, height: H,
+  touch: TOUCH,
+  reduced: argv.includes('--reduced'),
+  port: portFlag >= 0 && argv[portFlag + 1] ? Number(argv[portFlag + 1]) : null,
+  profileDir: process.env.WEBSHOT_PROFILE || null,
+  tag: 'webshot',
+  preNavigate: launchThr
+    ? async (snd) => {
+        await applyThrottle(snd, launchThr.kbps, launchThr.lat);
+        console.log('launch-throttled to', launchThr.kbps + 'kbps,', launchThr.lat + 'ms latency, before first request');
+      }
+    : undefined,
+});
+const send = br.send;
 await sleep(Number(opt('boot', 4000))); // let the hub answer on its own schedule before any step reads state
 
 for (const step of steps) {
@@ -111,12 +130,11 @@ for (const step of steps) {
     // network stack, so segment fetches starve exactly as they would on a weak connection, while the page
     // itself keeps painting - the card a viewer gets is the card measured here.
     if (arg === 'off') {
-      await send('Network.enable');
-      await send('Network.emulateNetworkConditions', { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
+      await applyThrottle(send, null, 0);
       console.log('throttle off');
     } else {
       const [kbps, lat] = arg.split(',').map(Number);
-      await applyThrottle(kbps, lat || 0);
+      await applyThrottle(send, kbps, lat || 0);
       console.log('throttled to', kbps + 'kbps,', (lat || 0) + 'ms latency');
     }
   } else if (kind === 'eval') {

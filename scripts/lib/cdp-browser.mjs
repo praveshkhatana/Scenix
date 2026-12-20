@@ -12,6 +12,12 @@
  * Zero dependencies: the machine ships Edge/Chrome and Node ships a WebSocket client, so a real DevTools
  * session needs no packages. Deliberately minimal - it hands back the raw CDP `send` plus a throwing
  * `evaluate`, and leaves every domain-specific behaviour (steps, throttling, assertions) to the callers.
+ *
+ * Navigation is ordered, not raced: the browser spawns on about:blank, the caller gets one optional
+ * `preNavigate` hook between socket connect and the first request, and only then does this module navigate
+ * to `url`. A URL handed to the spawn args would win that race by design - the initial document graph is
+ * requested before any CDP command can land - and every network condition set afterwards would arrive too
+ * late to starve it. Callers that need a cold graph under emulated conditions now set them in the hook.
  */
 import { spawn } from 'node:child_process';
 import { mkdtempSync } from 'node:fs';
@@ -48,6 +54,8 @@ const newProfileDir = (tag) => mkdtempSync(join(tmpdir(), tag + '-profile-'));
  * @param {number|null} [o.port]    pin a debug port; omit for a random ephemeral one
  * @param {string|null} [o.profileDir] reuse a profile dir; omit for a fresh throwaway one
  * @param {string} [o.tag]          prefix for the throwaway profile dir name (keeps temp dirs self-describing)
+ * @param {function(send:(m:string,p?:object)=>Promise<object>):Promise<void>} [o.preNavigate]
+ *   invoked with the raw send once the socket is up and emulation is on, strictly before the first request
  * @returns {Promise<{port:number,profileDir:string,child:object,ws:WebSocket,
  *   send:(m:string,p?:object)=>Promise<object>,
  *   evaluate:(expr:string)=>Promise<any>,
@@ -60,7 +68,6 @@ export async function launchBrowser(o) {
     '--headless=new', '--disable-gpu', '--hide-scrollbars',
     `--remote-debugging-port=${port}`, `--window-size=${o.width},${o.height}`,
     '--no-first-run', '--no-default-browser-check', '--user-data-dir=' + profileDir,
-    o.url,
   ], { stdio: 'ignore' });
 
   let page = null;
@@ -115,6 +122,11 @@ export async function launchBrowser(o) {
     // lie to a media query, so it travels through CDP the same way the touch block sends pointer/hover.
     await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
   }
+
+  // The whole point of the ordering: anything the caller wants true for the FIRST request (network lies,
+  // extra emulation) is applied here, while the target still sits on about:blank and nothing has been sent.
+  if (o.preNavigate) await o.preNavigate(send);
+  await send('Page.navigate', { url: o.url });
 
   // Evaluate an expression in the page and unwrap the result. Throws on a page-side exception so a broken
   // probe is loud rather than a quiet null (callers that want the error as data use `send` directly).
