@@ -26,6 +26,7 @@ import { wireStrip } from '/ui/js/strips.js';
 import { forgetGallerySession, initImmichIdle } from '/ui/js/immich.js';
 import { DESTINATIONS, initRail, railHideDestination, railSetActive,
   railSetSections, railSetVisible } from '/ui/js/nav-rail.js';
+import { PLAY_WAIT_MS, createPlayWaitCover } from '/ui/js/play-wait.js';
 
 /* Screens are plugins too: the route table is the only place that knows a screen exists. */
 const SCREENS = {
@@ -297,6 +298,18 @@ window.addEventListener('hashchange', () => {
   mount(r, false);
 });
 
+/* ------------------------------------------------------------------ play-route wait cover */
+/* The cover's whole logic lives in js/play-wait.js (and its behaviour is pinned by
+ * hub/test/play-wait.mjs); the router only owns WHEN it appears: mount() arms a timer per play render
+ * and every exit path retires what the winning render no longer needs. */
+const playCover = createPlayWaitCover({
+  el,
+  stage: () => stage(),
+  markWatching: () => document.body.classList.add('watching'),
+  getNav: () => nav,
+  setRailVisible: railSetVisible,
+});
+
 async function mount(route, _pushed) {
   if (route.name === 'play' && route.query) {
     const season = Number(route.query.get('season')) || 0;
@@ -309,9 +322,15 @@ async function mount(route, _pushed) {
     }
   }
   const token = ++renderToken;
+  // The cover waits for the threshold before touching the stage: a render that wins the race inside
+  // PLAY_WAIT_MS is the healthy hand-over and must not flash a spinner it did not need.
+  let settled = false;
+  const waitTimer = route.name === 'play'
+    ? setTimeout(() => { if (!settled && token === renderToken) playCover.install(token); }, PLAY_WAIT_MS)
+    : null;
   if (mounted && mounted.__beforeLeave) {
     await mounted.__beforeLeave();
-    if (token !== renderToken) return;
+    if (token !== renderToken) { settled = true; clearTimeout(waitTimer); playCover.retire(renderToken, false); return; }
   }
   closeModals();
   focus.resetScopes();
@@ -335,7 +354,13 @@ async function mount(route, _pushed) {
       el('div', { class: 'bb-btns', style: 'padding: 0 var(--gutter)' },
         el('button', { class: 'btn white big', type: 'button', onclick: () => navigate('home') }, 'Home')));
   }
-  if (token !== renderToken || !node) return;         // a newer route already won
+  settled = true;
+  clearTimeout(waitTimer);
+  if (token !== renderToken || !node) {               // a newer route already won
+    playCover.retire(renderToken, false);
+    return;
+  }
+  playCover.retire(token, true);
 
   // Write down where the viewer stood on the outgoing screen before it goes away under us.
   captureReturn();

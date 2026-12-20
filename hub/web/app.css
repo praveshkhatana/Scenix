@@ -925,6 +925,24 @@ body.native-live, html.native-live { background: transparent; }
 .ply-center .small { font-size: var(--t-sub); color: var(--ink2); max-width: calc(900px * var(--s)); }
 .ply-center .btns { display: flex; gap: calc(16px * var(--s)); justify-content: center; margin-top: calc(20px * var(--s)); }
 
+/* The router's wait cover for the player route (installed from app.js mount()). It wears the immersive
+   chrome already — watching class, bar and rail stood down — so when the real screen lands underneath it,
+   the first frame of the player is the only transition the viewer sees. The counted sentence is the same
+   honesty rule the player status follows: a wait that grows visible numbers stops feeling like a hang. */
+.ply-wait {
+  position: absolute; inset: 0; z-index: 40; display: grid; place-content: center;
+  text-align: center; background: radial-gradient(60% 60% at 50% 45%, rgba(0, 0, 0, .5), rgba(0, 0, 0, .85)), var(--bg);
+  transition: opacity 160ms ease;
+}
+.ply-wait.ply-wait-out { opacity: 0; }
+.ply-wait-row { display: flex; align-items: center; justify-content: center; gap: calc(12px * var(--s)); }
+.ply-wait-spin {
+  width: calc(22px * var(--s)); height: calc(22px * var(--s)); border-radius: 50%;
+  border: calc(3px * var(--s)) solid rgba(255, 255, 255, .25); border-top-color: #fff;
+  animation: spin 900ms linear infinite; flex: none;
+}
+.ply-wait-line { font-size: var(--t-sub); color: var(--ink2); }
+
 /* Option panels opened from the control bar (CC, audio, quality, speed). */
 .panel {
   position: absolute; z-index: 8; width: var(--panel-w);
