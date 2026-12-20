@@ -362,6 +362,13 @@ class Copy {
     // Referer from the old origin is a bot fingerprint there, not a courtesy.
     if (!via) headers.Referer = u.protocol + '//' + u.host + '/';
     const req = lib.get(u, { headers, agent: false, timeout: 120000 }, (got) => {
+      // A seek may have replaced this request while its headers were in flight. Drain the stale response
+      // without letting it overwrite the replacement reader's state.
+      if (this.req !== req) {
+        got.on('error', () => {});
+        got.resume();
+        return;
+      }
       // build 96 loop: where this read began, so its settled bytes become a rate the ledger can judge.
       this.readFrom = at;
       const cr = got.headers && got.headers['content-range'];
@@ -432,8 +439,9 @@ class Copy {
           'status=' + (got.statusCode || 200));
       }
       this.newWindow();
-      got.on('data', (b) => this.append(b));
+      got.on('data', (b) => { if (this.up === got) this.append(b); });
       got.on('end', () => {
+        if (this.up !== got) return;
         // build 96 loop: a closed read reports what it delivered; an empty one reports nothing, which is
         // exactly the fact the ledger needs about a crawling host.
         repRecord(this.url, !!this.everBytes, Math.max(0, this.pos - (this.readFrom || 0)), this.openedAt);
@@ -467,10 +475,11 @@ class Copy {
         this.closeReader();
         this.wake();
       });
-      got.on('error', () => { this.closeReader(); this.wake(); });
+      got.on('error', () => { if (this.up === got) { this.closeReader(); this.wake(); } });
       got.on('close', () => { if (this.up === got) { this.up = null; this.closeReader(); this.wake(); } });
     });
     req.on('timeout', () => {
+      if (this.req !== req) return;
       this.error = 'engine read timeout';
       log('READAHEAD TIMEOUT', this.tag(), 'range=' + at + '-', 'url=' + this.url,
         'no response headers within 120000ms');
@@ -478,6 +487,7 @@ class Copy {
       req.destroy();
     });
     req.on('error', (e) => {
+      if (this.req !== req) return;
       const first = !this.error;
       if (!this.error) this.error = e.message || 'engine read failed';
       // Every other terminal state in this class reports itself; a socket that died quietly left the picker
