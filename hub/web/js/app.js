@@ -9,7 +9,7 @@
  *     settings page to draw the home page, and a route whose module fails must not take the page down.
  */
 
-import { api, apiBase, setApiBase } from '/ui/js/api.js';
+import { api, setApiBase } from '/ui/js/api.js';
 import { hubBuild, buildLabel } from '/ui/js/build.js';
 import { el, byId, clear, layer, toast, prefersReducedMotion } from '/ui/js/dom.js';
 import * as focus from '/ui/js/focus.js';
@@ -27,6 +27,7 @@ import { forgetGallerySession, initImmichIdle } from '/ui/js/immich.js';
 import { DESTINATIONS, initRail, railHideDestination, railSetActive,
   railSetSections, railSetVisible } from '/ui/js/nav-rail.js';
 import { PLAY_WAIT_MS, createPlayWaitCover } from '/ui/js/play-wait.js';
+import { hubFailureSentence } from '/ui/js/hub-failure.js';
 
 /* Screens are plugins too: the route table is the only place that knows a screen exists. */
 const SCREENS = {
@@ -1354,7 +1355,10 @@ async function boot() {
     state.loadMyList();
   } catch (e) {
     console.error('[scenix] hub unreachable', e);
-    bootNote(`The hub at ${apiBase()} is not answering. ${String(e && e.message || e)}`, true);
+    // One owner for the sentence: a timeout means our timer fired mid-flight (the link may be the slow
+    // part), a refused socket means the base address is wrong or down. Composing "is not answering" on top
+    // of either blamed a silent hub twice; hubFailureSentence says which fact actually happened.
+    bootNote(hubFailureSentence(e), true);
     return;
   }
 

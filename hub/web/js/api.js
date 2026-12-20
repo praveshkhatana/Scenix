@@ -12,6 +12,8 @@
 
 const LS_KEY = 'scenix.api';
 
+import { timeoutSentence, unreachableSentence } from '/ui/js/hub-failure.js';
+
 function clean(v) { return String(v || '').trim().replace(/\/+$/, ''); }
 
 function initialBase() {
@@ -121,9 +123,12 @@ async function request(path, { method = 'GET', body, timeout = 12000, headers = 
     });
   } catch (e) {
     clearTimeout(timer);
-    throw new ApiError(e.name === 'AbortError'
-      ? `The hub did not answer within ${Math.round(timeout / 1000)}s`
-      : `Cannot reach the hub at ${apiBase()}`, 0, null);
+    // Two different facts wear one AbortError/TypeError split: our own timer firing mid-flight (waitedMs
+    // records how long we waited, so any screen can say so honestly) versus a socket that never opened.
+    const timedOut = e && e.name === 'AbortError';
+    const err = new ApiError(timedOut ? timeoutSentence(timeout) : unreachableSentence(apiBase()), 0, null);
+    if (timedOut) err.waitedMs = timeout;
+    throw err;
   }
   clearTimeout(timer);
   let json = null;
@@ -169,6 +174,8 @@ export const api = {
   search: (q, profile) => request(`/app/v1/search?q=${encodeURIComponent(q)}&profile=${encodeURIComponent(profile)}`, { timeout: 8000 }),
   // Name completion while typing: the hub answers a title prefix from its own tile cache, so the
   // suggestion lands while the finger is still on the key. The same profile rules gate the names.
+  // (The old 14 s play timeout below was under the hub's worst case, so working requests got aborted and
+  // blamed on the hub; the failure sentence owner in hub-failure.js now says whose slowness it was.)
   suggest: (q, profile) => request(`/app/v1/search/suggest?q=${encodeURIComponent(q)}&profile=${encodeURIComponent(profile)}`, { timeout: 5000 }),
   meta: (identity, profile) => request(`/app/v1/meta/${encodeURIComponent(identity)}${profile ? `?profile=${encodeURIComponent(profile)}` : ''}`, { timeout: 8000 }),
   trailer: (identity, profile) => request(`/app/v1/trailer/${encodeURIComponent(identity)}?profile=${encodeURIComponent(profile)}`, { timeout: 8000 }),
