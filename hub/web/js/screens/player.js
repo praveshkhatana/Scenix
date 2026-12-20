@@ -2317,8 +2317,13 @@ export function screen(ctx, identity) {
            the viewer's wish about the film, and the tap that walked the card out IS user activation - so
            re-arm playback under it instead of leaving a paused element behind an honest-looking overlay
            (which the first-frame watch above would then correctly call silence). A viewer who truly wants
-           nothing here pauses one second later and means it. */
-        if (walkout && !player.ended && !player.state().frameReady) {
+         nothing here pauses one second later and means it. */
+        /* Round 124: the gate asks "is a picture already moving?", and frameReady cannot answer it -
+           it is readyState >= 2 (engine :886), true from loadedmetadata onward even over a film that
+           sat paused at zero with never one frame shown. Gating on it made this re-arm dead code on
+           every browser that fetched metadata, so walking the card out dismissed it and left the
+           paused element behind. `playing` is the truth the comment always meant. */
+        if (walkout && !player.ended && !player.state().playing) {
           player.play();
           setPlayIcon();
         }
