@@ -96,6 +96,9 @@ export async function launchBrowser(o) {
     // features because CSS gates whole passes on (pointer: coarse) and (hover: none) - JS alone cannot lie
     // to a media query. No setEmitTouchEventsForMouse: under headless --disable-gpu the mouse-to-touch
     // conversion waits on a frame that never arrives and deadlocks the run.
+    // Measured on this box: headless Chrome also refuses a window narrower than roughly 518 inner px from
+    // --window-size alone (a 390 request arrived as innerWidth 518), so this override is the only path to a
+    // true phone viewport; without it every "phone" verification would silently run at desktop width.
     await send('Emulation.setDeviceMetricsOverride', { width: o.width, height: o.height, deviceScaleFactor: 1, mobile: true });
     await send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
     await send('Emulation.setEmulatedMedia', {

@@ -55,6 +55,13 @@ const steps = argv.filter((_, i) => i > 0 && argv[i - 1] === '--step').filter(Bo
 // over one socket (the old fixed default let a half-dead predecessor strand the next launch). Profile dir is
 // a fresh throwaway per run unless WEBSHOT_PROFILE pins one. Everything below still speaks raw CDP `send`.
 const TOUCH = argv.includes('--touch');
+// A mouse or click step takes "x,y" pixels or js:<expr> returning [x, y]; a CSS selector handed to either in
+// mistake parsed as NaN coordinates and dispatched real input events at NaN, which Chrome answered with
+// silence and a log line reading "clicked at NaN NaN". Reject the wrong shape instead of spending the gesture.
+const pointXY = (arg) => {
+  const nums = arg.split(',').map(Number);
+  return nums.length === 2 && nums.every((n) => Number.isFinite(n)) ? nums : null;
+};
 const portFlag = argv.indexOf('--port');
 const br = await launchBrowser({
   url, width: W, height: H,
@@ -130,7 +137,9 @@ for (const step of steps) {
       }
       [x, y] = v;
     } else {
-      [x, y] = arg.split(',').map(Number);
+      const pt = pointXY(arg);
+      if (!pt) { console.log('mouse needs x,y pixels or js:<expr>, got:', JSON.stringify(arg)); continue; }
+      [x, y] = pt;
     }
     await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
     console.log('moved to', Math.round(x), Math.round(y));
@@ -150,7 +159,9 @@ for (const step of steps) {
       }
       [x, y] = v;
     } else {
-      [x, y] = arg.split(',').map(Number);
+      const pt = pointXY(arg);
+      if (!pt) { console.log('click needs x,y pixels or js:<expr>, got:', JSON.stringify(arg)); continue; }
+      [x, y] = pt;
     }
     await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
     await send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', buttons: 1, clickCount: 1 });
