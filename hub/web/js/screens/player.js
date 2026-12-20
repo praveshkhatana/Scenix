@@ -1181,6 +1181,26 @@ export function screen(ctx, identity) {
     if (tone === 'wait') status.appendChild(el('i', { class: 'spin' }));
     status.appendChild(el('span', { text: txt }));
   }
+  /* Round 126: the counted wait and the event words are both true writers to this one line, and until
+     tonight neither yielded to the other - a heal spent over a silent copy spoke "asking the hub for it
+     again..." and the count overwrote it within a second, so a viewer watched a hung source climb to
+     150 seconds with no sign anything had tried to rescue it. One precedence rule ends the tie: a word
+     an event just spoke holds the line for as long as it takes to read it, then the count takes it back
+     (the count never stops climbing, so nothing is lost by yielding to it for six seconds). */
+  const NEWS_HOLD_MS = 6000;
+  let freshNews = null;
+  function announceNews(text, tone) {
+    freshNews = { text, tone: tone || 'wait', at: Date.now() };
+    setStatus(text, tone);
+  }
+  /* Both counted writers ask this one question before speaking, so neither can overwrite fresh news:
+     the status refresh below and the one-second watch interval are the two mouths of the count. */
+  function newsHolds() {
+    if (!freshNews) return false;
+    if (Date.now() - freshNews.at < NEWS_HOLD_MS) return true;
+    freshNews = null; // stale: the word has finished holding and the count takes the line back
+    return false;
+  }
 
   /** One honest line, refreshed whenever the hub or the backend says something new. */
   function refreshStatus(extra = {}) {
@@ -1203,6 +1223,9 @@ export function screen(ctx, identity) {
     const d = describePlayback(player, extra);
     // A refusal this loud outranks any wait: erasing it with a count would hide why the last copy died.
     if (d && d.tone === 'bad') return setStatus(d.text, 'wait');
+    // A freshly spoken event word (a heal, a re-ask) holds the line ahead of the count: the count was
+    // winning every half second and speaking over news the viewer had not had time to read yet.
+    if (newsHolds()) return setStatus(freshNews.text, freshNews.tone);
     // Before any other competing word: the count of a silent wait owns the pre-frame narrative. A rate
     // warning measured mid-silence says the same thing the count plus its alt-copy tail already says,
     // and letting it overwrite the count every half second makes the number jump around between words.
@@ -1957,6 +1980,11 @@ export function screen(ctx, identity) {
       // the count keeps ticking behind an open blocking card - or behind the tap dialog over a refused
       // autoplay - and tells the same news twice at two volumes.
       if (voiceBlocked || waitingForTap) return;
+      // Fresh event words (a heal spent, a re-ask started) hold both mouths of this count for their
+      // reading window. Round 126 measured the alternative: the one-hertz count spoke over every heal
+      // within a second, so a viewer watched a hung source climb past 150 seconds with no sign that
+      // anything had tried to rescue it.
+      if (newsHolds()) return;
       const text = prepareLineText(age);
       setStatus(prepareLineShort(age), 'wait');
       // The first-frame watch owns the centred panel while a picture has never arrived: it names the
@@ -2068,10 +2096,18 @@ export function screen(ctx, identity) {
     if (ffAsk) return;
     const alts = player.target && Array.isArray(player.target.alternatives)
       ? player.target.alternatives.length : 0;
-    if (alts <= 0) return; // nothing else to offer: a chip here would be a lie
-    ffAsk = chip('Choose another stream', true, () => {
-      setStatus('Looking for another copy...', 'wait');
-      player.giveUpOnCurrent().then(null, () => setStatus('No other copy would open', 'bad'));
+    /* Round 126: a chip used to need another copy to point at, and the whole public-domain shelf has
+       exactly one copy each - so a hung opening on those titles offered nothing at all past the count:
+       no heal word survived (see NEWS_HOLD_MS above), no button existed. The honest replacement for
+       "choose another stream" when no other stream exists is "ask this one again": retry() re-opens the
+       very address at the very point, which is the only move left that is not a lie. */
+    ffAsk = chip(alts > 0 ? 'Choose another stream' : 'Try this copy again', true, () => {
+      if (alts > 0) {
+        setStatus('Looking for another copy...', 'wait');
+        player.giveUpOnCurrent().then(null, () => setStatus('No other copy would open', 'bad'));
+      } else {
+        player.retry(); // its 'retrying' word rides the event and holds the line via announceNews
+      }
     });
     center.appendChild(ffAsk);
   }
@@ -2196,18 +2232,19 @@ export function screen(ctx, identity) {
   }));
   offs.push(player.on('retrying', () => {
     // A retry is still the loading screen, not a black picture: keep the title mark and the bar.
-    setStatus('Asking for this copy again...', 'wait');
+    announceNews('Asking for this copy again...', 'wait');
     showLoading('Asking for this copy again…', 58);
   }));
   // Self-heal, in order: the playhead froze, we asked the hub for this same copy at this same point, and if
   // that brought it back the note disappears on its own. Only a second freeze interrupts anyone.
   offs.push(player.on('healing', (d) => {
     stallTally.heal += 1;
-    setStatus(
+    announceNews(
       `This copy stopped at ${clock(Math.max(0, Number(d && d.positionMs) || 0))} - asking the hub for it again...`, 'wait');
   }));
   // If the copy came back on its own while the question was still on screen, the question is moot.
   offs.push(player.on('healed', () => {
+    freshNews = null;             // the resolution landed: the count may take the line back at once
     closeStuckDialog();           // goes down the way "Keep watching" does, answering the hub too
     center.hidden = true;
     asking = false;
@@ -2500,6 +2537,16 @@ export function screen(ctx, identity) {
       closeStuckDialog();               // the close callback answers the stay: keepWatching and the resets
     });
     buttons.push(stay);
+    /* Round 126: with no other copy there is exactly one honest move left - ask this one again. The card
+       already admits "asking the hub for it again did not start it up", so offering the ask as a button
+       turns the dead end into a choice the viewer can repeat. retry() re-opens the same address at the
+       same point; its event word holds the status line through NEWS_HOLD_MS like every other remedy. */
+    if (!alt) {
+      buttons.push(chip('Ask the hub again', false, () => {
+        closeStuckDialog();               // answers the stay first, then the ask rides in behind it
+        player.retry();
+      }));
+    }
     box.appendChild(el('div', { class: 'btns' }, ...buttons));
     voiceBlocked = true;
     stuckDialog = ctx.mountModal(box, () => {
@@ -2513,6 +2560,10 @@ export function screen(ctx, identity) {
       if (stuckAnswer !== 'hop') player.keepWatching();
       stuckAnswer = null;
       refreshStatus();
+      /* The first-frame chip lives in the centre this card empties, and the mount guard keeps it from
+         coming back on its own. If the opening is still silent when the card closes, hand the chip back:
+         the viewer's way back must not die together with the dialog that covered it. */
+      if (ffAsk && !ffAsk.isConnected && firstFrameSilent(player.state())) center.appendChild(ffAsk);
       // Whatever dismissed the card, the ring lands back on the transport instead of nowhere.
       if (chromeVisible()) focus.focusDefault(btnPlay);
     });
