@@ -16,30 +16,17 @@
  * running so whatever stall card appears is the one a viewer actually gets.
  * `--stepfile <path>` reads the same steps from a file, one per line, blank and #-comment lines skipped:
  * quoting a long JS body through the shell loses quotes no escape survives, and this path never touches it.
- * `--touch` turns the run into a phone: mobile device metrics, touch events, and coarse/no-hover media
- * features, so the touch layout passes that gate on (pointer: coarse) actually execute.
- */
-import { spawn } from 'node:child_process';
-import { writeFileSync, existsSync, readFileSync, mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+  * `--touch` turns the run into a phone: mobile device metrics, touch events, and coarse/no-hover media
+  * features, so the touch layout passes that gate on (pointer: coarse) actually execute.
+  * The DevTools debug port defaults to a random ephemeral one per launch (pin with `--port`) so back-to-back
+  * or concurrent runs never collide; `--reduced` emulates prefers-reduced-motion: reduce.
+  */
+import { writeFileSync, readFileSync } from 'node:fs';
+import { launchBrowser, sleep } from './lib/cdp-browser.mjs';
 
-// Fresh profile per run: a force-killed browser leaves Singleton* locks in a shared profile dir and the
-// next launch never becomes debuggable ("no debuggable page appeared"). mkdtemp keeps every run isolated,
-// and localStorage never leaks a profile pick from one run into the next.
-const PROFILE = process.env.WEBSHOT_PROFILE || mkdtempSync(join(tmpdir(), 'webshot-profile-'));
-
-// Forward slashes throughout: Windows resolves them everywhere, and a string literal cannot lose a
-// separator to an invalid escape sequence on the way here.
-const EDGE_CANDIDATES = [
-  'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
-  'C:/Program Files/Microsoft/Edge/Application/msedge.exe',
-  process.env.BROWSER_BIN || '',
-].filter(Boolean);
-const CHROME_CANDIDATES = ['C:/Program Files/Google/Chrome/Application/chrome.exe'];
-// No existence gate: a wrong guess surfaces as a spawn error with the path in it, which is louder and
-// truer than a boolean we have already been fooled by once through two layers of shell escaping.
-const browser = process.env.BROWSER_BIN || EDGE_CANDIDATES[0];
+// Browser discovery, the throwaway profile dir, the random debug port, the spawn flags and the DevTools
+// WebSocket session all live in scripts/lib/cdp-browser.mjs now - the single source both this tool and
+// ui-smoke.mjs share, so a launch fix lands once instead of being re-forgotten here.
 
 const argv = process.argv.slice(2);
 const url = argv[0];
@@ -64,78 +51,21 @@ const steps = argv.filter((_, i) => i > 0 && argv[i - 1] === '--step').filter(Bo
     }
   }
 }
-const PORT = Number(opt('port', 9223));
+// Debug port is random per launch unless pinned with --port, so two invocations back-to-back never fight
+// over one socket (the old fixed default let a half-dead predecessor strand the next launch). Profile dir is
+// a fresh throwaway per run unless WEBSHOT_PROFILE pins one. Everything below still speaks raw CDP `send`.
 const TOUCH = argv.includes('--touch');
-
-const child = spawn(browser, [
-  '--headless=new', '--disable-gpu', '--hide-scrollbars',
-  `--remote-debugging-port=${PORT}`, `--window-size=${W},${H}`,
-  '--no-first-run', '--no-default-browser-check', '--user-data-dir=' + PROFILE,
-  url,
-], { stdio: 'ignore' });
-
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-
-async function target() {
-  for (let i = 0; i < 40; i++) {
-    try {
-      const res = await fetch(`http://127.0.0.1:${PORT}/json/list`);
-      const list = await res.json();
-      const page = list.find((t) => t.type === 'page' && t.webSocketDebuggerUrl);
-      if (page) return page;
-    } catch (e) { /* not up yet */ }
-    await sleep(500);
-  }
-  throw new Error('no debuggable page appeared');
-}
-
-const t = await target();
-const ws = new WebSocket(t.webSocketDebuggerUrl);
-await new Promise((res, rej) => { ws.onopen = res; ws.onerror = rej; });
-
-let id = 0;
-const pending = new Map();
-ws.onmessage = (ev) => {
-  const msg = JSON.parse(ev.data);
-  if (msg.id && pending.has(msg.id)) { pending.get(msg.id)(msg); pending.delete(msg.id); }
-};
-const send = (method, params = {}) => new Promise((res) => {
-  const mid = ++id;
-  pending.set(mid, res);
-  ws.send(JSON.stringify({ id: mid, method, params }));
+const portFlag = argv.indexOf('--port');
+const br = await launchBrowser({
+  url, width: W, height: H,
+  touch: TOUCH,
+  reduced: argv.includes('--reduced'),
+  port: portFlag >= 0 && argv[portFlag + 1] ? Number(argv[portFlag + 1]) : null,
+  profileDir: process.env.WEBSHOT_PROFILE || null,
+  tag: 'webshot',
 });
-
-await send('Page.enable');
-await send('Runtime.enable');
-if (TOUCH) {
-  // A phone run has to look like one at every layer the page reads: mobile layout metrics so vw units and
-  // the viewport meta behave, touch events so ontouchstart and tap handlers exist, and emulated media
-  // features because CSS gates whole passes on (pointer: coarse) and (hover: none) - JS alone cannot lie
-  // to a media query.
-  await send('Emulation.setDeviceMetricsOverride', { width: W, height: H, deviceScaleFactor: 1, mobile: true });
-  await send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
-  // No setEmitTouchEventsForMouse: with headless --disable-gpu the mouse-to-touch conversion waits on a
-  // frame that never arrives and a dispatched press deadlocks the whole run. Touch emulation alone already
-  // makes ontouchstart real, and the emulated media features below carry the CSS half of being a phone.
-  await send('Emulation.setEmulatedMedia', {
-    features: [
-      { name: 'pointer', value: 'coarse' },
-      { name: 'any-pointer', value: 'coarse' },
-      { name: 'hover', value: 'none' },
-      { name: 'any-hover', value: 'none' },
-    ],
-  });
-  console.log('touch emulation on:', W + 'x' + H);
-}
-
-if (argv.includes('--reduced')) {
-  // The reduced-motion frame has to be a real emulated media state: prefers-reduced-motion is a media
-  // feature that both the CSS gate and the motion module read, and page JS alone cannot lie to a
-  // media query. Send it through CDP the same way the touch block sends pointer/hover.
-  await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
-  console.log('reduced motion emulated');
-}
-await sleep(Number(opt('boot', 4000)));
+const send = br.send;
+await sleep(Number(opt('boot', 4000))); // let the hub answer on its own schedule before any step reads state
 
 for (const step of steps) {
   const kind = step.slice(0, step.indexOf(':'));
@@ -235,6 +165,5 @@ for (const step of steps) {
 const fin = await send('Page.captureScreenshot', { format: 'png' });
 if (fin.result && fin.result.data) { writeFileSync(OUT, Buffer.from(fin.result.data, 'base64')); console.log('saved', OUT); }
 else console.log('final shot failed:', JSON.stringify(fin.error || null));
-ws.close();
-child.kill();
+br.close();
 process.exit(0);

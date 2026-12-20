@@ -19,17 +19,10 @@
  * viewport. --break injects a deliberate overlap and asserts the detector flips to FAIL, proving the guard
  * fires rather than passing vacuously.
  */
-import { spawn } from 'node:child_process';
-import { mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { launchBrowser, sleep } from './lib/cdp-browser.mjs';
 
-const EDGE_CANDIDATES = [
-  'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
-  'C:/Program Files/Microsoft/Edge/Application/msedge.exe',
-  process.env.BROWSER_BIN || '',
-].filter(Boolean);
-const browser = process.env.BROWSER_BIN || EDGE_CANDIDATES[0];
+// Browser discovery, throwaway profile dirs, random debug ports, spawn flags and the DevTools WebSocket
+// session live in scripts/lib/cdp-browser.mjs - the single source webshot.mjs shares with this tool.
 
 const argv = process.argv.slice(2);
 const opt = (name, fallback) => {
@@ -40,16 +33,6 @@ const URL_BASE = opt('url', 'http://127.0.0.1:8788').replace(/\/$/, '');
 const FALLBACK_ID = opt('id', 'imdb:tt37803364');
 const BOOT = Number(opt('boot', 4000));
 const BREAK = argv.includes('--break');
-// Fresh isolated profile per run, exactly as webshot does: a shared dir leaves Singleton locks behind and
-// localStorage would leak a profile pick from a prior run into this one.
-// Every browser gets its OWN throwaway profile dir and a fresh debug port. Reusing one dir across the two
-// sequential tiers - or across two runs seconds apart - lets a half-dead predecessor hold the Singleton lock
-// or the port, and the next launch then never becomes debuggable ("no debuggable page appeared"). Per-launch
-// isolation removes that race outright.
-const newProfileDir = () => mkdtempSync(join(tmpdir(), 'uis-smoke-profile-'));
-const newPort = () => 9000 + Math.floor(Math.random() * 1500);
-
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // The in-page probe. Returns a plain object (returnByValue) describing whether the player chrome is healthy
 // at the current viewport: mounted, watching, how many controls are visibly laid out, the clock's box, and
@@ -120,57 +103,11 @@ async function pollUntil(evaluate, exprSource, opts = {}) {
   }
 }
 
-async function launch(W, H, touch) {
-  const port = newPort();
-  const userDataDir = newProfileDir();
-  const child = spawn(browser, [
-    '--headless=new', '--disable-gpu', '--hide-scrollbars',
-    `--remote-debugging-port=${port}`, `--window-size=${W},${H}`,
-    '--no-first-run', '--no-default-browser-check', '--user-data-dir=' + userDataDir,
-    URL_BASE + '/',
-  ], { stdio: 'ignore' });
-  let page = null;
-  for (let i = 0; i < 40 && !page; i++) {
-    try {
-      const list = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
-      page = list.find((t) => t.type === 'page' && t.webSocketDebuggerUrl);
-    } catch (e) { /* not up yet */ }
-    if (!page) await sleep(500);
-  }
-  if (!page) { child.kill(); throw new Error('no debuggable page appeared on port ' + port); }
-  const ws = new WebSocket(page.webSocketDebuggerUrl);
-  await new Promise((res, rej) => { ws.onopen = res; ws.onerror = rej; });
-  let id = 0;
-  const pending = new Map();
-  ws.onmessage = (ev) => {
-    const msg = JSON.parse(ev.data);
-    if (msg.id && pending.has(msg.id)) { pending.get(msg.id)(msg); pending.delete(msg.id); }
-  };
-  const send = (method, params = {}) => new Promise((res) => {
-    const mid = ++id;
-    pending.set(mid, res);
-    ws.send(JSON.stringify({ id: mid, method, params }));
-  });
-  await send('Page.enable');
-  await send('Runtime.enable');
-  if (touch) {
-    await send('Emulation.setDeviceMetricsOverride', { width: W, height: H, deviceScaleFactor: 1, mobile: true });
-    await send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
-    await send('Emulation.setEmulatedMedia', { features: [
-      { name: 'pointer', value: 'coarse' }, { name: 'any-pointer', value: 'coarse' },
-      { name: 'hover', value: 'none' }, { name: 'any-hover', value: 'none' },
-    ] });
-  }
-  const evaluate = async (expression) => {
-    const r = await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
-    if (r.exceptionDetails) {
-      const exc = (r.exceptionDetails.exception && r.exceptionDetails.exception.description) || r.exceptionDetails.text;
-      throw new Error('page threw: ' + exc);
-    }
-    return r.result && r.result.result ? r.result.result.value : undefined;
-  };
-  return { child, ws, send, evaluate, close() { try { ws.close(); } catch (e) {} child.kill(); } };
-}
+// Thin shim over the shared driver: this tool's contract per tier is a handle exposing evaluate()/close().
+// Each call gets its own throwaway profile dir and a random ephemeral debug port from the library.
+const launch = (W, H, touch) => launchBrowser({
+  url: URL_BASE + '/', width: W, height: H, touch, tag: 'uis-smoke',
+});
 
 // One viewport pass: gate -> player -> measure -> decide. Returns { ok, lines, m }.
 async function auditTier(tag, W, H, touch) {
