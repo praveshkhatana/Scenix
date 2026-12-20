@@ -1784,6 +1784,10 @@ export function screen(ctx, identity) {
   let askedAtPositionMs = 0;
   let stuckDialog = null;
   let startDialog = null;
+  /* The tap card carries its own counted wait while it is up: every other wait voice is muted for this
+     window on purpose, so the card cannot stay frozen over a starved source. */
+  let startNoteTimer = null;
+  let startNoteNode = null;
   /* Which hand closed the start card: its own Play button and the programmatic replacements set this true;
      the modal system's walk-out paths (scrim, Escape, Back) leave it false so the close callback can tell
      "answered" from "stood down". */
@@ -1876,6 +1880,9 @@ export function screen(ctx, identity) {
   let prepareWatch = null;
   let prepareAlts = 0;
   let prepareSeeders = null;
+  /* One owner for "when did this silence begin": every counted voice below stamps through here so the
+     chip, the centre panel and the tap card can never print two different ages for one wait. */
+  function stampPrepareClock() { prepareStartedAt = prepareStartedAt || Date.now(); }
   function prepareLineAge() {
     if (waitingForTap) return 0;
     const st = player.state();
@@ -1894,6 +1901,28 @@ export function screen(ctx, identity) {
       : (prepareAlts > 1 ? '. Another copy stands behind it in Quality.'
         : '. Some sources take a minute to answer.');
     return `Still buffering — ${age}s${share}${tail}`;
+  }
+  /* The tap dialog mutes every other wait voice on purpose, so during that window the card itself must
+     carry the count: a frozen "your browser wants one tap" over a starved source reads as a dead screen.
+     Same clock and same facts as the counted watch above, in opening voice instead of buffering voice. */
+  function startWaitLine(age) {
+    const share = prepareSeeders === 0 ? ', nobody has it right now'
+      : (prepareSeeders !== null ? `, ${prepareSeeders} sharing` : '');
+    const head = age < 3 ? `Opening ${spec.title || 'this film'}…` : `Still opening — ${age}s${share}`;
+    if (age < 20) return `${head}. Slow sources can take a minute.`;
+    return `${head}${prepareAlts > 1 ? '. Another copy stands behind it in Quality.' : '. Some sources take a minute to answer.'}`;
+  }
+  function paintStartNote() {
+    // Painting a detached node is the point: the first tick must land before the modal system attaches
+    // the card, or the opening second shows an empty line. Closing clears the node, so nothing stale paints.
+    if (!startNoteNode) return;
+    const age = Math.max(0, Math.round((Date.now() - prepareStartedAt) / 1000));
+    startNoteNode.textContent = startWaitLine(age);
+  }
+  function stopStartNote() {
+    if (startNoteTimer) clearInterval(startNoteTimer);
+    startNoteTimer = null;
+    startNoteNode = null;
   }
   // The centred panel and the top strip tell one story at two volumes; printing the same full sentence in
   // both made the most common wait state read as an echo. The centre keeps the patient whole sentence, the
@@ -1919,7 +1948,7 @@ export function screen(ctx, identity) {
     // One clock for every counted word on the screen. The first-frame watch may already have stamped an
     // earlier start when the silence began; re-stamping here would rewind the centre's sentence while the
     // chip counts forward from a later second, and two numbers for one wait read as a fault.
-    prepareStartedAt = prepareStartedAt || Date.now();
+    stampPrepareClock();
     prepareWatch = setInterval(() => {
       const age = prepareLineAge();
       if (age === 0) { stopPrepareWatch(); return; }
@@ -2052,7 +2081,7 @@ export function screen(ctx, identity) {
     const t0 = Date.now();
     // Whoever hears the silence first owns the clock: the counted words on the chip and in the centre must
     // never disagree about how long the viewer has waited.
-    prepareStartedAt = prepareStartedAt || t0;
+    stampPrepareClock();
     firstFrameWatch = setInterval(() => {
       const dbg = window.__ffdbg || (window.__ffdbg = {});
       dbg.ticks = (dbg.ticks || 0) + 1;
@@ -2265,7 +2294,17 @@ export function screen(ctx, identity) {
         setPlayIcon();
       });
       box.appendChild(start);
+      /* The counted wait lives inside the card while the card is up, and nowhere else: the watch chips
+         and the centre panel stay muted until this dialog stands down (see the waitingForTap gates). */
+      const note = el('p', { class: 'ply-start-note note', 'data-probe': 'start-wait' });
+      box.appendChild(note);
+      startNoteNode = note;
+      stampPrepareClock();
+      if (startNoteTimer) clearInterval(startNoteTimer);
+      startNoteTimer = setInterval(paintStartNote, 1000);
+      paintStartNote();
       startDialog = ctx.mountModal(box, () => {
+        stopStartNote();
         const walkout = !startCloseProgrammatic;
         startCloseProgrammatic = false;
         startDialog = null;
