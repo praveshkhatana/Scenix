@@ -476,7 +476,8 @@ class VideoBackend {
     this.everDecoded = false;
     this.audioSelection = target.remuxed ? null
       : target.audioTracks?.find((track) => track.id === opts.audio) || null;
-    // The hub knows how long the title is; a growing guess from the element is worse than that number.
+    // The hub's figure seeds this until the element measures the real one; state() then promotes the
+    // measurement for un-offset loads, so this seed is only ever the pre-metadata estimate.
     this.durationMs = Number(target.durationMs) || 0;
     this.baseMs = Number(target.ladder?.startMs ?? target.remux?.startMs) || 0;
     const at = Math.max(0, Number(opts.positionMs) || 0);
@@ -873,10 +874,17 @@ class VideoBackend {
       for (let i = 0; i < v.buffered.length; i++) buffered = Math.max(buffered, v.buffered.end(i));
     } catch (e) { /* ignore */ }
     const real = (sec) => Math.round((sec || 0) * 1000) + this.baseMs;
+    // Duration ownership, in authority order. For an un-offset load the element's MEASURED duration wins
+    // once metadata arrives: the catalogue stores runtime rounded to whole minutes (an "11 minute" film is
+    // carried as 660000ms while the file actually runs 678.23s), and every scrub, digit jump and End key
+    // multiplies a pixel ratio by that total - so a click on 70% of the bar landed at 68.1% of the film.
+    // The hub number stays the pre-metadata estimate, and stays authoritative for offset (remux start)
+    // loads, where the element's own timeline has no proven mapping onto absolute positions yet.
+    const measured = Number.isFinite(v.duration) && v.duration > 0 ? real(v.duration) : 0;
     const out = {
       positionMs: real(v.currentTime),
       bufferedMs: real(buffered), // an absolute title position, same as the native backend reports
-      durationMs: this.durationMs || (Number.isFinite(v.duration) && v.duration > 0 ? real(v.duration) : 0),
+      durationMs: (this.baseMs === 0 && measured) || this.durationMs || measured,
       playing: !v.paused && !v.ended,
       buffering: v.seeking || v.readyState < 2,
       frameReady: !v.seeking && v.readyState >= 2,
