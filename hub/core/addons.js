@@ -1289,13 +1289,15 @@ let reaping = false;
 async function reapUpstreamFailures() {
   if (reaping) return;
   reaping = true;
+  // The tick summary is emitted from finally, so its tallies must outlive the try body. Declaring them
+  // inside try left them out of scope there, throwing ReferenceError on every tick instead of reporting.
+  let cleared = 0;
+  let failedNow = 0;
+  let skipped = 0;
   try {
     const now = Date.now();
     let done = 0;
     let attempts = 0;
-    let cleared = 0;
-    let failedNow = 0;
-    let skipped = 0;
     for (const [id, row] of [...upstreamFailures]) {
       /* The batch caps ASKS, not clears: counted on clears alone a dark fleet stretched one tick past two
          minutes of six-second timeouts, and the tick summary arrived after the next tick had begun. */
@@ -3493,6 +3495,8 @@ async function discoverAddons({ query = '', limit = MAX_DISCOVER } = {}) {
 module.exports = {
   init, list, add, remove, setEnabled, byId, entries, tombstoned, markRemoved, resyncSeeds, seedAddons, clearCache,
   pendingFor, episodeAddress, forgetStreams, shelfReport,
+  // Exposed so a characterization test can pin the reaper's tick-summary scope (declared outside try).
+  reapUpstreamFailures,
   // Which sources are refusing us right now. The play path asks for this so a shelf that answers empty
   // can say "the source that carries this title is not answering" instead of implying the title has no
   // copies at all. A getter: the answer is a moment in time, not a value captured at import.
