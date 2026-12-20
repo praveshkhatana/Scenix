@@ -17,6 +17,7 @@ import { el, clear } from '/ui/js/dom.js';
 import { pageBack } from '/ui/js/components/page-back.js';
 import * as focus from '/ui/js/focus.js';
 import { api } from '/ui/js/api.js';
+import { hubFailureSentence } from '/ui/js/hub-failure.js';
 import { clock } from '/ui/js/format.js';
 
 const POLL_MS = 4000;
@@ -163,7 +164,10 @@ export function screen(ctx, arg) {
     } catch (e) {
       if (dead || !seat) return;
       failingPolls += 1;
-      say(`the hub stopped answering (${e.message}) — retrying, showing the last roster`);
+      // The failure sentence belongs to hub-failure.js: it knows whether our own timer fired mid-flight
+      // (a slow link, not a silent hub) or the hub never answered at all. This screen only adds what a
+      // party room does next, so the two clauses stay separate sentences instead of one blamed run-on.
+      say(`${hubFailureSentence(e)} Retrying, showing the last roster.`);
     }
   }
 
