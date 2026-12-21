@@ -395,7 +395,14 @@ function card(item, ctx, { art: artSrc, ratio, rank, progress, extra } = {}) {
     let pop = null;
     node.addEventListener('pointerenter', () => {
       if (pop) clearTimeout(pop);
-      pop = setTimeout(() => node.classList.add('hover-pop'), 320);
+      // The strip's payload rides along with the pop: a hovered tile must show the same synopsis and
+      // facts a focused one does, because "being looked at" is the contract quickActions fills against.
+      // A reveal alone would answer a mouse with three bare verbs and none of the reasons to care.
+      pop = setTimeout(() => {
+        const strip = node.querySelector('.exp');
+        if (strip && typeof strip.__fill === 'function') strip.__fill();
+        node.classList.add('hover-pop');
+      }, 320);
     });
     const drop = () => {
       if (pop) { clearTimeout(pop); pop = null; }
