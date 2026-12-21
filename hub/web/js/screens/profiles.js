@@ -241,6 +241,10 @@ export function screen(ctx) {
   focus.focusable(manage);
   grid.appendChild(manage);
 
+  // The gate asks its one question in words before the row answers it: a carousel of faces with no label
+  // makes a stranger guess what pressing one does. It rides above the row in the same centered column, so
+  // the leaving transition that fades the row already carries this too.
+  wrap.appendChild(el('h1', { class: 'pq', text: 'Who is watching?' }));
   wrap.appendChild(grid);
 
   // The gate is the one screen a stranger can reach without unlocking, so it never carries what a person

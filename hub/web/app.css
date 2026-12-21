@@ -997,6 +997,12 @@ body.native-live, html.native-live { background: transparent; }
   color: var(--brand); opacity: .45;
   transition: opacity 500ms cubic-bezier(.33, 0, .67, 1);
 }
+/* The gate's question sits in the centered column above the row, not over it: absolute positioning would
+   collide with the first card on short screens, and the row's slide must never carry the words sideways. */
+.pq {
+  position: relative; z-index: 5; margin: 0 0 calc(30px * var(--s));
+  font-size: var(--t-profile); font-weight: 700; letter-spacing: .01em; text-align: center; color: #fff;
+}
 .pfs {
   position: relative; z-index: 10; display: flex; align-items: center; justify-content: center;
   gap: calc(72px * var(--s));
