@@ -388,3 +388,26 @@ presentation layer gets rebuilt from scratch against dxbi source, section first.
   - New Recommended for You section: home.js builds a two-column grid shelf for every tier from the moodboard hub row (first non-continue rail as fallback) and CSS shows it only at handheld width because the desktop sheets order shelves as rails instead. The sheet ships empty skeleton cells; we fill them from real posters, same precedent as hero art.
   - The billboard chip string now answers per viewport from its single owner in home.js: TRENDING on handheld where sheet 05 prints it, Now streaming on desktop where sheet 02 prints it.
   - Rail heading casing (Continue watching vs the sheet Title Case) stays owned by the hub payload on the box side, not patched in the shell.
+- seek-from-mid honesty r165 -
+  - Probe truth: passthrough hub answers carry no start= param, so the old
+    wave-15.2 near-zero exemption swapped any aim under 30s onto a zero-based
+    seat - forward 10s at 00:00 reset the clock to 00:00 under a line
+    promising 00:10 (measured: hasStart false, currentTime 0).
+  - Fix owner-level: new aimAt() in player.js - position aims (nudge +/-10,
+    scrub input/change trailing timer) move the SEATED element first
+    (currentTime = target - offsetSec), verify the landing after 400ms, and
+    only a stream that refuses the local move falls back to reOpen(). An
+    unseated stream (readyState < 1) still goes straight to the hub walk.
+  - reOpen's offset blessing narrowed to position-only aims: needOffset =
+    at > 0 and no audio/sub/audioMix opts. Track re-swaps proceed without
+    start=; position swaps without it now refuse honestly instead of lying
+    about the seat (the old 30s threshold exempted exactly the lossy case).
+  - Dispose clears the aim verify timer with the rest of the screen state.
+  - Proof: r165-after-fwd.png (fwd at seated 00:07 lands 00:19, src untouched,
+    line 'Re-seated at 00:17.'); early-run probe showed the unseated fallback
+    refusing with the honest no-offset line; r165-negotiating.png and
+    r165-slow.png capture the cold-start narration under 60kbps throttle.
+  - Measured deviation logged, not fixed: mock tier (?hub=off / mock ids)
+    builds wave-8 chrome - no video/statusrail/titlecard/utils nodes at all
+    (probe: all 'missing'), so its phone view is the centred column, not the
+    sheet-B immersive frame. Unifying the two builders is the next parity step.

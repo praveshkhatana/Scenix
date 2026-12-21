@@ -843,10 +843,11 @@ async function wireHubPlayback(ctx, id, r, onTeardown) {
   const nudge = (delta) => {
     const d = span();
     if (d <= 0) return;
-    /* Wave 15: a nudge is an aim too - the hub re-opens the copy at the new
-       point instead of the bar writing a currentTime the stream refuses. */
+    /* Wave 16.3: a nudge joins every other position aim on aimAt - the seated
+       copy walks first, and only a stream that refuses the local move pays
+       for a hub re-open. Cold sources with nothing seated stay on the walk. */
     const to = Math.min(d, Math.max(0, mediaPos() + delta));
-    void reOpen(Math.round(to * 1000));
+    aimAt(Math.round(to * 1000));
   };
   r.backBtn.addEventListener('click', () => nudge(-10));
   r.fwdBtn.addEventListener('click', () => nudge(10));
@@ -917,10 +918,17 @@ async function wireHubPlayback(ctx, id, r, onTeardown) {
        swapping onto it would lie - a clock at 00:00 under a "Re-seated at
        53:34" line - while the throttled save clobbers the saved point with
        element-relative time. Refuse those and keep the copy already playing.
-       Near-zero aims (under a minute) are exempt: their offset is ~0 anyway. */
+       Wave 16.3 retired the near-zero exemption: a small aim loses real
+       seconds on a zero-based swap just like a big one does. */
     const freshUrl = ctx.hubSource.streamUrl(fresh);
     const freshHasOffset = /[?&]start=\d+/.test(freshUrl);
-    if (!freshHasOffset && at >= 30000) {
+    /* Wave 16.3: the offset blessing is about POSITION aims only. A track
+       re-open must swap even without start= - the URL changed for the audio
+       or sub pick, not for the seat. A position-only aim that comes back
+       without an offset would swap onto a zero-based seat and silently drop
+       the progress, so refuse those and keep the copy already playing. */
+    const needOffset = at > 0 && !opts.audio && !opts.sub && !opts.audioMix;
+    if (!freshHasOffset && needOffset) {
       r.statusText.textContent =
         `The hub re-opened but handed a seat without an offset - the current copy keeps playing at ${clock(Math.floor(mediaPos()))}.`;
       r.seat('Re-open refused - the seat did not move.');
@@ -964,6 +972,53 @@ async function wireHubPlayback(ctx, id, r, onTeardown) {
       ' - re-opened by the hub.'
     );
   }
+
+  /* Wave 16.3: position aims start on the seated copy itself. A passthrough
+     hub answer carries no start= param, and swapping onto it would throw the
+     seat away - a clock resetting to zero under a line promising the aim.
+     So try the element seek first: instant, no walk, and for as long as the
+     engine accepts it. Verify the move stuck; only a stream that refuses the
+     local seek pays for a hub re-open. Track aims (opts above) keep using
+     reOpen directly - they need the fresh URL whatever the seat does. */
+  let aimVerifyTimer = 0;
+  function aimAt(ms) {
+    const wantSec = ms / 1000;
+    const v = r.video;
+    if (v.readyState < 1 || !isFinite(v.duration) || v.duration <= 0) {
+      void reOpen(Math.round(ms)); /* nothing seated to move yet */
+      return;
+    }
+    reOpenGen++; /* a newer aim drops any in-flight walk with this one */
+    const wasPlaying = !v.paused;
+    const elWant = Math.max(0, Math.min(wantSec - offsetSec, v.duration));
+    v.currentTime = elWant; /* optimistic; the verify below checks the landing */
+    reseatMs = Math.round(ms);
+    reseatLineUntil = Date.now() + 60000;
+    paintPos();
+    paintSeekFill(r.seek);
+    r.seat(
+      `Seat: ${clock(Math.floor(reseatMs / 1000))}` +
+      (reseatLabel ? ` - Audio: ${reseatLabel}` : '') +
+      ' - moved on the seated copy.'
+    );
+    r.statusText.textContent =
+      `Aimed at ${clock(Math.floor(wantSec))} - the seated copy walks there.`;
+    clearTimeout(aimVerifyTimer);
+    aimVerifyTimer = setTimeout(() => {
+      aimVerifyTimer = 0;
+      if (Math.abs(v.currentTime - elWant) >= 2) {
+        r.statusText.textContent =
+          `The seated copy refused ${clock(Math.floor(wantSec))} - the hub re-opens the copy there.`;
+        void reOpen(Math.round(ms));
+        return;
+      }
+      if (wasPlaying && v.paused) {
+        try { v.play(); } catch { /* the policy holds it; play button stays */ }
+      }
+      r.statusText.textContent = lineFor();
+    }, 400);
+  }
+
   r.vol.addEventListener('input', () => {
     r.video.volume = Number(r.vol.value) / 100;
     r.seat(`Volume ${r.vol.value}%.`);
@@ -978,13 +1033,13 @@ async function wireHubPlayback(ctx, id, r, onTeardown) {
     pendingSeekMs = Math.round(t * 1000);
     r.posEl.textContent = clock(Math.floor(t));
     paintSeekFill(r.seek);
-    r.seat(`Aiming at ${clock(Math.floor(t))} - the hub re-opens the copy there.`);
+    r.seat(`Aiming at ${clock(Math.floor(t))} - the seated copy walks first.`);
     /* One pending re-open on a trailing timer; a newer drag supersedes the
        in-flight walk (the generation guard inside reOpen drops its answer). */
     clearTimeout(reOpenTimer);
     reOpenTimer = setTimeout(() => {
       reOpenTimer = 0;
-      void reOpen(pendingSeekMs);
+      aimAt(pendingSeekMs);
     }, 150);
   });
   r.seek.addEventListener('change', () => {
@@ -993,7 +1048,7 @@ async function wireHubPlayback(ctx, id, r, onTeardown) {
     clearTimeout(reOpenTimer);
     reOpenTimer = 0;
     if (reOpenBusy && lastIssuedMs === pendingSeekMs) return;
-    if (pendingSeekMs > 0) void reOpen(pendingSeekMs);
+    if (pendingSeekMs > 0) aimAt(pendingSeekMs);
   });
   const toggleFullscreen = () => {
     const on = r.root.dataset.fs === '1';
@@ -1074,6 +1129,7 @@ async function wireHubPlayback(ctx, id, r, onTeardown) {
     clearFirstFrameWatch();
     delete ctx.__firstFrameWatch; /* the test hook leaves with the screen */
     reOpenGen++; /* drop any in-flight re-open answer with the screen */
+    clearTimeout(aimVerifyTimer);
     window.removeEventListener('keydown', onKey, true);
     try { r.video.pause(); } catch { /* the copy never seated */ }
   });
