@@ -422,3 +422,55 @@ The ranked shelf itself starved: the hub rows are profile-scoped, so `top10` hon
 Rank numerals were near-invisible: .sc-card__rank sat at calc(var(--t-h1) * .62) with a bare white stroke, which at desktop --s ~ .65 rendered a ~35px outline that vanished into light poster art. design-kit/components.css now sets calc(var(--t-h1) * .95) with a dark text-shadow halo behind the stroke; computed size measures 54.25px desktop and reads ~60px on phone (--s .72), clearly deliberate in both proof shots.
 
 Logged-not-fixed: two consecutive webshot runs fell back to the mock home because the box /healthz answered inside a slow window (direct 2424ms against the 3000ms probe budget, 1177ms through the local proxy once warm). The existing single 6s re-probe recovers most windows; the margin stays thin. Probe timeout or a boot-time pre-probe is a candidate follow-up, deliberately untouched this round.
+- first-frame honesty r167 -
+  Telemetry behind it (sequential in-page /healthz fetches): 3002/abort, 3009/abort,
+  3007/abort, then 2073/200, 121/200, 14/200; a five-concurrent burst finished in 65ms
+  total. Cold-box healthz windows genuinely exceed the 3000ms probe budget, and
+  renderHome bare-awaited that probe, so a dead or slow hub held the whole first
+  paint for the full timeout.
+  Root fixes (owners: screens/home.js renderHome for the race, hub-source.js for
+  the strings):
+  * PROBE_PAINT_MS = 1500 races ctx.hub.probe() with the same shape the rows budget
+    already uses for getHome. A healthy hub answers inside the budget and paints
+    straight through; only cold or dead hubs ship the standalone shelf early, wearing
+    a fourth honest line, HOME_SOURCE_PROBING ("Asking the hub for rows - standalone
+    shelf painted until it answers."), owned beside its siblings in hub-source.js.
+  * Bounded episode correction: each cold episode earns at most one self-correcting
+    re-render. First pass paints the in-flight line and hands the verdict to
+    navigate('#/home') when the promise settles; a second pass stops racing and
+    awaits the settlement it already owns, so a permanently dead hub terminates on
+    the mock line instead of cycling probing -> rerender -> probing forever. Both
+    flags reset on any terminal verdict paint, so every later cold episode re-earns
+    its correction: probingRepainted (presence) and rowsSlowRepainted (rows).
+  * Second honesty gap the same mechanism closed: SLOW_ROWS_MS (2500) loses the race
+    before the endpoint timeout (getHome 4000) can answer, so a rows refusal landing
+    in that gap left "Hub rows still arriving" standing forever on a shelf the hub
+    had already given up on (observed stuck past 32s before the fix). The correction
+    nav now fires on any settlement: late rows swap the shelf, a refusal swaps it to
+    the mock line.
+  * app.js sc-hub-status listener made symmetric: any present-flip, OFF->ON or
+    ON->OFF, re-renders home while seated there; the old one-direction flippedOn
+    check is gone. Boot behaviour unchanged.
+  Verification:
+  * ?hub=off paints the mock line immediately; the skipped-probe note path untouched.
+  * Instant-refusal hub override: two renders, terminal mock line, stable through
+    11s - the episode bound holds.
+  * Temporary console diagnostics (removed before commit) decoded the full chain and
+    caught the rows-gap lie directly in a timeline.
+  * Final 28s-horizon run watched the whole honest cycle on the intermittently-cold
+    dev box: SLOW(7.4s) -> PROBING(10.5s) -> MOCK(15.0s) -> SLOW(21.5s, hub returned
+    through the re-probe flip) -> MOCK(28.1s). Every intermediate state truthful,
+    renders bounded per episode, no loop.
+  * Visual proof of the in-flight line under a 4000ms CDP latency throttle:
+    r167-probe-line.png at repo root, captured 2.2s after the gate click while the
+    probe was still flying.
+  Logged, not fixed:
+  * Box-side /app/v1/home exceeds its 4000ms budget even while /healthz answers in
+    under 100ms - external box code, not in this repo; the shell stays honest about
+    it meanwhile.
+  * A second concurrent probe() call fires ~7ms after each render-time probe
+    (pre-existing duplicate prober; the port dispatches one event per call - noisy
+    on the status channel but harmless).
+  * Boot-to-first-content runs 4-6s on this dev box (pre-existing, unrelated).
+  Deliberately kept: PROBE_TIMEOUT_MS 3000, REPROBE_DELAY_MS 6000 single retry,
+  SLOW_ROWS_MS 2500, getHome 4000.

@@ -23,6 +23,10 @@ export const HOME_SOURCE_MOCK = 'Mock fixture rows - hub not answering.';
 /* r160: a third, honest state for the slow window - probe said ON but the rows
    GET had not landed inside the paint budget, so fixtures stood in. */
 export const HOME_SOURCE_SLOW = 'Hub rows still arriving - fixture shelf painted meanwhile.';
+/* r167: fourth honest state - the presence probe itself is still in flight past
+   the paint budget, so neither hub nor mock verdict exists yet and the line
+   must not pretend either way. */
+export const HOME_SOURCE_PROBING = 'Asking the hub for rows - standalone shelf painted until it answers.';
 export const SEARCH_SOURCE_HUB = 'Live results from the hub on this network.';
 export const SEARCH_FALLBACK_LINE = 'Hub search refused or silent - these results are mock.';
 export const DETAIL_FALLBACK_LINE = 'Hub meta unavailable - showing the mock shelf copy.';

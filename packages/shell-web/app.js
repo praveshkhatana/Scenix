@@ -555,17 +555,18 @@ const root = document.getElementById('sc-root');
   window.addEventListener('hashchange', renderRoute);
 
   /* The settings screen and the hub-port cold-hub re-probe both announce through
-     sc-hub-status. The badge follows, and a late OFF->ON flip re-renders the home
-     shelf: the first paint honestly said standalone while the hub was still cold,
-     so without this the mock rows would stick until the next navigation. */
+     sc-hub-status. The badge follows, and any present-flip re-renders the home
+     shelf in place: a late OFF->ON correction replaces the fixture rows the cold
+     window forced on screen, and an ON->OFF switch says so the same way instead
+     of letting hub rails outlive their source until the next navigation. */
   let hubWasPresent = false;
   document.addEventListener('sc-hub-status', (e) => {
     hubSource.invalidate();
     if (!e.detail) return;
     const nowPresent = !!e.detail.present;
-    const flippedOn = nowPresent && !hubWasPresent;
+    const flipped = nowPresent !== hubWasPresent;
     hubWasPresent = nowPresent;
-    if (flippedOn && location.hash.startsWith('#/home')) renderRoute();
+    if (flipped && location.hash.startsWith('#/home')) renderRoute();
   });
   let resizeTimer = 0;
   window.addEventListener('resize', () => {

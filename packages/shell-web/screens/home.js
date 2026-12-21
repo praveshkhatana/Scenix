@@ -8,7 +8,7 @@
 
 import { attachArt } from '../art.js';
 import { icon } from '../icons.js';
-import { HOME_SOURCE_HUB, HOME_SOURCE_MOCK, HOME_SOURCE_SLOW } from '../hub-source.js';
+import { HOME_SOURCE_HUB, HOME_SOURCE_MOCK, HOME_SOURCE_PROBING, HOME_SOURCE_SLOW } from '../hub-source.js';
 import { isMyList, toggleMyList } from '../mylist.js';
 
 function metaSpan(cls, text) {
@@ -101,6 +101,24 @@ let heroTimer = null;
    hub-port, whose late flip still re-renders through sc-hub-status. */
 const SLOW_ROWS_MS = 2500;
 const SLOW_ROWS = Symbol('slow-rows');
+/* r167 paint budget for the presence probe itself (see renderHome): a healthy
+   hub answers inside it, so warm visits keep painting straight through with no
+   extra frame; only cold or dead hubs ship the in-flight shelf early. */
+const PROBE_PAINT_MS = 1500;
+/* r167: the in-flight shelf may self-correct at most once per cold episode.
+   The first pass paints the probing line and hands the verdict to one bounded
+   re-render; a second pass in the same episode stops racing and simply waits
+   the probe out, so a permanently dead hub terminates on the mock line
+   instead of cycling probing -> re-render -> probing forever. Reset whenever a
+   real hub verdict paints, keeping each cold episode to one extra cycle. */
+let probingRepainted = false;
+/* r167: same bounded shape for the rows budget. SLOW_ROWS_MS loses the race
+   before the endpoint timeout can answer, so a refusal landing in that gap
+   used to leave the "still arriving" line standing on a shelf the hub had
+   already given up on. One correction re-render per cold episode turns that
+   silence into either the late rows or the honest mock line - never a third
+   loop, because the second pass simply awaits the settlement it already owns. */
+let rowsSlowRepainted = false;
 
 function billboard(ctx, items) {
   const el = document.createElement('section');
@@ -403,34 +421,73 @@ export async function renderHome(ctx) {
      and the billboard from hub rows, and the state line says so. Anything
      short of a full hub answer falls back to the mock rails with its own
      line - the two never share a screen. */
-  const st = await ctx.hub.probe();
+  /* r167 first-frame honesty: the probe gates everything below, so awaiting it
+     bare lets a cold or dead hub hold the whole screen for its full timeout
+     (measured cold /healthz windows past 3s, three consecutive aborts in the
+     r167 telemetry run). Race the probe against a small paint budget instead:
+     a healthy hub answers inside the budget and paints straight through with
+     no extra frame, a slow one ships the standalone shelf labelled in-flight
+     at the budget mark and corrects itself through sc-hub-status when the
+     answer lands. Same race shape as the rows budget below; this is the
+     presence gate joining it. */
+  let probeTimer = 0;
+  const probeP = ctx.hub.probe();
+  const probeBudget = new Promise((res) => {
+    probeTimer = setTimeout(() => res(null), PROBE_PAINT_MS);
+  });
+  let st = await Promise.race([probeP, probeBudget]);
+  clearTimeout(probeTimer);
+  if (st === null) {
+    if (probingRepainted) {
+      /* Second pass of this episode: no more racing, take the verdict as it
+         lands - at most one timeout of waiting, then a terminal honest line. */
+      st = await probeP;
+    } else {
+      probingRepainted = true;
+      probeP
+        .then(() => {
+          if (location.hash.startsWith('#/home')) ctx.navigate('#/home');
+        })
+        .catch(() => { /* a refusal is a verdict too, handled by the rerender */ });
+    }
+  }
+  if (st && st.present) probingRepainted = false;
   /* Race the rows GET against the paint budget: on a miss this render ships
      the mock shelf labelled SLOW, never a half-waited blank well. The promise
      keeps running underneath; whoever loses the race is simply not this
      screen's business anymore. */
   let homeP = Promise.resolve(null);
   let rowsP = null;
-  if (st.present) {
+  if (st && st.present) {
     let budgetTimer = 0;
     const budget = new Promise((res) => { budgetTimer = setTimeout(() => res(SLOW_ROWS), SLOW_ROWS_MS); });
     rowsP = ctx.hubSource.getHome();
     homeP = Promise.race([rowsP, budget]).finally(() => clearTimeout(budgetTimer));
   }
-  const home = await homeP;
-  /* Late arrival: when the budget lost the race, the same rows promise still
-     settles underneath. One navigate back into this route swaps the fixture
-     shelf for the real rows the moment they land - same-hash navigate re-runs
-     renderRoute by contract, so no second channel is invented here. */
-  if (rowsP && home === SLOW_ROWS) {
-    rowsP
-      .then((late) => {
-        if (late && location.hash.startsWith('#/home')) ctx.navigate('#/home');
-      })
-      .catch(() => { /* refusal is a null outcome, already told by the source line */ });
+  let home = await homeP;
+  if (home === SLOW_ROWS) {
+    if (rowsSlowRepainted) {
+      /* Second pass of this episode: stop racing, take whatever the settlement
+         says - late rows swap the shelf, a refusal swaps it to the mock line. */
+      home = await rowsP;
+      rowsSlowRepainted = false;
+    } else {
+      rowsSlowRepainted = true;
+      rowsP
+        .then(() => {
+          if (location.hash.startsWith('#/home')) ctx.navigate('#/home');
+        })
+        .catch(() => { /* a refusal settles null too; the rerender above reads it */ });
+    }
   }
+  /* Any terminal verdict repaints the debt slate: hub data, a dead-hub mock, or
+     a rows refusal landing as null all end the episode, and the next cold
+     window must earn its own single correction instead of inheriting this one. */
+  if (home !== SLOW_ROWS) rowsSlowRepainted = false;
   let catalog = null;
   let hubRails = false;
-  let sourceLine = home === SLOW_ROWS ? HOME_SOURCE_SLOW : HOME_SOURCE_MOCK;
+  let sourceLine =
+    st === null ? HOME_SOURCE_PROBING : home === SLOW_ROWS ? HOME_SOURCE_SLOW : HOME_SOURCE_MOCK;
   if (home && home !== SLOW_ROWS) {
     const rails = ctx.hubSource.toRails(home.rows);
     if (rails.length) {
