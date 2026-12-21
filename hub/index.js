@@ -245,6 +245,12 @@ const localRanking = require('./core/ranking');
 // Three seconds is the point where those rows are in the answer on a cold cache; after that the
 // addon caches make Home fast again. The client shows its skeleton, not a half-empty page.
 const HOME_BUDGET_MS = Number(process.env.HOME_BUDGET_MS || 3000);
+// Round 134 observability thresholds for the Home screen. Rows fan out in parallel under one budget,
+// so a slow pack used to be unattributable: the BUDGET line only fires at cutoff, and a leg finishing
+// just under it left no trace at all. These name the lagging shelf (or the whole pack) in the log only
+// when a threshold was crossed, so a healthy box stays quiet and a storm box says which rail lagged.
+const SLOW_ROW_LOG_MS = Number(process.env.HOME_SLOW_ROW_MS || 800);
+const SLOW_PACK_LOG_MS = Number(process.env.HOME_SLOW_PACK_MS || 1200);
 const ROW_BUDGET_MS = Number(process.env.ROW_BUDGET_MS || 1200);
 const CATALOG_BUDGET_MS = Number(process.env.CATALOG_BUDGET_MS || 800);
 const META_BUDGET_MS = Number(process.env.META_BUDGET_MS || 3000); // a detail page may take a round trip
@@ -9516,8 +9522,11 @@ async function handle(req, res) {
       // the entire library.
       const rowsToBuild = registry.rows.filter((r) => rowVisible(r, profile) && r.home !== false)
         .concat(enabledCategoryRows().filter((r) => rowVisible(r, profile)));
+      const packT0 = performance.now();
+      const rowTimes = new Map();
       const built = await Promise.all(
         rowsToBuild.map(async (row) => {
+          const rowT0 = performance.now();
           const shared = homeDiscovery.sharesPreview(row);
           const rowMax = row.max || ROW_MAX;
           const cap = shared ? Math.max(rowMax, SECTION_MAX) : rowMax;
@@ -9532,6 +9541,7 @@ async function handle(req, res) {
           const title = typeof row.label === 'function'
             ? (await Promise.resolve(row.label(ctx)).catch(() => null)) || row.title
             : row.title;
+          rowTimes.set(row.id, Math.round(performance.now() - rowT0));
           return {
             id: row.id,
             title,
@@ -9544,6 +9554,16 @@ async function handle(req, res) {
           };
         }),
       );
+      // One line per slow screen, never per request: total pack time plus every leg that crossed
+      // SLOW_ROW_LOG_MS, worst first. This is the attribution the rule storms kept hiding - when a
+      // viewer stares at skeletons for three seconds, the log now says which shelf spent them.
+      const packMs = Math.round(performance.now() - packT0);
+      const slowRows = [...rowTimes.entries()].filter(([, ms]) => ms >= SLOW_ROW_LOG_MS)
+        .sort((a, b) => b[1] - a[1]).map(([id, ms]) => id + ':' + ms + 'ms');
+      if (slowRows.length || packMs >= SLOW_PACK_LOG_MS) {
+        log('HOME PACK', 'total=' + packMs + 'ms', 'rows=' + built.length,
+          slowRows.length ? 'slow=' + slowRows.join(',') : 'slow=none');
+      }
       // Owner order, applied once the rows exist: names in `rows.order` come first in that sequence and
       // everything else keeps the order its plugin asked for, so a hub gains a row plugin and the screen
       // still places it sensibly without the owner having to re-list every row.
