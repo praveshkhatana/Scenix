@@ -681,6 +681,13 @@ html { caret-color: var(--ink); }
   display: flex; gap: calc(10px * var(--s)); align-items: baseline; font-size: var(--t-meta); color: var(--ink1);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
+/* The synopsis line of the dwell strip (round 135): two clamped lines, wrapped like prose and not like
+   a fact chip - a half-sentence with an honest ellipsis beats one word and a cut. It sits above the
+   facts so a viewer reads what the title IS before who is in it. */
+.exp .cosnip {
+  font-size: var(--t-meta); color: var(--ink1); line-height: 1.35;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
+}
 .exp .cmeta .star { color: #fff; font-weight: 800; }
 .exp .rate { display: inline-flex; gap: calc(8px * var(--s)); }
 .exp .r {

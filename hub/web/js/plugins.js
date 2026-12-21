@@ -216,6 +216,12 @@ function quickActions(item, ctx) {
     if (filled) return;
     filled = true;
     const row = strip.querySelector('.exp-acts');
+    // Round 135: what the title is ABOUT joins the deciding facts here, built once the first time the
+    // tile is actually looked at. The hub already ships `overview` on every shelf tile (coverage
+    // measured ~95%), so this costs no network: two clamped lines answer "should I care" without
+    // opening the page, which is the whole job of a dwell preview on a pointer device.
+    const overview = String((item && item.overview) || '').trim();
+    if (overview && feature('cardOverview')) strip.insertBefore(el('div', { class: 'cosnip', text: overview }), row);
     const facts = cardFacts(item);
     if (facts) strip.insertBefore(facts, row);
     const anchor = acts[2] || null;

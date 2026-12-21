@@ -22,7 +22,7 @@ export const FEATURES = [
   // Hero billboard.
   'heroTrailer', 'heroRate', 'heroCast', 'heroRating', 'heroPreview',
   // Shelf tiles.
-  'cardTrailer', 'cardRate', 'cardCast', 'cardRating', 'cardMatch', 'cardPreview',
+  'cardTrailer', 'cardRate', 'cardCast', 'cardRating', 'cardMatch', 'cardPreview', 'cardOverview',
   // The title page.
   'detailTrailer', 'detailRate', 'detailCast', 'detailRating',
 ];
