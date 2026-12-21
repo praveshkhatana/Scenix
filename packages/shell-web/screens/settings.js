@@ -206,7 +206,8 @@ export async function renderSettings(ctx) {
       ? 'Hub reachable - benefits are on.'
       : `${st.badge} ${st.note || ''}`.trim();
     if (modeLineEl) modeLineEl.textContent = st.present ? MODE_LINE_HUB : MODE_LINE_MOCK;
-    document.dispatchEvent(new CustomEvent('sc-hub-status', { detail: st }));
+    /* probe() announces on sc-hub-status itself - the badge and shelf follow
+       without this screen repeating the broadcast. */
     ctx.toast('Hub probe done', st.present ? 'The hub answered.' : st.badge, st.present ? 'match' : 'neutral');
   });
   hubRow.append(reprobe);

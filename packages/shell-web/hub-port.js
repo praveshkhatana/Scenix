@@ -19,6 +19,13 @@ const HUB_URL_DEFAULT = '/healthz';
    honest-diagnostics violation. If the hub is truly down the off badge
    arriving 3s late is acceptable; a false "on" never happens either way. */
 const PROBE_TIMEOUT_MS = 3000;
+/* A cold hub can spend tens of seconds on its first /healthz build (cache-warm
+    upstream answers), far past the probe budget above. One bounded re-probe on a
+    miss turns that cold window into a late flip instead of a permanent lie: the
+    shell still says standalone for the first paint, then corrects itself through
+    the sc-hub-status channel the badge and shelf already listen to. Exactly one
+    retry per page load - a genuinely dead hub costs one extra request, no loop. */
+const REPROBE_DELAY_MS = 6000;
 
 /** The exact badge texts. One string per state, one owner, rendered verbatim. */
 export const HUB_BADGE = 'hub benefits off - standalone mode';
@@ -30,8 +37,9 @@ export function createHubPort() {
 
   let present = false;
   let note = 'not probed yet';
+  let reprobed = false;
 
-  async function probe() {
+  async function probeOnce() {
     if (override === 'off') {
       present = false;
       note = 'hub probe skipped (?hub=off)';
@@ -50,6 +58,25 @@ export function createHubPort() {
       note = 'no hub reachable - standalone mode';
     }
     return status();
+  }
+
+  async function probe() {
+    const st = await probeOnce();
+    /* Every probe announces: screens probe on their own render, so without this
+       the nav badge could sit at "off" while a live shelf was already painted -
+       one truth channel, every state change on it, badge and shelf follow. */
+    document.dispatchEvent(new CustomEvent('sc-hub-status', { detail: st }));
+    if (!st.present && override !== 'off' && !reprobed) {
+      reprobed = true;
+      setTimeout(() => {
+        probeOnce().then((late) => {
+          if (late.present) {
+            document.dispatchEvent(new CustomEvent('sc-hub-status', { detail: late }));
+          }
+        });
+      }, REPROBE_DELAY_MS);
+    }
+    return st;
   }
 
   function status() {

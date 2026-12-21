@@ -538,7 +538,11 @@ const root = document.getElementById('sc-root');
 
   window.addEventListener('hashchange', renderRoute);
 
-  /* The settings screen can re-probe the hub; the nav badge follows. */
+  /* The settings screen and the hub-port cold-hub re-probe both announce through
+     sc-hub-status. The badge follows, and a late OFF->ON flip re-renders the home
+     shelf: the first paint honestly said standalone while the hub was still cold,
+     so without this the mock rows would stick until the next navigation. */
+  let hubWasPresent = false;
   document.addEventListener('sc-hub-status', (e) => {
     hubSource.invalidate();
     const badge = nav.querySelector('.sc-hub-badge');
@@ -546,6 +550,10 @@ const root = document.getElementById('sc-root');
     badge.textContent = e.detail.badge;
     badge.hidden = !e.detail.badge;
     badge.title = e.detail.note || '';
+    const nowPresent = !!e.detail.present;
+    const flippedOn = nowPresent && !hubWasPresent;
+    hubWasPresent = nowPresent;
+    if (flippedOn && location.hash.startsWith('#/home')) renderRoute();
   });
   let resizeTimer = 0;
   window.addEventListener('resize', () => {
@@ -572,6 +580,7 @@ const root = document.getElementById('sc-root');
     badge.textContent = status.badge;
     badge.hidden = !status.badge;
     badge.title = status.note || '';
+    hubWasPresent = !!status.present;
   });
 
   /* Profile persistence: the shelf survives a reload only for the profile the
