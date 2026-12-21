@@ -446,10 +446,14 @@ function buildFooter(ctx) {
 
 const root = document.getElementById('sc-root');
   const nav = buildNav(ctx);
-  const footer = root.querySelector('footer.sc-footer');
+  /* The footer node is owned by its builder. Querying it out of the DOM before
+     the append below handed renderRoute a null, and the throw at the footer
+     toggle killed every route render one line past the screen swap - active
+     link marking, scroll reset and enter motion all died with it. */
+  const footer = buildFooter(ctx);
   const main = document.createElement('main');
   main.className = 'sc-main';
-  root.append(nav, main, buildFooter(ctx));
+  root.append(nav, main, footer);
 
   /* One delegated activation path: any sc-card anywhere routes to detail and
      arms the focal morph before the route change kills in-flight timelines. */

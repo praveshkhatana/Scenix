@@ -19,16 +19,16 @@
   display: flex;
   align-items: center;
   gap: calc(34px * var(--s));
-  /* Wave 17 (Netflix layout): the bar starts TRANSPARENT over the hero art -
-     Netflix's bar has no glass until you scroll. The .sc-nav--solid class
-     (app.js scroll listener) fades the frosted fill in, so the first screen
-     is art under the logo and the links. */
-  background: transparent;
+  /* Reference parity (r157): the reference home keeps a SOLID black band above
+     the billboard from first paint, not art bleeding under a clear bar. The
+     resting fill therefore lives here and owns this state; .sc-nav--solid
+     (app.js scroll listener) deepens to a flat black once the page moves. */
+  background: linear-gradient(to bottom, rgba(0, 0, 0, .92) 0%, rgba(0, 0, 0, .78) 60%, rgba(0, 0, 0, .62) 100%);
   transition: background-color var(--motion-fast) linear,
     backdrop-filter var(--motion-fast) linear;
 }
 .sc-nav--solid {
-  background: linear-gradient(to bottom, rgba(0, 0, 0, .92) 0%, rgba(0, 0, 0, .78) 60%, rgba(0, 0, 0, .62) 100%);
+  background: rgba(0, 0, 0, .96);
   backdrop-filter: blur(calc(14px * var(--s)));
 }
 
@@ -67,6 +67,20 @@
   gap: calc(22px * var(--s));
 }
 .sc-nav__links[hidden] { display: none; }
+
+/* Reference parity (r157): the active link carries a short accent underline,
+   the one place the nav states "you are here" without changing weight twice. */
+.sc-nav__link { position: relative; }
+.sc-nav__link[data-active='1']::after {
+  content: '';
+  position: absolute;
+  left: 6%;
+  right: 6%;
+  bottom: calc(-9px * var(--s));
+  height: calc(3px * var(--s));
+  border-radius: calc(2px * var(--s));
+  background: var(--accent);
+}
 
 .sc-nav__link {
   display: flex;
@@ -232,6 +246,9 @@
 
 .sc-billboard__copy {
   position: absolute;
+  /* The stage bleeds past the scroll well for full-bleed art, so copy sits one
+     gutter in from the stage edge - the same inset the shelf headers carry,
+     keeping hero text and row headers on one vertical line as the reference. */
   left: var(--gutter);
   right: var(--gutter);
   bottom: var(--hero-bottom);

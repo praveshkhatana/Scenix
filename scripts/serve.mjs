@@ -10,6 +10,7 @@
  * Then walk: http://127.0.0.1:8899/packages/shell-web/index.html
  */
 import { createServer } from 'node:http';
+import http from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { extname, join, normalize, sep } from 'node:path';
 
@@ -41,6 +42,27 @@ const server = createServer(async (req, res) => {
   try {
     const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
     let rel = decodeURIComponent(url.pathname);
+    /* The shell asks same-origin for /app/v1/*; a static-only walk would answer 404 and the shell
+       would fall back to its mock fixtures, hiding every real-data parity question. Relay those calls
+       to a live hub so the pixels being compared are the product's, not a fixture's. */
+    /* The shell decides live-vs-mock by probing /healthz before it trusts /app/v1/*, so the relay
+       has to carry that path too or a perfectly reachable hub still reads as offline. */
+    if (rel.startsWith('/app/') || rel === '/healthz') {
+      const hubBase = process.env.HUB_ORIGIN || 'http://127.0.0.1:8788';
+      const upstream = http.request(`${hubBase}${url.pathname}${url.search}`, {
+        method: req.method,
+        headers: { ...req.headers, host: new URL(hubBase).host },
+      }, (up) => {
+        res.writeHead(up.statusCode || 200, up.headers);
+        up.pipe(res);
+      });
+      upstream.on('error', () => {
+        res.writeHead(502, { 'Content-Type': 'text/plain; charset=utf-8' });
+        res.end('hub unreachable');
+      });
+      req.pipe(upstream);
+      return;
+    }
     if (rel.endsWith('/')) rel += 'index.html';
     const file = normalize(join(ROOT, rel));
     // Traversal guard: the resolved path must stay inside the worktree root.
