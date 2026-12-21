@@ -221,6 +221,37 @@ export function installFocus() {
   };
   window.addEventListener('scroll', queue, true);
   window.addEventListener('resize', queue);
+  /* Layout can move the target without firing scroll or resize: web fonts
+     swapping in reflow the chrome, async rows insert above the focused
+     control, rails repaint. None of those are events this manager hears, so
+     the ring used to rest at stale coordinates (the phantom band over the
+     nav on #/search). The invariant is "ring box equals target box", so
+     track it: while the ring is on, compare rects each animation frame and
+     re-place on a real delta. One getBoundingClientRect per frame is free
+     next to the paint budget, and the loop stops the moment the ring hides. */
+  let lastX = NaN;
+  let lastY = NaN;
+  let lastW = NaN;
+  let lastH = NaN;
+  const follow = () => {
+    if (ring.dataset.on !== '1' || !current || !current.isConnected) {
+      lastX = NaN;
+    } else {
+      const r = rectOf(current);
+      if (r.x !== lastX || r.y !== lastY || r.w !== lastW || r.h !== lastH) {
+        ringTo(current);
+        lastX = r.x;
+        lastY = r.y;
+        lastW = r.w;
+        lastH = r.h;
+      }
+    }
+    requestAnimationFrame(follow);
+  };
+  requestAnimationFrame(follow);
+  // One-shot nudge for the font-swap reflow specifically, ahead of the
+  // first frame the tracker would otherwise catch it on.
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => queue());
   return { ringTo, focused };
 }
 

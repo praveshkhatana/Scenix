@@ -154,6 +154,15 @@
 }
 .sc-focus-ring[data-on="1"] { opacity: 1; }
 
+/* The ring element is the single focus indicator (focus.js owns it for
+   pointer, keyboard and D-pad alike), so the UA :focus-visible outline is a
+   duplicate that doubles up on inputs - the browser draws its own box hugging
+   the field while the ring glides over the same control. Retire it app-wide;
+   anything that can take focus takes the ring instead. */
+:focus-visible {
+  outline: none;
+}
+
 /* ---- phone tier halves the stagger cap (MOTION-SPEC) ---- */
 @media (max-width: 760px) {
   :root { --stagger-cap: 6; }

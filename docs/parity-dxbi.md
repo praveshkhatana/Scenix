@@ -126,3 +126,31 @@ presentation layer gets rebuilt from scratch against dxbi source, section first.
   rounds before elementFromPoint named the real scroller.
 - detail backlog untouched by this wave: logo skipped (always h1), crew duplicate lives in
   addons.js, castFaces absent for tt1375666.
+- search (section 9): DONE r161 - rebuilt off the dxbi search plugin/css. Evidence
+  r161-search-desk.png (sha 92A668E4...) and r161-search-phone.png. Deviations kept on
+  purpose: page gutters retained, empty-state panel retained, 16:9 card aspect retained
+  (sheet posters are 2:3 on the mobile grid - revisit in the mobile rework round), column
+  gap .6rem intentional, chip backgrounds stay translucent glass.
+- OWNER RULING r162: the supplied ecosystem sheet
+  (design-32a286f7-f172-454f-9907-215ce0d172ff.html) is the PRIMARY layout reference, not
+  just a palette source. Earlier rounds treated it as palette-only and that was wrong:
+  layout adoption now runs screen by screen in sheet order - 01 TV profile gate, 02 TV home
+  dashboard + nav, 03 desktop detail, 04 settings, then the two mobile frames. Sheet tokens
+  applied this round: bg #0d0b20, surface #181726, gradient linear-gradient(9deg,#1155d9,
+  #7b5bf5), accent violet #7b5bf5 (Netflix red retired), lime #6dbb00 semantic, Plus Jakarta
+  Sans stack, 12px card radius, .4px body tracking, 8px white-alpha scrollbar, tv-focus-ring
+  pattern. surface2/surface3 are invented harmonic lifts (the sheet defines no third tier)
+  and are labelled as such in tokens.css comments. CTAs stay flat violet until the dedicated
+  gradient-CTA round.
+- Focus ring root fix r162: the phantom rounded band over the nav (desk and phone) was
+  div.sc-focus-ring resting at stale coordinates. design-kit/focus.js placed the ring once
+  on focus and resynced only on scroll/resize; web-font swap and async row insertion moved
+  the target ~79px afterwards with no event. Root-level fix inside the owning module: a
+  per-frame tracker compares rectOf(current) against the placed geometry while the ring is
+  on and re-places on a real delta (loop idles when hidden), plus a document.fonts.ready
+  nudge. motion.css additionally retires the UA :focus-visible outline app-wide because the
+  ring element is the single indicator - inputs were drawing a duplicate box. Verification:
+  r162-ring-fix-desk.png and r162-ring-fix-phone.png show the ring hugging the search field
+  with no stray band; bisect probes r162-ring-bisect*.png documented the failed guesses.
+- NCI note: probe attempts against the Scenix roots still answer 404 "repo root not
+  registered"; targeted reads used instead, per board row 5074 workaround.

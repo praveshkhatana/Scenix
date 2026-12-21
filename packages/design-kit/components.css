@@ -417,27 +417,39 @@ sc-button { display: inline-block; }
 
 sc-chip { display: inline-block; }
 
+/* Geometry follows dxbi theme section 9 verbatim in spirit: a 2.2rem-tall
+   pill with generous side padding and semi-bold micro type. Pressed state is
+   the ref's solid white-on-black via --ink/--on-brand, which our tokens
+   already resolve to exactly that pair. */
 .sc-chip {
   display: inline-flex;
   align-items: center;
   gap: calc(8px * var(--s));
-  padding: calc(10px * var(--s)) calc(24px * var(--s));
-  border: 0;
+  height: calc(2.2rem * var(--s));
+  padding: 0 calc(1rem * var(--s));
+  border: 1px solid var(--line);
   border-radius: var(--r-chip);
   background: var(--chip-bg);
   color: var(--ink1);
   font-family: var(--font);
-  font-size: var(--t-chip);
-  font-weight: 500;
+  font-size: var(--t-meta);
+  font-weight: 600;
   line-height: 1;
   cursor: pointer;
   touch-action: manipulation;
   -webkit-tap-highlight-color: transparent;
-  transition: background-color var(--motion-fast) linear, color var(--motion-fast) linear;
+  transition: background-color var(--motion-fast) linear, color var(--motion-fast) linear,
+    border-color var(--motion-fast) linear;
+}
+.sc-chip:hover,
+.sc-chip:focus-visible {
+  color: var(--ink);
+  border-color: var(--mat-border);
 }
 .sc-chip:focus { outline: none; }
 .sc-chip[aria-pressed='true'] {
   background: var(--ink);
+  border-color: var(--ink);
   color: var(--on-brand);
   font-weight: 700;
 }

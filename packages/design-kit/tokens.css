@@ -41,28 +41,40 @@
   /* ---- colour tokens (defaults; a pack repaints them) ----
      These defaults mirror the design system's near-white brand stage: the page
      paints the right look before any script runs. */
-  /* r160 parity rebuild: the palette adopts dxbi.theme.css:33-43 verbatim, so every
-     surface already painted from these tokens lands on the reference hues without
-     per-surface edits. The old v2 hues (pure black bg, colder greys, opaque line)
-     were the "same theme again" drift the owner called out. */
-  --bg: #0b0b0d;
-  --surface: #131317;
-  --surface2: #18181d;
-  --surface3: #212128;
+  /* r162 palette pivot: owner supplied the "Stremio Design Ecosystem" sheet
+     (C:\Users\dev\Downloads\design-32a286f7-f172-454f-9907-215ce0d172ff.html,
+     :root vars at its lines 10-16 + footer palette legend at 348-353). Its
+     three-way palette replaces the dxbi neutral stage: Primary Indigo #1155D9,
+     Accent Violet #7B5BF5, Semantic Lime #6DBB00 over a violet-black stage
+     #0D0B20 with surface #181726. Every surface painted from these tokens
+     lands on the new hues without per-surface edits. surface2/3 are harmonic
+     lifts of the sheet's two steps (the sheet defines no third tier). */
+  --bg: #0d0b20;
+  --surface: #181726;
+  --surface2: #1f1d31;
+  --surface3: #2a2740;
   --line: rgba(255, 255, 255, .08);
   --border: rgba(255, 255, 255, .16);
   --ink: #ffffff;
   --ink1: #f4f4f5;
   --ink2: #c4c4cc;
   --ink3: #8a8a96;
-  --brand: #f4f4f5;
-  --brand-deep: #c9cbd1;
+  /* The sheet's brand fill is the gradient (its lines 13, 28-30); flat controls
+     take the violet end so pressed states read like the sheet's toggles and
+     underlines. --grad-brand carries the true gradient for CTA rebuilds. */
+  --brand: #7b5bf5;
+  --brand-deep: #6249c4;
+  --grad-brand: linear-gradient(9deg, #1155d9, #7b5bf5);
+  --indigo: #1155d9;
+  --lime: #6dbb00;
+  --on-lime: #0d0b20;
   --match: #46d369;
   --kids: #ffd60a;
   --kids-deep: #c7a500;
   --live: #ff453a;
   --warn: #ffd60a;
-  --focus-ring: #ffffff;
+  /* Sheet line 81-84: the TV focus ring is violet, 4px, offset. */
+  --focus-ring: #7b5bf5;
   --track: #2a2c34;
   --chip-bg: rgba(255, 255, 255, .14);
   --key-bg: rgba(50, 54, 62, .66);
@@ -71,11 +83,13 @@
   --mat-border: rgba(255, 255, 255, .28);
   --hd-ink: #f2f3f5;
   --numeral-stroke: #ffffff;
-  /* Wave 17 (Netflix layout): the red accent. Netflix owns one red - logo,
-     progress bars, the live dot - and nothing else wears it. Packs may
-     repaint it; the shell never hard-codes a red. */
-  --accent: #e50914;
-  --accent-deep: #b20710;
+  /* r162: the ecosystem sheet retires the Netflix red. Its active language is
+     one violet - nav underline (its line 178), progress fills (91), toggles
+     (435), focus ring (82). Brand fill and accent therefore share the violet
+     end of the sheet gradient while --indigo keeps the blue end for avatar
+     circles and logo tiles. */
+  --accent: #7b5bf5;
+  --accent-deep: #6249c4;
   /* The rail arrow size: a circle that clears the card edge on hover. */
   --rail-arrow: calc(40px * var(--s));
   /* Player chrome (V2-PLAYER-DESIGN-REF P1/P2/P4). The scrims are gradients
@@ -87,9 +101,10 @@
   --player-bar-h: calc(120px * var(--s));
   --player-btn: calc(56px * var(--s));
   --player-btn-sm: calc(46px * var(--s));
-  /* The ink used ON a filled brand button. The brand is near-white, so the
-     label over it is the page's own black rather than a charcoal. */
-  --on-brand: #000000;
+  /* Fills wear indigo/violet (r162), so filled-control labels go white, not
+     black: the sheet's Watch Now pills sit white-on-gradient (its lines 207,
+     212). */
+  --on-brand: #ffffff;
 
   /* ---- scale ---- */
   --s: 1;
@@ -151,18 +166,23 @@
   --t-clock: calc(24px * var(--s));
   --t-clock-dim: calc(18px * var(--s));
 
-  /* r160: the reference face is Inter, loaded from Google Fonts in index.html;
+  /* r162: the ecosystem sheet sets Plus Jakarta Sans globally (its line 19)
+     with 0.4px tracking (line 22); loaded from Google Fonts in index.html.
      Scenix Sans stays behind it as the offline fallback. */
-  --font: 'Inter', 'Scenix Sans', 'Helvetica Neue', Helvetica, Arial, 'Segoe UI', Roboto, system-ui, sans-serif;
-  /* dxbi.theme.css:196/1025/1842: the condensed display face for wordmarks,
-     kickers and row titles. */
-  --font-brand: 'Bebas Neue', 'Inter', sans-serif;
+  --font: 'Plus Jakarta Sans', 'Scenix Sans', 'Helvetica Neue', Helvetica, Arial, 'Segoe UI', Roboto, system-ui, sans-serif;
+  /* The sheet's headings are ordinary semibold/bold widths (its lines 111,
+     125, 181), so the condensed Bebas brand face retires; weight carries
+     hierarchy on the UI stack instead. */
+  --font-brand: 'Plus Jakarta Sans', 'Scenix Sans', sans-serif;
 
   /* ---- rounded corners ---- */
   --r-badge: calc(8px * var(--s));
-  /* dxbi.theme.css 577: poster corners are 8px; packs re-cut from here. */
-  --r-card: calc(8px * var(--s));
-  --r-chip: calc(8px * var(--s));
+  /* r162: the ecosystem sheet cuts poster corners at 12px (poster-card, its
+     lines 48-52); packs re-cut from here. */
+  --r-card: calc(12px * var(--s));
+  /* dxbi theme section 9: chips and meta pills are full pills, not soft
+     rectangles. One token owns the shape for every chip-like control. */
+  --r-chip: 999px;
   --r-modal: calc(18px * var(--s));
   --r-field: calc(12px * var(--s));
   --r-panel: calc(18px * var(--s));
@@ -260,9 +280,18 @@ html, body {
   font-family: var(--font);
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
+  letter-spacing: 0.4px; /* sheet line 22: global tracking is part of the voice */
 }
 
 body { overflow: hidden; }
+
+/* Sheet lines 63-79: the scrollbar is an 8px rail over the page black with a
+   soft thumb. One rule here paints every scroll surface; shells that hide
+   overflow are unaffected. */
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-track { background: var(--bg); }
+::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, .1); border-radius: 10px; }
+::-webkit-scrollbar-thumb:hover { background: rgba(255, 255, 255, .2); }
 
 /* No zoom feature on web or mobile: the surfaces ship at their measured sizes
    (PRODUCT.md brand promise). Pinch-zoom stays off; text stays selectable. */
