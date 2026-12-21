@@ -44,6 +44,11 @@ const STROKE_PATHS = {
   /* r169: gate kids tile, sheet 01 L145 - smiley face. Stroked like the rest
      of the house family; the two eye ticks become dots under the round cap. */
   smiley: 'M12 21a9 9 0 1 1 0-18 9 9 0 0 1 0 18zM9 10h.01M15 10h.01M8.5 14.5s1.2 2 3.5 2 3.5-2 3.5-2',
+  /* r170: mobile showcase chrome. Cast screen reads as the sheet's L512 glyph:
+     a slab with two waves leaving its corner; library is the bookmarks rail
+     of L579. Stroked like the family, even where the icon font fills them. */
+  cast: 'M2 8V6a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-6M9 22H5a2 2 0 0 1-2-2v-2M2 12a8 8 0 0 1 8 8M2 16a4 4 0 0 1 4 4',
+  bookmark: 'M19 21l-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z',
 };
 
 /* Filled paths: the transport cluster. */

@@ -177,6 +177,10 @@
 .sc-nav__icon svg { width: var(--icon-xl); height: var(--icon-xl); }
 .sc-nav__icon:hover { color: #ffffff; transform: scale(1.08); }
 .sc-nav__icon[hidden] { display: none; }
+/* r170: the cast glyph and the bottom bar are phone furniture - the desktop
+   bar follows sheet 02 (search, gear, avatar) and never shows either. */
+.sc-nav__icon--cast { display: none; }
+.sc-tabbar { display: none; }
 
 /* ---- the screen well ---- */
 /* The scroll seam (brief section 6): #sc-root is the full viewport, so the
@@ -2195,6 +2199,29 @@ body:has(.sc-detail) .sc-nav { display: none; }
   .sc-nav__link { padding: calc(7px * var(--s)) 0; }
   .sc-nav__right { gap: calc(10px * var(--s)); }
   .sc-nav__brand { font-size: var(--t-h3); }
+  /* r170 mobile showcase lines 507-515 and 569-586: the phone bar keeps only
+     brand, cast and avatar; search, gear and the link row retire to the bar
+     that closes the page below the shelf. */
+  .sc-nav__links, .sc-nav__icon--search, .sc-nav__icon--gear { display: none; }
+  .sc-nav__icon--cast { display: grid; }
+  .sc-tabbar {
+    position: fixed; left: 0; right: 0; bottom: 0; z-index: 40;
+    display: flex; align-items: center; justify-content: space-around;
+    height: calc(80px * var(--s)); padding: 0 calc(16px * var(--s));
+    background: rgba(24, 23, 38, .8); backdrop-filter: blur(16px);
+    border-top: 1px solid rgba(255, 255, 255, .1);
+  }
+  .sc-tabbar[hidden] { display: none; }
+  .sc-tabbar__item {
+    display: flex; flex-direction: column; align-items: center;
+    gap: calc(4px * var(--s)); color: rgba(255, 255, 255, .4); text-decoration: none;
+  }
+  .sc-tabbar__icon { width: calc(24px * var(--s)); height: calc(24px * var(--s)); }
+  .sc-tabbar__label { font-size: calc(10px * var(--s)); font-weight: 700; }
+  .sc-tabbar__item[aria-current='page'] { color: var(--accent); }
+  /* the bar floats over the well; the shelf pads its tail so the last row
+     never hides underneath while the bar owns the bottom edge. */
+  body:has(.sc-tabbar:not([hidden])) .sc-main { padding-bottom: calc(96px * var(--s)); }
   /* r160: the billboard title size now rides its clamp() in the rebuilt block;
      the per-breakpoint override is gone with the old rule it pointed at. */
   /* r166: the r161 phone pass pointed at classes the sheet-03 rebuild removed

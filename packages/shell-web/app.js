@@ -244,19 +244,63 @@ function buildNav(ctx) {
 
   const gear = document.createElement('button');
   gear.type = 'button';
-  gear.className = 'sc-nav__icon';
+  gear.className = 'sc-nav__icon sc-nav__icon--gear';
   gear.setAttribute('aria-label', 'Settings');
   gear.title = 'Settings';
   gear.append(icon('gear'));
   gear.addEventListener('click', () => ctx.navigate('#/settings'));
 
+  /* Sheet mobile showcase line 512: the phone bar's right cluster casts before
+     it profiles itself - one cast glyph beside the avatar, search and gear gone
+     from the top (the tab bar below owns them). Desktop keeps sheet 02's three
+     and never sees this button; the media query hides it above the seam. */
+  const cast = document.createElement('button');
+  cast.type = 'button';
+  cast.className = 'sc-nav__icon sc-nav__icon--cast';
+  cast.hidden = true;
+  cast.setAttribute('aria-label', 'Cast');
+  cast.title = 'Cast';
+  cast.append(icon('cast'));
+  cast.addEventListener('click', () => {
+    ctx.toast('No cast device', 'Nothing on this network answers a cast request yet.', 'neutral');
+  });
+
   const right = document.createElement('div');
   right.className = 'sc-nav__right';
   /* Sheet order (lines 183-190): search, gear, avatar. */
-  right.append(searchIcon, gear, chip);
+  right.append(searchIcon, gear, cast, chip);
 
   nav.append(brand, pill, right);
   return nav;
+}
+
+/* Sheet mobile showcase lines 569-586: the handheld tier closes its page with
+   a bottom bar - four stops, icon over a 10px label, Home lit while home owns
+   the screen. The desktop shelf never shows it; the bar is phone furniture. */
+function buildTabbar(ctx) {
+  const bar = document.createElement('nav');
+  bar.className = 'sc-tabbar';
+  bar.setAttribute('aria-label', 'Primary mobile');
+  const stops = [
+    { route: 'home', href: '#/home', label: 'Home', glyph: 'home' },
+    { route: 'search', href: '#/search', label: 'Search', glyph: 'search' },
+    { route: 'mylist', href: '#/mylist', label: 'Library', glyph: 'bookmark' },
+    { route: 'settings', href: '#/settings', label: 'Settings', glyph: 'gear' },
+  ];
+  for (const s of stops) {
+    const a = document.createElement('a');
+    a.className = 'sc-tabbar__item';
+    a.href = s.href;
+    a.dataset.route = s.route;
+    const g = icon(s.glyph);
+    g.setAttribute('class', 'sc-tabbar__icon');
+    const t = document.createElement('span');
+    t.className = 'sc-tabbar__label';
+    t.textContent = s.label;
+    a.append(g, t);
+    bar.append(a);
+  }
+  return bar;
 }
 
 /* The chrome follows the privacy seam: pill and chip exist only once a
@@ -265,11 +309,13 @@ function syncNav(ctx, nav) {
   const has = !!ctx.profile;
   const links = nav.querySelector('.sc-nav__links');
   const chip = nav.querySelector('.sc-nav__chip');
-  const gear = nav.querySelector('.sc-nav__icon:not(.sc-nav__icon--search)');
+  const gear = nav.querySelector('.sc-nav__icon--gear');
   const searchIcon = nav.querySelector('.sc-nav__icon--search');
+  const cast = nav.querySelector('.sc-nav__icon--cast');
   if (links) links.hidden = !has;
   if (gear) gear.hidden = !has;
   if (searchIcon) searchIcon.hidden = !has;
+  if (cast) cast.hidden = !has;
   if (!chip) return;
   chip.hidden = !has;
   if (!has) return;
@@ -413,7 +459,8 @@ const root = document.getElementById('sc-root');
   const footer = buildFooter(ctx);
   const main = document.createElement('main');
   main.className = 'sc-main';
-  root.append(nav, main, footer);
+  const tabbar = buildTabbar(ctx);
+  root.append(nav, main, footer, tabbar);
 
   /* One delegated activation path: any sc-card anywhere routes to detail and
      arms the focal morph before the route change kills in-flight timelines. */
@@ -467,6 +514,15 @@ const root = document.getElementById('sc-root');
        well alone, so a screen render can never clobber the page furniture. */
     if (el.__scFootHidden) footer.hidden = true;
     else footer.hidden = false;
+    /* Sheet mobile showcase lines 569-586: the tab bar lights the stop that
+       owns the screen and steps aside where immersion rules - the player and
+       the sign-in wall carry no bottom furniture. */
+    const activeStop = { home: 'home', search: 'search', mylist: 'mylist', settings: 'settings' }[route.name] || '';
+    for (const item of tabbar.querySelectorAll('.sc-tabbar__item')) {
+      if (item.dataset.route === activeStop) item.setAttribute('aria-current', 'page');
+      else item.removeAttribute('aria-current');
+    }
+    tabbar.hidden = route.name === 'player' || (route.name === 'home' && !ctx.profile);
     /* A new screen starts at its top: carrying the previous scroll depth into
        new content opens mid-page, mid-sentence. */
     main.scrollTop = 0;

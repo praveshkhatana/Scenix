@@ -354,4 +354,25 @@ presentation layer gets rebuilt from scratch against dxbi source, section first.
   cross-viewport evidence round. Evidence: r169-gate-desk.png (1886x983) and
   r169-gate-phone.png (390x844); geometry eval proves align-items center,
   row center x == viewport half (943/943), four 175px tiles at --s scale,
-  manage pill 180x45 below the row, add tile and kids svg present.
+  manage pill 180x45 below the row, add tile and kids svg present.- mobile showcase phase 1 (sheet 05 handheld frames, design html L494-656): chrome parity r170 -
+  - phone top bar trims to brand + cast + avatar per sheet L507-515: the link row,
+    search and gear buttons retire under 760px; a cast glyph joins icons.js (stroked
+    slab + corner waves, family law even where the sheet font fills it) and answers
+    with an honest no-device toast; the desktop bar keeps sheet 02 order untouched.
+  - bottom tab bar added (app.js buildTabbar + shell.css phone block): four stops -
+    Home, Search, Library (#/mylist), Settings - icon over a 10px bold label, active
+    stop in accent violet, surface-80 blur and hairline top border per sheet L569-586;
+    the bar hides on the player and the gate, and the shelf pads its tail while it
+    owns the bottom edge. Desktop never shows it. A bookmarks glyph joins icons.js
+    for the Library stop; house/search/gear reuse their existing strokes - the sheet
+    fills the active house, the family stays stroked, labelled deviation.
+  - evidence: r170-home-after.png shows the trimmed bar and lit Home stop; the
+    player route probe returned tabbarHidden true with 4 items built. r170-player-
+    mock.png captured the phone player in ?hub=off mock mode because the relay path
+    earns a 403 from the hub on /play (copy origin hygiene) - logged, not chased.
+  - queued r171: player phone frame alignment (immersive top row with Watching label
+    and circle buttons, centre rewind/play/fast-forward cluster, bottom gradient with
+    times + progress knob + Skip Intro pill row, home indicator bar) and the phone
+    hero portrait restructure (sheet L520-531: 10/14 poster, overlaid TRENDING badge,
+    big title, full-width white Watch Now). Frame chrome ruling stands: the 3rem
+    radius + 8px border is window mock, not page furniture.
