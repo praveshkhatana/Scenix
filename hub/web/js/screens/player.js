@@ -2833,8 +2833,15 @@ export function screen(ctx, identity) {
   /* Where the ring lands when the film opens. app.js asks the screen this question after the screen has
      finished building, and with nothing to point at it takes the first control in the document — which since
      the way out moved to the top-left would be Back, so the very first press of OK on arrival would leave
-     the film. Play is the answer: it is the biggest thing on the floor and the one a person arrives to press.
-     A live feed is the same answer, because play/pause is the only transport a channel offers. */
+     the film. Play is the answer for a touched surface: it is the biggest thing on the floor and the one a
+     person arrives to press, and a round button wears the entry ring without drawing a box around it.
+     A live feed is the same answer, because play/pause is the only transport a channel offers.
+     A surface with a physical keyboard lands on the scrub track instead, so the first arrow key seeks
+     without walking ten controls to get there. The measured consequence, kept knowingly: a fine-pointer
+     window squeezed down to the touch tier grows the track's transparent touch borders, and that border
+     box — not the painted band — is what a box-shadow ring follows, so the resting ring reads as a boxed
+     field until a key moves it. Phones are coarse pointers and take the Play branch, where the ring sits
+     on one round button; verified both ways at 1886x949 and 390x844 against the live hub. */
   root.__defaultFocus = () => isLiveFeed || !keyboardPlayback ? btnPlay : trk;
 
   // Temporary verification door: a hash carrying plydbg exposes this screen's controller so headless
