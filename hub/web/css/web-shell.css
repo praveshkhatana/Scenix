@@ -737,6 +737,12 @@
     min-height: var(--touch-min); min-width: var(--touch-min);
     padding: calc(8px * var(--s)); justify-content: center; gap: 0;
   }
+  /* The corner home above is two classes deep; app.css still carries `.avatar.foc .pedit` and
+     `.avatar .pedit.foc` from the television layout, three classes deep, and those win everywhere —
+     so on a touchscreen only the focused card's pill kept the centred row's translateX(-50%) and hung
+     half off its own face. Restate the neutral transform here, at equal depth, so every pill sits
+     where this layout puts it regardless of focus. */
+  .avatar.foc .pedit, .avatar .pedit.foc { transform: none; }
   .avatar .pedit .ico { width: calc(22px * var(--s)); height: calc(22px * var(--s)); }
   /* A hand-sized portrait is a hundred and fifty pixels of art wearing four pieces of furniture: the resume
      pill, the name lane, the kids chips and now this control. The word "Edit" is the first thing to go — the
