@@ -11,7 +11,7 @@
 
 import { api } from '/ui/js/api.js';
 import { pageBack } from '/ui/js/components/page-back.js';
-import { el } from '/ui/js/dom.js';
+import { el, plural } from '/ui/js/dom.js';
 import { rowFor, lazyMount, dropMountedRows } from '/ui/js/plugins.js';
 import * as focus from '/ui/js/focus.js';
 import { session } from '/ui/js/state.js';
@@ -99,7 +99,7 @@ export function screen(ctx, arg) {
     }
     const items = ((r && r.items) || []).filter((it) => it && it.identity);
     head.querySelector('.sub').textContent = items.length
-      ? `${items.length} ${kind === 'series' ? 'shows' : 'titles'} on this hub.`
+      ? `${items.length} ${kind === 'series' ? plural(items.length, 'show', 'shows') : plural(items.length, 'title', 'titles')} on this hub.`
       : 'Nothing in this section yet.';
     if (!items.length) return;
 

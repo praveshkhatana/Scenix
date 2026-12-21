@@ -7,7 +7,7 @@
  */
 
 import { api, getTrailer } from '/ui/js/api.js';
-import { el, clear, imageUrl, posterImg, toast } from '/ui/js/dom.js';
+import { el, clear, imageUrl, plural, posterImg, toast } from '/ui/js/dom.js';
 import * as focus from '/ui/js/focus.js';
 import { icon } from '/ui/js/icons.js';
 import { token, tokens } from '/ui/js/theme.js';
@@ -488,7 +488,7 @@ export function screen(ctx) {
       // its row. The header travels with the shelf so the switcher band and the rail never disagree.
       const head = el('div', { class: 'rail-head' },
         el('span', { class: 'rail-head-t', text: row.title }),
-        el('span', { class: 'rail-head-n', text: `${items.length} titles` }));
+        el('span', { class: 'rail-head-n', text: `${items.length} ${plural(items.length, 'title', 'titles')}` }));
       shelves.replaceChildren(head, list);
       for (const [index, tab] of [...tabs.children].entries()) {
         const active = index === next;

@@ -12,7 +12,7 @@
  * particular shelf (the rank numerals) while every other `poster` row keeps the default.
  */
 
-import { el, clear, posterImg, imageUrl, prefersReducedMotion } from '/ui/js/dom.js';
+import { el, clear, posterImg, imageUrl, plural, prefersReducedMotion } from '/ui/js/dom.js';
 import { api } from '/ui/js/api.js';
 import { icon } from '/ui/js/icons.js';
 import { focusable, getFocus, onFocus } from '/ui/js/focus.js';
@@ -493,12 +493,12 @@ registerCard('game', (item, ctx) => {
 registerCard('genre', (item, ctx) => {
   const node = el('div', {
     class: 'card genre-card', dataset: { identity: item.identity, i: ctx.index },
-    'aria-label': `${item.title} — ${item.count || 0} titles`,
+    'aria-label': `${item.title} — ${item.count || 0} ${plural(item.count || 0, 'title', 'titles')}`,
   });
   node.style.setProperty('--i', String(ctx.index || 0));
   const a = el('div', { class: 'art genre-art' },
     el('span', { class: 'gname', text: item.title || '' }),
-    el('span', { class: 'gcount', text: `${item.count || item.match || 0} titles` }),
+    el('span', { class: 'gcount', text: `${item.count || item.match || 0} ${plural(item.count || 0, 'title', 'titles')}` }),
     el('span', { class: 'garrow' }, icon('chevRight')));
   node.appendChild(a);
   node.addEventListener('click', () => { if (ctx.search) ctx.search(item.title); });
@@ -551,7 +551,7 @@ function seeAllTile(row, ctx, size) {
   el('div', { class: 'art' },
     el('span', { class: 'seeall-ico' }, icon('chevRight')),
     el('div', { class: 'seeall-t', text: 'See all' }),
-    el('div', { class: 'seeall-n', text: `${count}${count >= MAX_CARDS ? '+' : ''} titles` })));
+    el('div', { class: 'seeall-n', text: `${count}${count >= MAX_CARDS ? '+' : ''} ${plural(count, 'title', 'titles')}` })));
   focusable(b);
   return b;
 }

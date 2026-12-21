@@ -67,6 +67,13 @@ export function prefersReducedMotion() {
 export function scrollBehavior() { return prefersReducedMotion() ? 'auto' : 'smooth'; }
 
 /**
+ * Count-noun agreement, owned in one place: a shelf holding a single film must not say "1 titles".
+ * Every surface that prints a count of films or shows takes its noun through this so the grammar never
+ * depends on which screen built the line; screens keep their own number formatting around it.
+ */
+export function plural(n, one, many) { return n === 1 ? one : many; }
+
+/**
  * A remote image that never breaks a row: lazy, neutral placeholder behind it, and the placeholder stays
  * if the image 404s or the CDN is unreachable. Rows must survive a missing picture.
  */

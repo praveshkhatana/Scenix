@@ -15,7 +15,7 @@
  */
 
 import { api } from '/ui/js/api.js';
-import { el, imageUrl } from '/ui/js/dom.js';
+import { el, imageUrl, plural } from '/ui/js/dom.js';
 import * as focus from '/ui/js/focus.js';
 import { icon } from '/ui/js/icons.js';
 import { rowFor, cardFor, lazyMount, dropMountedRows } from '/ui/js/plugins.js';
@@ -200,7 +200,7 @@ export function screen(ctx) {
 
     const total = rows.reduce((n, r) => n + ((r.items || []).length), 0);
     head.querySelector('.sub').textContent =
-      `${total} ${total === 1 ? 'title' : 'titles'} — browser ports from their makers, no ads asked for.`;
+      `${total} ${plural(total, 'title', 'titles')} — browser ports from their makers, no ads asked for.`;
 
     let index = 0;
     let hero = null;
