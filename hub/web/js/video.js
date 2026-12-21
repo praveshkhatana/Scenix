@@ -102,6 +102,11 @@ export async function startPreview(slot, target, poster) {
   if (v.src !== src) {
     v.src = src;
     v.load();
+  } else if (v.currentTime > 0) {
+    // Same trailer asked for again means a new request, not a resume: the person pressed Trailer a
+    // second time (or the ring settled back on this card), so take it from the top instead of leaving
+    // it mid-clip. video.js owns the element, so the rewind lives here and nowhere else.
+    v.currentTime = 0;
   }
   try {
     v.muted = false;

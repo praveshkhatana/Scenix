@@ -604,7 +604,6 @@ export function screen(ctx, identity, route) {
     return p;
   }
   function playTrailer(silent = false) {
-    if (hero.querySelector('video')) return;
     getTrailerSafe().then((t) => {
       if (!t) { if (!silent) toast('No trailer for this title on this hub.'); return; }
       startPreview(hero.__previewSlot || hero, t, item.backdrop || item.poster);
