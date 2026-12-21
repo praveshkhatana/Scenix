@@ -423,6 +423,13 @@ const PLAY_PROBE_MAX = Number(process.env.PLAY_PROBE_MAX || 6); // measured cand
 const DAYS = Number(process.env.DAYS || 45); // "just added" window
 const THEME_ID = process.env.THEME_ID || 'scenix-ps5';
 const HEALTH_CACHE_MS = 15000;
+/* A cold build can sit far past the per-row budget: one addon whose upstream
+   TCP timeout outlives its row budget stalls the whole Promise.all fan-out, and
+   every concurrent poller waits on the single in-flight build (observed: 45s
+   for the first /healthz after an idle gap, then 65ms warm). The endpoint's own
+   contract is "never hangs" - honor it structurally: cap the wait, serve the
+   last good body meanwhile, and let the finished build land for the next caller. */
+const HEALTH_DEADLINE_MS = Number(process.env.HEALTH_DEADLINE_MS || 1500);
 const UPSTREAM_UA = process.env.ADDON_UA || 'Mozilla/5.0 (Linux; Android 11) AppleWebKit/537.36 ScenixHub/0.1';
 
 const log = (...a) => console.log(new Date().toISOString(), ...a);
@@ -2132,7 +2139,7 @@ let healthCache = null;
 let healthCacheAt = 0;
 let healthInflight = null; // the single build in flight, shared by concurrent /healthz callers
 
-async function healthBody() {
+async function buildHealthBody() {
   if (healthCache && Date.now() - healthCacheAt < HEALTH_CACHE_MS) return healthCache;
   const addonStats = {};
   for (const p of registry.providers) {
@@ -2234,6 +2241,25 @@ async function healthBody() {
   healthCache = body;
   healthCacheAt = Date.now();
   return body;
+}
+
+async function healthBody() {
+  if (healthCache && Date.now() - healthCacheAt < HEALTH_CACHE_MS) return healthCache;
+  const built = buildHealthBody();
+  let timer = null;
+  const deadline = new Promise((resolve) => {
+    timer = setTimeout(() => resolve(null), HEALTH_DEADLINE_MS);
+  });
+  const winner = await Promise.race([built, deadline]);
+  clearTimeout(timer);
+  if (winner) return winner;
+  /* Deadline won: the build is still running behind dead upstream timeouts. Let
+     it finish unobserved - it stamps the cache itself - and answer now from the
+     last good body rather than holding this caller for a third party. */
+  built.catch(() => {});
+  if (healthCache) return Object.assign({}, healthCache, { staleMs: Date.now() - healthCacheAt });
+  /* Never built once (cold boot): say so honestly instead of inventing counts. */
+  return { status: 'ok', hub: HUB_ID, version: HUB_VERSION, port: PORT, rows: {}, healthPending: true };
 }
 
 /**
