@@ -184,6 +184,8 @@ const readahead = require('./core/readahead');
 // the backup pool instead of the picture. See core/segcache.js.
 const segcacheCore = require('./core/segcache');
 const hostrep = require('./core/hostrep');
+// Owner of the recent-slow-screen ledger that /healthz exposes below; the home pack writes to it.
+const slowpacks = require('./core/slowpacks');
 
 // build 96 loop: the pass-through proxy path reports its settled reads into the same ledger the
 // read-ahead cushion feeds, so one origin's reputation covers every route a http copy can take.
@@ -2153,6 +2155,10 @@ async function healthBody() {
     return [row.id, { items: items.length, order: row.order, scope: row.scope || 'all', card: row.card }];
   }));
   for (const [id, value] of counts) rows[id] = value;
+  // Which shelves cost the last few slow builds, newest first: the attribution the HOME PACK log line
+  // carries, kept in memory so an operator can ask the running hub instead of tailing a file. Re-stamped
+  // live per request further down; the memoised copy is only a fallback for a failed read.
+  const slowScreens = slowpacks.summary();
   const body = {
     status: 'ok',
     hub: HUB_ID,
@@ -2162,6 +2168,7 @@ async function healthBody() {
     tls: !!tlsOptions,
     addons: addonStats,
     rows,
+    slowScreens,
     rules: registry.rules.map((r) => ({ id: r.id, order: r.order })),
     store: store.stats(),
     gateway: Object.assign({}, gateway.status(), {
@@ -9001,6 +9008,9 @@ async function handle(req, res) {
           readaheadHeldMB: readahead.status().heldMB,
         };
       } catch (e) { /* keep the memoised snapshot */ }
+      // Same reason as the blocks above: a new slow build lands between polls, and a memoised body would
+      // present the previous evening's ledger as the current one. One map read to tell the truth now.
+      try { if (body) body.slowScreens = slowpacks.summary(); } catch (e) { /* keep the memoised snapshot */ }
       return send(res, 200, body);
     }
 
@@ -9558,9 +9568,13 @@ async function handle(req, res) {
       // SLOW_ROW_LOG_MS, worst first. This is the attribution the rule storms kept hiding - when a
       // viewer stares at skeletons for three seconds, the log now says which shelf spent them.
       const packMs = Math.round(performance.now() - packT0);
-      const slowRows = [...rowTimes.entries()].filter(([, ms]) => ms >= SLOW_ROW_LOG_MS)
-        .sort((a, b) => b[1] - a[1]).map(([id, ms]) => id + ':' + ms + 'ms');
+      const slowLegs = [...rowTimes.entries()].filter(([, ms]) => ms >= SLOW_ROW_LOG_MS)
+        .sort((a, b) => b[1] - a[1]);
+      const slowRows = slowLegs.map(([id, ms]) => id + ':' + ms + 'ms');
       if (slowRows.length || packMs >= SLOW_PACK_LOG_MS) {
+        // Both sinks fire from one trigger so they can never disagree about what happened: the log line
+        // for whoever has the file open, the ledger for whoever asks /healthz.
+        slowpacks.noteScreen(packMs, slowLegs.map(([id, ms]) => ({ id, ms })));
         log('HOME PACK', 'total=' + packMs + 'ms', 'rows=' + built.length,
           slowRows.length ? 'slow=' + slowRows.join(',') : 'slow=none');
       }
