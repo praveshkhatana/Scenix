@@ -19,6 +19,9 @@ import { hasNativePlayer } from '/ui/js/state.js';
 
 let previewWrap = null;
 let previewVideo = null;
+/* The one-shot hand-back promised by the muted fallback below: the element it waits on and the handler it
+   listens with. Null whenever no preview owes anyone its sound back. */
+let gestureArm = null;
 let featureDiv = null;
 let featureVideo = null;
 let live = false;
@@ -105,11 +108,13 @@ export async function startPreview(slot, target, poster) {
     await v.play();
     return true;
   } catch (e) {
-    // A browser with an autoplay-with-sound policy: keep the picture, mute the sound, and let the next
-    // real keypress be the gesture that turns it back on.
+    // A browser with an autoplay-with-sound policy: keep the picture, mute the sound, and let the next real
+    // keypress or tap be the gesture that turns it back on. armGestureUnmute() below keeps that promise
+    // instead of leaving it as a comment.
     try {
       v.muted = true;
       await v.play();
+      armGestureUnmute(v);
       return true;
     } catch (e2) {
       return false;
@@ -118,6 +123,7 @@ export async function startPreview(slot, target, poster) {
 }
 
 export function stopPreview() {
+  disarmGestureUnmute();
   if (!previewVideo) return;
   try { previewVideo.pause(); } catch (e) { /* already stopped */ }
   if (previewVideo.getAttribute('src')) {
@@ -131,10 +137,38 @@ export function stopPreview() {
 
 /** Hide the preview without destroying it — used when a screen is torn down. */
 export function parkPreview() {
+  disarmGestureUnmute();
   if (!previewVideo) return;
   try { previewVideo.pause(); } catch (e) { /* ignore */ }
   document.querySelectorAll('.preview.on').forEach((n) => n.classList.remove('on'));
   if (previewWrap) previewWrap.classList.remove('on');
+}
+
+/**
+ * Keep the muted fallback's half of the bargain: the first pointer-down or key event anywhere hands the
+ * preview its sound back, because a browser that refused sound without a gesture accepts it again the
+ * moment one arrives. One-shot and self-removing; stopPreview and parkPreview drop it first, so a clip
+ * that ended or moved cannot be resurrected by a stray tap.
+ */
+function armGestureUnmute(v) {
+  disarmGestureUnmute();
+  const onGesture = () => {
+    disarmGestureUnmute();
+    // Only if the clip it was armed for is still running.
+    if (!v.paused && v.currentTime > 0) v.muted = false;
+  };
+  // On the document, not on the clip: the tap that hands the sound back usually lands on a button or a
+  // panel, nowhere near the video element the listener would otherwise miss entirely.
+  document.addEventListener('pointerdown', onGesture, true);
+  document.addEventListener('keydown', onGesture, true);
+  gestureArm = { v, onGesture };
+}
+
+function disarmGestureUnmute() {
+  if (!gestureArm) return;
+  document.removeEventListener('pointerdown', gestureArm.onGesture, true);
+  document.removeEventListener('keydown', gestureArm.onGesture, true);
+  gestureArm = null;
 }
 
 /* ------------------------------------------------------------------ feature */
