@@ -1648,7 +1648,9 @@ body.booted .prows .mrow { animation: fadeIn 380ms ease backwards; animation-del
 /* The hidden attribute loses to any display rule of its own, so a seated room that still shows the
    two doors would read as one screen doing two jobs at once. */
 .party-doors[hidden], .party-room[hidden] { display: none; }
-.party-panel { border: 1px solid var(--mat-border); border-radius: var(--r-badge); padding: calc(18px * var(--s)); background: color-mix(in srgb, var(--ink1) 4%, transparent); }
+/* Solid house surface like every other content panel: a 4% glass tint let the pack ambience
+   ellipses read straight through the doors on ps5/kids, drawing a glow ring across each card. */
+.party-panel { border: 1px solid var(--mat-border); border-radius: var(--r-badge); padding: calc(18px * var(--s)); background: var(--surface2); }
 .party-panel h2 { margin: 0 0 calc(8px * var(--s)); font-size: var(--t-mat); color: var(--ink1); }
 .party-panel p { margin: 0 0 calc(14px * var(--s)); font-size: var(--t-meta); color: var(--ink3); line-height: 1.5; }
 .party-code-input { width: calc(180px * var(--s)); max-width: 100%; padding: calc(10px * var(--s)) calc(12px * var(--s)); border: 1px solid var(--mat-border); border-radius: var(--r-badge); background: transparent; color: var(--ink); font-size: var(--t-mat); letter-spacing: .3em; text-transform: uppercase; }
