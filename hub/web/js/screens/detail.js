@@ -19,7 +19,7 @@
 import { el, clear, toast, imageUrl } from '/ui/js/dom.js';
 import * as focus from '/ui/js/focus.js';
 import { icon } from '/ui/js/icons.js';
-import { api } from '/ui/js/api.js';
+import { api, getTrailer } from '/ui/js/api.js';
 import { session, rememberMeta, metaCache, inMyList, listActionLabel, listName } from '/ui/js/state.js';
 import { clock, runtime, langList, since, episodeLabel, seasonLabel, maturityLabel, timeLeft, initials } from '/ui/js/format.js';
 import { rowFor, lazyMount, dropMountedRows, reactionControl } from '/ui/js/plugins.js';
@@ -80,6 +80,8 @@ export function screen(ctx, identity, route) {
   let failed = false;
   // build 95: the hero's focus listener unsubscribe, held so disposal can take it down with the screen.
   let offHeroFocus = null;
+  // The hero dwell arm's cancel, held beside it so disposal takes the pending timer down with the screen.
+  let cancelDwell = null;
   let autoRetried = false;
   function paintError() {
     failed = true;
@@ -476,19 +478,30 @@ export function screen(ctx, identity, route) {
        home billboard uses, so a title is never a wall of stills. */
     let dwell = null;
     const TRAILER_DWELL = Number(token('preview', 'delayMs', 1500));
+    // A touchscreen parks its ring wherever the app puts it and never walks it into the hero on its own,
+    // so a focus-gated arm would make the phone the one surface where a title is always a wall of stills.
+    // The tap that opened this screen was the intent; the hero gets the moment the television's ring earns.
+    const coarseTouch = matchMedia('(hover: none) and (pointer: coarse)').matches;
     const armTrailer = () => {
-      if (dwell || item.live) return;
+      // One owner for the feature: the same flag that hides the Trailer button also gates this arm, so a
+      // hub that turned the feature off cannot leak motion from the hero alone.
+      if (dwell || item.live || !feature('detailTrailer')) return;
       dwell = setTimeout(() => playTrailer(true), TRAILER_DWELL);
     };
     const cancelTrailer = () => { if (dwell) { clearTimeout(dwell); dwell = null; } };
+    cancelDwell = cancelTrailer;
     // build 95: keep the unsubscribe so __dispose can take it down — a listener left behind follows the
     // ring onto the NEXT screen and stops or re-arms the shared preview video from there.
     offHeroFocus = focus.onFocus((n) => {
       const inHero = n && n.closest && n.closest('.detail-hero');
       const onTrailer = n && n.classList && n.classList.contains('trailer');
-      if (inHero || onTrailer) armTrailer();
-      else { cancelTrailer(); stopPreview(); }
+      if (inHero || onTrailer) { armTrailer(); return; }
+      // Where the ring lands on a touchscreen carries no viewing intent (the ruling web-shell.css makes for
+      // card panels): parking it on Play must not cancel the promise this screen already made to its hero.
+      if (coarseTouch) return;
+      cancelTrailer(); stopPreview();
     });
+    if (coarseTouch) armTrailer();
   }
 
   /**
@@ -577,9 +590,11 @@ export function screen(ctx, identity, route) {
     if (trailerSeen.has(key)) return trailerSeen.get(key);
     const p = (async () => {
       try {
-        const t = await (api.getTrailer
-          ? api.getTrailer(item.identity, session.profile && session.profile.id)
-          : api.trailer(item.identity));
+        // One owner for the ask: js/api.js getTrailer() owns the 404-means-no-trailer contract and carries the
+        // profile. The old ternary kept a fallback to api.trailer(identity) for api objects lacking getTrailer,
+        // but this bundle's api object never had one, so every press took the fallback, dropped the profile, and
+        // left the hub searching for a profile literally named "undefined".
+        const t = await getTrailer(item.identity, session.profile && session.profile.id);
         return t && (t.url || t.proxiedUrl) ? t : null;
       } catch (e) {
         return null;
@@ -750,6 +765,9 @@ export function screen(ctx, identity, route) {
     : root.querySelector('.detail-actions .btn'));
   root.__dispose = () => {
     dead = true;
+    // A dwell armed at mount is only cleared here: an unsubscribed timer would resolve a trailer nobody
+    // is looking at anymore and spend the round trip on a detached hero.
+    if (cancelDwell) { cancelDwell(); cancelDwell = null; }
     stopPreview();
     if (handler) popHandler(handler);
     if (offHeroFocus) offHeroFocus();

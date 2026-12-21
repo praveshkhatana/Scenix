@@ -178,7 +178,10 @@ export const api = {
   // blamed on the hub; the failure sentence owner in hub-failure.js now says whose slowness it was.)
   suggest: (q, profile) => request(`/app/v1/search/suggest?q=${encodeURIComponent(q)}&profile=${encodeURIComponent(profile)}`, { timeout: 5000 }),
   meta: (identity, profile) => request(`/app/v1/meta/${encodeURIComponent(identity)}${profile ? `?profile=${encodeURIComponent(profile)}` : ''}`, { timeout: 8000 }),
-  trailer: (identity, profile) => request(`/app/v1/trailer/${encodeURIComponent(identity)}?profile=${encodeURIComponent(profile)}`, { timeout: 8000 }),
+  // The profile is an optional lens, not part of the address: a caller without one must not stamp the literal
+  // string "undefined" into the query, because the hub would then hunt for a profile NAMED undefined and answer
+  // 404 for a trailer that exists. Same shape as meta above, which already guards the parameter.
+  trailer: (identity, profile) => request(`/app/v1/trailer/${encodeURIComponent(identity)}${profile ? `?profile=${encodeURIComponent(profile)}` : ''}`, { timeout: 8000 }),
   subs: (identity, profile, langs) => request(`/app/v1/subs/${encodeURIComponent(identity)}?profile=${encodeURIComponent(profile)}&langs=${encodeURIComponent(langs || '')}`, { timeout: 8000 }),
   // The hub now answers a Play press inside ~8 s, but a cold copy can still take a few more seconds to
   // produce its first byte. The old 14 s was below the hub's own worst case, so a working request was
