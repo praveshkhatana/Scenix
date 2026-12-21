@@ -241,6 +241,28 @@
   font-size: var(--t-mat); color: var(--ink1); margin-bottom: calc(22px * var(--s));
 }
 
+/* The named wait for the trailer ask: shown only while the hub is still looking, gone when the clip or the
+   silence answers. The pulsing dot carries "working" without reading as an error or a badge; bottom-right
+   stays clear of the action row, so pressing Trailer explains itself next to nothing it covers. */
+.detail-hero .trailer-status {
+  position: absolute; z-index: 4; right: var(--gutter); bottom: calc(28px * var(--s));
+  display: inline-flex; align-items: center; gap: calc(10px * var(--s));
+  padding: calc(8px * var(--s)) calc(16px * var(--s)); border-radius: 999px;
+  background: rgba(0, 0, 0, .55); color: var(--ink1); font-size: var(--t-meta);
+  backdrop-filter: blur(6px); animation: fadeIn 240ms ease-out backwards;
+}
+.detail-hero .trailer-status i {
+  width: calc(10px * var(--s)); height: calc(10px * var(--s)); border-radius: 50%;
+  background: var(--brand); animation: trailerPulse 1100ms ease-in-out infinite;
+}
+@keyframes trailerPulse {
+  0%, 100% { opacity: .35; transform: scale(.8); }
+  50% { opacity: 1; transform: scale(1); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .detail-hero .trailer-status, .detail-hero .trailer-status i { animation: none; }
+}
+
 /* The actions are on the backdrop now, so the body starts under the hero instead of cutting into it. */
 .detail-actions { margin-bottom: 0; }
 

@@ -604,10 +604,33 @@ export function screen(ctx, identity, route) {
     return p;
   }
   function playTrailer(silent = false) {
-    getTrailerSafe().then((t) => {
+    const p = getTrailerSafe();
+    // The resolve window is the one stretch where this screen shows nothing but a still for seconds at a
+    // time - the hub's youtube lookup can take several seconds under an addon cooldown. A named wait turns
+    // dead air into explained air. It lives only while the ask is in flight: shown after 450ms so a cached
+    // hit never flashes a line nobody had time to read, removed the moment the clip or the silence answers.
+    if (!statNode && !statTimer) statTimer = setTimeout(trailerStatusShow, 450);
+    p.then((t) => {
+      trailerStatusHide();
       if (!t) { if (!silent) toast('No trailer for this title on this hub.'); return; }
       startPreview(hero.__previewSlot || hero, t, item.backdrop || item.poster);
     });
+  }
+
+  let statTimer = null;
+  let statNode = null;
+  function trailerStatusShow() {
+    statTimer = null;
+    if (!root.isConnected) return;
+    if (!statNode || !statNode.isConnected) {
+      statNode = el('div', { class: 'trailer-status', role: 'status' },
+        el('i'), el('span', { text: 'Finding trailer…' }));
+      hero.appendChild(statNode);
+    }
+  }
+  function trailerStatusHide() {
+    if (statTimer) { clearTimeout(statTimer); statTimer = null; }
+    if (statNode) { statNode.remove(); statNode = null; }
   }
 
   /**
