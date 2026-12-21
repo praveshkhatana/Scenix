@@ -11,9 +11,16 @@
  * The notes are one bullet per commit subject between the two refs, newest first, plus the span of
  * dates and the commit count. Nothing here talks to the network; it only reads this repository. */
 import { execFileSync } from 'node:child_process';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+/* The notes summarize THIS repository, not whatever directory happens to invoke the script: two
+ * checkouts of Scenix sit on one box and a run from the sibling tree once summarized its history
+ * instead. Pin every git call to the root two levels above this file. */
+const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
 function git(args) {
-  return execFileSync('git', args, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+  return execFileSync('git', args, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, cwd: REPO });
 }
 
 function arg(name, fallback) {

@@ -17,6 +17,8 @@ refs/
 qa/
 design-contracts/
 design/
+release-notes.local.md
+release-checksums.local.txt
 
 # this folder is the household's own media library in local-files mode; the repo ships no media
 hub/media/
