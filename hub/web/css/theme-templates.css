@@ -263,4 +263,13 @@
     scroll-snap-type: x proximity;
   }
   .focused-home-cards .card { scroll-snap-align: start; }
+  /* The hub stack used to stop mid-screen on phones: stage band plus shelf head plus one rail
+     added up to less than the viewport, and the hub stamp that closes the page fell past the
+     clip, leaving an empty third of the phone. Make the screen a real column - nav, rails,
+     stamp - let the rails band take the leftover height and hand it to the hero stage, so the
+     art grows, the stamp stays visible where it belongs, and nothing is dead. Scope stays
+     inside hub rails at phone widths; desktop hubs and other homes keep their flow layout. */
+  .screen.home[data-home-rails="hub"] { display: flex; flex-direction: column; }
+  .screen.home[data-home-rails="hub"] .rows.pulled { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+  .focused-home-stage { flex: 1 1 auto; }
 }
