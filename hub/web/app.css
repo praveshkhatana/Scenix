@@ -1983,7 +1983,13 @@ body.kids .card.foc { box-shadow: 0 0 0 var(--ring-w) var(--focus-ring), 0 0 0 c
   transition: opacity var(--focus-ms) ease, transform var(--focus-ms) ease;
   filter: drop-shadow(0 2px 10px rgba(0,0,0,.65));
 }
-.card .art.has-logo + .ctitle { display: none; }
+/* The written name yields whenever the artwork carries the title's own lettering. This used to read
+   `.art.has-logo + .ctitle`, which assumes the caption is the logo's NEXT SIBLING; js/plugins.js nests
+   the caption INSIDE the art box instead (the resume strip rides in the same band), so the match never
+   fired on any pointer surface and every branded tile printed its name twice - once as lettering, once
+   as type - under attention. The touch pass at web-shell.css carried a :has() correction privately;
+   the base sheet now states the truth for every pointer, and pack overrides below still re-decide it. */
+.card .art.has-logo .ctitle { display: none; }
 .card.foc .art .clogo, .card.hover-pop .art .clogo { opacity: 1; transform: none; }
 
 /* ==========================================================================
