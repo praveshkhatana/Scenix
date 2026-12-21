@@ -28,7 +28,7 @@ import { renderMyList } from './screens/mylist.js';
 import { renderGames } from './screens/games.js';
 import { renderGallery } from './screens/gallery.js';
 import { renderParty } from './screens/party.js';
-import { STAR_PATH } from './mylist.js';
+import { icon } from './icons.js';
 
 /* The five theme packs, in settings order. scenix-console is the default per
    DESIGN.md. Packs repaint tokens; they never change geometry (U3). */
@@ -128,38 +128,11 @@ function parseHash() {
 
 /* ---- chrome ---- */
 
-/* Stroke icons, drawn inline in one weight (24 face, stroke 2, round caps):
-   a glyph font would be a second type family borrowing shapes it does not
-   own. Home and search ride the pill; the gear is the settings control and
-   the caret rides inside the profile chip. */
-const ICON_PATHS = {
-  home: 'M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z',
-  bell: 'M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9M13.7 21a2 2 0 0 1-3.4 0',
-  play: 'M8 5.5v13a1 1 0 0 0 1.54.84l10-6.5a1 1 0 0 0 0-1.68l-10-6.5A1 1 0 0 0 8 5.5z',
-  search: 'M18 11a7 7 0 1 1-14 0 7 7 0 0 1 14 0zM16.2 16.2 21 21',
-  gear: 'M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z',
-  caret: 'M6 9l6 6 6-6',
-  /* Wave 10: browse rides a drawn four-pane grid; my list reuses the star
-     path from the save toggle so the nav and the card speak one shape. */
-  browse: 'M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z',
-  star: STAR_PATH,
-};
-
-function navIcon(name) {
-  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-  svg.setAttribute('viewBox', '0 0 24 24');
-  svg.setAttribute('aria-hidden', 'true');
-  svg.setAttribute('focusable', 'false');
-  svg.setAttribute('fill', 'none');
-  svg.setAttribute('stroke', 'currentColor');
-  svg.setAttribute('stroke-width', '2');
-  svg.setAttribute('stroke-linecap', 'round');
-  svg.setAttribute('stroke-linejoin', 'round');
-  const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-  path.setAttribute('d', ICON_PATHS[name]);
-  svg.append(path);
-  return svg;
-}
+/* r166: the chrome glyph table moved into icons.js - one owner for every
+   drawn shape in the shell, player controls included. Home and search ride
+   the pill; the gear is the settings control; the caret rides inside the
+   profile chip. The retired bell and the duplicate play/gear strings died
+   with the old local table. */
 
 function buildNav(ctx) {
   const nav = document.createElement('header');
@@ -175,14 +148,7 @@ function buildNav(ctx) {
   brand.setAttribute('aria-label', 'Scenix home');
   const tileMark = document.createElement('span');
   tileMark.className = 'sc-nav__mark';
-  const markSvg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-  markSvg.setAttribute('viewBox', '0 0 24 24');
-  markSvg.setAttribute('aria-hidden', 'true');
-  const markPath = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-  markPath.setAttribute('d', 'M8 5.5v13a1 1 0 0 0 1.54.84l10-6.5a1 1 0 0 0 0-1.68l-10-6.5A1 1 0 0 0 8 5.5z');
-  markPath.setAttribute('fill', 'currentColor');
-  markSvg.append(markPath);
-  tileMark.append(markSvg);
+  tileMark.append(icon('play'));
   brand.append(tileMark);
   brand.addEventListener('click', () => ctx.navigate('#/home'));
 
@@ -207,7 +173,7 @@ function buildNav(ctx) {
   const homeLabel = document.createElement('span');
   homeLabel.className = 'sc-nav__link-label';
   homeLabel.textContent = 'Home';
-  const homeIcon = navIcon('home');
+  const homeIcon = icon('home');
   // SVG elements expose className as a read-only SVGAnimatedString; the class
   // list is the one writable surface.
   homeIcon.setAttribute('class', 'sc-nav__link-icon');
@@ -224,7 +190,7 @@ function buildNav(ctx) {
   const browseLabel = document.createElement('span');
   browseLabel.className = 'sc-nav__link-label';
   browseLabel.textContent = 'Browse';
-  const browseIcon = navIcon('browse');
+  const browseIcon = icon('browse');
   // SVG elements expose className as a read-only SVGAnimatedString; the class
   // list is the one writable surface.
   browseIcon.setAttribute('class', 'sc-nav__link-icon');
@@ -238,7 +204,7 @@ function buildNav(ctx) {
   const mylistLabel = document.createElement('span');
   mylistLabel.className = 'sc-nav__link-label';
   mylistLabel.textContent = 'My list';
-  const mylistIcon = navIcon('star');
+  const mylistIcon = icon('star');
   mylistIcon.setAttribute('class', 'sc-nav__link-icon');
   mylist.append(mylistIcon, mylistLabel);
 
@@ -256,7 +222,7 @@ function buildNav(ctx) {
   searchIcon.hidden = true;
   searchIcon.setAttribute('aria-label', 'Search');
   searchIcon.title = 'Search';
-  searchIcon.append(navIcon('search'));
+  searchIcon.append(icon('search'));
   searchIcon.addEventListener('click', () => ctx.navigate('#/search'));
 
   const chip = document.createElement('button');
@@ -281,7 +247,7 @@ function buildNav(ctx) {
   gear.className = 'sc-nav__icon';
   gear.setAttribute('aria-label', 'Settings');
   gear.title = 'Settings';
-  gear.append(navIcon('gear'));
+  gear.append(icon('gear'));
   gear.addEventListener('click', () => ctx.navigate('#/settings'));
 
   const right = document.createElement('div');

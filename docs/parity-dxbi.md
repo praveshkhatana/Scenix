@@ -215,3 +215,63 @@ presentation layer gets rebuilt from scratch against dxbi source, section first.
   edit re-reads its region from disk first; stale old_strings fail safe and
   cost nothing. webshot CLI shape reconfirmed: positional url plus
   --stepfile/--out; wrong flags produce the Edge NTP signature.
+
+- screen 03 (sheet detail page + rail shell): DONE r166 - rebased off sheet
+  L265-385 onto #/detail/: a permanent left rail replaces the top nav on this
+  route (brand tile + house/browse/star/search stops, gear pinned bottom, no
+  active state); full-bleed hero art band with bg-top cover, gradient veil to
+  #0D0B20, title block plus metarow (amber star match, year, runtime, UA chip,
+  FHD techchip) over actions Play Movie / Add to Library / info; two-column
+  body: synopsis + Top Cast initials swatches on --avatar-fill + More like
+  this poster-shelf sc-rail, side column glass panels (Genres chips,
+  Available On quality tiles, Streams mock list with audio lines), trailer
+  slot honest copy "Trailer preview (mock)", footer chrome. Feature flags
+  detailRating and detailCast defined and verified firing. Verification:
+  r166-detail-desk.png (black top band gone after the selector fix),
+  r166-detail-desk-below.png, r166-detail-phone.png (insurance-level until
+  the mobile round); home regression holds - r166-home-desk.png hash delta vs
+  the r165 baseline is hub warm/cold copy variance only, layout invariant
+  intact; the gate renders correctly post-refactor (an accidental capture
+  doubles as proof). Deviations kept on purpose: (a) the glass back button and
+  history.back are removed - the rail house stop replaces it and browser back
+  still works; (b) top nav/search/avatar/profile-chip retire on this route via
+  the nav-hide class; (c) the similar shelf keeps the sc-rail voice
+  ("More like this") where the sheet draws a flat row; (d) a Streams panel is
+  added beyond the sheet (W6 audio honesty, static de-clamped side card, rows
+  re-stacked for the narrow column); (e) mock items carry no
+  director/hdr/atmos fields so Available On paints the quality band only;
+  (f) cast shows initials swatches because the data is names-only; (g) the
+  info button is kept beyond the sheet's two buttons; (h) the label reads
+  "Play Movie"; (i) rating repaints the bordered pill into a plain metarow
+  span with a filled amber star (path fill currentColor trick); (j) app.js
+  bell/caret dead glyphs dropped and the brand tile deduped into icons.js
+  icon play; (k) the rail has no active state on purpose; (l) the rail brand
+  tile duplicates the home stop; (m) the fourth rail stop is SEARCH, not the
+  sheet puzzle/addons glyph; (n) icons.js (75 lines) is the sole owner of
+  every drawn shell glyph - app.js navIcon/ICON_PATHS deleted; (o) CSS
+  dead-rule purge with in-file tombstones (content/preview/top/back/inforow/
+  label/imdb/pill/genres/desc/cast/chips/chip/extra/wave-8 slots/3-layer veil/
+  old stage sizing, genres+desc rules, phone-tier detail rules,
+  sc-dx-slide-in keyframe); (p) feature flags detailRating/detailCast defined
+  and verified; (q) phone tier stays insurance-level until the mobile round;
+  (r) selector pitfall fixed: motion.js hangs .sc-screen on the route root
+  itself so ".sc-screen:has(.sc-detail)" could never match the self-dual
+  element - a compound ".sc-screen.sc-detail" rule was added beside it and
+  the black top band died; (s) similar-shelf cards forced to poster shape per
+  the sheet aspect-2/3; (t) like-card lazy imgs flash gradient stage-light
+  while the picsum fetch is pending - timing, not a bug, waits must exceed
+  the network; (u) home scroll probe: .sc-main is the scroller on detail but
+  on home the scrollTop assignment only sticks after content settles (gate
+  click race), so scroll asserts must echo scrollTop in the same eval; (v)
+  cosmetic artifact logged: the first like-card title "The Quiet Frequency"
+  paints its first line dim/clipped under the fractional --s scale (fs
+  16.38px) in narrow poster boxes - the DOM probe proves clamp-2 geometry is
+  correct (box 39px, scrollHeight 40) and both home shelves and the ellipsis
+  path render clean, so this is classified a raster-level blemish, backlog
+  candidate (standard line-clamp property or integer font steps), not
+  blocking. Process notes: :has() never matches the subject element -
+  class-on-self needs compound forms; consecutive webshot runs need an
+  inter-run sleep or the second run reports no debuggable page; hub cold/warm
+  flips copy on both home and detail, so hash deltas alone never prove
+  layout; summary-era claims proved stale again this round, every edit region
+  re-read from disk first.

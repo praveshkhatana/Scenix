@@ -536,6 +536,12 @@
    link before a profile exists. Retire it while the gate owns the screen. */
 body:has(.sc-gate) .sc-nav { display: none; }
 
+/* Sheet screen 03 gives the detail route its own side rail instead of the top
+   bar: retire the nav here too, or two navigation systems would print over
+   one another. The rail owns home/browse/my-list/search/settings on this
+   route; browser back still works, the glass back button retired with it. */
+body:has(.sc-detail) .sc-nav { display: none; }
+
 .sc-gate {
   /* No nav above means no chrome offset; the gate fills the viewport so its
      pinned lockup lands where the sheet puts it, near the top edge. */
@@ -560,6 +566,12 @@ body:has(.sc-gate) .sc-nav { display: none; }
 /* Sheet screen 02: the home billboard runs full-bleed under the fixed nav -
    the bar's two-stop fade is all that sits between art and viewport edge. */
 .sc-screen:has(.sc-billboard) { padding-top: 0; }
+/* Same trick on the detail route: with the nav gone the hero band starts at
+   the viewport edge, exactly where sheet 03 puts its art. motion.js hangs the
+   .sc-screen class on the route root itself, so the self-match half of this
+   selector is the one that fires; the :has half covers any future wrapper. */
+.sc-screen.sc-detail,
+.sc-screen:has(.sc-detail) { padding-top: 0; }
 
 .sc-gate__head {
   margin-bottom: calc(56px * var(--s));
@@ -646,17 +658,80 @@ body:has(.sc-gate) .sc-nav { display: none; }
   border-radius: calc(4px * var(--s));
 }
 
-/* ---- detail: r161 scratch rebuild on dxbi.theme.css section 8 ----
-   The stage is a full-bleed backdrop band: art layer (the morph slot keeps
-   its contract with app.js and motion.js), the ref shade over it, a glass
-   back button, preview copy pinned bottom-left and the streams panel right.
-   Related shelf and honest slots live BELOW the stage, never above it. */
-.sc-detail__stage {
-  position: relative;
+/* ---- detail: r166 sheet 03 rebase - side rail, one art band, body grid ----
+   Sheet lines 265-384: a fixed left rail replaces the top bar on this route,
+   the hero is one 450-unit art band with a single to-top veil and a bottom
+   row (title plus facts left, action pills right), and below it the copy runs
+   in a wide column beside a glass info/streams column. The morph slot keeps
+   its contract with app.js and motion.js. Related shelf and honest slots live
+   in the copy column, never above the hero. */
+.sc-detail {
+  display: flex;
+  /* Full-bleed like the billboard: the screen shell keeps its gutters for
+     every other route, so this route cancels them once at the root and the
+     page column re-applies them where content needs breathing room. */
+  margin: 0 calc(var(--gutter) * -1);
+  min-height: 100svh;
+}
+
+.sc-detail__page {
+  flex: 1;
+  min-width: 0;
+}
+
+/* Sheet 03 lines 267-281: w-20 rail, border-right white/5, icons at white/40
+   with the brand tile on top and the gear pinned to the floor. Sticky inside
+   its stretched column so navigation never scrolls away while the page does.
+   No active state: detail is not a nav destination, so highlighting any stop
+   would invent a hierarchy the sheet does not draw. */
+.sc-drail {
+  flex: 0 0 calc(80px * var(--s));
+  width: calc(80px * var(--s));
+  border-right: 1px solid rgba(255, 255, 255, .05);
+  background: rgba(11, 11, 13, .9);
+}
+
+.sc-drail__stick {
+  position: sticky;
+  top: 0;
+  height: 100svh;
   display: flex;
   flex-direction: column;
-  min-height: calc(100svh - var(--chrome-top));
-  margin: 0 calc(var(--gutter) * -1);
+  align-items: center;
+  gap: calc(32px * var(--s));
+  padding-block: calc(32px * var(--s));
+}
+
+.sc-drail__brand {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: calc(40px * var(--s));
+  height: calc(40px * var(--s));
+  margin-bottom: calc(16px * var(--s));
+  border-radius: calc(8px * var(--s));
+  background: linear-gradient(135deg, #7b5bf5, #4f46e5);
+  color: #fff;
+}
+
+.sc-drail__link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: rgba(255, 255, 255, .4);
+  transition: color 0.2s;
+}
+
+.sc-drail__link:hover,
+.sc-drail__link:focus-visible {
+  color: #fff;
+}
+
+.sc-drail__gear { margin-top: auto; }
+
+.sc-detail__stage {
+  position: relative;
+  height: calc(450px * var(--s));
   overflow: hidden;
 }
 
@@ -669,53 +744,45 @@ body:has(.sc-gate) .sc-nav { display: none; }
     linear-gradient(168deg, hsl(var(--hue-a) 64% 40%) 0%, hsl(var(--hue-b) 70% 16%) 82%);
 }
 
-/* ref section 8 shade, verbatim hues: side sweep for copy legibility, bottom
-   fade into the page, thin top veil under the nav. */
+/* Sheet 03 line 288: one to-top veil, hues verbatim - #0D0B20 at the floor,
+   a 40% mid-stop, clear air above. The old three-layer shade (side sweep for
+   copy legibility, bottom fade, top veil under the nav) retired with the nav:
+   the copy now sits on the row, not over raw art. */
 .sc-detail__hero::after {
   content: '';
   position: absolute;
   inset: 0;
-  background:
-    linear-gradient(90deg, rgba(11, 11, 13, 0.94) 0%, rgba(11, 11, 13, 0.7) 32%, rgba(11, 11, 13, 0.12) 60%, rgba(11, 11, 13, 0.35) 100%),
-    linear-gradient(0deg, rgba(11, 11, 13, 0.9) 0%, transparent 38%),
-    linear-gradient(180deg, rgba(0, 0, 0, 0.5) 0%, transparent 18%);
+  background: linear-gradient(to top, #0d0b20 0%, rgba(13, 11, 32, .4) 50%, transparent 100%);
   pointer-events: none;
 }
 
-/* ref section 8 img: cover framed at center 20%, one soft fade-in. The shared
-   photo rule above owns position, inset and object-fit. */
+/* Sheet 03 line 287: bg-top framing. The shared photo rule above owns
+   position, inset and object-fit; only the anchor differs here. */
 .sc-detail__hero > img {
-  object-position: center 20%;
+  object-position: center top;
   animation: sc-dx-fade 0.9s var(--ease-arrive) both;
 }
 
 @keyframes sc-dx-fade { from { opacity: 0; } to { opacity: 1; } }
 @keyframes sc-dx-rise { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
-@keyframes sc-dx-slide-in { from { opacity: 0; transform: translateX(24px); } to { opacity: 1; transform: none; } }
+/* r166: sc-dx-slide-in retired - the streams panel was its only caller and
+   the sheet-03 rebuild made that card static. */
 
-.sc-detail__top { position: relative; z-index: 2; padding: var(--gap) var(--gutter) 0; }
-
-.sc-detail__back {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 2.5rem;
-  height: 2.5rem;
-  margin: 0;
-  border: none;
-  border-radius: 50%;
-  cursor: pointer;
-  background: rgba(0, 0, 0, 0.45);
-  color: var(--ink);
-  backdrop-filter: blur(8px);
-  transition: background-color 0.2s, transform 0.2s;
+/* Sheet 03 lines 290-330: the bottom row sits over the art - title and fact
+   line on the baseline left, action pills on the same baseline right. */
+.sc-detail__herorow {
+  position: absolute;
+  inset-inline: 0;
+  bottom: 0;
+  z-index: 2;
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: calc(24px * var(--s));
+  padding: calc(48px * var(--s)) var(--gutter);
 }
 
-.sc-detail__back:hover,
-.sc-detail__back:focus-visible {
-  background: rgba(255, 255, 255, 0.16);
-  transform: translateX(-2px);
-}
+.sc-detail__heroinfo { min-width: 0; }
 
 /* Real art over stage-light, one rule for the three photo surfaces (brief
    section 7). The image is the first child of its stage, so the veil and
@@ -772,100 +839,159 @@ body:has(.sc-gate) .sc-nav { display: none; }
 
 .sc-detail__hero .sc-card__title { display: none; }
 
-.sc-detail__content {
-  position: relative;
-  z-index: 2;
-  display: flex;
-  gap: var(--gutter);
-  flex: 1;
-  align-items: stretch;
-  min-height: 0;
-  padding: 0 var(--gutter);
-}
-
-.sc-detail__preview {
-  flex: 1 1 auto;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  justify-content: flex-end;
-  align-items: flex-start;
-  padding: 1rem 1rem 8vh 0;
-}
-
+/* Sheet 03 line 294: text-5xl bold, no drop-shadow - the veil carries the
+   legibility now that the copy sits on the row instead of over raw art. */
 .sc-detail__title {
-  margin: 0;
-  font-size: clamp(2rem, 3.4vw, 3.4rem);
-  font-weight: 800;
+  margin: 0 0 calc(16px * var(--s));
+  font-size: calc(48px * var(--s));
+  font-weight: 700;
   letter-spacing: -0.02em;
   line-height: 1.05;
   color: var(--ink);
-  filter: drop-shadow(0 6px 24px rgba(0, 0, 0, 0.6));
   animation: sc-dx-rise 0.6s var(--ease-arrive) both;
 }
 
-.sc-detail__inforow {
+/* Sheet 03 lines 296-310: star-plus-score, year, runtime, quality chip, all
+   at white/60 except the score, which stays bright ink. Every span paints
+   only when the fact exists. */
+.sc-detail__metarow {
   display: flex;
-  gap: 1.1rem;
+  gap: calc(24px * var(--s));
   flex-wrap: wrap;
   align-items: center;
-  margin-top: calc(12px * var(--s));
+  font-size: calc(15px * var(--s));
+  color: rgba(255, 255, 255, .6);
 }
 
-.sc-detail__label { font-size: 1rem; font-weight: 600; color: var(--ink2); }
-
-.sc-detail__imdb {
+.sc-detail__score {
   display: inline-flex;
   align-items: center;
-  gap: 0.45rem;
-  height: 1.9rem;
-  padding: 0 0.6rem;
-  border-radius: var(--r-chip);
-  background: rgba(245, 197, 24, 0.12);
-  border: 1px solid rgba(245, 197, 24, 0.35);
+  gap: calc(6px * var(--s));
+  color: var(--ink);
+  font-weight: 700;
 }
 
-.sc-detail__imdb b { color: #f5c518; font-weight: 800; }
-.sc-detail__imdb span { color: #fff; font-weight: 800; font-size: 0.9rem; }
+/* The star rides the stroked family but the sheet wants it filled amber:
+   repaint the path here instead of forking a second star shape. */
+.sc-detail__star { color: #fbbf24; }
+.sc-detail__star path { fill: currentColor; stroke: none; }
 
-.sc-detail__pill {
+.sc-detail__techchip {
+  padding: calc(2px * var(--s)) calc(8px * var(--s));
+  border: 1px solid rgba(255, 255, 255, .2);
+  border-radius: calc(4px * var(--s));
+  font-size: calc(12px * var(--s));
+  color: rgba(255, 255, 255, .8);
+}
+
+/* Sheet 03 lines 332-384: the body is a three-column grid on paper - the copy
+   spans two, the glass column takes the third. Sections stack with a wide
+   rhythm down the copy column; the side column keeps its own tighter rhythm. */
+.sc-detail__body {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  gap: calc(48px * var(--s));
+  align-items: start;
+  padding: calc(48px * var(--s)) var(--gutter);
+}
+
+.sc-detail__main {
+  display: flex;
+  flex-direction: column;
+  gap: calc(40px * var(--s));
+  min-width: 0;
+}
+
+.sc-detail__side {
+  display: flex;
+  flex-direction: column;
+  gap: calc(32px * var(--s));
+  min-width: 0;
+}
+
+.sc-detail__sechead {
+  margin: 0 0 calc(16px * var(--s));
+  font-size: calc(14px * var(--s));
+  font-weight: 700;
+  letter-spacing: .14em;
+  text-transform: uppercase;
+  color: rgba(255, 255, 255, .4);
+}
+
+.sc-detail__synopsis {
+  margin: 0;
+  font-size: calc(18px * var(--s));
+  line-height: 1.6;
+  color: rgba(255, 255, 255, .87);
+}
+
+/* Sheet 03 lines 313-328: gradient Play pill and glass library pill share
+   px-8/py-3 metrics; the round info control keeps its glass circle because
+   the source facts live there (labelled deviation - the sheet draws two). */
+.sc-detail__actions {
+  display: flex;
+  gap: calc(16px * var(--s));
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.sc-detplay,
+.sc-detlib {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(8px * var(--s));
+  padding: calc(12px * var(--s)) calc(32px * var(--s));
+  border-radius: 999px;
+  cursor: pointer;
+  font-weight: 700;
+  font-size: calc(15px * var(--s));
+  color: #fff;
+  transition: background-color 0.2s, transform 0.2s var(--ease-arrive), filter 0.2s;
+}
+
+.sc-detplay {
+  border: none;
+  background: linear-gradient(135deg, #7b5bf5, #4f46e5);
+  box-shadow: 0 10px 30px rgba(79, 70, 229, .35);
+}
+
+.sc-detplay:hover,
+.sc-detplay:focus-visible { filter: brightness(1.1); transform: translateY(-1px); }
+
+.sc-detlib {
+  border: 1px solid rgba(255, 255, 255, .1);
+  background: rgba(255, 255, 255, .05);
+}
+
+.sc-detlib:hover,
+.sc-detlib:focus-visible { background: rgba(255, 255, 255, .1); }
+
+.sc-detail__round {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  height: 2rem;
-  padding: 0.15em 0.85rem 0;
-  line-height: 1;
+  width: calc(44px * var(--s));
+  height: calc(44px * var(--s));
+  min-width: calc(44px * var(--s));
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.07);
-  border: 1px solid var(--border);
-  font-size: 0.85rem;
-  font-weight: 500;
-  color: var(--ink1);
-  transition: background-color 0.2s, border-color 0.2s;
+  cursor: pointer;
+  background: rgba(255, 255, 255, .05);
+  border: 1px solid rgba(255, 255, 255, .1);
+  backdrop-filter: blur(10px);
+  color: var(--ink);
+  transition: background-color 0.2s, border-color 0.2s, transform 0.2s var(--ease-arrive);
 }
 
-.sc-detail__pill:hover,
-.sc-detail__pill:focus-visible {
-  background: rgba(255, 255, 255, 0.14);
-  border-color: var(--mat-border);
+.sc-detail__round:hover,
+.sc-detail__round:focus-visible {
+  border-color: #fff;
+  background: rgba(255, 255, 255, 0.12);
+  transform: translateY(-1px);
 }
 
-.sc-detail__genres {
-  margin: calc(10px * var(--s)) 0 0;
-  font-size: 0.72rem;
-  font-weight: 700;
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
-  color: var(--ink3);
-}
-
-.sc-detail__desc {
-  margin: calc(12px * var(--s)) 0 0;
-  font-size: 1.02rem;
-  line-height: 1.6;
-  color: rgba(255, 255, 255, 0.86);
-  max-width: 48rem;
-}
+/* r166 tombstones: __genres and __desc retired with the old preview column -
+   genres now paint as chips in the side info panel (__gchips/__gchip) and the
+   synopsis moved into the copy column as __synopsis. */
 
 .sc-detail__actions {
   display: flex;
@@ -898,19 +1024,18 @@ body:has(.sc-gate) .sc-nav { display: none; }
   transform: translateY(-1px);
 }
 
+/* r166: the streams panel is a static glass card in the side column now, not
+   a floating sidebar clamped over the stage. Sheet 03 draws no streams panel
+   at all; W6 audio honesty keeps it, labelled deviation. */
 .sc-detail__panel {
-  flex: 0 0 clamp(28rem, 31vw, 42rem);
-  width: clamp(28rem, 31vw, 42rem);
-  margin: 0.75rem 0 1.5rem;
   display: flex;
   flex-direction: column;
   min-height: 0;
-  border-radius: var(--r-panel);
+  border-radius: calc(16px * var(--s));
   background: rgba(19, 19, 23, 0.82);
   border: 1px solid var(--border);
   backdrop-filter: blur(24px) saturate(140%);
   box-shadow: 0 18px 50px rgba(0, 0, 0, 0.45);
-  animation: sc-dx-slide-in 0.5s var(--ease-arrive) both;
   overflow: hidden;
 }
 
@@ -938,9 +1063,12 @@ body:has(.sc-gate) .sc-nav { display: none; }
   color: var(--ink3);
 }
 
+/* The side column is a third of the grid, so the ref row stacks: label and
+   quality chip on one line, the audio facts underneath at full width. */
 .sc-streamref {
   display: flex;
-  gap: var(--gap);
+  flex-direction: column;
+  gap: calc(6px * var(--s));
   margin: 0.2rem 0.5rem;
   padding: 0.8rem 1rem;
   border-radius: var(--r-field);
@@ -954,12 +1082,9 @@ body:has(.sc-gate) .sc-nav { display: none; }
 }
 
 .sc-streamref__info {
-  flex: 0 0 8.5rem;
-  width: 8.5rem;
   display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: calc(4px * var(--s));
+  align-items: center;
+  gap: calc(8px * var(--s));
 }
 
 .sc-streamref__name { font-size: var(--t-li); font-weight: 700; color: var(--ink); }
@@ -982,34 +1107,107 @@ body:has(.sc-gate) .sc-nav { display: none; }
   color: var(--ink2);
 }
 
+/* Only the fallback source line can still land below the body; the container
+   re-applies the page gutter because the body grid owns its own padding. */
 .sc-detail__below {
   display: flex;
   flex-direction: column;
   gap: var(--row-gap);
-  padding-top: var(--gap);
+  padding: 0 var(--gutter) calc(48px * var(--s));
 }
 
-.sc-detail__extra {
+/* Sheet 03 lines 368-384: one glass panel of labelled blocks down the side
+   column. Director has no field in any source yet, so that block simply does
+   not paint; Available On paints only what the copies really carry. */
+.sc-detail__infopanel {
   display: flex;
   flex-direction: column;
-  gap: var(--gap);
+  gap: calc(24px * var(--s));
+  padding: calc(24px * var(--s));
+  border-radius: calc(16px * var(--s));
+  background: rgba(255, 255, 255, .04);
+  border: 1px solid rgba(255, 255, 255, .08);
+  backdrop-filter: blur(24px) saturate(140%);
 }
 
-/* wave 8 detail slots: cast line, rating chip, trailer preview. Each hides
-   with [hidden] when the parity block turns its fact off. */
-.sc-detail__cast { margin: 0; font-size: var(--t-meta); color: var(--ink2); }
-.sc-detail__cast[hidden] { display: none; }
+.sc-detail__infolab {
+  margin: 0 0 calc(8px * var(--s));
+  font-size: calc(12px * var(--s));
+  font-weight: 700;
+  letter-spacing: .14em;
+  text-transform: uppercase;
+  color: rgba(255, 255, 255, .4);
+}
 
-.sc-detail__chips { display: flex; gap: var(--chip-gap); flex-wrap: wrap; }
-.sc-detail__chips[hidden] { display: none; }
+.sc-detail__gchips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: calc(8px * var(--s));
+}
 
-.sc-detail__chip {
-  font-size: var(--t-badge);
-  color: var(--ink1);
-  background: var(--chip-bg);
-  border: 1px solid var(--line);
-  border-radius: var(--r-badge);
+.sc-detail__gchip {
   padding: calc(4px * var(--s)) calc(12px * var(--s));
+  border-radius: 999px;
+  background: rgba(255, 255, 255, .05);
+  font-size: calc(12px * var(--s));
+  color: rgba(255, 255, 255, .8);
+}
+
+.sc-detail__tiles {
+  display: flex;
+  gap: calc(8px * var(--s));
+}
+
+.sc-detail__tile {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: calc(32px * var(--s));
+  height: calc(32px * var(--s));
+  border-radius: calc(6px * var(--s));
+  font-size: calc(10px * var(--s));
+  font-weight: 700;
+  color: #fff;
+}
+
+.sc-detail__tile--pic { background: #2563eb; }
+
+/* Sheet 03 lines 349-366: Top Cast as round initials discs over names. The
+   mock library carries names only - a photo slot with no photo in the data
+   would be an invented face, so every disc is type on the avatar fill. */
+.sc-detail__castrow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: calc(32px * var(--s));
+}
+
+.sc-detail__person {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: calc(12px * var(--s));
+  width: calc(72px * var(--s));
+}
+
+.sc-detail__face {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: calc(64px * var(--s));
+  height: calc(64px * var(--s));
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, .1);
+  background: var(--avatar-fill);
+  font-size: calc(18px * var(--s));
+  font-weight: 700;
+  color: rgba(255, 255, 255, .9);
+}
+
+.sc-detail__pname {
+  font-size: calc(14px * var(--s));
+  font-weight: 500;
+  color: rgba(255, 255, 255, .6);
+  text-align: center;
 }
 
 .sc-detail__trailer {
@@ -1027,6 +1225,33 @@ body:has(.sc-gate) .sc-nav { display: none; }
 .sc-detail__trailer[hidden] { display: none; }
 .sc-detail__trailer-title { margin: 0; font-size: var(--t-sub); font-weight: 700; color: var(--ink); }
 .sc-detail__trailer-note { margin: 0; font-size: var(--t-meta); color: var(--ink2); }
+
+/* Phone insurance until the mobile-frames round does the real pass: the rail
+   lies down as a top strip, the hero shortens, the body grid folds to one
+   column and the action row wraps under the title. */
+@media (max-width: 700px) {
+  .sc-detail { flex-direction: column; }
+  .sc-drail {
+    flex: 0 0 auto;
+    width: 100%;
+    border-right: none;
+    border-bottom: 1px solid rgba(255, 255, 255, .05);
+  }
+  .sc-drail__stick {
+    position: static;
+    height: auto;
+    flex-direction: row;
+    gap: calc(20px * var(--s));
+    padding: calc(12px * var(--s)) var(--gutter);
+  }
+  .sc-drail__brand { margin-bottom: 0; }
+  .sc-drail__gear { margin-top: 0; margin-left: auto; }
+  .sc-detail__stage { height: calc(340px * var(--s)); }
+  .sc-detail__herorow { flex-direction: column; align-items: flex-start; }
+  .sc-detail__title { font-size: calc(32px * var(--s)); }
+  .sc-detail__actions { flex-wrap: wrap; }
+  .sc-detail__body { grid-template-columns: minmax(0, 1fr); }
+}
 
 /* source facts: the honest diagnostics panel (PRODUCT.md) */
 .sc-facts {
@@ -1756,12 +1981,10 @@ body:has(.sc-gate) .sc-nav { display: none; }
   .sc-nav__brand { font-size: var(--t-h3); }
   /* r160: the billboard title size now rides its clamp() in the rebuilt block;
      the per-breakpoint override is gone with the old rule it pointed at. */
-  /* r161 section 8 rebuild phone pass: the stage stops forcing a viewport
-     band and the content column stacks - preview over panel, panel full width. */
-  .sc-detail__stage { min-height: 0; }
-  .sc-detail__content { flex-direction: column; }
-  .sc-detail__preview { padding-bottom: 4vh; }
-  .sc-detail__panel { flex: 0 0 auto; width: auto; margin: 0 0 var(--gap); }
+  /* r166: the r161 phone pass pointed at classes the sheet-03 rebuild removed
+     (__stage min-height band, __content row, __preview, panel flex basis). The
+     detail route's phone insurance now lives in its own block above the trailer
+     rules; nothing here needs to touch the detail screen anymore. */
   .sc-player__state { bottom: calc(255px * var(--s)); }
   /* phone player bar: smaller text buttons, narrower volume, card higher */
   .sc-player__vol { width: calc(72px * var(--s)); }
