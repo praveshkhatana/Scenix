@@ -219,164 +219,293 @@
     sc-screen-slide var(--motion-slow) var(--ease-arrive);
 }
 
-/* ---- home: billboard stage, then rails pulled up under it ---- */
+/* ---- home: billboard, rebuilt from scratch r160 --------------------------
+   Ported off dxbi.theme.css section 6 (893-1264). The old v2 stage block
+   (fixed --billboard-h height, single veil, mask-reveal title) is gone, not
+   patched; numbers below cite the reference, units are raw rem/vw like the
+   theme (no --s scaling on this surface). */
 .sc-billboard {
   position: relative;
-  height: var(--billboard-h);
-  margin: 0 calc(var(--gutter) * -1);
+  /* No width here on purpose: an explicit 100% resolves against the padded
+     content box and the negative side margins then only slide the stage left,
+     stranding a gutter-wide band on the right. Auto width lets the box
+     consume the margins and reach both viewport edges. */
+  /* Theme section 6: cinematic height with a floor, pulled under the shelves
+     by -6vw so the first row rides the fade; sibling layers stack above. */
+  height: min(82vh, 56.25vw);
+  min-height: 26rem;
+  margin: 0 calc(var(--gutter) * -1) -6vw;
   overflow: hidden;
+  isolation: isolate;
+  animation: sc-hero-enter var(--screen-ms) linear;
+}
+@keyframes sc-hero-enter {
+  from { opacity: 0; }
+  to { opacity: 1; }
 }
 
-.sc-billboard__art {
+.sc-bill__slide { position: absolute; inset: 0; pointer-events: none; }
+.sc-bill__slide.is-active { pointer-events: auto; }
+
+/* Theme section 6 stage paint: our hue-seeded gradient stack stays under the
+   image as the honest floor; art.js removes a failing img and this stands. */
+.sc-bill__backdrop {
   position: absolute;
   inset: 0;
-  background:
-    radial-gradient(120% 90% at 78% 18%, hsl(var(--hue-a, 222) 72% 46% / 0.85), transparent 62%),
-    radial-gradient(110% 80% at 22% 78%, hsl(var(--hue-b, 262) 68% 34% / 0.8), transparent 58%),
-    linear-gradient(160deg, var(--surface2), var(--bg) 70%);
-  animation: sc-settle var(--motion-focal) var(--ease-arrive) both;
-  transform-origin: 60% 40%;
+  opacity: 0;
+  background-color: var(--bg);
+  background-image:
+    radial-gradient(120% 90% at 20% 10%, hsl(var(--hue-a, 214) 38% 16% / .9), transparent 60%),
+    radial-gradient(100% 80% at 85% 90%, hsl(var(--hue-b, 252) 42% 22% / .8), transparent 55%),
+    linear-gradient(160deg, hsl(var(--hue-a, 214) 30% 12%) 0%, #131317 55%, #0b0b0d 100%);
+  background-size: cover;
+  background-position: center 20%;
+  transform: scale(1.06);
+  transform-origin: 70% 40%;
+  transition: opacity 1.2s cubic-bezier(.4, 0, .2, 1);
+  will-change: transform, opacity;
+}
+.sc-bill__slide.is-active .sc-bill__backdrop { opacity: 1; }
+.sc-bill__backdrop.kb { animation: sc-kenburns 16s linear forwards; }
+@keyframes sc-kenburns {
+  from { transform: scale(1.06) translate3d(0, 0, 0); }
+  to { transform: scale(1.14) translate3d(-1.2%, -1%, 0); }
+}
+.sc-bill__backdrop img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center 20%;
 }
 
-.sc-billboard__veil {
+/* One shade sibling above every slide: side scrim for the copy, bottom melt
+   into the page bg so the first shelf rides the fade, top darkening for nav. */
+.sc-bill__shade {
   position: absolute;
   inset: 0;
-  background: linear-gradient(to top, var(--bg) 4%, transparent 52%);
+  z-index: 1;
   pointer-events: none;
+  background:
+    linear-gradient(90deg, rgba(11, 11, 13, .92) 0%, rgba(11, 11, 13, .6) 28%, rgba(11, 11, 13, .08) 58%, transparent 75%),
+    linear-gradient(0deg, var(--bg) 0%, rgba(11, 11, 13, .75) 14%, transparent 42%),
+    linear-gradient(180deg, rgba(0, 0, 0, .45) 0%, transparent 18%);
 }
 
-.sc-billboard__copy {
+/* Left-gutter copy column riding the bottom melt. Outgoing copy fades in .3s
+   then hides; incoming arrives .6s after a .45s delay; the first load skips
+   the delay via .is-first. */
+.sc-bill__content {
   position: absolute;
-  /* The stage bleeds past the scroll well for full-bleed art, so copy sits one
-     gutter in from the stage edge - the same inset the shelf headers carry,
-     keeping hero text and row headers on one vertical line as the reference. */
-  left: var(--gutter);
-  right: var(--gutter);
-  bottom: var(--hero-bottom);
-  max-width: var(--modal-w);
+  inset: 0;
+  z-index: 2;
   display: flex;
   flex-direction: column;
-  gap: var(--caption-gap);
+  justify-content: flex-end;
+  align-items: flex-start;
+  gap: min(1rem, 1.8vh);
+  padding: calc(var(--nav-h) + .75rem) var(--gutter) calc(6vw + 4.5rem);
 }
-
-.sc-billboard__mask { overflow: hidden; }
-
-.sc-billboard__title {
-  margin: 0;
-  font-size: var(--t-h1);
-  font-weight: 700;
-  line-height: 1.02;
-  letter-spacing: -0.015em;
-  color: var(--ink);
-  animation: sc-mask-reveal var(--motion-focal) var(--ease-arrive) both;
-  animation-delay: var(--delay-children);
+.sc-bill__content > * { flex-shrink: 0; }
+.sc-bill__slide:not(.is-active) .sc-bill__content {
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity .3s ease, visibility 0s linear .3s;
 }
+.sc-bill__slide.is-active .sc-bill__content {
+  opacity: 1;
+  visibility: visible;
+  transition: opacity .6s ease .45s, visibility 0s;
+}
+.sc-billboard.is-first .sc-bill__slide.is-active .sc-bill__content { transition-delay: 0s, 0s; }
 
-.sc-billboard__meta {
+.sc-bill__kicker {
   display: flex;
   align-items: center;
-  gap: var(--chip-gap);
-  flex-wrap: wrap;
-  font-size: var(--t-meta);
+  gap: .6rem;
+  font-size: .78rem;
+  font-weight: 700;
+  letter-spacing: .22em;
+  text-transform: uppercase;
   color: var(--ink2);
 }
-
-.sc-billboard__match { color: var(--match); font-weight: 700; }
-
-.sc-billboard__rating {
-  border: 1px solid var(--mat-border);
-  border-radius: var(--r-badge);
-  padding: calc(2px * var(--s)) calc(8px * var(--s));
-  font-size: var(--t-badge);
-  color: var(--ink1);
+.sc-bill__kicker b {
+  font-family: var(--font-brand);
+  font-weight: 400;
+  font-size: 1.25rem;
+  letter-spacing: .06em;
+  color: var(--accent);
+}
+.sc-bill__title {
+  margin: 0;
+  font-size: clamp(2.2rem, 4vw, 4rem);
+  font-weight: 800;
+  line-height: 1.02;
+  letter-spacing: -.02em;
+  color: #fff;
+  text-shadow: 0 4px 24px rgba(0, 0, 0, .5);
+}
+.sc-bill__meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .35rem .85rem;
+  font-size: .95rem;
+  font-weight: 500;
+  color: var(--ink2);
+}
+/* IMDb plate: yellow tick, white rating weight beside it (plugin 1271-1276). */
+.sc-bill__imdb {
+  display: inline-flex;
+  align-items: center;
+  gap: .35rem;
+  font-weight: 700;
+  color: #fff;
+}
+.sc-bill__imdb i {
+  font-style: normal;
+  background: #f5c518;
+  color: #000;
+  font-size: .68em;
+  font-weight: 900;
+  line-height: 1;
+  padding: .18em .32em;
+  border-radius: 3px;
+}
+.sc-bill__pill {
+  height: 1.35rem;
+  display: inline-flex;
+  align-items: center;
+  padding: 0 .45rem;
+  border: 1px solid rgba(255, 255, 255, .4);
+  border-radius: 3px;
+  font-size: .75rem;
+  font-weight: 600;
+  color: var(--ink2);
+}
+/* Synopsis clamps to three lines, two on short stages, none on small screens. */
+.sc-bill__desc {
+  margin: 0;
+  max-width: 36rem;
+  font-size: clamp(.95rem, 1.05vw, 1.15rem);
+  line-height: 1.5;
+  color: rgba(255, 255, 255, .88);
+  text-shadow: 0 2px 12px rgba(0, 0, 0, .45);
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+@media (max-height: 680px) {
+  .sc-bill__desc { -webkit-line-clamp: 2; }
+}
+@media (max-width: 540px) {
+  .sc-bill__desc { display: none; }
 }
 
-.sc-billboard__actions {
+/* Action row: white primary, translucent blurred secondary, press scale .97,
+   and the TV-menu focus flip - keyboard focus turns a button white-on-black
+   at scale 1.06 (theme section 6, ported verbatim). */
+.sc-bill__actions {
   display: flex;
   align-items: center;
-  gap: var(--button-gap);
-  margin-top: calc(8px * var(--s));
+  gap: .75rem;
+  margin-top: .35rem;
+  flex-wrap: wrap;
 }
-
-/* Wave 17 (Netflix layout): the hero's two buttons. Play is a big white
-   pill with a drawn triangle; More Info is a translucent grey pill with a
-   drawn "i" in a circle. Both keep their text labels - the icon never
-   stands in for the word. */
 .sc-billplay,
 .sc-billinfo {
   display: inline-flex;
   align-items: center;
-  gap: calc(10px * var(--s));
-  padding: calc(12px * var(--s)) calc(26px * var(--s));
+  justify-content: center;
+  gap: .6rem;
+  height: 2.9rem;
+  padding: 0 1.6rem 0 1.3rem;
   border: none;
-  border-radius: calc(6px * var(--s));
-  font-family: inherit;
-  font-size: var(--t-nav);
+  border-radius: 8px;
+  font-family: var(--font);
+  font-size: 1.02rem;
   font-weight: 700;
+  line-height: 1;
   cursor: pointer;
+  touch-action: manipulation;
   -webkit-tap-highlight-color: transparent;
   transition: background-color var(--motion-fast) linear,
               transform var(--motion-instant) var(--ease-exit);
 }
 .sc-billplay svg,
 .sc-billinfo svg {
-  inline-size: calc(22px * var(--s));
-  block-size: calc(22px * var(--s));
+  width: 1.35rem;
+  height: 1.35rem;
   flex: 0 0 auto;
 }
-.sc-billplay {
-  background: #ffffff;
-  color: #161616;
-}
+.sc-billplay { background: #fff; color: #000; }
 .sc-billplay:hover { background: rgba(255, 255, 255, .82); }
 .sc-billinfo {
-  background: rgba(109, 109, 110, .7);
-  color: #ffffff;
+  background: rgba(109, 109, 118, .55);
+  color: #fff;
+  backdrop-filter: blur(8px);
 }
-.sc-billinfo:hover { background: rgba(109, 109, 110, .52); }
+.sc-billinfo:hover { background: rgba(109, 109, 118, .38); }
 .sc-billplay:active,
 .sc-billinfo:active { transform: scale(.97); }
+.sc-billplay:focus-visible,
+.sc-billinfo:focus-visible {
+  outline: none;
+  background: #fff;
+  color: #000;
+  transform: scale(1.06);
+  box-shadow: 0 6px 24px rgba(0, 0, 0, .45);
+}
 
-/* Brief section 4: the chip rail between billboard and shelves. Glass pills
-   with a hand-authored stroke icon; the active pill wears the brand fill. */
-.sc-chiprail {
-  position: relative;
-  z-index: 2;
+/* Progress ticks bottom-right: the active tick widens and its ::after fills
+   over one interval; reduced motion freezes the fill. */
+.sc-bill__dots {
+  position: absolute;
+  z-index: 3;
+  right: var(--gutter);
+  bottom: calc(6vw + 4.75rem);
   display: flex;
-  flex-wrap: wrap;
-  gap: var(--chip-gap);
-  margin-top: calc(var(--gap) * 1.1);
+  gap: .4rem;
+}
+.sc-bill__dots[hidden] { display: none; }
+.sc-bill__dot {
+  position: relative;
+  width: 1.6rem;
+  height: 3px;
+  border: 0;
+  padding: 0;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, .25);
+  cursor: pointer;
+  overflow: hidden;
+  transition: width .4s ease-out, background-color .2s;
+}
+.sc-bill__dot:hover,
+.sc-bill__dot:focus-visible { background: rgba(255, 255, 255, .45); outline: none; }
+.sc-bill__dot.is-active { width: 3.2rem; }
+.sc-bill__dot.is-active::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: #fff;
+  transform-origin: left;
+  animation: sc-hero-progress var(--hero-interval, 9s) linear both;
+}
+@keyframes sc-hero-progress {
+  from { transform: scaleX(0); }
+  to { transform: scaleX(1); }
+}
+.sc-billboard.is-static .sc-bill__dot.is-active::after { animation: none; transform: none; }
+@media (prefers-reduced-motion: reduce) {
+  .sc-bill__backdrop { will-change: auto; }
+  .sc-bill__backdrop.kb { animation: none; }
 }
 
-.sc-chiprail__item {
-  display: inline-flex;
-  align-items: center;
-  gap: calc(10px * var(--s));
-  padding: calc(12px * var(--s)) calc(22px * var(--s));
-  border: 0;
-  border-radius: var(--r-button);
-  background: var(--chip-bg);
-  color: var(--ink1);
-  font-family: var(--font);
-  font-size: var(--t-chip);
-  font-weight: 600;
-  line-height: 1;
-  cursor: pointer;
-  touch-action: manipulation;
-  -webkit-tap-highlight-color: transparent;
-  transition: background-color var(--motion-fast) linear,
-              color var(--motion-fast) linear,
-              transform var(--motion-instant) var(--ease-exit);
-}
-.sc-chiprail__item svg {
-  inline-size: calc(17px * var(--s));
-  block-size: calc(17px * var(--s));
-  flex: 0 0 auto;
-}
-.sc-chiprail__item:hover { background: rgba(255, 255, 255, .22); }
-.sc-chiprail__item:active { transform: scale(.97); }
-.sc-chiprail__item[data-active='1'] { background: var(--brand); color: var(--on-brand); }
-.sc-chiprail__item[data-active='1']:hover { background: var(--brand-deep); }
+/* r160: the chip rail is retired - the reference home has no chip strip
+   between hero and shelves. Rules removed with it; if a jump-to-rail control
+   returns it belongs to browse, not here. */
 
 .sc-rails {
   position: relative;
@@ -510,8 +639,9 @@
 /* Real art over stage-light, one rule for the three photo surfaces (brief
    section 7). The image is the first child of its stage, so the veil and
    scrim siblings still paint above it and every caption stays readable;
-   a failed fetch removes the image and the gradient underneath stands. */
-.sc-billboard__art img,
+   a failed fetch removes the image and the gradient underneath stands.
+   r160: the billboard selector follows the scratch rebuild (.sc-bill__*). */
+.sc-bill__backdrop img,
 .sc-detail__hero > img,
 .sc-player__stage > img {
   position: absolute;
@@ -1430,7 +1560,8 @@
   .sc-nav__link { padding: calc(7px * var(--s)) 0; }
   .sc-nav__right { gap: calc(10px * var(--s)); }
   .sc-nav__brand { font-size: var(--t-h3); }
-  .sc-billboard__title { font-size: var(--t-h2); }
+  /* r160: the billboard title size now rides its clamp() in the rebuilt block;
+     the per-breakpoint override is gone with the old rule it pointed at. */
   .sc-detail__hero { height: auto; min-height: calc(var(--billboard-h) * 0.62); }
   .sc-detail__hero-title, .sc-detail__hero .sc-card__title { font-size: var(--t-h3); }
   .sc-player__state { bottom: calc(255px * var(--s)); }
@@ -2280,6 +2411,10 @@ sc-rail:focus-within { --sc-row-hot: 1; }
   margin: 0 0 var(--gap);
   font-size: var(--t-meta);
   color: var(--ink2);
+  /* Sits inside the billboard's -6vw overlap, so it must stack above the
+     positioned hero instead of painting under it (r160 rebuild). */
+  position: relative;
+  z-index: 2;
 }
 
 /* ---- wave 17: the page footer (Netflix closes the shelf with a quiet grid) ---- */

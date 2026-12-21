@@ -3,6 +3,12 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <!-- r160 parity rebuild: the reference typography loads Inter (variable 300..800)
+       plus Bebas Neue exactly as dxbi.theme.css:12 imports them; Scenix Sans stays
+       behind Inter in the token stack as the offline fallback. -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@300..800&family=Bebas+Neue&display=swap">
   <title>Scenix v2</title>
   <link rel="stylesheet" href="../design-kit/tokens.css">
   <link rel="stylesheet" href="../design-kit/motion.css">

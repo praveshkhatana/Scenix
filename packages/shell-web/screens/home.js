@@ -7,7 +7,7 @@
    ========================================================================== */
 
 import { attachArt } from '../art.js';
-import { HOME_SOURCE_HUB, HOME_SOURCE_MOCK } from '../hub-source.js';
+import { HOME_SOURCE_HUB, HOME_SOURCE_MOCK, HOME_SOURCE_SLOW } from '../hub-source.js';
 
 function metaSpan(cls, text) {
   const s = document.createElement('span');
@@ -79,143 +79,208 @@ function makeCard(item, opts = {}) {
   return card;
 }
 
-/* Hand-authored stroke icons, one per rail (craft floor: no glyph fonts). */
-const RAIL_ICONS = {
-  continue: '<path d="M8 5.5l10.5 6.5L8 18.5z"/><path d="M3.5 12h3"/>',
-  trending: '<path d="M3.5 16.5l5.5-5.5 4 4 7.5-8.5"/><path d="M14.5 6.5h6v6"/>',
-  top10: '<path d="M12 3.5l2.6 5.4 6 .8-4.4 4.2 1.1 5.9-5.3-2.9-5.3 2.9 1.1-5.9L3.4 9.7l6-.8z"/>',
-};
+/* r160 scratch rebuild: the chip rail is retired here. The reference home has
+   no chip strip between hero and shelves, so rendering one was extra chrome
+   the owner called out. The rules in shell.css carry a tombstone comment. */
 
-/* Brief section 4: the chip rail under the billboard. One glass pill per
-   real rail - the chips jump to the rail, they never invent rails. */
-function chipRail(catalog) {
-  const nav = document.createElement('nav');
-  nav.className = 'sc-chiprail';
-  nav.setAttribute('aria-label', 'Jump to a rail');
-  for (const rail of catalog.rails) {
-    const b = document.createElement('button');
-    b.type = 'button';
-    b.className = 'sc-chiprail__item';
-    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-    svg.setAttribute('viewBox', '0 0 24 24');
-    svg.setAttribute('fill', 'none');
-    svg.setAttribute('stroke', 'currentColor');
-    svg.setAttribute('stroke-width', '2');
-    svg.setAttribute('stroke-linecap', 'round');
-    svg.setAttribute('stroke-linejoin', 'round');
-    svg.setAttribute('aria-hidden', 'true');
-    svg.innerHTML = RAIL_ICONS[rail.key] || RAIL_ICONS.trending;
-    const label = document.createElement('span');
-    label.textContent = rail.title;
-    b.append(svg, label);
-    b.addEventListener('click', () => {
-      for (const sib of nav.querySelectorAll('.sc-chiprail__item')) sib.removeAttribute('data-active');
-      b.dataset.active = '1';
-      const target = document.getElementById(`sc-rail-${rail.key}`);
-      if (target) target.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    });
-    nav.append(b);
-  }
-  return nav;
-}
+/* ==========================================================================
+   r160 scratch rebuild: the billboard is ported off dxbi.plugin.js:1233-1323
+   and dxbi.theme.css section 6 (893-1264), not tweaked off the old stage
+   copy. One slide per candidate (art + copy), the three-layer shade and the
+   progress ticks are siblings above them, rotation crossfades under a slow
+   ken-burns zoom, and every number in shell.css cites the reference.
+   ========================================================================== */
+const HERO_INTERVAL_MS = 9000; /* dxbi.plugin.js:1242 default when unset */
+let heroTimer = null;
+/* r160 paint budget for the hub rows GET. The endpoint timeout in hub-port is
+   35s by design (cold upstream builds), and a first paint that waits on it
+   leaves the gate - or a blank well - up for half a minute on every cold hub.
+   This budget owns only "how long this render waits"; the truth owner stays
+   hub-port, whose late flip still re-renders through sc-hub-status. */
+const SLOW_ROWS_MS = 2500;
+const SLOW_ROWS = Symbol('slow-rows');
 
-/* The hero takes the stage (MOTION-SPEC thesis). The title reveal is a
-   line-mask owned by components/motion CSS; this screen only composes. */
-function billboard(ctx, item) {
-  const hero = document.createElement('section');
-  hero.className = 'sc-billboard';
-  hero.setAttribute('aria-label', `Featured: ${item.title}`);
+function billboard(ctx, items) {
+  const el = document.createElement('section');
+  el.className = 'sc-billboard';
+  el.setAttribute('aria-label', `Featured: ${items[0].title}`);
+  el.style.setProperty('--hero-interval', `${HERO_INTERVAL_MS / 1000}s`);
+  /* Theme section 6 lite-mode analogue: reduced motion kills the zoom and the
+     tick fill, and with them the auto-rotation clock. */
+  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) el.classList.add('is-static');
 
-  const art = document.createElement('div');
-  art.className = 'sc-billboard__art';
-  art.style.setProperty('--hue-a', String(item.posterSpec.hueA));
-  art.style.setProperty('--hue-b', String(item.posterSpec.hueB));
+  const slides = items.map((item, i) => {
+    const slide = document.createElement('div');
+    slide.className = 'sc-bill__slide';
+    slide.dataset.i = String(i);
 
-  /* Real backdrop art over the gradient stage-light (brief section 7): first
-     child, so the veil and copy siblings paint above it and stay readable;
-     the fetch chain (real -> seed -> gradient) lives in art.js. */
-  if (item.backdrop) {
+    const backdrop = document.createElement('div');
+    backdrop.className = 'sc-bill__backdrop';
+    backdrop.style.setProperty('--hue-a', String(item.posterSpec.hueA));
+    backdrop.style.setProperty('--hue-b', String(item.posterSpec.hueB));
+    /* The gradient stage-light stays under the image as the honest floor:
+       art.js removes a failing img and this layer stands alone. */
     const img = document.createElement('img');
     img.alt = '';
     img.decoding = 'async';
-    attachArt(img, item.backdrop, item.backdropFallback);
-    art.append(img);
-  }
+    img.fetchPriority = i === 0 ? 'high' : 'low';
+    attachArt(img, item.backdrop || item.poster, item.backdropFallback || item.posterFallback);
+    backdrop.append(img);
 
-  const veil = document.createElement('div');
-  veil.className = 'sc-billboard__veil';
+    const kind = item.kind === 'series' ? 'Series' : item.kind === 'movie' ? 'Film' : null;
+    const metaBits = [];
+    if (item.rating) {
+      const score = document.createElement('span');
+      score.className = 'sc-bill__imdb';
+      const tick = document.createElement('i');
+      tick.textContent = 'IMDb';
+      score.append(tick, document.createTextNode(String(item.rating)));
+      metaBits.push(score);
+    }
+    if (item.year) metaBits.push(Object.assign(document.createElement('span'), { textContent: String(item.year) }));
+    if (item.durationMin) metaBits.push(Object.assign(document.createElement('span'), { textContent: fmtDuration(item.durationMin) }));
+    if (kind) {
+      const pill = document.createElement('span');
+      pill.className = 'sc-bill__pill';
+      pill.textContent = kind;
+      metaBits.push(pill);
+    }
+    if (Array.isArray(item.genres) && item.genres.length) {
+      metaBits.push(Object.assign(document.createElement('span'), { textContent: item.genres.slice(0, 3).join(' · ') }));
+    }
 
-  const copy = document.createElement('div');
-  copy.className = 'sc-billboard__copy';
+    const content = document.createElement('div');
+    content.className = 'sc-bill__content';
+    const kicker = document.createElement('div');
+    kicker.className = 'sc-bill__kicker';
+    const brandB = document.createElement('b');
+    brandB.textContent = 'SCENIX';
+    kicker.append(brandB, document.createTextNode(kind || 'Featured'));
+    const title = document.createElement('h1');
+    title.className = 'sc-bill__title';
+    title.textContent = item.title;
+    const meta = document.createElement('div');
+    meta.className = 'sc-bill__meta';
+    meta.append(...metaBits);
+    content.append(kicker, title, meta);
+    if (item.synopsis) {
+      const desc = document.createElement('p');
+      desc.className = 'sc-bill__desc';
+      desc.textContent = item.synopsis;
+      content.append(desc);
+    }
 
-  const mask = document.createElement('div');
-  mask.className = 'sc-billboard__mask';
-  const title = document.createElement('h1');
-  title.className = 'sc-billboard__title';
-  title.textContent = item.title;
-  mask.append(title);
+    const actions = document.createElement('div');
+    actions.className = 'sc-bill__actions';
+    const play = document.createElement('button');
+    play.type = 'button';
+    play.className = 'sc-billplay';
+    play.setAttribute('aria-label', `Play ${item.title}`);
+    const playSvg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    playSvg.setAttribute('viewBox', '0 0 24 24');
+    playSvg.setAttribute('aria-hidden', 'true');
+    const playPath = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    playPath.setAttribute('d', 'M8 5.5v13a1 1 0 0 0 1.54.84l10-6.5a1 1 0 0 0 0-1.68l-10-6.5A1 1 0 0 0 8 5.5z');
+    playPath.setAttribute('fill', 'currentColor');
+    playSvg.append(playPath);
+    const playLabel = document.createElement('span');
+    playLabel.textContent = 'Play';
+    play.append(playSvg, playLabel);
+    play.addEventListener('click', () => ctx.navigate(`#/player/${encodeURIComponent(item.id)}`));
 
-  const meta = document.createElement('div');
-  meta.className = 'sc-billboard__meta';
-  const bparts = [];
-  if (typeof item.match === 'number') bparts.push(metaSpan('sc-billboard__match', `${item.match}% match`));
-  if (item.year) bparts.push(metaSpan('', String(item.year)));
-  if (item.durationMin) bparts.push(metaSpan('', fmtDuration(item.durationMin)));
-  meta.append(...bparts);
-  if (item.rating) meta.append(metaSpan('sc-billboard__rating', item.rating));
+    const more = document.createElement('button');
+    more.type = 'button';
+    more.className = 'sc-billinfo';
+    more.setAttribute('aria-label', `More info about ${item.title}`);
+    const infoSvg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    infoSvg.setAttribute('viewBox', '0 0 24 24');
+    infoSvg.setAttribute('fill', 'none');
+    infoSvg.setAttribute('stroke', 'currentColor');
+    infoSvg.setAttribute('stroke-width', '2');
+    infoSvg.setAttribute('stroke-linecap', 'round');
+    infoSvg.setAttribute('aria-hidden', 'true');
+    const infoCircle = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+    infoCircle.setAttribute('cx', '12');
+    infoCircle.setAttribute('cy', '12');
+    infoCircle.setAttribute('r', '9');
+    const infoStem = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    infoStem.setAttribute('d', 'M12 11v5');
+    const infoDot = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    infoDot.setAttribute('d', 'M12 8h.01');
+    infoSvg.append(infoCircle, infoStem, infoDot);
+    const infoLabel = document.createElement('span');
+    infoLabel.textContent = 'More Info';
+    more.append(infoSvg, infoLabel);
+    more.addEventListener('click', () => ctx.navigate(`#/detail/${encodeURIComponent(item.id)}`));
 
-  const actions = document.createElement('div');
-  actions.className = 'sc-billboard__actions';
-  /* Wave 17 (Netflix layout): the hero carries two buttons - a big white
-     Play with a drawn triangle, and a circular grey More Info with a drawn
-     "i". Both are icon buttons with text labels (the label rides, the
-     glyph never stands in for it). */
-  const play = document.createElement('button');
-  play.type = 'button';
-  play.className = 'sc-billplay';
-  play.setAttribute('aria-label', `Play ${item.title}`);
-  const playSvg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-  playSvg.setAttribute('viewBox', '0 0 24 24');
-  playSvg.setAttribute('aria-hidden', 'true');
-  const playPath = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-  playPath.setAttribute('d', 'M8 5.5v13a1 1 0 0 0 1.54.84l10-6.5a1 1 0 0 0 0-1.68l-10-6.5A1 1 0 0 0 8 5.5z');
-  playPath.setAttribute('fill', 'currentColor');
-  playSvg.append(playPath);
-  const playLabel = document.createElement('span');
-  playLabel.textContent = 'Play';
-  play.append(playSvg, playLabel);
-  play.addEventListener('click', () => ctx.navigate(`#/player/${encodeURIComponent(item.id)}`));
+    actions.append(play, more);
+    content.append(actions);
+    slide.append(backdrop, content);
+    return slide;
+  });
 
-  const more = document.createElement('button');
-  more.type = 'button';
-  more.className = 'sc-billinfo';
-  more.setAttribute('aria-label', `More info about ${item.title}`);
-  const infoSvg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-  infoSvg.setAttribute('viewBox', '0 0 24 24');
-  infoSvg.setAttribute('fill', 'none');
-  infoSvg.setAttribute('stroke', 'currentColor');
-  infoSvg.setAttribute('stroke-width', '2');
-  infoSvg.setAttribute('stroke-linecap', 'round');
-  infoSvg.setAttribute('aria-hidden', 'true');
-  const infoCircle = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
-  infoCircle.setAttribute('cx', '12');
-  infoCircle.setAttribute('cy', '12');
-  infoCircle.setAttribute('r', '9');
-  const infoStem = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-  infoStem.setAttribute('d', 'M12 11v5');
-  const infoDot = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-  infoDot.setAttribute('d', 'M12 8h.01');
-  infoSvg.append(infoCircle, infoStem, infoDot);
-  const infoLabel = document.createElement('span');
-  infoLabel.textContent = 'More Info';
-  more.append(infoSvg, infoLabel);
-  more.addEventListener('click', () => ctx.navigate(`#/detail/${encodeURIComponent(item.id)}`));
+  const shade = document.createElement('div');
+  shade.className = 'sc-bill__shade';
+  const dotsBox = document.createElement('div');
+  dotsBox.className = 'sc-bill__dots';
+  dotsBox.hidden = items.length < 2;
+  items.forEach((item, i) => {
+    const d = document.createElement('button');
+    d.type = 'button';
+    d.className = 'sc-bill__dot';
+    d.dataset.i = String(i);
+    d.setAttribute('aria-label', `Show ${item.title}`);
+    dotsBox.append(d);
+  });
+  el.append(...slides, shade, dotsBox);
 
-  actions.append(play, more);
-
-  copy.append(mask, meta, actions);
-  hero.append(art, veil, copy);
-  return hero;
+  let index = 0;
+  const dots = [...dotsBox.children];
+  const schedule = () => {
+    clearTimeout(heroTimer);
+    if (items.length < 2 || el.classList.contains('is-static')) return;
+    heroTimer = setTimeout(() => {
+      if (!el.isConnected) return; /* route changed under us: drop the clock */
+      show(index + 1, false);
+    }, HERO_INTERVAL_MS);
+  };
+  const show = (next, instant) => {
+    index = (next + items.length) % items.length;
+    el.classList.toggle('is-first', !!instant);
+    slides.forEach((slide, n) => {
+      const bd = slide.firstElementChild; /* .sc-bill__backdrop */
+      if (n === index) {
+        if (!slide.classList.contains('is-active')) {
+          bd.classList.remove('kb');
+          void bd.offsetWidth; /* restart the slow zoom from the beginning */
+          bd.classList.add('kb');
+        }
+        slide.classList.add('is-active');
+      } else if (slide.classList.contains('is-active')) {
+        slide.classList.remove('is-active');
+        setTimeout(() => bd.classList.remove('kb'), 1400); /* keep zooming while it fades */
+      }
+    });
+    dots.forEach((d, n) => {
+      d.classList.remove('is-active');
+      if (n === index) {
+        void d.offsetWidth; /* restart the progress fill */
+        d.classList.add('is-active');
+      }
+    });
+    if (!instant) {
+      const nxt = items[(index + 1) % items.length];
+      const url = nxt.backdrop || nxt.poster;
+      if (url) { const pre = new Image(); pre.src = url; }
+    }
+    schedule();
+  };
+  el.addEventListener('click', (e) => {
+    const dot = e.target.closest('.sc-bill__dot');
+    if (dot) show(Number(dot.dataset.i), false);
+  });
+  show(0, true);
+  return el;
 }
 
 /* The profile gate. Every profile is one tap away; the shelf behind it is
@@ -284,34 +349,68 @@ export async function renderHome(ctx) {
      short of a full hub answer falls back to the mock rails with its own
      line - the two never share a screen. */
   const st = await ctx.hub.probe();
-  let catalog = null;
-  let heroItem = null;
-  let sourceLine = HOME_SOURCE_MOCK;
-  let hubRails = false;
+  /* Race the rows GET against the paint budget: on a miss this render ships
+     the mock shelf labelled SLOW, never a half-waited blank well. The promise
+     keeps running underneath; whoever loses the race is simply not this
+     screen's business anymore. */
+  let homeP = Promise.resolve(null);
+  let rowsP = null;
   if (st.present) {
-    const home = await ctx.hubSource.getHome();
-    const rails = home ? ctx.hubSource.toRails(home.rows) : [];
+    let budgetTimer = 0;
+    const budget = new Promise((res) => { budgetTimer = setTimeout(() => res(SLOW_ROWS), SLOW_ROWS_MS); });
+    rowsP = ctx.hubSource.getHome();
+    homeP = Promise.race([rowsP, budget]).finally(() => clearTimeout(budgetTimer));
+  }
+  const home = await homeP;
+  /* Late arrival: when the budget lost the race, the same rows promise still
+     settles underneath. One navigate back into this route swaps the fixture
+     shelf for the real rows the moment they land - same-hash navigate re-runs
+     renderRoute by contract, so no second channel is invented here. */
+  if (rowsP && home === SLOW_ROWS) {
+    rowsP
+      .then((late) => {
+        if (late && location.hash.startsWith('#/home')) ctx.navigate('#/home');
+      })
+      .catch(() => { /* refusal is a null outcome, already told by the source line */ });
+  }
+  let catalog = null;
+  let hubRails = false;
+  let sourceLine = home === SLOW_ROWS ? HOME_SOURCE_SLOW : HOME_SOURCE_MOCK;
+  if (home && home !== SLOW_ROWS) {
+    const rails = ctx.hubSource.toRails(home.rows);
     if (rails.length) {
       catalog = { rails };
       hubRails = true;
       sourceLine = HOME_SOURCE_HUB;
-      const heroRow = home.rows.find((r) => r.id === 'hero' && Array.isArray(r.items) && r.items.length);
-      heroItem = ctx.hubSource.toItem(heroRow ? heroRow.items[0] : rails[0].items[0]);
     }
   }
   if (!catalog) catalog = await ctx.source.getCatalog({ profileId: ctx.profile.id });
 
-  const root = document.createElement('div');
-
-  if (!hubRails) {
-    const trending = catalog.rails.find((r) => r.key === 'trending');
-    heroItem = trending && trending.items[0];
+  /* r160 scratch rebuild: the billboard takes up to six slides (the reference
+     caps at plugin 1187). The hub hero row leads when it answers; otherwise
+     every rail item in shelf order, deduped. A slide needs art and a synopsis
+     or it would stage an empty backdrop with no copy (plugin 1185 keeps the
+     same bar). */
+  const seen = new Set();
+  const candidates = [];
+  const consider = (it) => {
+    if (!it || seen.has(it.id)) return;
+    seen.add(it.id);
+    if (it.synopsis && (it.backdrop || it.poster)) candidates.push(it);
+  };
+  if (home && home !== SLOW_ROWS) {
+    const heroRow = home.rows.find((r) => r.id === 'hero' && Array.isArray(r.items) && r.items.length);
+    for (const raw of heroRow ? heroRow.items : []) consider(ctx.hubSource.toItem(raw));
   }
-  if (heroItem) root.append(billboard(ctx, heroItem));
+  for (const rail of catalog.rails) for (const it of rail.items) consider(it);
+  const heroItems = candidates.slice(0, 6);
+
+  const root = document.createElement('div');
+  if (heroItems.length) root.append(billboard(ctx, heroItems));
   const srcLine = document.createElement('p');
   srcLine.className = 'sc-source-line';
   srcLine.textContent = sourceLine;
-  root.append(chipRail(catalog), srcLine);
+  root.append(srcLine);
 
   const rails = document.createElement('div');
   rails.className = 'sc-rails';

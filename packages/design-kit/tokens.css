@@ -41,19 +41,23 @@
   /* ---- colour tokens (defaults; a pack repaints them) ----
      These defaults mirror the design system's near-white brand stage: the page
      paints the right look before any script runs. */
-  --bg: #000000;
-  --surface: #0b0b0f;
-  --surface2: #15161b;
-  --surface3: #1d1f26;
-  --line: #2a2c34;
-  --border: rgba(255, 255, 255, .14);
+  /* r160 parity rebuild: the palette adopts dxbi.theme.css:33-43 verbatim, so every
+     surface already painted from these tokens lands on the reference hues without
+     per-surface edits. The old v2 hues (pure black bg, colder greys, opaque line)
+     were the "same theme again" drift the owner called out. */
+  --bg: #0b0b0d;
+  --surface: #131317;
+  --surface2: #18181d;
+  --surface3: #212128;
+  --line: rgba(255, 255, 255, .08);
+  --border: rgba(255, 255, 255, .16);
   --ink: #ffffff;
-  --ink1: #f2f3f5;
-  --ink2: #b9bbc3;
-  --ink3: #7a7d86;
-  --brand: #f2f3f5;
+  --ink1: #f4f4f5;
+  --ink2: #c4c4cc;
+  --ink3: #8a8a96;
+  --brand: #f4f4f5;
   --brand-deep: #c9cbd1;
-  --match: #8de2a0;
+  --match: #46d369;
   --kids: #ffd60a;
   --kids-deep: #c7a500;
   --live: #ff453a;
@@ -147,7 +151,12 @@
   --t-clock: calc(24px * var(--s));
   --t-clock-dim: calc(18px * var(--s));
 
-  --font: 'Scenix Sans', 'Helvetica Neue', Helvetica, Arial, 'Segoe UI', Roboto, system-ui, sans-serif;
+  /* r160: the reference face is Inter, loaded from Google Fonts in index.html;
+     Scenix Sans stays behind it as the offline fallback. */
+  --font: 'Inter', 'Scenix Sans', 'Helvetica Neue', Helvetica, Arial, 'Segoe UI', Roboto, system-ui, sans-serif;
+  /* dxbi.theme.css:196/1025/1842: the condensed display face for wordmarks,
+     kickers and row titles. */
+  --font-brand: 'Bebas Neue', 'Inter', sans-serif;
 
   /* ---- rounded corners ---- */
   --r-badge: calc(8px * var(--s));

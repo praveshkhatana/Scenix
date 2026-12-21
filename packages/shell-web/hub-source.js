@@ -20,6 +20,9 @@ const PROBE_CACHE_MS = 30000;
    the same one-line-per-state honesty. */
 export const HOME_SOURCE_HUB = 'Rows from the hub on this network.';
 export const HOME_SOURCE_MOCK = 'Mock fixture rows - hub not answering.';
+/* r160: a third, honest state for the slow window - probe said ON but the rows
+   GET had not landed inside the paint budget, so fixtures stood in. */
+export const HOME_SOURCE_SLOW = 'Hub rows still arriving - fixture shelf painted meanwhile.';
 export const SEARCH_SOURCE_HUB = 'Live results from the hub on this network.';
 export const SEARCH_FALLBACK_LINE = 'Hub search refused or silent - these results are mock.';
 export const DETAIL_FALLBACK_LINE = 'Hub meta unavailable - showing the mock shelf copy.';
@@ -67,6 +70,9 @@ export function createHubSource(hub) {
     return {
       id: it.identity,
       title: it.title || it.identity,
+      /* r160: the billboard kicker and kind pill need movie/series; the hub raw
+         item carries it under kind (or type), the mapping used to drop it. */
+      kind: typeof it.kind === 'string' ? it.kind : (typeof it.type === 'string' ? it.type : null),
       year: it.year || null,
       durationMin: it.durationMs ? Math.round(it.durationMs / 60000) : 0,
       genres: genreList(it.genres),

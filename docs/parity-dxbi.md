@@ -60,3 +60,39 @@ SECTION 20-21 seek 4334-4759. dxbi.plugin.js behavior for previews/badges not ye
   5s settle (r159-v2-phone-probe.png). Not a product bug; keep settle waits in stepfiles.
 - Still open vs ref after this wave: billboard hero block (synopsis + progress ticks),
   hub rails carry no see-all control (home shows header notes instead), chip strip chrome.
+
+## Scratch rebuild ledger (r160 onward, owner directive 2026-12-21)
+Owner pivot: no more surface-by-surface patching of legacy blocks. Every screen's
+presentation layer gets rebuilt from scratch against dxbi source, section first.
+- home billboard: DONE r160 - rebuilt off dxbi.plugin.js:1233-1323 + theme section 6
+  (893-1264): slide stack with crossfade + ken-burns, three-layer shade, content
+  column geometry, clamp title, imdb/pill/genres meta, synopsis clamp, focus-visible
+  button flip, progress ticks, rotation over up to six candidates (plugin 1187 cap).
+- home chip rail: RETIRED here - the reference home has no chip strip; shelves and
+  cards stay as ported in r159.
+- palette: tokens.css now carries dxbi hues verbatim (--bg #0b0b0d, ink scale,
+  translucent --line, match #46d369); unpported screens repaint closer to ref too.
+  Blast radius = every surface reading those tokens, which is the point of a
+  root-level fix.
+- detail (section 8, 1859-2224): TODO next. discover/library/search (9): TODO.
+  addons/settings (10): TODO. popups/modals (11): TODO. player (12) + seek (20-21): TODO.
+  nav full audit (3): TODO. preview flyout (7): TODO, structural deviation to discuss.
+- r160 gate-stick RCA: route/home instrumentation (temporary, removed before commit)
+  showed post-profile renders stalling on the serial hub queue - probe (3s cap) then
+  rows GET (4s cap) piling behind each other across two stacked renders. Root fix sits
+  in the consumer: home.js races the rows GET against a 2500ms paint budget; a miss
+  paints the fixture shelf labelled by the new HOME_SOURCE_SLOW string (owner
+  hub-source.js), and the same rows promise, resolved late, swaps the shelf through a
+  same-hash navigate. hub-port stays the truth owner; no timeout moved there.
+- r160 full-bleed fix: .sc-billboard carried width:100% next to negative side margins;
+  the percentage resolved against the padded content box, so the margins only slid the
+  stage left and stranded a gutter-wide dark band on the right. Width dropped - auto
+  width consumes the margins and reaches both viewport edges. Verified 0..viewport at
+  1886x983.
+- r160 verification shots: r160-desk.png (hero 727px = 82vh @ 886 viewport, six slides
+  and dots, kicker/meta/clamped synopsis/actions, source line inside hero),
+  r160-phone.png (390x844 touch, rails under the hero), r160-detail.png (t07 repaints
+  on the new palette; unknown ids still get the honest miss screen).
+- Tooling gain committed with this wave: scripts/webshot.mjs forwards page console calls
+  and uncaught exceptions into the runner log, which is what made the stall above
+  readable in one run.

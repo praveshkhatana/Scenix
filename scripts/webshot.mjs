@@ -104,9 +104,22 @@ await new Promise((res, rej) => { ws.onopen = res; ws.onerror = rej; });
 
 let id = 0;
 const pending = new Map();
+// Page-side console output and uncaught exceptions travel over CDP events, not
+// response messages; without a forwarder here a silent render death leaves zero
+// evidence on the runner side. Print them inline with step output so a run log
+// carries the page's own voice.
+const fmtArg = (a) => (a && a.value !== undefined ? JSON.stringify(a.value) : (a && a.description) || a.type || '?');
 ws.onmessage = (ev) => {
   const msg = JSON.parse(ev.data);
-  if (msg.id && pending.has(msg.id)) { pending.get(msg.id)(msg); pending.delete(msg.id); }
+  if (msg.id && pending.has(msg.id)) { pending.get(msg.id)(msg); pending.delete(msg.id); return; }
+  if (msg.method === 'Runtime.consoleAPICalled') {
+    const line = (msg.params.args || []).map(fmtArg).join(' ');
+    console.log(`page[${msg.params.type}]:`, String(line).slice(0, 2000));
+  } else if (msg.method === 'Runtime.exceptionThrown') {
+    const d = msg.params.exceptionDetails || {};
+    const txt = (d.exception && (d.exception.description || d.exception.value)) || d.text || 'exception';
+    console.log('page[exception]:', String(txt).split('\n').slice(0, 6).join(' | ').slice(0, 2000));
+  }
 };
 const send = (method, params = {}) => new Promise((res) => {
   const mid = ++id;
