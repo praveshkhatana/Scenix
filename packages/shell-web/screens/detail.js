@@ -1,26 +1,25 @@
 /* ==========================================================================
    packages/shell-web/screens/detail.js - composition only.
 
-   The focal morph lands here: .sc-detail__hero starts empty and motion.js
-   migrates the captured .sc-card__art into it. The facts panel and the audio
-   chips are honest - lang, channels and label come from each stream's audio[]
-   facts, and a stream with no facts gets no chip (W6).
+   r161 scratch rebuild on dxbi.theme.css section 8 (detail): the stage is a
+   full-bleed backdrop band - art layer (the morph slot), the three-layer
+   shade, a glass back button over the art, preview copy pinned bottom-left,
+   and the streams panel to the right. The related shelf and the honest slots
+   (cast, trailer) sit BELOW the stage; the source facts retired from the page
+   into the About modal body. Audio facts stay honest: lang, channels and
+   label come from each stream's audio[], and a stream with no facts gets the
+   plain note instead of an invented track (W6).
    ========================================================================== */
 
 import { attachArt } from '../art.js';
 import { feature } from '../../sdk/features.js';
 import { DETAIL_FALLBACK_LINE, DETAIL_MISS_LINE } from '../hub-source.js';
+import { icon } from '../icons.js';
 
 function fmtDuration(min) {
   const h = Math.floor(min / 60);
   const m = Math.round(min % 60);
   return h ? `${h}h ${m}m` : `${m}m`;
-}
-
-function metaSpan(text) {
-  const s = document.createElement('span');
-  s.textContent = text;
-  return s;
 }
 
 function factRow(key, val) {
@@ -36,26 +35,15 @@ function factRow(key, val) {
   return row;
 }
 
-/* W6: one chip per audio fact; default is marked, not guessed. No facts, no
-   chip - the note says so plainly instead of inventing a track. */
-function audioChips(stream) {
-  const wrap = document.createElement('div');
-  wrap.className = 'sc-audio';
+/* W6 honesty rides the panel description now: one line per audio fact, or the
+   plain note when a stream declares none. pre-wrap in CSS keeps the lines. */
+function audioLines(stream) {
   if (!stream.audio || !stream.audio.length) {
-    const n = document.createElement('span');
-    n.className = 'sc-audio__note';
-    n.textContent = 'No audio facts declared for this stream.';
-    wrap.append(n);
-    return wrap;
+    return 'No audio facts declared for this stream.';
   }
-  for (const a of stream.audio) {
-    const chip = document.createElement('span');
-    chip.className = 'sc-audio__fact';
-    if (a.isDefault) chip.dataset.default = '1';
-    chip.textContent = `${a.lang} - ${a.channels}${a.label ? ` - ${a.label}` : ''}`;
-    wrap.append(chip);
-  }
-  return wrap;
+  return stream.audio
+    .map((a) => `${a.lang} - ${a.channels}${a.label ? ` - ${a.label}` : ''}`)
+    .join('\n');
 }
 
 function notFound(ctx, id) {
@@ -127,18 +115,20 @@ export async function renderDetail(ctx, params) {
     : ctx.source.getFacts();
 
   const root = document.createElement('div');
+  root.className = 'sc-detail';
 
-  /* The morph slot. The hero paints its own poster stage from the item's hue
-     facts so a deep link never lands on an empty band; when a morph is
-     pending, motion.js migrates the captured card nodes over this fallback
-     and app.js steps the fallback headline aside. */
+  /* The morph slot keeps its contract: app.js finds .sc-detail__hero and hides
+     a .sc-detail__hero-title fallback if one exists (there is none now), and
+     motion.js migrates the captured card art over this layer. The migrated
+     title node retires invisible - section 8 keeps exactly one headline, the
+     h1 in the preview column. */
   const hero = document.createElement('div');
   hero.className = 'sc-detail__hero';
   hero.dataset.morphSlot = '1';
   hero.style.setProperty('--hue-a', String(item.posterSpec.hueA));
   hero.style.setProperty('--hue-b', String(item.posterSpec.hueB));
   /* Real backdrop art over the gradient stage-light (brief section 7): first
-     child, so the scrim and headline siblings paint above it; the fetch chain
+     child, so the shade pseudo-element paints above it; the fetch chain
      (real -> seed -> gradient) lives in art.js. */
   if (item.backdrop) {
     const img = document.createElement('img');
@@ -147,135 +137,162 @@ export async function renderDetail(ctx, params) {
     attachArt(img, item.backdrop, item.backdropFallback);
     hero.append(img);
   }
-  const heroTitle = document.createElement('h1');
-  heroTitle.className = 'sc-detail__hero-title';
-  heroTitle.textContent = item.posterSpec.title;
-  hero.append(heroTitle);
 
-  const cols = document.createElement('div');
-  cols.className = 'sc-detail__cols';
-
-  const main = document.createElement('div');
-  main.className = 'sc-detail__main';
-
-  const synopsis = document.createElement('p');
-  synopsis.className = 'sc-detail__synopsis';
-  synopsis.textContent = item.synopsis || 'The hub meta answer carried no synopsis for this title.';
-
-  const meta = document.createElement('div');
-  meta.className = 'sc-detail__meta';
-  const mparts = [];
-  if (typeof item.match === 'number') mparts.push(metaSpan(`${item.match}% match`));
-  if (item.year) mparts.push(metaSpan(String(item.year)));
-  if (item.durationMin) mparts.push(metaSpan(fmtDuration(item.durationMin)));
-  meta.append(...mparts);
-
-  /* Wave 8 feature slots, each gated by the parity block (sdk/features.js):
-     a slot paints only while the applied pack leaves its fact on. The rating
-     left the meta row and became its own chip - a slot, not a stray span. */
-  const castLine = document.createElement('p');
-  castLine.className = 'sc-detail__cast';
-  castLine.textContent = `Cast: ${(item.cast || []).join(', ')}`;
-  castLine.hidden = !feature('detailCast') || !(item.cast || []).length;
-
-  const chipRow = document.createElement('div');
-  chipRow.className = 'sc-detail__chips';
-  const ratingChip = document.createElement('span');
-  ratingChip.className = 'sc-detail__chip';
-  ratingChip.textContent = item.rating || 'Not rated';
-  chipRow.append(ratingChip);
-  chipRow.hidden = !feature('detailRating');
-
-  const trailer = document.createElement('div');
-  trailer.className = 'sc-detail__trailer';
-  trailer.style.setProperty('--hue-a', String(item.posterSpec.hueA));
-  trailer.style.setProperty('--hue-b', String(item.posterSpec.hueB));
-  const trTitle = document.createElement('p');
-  trTitle.className = 'sc-detail__trailer-title';
-  trTitle.textContent = 'Trailer preview (mock)';
-  const trNote = document.createElement('p');
-  trNote.className = 'sc-detail__trailer-note';
-  trNote.textContent = 'The slot is real; the clip is not. The mock source carries no trailer.';
-  const trBtn = document.createElement('sc-button');
-  trBtn.setAttribute('label', 'Preview trailer');
-  trBtn.setAttribute('variant', 'line');
-  trBtn.addEventListener('sc-press', () => {
-    ctx.toast('Trailer preview', 'No trailer rides the mock shell - the slot stays honest.', 'neutral');
+  /* Section 8 back control: a glass round button over the art, not a ghost
+     text button in a row. A deep link has no history to pop, so it goes home. */
+  const top = document.createElement('div');
+  top.className = 'sc-detail__top';
+  const backBtn = document.createElement('button');
+  backBtn.type = 'button';
+  backBtn.className = 'sc-detail__back';
+  backBtn.setAttribute('aria-label', 'Go back');
+  backBtn.append(icon('back', 20));
+  backBtn.addEventListener('click', () => {
+    if (window.history.length > 1) window.history.back();
+    else ctx.navigate('#/home');
   });
-  trailer.append(trTitle, trNote, trBtn);
-  trailer.hidden = !feature('detailTrailer');
+  top.append(backBtn);
+
+  const content = document.createElement('div');
+  content.className = 'sc-detail__content';
+
+  const preview = document.createElement('div');
+  preview.className = 'sc-detail__preview';
+
+  const title = document.createElement('h1');
+  title.className = 'sc-detail__title';
+  title.textContent = item.posterSpec.title;
+
+  /* Section 8 info row: duration and release as plain labels, the score we do
+     carry as the IMDb pill, the rating as a link-style pill behind its gate. */
+  const inforow = document.createElement('div');
+  inforow.className = 'sc-detail__inforow';
+  if (item.durationMin) {
+    const d = document.createElement('span');
+    d.className = 'sc-detail__label';
+    d.textContent = fmtDuration(item.durationMin);
+    inforow.append(d);
+  }
+  if (item.year) {
+    const y = document.createElement('span');
+    y.className = 'sc-detail__label';
+    y.textContent = String(item.year);
+    inforow.append(y);
+  }
+  if (typeof item.match === 'number') {
+    const imdb = document.createElement('span');
+    imdb.className = 'sc-detail__imdb';
+    const b = document.createElement('b');
+    b.textContent = 'IMDb';
+    const v = document.createElement('span');
+    v.textContent = `${item.match}%`;
+    imdb.append(b, v);
+    inforow.append(imdb);
+  }
+  if (feature('detailRating')) {
+    const pill = document.createElement('span');
+    pill.className = 'sc-detail__pill';
+    pill.textContent = item.rating || 'Not rated';
+    inforow.append(pill);
+  }
+
+  const genres = document.createElement('p');
+  genres.className = 'sc-detail__genres';
+  genres.textContent = (item.genres || []).join(' · ');
+  genres.hidden = !(item.genres || []).length;
+
+  const desc = document.createElement('p');
+  desc.className = 'sc-detail__desc';
+  desc.textContent =
+    item.synopsis || 'The hub meta answer carried no synopsis for this title.';
 
   const actions = document.createElement('div');
   actions.className = 'sc-detail__actions';
   const play = document.createElement('sc-button');
   play.setAttribute('label', 'Play');
-  play.addEventListener('sc-press', () => ctx.navigate(`#/player/${encodeURIComponent(item.id)}`));
-  const about = document.createElement('sc-button');
-  about.className = 'sc-detail__about';
-  about.setAttribute('label', 'About this source');
-  about.setAttribute('variant', 'line');
-  const back = document.createElement('sc-button');
-  back.setAttribute('label', 'Back');
-  back.setAttribute('variant', 'ghost');
-  back.addEventListener('sc-press', () => ctx.navigate('#/home'));
-  actions.append(play, about, back);
-
-  main.append(synopsis, meta, castLine, chipRow, trailer, actions);
-
-  const side = document.createElement('aside');
-  side.className = 'sc-detail__side';
-
-  const factsPanel = document.createElement('div');
-  factsPanel.className = 'sc-facts';
-  const factsTitle = document.createElement('p');
-  factsTitle.className = 'sc-facts__title';
-  factsTitle.textContent = 'Source facts';
-  const fetchedAt = new Date(facts.fetchedAt).toLocaleTimeString();
-  factsPanel.append(
-    factsTitle,
-    factRow('Source', facts.sourceId),
-    factRow('Region', facts.region),
-    factRow('Fetched', fetchedAt),
-    factRow('Note', facts.note),
+  play.addEventListener('sc-press', () =>
+    ctx.navigate(`#/player/${encodeURIComponent(item.id)}`),
   );
+  const aboutBtn = document.createElement('button');
+  aboutBtn.type = 'button';
+  aboutBtn.className = 'sc-detail__round';
+  aboutBtn.setAttribute('aria-label', 'About this source');
+  aboutBtn.append(icon('info', 20));
+  actions.append(play, aboutBtn);
 
-  const streamsPanel = document.createElement('div');
-  streamsPanel.className = 'sc-streams';
-  const streamsTitle = document.createElement('p');
-  streamsTitle.className = 'sc-streams__title';
-  streamsTitle.textContent = hubMode ? 'Streams' : 'Streams (mock)';
-  streamsPanel.append(streamsTitle);
+  preview.append(title, inforow, genres, desc, actions);
+
+  /* Section 8 right panel: the streams list in the ref skin. Hub mode carries
+     no stream list, so its note stands alone - honesty, not an empty frame. */
+  const panel = document.createElement('aside');
+  panel.className = 'sc-detail__panel';
+  const head = document.createElement('div');
+  head.className = 'sc-detail__panelhead';
+  const headTitle = document.createElement('b');
+  headTitle.textContent = hubMode ? 'Streams' : 'Streams (mock)';
+  head.append(headTitle);
+  if (!hubMode && streams.length) {
+    const count = document.createElement('span');
+    count.className = 'sc-detail__panelcount';
+    count.textContent = String(streams.length);
+    head.append(count);
+  }
+  const list = document.createElement('div');
+  list.className = 'sc-detail__panellist';
   if (hubMode) {
-    const sNote = document.createElement('p');
-    sNote.className = 'sc-settings__note';
-    sNote.textContent = 'The hub meta answer carries no stream list; playback stays on the mock player.';
-    streamsPanel.append(sNote);
+    const n = document.createElement('p');
+    n.className = 'sc-detail__nonote';
+    n.textContent =
+      'The hub meta answer carries no stream list; playback stays on the mock player.';
+    list.append(n);
+  } else if (!streams.length) {
+    const n = document.createElement('p');
+    n.className = 'sc-detail__nonote';
+    n.textContent = 'This title declares no streams. That is a fact, not a crash.';
+    list.append(n);
+  } else {
+    for (const stream of streams) {
+      const row = document.createElement('div');
+      row.className = 'sc-streamref';
+      const info = document.createElement('div');
+      info.className = 'sc-streamref__info';
+      const name = document.createElement('span');
+      name.className = 'sc-streamref__name';
+      name.textContent = stream.label;
+      const quality = document.createElement('span');
+      quality.className = 'sc-streamref__quality';
+      quality.textContent = stream.quality;
+      info.append(name, quality);
+      const d = document.createElement('div');
+      d.className = 'sc-streamref__desc';
+      d.textContent = audioLines(stream);
+      row.append(info, d);
+      list.append(row);
+    }
   }
-  for (const stream of streams) {
-    const row = document.createElement('div');
-    row.className = 'sc-stream';
-    const head = document.createElement('div');
-    head.className = 'sc-stream__head';
-    const label = document.createElement('span');
-    label.className = 'sc-stream__label';
-    label.textContent = stream.label;
-    const quality = document.createElement('span');
-    quality.className = 'sc-stream__quality';
-    quality.textContent = stream.quality;
-    head.append(label, quality);
-    row.append(head, audioChips(stream));
-    streamsPanel.append(row);
-  }
+  panel.append(head, list);
 
-  side.append(factsPanel, streamsPanel);
-  cols.append(main, side);
+  content.append(preview, panel);
 
-  /* Wave 17 (Netflix layout): "More like this" closes the page. The row is
+  const stage = document.createElement('section');
+  stage.className = 'sc-detail__stage';
+  stage.append(hero, top, content);
+  root.append(stage);
+
+  /* Below the stage: related first - the old order painted the shelf above
+     the art, which is how the screen stopped reading like Netflix. Then the
+     honest slots, then the fallback line last. */
+  const below = document.createElement('div');
+  below.className = 'sc-detail__below';
+
+  /* Wave 17 (Netflix layout): "More like this" follows the stage. The row is
      the shelf's own library minus this title, led by shared genres; an empty
      shelf hides the row instead of painting an empty frame. */
   let likeItems = [];
   try {
-    const lib = await ctx.source.getCatalog({ profileId: ctx.profile ? ctx.profile.id : null });
+    const lib = await ctx.source.getCatalog({
+      profileId: ctx.profile ? ctx.profile.id : null,
+    });
     const pool = [];
     for (const r of lib.rails) {
       for (const it of r.items) {
@@ -305,23 +322,59 @@ export async function renderDetail(ctx, params) {
       if (typeof it.match === 'number') card.match = it.match;
       like.track.append(card);
     }
-    root.append(like);
+    below.append(like);
   }
+
+  /* Wave 8 feature slots, each gated by the parity block (sdk/features.js):
+     a slot paints only while the applied pack leaves its fact on. Relocated
+     below the fold in the r161 rebuild - section 8 carries neither, and an
+     invented cast block over the art would crowd the stage copy. */
+  const extra = document.createElement('div');
+  extra.className = 'sc-detail__extra';
+
+  const castLine = document.createElement('p');
+  castLine.className = 'sc-detail__cast';
+  castLine.textContent = `Cast: ${(item.cast || []).join(', ')}`;
+  castLine.hidden = !feature('detailCast') || !(item.cast || []).length;
+
+  const trailer = document.createElement('div');
+  trailer.className = 'sc-detail__trailer';
+  trailer.style.setProperty('--hue-a', String(item.posterSpec.hueA));
+  trailer.style.setProperty('--hue-b', String(item.posterSpec.hueB));
+  const trTitle = document.createElement('p');
+  trTitle.className = 'sc-detail__trailer-title';
+  trTitle.textContent = 'Trailer preview (mock)';
+  const trNote = document.createElement('p');
+  trNote.className = 'sc-detail__trailer-note';
+  trNote.textContent =
+    'The slot is real; the clip is not. The mock source carries no trailer.';
+  const trBtn = document.createElement('sc-button');
+  trBtn.setAttribute('label', 'Preview trailer');
+  trBtn.setAttribute('variant', 'line');
+  trBtn.addEventListener('sc-press', () => {
+    ctx.toast('Trailer preview', 'No trailer rides the mock shell - the slot stays honest.', 'neutral');
+  });
+  trailer.append(trTitle, trNote, trBtn);
+  trailer.hidden = !feature('detailTrailer');
+
+  extra.append(castLine, trailer);
+  below.append(extra);
 
   if (extraLine) {
     const line = document.createElement('p');
     line.className = 'sc-source-line';
     line.textContent = extraLine;
-    root.append(line, hero, cols);
-  } else {
-    root.append(hero, cols);
+    below.append(line);
   }
+  root.append(below);
 
   /* The modal surface doubles as the T2 focus-trap proof: open it, Tab must
-     cycle inside the panel, Esc must close and restore focus to the opener. */
+     cycle inside the panel, Esc must close and restore focus to the opener.
+     r161: the retired Source facts panel lives here now - same rows, one
+     tap deeper, nothing invented added. */
   const modal = document.createElement('sc-modal');
   root.append(modal);
-  about.addEventListener('sc-press', () => {
+  aboutBtn.addEventListener('click', () => {
     const body = document.createElement('div');
     const p1 = document.createElement('p');
     p1.className = 'sc-settings__note';
@@ -331,7 +384,19 @@ export async function renderDetail(ctx, params) {
     p2.textContent = hubMode
       ? 'This answer came from the hub on this network. Config lives in Settings; the hub badge in the nav says whether hub benefits are on.'
       : `Add-on manifest: ${ctx.source.getAddonManifest().id} v${ctx.source.getAddonManifest().version}. Config lives in Settings; the hub badge in the nav says whether hub benefits are on.`;
-    body.append(p1, p2);
+    const ft = document.createElement('p');
+    ft.className = 'sc-facts__title';
+    ft.textContent = 'Source facts';
+    const fetchedAt = new Date(facts.fetchedAt).toLocaleTimeString();
+    body.append(
+      p1,
+      p2,
+      ft,
+      factRow('Source', facts.sourceId),
+      factRow('Region', facts.region),
+      factRow('Fetched', fetchedAt),
+      factRow('Note', facts.note),
+    );
     modal.open({ title: 'About this source', body });
   });
 

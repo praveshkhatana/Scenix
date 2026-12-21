@@ -96,3 +96,33 @@ presentation layer gets rebuilt from scratch against dxbi source, section first.
 - Tooling gain committed with this wave: scripts/webshot.mjs forwards page console calls
   and uncaught exceptions into the runner log, which is what made the stall above
   readable in one run.
+- detail (section 8): DONE r161 - rebuilt off dxbi.theme.css section 8 (1859-2224) and
+  dxbi.plugin.js detail builder. The stage is now a full-bleed backdrop band: hero art
+  layer keeps the morph contract with app.js/motion.js (slot, hue vars, attachArt chain),
+  ref shade verbatim over it, glass round Back at top-left, preview column pinned
+  bottom-left (one h1, duration/year labels, IMDb pill, rating pill behind
+  feature('detailRating'), genres microline, synopsis, wide Play + round About), and the
+  streams panel glass card on the right with .sc-streamref rows (name + quality chip +
+  pre-wrap audio facts). More-like-this rail, cast/trailer extras and the source line sit
+  BELOW the stage; the r160 bug where the rail painted above the hero is gone.
+  Loud deviations: (a) the old inline Source facts panel is RETIRED from the page and its
+  four factRows fold into the About modal, which also carries the manifest/note prose;
+  (b) Back moved out of the actions row into the stage-top glass circle (history.back()
+  when there is history, else #/home); (c) About became a round icon button, the text
+  .sc-detail__about control is gone; (d) the wave-17 morph headline retires invisible -
+  .sc-detail__hero-title rule deleted and the migrated card title set display:none inside
+  the slot, so exactly one headline remains (the preview h1); (e) three keyframes added
+  (sc-dx-fade/rise/slide-in) for img fade, copy rise and panel slide; (f) helpers metaSpan
+  removed and audioChips replaced by audioLines feeding the streamref desc; (g) source
+  line moved to the very bottom of the page; (h) Play keeps the shell accent fill instead
+  of the ref white pill - system consistency call; (i) old .sc-streams/.sc-audio* CSS
+  removed with their markup. Verification: r161-detail-desk.png (stage + panel + actions),
+  r161-detail-modal.png (facts inside modal), r161-detail-below4.png (rail/cast/trailer
+  under the stage), r161-detail-phone.png (390x844 stacked column, panel full width).
+- r161 verification note: the app shell has two scroll containers (.sc-main inner and the
+  document); window.scrollTo caps near 164px on tall screens while .sc-main keeps its own
+  scrollHeight, so below-fold shots need scrollIntoView on the target section. Pre-existing
+  shell behaviour, not introduced by section 8; flagged here because it burned three probe
+  rounds before elementFromPoint named the real scroller.
+- detail backlog untouched by this wave: logo skipped (always h1), crew duplicate lives in
+  addons.js, castFaces absent for tt1375666.

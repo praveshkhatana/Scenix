@@ -612,28 +612,75 @@
 .sc-profile__name { font-size: var(--t-li); color: var(--ink1); }
 .sc-profile__kids { font-size: var(--t-badge); color: var(--kids); }
 
-/* ---- detail: the morph hero, honest facts, streams ---- */
-/* The hero paints its own poster stage from the item's hue facts, so a deep
-   link or a failed morph still lands on art, never on an empty dark band.
-   When a morph is pending the migrated card nodes cover this fallback. */
-.sc-detail__hero {
+/* ---- detail: r161 scratch rebuild on dxbi.theme.css section 8 ----
+   The stage is a full-bleed backdrop band: art layer (the morph slot keeps
+   its contract with app.js and motion.js), the ref shade over it, a glass
+   back button, preview copy pinned bottom-left and the streams panel right.
+   Related shelf and honest slots live BELOW the stage, never above it. */
+.sc-detail__stage {
   position: relative;
-  height: calc(var(--billboard-h) * 0.62);
-  margin: 0 calc(var(--gutter) * -1) var(--gap);
+  display: flex;
+  flex-direction: column;
+  min-height: calc(100svh - var(--chrome-top));
+  margin: 0 calc(var(--gutter) * -1);
   overflow: hidden;
+}
+
+.sc-detail__hero {
+  position: absolute;
+  inset: 0;
   background:
     radial-gradient(130% 90% at 16% -6%, rgba(255, 255, 255, .30), rgba(255, 255, 255, 0) 52%),
     radial-gradient(90% 70% at 88% 108%, rgba(255, 255, 255, .10), rgba(255, 255, 255, 0) 55%),
     linear-gradient(168deg, hsl(var(--hue-a) 64% 40%) 0%, hsl(var(--hue-b) 70% 16%) 82%);
 }
 
+/* ref section 8 shade, verbatim hues: side sweep for copy legibility, bottom
+   fade into the page, thin top veil under the nav. */
 .sc-detail__hero::after {
   content: '';
   position: absolute;
-  inset: auto 0 0 0;
-  height: 52%;
-  background: linear-gradient(to top, rgba(0, 0, 0, .66), rgba(0, 0, 0, 0));
+  inset: 0;
+  background:
+    linear-gradient(90deg, rgba(11, 11, 13, 0.94) 0%, rgba(11, 11, 13, 0.7) 32%, rgba(11, 11, 13, 0.12) 60%, rgba(11, 11, 13, 0.35) 100%),
+    linear-gradient(0deg, rgba(11, 11, 13, 0.9) 0%, transparent 38%),
+    linear-gradient(180deg, rgba(0, 0, 0, 0.5) 0%, transparent 18%);
   pointer-events: none;
+}
+
+/* ref section 8 img: cover framed at center 20%, one soft fade-in. The shared
+   photo rule above owns position, inset and object-fit. */
+.sc-detail__hero > img {
+  object-position: center 20%;
+  animation: sc-dx-fade 0.9s var(--ease-arrive) both;
+}
+
+@keyframes sc-dx-fade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes sc-dx-rise { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
+@keyframes sc-dx-slide-in { from { opacity: 0; transform: translateX(24px); } to { opacity: 1; transform: none; } }
+
+.sc-detail__top { position: relative; z-index: 2; padding: var(--gap) var(--gutter) 0; }
+
+.sc-detail__back {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.5rem;
+  height: 2.5rem;
+  margin: 0;
+  border: none;
+  border-radius: 50%;
+  cursor: pointer;
+  background: rgba(0, 0, 0, 0.45);
+  color: var(--ink);
+  backdrop-filter: blur(8px);
+  transition: background-color 0.2s, transform 0.2s;
+}
+
+.sc-detail__back:hover,
+.sc-detail__back:focus-visible {
+  background: rgba(255, 255, 255, 0.16);
+  transform: translateX(-2px);
 }
 
 /* Real art over stage-light, one rule for the three photo surfaces (brief
@@ -674,23 +721,11 @@
   text-shadow: 0 1px 2px rgba(0, 0, 0, .6);
 }
 
-.sc-detail__hero-title {
-  position: absolute;
-  left: var(--gutter);
-  right: var(--gutter);
-  bottom: var(--panel-pad);
-  margin: 0;
-  font-size: var(--t-h2);
-  font-weight: 700;
-  color: var(--ink);
-  text-shadow: 0 1px 2px rgba(0, 0, 0, .6);
-  z-index: 2;
-}
-
-/* the migrated card nodes fill the hero; the component's small-title styling
-   is overridden here so the same nodes read as the stage copy. The wave-17
-   hover overlay retires in the morph slot: the hero stage carries its own
-   copy, a second match line inside the art would double it. */
+/* the migrated card nodes fill the stage art layer; the component's
+   small-title styling is overridden here so the same nodes read as stage art.
+   r161: the migrated card title retires invisible - section 8 keeps exactly
+   one headline, the h1 in the preview column. The wave-17 hover overlay stays
+   retired: the stage carries its own copy. */
 .sc-detail__hero .sc-card__art {
   position: absolute;
   inset: 0;
@@ -701,54 +736,229 @@
 }
 .sc-detail__hero .sc-card__overlay { display: none; }
 
-.sc-detail__hero .sc-card__title {
-  position: absolute;
-  left: var(--gutter);
-  right: var(--gutter);
-  bottom: var(--panel-pad);
-  top: auto;
-  font-size: var(--t-h2);
-  font-weight: 700;
-  color: var(--ink);
-  text-shadow: 0 calc(2px * var(--s)) calc(18px * var(--s)) var(--modal-scrim);
+.sc-detail__hero .sc-card__title { display: none; }
+
+.sc-detail__content {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  gap: var(--gutter);
+  flex: 1;
+  align-items: stretch;
+  min-height: 0;
+  padding: 0 var(--gutter);
 }
 
-.sc-detail__cols {
+.sc-detail__preview {
+  flex: 1 1 auto;
+  min-width: 0;
   display: flex;
-  gap: calc(var(--gutter) * 0.6);
+  flex-direction: column;
+  justify-content: flex-end;
   align-items: flex-start;
-  flex-wrap: wrap;
+  padding: 1rem 1rem 8vh 0;
 }
 
-.sc-detail__main {
-  flex: 2 1 calc(420px * var(--s));
-  display: flex;
-  flex-direction: column;
-  gap: var(--gap);
-  min-width: 0;
-}
-
-.sc-detail__side {
-  flex: 1 1 calc(300px * var(--s));
-  display: flex;
-  flex-direction: column;
-  gap: var(--gap);
-  min-width: 0;
-}
-
-.sc-detail__synopsis {
+.sc-detail__title {
   margin: 0;
-  font-size: var(--t-sub);
-  line-height: 1.45;
-  color: var(--ink1);
+  font-size: clamp(2rem, 3.4vw, 3.4rem);
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  line-height: 1.05;
+  color: var(--ink);
+  filter: drop-shadow(0 6px 24px rgba(0, 0, 0, 0.6));
+  animation: sc-dx-rise 0.6s var(--ease-arrive) both;
 }
 
-.sc-detail__meta {
+.sc-detail__inforow {
   display: flex;
-  gap: var(--chip-gap);
+  gap: 1.1rem;
   flex-wrap: wrap;
+  align-items: center;
+  margin-top: calc(12px * var(--s));
+}
+
+.sc-detail__label { font-size: 1rem; font-weight: 600; color: var(--ink2); }
+
+.sc-detail__imdb {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  height: 1.9rem;
+  padding: 0 0.6rem;
+  border-radius: var(--r-chip);
+  background: rgba(245, 197, 24, 0.12);
+  border: 1px solid rgba(245, 197, 24, 0.35);
+}
+
+.sc-detail__imdb b { color: #f5c518; font-weight: 800; }
+.sc-detail__imdb span { color: #fff; font-weight: 800; font-size: 0.9rem; }
+
+.sc-detail__pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 2rem;
+  padding: 0.15em 0.85rem 0;
+  line-height: 1;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid var(--border);
+  font-size: 0.85rem;
+  font-weight: 500;
+  color: var(--ink1);
+  transition: background-color 0.2s, border-color 0.2s;
+}
+
+.sc-detail__pill:hover,
+.sc-detail__pill:focus-visible {
+  background: rgba(255, 255, 255, 0.14);
+  border-color: var(--mat-border);
+}
+
+.sc-detail__genres {
+  margin: calc(10px * var(--s)) 0 0;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--ink3);
+}
+
+.sc-detail__desc {
+  margin: calc(12px * var(--s)) 0 0;
+  font-size: 1.02rem;
+  line-height: 1.6;
+  color: rgba(255, 255, 255, 0.86);
+  max-width: 48rem;
+}
+
+.sc-detail__actions {
+  display: flex;
+  gap: 0.6rem;
+  align-items: center;
+  flex-wrap: wrap;
+  margin-top: 1.75rem;
+}
+
+.sc-detail__round {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 3rem;
+  height: 3rem;
+  min-width: 3rem;
+  border-radius: 999px;
+  cursor: pointer;
+  background: rgba(42, 42, 48, 0.65);
+  border: 1.5px solid rgba(255, 255, 255, 0.28);
+  backdrop-filter: blur(10px);
+  color: var(--ink);
+  transition: background-color 0.2s, border-color 0.2s, transform 0.2s var(--ease-arrive);
+}
+
+.sc-detail__round:hover,
+.sc-detail__round:focus-visible {
+  border-color: #fff;
+  background: rgba(255, 255, 255, 0.12);
+  transform: translateY(-1px);
+}
+
+.sc-detail__panel {
+  flex: 0 0 clamp(28rem, 31vw, 42rem);
+  width: clamp(28rem, 31vw, 42rem);
+  margin: 0.75rem 0 1.5rem;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border-radius: var(--r-panel);
+  background: rgba(19, 19, 23, 0.82);
+  border: 1px solid var(--border);
+  backdrop-filter: blur(24px) saturate(140%);
+  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.45);
+  animation: sc-dx-slide-in 0.5s var(--ease-arrive) both;
+  overflow: hidden;
+}
+
+.sc-detail__panelhead {
+  display: flex;
+  align-items: center;
+  gap: calc(8px * var(--s));
+  padding: 0.5rem 0.75rem;
+  border-bottom: 1px solid var(--border);
+}
+
+.sc-detail__panelhead b { font-size: var(--t-sub); font-weight: 700; color: var(--ink); }
+.sc-detail__panelcount { font-size: var(--t-badge); color: var(--ink3); }
+
+.sc-detail__panellist {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-bottom: 0.5rem;
+}
+
+.sc-detail__nonote {
+  margin: 0;
+  padding: 0.75rem;
   font-size: var(--t-meta);
+  color: var(--ink3);
+}
+
+.sc-streamref {
+  display: flex;
+  gap: var(--gap);
+  margin: 0.2rem 0.5rem;
+  padding: 0.8rem 1rem;
+  border-radius: var(--r-field);
+  transition: background-color 0.2s, transform 0.2s var(--ease-arrive);
+}
+
+.sc-streamref:hover,
+.sc-streamref:focus-visible {
+  background: rgba(255, 255, 255, 0.07);
+  transform: translateX(3px);
+}
+
+.sc-streamref__info {
+  flex: 0 0 8.5rem;
+  width: 8.5rem;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: calc(4px * var(--s));
+}
+
+.sc-streamref__name { font-size: var(--t-li); font-weight: 700; color: var(--ink); }
+
+.sc-streamref__quality {
+  font-size: var(--t-badge);
   color: var(--ink2);
+  background: var(--chip-bg);
+  border-radius: var(--r-badge);
+  padding: calc(2px * var(--s)) calc(8px * var(--s));
+}
+
+.sc-streamref__desc {
+  flex: 1 1 0;
+  min-width: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 0.85rem;
+  line-height: 1.45;
+  color: var(--ink2);
+}
+
+.sc-detail__below {
+  display: flex;
+  flex-direction: column;
+  gap: var(--row-gap);
+  padding-top: var(--gap);
+}
+
+.sc-detail__extra {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap);
 }
 
 /* wave 8 detail slots: cast line, rating chip, trailer preview. Each hides
@@ -784,8 +994,6 @@
 .sc-detail__trailer-title { margin: 0; font-size: var(--t-sub); font-weight: 700; color: var(--ink); }
 .sc-detail__trailer-note { margin: 0; font-size: var(--t-meta); color: var(--ink2); }
 
-.sc-detail__actions { display: flex; gap: var(--button-gap); flex-wrap: wrap; }
-
 /* source facts: the honest diagnostics panel (PRODUCT.md) */
 .sc-facts {
   background: var(--surface);
@@ -816,57 +1024,6 @@
 .sc-facts__row:last-child { border-bottom: none; }
 .sc-facts__key { color: var(--ink3); }
 .sc-facts__val { color: var(--ink2); text-align: right; }
-
-/* streams and their audio[] facts */
-.sc-streams { display: flex; flex-direction: column; gap: calc(10px * var(--s)); }
-
-.sc-streams__title {
-  margin: 0;
-  font-size: var(--t-panel-title);
-  font-weight: 700;
-  color: var(--ink1);
-}
-
-.sc-stream {
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: var(--r-list);
-  padding: calc(14px * var(--s)) var(--panel-pad);
-  display: flex;
-  flex-direction: column;
-  gap: var(--meta-gap);
-}
-
-.sc-stream__head {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: var(--gap);
-}
-
-.sc-stream__label { font-size: var(--t-li); font-weight: 500; color: var(--ink1); }
-
-.sc-stream__quality {
-  font-size: var(--t-badge);
-  color: var(--ink2);
-  background: var(--chip-bg);
-  border-radius: var(--r-badge);
-  padding: calc(3px * var(--s)) calc(9px * var(--s));
-}
-
-.sc-audio { display: flex; gap: calc(8px * var(--s)); flex-wrap: wrap; }
-
-.sc-audio__fact {
-  font-size: var(--t-badge);
-  color: var(--ink2);
-  background: var(--chip-bg);
-  border-radius: var(--r-badge);
-  padding: calc(4px * var(--s)) calc(10px * var(--s));
-}
-
-.sc-audio__fact[data-default='1'] { color: var(--match); }
-
-.sc-audio__note { font-size: var(--t-badge); color: var(--ink3); }
 
 /* ---- player: placeholder stage, honest state narration ---- */
 .sc-player__stage {
@@ -1562,8 +1719,12 @@
   .sc-nav__brand { font-size: var(--t-h3); }
   /* r160: the billboard title size now rides its clamp() in the rebuilt block;
      the per-breakpoint override is gone with the old rule it pointed at. */
-  .sc-detail__hero { height: auto; min-height: calc(var(--billboard-h) * 0.62); }
-  .sc-detail__hero-title, .sc-detail__hero .sc-card__title { font-size: var(--t-h3); }
+  /* r161 section 8 rebuild phone pass: the stage stops forcing a viewport
+     band and the content column stacks - preview over panel, panel full width. */
+  .sc-detail__stage { min-height: 0; }
+  .sc-detail__content { flex-direction: column; }
+  .sc-detail__preview { padding-bottom: 4vh; }
+  .sc-detail__panel { flex: 0 0 auto; width: auto; margin: 0 0 var(--gap); }
   .sc-player__state { bottom: calc(255px * var(--s)); }
   /* phone player bar: smaller text buttons, narrower volume, card higher */
   .sc-player__vol { width: calc(72px * var(--s)); }
