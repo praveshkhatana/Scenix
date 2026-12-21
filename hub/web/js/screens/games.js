@@ -30,6 +30,13 @@ export function screen(ctx) {
   root.appendChild(head);
   root.appendChild(heroSlot);
   root.appendChild(shelves);
+  /* An empty arcade still speaks in the shared voice: one centred block naming what is missing and how it
+     would arrive, instead of a bare line under the title with void below it. Same component as My list. */
+  const empty = el('div', { class: 'screen-empty' },
+    el('div', { class: 'big', text: 'No games on this hub yet' }),
+    el('p', { text: 'Games arrive from the hub catalogue or an installed add-on; none is answering right now.' }));
+  empty.hidden = true;
+  root.appendChild(empty);
 
   let dead = false;
   root.__dispose = () => { dead = true; dropMountedRows(root); };
@@ -194,9 +201,11 @@ export function screen(ctx) {
     if (!rows || !rows.length) {
       // The hub answers this endpoint only when something carries games — its own catalogue or an installed
       // add-on — so an empty answer is the honest state, not a failure to hide behind.
-      head.querySelector('.sub').textContent = 'The hub has no games to show right now.';
+      head.querySelector('.sub').textContent = 'The arcade is quiet until something carries games.';
+      empty.hidden = false;
       return null;
     }
+    empty.hidden = true;
 
     const total = rows.reduce((n, r) => n + ((r.items || []).length), 0);
     head.querySelector('.sub').textContent =

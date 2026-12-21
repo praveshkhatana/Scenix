@@ -46,7 +46,7 @@ export function screen(ctx) {
   const findSomething = el('button', { class: 'btn white big', type: 'button', text: 'Find something',
     onclick: () => ctx.navigate('search') });
   focus.focusable(findSomething);
-  const empty = el('div', { class: 'list-empty' },
+  const empty = el('div', { class: 'screen-empty' },
     el('div', { class: 'big', text: 'Nothing saved yet' }),
     el('p', { text: 'Press + on a poster you want to come back to, and it waits here for this profile.' }),
     findSomething);

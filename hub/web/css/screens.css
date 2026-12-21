@@ -1528,21 +1528,22 @@ body.booted .prows .mrow { animation: fadeIn 380ms ease backwards; animation-del
 }
 
 /* ==========================================================================
-   My list (js/screens/list.js)
+   Screen empty states (js/screens/list.js, js/screens/games.js)
 
-   The grid itself is the shared `.grid` the search results use; what this screen
-   adds is the state the list starts in — a saved-for-nothing page that says how
-   a title gets here rather than sitting empty.
+   One centred block for a content screen that has nothing to show yet: what is
+   missing and how it would arrive, rather than void under the title. The list
+   was the first owner; Games joins it so both empties read alike. The grid
+   itself stays the shared `.grid` the search results use.
    ========================================================================== */
-.list-empty {
+.screen-empty {
   display: flex; flex-direction: column; align-items: center; text-align: center;
   gap: calc(14px * var(--s));
   padding: calc(110px * var(--s)) var(--gutter) calc(60px * var(--s));
 }
-.list-empty .big { font-size: var(--t-h3); font-weight: 800; }
-.list-empty p { color: var(--ink2); font-size: var(--t-sub); max-width: calc(560px * var(--s)); }
-.list-empty .btn { margin-top: calc(18px * var(--s)); }
-.list-empty[hidden] { display: none; }
+.screen-empty .big { font-size: var(--t-h3); font-weight: 800; }
+.screen-empty p { color: var(--ink2); font-size: var(--t-sub); max-width: calc(560px * var(--s)); }
+.screen-empty .btn { margin-top: calc(18px * var(--s)); }
+.screen-empty[hidden] { display: none; }
 
 /* The television measure made this wall one lonely column on a desktop browser: a 480 px tile per row
    wraps once inside the web shell's narrower pane, and the portrait poster gets cropped into a landscape
