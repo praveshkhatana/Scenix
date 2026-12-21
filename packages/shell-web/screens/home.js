@@ -471,6 +471,34 @@ export async function renderHome(ctx) {
      up over the hero fade (-mt-8), and a sibling stranded between the two
      layers would sit under the pull with no gutter of its own. */
   rails.append(srcLine);
+  /* r166: a thin profile starves the ranked shelf - on day one the hub
+     truthfully sends one watched title. Netflix prominence wants ten
+     numerals, so the shelf pads itself with the newest adds it already
+     carries and the note says exactly that, instead of pretending the
+     chart filled up. A full chart row passes through untouched. */
+  for (const rail of catalog.rails) {
+    if (rail.key !== 'top10' || !Array.isArray(rail.items)) continue;
+    const watched = rail.items.length;
+    if (watched >= 10) continue;
+    const have = new Set(rail.items.map((it) => it.id || it.title));
+    const pad = [];
+    for (const src of catalog.rails) {
+      if (src === rail || (src.key !== 'discover' && src.key !== 'justadded')) continue;
+      for (const it of src.items) {
+        if (pad.length >= 10 - watched) break;
+        const k = it.id || it.title;
+        if (have.has(k)) continue;
+        have.add(k);
+        pad.push(it);
+      }
+      if (pad.length >= 10 - watched) break;
+    }
+    if (!pad.length) continue;
+    rail.items = rail.items.concat(pad);
+    rail.note =
+      `${watched} of your watched plus ${pad.length} recent adds stand in - ` +
+      'the chart fills as you watch.';
+  }
   for (const rail of catalog.rails) {
     const railEl = document.createElement('sc-rail');
     railEl.id = `sc-rail-${rail.key}`;

@@ -411,3 +411,14 @@ presentation layer gets rebuilt from scratch against dxbi source, section first.
     builds wave-8 chrome - no video/statusrail/titlecard/utils nodes at all
     (probe: all 'missing'), so its phone view is the centred column, not the
     sheet-B immersive frame. Unifying the two builders is the next parity step.
+## - top10 prominence + rank numerals r166 -
+
+Desktop bottom-right overlap backlog item CLOSED before this work: rects at 1280x800 on a seated hub player show pos y508-527 x42-89, dur y510-525 x1158-1204, scrub y511-525 x98-1149, utils y541-571 x1029-1204, rail y424-454 x42-234, btns y534-579 x550-696 - every pair vertically or horizontally separated (dur/utils carry a 16px gutter), so nothing overlaps; shot r166-desk-probe.png.
+
+Hover preview verified already-wired: sc-card overlay carries `{{pct}}% match` plus the caption meta line (live payload read as `99% match | 1902 · 11m`), stays at opacity 0 idle under the hover:hover gate, and a forced-visible capture (r166-top10-hover.png) shows facts plus the play chip landing inside the art. No code change needed on that half.
+
+The ranked shelf itself starved: the hub rows are profile-scoped, so `top10` honestly sent 1 of 1 on a day-one profile while discover carried 24 of 48. Owner fix in screens/home.js: a top10 rail under ten titles pads itself from the discover and justadded shelves it already renders, deduped by id, and the note says exactly what happened (`1 of your watched plus 9 recent adds stand in - the chart fills as you watch.`). A full chart row passes through untouched and the mock tier (ten ids of its own) never enters the branch. Proof: r166-top10-padded.png desktop, r166-top10-phone.png phone, both showing ten cards with the honest note.
+
+Rank numerals were near-invisible: .sc-card__rank sat at calc(var(--t-h1) * .62) with a bare white stroke, which at desktop --s ~ .65 rendered a ~35px outline that vanished into light poster art. design-kit/components.css now sets calc(var(--t-h1) * .95) with a dark text-shadow halo behind the stroke; computed size measures 54.25px desktop and reads ~60px on phone (--s .72), clearly deliberate in both proof shots.
+
+Logged-not-fixed: two consecutive webshot runs fell back to the mock home because the box /healthz answered inside a slow window (direct 2424ms against the 3000ms probe budget, 1177ms through the local proxy once warm). The existing single 6s re-probe recovers most windows; the margin stays thin. Probe timeout or a boot-time pre-probe is a candidate follow-up, deliberately untouched this round.

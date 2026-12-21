@@ -177,11 +177,15 @@ sc-card[data-shape='land'] .sc-card__art { aspect-ratio: 16 / 9; }
   position: absolute;
   left: calc(10px * var(--s));
   bottom: calc(8px * var(--s));
-  font-size: calc(var(--t-h1) * .62);
+  /* r166 (Netflix case study): the numeral IS the shelf signal - near h1
+     size with a dark halo so the white stroke reads on light poster art,
+     where the old .62 stroke vanished into the gradient. */
+  font-size: calc(var(--t-h1) * .95);
   font-weight: 700;
   line-height: 1;
   color: transparent;
   -webkit-text-stroke: calc(2px * var(--s)) var(--numeral-stroke);
+  text-shadow: 0 calc(1px * var(--s)) calc(14px * var(--s)) rgba(0, 0, 0, .62);
   z-index: 3;
   pointer-events: none;
 }
