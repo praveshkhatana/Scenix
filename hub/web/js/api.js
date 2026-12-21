@@ -143,6 +143,19 @@ async function request(path, { method = 'GET', body, timeout = 12000, headers = 
   return json;
 }
 
+/**
+ * Query assembly owns one rule alone: a value with nothing in it is absent from the address, not the word
+ * "undefined". contentProfile answers a literal ?profile=undefined by hunting for a profile NAMED that and
+ * replying 404 for a title that exists, so every optional lens goes through this builder instead of a
+ * hand-rolled ternary per endpoint.
+ */
+function qs(pairs) {
+  const q = new URLSearchParams();
+  for (const [k, v] of pairs) if (v != null && v !== '') q.set(k, String(v));
+  const s = q.toString();
+  return s ? '?' + s : '';
+}
+
 /* ---- the endpoints, one per route, in the order the hub documents them ---- */
 
 export const api = {
@@ -165,32 +178,33 @@ export const api = {
   // What the navigation may offer, in one small answer. The bar asks this at start-up rather than
   // guessing: a hub without a games add-on (or without a live playlist) must not offer a tab it
   // cannot fill. The native client gates its doors on the same two facts.
-  caps: (profile) => request('/app/v1/caps' + (profile ? `?profile=${encodeURIComponent(profile)}` : ''), { timeout: 6000 }),
+  caps: (profile) => request('/app/v1/caps' + qs([['profile', profile]]), { timeout: 6000 }),
   // Game mode shelves. A game is not a title — it carries `playUrl`, `fallbackUrl` and a controller
   // flag instead of sources — so this stays its own endpoint, the same one the TV reads.
   games: () => request('/app/v1/games', { timeout: 12000 }),
-  home: (profile) => request(`/app/v1/home?profile=${encodeURIComponent(profile)}`, { timeout: 10000 }),
-  row: (rowId, profile) => request(`/app/v1/row/${encodeURIComponent(rowId)}?profile=${encodeURIComponent(profile)}`, { timeout: 8000 }),
-  search: (q, profile) => request(`/app/v1/search?q=${encodeURIComponent(q)}&profile=${encodeURIComponent(profile)}`, { timeout: 8000 }),
+  home: (profile) => request(`/app/v1/home${qs([['profile', profile]])}`, { timeout: 10000 }),
+  row: (rowId, profile) => request(`/app/v1/row/${encodeURIComponent(rowId)}${qs([['profile', profile]])}`, { timeout: 8000 }),
+  search: (q, profile) => request(`/app/v1/search${qs([['q', q], ['profile', profile]])}`, { timeout: 8000 }),
   // Name completion while typing: the hub answers a title prefix from its own tile cache, so the
   // suggestion lands while the finger is still on the key. The same profile rules gate the names.
   // (The old 14 s play timeout below was under the hub's worst case, so working requests got aborted and
   // blamed on the hub; the failure sentence owner in hub-failure.js now says whose slowness it was.)
-  suggest: (q, profile) => request(`/app/v1/search/suggest?q=${encodeURIComponent(q)}&profile=${encodeURIComponent(profile)}`, { timeout: 5000 }),
-  meta: (identity, profile) => request(`/app/v1/meta/${encodeURIComponent(identity)}${profile ? `?profile=${encodeURIComponent(profile)}` : ''}`, { timeout: 8000 }),
-  // The profile is an optional lens, not part of the address: a caller without one must not stamp the literal
-  // string "undefined" into the query, because the hub would then hunt for a profile NAMED undefined and answer
-  // 404 for a trailer that exists. Same shape as meta above, which already guards the parameter.
-  trailer: (identity, profile) => request(`/app/v1/trailer/${encodeURIComponent(identity)}${profile ? `?profile=${encodeURIComponent(profile)}` : ''}`, { timeout: 8000 }),
-  subs: (identity, profile, langs) => request(`/app/v1/subs/${encodeURIComponent(identity)}?profile=${encodeURIComponent(profile)}&langs=${encodeURIComponent(langs || '')}`, { timeout: 8000 }),
+  suggest: (q, profile) => request(`/app/v1/search/suggest${qs([['q', q], ['profile', profile]])}`, { timeout: 5000 }),
+  meta: (identity, profile) => request(`/app/v1/meta/${encodeURIComponent(identity)}${qs([['profile', profile]])}`, { timeout: 8000 }),
+  // The route's own name for the language list is `lang` (the subs arm reads searchParams 'lang'); the old
+  // `langs=` spelling was never read, so the room's subtitle preference died in transit and every sheet was
+  // ranked by audio languages instead. An empty list now vanishes from the address rather than arriving as
+  // an empty param, which the route reads the same way as no param at all.
+  trailer: (identity, profile) => request(`/app/v1/trailer/${encodeURIComponent(identity)}${qs([['profile', profile]])}`, { timeout: 8000 }),
+  subs: (identity, profile, langs) => request(`/app/v1/subs/${encodeURIComponent(identity)}${qs([['profile', profile], ['lang', langs]])}`, { timeout: 8000 }),
   // The hub now answers a Play press inside ~8 s, but a cold copy can still take a few more seconds to
   // produce its first byte. The old 14 s was below the hub's own worst case, so a working request was
   // aborted by the client and shown as "the hub did not answer".
   play: (body) => request('/app/v1/play', { method: 'POST', body, timeout: 30000 }),
   switchSource: (body) => request('/app/v1/switch', { method: 'POST', body, timeout: 30000 }),
-  savedProgress: (profile, identity) => request(`/app/v1/progress?profile=${encodeURIComponent(profile)}&identity=${encodeURIComponent(identity)}`, { timeout: 2500 }),
+  savedProgress: (profile, identity) => request(`/app/v1/progress${qs([['profile', profile], ['identity', identity]])}`, { timeout: 2500 }),
   progress: (body) => request('/app/v1/progress', { method: 'POST', body, timeout: 6000, keepalive: true }),
-  tube: (profile) => request(`/app/v1/tube?profile=${encodeURIComponent(profile)}`, { timeout: 6000 }),
+  tube: (profile) => request(`/app/v1/tube${qs([['profile', profile]])}`, { timeout: 6000 }),
   setTubeWatchLater: (profile, identity, add, seed = false) => request('/app/v1/tube/library', {
     method: 'POST', timeout: 15000, body: {
       profile: String(profile), watchLater: [{ identity, add, at: Date.now(), seed }], history: [],
