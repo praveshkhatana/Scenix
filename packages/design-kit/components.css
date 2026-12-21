@@ -62,6 +62,8 @@ sc-card[data-shape='land'] .sc-card__art { aspect-ratio: 16 / 9; }
   inline-size: 100%;
   block-size: 100%;
   object-fit: cover;
+  /* dxbi.theme.css 652-654: the photo layer lags the card lift by design. */
+  transition: transform var(--motion-slow, 600ms) var(--ease-arrive, ease-out);
 }
 
 /* The caption sits BELOW the art (the QA idiom): the photo stays clean, the
@@ -200,16 +202,57 @@ sc-card[data-shape='land'] .sc-card__art { aspect-ratio: 16 / 9; }
 }
 sc-card[data-now='live'] .sc-card__now { background: var(--live); color: var(--ink); }
 
+/* dxbi.theme.css 1344-1374 (.dx-badge): the score chip rides the art's
+   top-left - blurred black plate, yellow IMDb tick, white number. One chip,
+   never a strip; anime scores would swap the tick colour (no anime rail yet). */
+.sc-card__badge {
+  position: absolute;
+  z-index: 4;
+  top: calc(0.45rem * var(--s));
+  left: calc(0.45rem * var(--s));
+  display: inline-flex;
+  align-items: center;
+  gap: calc(0.3rem * var(--s));
+  height: calc(1.35rem * var(--s));
+  padding: 0 calc(0.4rem * var(--s)) 0 calc(0.25rem * var(--s));
+  border-radius: calc(4px * var(--s));
+  background: rgba(0, 0, 0, .72);
+  backdrop-filter: blur(6px);
+  font-size: calc(0.72rem * var(--s));
+  font-weight: 700;
+  color: #ffffff;
+  pointer-events: none;
+}
+.sc-card__badge i {
+  font-style: normal;
+  font-size: calc(0.6rem * var(--s));
+  font-weight: 900;
+  padding: calc(0.12rem * var(--s)) calc(0.22rem * var(--s));
+  border-radius: calc(2px * var(--s));
+  background: #f5c518;
+  color: #000000;
+  line-height: 1;
+}
+.sc-card__badge[hidden] { display: none; }
+
 /* The lift rides on the child surface; the host never moves. */
 @media (hover: hover) and (pointer: fine) {
   sc-card:hover .sc-card__art,
   sc-card:focus-visible .sc-card__art {
-    transform: translateY(-3px) scale(1.03);
+    transform: translateY(-4px) scale(1.035);
     box-shadow:
       inset 0 0 0 1px var(--mat-border),
-      0 calc(18px * var(--s)) calc(38px * var(--s)) rgba(0, 0, 0, .55);
+      inset 0 0 0 2px rgba(255, 255, 255, .85),
+      0 calc(18px * var(--s)) calc(50px * var(--s)) rgba(0, 0, 0, .6);
+  }
+  /* dxbi.theme.css 652-658: the photo itself zooms 4% under the same hover. */
+  sc-card:hover .sc-card__img,
+  sc-card:focus-visible .sc-card__img {
+    transform: scale(1.04);
   }
 }
+/* dxbi.theme.css 640-646: a press shrinks the card 3% under the finger. */
+sc-card:active .sc-card__art { scale: 0.97; }
 
 /* ============================== sc-rail ============================== */
 
@@ -230,6 +273,7 @@ sc-rail {
   font-size: var(--t-row-title);
   font-weight: 700;
   color: var(--ink1);
+  letter-spacing: -0.005em; /* dxbi.theme.css 456 */
 }
 .sc-rail__note {
   font-size: var(--t-meta);
@@ -277,18 +321,34 @@ sc-rail {
   .sc-rail__arrow { opacity: 1; inline-size: calc(32px * var(--s)); block-size: calc(32px * var(--s)); }
 }
 
+/* dxbi.theme.css 505-554: the track is a snap row of equal poster boxes -
+   no gaps (each item pads its own half-column), the column count comes from
+   the --sc-cols ladder, and both edges fade under the gutter mask so a
+   half-scrolled row never shows a hard cut. Top padding grows so the mask
+   box still contains the hover lift. */
 .sc-rail__track {
   display: flex;
-  gap: var(--gap);
+  gap: 0;
   overflow-x: auto;
   overflow-y: visible; /* room for the hover lift and rank numerals */
-  padding: calc(6px * var(--s)) calc(var(--gutter) * .12) calc(14px * var(--s));
+  padding: calc(12px * var(--s)) calc(var(--gutter) * .12) calc(14px * var(--s));
   margin-inline: calc(var(--gutter) * -.12);
   scrollbar-width: none;
   scroll-snap-type: x proximity;
+  scroll-padding-inline: var(--gutter);
+  mask-image: linear-gradient(to right, transparent 0, #000 calc(var(--gutter) - 0.6rem), #000 calc(100% - var(--gutter) + 0.6rem), transparent 100%);
+  -webkit-mask-image: linear-gradient(to right, transparent 0, #000 calc(var(--gutter) - 0.6rem), #000 calc(100% - var(--gutter) + 0.6rem), transparent 100%);
 }
 .sc-rail__track::-webkit-scrollbar { display: none; }
-.sc-rail__track > sc-card { scroll-snap-align: start; }
+.sc-rail__track > sc-card {
+  scroll-snap-align: start;
+  flex: 0 0 calc(100% / var(--sc-cols, 7));
+  inline-size: auto;
+  max-inline-size: none;
+  padding-inline: calc(5px * var(--s));
+  box-sizing: border-box;
+}
+.sc-rail__track > sc-card[data-shape='land'] { flex-basis: calc(100% / var(--sc-wide-cols, 4.6)); }
 
 /* Entrance stagger: each child waits --stagger per index, capped at
    --stagger-cap items so a long rail never waits past --stagger-cap-total. */

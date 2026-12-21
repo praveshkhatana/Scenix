@@ -109,11 +109,12 @@
   .sc-nav__link--auto .sc-nav__link-icon { display: block; }
 }
 
-/* The phone tier drops the text link row entirely - Netflix's phone chrome
-   is the logo plus the right cluster alone; the search row icon retires with
-   it because the right cluster carries its own search button. */
+/* r159 probe: dropping the whole link row left dead space between brand and
+   right cluster. The row now stays on phones as icons (the --auto rule above
+   retires labels to glyphs); only the duplicate search-row icon goes, because
+   the right cluster carries its own search button. Gaps tighten to fit 390px. */
 @media (max-width: 760px) {
-  .sc-nav__links { display: none; }
+  .sc-nav__links { gap: calc(10px * var(--s)); }
   .sc-nav__link--searchrow { display: none; }
 }
 
@@ -1846,7 +1847,9 @@
 /* ---- nav: labels ride desktop, retire to icons on the phone tier ---- */
 .sc-nav__link-label { white-space: nowrap; }
 
-/* ---- rail See all ---- */
+/* ---- rail See all (dxbi.theme.css 470-500: slides in when the row is hot) ---- */
+sc-rail:hover,
+sc-rail:focus-within { --sc-row-hot: 1; }
 .sc-rail__seeall {
   margin-left: auto;
   padding: calc(4px * var(--s)) calc(8px * var(--s));
@@ -1856,10 +1859,19 @@
   color: var(--ink2);
   font-family: inherit;
   font-size: var(--t-meta);
-  font-weight: 500;
+  font-weight: 600;
   cursor: pointer;
+  opacity: var(--sc-row-hot, 0);
+  transform: translateX(calc(6px * (var(--sc-row-hot, 0) - 1)));
+  transition: opacity var(--motion-fast) linear,
+              transform var(--motion-fast) var(--ease-arrive, ease-out),
+              background-color var(--motion-fast) linear,
+              color var(--motion-fast) linear;
 }
-.sc-rail__seeall:hover { color: var(--ink); }
+.sc-rail__seeall:hover {
+  color: var(--ink);
+  background: rgba(255, 255, 255, .07);
+}
 
 /* ---- the save star that rides every card ---- */
 .sc-card__save {

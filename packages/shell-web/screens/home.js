@@ -47,23 +47,20 @@ function makeCard(item, opts = {}) {
   card.posterSpec = item.posterSpec;
   /* Brief section 7: the fixture carries real art; the card paints it over
      the gradient stage-light and walks real -> seed -> gradient on failure.
-     Wave 17 (Netflix layout): every row is a 16:9 landscape box now. The
-     Top-10 row keeps the portrait poster (rank numerals read on a portrait);
-     the continue row keeps the wide still. Everything else rides backdrop
-     stills in 16:9 - a title with no backdrop degrades to the stage-light. */
+     r159 (dxbi port wave 1, theme.css 505-554 + 576-583): every shelf row is
+     a portrait poster carousel now - the 16:9 shelf box was a wave-17
+     invention the reference does not have; the user pivot rules toward the
+     reference pixels. Only the continue rail keeps the wide still. */
   if (opts.land) {
     card.dataset.shape = 'land';
     if (item.backdrop) card.art = item.backdrop;
     else if (item.poster) card.art = item.poster;
     card.artFallback = item.backdropFallback || item.posterFallback || null;
-  } else if (opts.poster) {
+  } else {
     card.dataset.shape = 'poster';
     if (item.poster) card.art = item.poster;
-    if (item.posterFallback) card.artFallback = item.posterFallback;
-  } else {
-    if (item.backdrop) card.art = item.backdrop;
-    else if (item.poster) card.art = item.poster;
-    card.artFallback = item.backdropFallback || item.posterFallback || null;
+    else if (item.backdrop) card.art = item.backdrop;
+    card.artFallback = item.posterFallback || item.backdropFallback || null;
   }
   /* Wave 12: hub items may carry no year or runtime; the meta line shows
      only the facts that arrived instead of printing nulls. */
@@ -71,6 +68,9 @@ function makeCard(item, opts = {}) {
   if (item.year) mparts.push(String(item.year));
   if (item.durationMin) mparts.push(fmtDuration(item.durationMin));
   card.meta = mparts.join(' · ');
+  /* dxbi.theme.css 1344: the hub rating rides the art as the single top-left
+     score chip; no rating fact, no chip. */
+  if (item.rating) card.rating = String(item.rating);
   /* Wave 17 (Netflix layout): the hover overlay shows the match percent the
      fixture carries; a hub item with no match fact shows no match span. */
   if (typeof item.match === 'number') card.match = item.match;
@@ -324,7 +324,6 @@ export async function renderHome(ctx) {
       railEl.track.append(
         makeCard(item, {
           land: rail.key === 'continue',
-          poster: rail.key === 'top10',
           rank: rail.key === 'top10' ? i + 1 : null,
         }),
       );

@@ -101,6 +101,15 @@ export class ScCard extends HTMLElement {
     return this.getAttribute('now');
   }
 
+  /** Score chip text (dxbi .dx-badge), e.g. "8.4". Null hides the badge. */
+  set rating(v) {
+    this._ratingText = v == null || v === '' ? null : String(v);
+    this._render();
+  }
+  get rating() {
+    return this._ratingText;
+  }
+
   /** Wave 17: the match percent (0..100) the hover overlay shows next to the
       meta line. Null hides the match span - no invented percentage. */
   set match(v) {
@@ -126,12 +135,18 @@ export class ScCard extends HTMLElement {
     const rankEl = document.createElement('div');
     rankEl.className = 'sc-card__rank';
     rankEl.hidden = true;
+    const badge = document.createElement('span');
+    badge.className = 'sc-card__badge';
+    badge.hidden = true;
+    const badgeTick = document.createElement('i');
+    badgeTick.textContent = 'IMDb';
+    badge.append(badgeTick);
     const bar = document.createElement('div');
     bar.className = 'sc-card__progress';
     bar.hidden = true;
     const fill = document.createElement('i');
     bar.append(fill);
-    art.append(now, rankEl, bar);
+    art.append(now, badge, rankEl, bar);
     const caption = document.createElement('div');
     caption.className = 'sc-card__caption';
     const title = document.createElement('p');
@@ -176,6 +191,7 @@ export class ScCard extends HTMLElement {
     this._title = title;
     this._meta = meta;
     this._now = now;
+    this._badge = badge;
     this._rank = rankEl;
     this._bar = bar;
     this._fill = fill;
@@ -207,6 +223,12 @@ export class ScCard extends HTMLElement {
     const nowText = this.now;
     this._now.hidden = !nowText;
     if (nowText) this._now.textContent = nowText;
+
+    const ratingText = this._ratingText;
+    this._badge.hidden = ratingText == null;
+    if (ratingText != null) {
+      this._badge.replaceChildren(this._badge.firstChild, document.createTextNode(ratingText));
+    }
 
     const rank = this.rank;
     this._rank.hidden = rank == null;

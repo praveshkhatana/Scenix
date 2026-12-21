@@ -126,7 +126,8 @@
   --t-mat: calc(26px * var(--s));
   --t-button: calc(26px * var(--s));
   --t-chip: calc(20px * var(--s));
-  --t-row-title: calc(28px * var(--s));
+  /* dxbi.theme.css 452: row headers ride a viewport clamp, not a fixed step. */
+  --t-row-title: clamp(1.05rem, 1.25vw, 1.45rem);
   --t-explore: calc(18px * var(--s));
   --t-caption: calc(18px * var(--s));
   --t-meta: calc(15px * var(--s));
@@ -150,7 +151,8 @@
 
   /* ---- rounded corners ---- */
   --r-badge: calc(8px * var(--s));
-  --r-card: calc(14px * var(--s));
+  /* dxbi.theme.css 577: poster corners are 8px; packs re-cut from here. */
+  --r-card: calc(8px * var(--s));
   --r-chip: calc(8px * var(--s));
   --r-modal: calc(18px * var(--s));
   --r-field: calc(12px * var(--s));
@@ -195,6 +197,21 @@
   --avatar: calc(280px * var(--s));
   --avatar-sm: calc(64px * var(--s));
 }
+
+/* ---- rail column ladder (dxbi.theme.css 88-95, copied verbatim): how many
+   poster boxes share one row width at each tier; wide stills use their own
+   count so the continue rail stays thumb-sized. ---- */
+:root {
+  --sc-cols: 7;
+  --sc-wide-cols: 4.6;
+}
+@media (min-width: 2201px) { :root { --sc-cols: 8; --sc-wide-cols: 5.4; } }
+@media (max-width: 2200px) { :root { --sc-cols: 7; --sc-wide-cols: 4.6; } }
+@media (max-width: 1800px) { :root { --sc-cols: 6; --sc-wide-cols: 4.2; } }
+@media (max-width: 1400px) { :root { --sc-cols: 5; --sc-wide-cols: 3.6; } }
+@media (max-width: 1050px) { :root { --sc-cols: 4; --sc-wide-cols: 2.6; } }
+/* Phones held upright: ~2.7 posters across (dxbi.theme.css 93-95). */
+@media only screen and (max-width: 640px) and (orientation: portrait) { :root { --sc-cols: 2.7; --sc-wide-cols: 1.6; } }
 
 /* ---- tablet compress: the wide gutter stops being wide before the phone
         pass takes over (breakpoints per .impeccable/design.json) ---- */

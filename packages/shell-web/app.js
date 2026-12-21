@@ -191,11 +191,21 @@ function buildNav(ctx) {
   pill.hidden = true;
 
   const home = document.createElement('a');
-  home.className = 'sc-nav__link';
+  /* r159 (dxbi port wave 1): Home joins the icon row like Browse/My list -
+     on the phone tier the label retires to a glyph instead of leaving dead
+     space where the text row used to be. */
+  home.className = 'sc-nav__link sc-nav__link--auto';
   home.href = '#/home';
+  home.setAttribute('aria-label', 'Home');
+  home.title = 'Home';
   const homeLabel = document.createElement('span');
+  homeLabel.className = 'sc-nav__link-label';
   homeLabel.textContent = 'Home';
-  home.append(homeLabel);
+  const homeIcon = navIcon('home');
+  // SVG elements expose className as a read-only SVGAnimatedString; the class
+  // list is the one writable surface.
+  homeIcon.setAttribute('class', 'sc-nav__link-icon');
+  home.append(homeIcon, homeLabel);
 
   /* Wave 10: browse and my list join the row with labels. On the phone tier
      the two labels retire to icon-only, like search already does; the links
