@@ -1,81 +1,82 @@
-/* Release notes writer for the Scenix release train.
- *
- * Usage:
- *   node scripts/release-notes.mjs [--from TAG] [--to REF] [--out FILE] [--tag NAME]
- *
- * --from  previous tag to summarize from (default: newest tag by creation date)
- * --to    ref the summary ends at (default: HEAD)
- * --out   where to write the markdown (default: stdout)
- * --tag   also cut an annotated git tag with these notes as its message
- *
- * The notes are one bullet per commit subject between the two refs, newest first, plus the span of
- * dates and the commit count. Nothing here talks to the network; it only reads this repository. */
+// Release ritual for codex/release-p81: turn the commit drift since the last tag into grouped markdown
+// notes, and optionally stamp them as an annotated tag. One command replaces reading thirty subjects and
+// hoping nothing important gets forgotten. Deliberately dependency-free: it shells out to git and nothing else.
+//
+//   node scripts/release-notes.mjs                     print notes since the newest tag
+//   node scripts/release-notes.mjs --write-tag         also create the annotated tag (auto-numbered)
+//   node scripts/release-notes.mjs --since v0.2-p81-100 --out notes.md --tag v0.2-p81-999
+//
+// The tag number follows the house pattern v<major>.<minor>-<stream>-<sequence>; the sequence increments
+// from the newest tag found. Nothing is pushed: the script prints the push line so the human decides when
+// a tag becomes public.
 import { execFileSync } from 'node:child_process';
-import { dirname, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { writeFileSync } from 'node:fs';
 
-/* The notes summarize THIS repository, not whatever directory happens to invoke the script: two
- * checkouts of Scenix sit on one box and a run from the sibling tree once summarized its history
- * instead. Pin every git call to the root two levels above this file. */
-const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const git = (...args) => execFileSync('git', args, { encoding: 'utf8' }).trim();
 
-function git(args) {
-  return execFileSync('git', args, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, cwd: REPO });
+const argv = process.argv.slice(2);
+const opt = (name) => {
+  const i = argv.indexOf('--' + name);
+  return i >= 0 ? argv[i + 1] : null;
+};
+const has = (name) => argv.includes('--' + name);
+
+let since = opt('since');
+if (!since) {
+  try { since = git('describe', '--tags', '--abbrev=0', 'HEAD'); } catch { since = null; }
+}
+if (!since) { console.error('no baseline ref: pass --since <ref>'); process.exit(2); }
+
+let tag = opt('tag');
+if (!tag && has('write-tag')) {
+  let newest = null;
+  try { newest = git('describe', '--tags', '--abbrev=0', 'HEAD'); } catch { newest = null; }
+  const m = newest && newest.match(/^v(\d+\.\d+-[a-z0-9]+)-(\d+)$/i);
+  if (!m) { console.error('cannot guess next tag name from ' + newest + '; pass --tag'); process.exit(2); }
+  tag = 'v' + m[1] + '-' + (Number(m[2]) + 1);
 }
 
-function arg(name, fallback) {
-  const i = process.argv.indexOf('--' + name);
-  if (i !== -1 && process.argv[i + 1]) return process.argv[i + 1];
-  return fallback;
+const log = git('log', since + '..HEAD', '--no-merges', '--pretty=format:%h %s');
+const rows = log ? log.split('\n').filter(Boolean).map((l) => ({ hash: l.slice(0, 7), subject: l.slice(8) })) : [];
+if (!rows.length) { console.error('nothing committed since ' + since); process.exit(2); }
+
+// Sections come from the subject prefix, which the repo has kept consistent for rounds: the label map is
+// presentation only, so an unmapped prefix still lands under Other instead of disappearing.
+const LABELS = {
+  api: 'Hub API', hub: 'Hub core', trailers: 'Trailers', player: 'Player', ui: 'Web UI', web: 'Web UI',
+  detail: 'Web UI', home: 'Web UI', phone: 'Web UI', docs: 'Docs', scripts: 'Tooling', chore: 'Tooling',
+};
+const ORDER = ['Hub API', 'Hub core', 'Trailers', 'Player', 'Web UI', 'Tooling', 'Docs', 'Other'];
+const groups = new Map();
+for (const r of rows) {
+  const cut = r.subject.indexOf(':');
+  const key = cut > 0 && cut <= 14 ? r.subject.slice(0, cut).toLowerCase() : '';
+  const label = LABELS[key] || (cut > 0 ? 'Other' : 'Other');
+  if (!groups.has(label)) groups.set(label, []);
+  groups.get(label).push(r);
 }
 
-const to = arg('to', 'HEAD');
-const out = arg('out', null);
-const tag = arg('tag', null);
-
-let from = arg('from', null);
-if (!from) {
-  const tags = git(['tag', '--sort=-creatordate']).split('\n').map((s) => s.trim()).filter(Boolean);
-  if (!tags.length) {
-    console.error('No tags in this repository; pass --from explicitly.');
-    process.exit(2);
-  }
-  from = tags[0];
-}
-
-const rows = git(['log', '--no-merges', '--pretty=format:%h%x1f%s%x1f%ad', '--date=short', `${from}..${to}`])
-  .split('\n')
-  .map((s) => s.trim())
-  .filter(Boolean)
-  .map((line) => {
-    const [hash, subject, date] = line.split('\x1f');
-    return { hash: hash.trim(), subject: subject.trim(), date: date.trim() };
-  });
-
-if (!rows.length) {
-  console.error(`No commits between ${from} and ${to}.`);
-  process.exit(2);
-}
-
-const dates = rows.map((r) => r.date).sort();
+const date = new Date().toISOString().slice(0, 10);
 const lines = [];
-lines.push(`# ${tag || from + '..' + to}`);
+lines.push('# Scenix p81 release ' + (tag || '(unnumbered draft)'));
 lines.push('');
-lines.push(`${rows.length} commits between \`${from}\` and \`${to}\`, dated ${dates[0]} through ${dates[dates.length - 1]}.`);
-lines.push('');
-for (const r of rows) lines.push(`- ${r.subject} (${r.hash})`);
-lines.push('');
-const notes = lines.join('\n');
-
-if (out) {
-  const { writeFileSync } = await import('node:fs');
-  writeFileSync(out, notes, 'utf8');
-  console.log(`Wrote ${out} (${rows.length} commits).`);
-} else {
-  console.log(notes);
+lines.push(rows.length + ' changes since ' + since + ', captured ' + date + '.');
+for (const label of ORDER) {
+  const g = groups.get(label);
+  if (!g || !g.length) continue;
+  lines.push('');
+  lines.push('## ' + label);
+  for (const r of g) lines.push('- ' + r.subject + ' (' + r.hash + ')');
 }
+const text = lines.join('\n') + '\n';
 
-if (tag) {
-  git(['tag', '-a', tag, '-m', notes.slice(0, 4000)]);
-  console.log(`Tagged ${tag}.`);
+const out = opt('out');
+if (out) writeFileSync(out, text);
+console.log(text);
+
+if (has('write-tag')) {
+  const tmp = out || (process.env.TEMP ? process.env.TEMP + '\\r-tag-msg.txt' : '/tmp/r-tag-msg.txt');
+  writeFileSync(tmp, text);
+  git('tag', '-a', tag, '-F', tmp);
+  console.log('tag ' + tag + ' created locally; publish with: git push origin ' + tag);
 }
