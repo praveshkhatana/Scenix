@@ -676,6 +676,15 @@ html { caret-color: var(--ink); }
   background: rgba(0, 0, 0, .72); opacity: 0; transition: opacity var(--focus-ms);
   pointer-events: none;
 }
+/* One band, ordered layers. The typed nameplate (.ctitle, z5) and this strip both anchor to the tile's
+   foot, so while attention is open they occupy the same pixels: measured on a logo-less tile the
+   nameplate's box and the verb row overlapped by their full height and the z5 type painted ACROSS the
+   action circles. Both reveal on the same three classes, so the composition can be decided once here:
+   the strip is the richer layer (synopsis, facts, verbs) and carries its own scrim; lifting it above
+   the nameplate lets one union of scrims carry both - name at the very bottom, verbs crisp on top.
+   Branded tiles are untouched by the trade: they hide the nameplate entirely, and their artwork
+   lettering (.clogo) steps up to z7 below so it keeps winning paint over this strip, exactly as before. */
+.card.foc .exp, .card.dwell .exp, .card.hover-pop .exp { z-index: 6; }
 .exp .exp-acts { display: flex; gap: calc(12px * var(--s)); align-items: center; }
 .exp .cmeta {
   display: flex; gap: calc(10px * var(--s)); align-items: baseline; font-size: var(--t-meta); color: var(--ink1);
@@ -1977,7 +1986,7 @@ body.kids .card.foc { box-shadow: 0 0 0 var(--ring-w) var(--focus-ring), 0 0 0 c
    focus fade, and is hidden behind the typed title's own fallback rules above. */
 .card .art .clogo {
   position: absolute; left: calc(12px * var(--s)); right: calc(12px * var(--s)); bottom: calc(14px * var(--s));
-  z-index: 6; max-height: 34%; width: auto; max-width: calc(100% - 24px * var(--s));
+  z-index: 7; max-height: 34%; width: auto; max-width: calc(100% - 24px * var(--s));
   object-fit: contain; object-position: left bottom; pointer-events: none;
   opacity: 0; transform: translateY(calc(5px * var(--s)));
   transition: opacity var(--focus-ms) ease, transform var(--focus-ms) ease;
