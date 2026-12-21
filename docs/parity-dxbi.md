@@ -172,3 +172,46 @@ presentation layer gets rebuilt from scratch against dxbi source, section first.
   (tiles wrap 2+1, heading legible). Behaviour note, pre-existing: a cold boot with a saved
   profile restores silently and never paints the gate, so the active tier shows up via the
   switch chip or a cleared store; left untouched this round.
+- screen 02 (sheet home dashboard + nav): DONE r165 - rebased off sheet lines
+  163-299. Nav: brand is the gradient tile plus play glyph only (the SCENIX
+  wordmark retires from the bar; the gate lockup keeps its own voice); links
+  sit white/60 medium with the active underline attached at bottom-4 violet;
+  the right cluster is exactly bare search, gear and an indigo-initial avatar
+  per sheet L186 - bell and hub badge retire along with their dead CSS (the
+  .sc-hub-badge rules and the phone dot-collapse come out), and the duplicate
+  left search-row anchor retires so search lives exactly once. Billboard:
+  full-bleed under the fixed nav through a .sc-screen:has(.sc-billboard)
+  padding-top opt-out; height 65svh with a 600px floor token; two stacked
+  veils (right fade plus top fade) replace the single shade; the copy column
+  anchors bottom-left at gutter width with a 672px cap; a lime cinema chip
+  joins one plain dim fact line (kind, year, runtime) while the meta strip and
+  IMDb plate retire; the title is text-7xl bold with no shadow and no clamp;
+  the synopsis keeps its three-line clamp, short-stage drop and phone hide at
+  t-nav/1.625/87%; pills take sheet px-12 py-4 and px-10 py-4 with gap-4 and
+  an aria-pressed glass deepen; dots ride the content-bottom baseline. Shelf
+  zone: rails own the single -mt-8 hero pull (the billboard margin carries only
+  the side bleed), shelf-gap 48 spacing plus a closing pad; the source line
+  joins the rails column as its first child at margin 0 and ink3; continue-rail
+  captions scope to the sheet voice (medium title, 14px white/40 meta, 4px
+  progress bar), verified painting in light DOM. Tokens added: --cluster-gap,
+  --icon-xl, --tile-nav, --r-tile, --avatar-nav, --avatar-fill, --t-bill-title,
+  --t-cinema, --mb-stack, --mb-actions, --pill-x, --pill-y, --pill-x-alt,
+  --action-gap, --shelf-gap, --content-max, --content-bottom; the gutter moves
+  72 to 64 globally (sheet px-16), rippling into every screen's side padding -
+  logged as intended blast radius. Deviations kept on purpose: (a) bell and
+  badge dropped, hub truth rides the source line; (b) the nav swatch avatar
+  loses to the sheet's indigo-initial fill; (c) route labels stay
+  Home/Browse/My list; (d) the page keeps scrolling where the sheet clips;
+  (e) poster rails survive alongside the landscape cards; (f) rotation, dots
+  and keyboard paging survive beyond the sheet; (g) the syncNavSolid scroll
+  toggle stays labelled interim chrome; (h) see-all and the more-columns grid
+  survive beyond the sheet; (i) below 640px the dots hide and the title steps
+  to 40px because the sheet says nothing about phones; (j) gate Add-Profile
+  and Manage Profiles still wait on real routes (sheet L150-158 wants them).
+  Verification: r165-home-desk.png and r165-home-phone.png; the desk shot is
+  byte-stable (sha 270F144E...) across the pull-owner cleanup re-shoot.
+  Process notes: summary-era "verbatim" claims for the shell.css L323-476
+  region and the source-line block proved stale twice this round, so every
+  edit re-reads its region from disk first; stale old_strings fail safe and
+  cost nothing. webshot CLI shape reconfirmed: positional url plus
+  --stepfile/--out; wrong flags produce the Edge NTP signature.

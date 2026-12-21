@@ -110,7 +110,9 @@
   --s: 1;
 
   /* ---- spacing ---- */
-  --gutter: calc(72px * var(--s));
+  /* Sheet screen 02 px-16 = 64px owns every horizontal inset (nav, shelves,
+     gate): one token, one value, cited here so drift is one grep away. */
+  --gutter: calc(64px * var(--s));
   --gap: calc(20px * var(--s));
   --row-gap: calc(34px * var(--s));
   --caption-gap: calc(12px * var(--s));
@@ -123,7 +125,10 @@
   --safe-left: env(safe-area-inset-left, 0px);
   --safe-right: env(safe-area-inset-right, 0px);
   --chrome-top: calc(var(--nav-h) + var(--safe-top));
-  --billboard-h: calc(800px * var(--s));
+  /* Sheet screen 02 hero is h-[65%] of the frame; the floor keeps the copy
+     legible on short stages where 65svh would squeeze it. */
+  --billboard-h: calc(65 * 1svh);
+  --billboard-min: calc(600px * var(--s));
   --nav-gap: calc(40px * var(--s));
   --chip-gap: calc(14px * var(--s));
   --button-gap: calc(22px * var(--s));
@@ -131,12 +136,34 @@
   --panel-pad: calc(28px * var(--s));
   /* The first rail is pulled up under the billboard so the home screen reads
      as one stage, not two stacked pages. */
-  --hero-pull: calc(-60px * var(--s));
+  --hero-pull: calc(-32px * var(--s));
   --mobile-gutter: calc(18px * var(--s));
+
+  /* ---- ecosystem-sheet screen 02 exact values (r165 rebase) ----
+     Each number is read off the reference file (Downloads design html,
+     lines 163-290); the owning rule cites the sheet line in its comment. */
+  --cluster-gap: calc(32px * var(--s));    /* gap-8, right cluster */
+  --icon-xl: calc(30px * var(--s));        /* text-3xl, bare nav icons */
+  --tile-nav: calc(32px * var(--s));       /* w-8, brand tile */
+  --r-tile: calc(8px * var(--s));          /* rounded-lg */
+  --avatar-nav: calc(40px * var(--s));     /* w-10, profile avatar */
+  --avatar-fill: #4f46e5;                  /* bg-indigo-600 */
+  --t-bill-title: calc(72px * var(--s));   /* text-7xl hero title */
+  --t-cinema: calc(14px * var(--s));       /* text-sm, cinema badge */
+  --mb-stack: calc(24px * var(--s));       /* mb-6 badge/title stack */
+  --mb-actions: calc(40px * var(--s));     /* mb-10 desc-to-actions */
+  --pill-x: calc(48px * var(--s));         /* px-12, primary pill */
+  --pill-y: calc(16px * var(--s));         /* py-4 */
+  --pill-x-alt: calc(40px * var(--s));     /* px-10, secondary pill */
+  --action-gap: calc(16px * var(--s));     /* gap-4 between pills */
+  --shelf-gap: calc(48px * var(--s));      /* space-y-12 / pb-12 */
+  --content-max: calc(672px * var(--s));   /* max-w-2xl copy column */
+  --content-bottom: calc(48px * var(--s)); /* bottom-12 copy anchor */
 
   /* ---- type ---- */
   --t-brand: calc(34px * var(--s));
-  --t-nav: calc(18px * var(--s));
+  /* Sheet screen 02 sets nav type at text-xl; one token owns the scale. */
+  --t-nav: calc(20px * var(--s));
   --t-mark: calc(40px * var(--s));
   --t-h1: calc(88px * var(--s));
   --t-h2: calc(56px * var(--s));
@@ -202,7 +229,8 @@
   --card-h: calc(180px * var(--s));
   --card-poster-w: calc(200px * var(--s));
   --card-poster-h: calc(300px * var(--s));
-  --card-land-w: calc(480px * var(--s));
+  /* Sheet screen 02 continue card is w-80 = 320px. */
+  --card-land-w: calc(320px * var(--s));
   --card-land-h: calc(270px * var(--s));
 
   /* ---- focus geometry (durations live in motion.css) ---- */

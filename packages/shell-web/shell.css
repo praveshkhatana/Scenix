@@ -19,24 +19,22 @@
   display: flex;
   align-items: center;
   gap: calc(34px * var(--s));
-  /* Reference parity (r157): the reference home keeps a SOLID black band above
-     the billboard from first paint, not art bleeding under a clear bar. The
-     resting fill therefore lives here and owns this state; .sc-nav--solid
-     (app.js scroll listener) deepens to a flat black once the page moves. */
-  background: linear-gradient(to bottom, rgba(0, 0, 0, .92) 0%, rgba(0, 0, 0, .78) 60%, rgba(0, 0, 0, .62) 100%);
+  /* Sheet screen 02 line 170: a two-stop fade of the page bg - solid at the
+     very top edge, fully clear by the bar's lower edge. No blur at rest;
+     .sc-nav--solid (scroll listener, beyond-sheet affordance) thickens it. */
+  background: linear-gradient(to bottom, var(--bg) 0%, transparent 100%);
   transition: background-color var(--motion-fast) linear,
     backdrop-filter var(--motion-fast) linear;
 }
 .sc-nav--solid {
-  background: rgba(0, 0, 0, .96);
+  background: color-mix(in srgb, var(--bg) 94%, transparent);
   backdrop-filter: blur(calc(14px * var(--s)));
 }
 
 .sc-nav__brand {
-  font-size: var(--t-brand);
-  font-weight: 700;
-  letter-spacing: 0.06em;
-  color: var(--ink);
+  display: flex;
+  align-items: center;
+  gap: calc(10px * var(--s));
   background: none;
   border: none;
   padding: 0;
@@ -44,15 +42,27 @@
   font-family: inherit;
 }
 
-/* W7 (V2-KNOWN-ISSUES): the lockup exists exactly once, in the nav; the hero
-   never repeats it. The mark is the owner's vector through sc-brand; below
-   the tablet step the word retires and the mark alone carries the bar. */
-.sc-nav__brand {
-  display: flex;
-  align-items: center;
-  gap: calc(10px * var(--s));
+/* Sheet screen 02 line 172: the bar brand is a single gradient tile with a
+   play glyph (w-8 h-8 rounded-lg stremio-gradient). The SCENIX wordmark left
+   the bar in r165; the gate keeps its own lockup, so the word still lives in
+   exactly one place per screen. */
+.sc-nav__mark {
+  width: var(--tile-nav);
+  height: var(--tile-nav);
+  border-radius: var(--r-tile);
+  background: var(--grad-brand);
+  color: #ffffff;
+  display: grid;
+  place-items: center;
 }
-.sc-nav__brand sc-brand { --brand-size: calc(26px * var(--s)); }
+.sc-nav__mark svg { width: calc(18px * var(--s)); height: calc(18px * var(--s)); }
+/* The gate lockup keeps the letterspaced word; the bar no longer carries one. */
+.sc-nav__word {
+  font-size: var(--t-brand);
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: var(--ink);
+}
 @media (max-width: 1100px) {
   .sc-nav__word { display: none; }
 }
@@ -64,21 +74,22 @@
 .sc-nav__links {
   display: flex;
   align-items: center;
-  gap: calc(22px * var(--s));
+  /* Sheet screen 02 spaces the link row at gap-10; airiness is the point. */
+  gap: calc(40px * var(--s));
 }
 .sc-nav__links[hidden] { display: none; }
 
-/* Reference parity (r157): the active link carries a short accent underline,
-   the one place the nav states "you are here" without changing weight twice. */
+/* Sheet screen 02 line 175: the active link keeps the medium weight and
+   states "you are here" with an attached 4px violet underline (border-b-4 +
+   pb-1), never a second weight. */
 .sc-nav__link { position: relative; }
 .sc-nav__link[data-active='1']::after {
   content: '';
   position: absolute;
-  left: 6%;
-  right: 6%;
-  bottom: calc(-9px * var(--s));
-  height: calc(3px * var(--s));
-  border-radius: calc(2px * var(--s));
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: calc(4px * var(--s));
   background: var(--accent);
 }
 
@@ -87,12 +98,12 @@
   align-items: center;
   gap: calc(8px * var(--s));
   font-size: var(--t-nav);
-  font-weight: 400;
-  color: rgba(255, 255, 255, .72);
+  font-weight: 500;
+  color: rgba(255, 255, 255, .6);
   text-decoration: none;
   background: none;
   border: none;
-  padding: calc(6px * var(--s)) 0;
+  padding: calc(4px * var(--s)) 0;
   cursor: pointer;
   font-family: inherit;
   white-space: nowrap;
@@ -102,7 +113,7 @@
 .sc-nav__link--icon { padding: calc(9px * var(--s)); }
 
 .sc-nav__link:hover { color: #ffffff; }
-.sc-nav__link[data-active='1'] { color: #ffffff; font-weight: 700; }
+.sc-nav__link[data-active='1'] { color: #ffffff; }
 /* The phone tier hides the browse/list labels; their icons come back. */
 .sc-nav__link-icon { display: none; }
 @media (max-width: 760px) {
@@ -111,17 +122,15 @@
 
 /* r159 probe: dropping the whole link row left dead space between brand and
    right cluster. The row now stays on phones as icons (the --auto rule above
-   retires labels to glyphs); only the duplicate search-row icon goes, because
-   the right cluster carries its own search button. Gaps tighten to fit 390px. */
+   retires labels to glyphs). Gaps tighten to fit 390px. */
 @media (max-width: 760px) {
   .sc-nav__links { gap: calc(10px * var(--s)); }
-  .sc-nav__link--searchrow { display: none; }
 }
 
-/* Wave 17 (Netflix layout): the right cluster is search, bell, avatar chip,
-   gear - all bare icon buttons except the avatar. The chip is an avatar square
-   with the profile's swatch and a caret; no name text (Netflix shows none). */
-.sc-nav__right { display: flex; align-items: center; gap: calc(18px * var(--s)); margin-left: auto; }
+/* Sheet screen 02 line 186: the right cluster is search, gear, avatar at
+   gap-8 - bare glyphs except the round avatar. The bell and hub badge retired
+   in r165; the source line under the rails carries hub truth instead. */
+.sc-nav__right { display: flex; align-items: center; gap: var(--cluster-gap); margin-left: auto; }
 
 .sc-nav__chip {
   display: flex;
@@ -139,46 +148,35 @@
 .sc-nav__chip[hidden] { display: none; }
 .sc-nav__chip:hover .sc-nav__chip-avatar { outline: 2px solid rgba(255, 255, 255, .5); }
 .sc-nav__chip-avatar {
-  width: calc(32px * var(--s));
-  height: calc(32px * var(--s));
-  border-radius: calc(4px * var(--s));
+  width: var(--avatar-nav);
+  height: var(--avatar-nav);
+  /* Sheet screen 02 line 189: w-10 h-10 rounded-full bg-indigo-600 with a
+     1px white/20 ring; the per-profile swatch survives on the gate tiles. */
+  background: var(--avatar-fill);
+  border-radius: 50%;
+  border: calc(1px * var(--s)) solid rgba(255, 255, 255, .2);
   display: grid;
   place-items: center;
   font-size: var(--t-badge);
-  font-weight: 700;
-  color: var(--bg);
+  font-weight: 600;
+  color: #ffffff;
 }
-.sc-nav__chip svg { width: calc(14px * var(--s)); height: calc(14px * var(--s)); color: var(--ink2); }
-/* The name text retires on the Netflix bar: the avatar carries identity. */
-.sc-nav__chip-name { display: none; }
 
 .sc-nav__icon {
   display: grid;
   place-items: center;
   background: none;
   border: none;
-  color: rgba(255, 255, 255, .85);
+  color: rgba(255, 255, 255, .9);
   padding: calc(6px * var(--s));
   border-radius: 50%;
   cursor: pointer;
   transition: color var(--motion-fast) linear, transform var(--motion-fast) linear;
 }
-.sc-nav__icon svg { width: calc(21px * var(--s)); height: calc(21px * var(--s)); }
+/* Sheet screen 02 lines 184-185: bare text-3xl glyphs, no circles around them. */
+.sc-nav__icon svg { width: var(--icon-xl); height: var(--icon-xl); }
 .sc-nav__icon:hover { color: #ffffff; transform: scale(1.08); }
 .sc-nav__icon[hidden] { display: none; }
-
-.sc-hub-badge {
-  font-size: var(--t-badge);
-  font-weight: 500;
-  color: var(--ink3);
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: var(--r-badge);
-  padding: calc(6px * var(--s)) calc(12px * var(--s));
-  white-space: nowrap;
-}
-
-.sc-hub-badge[hidden] { display: none; }
 
 /* ---- the screen well ---- */
 /* The scroll seam (brief section 6): #sc-root is the full viewport, so the
@@ -230,11 +228,12 @@
      content box and the negative side margins then only slide the stage left,
      stranding a gutter-wide band on the right. Auto width lets the box
      consume the margins and reach both viewport edges. */
-  /* Theme section 6: cinematic height with a floor, pulled under the shelves
-     by -6vw so the first row rides the fade; sibling layers stack above. */
-  height: min(82vh, 56.25vw);
-  min-height: 26rem;
-  margin: 0 calc(var(--gutter) * -1) -6vw;
+  /* Sheet screen 02 lines 163/225: h-[65%] of the frame. The -mt-8 shelf pull
+     is owned solely by .sc-rails below - a second copy here would rely on
+     sibling margin collapse to net out to one shift, which is fragile. */
+  height: var(--billboard-h);
+  min-height: var(--billboard-min);
+  margin: 0 calc(var(--gutter) * -1);
   overflow: hidden;
   isolation: isolate;
   animation: sc-hero-enter var(--screen-ms) linear;
@@ -280,32 +279,38 @@
   object-position: center 20%;
 }
 
-/* One shade sibling above every slide: side scrim for the copy, bottom melt
-   into the page bg so the first shelf rides the fade, top darkening for nav. */
-.sc-bill__shade {
+/* Sheet screen 02 lines 195-196 stack two veils over the art: a side scrim
+   fading to transparent mid-frame, and a bottom melt into the page bg. Two
+   nodes, two gradients, stop-for-stop off the sheet. */
+.sc-bill__veil-r {
   position: absolute;
   inset: 0;
   z-index: 1;
   pointer-events: none;
-  background:
-    linear-gradient(90deg, rgba(11, 11, 13, .92) 0%, rgba(11, 11, 13, .6) 28%, rgba(11, 11, 13, .08) 58%, transparent 75%),
-    linear-gradient(0deg, var(--bg) 0%, rgba(11, 11, 13, .75) 14%, transparent 42%),
-    linear-gradient(180deg, rgba(0, 0, 0, .45) 0%, transparent 18%);
+  background: linear-gradient(to right,
+    var(--bg) 0%,
+    color-mix(in srgb, var(--bg) 60%, transparent) 50%,
+    transparent 100%);
 }
-
-/* Left-gutter copy column riding the bottom melt. Outgoing copy fades in .3s
-   then hides; incoming arrives .6s after a .45s delay; the first load skips
-   the delay via .is-first. */
-.sc-bill__content {
+.sc-bill__veil-t {
   position: absolute;
   inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  background: linear-gradient(to top, var(--bg) 0%, transparent 50%);
+}
+
+/* Sheet screen 02 line 194 anchors the copy column bottom-left: bottom-12,
+   left-16, max-w-2xl. Outgoing copy fades in .3s then hides; incoming arrives
+   .6s after a .45s delay; the first load skips the delay via .is-first. */
+.sc-bill__content {
+  position: absolute;
+  inset: auto auto var(--content-bottom) var(--gutter);
   z-index: 2;
   display: flex;
   flex-direction: column;
-  justify-content: flex-end;
   align-items: flex-start;
-  gap: min(1rem, 1.8vh);
-  padding: calc(var(--nav-h) + .75rem) var(--gutter) calc(6vw + 4.5rem);
+  max-width: min(var(--content-max), calc(100% - var(--gutter) * 2));
 }
 .sc-bill__content > * { flex-shrink: 0; }
 .sc-bill__slide:not(.is-active) .sc-bill__content {
@@ -320,78 +325,59 @@
 }
 .sc-billboard.is-first .sc-bill__slide.is-active .sc-bill__content { transition-delay: 0s, 0s; }
 
-.sc-bill__kicker {
+/* Sheet screen 02 lines 197-200: gap-3 between a lime cinema badge and a
+   plain dim fact line; mb-6 below into the title. The old glass format chip
+   retired with r165 - kind, year and runtime join one dim line instead. */
+.sc-bill__chips {
   display: flex;
   align-items: center;
-  gap: .6rem;
-  font-size: .78rem;
+  gap: var(--caption-gap);
+  margin-bottom: var(--mb-stack);
+}
+.sc-bill__chips[hidden] { display: none; }
+/* Sheet screen 02 line 198: badge-cinema - uppercase lime field, ink text,
+   text-sm with wide tracking, px-3 py-1, squared corners. */
+.sc-bill__chip--lime {
+  display: inline-flex;
+  align-items: center;
+  background: var(--lime);
+  color: var(--on-lime);
+  font-size: var(--t-cinema);
   font-weight: 700;
-  letter-spacing: .22em;
   text-transform: uppercase;
-  color: var(--ink2);
+  letter-spacing: 0.1em;
+  padding: calc(4px * var(--s)) calc(12px * var(--s));
+  border-radius: calc(4px * var(--s));
 }
-.sc-bill__kicker b {
-  font-family: var(--font-brand);
-  font-weight: 400;
-  font-size: 1.25rem;
-  letter-spacing: .06em;
-  color: var(--accent);
-}
-.sc-bill__title {
-  margin: 0;
-  font-size: clamp(2.2rem, 4vw, 4rem);
-  font-weight: 800;
-  line-height: 1.02;
-  letter-spacing: -.02em;
-  color: #fff;
-  text-shadow: 0 4px 24px rgba(0, 0, 0, .5);
-}
-.sc-bill__meta {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: .35rem .85rem;
-  font-size: .95rem;
+/* Sheet screen 02 line 200: plain dim text ("Original Series"), never a pill. */
+.sc-bill__kind {
+  font-size: var(--t-caption);
   font-weight: 500;
-  color: var(--ink2);
+  color: rgba(255, 255, 255, .6);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
-/* IMDb plate: yellow tick, white rating weight beside it (plugin 1271-1276). */
-.sc-bill__imdb {
-  display: inline-flex;
-  align-items: center;
-  gap: .35rem;
+/* Sheet screen 02 line 205: text-7xl bold with mb-6 and no shadow - the side
+   veil already carries the contrast behind the copy. */
+.sc-bill__title {
+  margin: 0 0 var(--mb-stack);
+  font-size: var(--t-bill-title);
   font-weight: 700;
+  line-height: 1;
   color: #fff;
 }
-.sc-bill__imdb i {
-  font-style: normal;
-  background: #f5c518;
-  color: #000;
-  font-size: .68em;
-  font-weight: 900;
-  line-height: 1;
-  padding: .18em .32em;
-  border-radius: 3px;
-}
-.sc-bill__pill {
-  height: 1.35rem;
-  display: inline-flex;
-  align-items: center;
-  padding: 0 .45rem;
-  border: 1px solid rgba(255, 255, 255, .4);
-  border-radius: 3px;
-  font-size: .75rem;
-  font-weight: 600;
-  color: var(--ink2);
-}
-/* Synopsis clamps to three lines, two on short stages, none on small screens. */
+/* Sheet screen 02 has no meta strip under the title: rating and genres ride
+   the cards, so .sc-bill__meta and its IMDb plate retire from this surface. */
+/* Sheet screen 02 line 206: text-xl at 87% white, leading-relaxed, mb-10.
+   Clamps stay functional: short stages drop to two lines, phones hide the
+   synopsis entirely rather than tower over the rails. */
 .sc-bill__desc {
-  margin: 0;
+  margin: 0 0 var(--mb-actions);
   max-width: 36rem;
-  font-size: clamp(.95rem, 1.05vw, 1.15rem);
-  line-height: 1.5;
-  color: rgba(255, 255, 255, .88);
-  text-shadow: 0 2px 12px rgba(0, 0, 0, .45);
+  font-size: var(--t-nav);
+  line-height: 1.625;
+  color: rgba(255, 255, 255, .87);
   display: -webkit-box;
   -webkit-line-clamp: 3;
   -webkit-box-orient: vertical;
@@ -404,59 +390,69 @@
   .sc-bill__desc { display: none; }
 }
 
-/* Action row: white primary, translucent blurred secondary, press scale .97,
-   and the TV-menu focus flip - keyboard focus turns a button white-on-black
-   at scale 1.06 (theme section 6, ported verbatim). */
+/* Action row (sheet screen 02): gap-4 between the two pills, press scale .97.
+   The keyboard indicator is the global focus ring now, so the old white-on-
+   black flip is gone - only the lift stays. */
 .sc-bill__actions {
   display: flex;
   align-items: center;
-  gap: .75rem;
-  margin-top: .35rem;
+  gap: var(--action-gap);
   flex-wrap: wrap;
 }
+/* Sheet screen 02 lines 208-223: primary is the brand gradient pill (px-12
+   py-4, bold text-xl); secondary is white/10 glass with a hairline ring and
+   px-10. Glyph rides at label size. */
 .sc-billplay,
 .sc-billinfo {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: .6rem;
-  height: 2.9rem;
-  padding: 0 1.6rem 0 1.3rem;
+  gap: calc(12px * var(--s));
+  padding: var(--pill-y) var(--pill-x);
   border: none;
-  border-radius: 8px;
+  border-radius: 999px;
   font-family: var(--font);
-  font-size: 1.02rem;
+  font-size: var(--t-nav);
   font-weight: 700;
   line-height: 1;
+  color: #fff;
   cursor: pointer;
   touch-action: manipulation;
   -webkit-tap-highlight-color: transparent;
   transition: background-color var(--motion-fast) linear,
+              filter var(--motion-fast) linear,
               transform var(--motion-instant) var(--ease-exit);
 }
 .sc-billplay svg,
 .sc-billinfo svg {
-  width: 1.35rem;
-  height: 1.35rem;
+  width: var(--t-nav);
+  height: var(--t-nav);
   flex: 0 0 auto;
 }
-.sc-billplay { background: #fff; color: #000; }
-.sc-billplay:hover { background: rgba(255, 255, 255, .82); }
+.sc-billplay { background: var(--grad-brand); }
+.sc-billplay:hover { filter: brightness(1.12); }
 .sc-billinfo {
-  background: rgba(109, 109, 118, .55);
-  color: #fff;
-  backdrop-filter: blur(8px);
+  padding-inline: var(--pill-x-alt);
+  background: rgba(255, 255, 255, .1);
+  border: calc(1px * var(--s)) solid rgba(255, 255, 255, .1);
+  backdrop-filter: blur(calc(12px * var(--s)));
 }
-.sc-billinfo:hover { background: rgba(109, 109, 118, .38); }
+.sc-billinfo:hover { background: rgba(255, 255, 255, .2); }
+.sc-billinfo[aria-pressed='true'] { background: rgba(255, 255, 255, .24); }
 .sc-billplay:active,
 .sc-billinfo:active { transform: scale(.97); }
 .sc-billplay:focus-visible,
 .sc-billinfo:focus-visible {
   outline: none;
-  background: #fff;
-  color: #000;
   transform: scale(1.06);
   box-shadow: 0 6px 24px rgba(0, 0, 0, .45);
+}
+
+/* Phone tier (sheet silent): a 72px title towers over a 390px stage and the
+   dot row lands inside the wrapped pill row, so both step aside. */
+@media (max-width: 640px) {
+  .sc-bill__title { font-size: calc(40px * var(--s)); }
+  .sc-bill__dots { display: none; }
 }
 
 /* Progress ticks bottom-right: the active tick widens and its ::after fills
@@ -465,7 +461,7 @@
   position: absolute;
   z-index: 3;
   right: var(--gutter);
-  bottom: calc(6vw + 4.75rem);
+  bottom: var(--content-bottom);
   display: flex;
   gap: .4rem;
 }
@@ -510,11 +506,24 @@
 .sc-rails {
   position: relative;
   z-index: 2;
-  margin-top: var(--row-gap);
+  /* Sheet screen 02 line 225: -mt-8 pulls the shelf zone up over the hero's
+     tail; space-y-12 spaces the shelves; pb-12 closes the page. */
+  margin-top: var(--hero-pull);
   display: flex;
   flex-direction: column;
-  gap: var(--row-gap);
+  gap: var(--shelf-gap);
+  padding-bottom: var(--shelf-gap);
 }
+
+/* Sheet screen 02 shelf captions sit BELOW the art: title at medium weight,
+   sub-line smaller and dimmer than the poster rail's meta voice. Scoped to
+   the continue row so poster rails keep their own caption DNA. */
+#sc-rail-continue .sc-card__title { font-weight: 500; }
+#sc-rail-continue .sc-card__meta {
+  font-size: var(--t-cinema);
+  color: rgba(255, 255, 255, .4);
+}
+#sc-rail-continue .sc-card__progress { height: calc(4px * var(--s)); }
 
 /* ---- profile gate: ecosystem-sheet screen 01, the privacy seam ----
    Sheet geometry at 1920: brand lockup pinned top-left, question heading over
@@ -548,6 +557,9 @@ body:has(.sc-gate) .sc-nav { display: none; }
 
 .sc-screen:has(> .sc-gate) { padding-bottom: 0; padding-top: 0; }
 .sc-screen:has(> .sc-player__stage) { padding-top: 0; }
+/* Sheet screen 02: the home billboard runs full-bleed under the fixed nav -
+   the bar's two-stop fade is all that sits between art and viewport edge. */
+.sc-screen:has(.sc-billboard) { padding-top: 0; }
 
 .sc-gate__head {
   margin-bottom: calc(56px * var(--s));
@@ -1756,17 +1768,6 @@ body:has(.sc-gate) .sc-nav { display: none; }
   .sc-player__card { top: 24%; }
   /* the gate asks one question; it does not shout it in billboard type */
   .sc-gate__title { font-size: var(--t-h3); }
-  /* the badge collapses to a dot with its sentence in the title tooltip */
-  .sc-hub-badge {
-    font-size: 0;
-    width: calc(10px * var(--s));
-    height: calc(10px * var(--s));
-    padding: 0;
-    border: none;
-    border-radius: var(--r-button);
-    background: var(--ink3);
-    color: transparent;
-  }
   /* one column: a phone stacks, it never shrinks into two strands */
   .sc-settings { grid-template-columns: 1fr; }
 }
@@ -2594,13 +2595,11 @@ sc-rail:focus-within { --sc-row-hot: 1; }
 
 /* ---- wave 12: dual-mode source lines (home rails, detail fallback) ---- */
 .sc-source-line {
-  margin: 0 0 var(--gap);
+  margin: 0;
   font-size: var(--t-meta);
-  color: var(--ink2);
-  /* Sits inside the billboard's -6vw overlap, so it must stack above the
-     positioned hero instead of painting under it (r160 rebuild). */
-  position: relative;
-  z-index: 2;
+  color: var(--ink3);
+  /* Rides inside the rails column (r165): the shelf pull-up owns the seam
+     now, so the line needs no stacking trick of its own. */
 }
 
 /* ---- wave 17: the page footer (Netflix closes the shelf with a quiet grid) ---- */

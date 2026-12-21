@@ -165,19 +165,25 @@ function buildNav(ctx) {
   const nav = document.createElement('header');
   nav.className = 'sc-nav';
 
-  /* Brief section 2: the mark + word lockup lives here, exactly once. The
-     mark is the owner's vector through sc-brand; the word is the letterspaced
-     SCENIX from the QA shot. Below the tablet step the CSS retires the word
-     and the mark alone carries the nav - never two wordmarks on one screen. */
+  /* Sheet screen 02 line 172: the bar brand is a single gradient tile with a
+     play glyph - w-8 h-8 rounded-lg stremio-gradient - and nothing else. The
+     SCENIX wordmark retires from the bar in r165; the gate keeps its own
+     lockup, so the word still lives in exactly one place on any screen. */
   const brand = document.createElement('button');
   brand.type = 'button';
   brand.className = 'sc-nav__brand';
   brand.setAttribute('aria-label', 'Scenix home');
-  const mark = document.createElement('sc-brand');
-  const word = document.createElement('span');
-  word.className = 'sc-nav__word';
-  word.textContent = 'SCENIX';
-  brand.append(mark, word);
+  const tileMark = document.createElement('span');
+  tileMark.className = 'sc-nav__mark';
+  const markSvg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  markSvg.setAttribute('viewBox', '0 0 24 24');
+  markSvg.setAttribute('aria-hidden', 'true');
+  const markPath = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+  markPath.setAttribute('d', 'M8 5.5v13a1 1 0 0 0 1.54.84l10-6.5a1 1 0 0 0 0-1.68l-10-6.5A1 1 0 0 0 8 5.5z');
+  markPath.setAttribute('fill', 'currentColor');
+  markSvg.append(markPath);
+  tileMark.append(markSvg);
+  brand.append(tileMark);
   brand.addEventListener('click', () => ctx.navigate('#/home'));
 
   /* Wave 17 (Netflix layout): the links are plain text buttons in a row,
@@ -236,24 +242,14 @@ function buildNav(ctx) {
   mylistIcon.setAttribute('class', 'sc-nav__link-icon');
   mylist.append(mylistIcon, mylistLabel);
 
-  const search = document.createElement('a');
-  search.className = 'sc-nav__link sc-nav__link--icon sc-nav__link--searchrow';
-  search.href = '#/search';
-  search.setAttribute('aria-label', 'Search');
-  search.title = 'Search';
-  search.append(navIcon('search'));
+  /* Sheet screen 02 line 175: the left cluster is brand plus three links and
+     nothing else - search lives once, as the bare glyph in the right cluster.
+     The old duplicate search-row anchor retired in r165. */
+  pill.append(home, browse, mylist);
 
-  pill.append(home, browse, mylist, search);
-
-  /* U2: the hub badge. Hidden until the probe answers; then it says plainly
-     whether hub benefits are on or the shell is standalone. */
-  const badge = document.createElement('span');
-  badge.className = 'sc-hub-badge';
-  badge.hidden = true;
-
-  /* Wave 17 (Netflix layout): the right cluster is the search icon, the
-     notifications bell, and the profile avatar with a caret. The gear rides
-     beside the avatar (settings stays one tap away). All post-profile. */
+  /* Sheet screen 02 line 186: the right cluster is exactly three things -
+     search, gear, avatar - and the hub badge retired with the bell in r165
+     (the source line under the rails carries hub truth instead). */
   const searchIcon = document.createElement('button');
   searchIcon.type = 'button';
   searchIcon.className = 'sc-nav__icon sc-nav__icon--search';
@@ -263,28 +259,17 @@ function buildNav(ctx) {
   searchIcon.append(navIcon('search'));
   searchIcon.addEventListener('click', () => ctx.navigate('#/search'));
 
-  const bell = document.createElement('button');
-  bell.type = 'button';
-  bell.className = 'sc-nav__icon sc-nav__icon--bell';
-  bell.hidden = true;
-  bell.setAttribute('aria-label', 'Notifications');
-  bell.title = 'Notifications';
-  bell.append(navIcon('bell'));
-  bell.addEventListener('click', () => {
-    ctx.toast('Notifications', 'No new notifications on this profile.', 'neutral');
-  });
-
   const chip = document.createElement('button');
   chip.type = 'button';
   chip.className = 'sc-nav__chip';
   chip.hidden = true;
   chip.setAttribute('aria-label', 'Switch profile');
   chip.title = 'Switch profile';
+  /* Sheet screen 02 line 189: the avatar is a plain circle with the profile
+     initial - no caret, no name beside it. */
   const chipAvatar = document.createElement('span');
   chipAvatar.className = 'sc-nav__chip-avatar';
-  const chipName = document.createElement('span');
-  chipName.className = 'sc-nav__chip-name';
-  chip.append(chipAvatar, chipName, navIcon('caret'));
+  chip.append(chipAvatar);
   chip.addEventListener('click', () => {
     ctx.profile = null;
     ctx.toast('Switch profile', 'Pick a profile for this screen.', 'neutral');
@@ -301,7 +286,8 @@ function buildNav(ctx) {
 
   const right = document.createElement('div');
   right.className = 'sc-nav__right';
-  right.append(badge, searchIcon, bell, chip, gear);
+  /* Sheet order (lines 183-190): search, gear, avatar. */
+  right.append(searchIcon, gear, chip);
 
   nav.append(brand, pill, right);
   return nav;
@@ -313,20 +299,18 @@ function syncNav(ctx, nav) {
   const has = !!ctx.profile;
   const links = nav.querySelector('.sc-nav__links');
   const chip = nav.querySelector('.sc-nav__chip');
-  const gear = nav.querySelector('.sc-nav__icon:not(.sc-nav__icon--search):not(.sc-nav__icon--bell)');
+  const gear = nav.querySelector('.sc-nav__icon:not(.sc-nav__icon--search)');
   const searchIcon = nav.querySelector('.sc-nav__icon--search');
-  const bell = nav.querySelector('.sc-nav__icon--bell');
   if (links) links.hidden = !has;
   if (gear) gear.hidden = !has;
   if (searchIcon) searchIcon.hidden = !has;
-  if (bell) bell.hidden = !has;
   if (!chip) return;
   chip.hidden = !has;
   if (!has) return;
+  /* Sheet screen 02 line 189 fixes the avatar fill (indigo-600 in css); the
+     per-profile swatch survives on the gate tiles, not here. */
   const avatar = chip.querySelector('.sc-nav__chip-avatar');
-  avatar.style.background = ctx.profile.swatch;
   avatar.textContent = ctx.profile.name.slice(0, 1);
-  chip.querySelector('.sc-nav__chip-name').textContent = ctx.profile.name;
 }
 
 function errorScreen(err) {
@@ -555,11 +539,7 @@ const root = document.getElementById('sc-root');
   let hubWasPresent = false;
   document.addEventListener('sc-hub-status', (e) => {
     hubSource.invalidate();
-    const badge = nav.querySelector('.sc-hub-badge');
-    if (!badge || !e.detail) return;
-    badge.textContent = e.detail.badge;
-    badge.hidden = !e.detail.badge;
-    badge.title = e.detail.note || '';
+    if (!e.detail) return;
     const nowPresent = !!e.detail.present;
     const flippedOn = nowPresent && !hubWasPresent;
     hubWasPresent = nowPresent;
@@ -584,12 +564,10 @@ const root = document.getElementById('sc-root');
 
   await theme.apply(DEFAULT_PACK).catch((err) => console.warn('[shell] default pack failed:', err));
 
+  /* r165: the hub badge retired with the bell (sheet screen 02 right cluster
+     is search/gear/avatar only); the probe still seeds the presence flag so a
+     cold-start OFF->ON flip re-renders the shelf once the hub answers. */
   hub.probe().then((status) => {
-    const badge = nav.querySelector('.sc-hub-badge');
-    if (!badge) return;
-    badge.textContent = status.badge;
-    badge.hidden = !status.badge;
-    badge.title = status.note || '';
     hubWasPresent = !!status.present;
   });
 

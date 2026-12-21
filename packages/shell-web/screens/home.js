@@ -8,6 +8,7 @@
 
 import { attachArt } from '../art.js';
 import { HOME_SOURCE_HUB, HOME_SOURCE_MOCK, HOME_SOURCE_SLOW } from '../hub-source.js';
+import { isMyList, toggleMyList } from '../mylist.js';
 
 function metaSpan(cls, text) {
   const s = document.createElement('span');
@@ -127,42 +128,37 @@ function billboard(ctx, items) {
     attachArt(img, item.backdrop || item.poster, item.backdropFallback || item.posterFallback);
     backdrop.append(img);
 
+    /* Sheet screen 02 lines 196-204: one lime status badge, then a single dim
+       fact line where the sheet writes "Original Series". There is no meta
+       strip under the title there - rating and genres ride the cards, not the
+       hero - so the IMDb chip and genre trio retire from this surface. */
     const kind = item.kind === 'series' ? 'Series' : item.kind === 'movie' ? 'Film' : null;
-    const metaBits = [];
-    if (item.rating) {
-      const score = document.createElement('span');
-      score.className = 'sc-bill__imdb';
-      const tick = document.createElement('i');
-      tick.textContent = 'IMDb';
-      score.append(tick, document.createTextNode(String(item.rating)));
-      metaBits.push(score);
-    }
-    if (item.year) metaBits.push(Object.assign(document.createElement('span'), { textContent: String(item.year) }));
-    if (item.durationMin) metaBits.push(Object.assign(document.createElement('span'), { textContent: fmtDuration(item.durationMin) }));
-    if (kind) {
-      const pill = document.createElement('span');
-      pill.className = 'sc-bill__pill';
-      pill.textContent = kind;
-      metaBits.push(pill);
-    }
-    if (Array.isArray(item.genres) && item.genres.length) {
-      metaBits.push(Object.assign(document.createElement('span'), { textContent: item.genres.slice(0, 3).join(' · ') }));
-    }
+    const facts = [];
+    if (kind) facts.push(kind);
+    if (item.year) facts.push(String(item.year));
+    if (item.durationMin) facts.push(fmtDuration(item.durationMin));
 
     const content = document.createElement('div');
     content.className = 'sc-bill__content';
-    const kicker = document.createElement('div');
-    kicker.className = 'sc-bill__kicker';
-    const brandB = document.createElement('b');
-    brandB.textContent = 'SCENIX';
-    kicker.append(brandB, document.createTextNode(kind || 'Featured'));
+    /* Sheet screen 02 badge row: lime status chip + glass format chip. The
+       kind lives here now, not twice in the meta strip below the title. */
+    const chips = document.createElement('div');
+    chips.className = 'sc-bill__chips';
+    const status = document.createElement('span');
+    status.className = 'sc-bill__chip sc-bill__chip--lime';
+    status.textContent = 'Now streaming';
+    chips.append(status);
+    if (facts.length) {
+      /* The sheet's second slot is plain dim text, not a glass pill. */
+      const kindLine = document.createElement('span');
+      kindLine.className = 'sc-bill__kind';
+      kindLine.textContent = facts.join(' · ');
+      chips.append(kindLine);
+    }
     const title = document.createElement('h1');
     title.className = 'sc-bill__title';
     title.textContent = item.title;
-    const meta = document.createElement('div');
-    meta.className = 'sc-bill__meta';
-    meta.append(...metaBits);
-    content.append(kicker, title, meta);
+    content.append(chips, title);
     if (item.synopsis) {
       const desc = document.createElement('p');
       desc.className = 'sc-bill__desc';
@@ -184,43 +180,59 @@ function billboard(ctx, items) {
     playPath.setAttribute('fill', 'currentColor');
     playSvg.append(playPath);
     const playLabel = document.createElement('span');
-    playLabel.textContent = 'Play';
+    /* Sheet screen 02 line 208 names the primary pill "Watch Now". */
+    playLabel.textContent = 'Watch Now';
     play.append(playSvg, playLabel);
     play.addEventListener('click', () => ctx.navigate(`#/player/${encodeURIComponent(item.id)}`));
 
-    const more = document.createElement('button');
-    more.type = 'button';
-    more.className = 'sc-billinfo';
-    more.setAttribute('aria-label', `More info about ${item.title}`);
-    const infoSvg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-    infoSvg.setAttribute('viewBox', '0 0 24 24');
-    infoSvg.setAttribute('fill', 'none');
-    infoSvg.setAttribute('stroke', 'currentColor');
-    infoSvg.setAttribute('stroke-width', '2');
-    infoSvg.setAttribute('stroke-linecap', 'round');
-    infoSvg.setAttribute('aria-hidden', 'true');
-    const infoCircle = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
-    infoCircle.setAttribute('cx', '12');
-    infoCircle.setAttribute('cy', '12');
-    infoCircle.setAttribute('r', '9');
-    const infoStem = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-    infoStem.setAttribute('d', 'M12 11v5');
-    const infoDot = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-    infoDot.setAttribute('d', 'M12 8h.01');
-    infoSvg.append(infoCircle, infoStem, infoDot);
-    const infoLabel = document.createElement('span');
-    infoLabel.textContent = 'More Info';
-    more.append(infoSvg, infoLabel);
-    more.addEventListener('click', () => ctx.navigate(`#/detail/${encodeURIComponent(item.id)}`));
+    /* Sheet screen 02 lines 214-223: the second pill is "My Library" with a
+       plus glyph, and it really saves - this pill and the card star write the
+       same list through mylist.js, so both stay honest about state. */
+    const lib = document.createElement('button');
+    lib.type = 'button';
+    lib.className = 'sc-billinfo';
+    const libSync = () => {
+      const saved = isMyList(item.id);
+      lib.setAttribute('aria-pressed', saved ? 'true' : 'false');
+      lib.title = saved
+        ? `Remove ${item.title} from My list`
+        : `Save ${item.title} to My list`;
+    };
+    libSync();
+    const libSvg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    libSvg.setAttribute('viewBox', '0 0 24 24');
+    libSvg.setAttribute('fill', 'none');
+    libSvg.setAttribute('stroke', 'currentColor');
+    libSvg.setAttribute('stroke-width', '2');
+    libSvg.setAttribute('stroke-linecap', 'round');
+    libSvg.setAttribute('aria-hidden', 'true');
+    const libV = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    libV.setAttribute('d', 'M12 5v14');
+    const libH = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    libH.setAttribute('d', 'M5 12h14');
+    libSvg.append(libV, libH);
+    const libLabel = document.createElement('span');
+    libLabel.textContent = 'My Library';
+    lib.append(libSvg, libLabel);
+    lib.addEventListener('click', () => {
+      const saved = toggleMyList(item.id);
+      libSync();
+      ctx.toast('My list', `${item.title} ${saved ? 'saved' : 'removed'}.`, 'neutral');
+    });
 
-    actions.append(play, more);
+    actions.append(play, lib);
     content.append(actions);
     slide.append(backdrop, content);
     return slide;
   });
 
-  const shade = document.createElement('div');
-  shade.className = 'sc-bill__shade';
+  /* Sheet screen 02 lines 195-196 stack two veils over the art: a side scrim
+     fading to transparent mid-frame, and a bottom melt into the page bg. Two
+     nodes, two gradients, stop-for-stop off the sheet. */
+  const veilR = document.createElement('div');
+  veilR.className = 'sc-bill__veil-r';
+  const veilT = document.createElement('div');
+  veilT.className = 'sc-bill__veil-t';
   const dotsBox = document.createElement('div');
   dotsBox.className = 'sc-bill__dots';
   dotsBox.hidden = items.length < 2;
@@ -232,7 +244,7 @@ function billboard(ctx, items) {
     d.setAttribute('aria-label', `Show ${item.title}`);
     dotsBox.append(d);
   });
-  el.append(...slides, shade, dotsBox);
+  el.append(...slides, veilR, veilT, dotsBox);
 
   let index = 0;
   const dots = [...dotsBox.children];
@@ -426,10 +438,12 @@ export async function renderHome(ctx) {
   const srcLine = document.createElement('p');
   srcLine.className = 'sc-source-line';
   srcLine.textContent = sourceLine;
-  root.append(srcLine);
-
   const rails = document.createElement('div');
   rails.className = 'sc-rails';
+  /* The source line rides inside the rails column: the sheet pulls the shelf
+     up over the hero fade (-mt-8), and a sibling stranded between the two
+     layers would sit under the pull with no gutter of its own. */
+  rails.append(srcLine);
   for (const rail of catalog.rails) {
     const railEl = document.createElement('sc-rail');
     railEl.id = `sc-rail-${rail.key}`;
