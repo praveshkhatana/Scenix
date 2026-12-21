@@ -1769,6 +1769,34 @@ body:has(.sc-detail) .sc-nav { display: none; }
   color: var(--ink2);
 }
 
+/* r171 sheet mobile showcase lines 597-608 and 651: the immersive corner
+   circles, the home indicator and the title eyebrow are phone furniture -
+   hidden on every tier until the 760px block below raises them. The circle
+   styling lives here once; visibility is the tier's call. */
+.sc-player__corners { display: none; }
+.sc-player__homebar { display: none; }
+.sc-player__eyebrow { display: none; }
+.sc-player__ic-tri { display: none; }
+.sc-player__corner {
+  appearance: none;
+  display: grid;
+  place-items: center;
+  width: calc(40px * var(--s));
+  height: calc(40px * var(--s));
+  border: 0;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, .1);
+  backdrop-filter: blur(8px);
+  color: #ffffff;
+  cursor: pointer;
+  transition: background var(--motion-fast) var(--ease-arrive),
+    transform var(--motion-fast) var(--ease-spring);
+}
+.sc-player__corner svg { width: calc(20px * var(--s)); height: calc(20px * var(--s)); }
+.sc-player__corner:hover { background: rgba(255, 255, 255, .2); }
+.sc-player__corner:active { transform: scale(0.94); }
+.sc-player__corner[hidden] { display: none; }
+
 /* Wave 14 phone stage: at <=760px the hub stage stops being a full-viewport
    portrait box with the picture letterboxed into a strip. The picture band
    takes its own aspect (JS sets the real videoWidth/videoHeight once metadata
@@ -1777,53 +1805,378 @@ body:has(.sc-detail) .sc-nav { display: none; }
    Wave 16: the designed chrome rides along - the title card and the status
    rail fold into the flow under the picture, the scrims stay over the art. */
 @media (max-width: 760px) {
-  .sc-player--hub .sc-player__stage {
-    height: auto;
-    flex-direction: column;
-    align-items: stretch;
-    justify-content: flex-start;
-    padding-bottom: calc(16px * var(--s));
-  }
+  /* r171 sheet 05 frame B (design html L591-653) retires wave 14's letterboxed
+     column: the handheld player is ONE full frame - art edge to edge, chrome
+     floating over it, and a bottom gradient carrying times, scrub and the
+     utility row. The shell bar and footer step aside so the frame owns the
+     glass; desktop keeps its own shape untouched. Every value below is read
+     straight off the sheet classes: p-8=32, w-10=40, gap-10=40, w-20=80,
+     p-8 pb-12, mb-6=24, space-y-2=8, h-1.5=6, w-4=16, bottom-4=16. */
+  body:has(.sc-player) .sc-nav { display: none; }
+  body:has(.sc-player) .sc-footer { display: none; }
+  body:has(.sc-player) .sc-main { padding: 0; }
+  .sc-player .sc-player__stage { height: 100dvh; }
 
-  .sc-player--hub .sc-player__video {
-    position: relative;
-    inset: auto;
-    inline-size: 100%;
-    block-size: auto;
-    aspect-ratio: 16 / 9;
+  /* Sheet L598-609: one immersive top row - the circles at the edges carry
+     eight units of padding, and idle hands get the bare frame back. */
+  .sc-player__corners {
+    display: flex;
+    position: absolute;
+    top: calc(32px * var(--s));
+    left: calc(32px * var(--s));
+    right: calc(32px * var(--s));
+    align-items: center;
+    justify-content: space-between;
+    z-index: 5;
+    transition: opacity var(--motion-med) var(--ease-exit);
   }
+  .sc-player[data-idle='1'] .sc-player__corners { opacity: 0; pointer-events: none; }
 
-  /* The phone stage is a column: the title card sits in flow beneath the
-     video, never absolutely over the status rail. */
-  .sc-player--hub .sc-player__titlecard {
-    position: static;
-    margin: calc(14px * var(--s)) var(--gutter) 0;
+  /* Sheet L602-605: the watching stack centers between the circles, on the
+     same visual line - eyebrow xs/60 bold tracking-widest over sm semibold. */
+  .sc-player__eyebrow {
+    display: block;
+    font-size: calc(12px * var(--s));
+    line-height: 1.2;
+    font-weight: 700;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: rgba(255, 255, 255, .6);
+  }
+  .sc-player .sc-player__titlecard {
+    position: absolute;
+    top: calc(36px * var(--s));
+    left: 50%;
+    transform: translateX(-50%);
+    width: max-content;
+    max-width: calc(100% - 176px);
+    margin: 0;
+    text-align: center;
+    z-index: 5;
+  }
+  .sc-player .sc-player__title {
+    font-size: calc(14px * var(--s));
+    font-weight: 600;
+    margin: 0;
+  }
+  .sc-player .sc-player__titlemeta { display: none; }
+
+  /* Sheet L595 blurred bed: the art runs edge to edge under an 8px blur at
+     40% and the crisp picture - video contain, or the fixture art on the mock
+     tier - sits centred over it. The bed url rides in --sc-bed, set by the
+     builder from whatever backdrop this copy actually has; nothing set means
+     nothing painted and the black frame stands honest. */
+  .sc-player__stage::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background-image: var(--sc-bed);
+    background-size: cover;
+    background-position: center;
+    filter: blur(8px);
+    opacity: 0.4;
+    pointer-events: none;
+  }
+  .sc-player--hub .sc-player__video { background: transparent; }
+  .sc-player__stage > img { object-fit: contain; }
+
+  /* Sheet frame B skip pair: solid triangles on the handheld frame, arcs off. */
+  .sc-player .sc-player__ic-arc { display: none; }
+  .sc-player .sc-player__ic-tri { display: block; }
+  .sc-player .sc-player__statusrail {
+    position: absolute;
+    left: calc(32px * var(--s));
+    right: calc(32px * var(--s));
+    bottom: calc(150px * var(--s));
+    margin: 0;
     max-width: none;
+    z-index: 3;
   }
 
-  .sc-player--hub .sc-player__statusrail {
-    position: static;
-    align-self: flex-start;
-    margin: calc(12px * var(--s)) var(--gutter) 0;
-    max-width: none;
-  }
-
-  .sc-player--hub .sc-player__controls {
-    position: static;
+  /* Sheet L612-618 + L621-648: the controls become a transparent full-frame
+     pane of glass. The transport cluster centers over the art; the scrub
+     block and the utility duo sit inside the bottom gradient band; every
+     child reclaims its own pointer because the pane must not eat stage taps. */
+  .sc-player .sc-player__controls {
+    position: absolute;
+    inset: 0;
+    display: block;
     background: none;
-    margin-top: calc(10px * var(--s));
+    margin-top: 0;
+    padding: 0;
+    pointer-events: none;
+    isolation: isolate;
   }
-
-  /* The utility corner stops being absolute on a phone: the row wraps into
-     a centered cluster plus a centered utility row beneath it. */
-  .sc-player--hub .sc-player__transportrow {
-    flex-direction: column;
-    gap: calc(10px * var(--s));
+  .sc-player .sc-player__controls::after {
+    content: '';
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: calc(210px * var(--s));
+    background: linear-gradient(to top, rgba(0, 0, 0, .9) 35%, transparent);
+    z-index: -1;
+    pointer-events: none;
+  }
+  .sc-player--hub .sc-player__transportrow { display: contents; }
+  .sc-player--hub .sc-player__btns {
+    position: absolute;
+    top: 50%;
+    left: 0;
+    right: 0;
+    transform: translateY(-50%);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: calc(40px * var(--s));
+    pointer-events: auto;
+  }
+  .sc-player--hub .sc-player__btns > .sc-player__iconbtn:not(:nth-child(2)) {
+    width: calc(44px * var(--s));
+    height: calc(44px * var(--s));
+    background: transparent;
+    border: 0;
+    opacity: .8;
+  }
+  .sc-player--hub .sc-player__btns > .sc-player__iconbtn:not(:nth-child(2)) svg {
+    width: calc(36px * var(--s));
+    height: calc(36px * var(--s));
+  }
+  .sc-player--hub .sc-player__btns > .sc-player__iconbtn:nth-child(2) {
+    width: calc(80px * var(--s));
+    height: calc(80px * var(--s));
+    background: #ffffff;
+    color: #0d0b20;
+    border-radius: 999px;
+  }
+  .sc-player--hub .sc-player__btns > .sc-player__iconbtn:nth-child(2) svg {
+    width: calc(36px * var(--s));
+    height: calc(36px * var(--s));
+    margin-left: calc(4px * var(--s));
   }
   .sc-player--hub .sc-player__utils {
-    position: static;
+    position: absolute;
+    right: calc(32px * var(--s));
+    bottom: calc(48px * var(--s));
     transform: none;
+    display: flex;
+    align-items: center;
+    gap: calc(24px * var(--s));
+    pointer-events: auto;
+  }
+  .sc-player--hub .sc-player__vol,
+  .sc-player--hub .sc-player__util--settings { display: none; }
+
+  /* The fixture tier keeps its word-chip furniture out of the immersive frame:
+     the sheet silhouette belongs to the real copy, and the mock column would
+     wrap text buttons over the art. Its one honest line - the combined clock -
+     rides the same times-row-and-bar shape the sheet carries. */
+  .sc-player:not(.sc-player--hub) .sc-player__btns { display: none; }
+  .sc-player:not(.sc-player--hub) .sc-player__time {
+    order: 2;
+    margin-left: auto;
+    font-size: calc(12px * var(--s));
+    font-weight: 700;
+    color: rgba(255, 255, 255, .6);
+  }
+  .sc-player:not(.sc-player--hub) .sc-player__seek {
+    order: 3;
+    flex: 0 0 100%;
+  }
+
+  /* The giant fixture glyph is desktop furniture; the phone frame carries the
+     picture and the watching stack instead. */
+  .sc-player__glyph { display: none; }
+  .sc-player--hub .sc-player__utils .sc-player__iconbtn--sm {
+    width: calc(32px * var(--s));
+    height: calc(32px * var(--s));
+  }
+  .sc-player--hub .sc-player__utils .sc-player__iconbtn--sm svg {
+    width: calc(24px * var(--s));
+    height: calc(24px * var(--s));
+  }
+
+  /* Sheet L623-632: the times row flanks the edges (xs bold white/60) and the
+     bar rides alone beneath it - one flex row folded into two by wrap. The
+     gradient fill is sized by --sc-played, the single owner painted from JS. */
+  .sc-player .sc-player__seekrow {
+    position: absolute;
+    left: calc(32px * var(--s));
+    right: calc(32px * var(--s));
+    /* The desktop column sets a percentage width; the immersive frame needs
+       the left/right offsets to breathe, so the width lets go. */
+    width: auto;
+    bottom: calc(96px * var(--s));
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    column-gap: calc(16px * var(--s));
+    row-gap: calc(8px * var(--s));
+    pointer-events: auto;
+  }
+  .sc-player--hub .sc-player__clock {
+    font-size: calc(12px * var(--s));
+    font-weight: 700;
+    color: rgba(255, 255, 255, .6);
+    min-width: 0;
+  }
+  .sc-player--hub .sc-player__clock--pos { order: 1; margin-right: auto; text-align: left; }
+  .sc-player--hub .sc-player__clock--dur { order: 2; margin-left: auto; text-align: right; }
+  .sc-player--hub .sc-player__scrub {
+    order: 3;
+    flex: 0 0 100%;
+    height: calc(20px * var(--s));
+  }
+  .sc-player .sc-player__buffered { display: none; }
+  .sc-player .sc-player__seek {
+    height: calc(6px * var(--s));
+    border-radius: 999px;
+    background-color: rgba(255, 255, 255, .2);
+    background-image: var(--grad-brand);
+    background-size: var(--sc-played, 0%) 100%;
+    background-repeat: no-repeat;
+  }
+  .sc-player .sc-player__seek::-webkit-slider-thumb {
+    width: calc(16px * var(--s));
+    height: calc(16px * var(--s));
+    background: #ffffff;
+    box-shadow: 0 2px 6px rgba(0, 0, 0, .4);
+  }
+  .sc-player .sc-player__seek::-moz-range-thumb {
+    width: calc(16px * var(--s));
+    height: calc(16px * var(--s));
+    background: #ffffff;
+    box-shadow: 0 2px 6px rgba(0, 0, 0, .4);
+  }
+  /* The seat line stands in for the sheet's quiet left icon pair (chat,
+     stack): the phone tier keeps one honest carrier instead of dead glyphs. */
+  .sc-player .sc-player__seat {
+    position: absolute;
+    left: calc(32px * var(--s));
+    bottom: calc(48px * var(--s));
+    max-width: 45%;
+    font-size: calc(12px * var(--s));
+    color: rgba(255, 255, 255, .4);
+    pointer-events: auto;
+  }
+  .sc-player .sc-player__fact,
+  .sc-player .sc-player__note,
+  .sc-player .sc-player__audios { display: none; }
+
+  /* Sheet L651: the gesture floor - bottom-4, w-12 h-1 white/20. */
+  .sc-player__homebar {
+    display: block;
+    position: absolute;
+    bottom: calc(16px * var(--s));
+    left: 50%;
+    transform: translateX(-50%);
+    width: calc(48px * var(--s));
+    height: calc(4px * var(--s));
+    border-radius: 999px;
+    background: rgba(255, 255, 255, .2);
+    z-index: 5;
+  }
+}
+
+@media (max-width: 760px) {
+  /* r171 sheet 05 frame A (design html L494-590) re-reads the handheld home:
+     an inset rounded hero with the copy sitting INSIDE the art over a bottom
+     fade, plain rail headings, one label line per card, and an icon-only tab
+     bar. The sheet was authored at handheld width, so these masses ride raw
+     px - the chrome --s scaler would shrink them under the sheet's own
+     proportions. Desktop keeps every rule below untouched. */
+  .sc-source-line { display: none; }
+  .sc-tabbar__label { display: none; }
+  .sc-rail__note { display: none; }
+  .sc-rail__arrow { display: none; }
+  .sc-card__badge { display: none; }
+  .sc-card__meta { display: none; }
+  /* The sheet's hero carries no carousel affordance on handheld. */
+  .sc-bill__dots { display: none; }
+  .sc-nav__brand { background: var(--grad-brand); }
+
+  /* The poster becomes an inset framed slab, not a full-bleed banner. */
+  .sc-billboard {
+    margin: 12px 16px 0;
+    border-radius: 24px;
+    overflow: hidden;
+  }
+  .sc-billboard::after {
+    content: '';
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 72%;
+    background: linear-gradient(to top, rgba(0, 0, 0, .85) 22%, transparent);
+    pointer-events: none;
+  }
+  .sc-bill__kind { display: none; }
+  .sc-bill__desc { display: none; }
+  .sc-bill__title {
+    font-size: 30px;
+    font-weight: 800;
+    line-height: 1.05;
+    margin: 10px 0 14px;
+  }
+  /* One full-width white command band carries the single sheet action. */
+  .sc-bill__actions {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    width: 100%;
+  }
+  .sc-bill__actions > :first-child {
+    width: 100%;
     justify-content: center;
+    background: #ffffff;
+    color: #0d0b20;
+    border-radius: 16px;
+    font-weight: 700;
+    padding: 12px 16px;
+  }
+  .sc-bill__actions > :last-child { display: none; }
+
+  /* Rails: bare heading over an overflow row; cards give their chrome lines
+     back and carry only art, the progress underline and one label. */
+  .sc-rails {
+    padding: 24px 0 104px;
+    gap: 24px;
+  }
+  .sc-rail__head { padding: 0 24px; }
+  .sc-rail__title {
+    font-size: 20px;
+    font-weight: 700;
+  }
+  .sc-rail__track {
+    padding: 0 24px;
+    gap: 16px;
+  }
+  .sc-rail__track > sc-card {
+    width: 192px;
+    flex: 0 0 auto;
+  }
+  .sc-card__art {
+    aspect-ratio: 16 / 9;
+    border-radius: 12px;
+  }
+  .sc-card__caption { margin-top: 8px; }
+  .sc-card__title {
+    font-size: 14px;
+    font-weight: 500;
+  }
+
+  /* Sheet tab bar: icons only, evenly spread, dark glass over the scroll. */
+  .sc-tabbar {
+    height: 64px;
+    padding: 0 16px;
+    background: rgba(24, 23, 38, .8);
+    backdrop-filter: blur(12px);
+  }
+  .sc-tabbar__item { gap: 0; }
+  .sc-tabbar__icon {
+    width: 24px;
+    height: 24px;
   }
 }
 

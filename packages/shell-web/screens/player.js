@@ -87,6 +87,62 @@ function hubRefusalCard(ctx, id, refusal) {
   return el;
 }
 
+/* Sheet L595 blurred-bed feed: the phone stage paints --sc-bed under an 8px
+   blur; both builders hand it the one backdrop this copy really carries. */
+function bedVar(url) {
+  return 'url("' + String(url).replace(/["\\]/g, '\\$&') + '")';
+}
+
+/* Sheet mobile showcase lines 597-608: the handheld player carries its own
+   immersive top row - a circle back stop on the left, a circle more-stop on
+   the right. The corners live in the stage on every tier; desktop hides them
+   because the shell bar already owns that ground. The home indicator below
+   copies sheet line 651: a quiet white bar naming the gesture floor. */
+function buildStageCorners(ctx, onDots) {
+  const row = document.createElement('div');
+  row.className = 'sc-player__corners';
+  const mk = (glyph, ariaLabel, onPress) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'sc-player__corner';
+    b.setAttribute('aria-label', ariaLabel);
+    b.title = ariaLabel;
+    b.append(icon(glyph));
+    b.addEventListener('click', onPress);
+    return b;
+  };
+  row.append(mk('back', 'Back to the shelf', () => {
+    if (history.length > 1) history.back();
+    else ctx.navigate('#/home');
+  }));
+  const dotsBtn = mk('dots', 'More playback settings', () => {
+    if (typeof onDots === 'function') onDots();
+  });
+  /* A stage without a sheet has nothing to say with three dots; the button
+     stays out of the frame instead of opening an empty dialog. */
+  if (typeof onDots !== 'function') dotsBtn.hidden = true;
+  row.append(dotsBtn);
+  return row;
+}
+
+function buildHomeBar() {
+  const bar = document.createElement('div');
+  bar.className = 'sc-player__homebar';
+  bar.setAttribute('aria-hidden', 'true');
+  return bar;
+}
+
+/* Sheet mobile showcase lines 628-631: the scrub bar wears the brand gradient
+   up to the played point, knob at the head. A range input cannot read its own
+   value from CSS, so every writer of seek.value reports the same percentage
+   through this one owner - the fill never forks into a second truth. */
+function paintSeekFill(seek) {
+  const max = Number(seek.max) || 0;
+  const val = Number(seek.value) || 0;
+  const pct = max > 0 ? Math.min(100, Math.max(0, (val / max) * 100)) : 0;
+  seek.style.setProperty('--sc-played', `${pct}%`);
+}
+
 /* ---- wave 13: the hub-backed player ----
    Same stage and the same honest control language, but the frame is a real
    <video> fed by the hub copy. One status line at a time, each saying what
@@ -126,13 +182,19 @@ function buildHubPlayer(ctx, id) {
      terms. The identity line until the hub answers with a file name. */
   const titlecard = document.createElement('div');
   titlecard.className = 'sc-player__titlecard';
+  /* Sheet mobile showcase line 602: over the art the title wears an eyebrow
+     naming the session - WATCHING above the name. Desktop keeps the card as
+     it was; the eyebrow only surfaces inside the phone media block. */
+  const eyebrow = document.createElement('span');
+  eyebrow.className = 'sc-player__eyebrow';
+  eyebrow.textContent = 'Watching';
   const titleEl = document.createElement('p');
   titleEl.className = 'sc-player__title';
   titleEl.textContent = id;
   const titleMeta = document.createElement('p');
   titleMeta.className = 'sc-player__titlemeta';
   titleMeta.textContent = 'The hub is negotiating the copy.';
-  titlecard.append(titleEl, titleMeta);
+  titlecard.append(eyebrow, titleEl, titleMeta);
   stage.append(titlecard);
 
   /* P11: the honest status rail - one card, bottom-left over the scrim, with
@@ -202,6 +264,18 @@ function buildHubPlayer(ctx, id) {
   const backBtn = iconBtn('skipBack', 'Back 10 seconds');
   const playBtn = iconBtn('play', 'Play or pause');
   const fwdBtn = iconBtn('skipFwd', 'Forward 10 seconds');
+  /* Sheet 05 frame B: the phone frame draws the skip pair as solid triangles.
+     Both glyphs ride the same two buttons - the arc arrow stays the desktop
+     voice - and the tier's media rule picks which one paints. */
+  backBtn.firstChild.classList.add('sc-player__ic-arc');
+  fwdBtn.firstChild.classList.add('sc-player__ic-arc');
+  const triOf = (name) => {
+    const s = icon(name);
+    s.classList.add('sc-player__ic-tri');
+    return s;
+  };
+  backBtn.append(triOf('rewTri'));
+  fwdBtn.append(triOf('ffTri'));
   btns.append(backBtn, playBtn, fwdBtn);
 
   const utils = document.createElement('div');
@@ -219,6 +293,10 @@ function buildHubPlayer(ctx, id) {
   vol.setAttribute('aria-label', 'Volume');
   const gearBtn = iconBtn('gear', 'Audio and subtitle settings', true);
   gearBtn.disabled = false;
+  /* The phone tier folds the gear door away - the corner more-stop opens the
+     same sheet, so the quartet narrows to the sheet's mute plus fullscreen
+     duo without losing a single function. */
+  gearBtn.classList.add('sc-player__util--settings');
   const fsBtn = iconBtn('fullscreen', 'Full screen', true);
   fsBtn.disabled = false;
   utils.append(muteBtn, vol, gearBtn, fsBtn);
@@ -251,6 +329,9 @@ function buildHubPlayer(ctx, id) {
 
   controls.append(seekRow, transportRow, audioRow, factEl, seatEl, noteEl);
   stage.append(controls);
+  stage.append(buildStageCorners(ctx, () => {
+    if (typeof root.__scOpenSheet === 'function') root.__scOpenSheet();
+  }), buildHomeBar());
   root.append(stage);
 
   /* Chrome auto-hide, same contract as the mock stage - but the scrims and
@@ -404,6 +485,22 @@ async function wireHubPlayback(ctx, id, r, onTeardown) {
   r.video.src = ctx.hubSource.streamUrl(target);
   r.video.preload = 'auto';
   armFirstFrameWatch();
+
+  /* Sheet L595 blurred bed on the phone tier: the play answer carries no art,
+     so ask meta once, fire-and-forget - the bed is decoration over black and
+     a missed fetch leaves the frame honest rather than blocking the seat. */
+  if (typeof ctx.hubSource.meta === 'function') {
+    ctx.hubSource.meta(id).then((j) => {
+      const u = j && (j.backdrop || j.poster);
+      if (u) stage.style.setProperty('--sc-bed', bedVar(u));
+      /* The watching stack names the film, never the identity string. */
+      const name = j && (j.name || j.title);
+      if (name && r.glyph.textContent === id) r.glyph.textContent = name;
+    }).catch(() => { /* the bed stays dark; the picture stands alone */ });
+  }
+  /* The play answer knows the film too: seat the friendly name at once so the
+     top row never shows a raw identity even while meta is still walking. */
+  if (target && target.title) r.glyph.textContent = target.title;
 
   /* Wave 14.1: the hub seeks the copy with ffmpeg -ss on the INPUT, so the
      element timeline is 0-based relative to the resume offset while the media
@@ -613,6 +710,9 @@ async function wireHubPlayback(ctx, id, r, onTeardown) {
     sheet.open({ title: 'Playback settings', body });
   };
   r.gearBtn.addEventListener('click', openSheet);
+  /* The corner more-stop opens the same sheet the gear opens - one owner for
+     playback settings, two doors into it. */
+  r.root.__scOpenSheet = openSheet;
 
   let stallTimer = 0;
   let firstFrame = false;
@@ -643,6 +743,7 @@ async function wireHubPlayback(ctx, id, r, onTeardown) {
       r.seek.value = String(Math.floor(mediaPos()));
       r.posEl.textContent = clock(Math.floor(mediaPos()));
       r.durEl.textContent = clock(Math.floor(d));
+      paintSeekFill(r.seek);
       paintBuffered();
     }
   };
@@ -876,6 +977,7 @@ async function wireHubPlayback(ctx, id, r, onTeardown) {
        the element only moves when the hub re-open lands. */
     pendingSeekMs = Math.round(t * 1000);
     r.posEl.textContent = clock(Math.floor(t));
+    paintSeekFill(r.seek);
     r.seat(`Aiming at ${clock(Math.floor(t))} - the hub re-opens the copy there.`);
     /* One pending re-open on a trailing timer; a newer drag supersedes the
        in-flight walk (the generation guard inside reOpen drops its answer). */
@@ -1022,6 +1124,7 @@ export async function renderPlayer(ctx, params) {
      (brief section 7), the mark alone in the corner chrome, and the honest
      placeholder glyph on top - the gradient stands if the fetch fails. */
   if (item.backdrop) {
+    stage.style.setProperty('--sc-bed', bedVar(item.backdrop));
     const img = document.createElement('img');
     img.alt = '';
     img.decoding = 'async';
@@ -1055,6 +1158,10 @@ export async function renderPlayer(ctx, params) {
   cardNote.className = 'sc-player__card-note';
   card.append(cardTitle, cardNote);
   stage.append(card);
+  /* The placeholder stage wears the same immersive corners and home indicator
+     as the hub stage; it has no settings sheet, so the more-stop stays hidden
+     rather than opening an empty dialog. */
+  stage.append(buildStageCorners(ctx, null), buildHomeBar());
 
   const stateEl = document.createElement('div');
   stateEl.className = 'sc-player__state';
@@ -1114,6 +1221,7 @@ export async function renderPlayer(ctx, params) {
   const paintTime = () => {
     timeEl.textContent = `${clock(elapsed)} / ${clock(durationSec)}`;
     seek.value = String(Math.round(elapsed));
+    paintSeekFill(seek);
   };
 
   const btns = document.createElement('div');

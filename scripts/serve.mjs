@@ -49,9 +49,16 @@ const server = createServer(async (req, res) => {
        has to carry that path too or a perfectly reachable hub still reads as offline. */
     if (rel.startsWith('/app/') || rel === '/healthz') {
       const hubBase = process.env.HUB_ORIGIN || 'http://127.0.0.1:8788';
+      /* Same hygiene scripts/hubproxy.mjs owns for proofs: the browser's
+         Origin header describes the RELAY, not the shell-to-hub contract, so
+         it must die on the way out or the hub's CSRF guard answers every POST
+         copy request 403 even though the shell walks same-origin here. */
+      const fwd = { ...req.headers };
+      delete fwd.origin;
+      fwd.host = new URL(hubBase).host;
       const upstream = http.request(`${hubBase}${url.pathname}${url.search}`, {
         method: req.method,
-        headers: { ...req.headers, host: new URL(hubBase).host },
+        headers: fwd,
       }, (up) => {
         res.writeHead(up.statusCode || 200, up.headers);
         up.pipe(res);

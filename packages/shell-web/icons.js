@@ -49,6 +49,9 @@ const STROKE_PATHS = {
      of L579. Stroked like the family, even where the icon font fills them. */
   cast: 'M2 8V6a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-6M9 22H5a2 2 0 0 1-2-2v-2M2 12a8 8 0 0 1 8 8M2 16a4 4 0 0 1 4 4',
   bookmark: 'M19 21l-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z',
+  /* Sheet mobile showcase line 604: the player's more-stop reads as three
+     stacked dots. Round caps turn the zero-length strokes into the dots. */
+  dots: 'M12 5h.01M12 12h.01M12 19h.01',
 };
 
 /* Filled paths: the transport cluster. */
@@ -58,6 +61,10 @@ const FILL_PATHS = {
   /* Skip ten: two bars plus the arrow arc, drawn as one filled shape pair. */
   skipBack: 'M12 5a7 7 0 1 1-6.32 4H3.5A8.5 8.5 0 1 0 12 3.5V1L7.5 4.25 12 7.5z',
   skipFwd: 'M12 5a7 7 0 1 0 6.32 4h2.18A8.5 8.5 0 1 1 12 3.5V1l4.5 3.25L12 7.5z',
+  /* Sheet 05 frame B draws the handheld skip pair as solid triangles; the
+     arc arrows above stay the desktop voice. One owner, two tiers. */
+  rewTri: 'M14 6v12L4.5 12z',
+  ffTri: 'M10 6v12l9.5-6z',
 };
 
 /**
