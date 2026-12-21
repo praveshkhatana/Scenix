@@ -1789,6 +1789,10 @@ body.kids .card.foc { box-shadow: 0 0 0 var(--ring-w) var(--focus-ring), 0 0 0 c
   .search-shell { display: block; height: auto; padding-top: calc(var(--nav-h) + calc(18px * var(--s))); }
   .search-rail { overflow: visible; padding: 0 var(--gutter) calc(18px * var(--s)); }
   .search-results { overflow: visible; padding: 0 var(--gutter) calc(60px * var(--s)); }
+  /* Round 151: on a stacked phone layout the completion block used to eat the whole viewport - five
+     name rows pushed the live answers almost entirely below the fold. The cap keeps the answers in
+     view while the completions stay one short flick away; page scroll chains past the cap as usual. */
+  .search-suggest { max-height: 32vh; overflow-y: auto; }
 }
 
 /* Switches outside a Settings line: the channel manager and any future list share one shape. */
