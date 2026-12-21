@@ -296,6 +296,13 @@ export function screen(ctx) {
 
   /* ------------------------------------------------------------------------ layout */
 
+  /* Side by side, the card and the form fight over the same width: on a phone the form is the narrower half
+     and the name field is squeezed inside it. Below the compact threshold the two stack, and the field takes
+     the full width of the screen so an on-screen keyboard has room to type into it. Stacking alone buried the
+     screen's own identity and its way out under two settings panels, so on a phone the form column leads and
+     the copy points at the card where the stack actually puts it. */
+  const compactTop = window.matchMedia('(max-width: 760px)').matches;
+  const cardWhere = compactTop ? 'below' : 'on the left';
   const left = el('div', { class: 'padd-left' }, tile, kindBox, ageBox, pinBox);
   const right = el('div', { class: 'padd-right' },
     pageBack(ctx),
@@ -303,8 +310,8 @@ export function screen(ctx) {
     el('p', {
       class: 'sub',
       text: nativeEntry
-        ? 'Type a name — the card on the left is the one this person will use.'
-        : 'Type a name on the keypad. The card on the left is the one this person will use.',
+        ? `Type a name — the card ${cardWhere} is the one this person will use.`
+        : `Type a name on the keypad. The card ${cardWhere} is the one this person will use.`,
     }),
     entry.field);
   // A phone or a laptop gets the field only; its own keyboard is already on the way.
@@ -316,7 +323,10 @@ export function screen(ctx) {
      and the name field is squeezed inside it. Below the compact threshold the two stack, and the field takes
      the full width of the screen so an on-screen keyboard has room to type into it. */
   const top = wrap.querySelector('.padd-top');
-  if (top && window.matchMedia('(max-width: 760px)').matches) top.style.flexDirection = 'column';
+  if (top && compactTop) {
+    top.style.flexDirection = 'column';
+    right.style.order = '-1';
+  }
   entry.field.style.width = '100%';
   entry.field.style.boxSizing = 'border-box';
   wrap.appendChild(langBox);
