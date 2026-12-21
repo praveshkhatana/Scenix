@@ -147,7 +147,13 @@ function billboard(ctx, items) {
     chips.className = 'sc-bill__chips';
     const status = document.createElement('span');
     status.className = 'sc-bill__chip sc-bill__chip--lime';
-    status.textContent = 'Now streaming';
+    /* The two reference sheets disagree on this badge: desktop sheet 02 prints
+       "Now Streaming", handheld sheet 05 prints "TRENDING". home.js owns the
+       chip, so it answers per viewport at build time instead of forking a
+       second copy of the string elsewhere. */
+    status.textContent = window.matchMedia('(max-width: 760px)').matches
+      ? 'Trending'
+      : 'Now streaming';
     chips.append(status);
     if (facts.length) {
       /* The sheet's second slot is plain dim text, not a glass pill. */
@@ -495,9 +501,29 @@ export async function renderHome(ctx) {
       const headEl = railEl.querySelector('.sc-rail__head');
       if (headEl) headEl.append(seeAll);
     }
-    rails.append(railEl);
-  }
-  root.append(rails);
+      rails.append(railEl);
+    }
+    /* Sheet screen 05 adds a "Recommended for You" two-column grid under the
+       Continue Watching rail on handheld only (desktop hides the section via
+       CSS because its sheets order shelves as rails). The hub ships no
+       recommended row, so the shelf borrows the moodboard row when live and
+       falls back to the first non-continue rail otherwise; empty data means
+       no section at all rather than an empty frame. */
+    const toItem = (raw) => (ctx.hubSource && ctx.hubSource.toItem ? ctx.hubSource.toItem(raw) : raw);
+    const recoRow = home && home !== SLOW_ROWS
+      ? home.rows.find((r) => r.id === 'moodboard' && Array.isArray(r.items) && r.items.length)
+      : null;
+    const recoFallback = catalog.rails.find((r) => r.key !== 'continue' && Array.isArray(r.items) && r.items.length);
+    const recoItems = (recoRow ? recoRow.items.map(toItem) : recoFallback ? recoFallback.items : []).slice(0, 8);
+    if (recoItems.length) {
+      const recoEl = document.createElement('sc-rail');
+      recoEl.id = 'sc-rail-reco';
+      recoEl.setAttribute('data-layout', 'grid');
+      recoEl.heading = 'Recommended for You';
+      recoItems.forEach((item) => recoEl.track.append(makeCard(item)));
+      rails.append(recoEl);
+    }
+    root.append(rails);
 
   /* Wave 10: categories and channels ride home as two honest columns. The
      category links preset browse with the shelf's genre; the channels column

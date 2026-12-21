@@ -507,6 +507,11 @@
    between hero and shelves. Rules removed with it; if a jump-to-rail control
    returns it belongs to browse, not here. */
 
+/* Sheet screen 05 scope guard: the handheld showcase carries a two-column
+   "Recommended for You" grid that the desktop sheets do not have; home.js
+   builds the section for every tier and this hides it off-handheld. */
+sc-rail[data-layout='grid'] { display: none; }
+
 .sc-rails {
   position: relative;
   z-index: 2;
@@ -2086,7 +2091,6 @@ body:has(.sc-detail) .sc-nav { display: none; }
      px - the chrome --s scaler would shrink them under the sheet's own
      proportions. Desktop keeps every rule below untouched. */
   .sc-source-line { display: none; }
-  .sc-tabbar__label { display: none; }
   .sc-rail__note { display: none; }
   .sc-rail__arrow { display: none; }
   .sc-card__badge { display: none; }
@@ -2095,21 +2099,32 @@ body:has(.sc-detail) .sc-nav { display: none; }
   .sc-bill__dots { display: none; }
   .sc-nav__brand { background: var(--grad-brand); }
 
-  /* The poster becomes an inset framed slab, not a full-bleed banner. */
+  /* Sheet 05 L521: portrait 10/14 slab inset by px-6 py-4, copy stack sitting
+     bottom-8 left-8 right-8 INSIDE the art over a from-black/80 bottom veil. */
   .sc-billboard {
-    margin: 12px 16px 0;
+    height: auto;
+    min-height: 0;
+    aspect-ratio: 10 / 14;
+    margin: 16px 24px 0;
     border-radius: 24px;
     overflow: hidden;
   }
-  .sc-billboard::after {
-    content: '';
-    position: absolute;
-    left: 0;
-    right: 0;
-    bottom: 0;
-    height: 72%;
-    background: linear-gradient(to top, rgba(0, 0, 0, .85) 22%, transparent);
-    pointer-events: none;
+  .sc-bill__veil-r { display: none; }
+  .sc-bill__veil-t {
+    background: linear-gradient(to top, rgba(0, 0, 0, .8) 0%, transparent 60%);
+  }
+  .sc-bill__content {
+    inset: auto 24px 32px 24px;
+    max-width: none;
+    gap: 0;
+  }
+  .sc-bill__chips { margin-bottom: 12px; }
+  .sc-bill__chip--lime {
+    font-size: 10px;
+    padding: 2px 6px;
+    border-radius: 4px;
+    letter-spacing: normal;
+    text-transform: uppercase;
   }
   .sc-bill__kind { display: none; }
   .sc-bill__desc { display: none; }
@@ -2117,18 +2132,19 @@ body:has(.sc-detail) .sc-nav { display: none; }
     font-size: 30px;
     font-weight: 800;
     line-height: 1.05;
-    margin: 10px 0 14px;
+    margin: 0 0 16px;
   }
   /* One full-width white command band carries the single sheet action. */
   .sc-bill__actions {
     display: flex;
     flex-direction: column;
-    gap: 10px;
+    gap: 8px;
     width: 100%;
   }
   .sc-bill__actions > :first-child {
     width: 100%;
     justify-content: center;
+    gap: 8px;
     background: #ffffff;
     color: #0d0b20;
     border-radius: 16px;
@@ -2140,7 +2156,7 @@ body:has(.sc-detail) .sc-nav { display: none; }
   /* Rails: bare heading over an overflow row; cards give their chrome lines
      back and carry only art, the progress underline and one label. */
   .sc-rails {
-    padding: 24px 0 104px;
+    padding: 24px 0 120px;
     gap: 24px;
   }
   .sc-rail__head { padding: 0 24px; }
@@ -2166,14 +2182,46 @@ body:has(.sc-detail) .sc-nav { display: none; }
     font-weight: 500;
   }
 
-  /* Sheet tab bar: icons only, evenly spread, dark glass over the scroll. */
+  /* Sheet 05 L583-589: the recommended section reflows its track into a
+     two-column poster grid; cells stay bare frames with a hairline border. */
+  sc-rail[data-layout='grid'] { display: block; }
+  sc-rail[data-layout='grid'] .sc-rail__frame { overflow: visible; }
+  sc-rail[data-layout='grid'] .sc-rail__track {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 16px;
+    padding: 0 24px;
+    overflow: visible;
+  }
+  sc-rail[data-layout='grid'] sc-card { width: auto; }
+  sc-rail[data-layout='grid'] .sc-card__art {
+    aspect-ratio: 2 / 3;
+    border-radius: 16px;
+    border: 1px solid rgba(255, 255, 255, .1);
+  }
+  sc-rail[data-layout='grid'] .sc-card__caption,
+  sc-rail[data-layout='grid'] .sc-card__badge,
+  sc-rail[data-layout='grid'] .sc-card__progress,
+  sc-rail[data-layout='grid'] .sc-card__overlay-save { display: none; }
+
+  /* Sheet 05 L590-593: h-20 glass bar with a hairline top border; every item
+     keeps its 10px bold label under a 24px icon, spread evenly. */
   .sc-tabbar {
-    height: 64px;
+    height: 80px;
     padding: 0 16px;
     background: rgba(24, 23, 38, .8);
     backdrop-filter: blur(12px);
+    border-top: 1px solid rgba(255, 255, 255, .1);
+    justify-content: space-around;
   }
-  .sc-tabbar__item { gap: 0; }
+  .sc-tabbar__item {
+    flex-direction: column;
+    gap: 4px;
+  }
+  .sc-tabbar__label {
+    font-size: 10px;
+    font-weight: 700;
+  }
   .sc-tabbar__icon {
     width: 24px;
     height: 24px;
