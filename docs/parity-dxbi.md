@@ -154,3 +154,21 @@ presentation layer gets rebuilt from scratch against dxbi source, section first.
   with no stray band; bisect probes r162-ring-bisect*.png documented the failed guesses.
 - NCI note: probe attempts against the Scenix roots still answer 404 "repo root not
   registered"; targeted reads used instead, per board row 5074 workaround.
+- gate (sheet screen 01): DONE r163 - first screen of the layout-adoption queue. Rebuilt
+  as the sheet's left-aligned poster column: brand lockup pinned top-left (reuses the nav's
+  brand classes so the wordmark keeps one stylesheet voice), "Who's watching?" over the
+  shelf, 192px-scaled rounded-square swatch tiles at 40px gap with names beneath. The
+  remembered profile carries the sheet's selection treatment - 4px white border, violet
+  bloom, full opacity - while siblings sit at opacity-50 and brighten on hover/focus with a
+  white-alpha border; kids profiles get the lime corner chip. Deviations, logged per the
+  owner rule: (a) the sheet's dashed add-profile tile and trailing "Manage Profiles" pill
+  are SKIPPED - no profile-create or manage route backs them yet, and dead controls would
+  lie; (b) the privacy-note line stays under the heading (the sheet has none); (c) the old
+  centered stage-light radial is gone for the sheet's flat field; (d) the shell nav retires
+  while the gate owns the screen (body:has(.sc-gate)) because it printed a second copy of
+  the lockup, and the gate's chrome offset goes with it. Verification: r163-gate-desk.png
+  (dim tier composition), r163-gate-active-desk.png (Isha active, reached through the
+  switch-profile chip so the data-active wiring is proven end to end), r163-gate-phone.png
+  (tiles wrap 2+1, heading legible). Behaviour note, pre-existing: a cold boot with a saved
+  profile restores silently and never paints the gate, so the active tier shows up via the
+  switch chip or a cleared store; left untouched this round.

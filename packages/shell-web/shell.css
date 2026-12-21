@@ -516,101 +516,123 @@
   gap: var(--row-gap);
 }
 
-/* ---- profile gate: the privacy seam, rendered before any history ---- */
+/* ---- profile gate: ecosystem-sheet screen 01, the privacy seam ----
+   Sheet geometry at 1920: brand lockup pinned top-left, question heading over
+   the shelf, tiles are w-48 h-48 rounded-[2rem] colour squares with gap-10;
+   the remembered tile carries border-4 white plus the violet glow, siblings
+   sit at opacity-50 and brighten on hover. Left-aligned column, not a centred
+   stage - the sheet composes this screen as a poster, not a modal. */
+/* Sheet 01 is a full frame of its own: the shell nav would print a second
+   copy of the brand lockup over the gate's, and its link row has nothing to
+   link before a profile exists. Retire it while the gate owns the screen. */
+body:has(.sc-gate) .sc-nav { display: none; }
+
 .sc-gate {
-  /* The nav is fixed, so the gate starts at y=0; pulling it down by the chrome
-     height and capping its height to the visible well centers the question in
-     the space the viewer actually sees, and the :has rule keeps the screen from
-     growing a pointless scrollbar. */
-  margin-top: var(--chrome-top);
-  min-height: calc(100vh - var(--chrome-top));
+  /* No nav above means no chrome offset; the gate fills the viewport so its
+     pinned lockup lands where the sheet puts it, near the top edge. */
+  margin-top: 0;
+  min-height: 100svh;
   display: flex;
   flex-direction: column;
-  align-items: center;
   justify-content: center;
-  gap: var(--gap);
-  text-align: center;
+  padding-inline: var(--gutter);
   position: relative;
 }
 
-/* The gate is a centered stage, not bare faces on black (brief section 4):
-   a stage-light pools from above the question, and the mark sits over it so
-   the first thing the household sees is the brand, then the question. */
-.sc-gate::before {
-  content: '';
+.sc-gate__brand {
   position: absolute;
-  inset: 0;
-  background: radial-gradient(90% 62% at 50% 8%, var(--surface2), transparent 70%);
-  pointer-events: none;
+  top: calc(28px * var(--s));
+  left: var(--gutter);
 }
-.sc-gate > * { position: relative; }
-.sc-gate sc-brand { --brand-size: calc(56px * var(--s)); }
+.sc-gate sc-brand { --brand-size: calc(40px * var(--s)); }
 
 .sc-screen:has(> .sc-gate) { padding-bottom: 0; padding-top: 0; }
 .sc-screen:has(> .sc-player__stage) { padding-top: 0; }
 
-.sc-gate__title {
-  margin: 0;
-  font-size: var(--t-h2);
-  font-weight: 700;
+.sc-gate__head {
+  margin-bottom: calc(56px * var(--s));
+  max-width: calc(1280px * var(--s));
 }
 
+.sc-gate__title {
+  margin: 0 0 calc(10px * var(--s));
+  font-size: calc(44px * var(--s));
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--ink);
+}
+
+/* The sheet carries no sub-line; the privacy promise stays because removing
+   product truth for pixel fidelity was not the ruling. Labelled deviation. */
 .sc-gate__note {
   margin: 0;
   font-size: var(--t-meta);
   color: var(--ink3);
-  max-width: var(--panel-w);
+  max-width: calc(680px * var(--s));
 }
 
 .sc-gate__row {
   display: flex;
-  gap: calc(var(--gutter) * 0.5);
+  gap: calc(40px * var(--s));
   flex-wrap: wrap;
-  justify-content: center;
-  margin-top: var(--caption-gap);
 }
 
-.sc-profile {
+.sc-gate__btn {
+  position: relative;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: calc(10px * var(--s));
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: var(--r-card);
-  padding: calc(18px * var(--s)) calc(26px * var(--s));
+  gap: calc(16px * var(--s));
+  background: none;
+  border: none;
+  padding: 0;
   cursor: pointer;
   font-family: inherit;
   color: var(--ink2);
-  transition: transform var(--motion-fast) var(--ease-arrive),
-              box-shadow var(--motion-fast) var(--ease-arrive),
-              border-color var(--motion-fast) var(--ease-arrive);
+  opacity: .5;
+  transition: opacity var(--motion-fast) linear;
 }
+.sc-gate__btn:hover,
+.sc-gate__btn:focus-visible { opacity: 1; }
 
-/* Interaction, never decoration: the tile lifts under the hand that reaches
-   for it (Flat-At-Rest). */
-.sc-profile:hover {
-  transform: translateY(calc(-3px * var(--s)));
-  border-color: var(--ink3);
-  box-shadow: 0 calc(10px * var(--s)) calc(26px * var(--s)) rgba(0, 0, 0, .38);
-}
-
-.sc-profile__avatar {
-  width: var(--avatar-sm);
-  height: var(--avatar-sm);
-  border-radius: var(--r-avatar);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: var(--t-avatar);
+.sc-gate__tile {
+  width: calc(192px * var(--s));
+  height: calc(192px * var(--s));
+  border-radius: calc(32px * var(--s));
+  border: calc(4px * var(--s)) solid transparent;
+  display: grid;
+  place-items: center;
+  font-size: calc(64px * var(--s));
   font-weight: 700;
-  color: var(--on-brand);
-  background: var(--chip-bg);
-  border: calc(2px * var(--s)) solid transparent;
+  color: #ffffff;
+  text-shadow: 0 calc(2px * var(--s)) calc(12px * var(--s)) rgba(0, 0, 0, .35);
+  transition: border-color var(--motion-fast) linear,
+              box-shadow var(--motion-fast) linear;
+}
+.sc-gate__btn:hover .sc-gate__tile,
+.sc-gate__btn:focus-visible .sc-gate__tile { border-color: rgba(255, 255, 255, .2); }
+
+/* The remembered profile reads as selected before anything is tapped: white
+   border plus the sheet's violet bloom. */
+.sc-gate__btn[data-active='1'] { opacity: 1; }
+.sc-gate__btn[data-active='1'] .sc-gate__tile {
+  border-color: #ffffff;
+  box-shadow: 0 0 calc(40px * var(--s)) rgba(123, 91, 245, .4);
 }
 
-.sc-profile__name { font-size: var(--t-li); color: var(--ink1); }
-.sc-profile__kids { font-size: var(--t-badge); color: var(--kids); }
+.sc-gate__name { font-size: calc(20px * var(--s)); color: var(--ink1); }
+
+.sc-gate__kids {
+  position: absolute;
+  top: calc(-8px * var(--s));
+  right: calc(-8px * var(--s));
+  background: var(--lime);
+  color: var(--on-lime);
+  font-size: var(--t-badge);
+  font-weight: 700;
+  padding: calc(2px * var(--s)) calc(6px * var(--s));
+  border-radius: calc(4px * var(--s));
+}
 
 /* ---- detail: r161 scratch rebuild on dxbi.theme.css section 8 ----
    The stage is a full-bleed backdrop band: art layer (the morph slot keeps

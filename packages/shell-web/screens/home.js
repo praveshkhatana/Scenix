@@ -284,42 +284,61 @@ function billboard(ctx, items) {
 }
 
 /* The profile gate. Every profile is one tap away; the shelf behind it is
-   that profile's only. */
+   that profile's only. Layout follows ecosystem-sheet screen 01: brand lockup
+   pinned top-left, the question over the shelf, and one big rounded-square
+   colour tile per profile - the remembered profile carries the white border
+   and the violet glow, the rest sit dim until the hand reaches for them. */
 async function gate(ctx) {
   const profiles = await ctx.source.getProfiles();
   const el = document.createElement('section');
   el.className = 'sc-gate';
 
+  /* The lockup reuses the nav's classes so the wordmark lives in exactly one
+     stylesheet voice; positioning is the gate's own business. */
+  const brand = document.createElement('div');
+  brand.className = 'sc-nav__brand sc-gate__brand';
+  brand.append(document.createElement('sc-brand'));
+  const word = document.createElement('span');
+  word.className = 'sc-nav__word';
+  word.textContent = 'SCENIX';
+  brand.append(word);
+
+  const head = document.createElement('div');
+  head.className = 'sc-gate__head';
   const t = document.createElement('h1');
   t.className = 'sc-gate__title';
-  t.textContent = 'Who is watching?';
+  t.textContent = "Who's watching?";
 
   const note = document.createElement('p');
   note.className = 'sc-gate__note';
   note.textContent =
     'Each profile keeps its own history. Scenix shows the profile you pick - nothing from another profile, not even a hint of it.';
+  head.append(t, note);
 
   const row = document.createElement('div');
   row.className = 'sc-gate__row';
+  let saved = '';
+  try { saved = localStorage.getItem('scenix.profile') || ''; } catch { /* private mode: session-only */ }
   for (const p of profiles) {
     const b = document.createElement('button');
     b.type = 'button';
-    b.className = 'sc-profile';
+    b.className = 'sc-gate__btn';
     b.dataset.profile = p.id;
+    if (p.id === saved) b.dataset.active = '1';
 
-    const av = document.createElement('span');
-    av.className = 'sc-profile__avatar';
-    av.style.background = p.swatch;
-    av.textContent = p.name.slice(0, 1);
+    const tile = document.createElement('span');
+    tile.className = 'sc-gate__tile';
+    tile.style.background = p.swatch;
+    tile.textContent = p.name.slice(0, 1);
 
     const nm = document.createElement('span');
-    nm.className = 'sc-profile__name';
+    nm.className = 'sc-gate__name';
     nm.textContent = p.name;
 
-    b.append(av, nm);
+    b.append(tile, nm);
     if (p.kids) {
       const k = document.createElement('span');
-      k.className = 'sc-profile__kids';
+      k.className = 'sc-gate__kids';
       k.textContent = 'Kids';
       b.append(k);
     }
@@ -333,10 +352,7 @@ async function gate(ctx) {
     row.append(b);
   }
 
-  /* Brief section 4: the gate is a centered stage - the mark over the
-     question, not bare faces on black. */
-  const mark = document.createElement('sc-brand');
-  el.append(mark, t, note, row);
+  el.append(brand, head, row);
   return el;
 }
 
