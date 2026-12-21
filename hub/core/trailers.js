@@ -46,7 +46,11 @@ const YT_CLIENT = process.env.TRAILER_CLIENT || 'android';
 const MAX_HEIGHT = Number(process.env.TRAILERS_MAX_HEIGHT || 720);
 const BUDGET_MS = Number(process.env.TRAILER_BUDGET_MS || 12000);
 const SEARCH_MS = Number(process.env.TRAILER_SEARCH_MS || 5000);
-const RESOLVE_MS = Number(process.env.TRAILER_RESOLVE_MS || 5000);
+// Measured 21 Dec against a SABR-experimenting YouTube: the configured android client answers in ~3 s with
+// images-only and gives up, while mweb-with-challenge-solver needs ~6 s to hand back a muxed copy. A 5 s
+// cap therefore killed the one rung that worked, every time, and the title read as "no trailer". The cap
+// must exceed the slowest useful rung; the overall BUDGET_MS still bounds the whole ladder.
+const RESOLVE_MS = Number(process.env.TRAILER_RESOLVE_MS || 9000);
 const VIDEO_TTL_MS = Number(process.env.TRAILER_TTL_MS || 30 * 24 * 3600 * 1000); // which video is the trailer
 const RETRY_MS = Number(process.env.TRAILER_RETRY_MS || 15 * 60 * 1000); // how long a failure is remembered
 // How long "this title has no trailer upstream" is believed. A backfill that asked TMDB and got nothing
@@ -177,10 +181,16 @@ function ytExec(args, timeoutMs) {
   });
 }
 
-/** yt-dlp flags that make YouTube answer this box at all — see the header. */
-function baseArgs() {
+/** yt-dlp flags that make YouTube answer this box at all — see the header. The client is parameterised
+ * because resolveUrl rotates it down a ladder; the flag list itself lives here and nowhere else, so adding
+ * a flag once reaches every spawn. --remote-components ships the JS/n-challenge solver scripts: without
+ * them the web-side clients fail the challenge and answer with formats that carry no URL, which reads
+ * downstream as "no playable format" even when YouTube plainly has the copy (measured 21 Dec: mweb alone
+ * went from images-only to handing back muxed format 18 with this flag on). */
+function baseArgs(client) {
   return ['--no-playlist', '--js-runtimes', 'node:' + YT_JS,
-    '--extractor-args', 'youtube:player_client=' + YT_CLIENT];
+    '--remote-components', 'ejs:github',
+    '--extractor-args', 'youtube:player_client=' + (client || YT_CLIENT)];
 }
 
 /** Find which video is this title's trailer. One search, ranked, no guessing. The answer is a ranked
@@ -242,8 +252,7 @@ async function resolveUrl(videoId) {
     if (Date.now() - started > BUDGET_MS) break;
     try {
       const info = JSON.parse(await ytExec(
-        ['--no-playlist', '--js-runtimes', 'node:' + YT_JS,
-          '--extractor-args', 'youtube:player_client=' + client, '-J', watch], RESOLVE_MS,
+        [...baseArgs(client), '-J', watch], RESOLVE_MS,
       ));
       const pick = pickFormat(info);
       if (!pick) continue;
@@ -308,6 +317,7 @@ async function forTitle(identity, known) {
   const run = (async () => {
     let rec = state.trailers[key] || {};
     let candidates = null;
+    const t0 = Date.now();
     // Still need the video id (the first, slow half) if it is missing or the record is old.
     if (!rec.videoId || now - Number(rec.foundAt || 0) > VIDEO_TTL_MS) {
       let found = null;
@@ -323,6 +333,10 @@ async function forTitle(identity, known) {
           error: why || 'no trailer found',
         };
         save();
+        // One greppable line per live outcome: a hunt for this record used to leave no trace unless the
+        // detail page happened to show it, which made every stale-cache mystery a multi-hour excavation.
+        console.log(new Date().toISOString(), 'TRAILERS search-miss', key,
+          'why=' + (why || 'no trailer found'), 'total=' + (Date.now() - t0) + 'ms');
         return { ...state.trailers[key], error: why || 'no trailer found' };
       }
       candidates = found;
@@ -352,6 +366,9 @@ async function forTitle(identity, known) {
       const why = (resolved && resolved.error) || 'no playable url';
       state.trailers[key] = { ...rec, url: null, error: why };
       save();
+      console.log(new Date().toISOString(), 'TRAILERS resolve-fail', key,
+        'videoId=' + (rec.videoId || '?'), 'tries=' + ladder.length,
+        'why=' + why, 'total=' + (Date.now() - t0) + 'ms');
       return state.trailers[key]; // the route reports this reason instead of blaming the clock
     }
     const out = {
@@ -367,6 +384,9 @@ async function forTitle(identity, known) {
     };
     state.trailers[key] = out;
     save();
+    console.log(new Date().toISOString(), 'TRAILERS resolve-ok', key,
+      'videoId=' + out.videoId, 'client=' + resolved.client,
+      'quality=' + (resolved.quality || '?'), 'total=' + (Date.now() - t0) + 'ms');
     return out;
   })().finally(() => inflight.delete(key));
 
