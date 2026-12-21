@@ -323,3 +323,35 @@ presentation layer gets rebuilt from scratch against dxbi source, section first.
   sheetToggle needed an immediate aria repaint inside its click handler or the
   draft flip stayed invisible until paintAll. Evidence:
   r168-settings-desk-stream/streamfoot/player/about.png and the phone pair.
+- screen 01 (sheet 01 TV profile selection, design html L108-160): DONE r169 -
+  the profile gate rebased to sheet-literal under the exact-match directive.
+  The whole column now centers on one axis like L113: "Who's watching?" at
+  text-5xl (48px) semibold with the sheet's mb-16 (64) over a centered flex-gap
+  40 shelf; columns are flex-col gap-6 (24) carrying 192px rounded-[2rem]
+  tiles, letters at text-7xl (72), names at text-2xl (24) medium, dim-to-full
+  opacity on hover exactly as L129-148. Two inventory items were MISSING from
+  our gate and are now real: the fourth Add Profile column (L150-155, dashed
+  surface tile, plus glyph, routes #/add) and the Manage Profiles ghost pill
+  (L158, mt-20 px-8 py-3 rounded-full border-white/20 text-white/60, inverts
+  to white-on-ink hover, routes #/manage). LOUD removal under the clone
+  directive: the lime corner Kids chip died - sheet L144-148 puts a smiley
+  glyph INSIDE the kids tile instead of a letter, which says it louder than a
+  corner tag; new stroked smiley path added to icons.js (house law keeps the
+  family stroked even where the icon font fills it). Gate brand lockup moves
+  to top-48/left-gutter per L114 with the L121 text-xl bold tracking-tight
+  wordmark scoped to the gate only. The privacy note paragraph survives as a
+  labelled deviation (sheet carries none) but now centers under the question.
+  No background change was needed: tokens --bg is already the sheet frame's
+  #0D0B20. Phone insurance: 128px tiles so the shelf wraps two-per-row
+  centered at 390, manage pill steps down to 48/16. Frame chrome again
+  deliberately not cloned (window-mock ruling from r168). Honest notes: with
+  nothing remembered every column renders dim - correct per the sheet's own
+  unselected styling, the remembered profile takes the white rim and violet
+  bloom via [data-active]; tile swatches come from mock profile data, not the
+  sheet's indigo/emerald/amber literals. Process note: a stepfile shot name
+  reused across viewport runs silently overwrites - the desk png was clobbered
+  by the phone run and had to be regenerated; verify PNG dimensions after any
+  cross-viewport evidence round. Evidence: r169-gate-desk.png (1886x983) and
+  r169-gate-phone.png (390x844); geometry eval proves align-items center,
+  row center x == viewport half (943/943), four 175px tiles at --s scale,
+  manage pill 180x45 below the row, add tile and kids svg present.

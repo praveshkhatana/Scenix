@@ -7,6 +7,7 @@
    ========================================================================== */
 
 import { attachArt } from '../art.js';
+import { icon } from '../icons.js';
 import { HOME_SOURCE_HUB, HOME_SOURCE_MOCK, HOME_SOURCE_SLOW } from '../hub-source.js';
 import { isMyList, toggleMyList } from '../mylist.js';
 
@@ -341,20 +342,18 @@ async function gate(ctx) {
     const tile = document.createElement('span');
     tile.className = 'sc-gate__tile';
     tile.style.background = p.swatch;
-    tile.textContent = p.name.slice(0, 1);
+    /* Sheet L144-148: the kids tile carries a smiley glyph, not a letter. */
+    if (p.kids) {
+      tile.append(icon('smiley', 96));
+    } else {
+      tile.textContent = p.name.slice(0, 1);
+    }
 
     const nm = document.createElement('span');
     nm.className = 'sc-gate__name';
     nm.textContent = p.name;
 
     b.append(tile, nm);
-    if (p.kids) {
-      const k = document.createElement('span');
-      k.className = 'sc-gate__kids';
-      k.textContent = 'Kids';
-      b.append(k);
-    }
-
     b.addEventListener('click', () => {
       ctx.profile = p;
       try { localStorage.setItem('scenix.profile', p.id); } catch { /* private mode: session-only */ }
@@ -364,7 +363,29 @@ async function gate(ctx) {
     row.append(b);
   }
 
-  el.append(brand, head, row);
+  /* Sheet L150-155: the Add Profile tile closes the row - dashed surface tile,
+     plus glyph, dim like every unselected column until the hand reaches. */
+  const add = document.createElement('button');
+  add.type = 'button';
+  add.className = 'sc-gate__btn sc-gate__btn--add';
+  const addTile = document.createElement('span');
+  addTile.className = 'sc-gate__tile sc-gate__tile--add';
+  addTile.append(icon('plus', 48));
+  const addName = document.createElement('span');
+  addName.className = 'sc-gate__name';
+  addName.textContent = 'Add Profile';
+  add.append(addTile, addName);
+  add.addEventListener('click', () => ctx.navigate('#/add'));
+  row.append(add);
+
+  /* Sheet L158: Manage Profiles ghost pill, mt-20, inverts on hover. */
+  const manage = document.createElement('button');
+  manage.type = 'button';
+  manage.className = 'sc-gate__manage';
+  manage.textContent = 'Manage Profiles';
+  manage.addEventListener('click', () => ctx.navigate('#/manage'));
+
+  el.append(brand, head, row, manage);
   return el;
 }
 

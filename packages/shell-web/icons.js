@@ -41,6 +41,9 @@ const STROKE_PATHS = {
   puzzle:
     'M10 4a2 2 0 0 1 4 0v1.5h4A1.5 1.5 0 0 1 19.5 7v4H18a2 2 0 0 0 0 4h1.5v4A1.5 1.5 0 0 1 18 20.5h-4V19a2 2 0 0 0-4 0v1.5H6A1.5 1.5 0 0 1 4.5 19v-4H6a2 2 0 0 0 0-4H4.5V7A1.5 1.5 0 0 1 6 5.5h4z',
   textAa: 'M3 20l5.5-16L14 20M5 15h7M15.5 20l4-11 4 11M17 16.5h5',
+  /* r169: gate kids tile, sheet 01 L145 - smiley face. Stroked like the rest
+     of the house family; the two eye ticks become dots under the round cap. */
+  smiley: 'M12 21a9 9 0 1 1 0-18 9 9 0 0 1 0 18zM9 10h.01M15 10h.01M8.5 14.5s1.2 2 3.5 2 3.5-2 3.5-2',
 };
 
 /* Filled paths: the transport cluster. */
