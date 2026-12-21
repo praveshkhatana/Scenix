@@ -22,7 +22,7 @@ const STROKE_PATHS = {
   mute: 'M11 5 6 9H3v6h3l5 4zM16 9l5 6M21 9l-5 6',
   volume: 'M11 5 6 9H3v6h3l5 4zM15.5 8.8a4.6 4.6 0 0 1 0 6.4M18.4 6a8.6 8.6 0 0 1 0 12',
   fullscreen: 'M8 3H5a2 2 0 0 0-2 2v3M16 3h3a2 2 0 0 1 2 2v3M8 21H5a2 2 0 0 1-2-2v-3M16 21h3a2 2 0 0 0 2-2v-3',
-  exitFullscreen: 'M8 3v3a2 2 0 0 1-2 2H3M16 3v3a2 2 0 0 0 2 2h3M8 21v-3a2 2 0 0 0-2-2H3M16 21v-3a2 2 0 0 1 2-2h3',
+  exitFullscreen: 'M8 3v3a2 2 0 0 1-2 2H3M16 3v3a2 2 0 0 0 2 2h3M8 21v-3a2 2 0 0 0-2-2H3M16 21h3a2 2 0 0 0 2-2v-3',
   gear: 'M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z',
   back: 'M19 12H5M11 18l-6-6 6-6',
   info: 'M12 21a9 9 0 1 1 0-18 9 9 0 0 1 0 18zM12 16v-4M12 8h.01',
@@ -31,6 +31,16 @@ const STROKE_PATHS = {
   browse: 'M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z',
   plus: 'M12 5v14M5 12h14',
   star: STAR_PATH,
+  /* r167: the settings sidebar stops, sheet 04 L397-420 verbatim order -
+     desktop tower, play circle, puzzle, user, text-aa, info ring. Play circle
+     and text-aa stay in the stroked family (one weight, house law) even where
+     the sheet's icon font fills them; the silhouettes match. */
+  tower: 'M7 2h10v20H7zM10 6h4M10 10h4M12 18h.01',
+  playCircle: 'M12 21a9 9 0 1 1 0-18 9 9 0 0 1 0 18zM10 8.5v7l6-3.5z',
+  user: 'M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2zM16 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0z',
+  puzzle:
+    'M10 4a2 2 0 0 1 4 0v1.5h4A1.5 1.5 0 0 1 19.5 7v4H18a2 2 0 0 0 0 4h1.5v4A1.5 1.5 0 0 1 18 20.5h-4V19a2 2 0 0 0-4 0v1.5H6A1.5 1.5 0 0 1 4.5 19v-4H6a2 2 0 0 0 0-4H4.5V7A1.5 1.5 0 0 1 6 5.5h4z',
+  textAa: 'M3 20l5.5-16L14 20M5 15h7M15.5 20l4-11 4 11M17 16.5h5',
 };
 
 /* Filled paths: the transport cluster. */

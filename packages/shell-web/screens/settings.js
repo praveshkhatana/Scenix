@@ -1,63 +1,394 @@
 /* ==========================================================================
    packages/shell-web/screens/settings.js - composition only.
 
-   Profile gate, theme packs (tokens only, geometry never changes - U3), hub
-   honesty, the addon config form rendered from the manifest (normalizeConfig
-   owns the checkbox on/absent semantics), and the diagnostics line.
+   r167 second pass, owner ruling "exactly like the HTML": sheet 04
+   (design html L386-500) is cloned literally - the w-72 sidebar with its six
+   stops (Streaming / Player / Addons / Account / Subtitles / About), the
+   Streaming pane's four rows word-for-word (Hardware Acceleration, Torrent
+   Profile, Cache Size, Community Addons), and the mt-20 pt-10 footer carrying
+   Save Changes + Discard.
+
+   The sheet mocks those controls statically; here they are REAL through a
+   draft: every control writes the draft, the footer commits or discards it as
+   one unit (savePrefs for prefs, normalizeConfig for the addon form), which
+   is exactly what the sheet's two buttons imply. Groups the sheet does not
+   name still need homes, so they land inside the six stops: autoplay + audio
+   lang under Player, subtitle lang under Subtitles, the addon manifest form
+   under Addons, profile switching under Account, and theme packs + hub
+   diagnostics + the version line under About. Mock-backed controls say so in
+   their sub-line voice instead of pretending (cache cap stores, never evicts).
    ========================================================================== */
 import { normalizeConfig } from '../../sdk/addon-sdk.js';
 import { MODE_LINE_HUB, MODE_LINE_MOCK } from '../hub-source.js';
+import { icon } from '../icons.js';
 
-function section(headText, noteText) {
-  const el = document.createElement('section');
-  el.className = 'sc-settings__section';
-  const h2 = document.createElement('h2');
-  h2.className = 'sc-settings__head';
-  h2.textContent = headText;
-  el.append(h2);
-  let note = null;
-  if (noteText) {
-    note = document.createElement('p');
-    note.className = 'sc-settings__note';
-    note.textContent = noteText;
-    el.append(note);
+/* Sheet 04 nav order and labels verbatim (L397-420). Glyphs come from icons.js,
+   the sole shape owner; the sidebar draws them at 20 like the sheet's text-xl. */
+const STOPS = [
+  { id: 'streaming', label: 'Streaming', glyph: 'tower' },
+  { id: 'player', label: 'Player', glyph: 'playCircle' },
+  { id: 'addons', label: 'Addons', glyph: 'puzzle' },
+  { id: 'account', label: 'Account', glyph: 'user' },
+  { id: 'subtitles', label: 'Subtitles', glyph: 'textAa' },
+  { id: 'about', label: 'About', glyph: 'info' },
+];
+
+/* Language choices stay the two this build ships fixtures for. */
+const LANGS = [
+  { value: 'en', label: 'English' },
+  { value: 'hi', label: 'Hindi' },
+];
+
+/* Sheet L465-470 scale labels carry spaces; the slider maps one index per
+   stop and paints the track lead-in to that percentage. */
+const CACHE_STEPS = [
+  { gb: 0, label: 'No Cache' },
+  { gb: 5, label: '5 GB' },
+  { gb: 10, label: '10 GB' },
+  { gb: -1, label: 'Infinite' },
+];
+
+/* Sheet L446-450 options verbatim; the selected one is the shipped default. */
+const TORRENT_PROFILES = [
+  { value: 'ultra', label: 'Ultra Fast' },
+  { value: 'fast', label: 'Fast (Default)' },
+  { value: 'soft', label: 'Soft' },
+];
+
+/* Sheet row dialect (L430-438): copy left, control right. One builder so the
+   six panes cannot drift into different metrics. */
+function sheetRow(titleText, subText, controlEl) {
+  const row = document.createElement('div');
+  row.className = 'sc-set-row';
+  const copy = document.createElement('div');
+  copy.className = 'sc-set-row__copy';
+  const h3 = document.createElement('h3');
+  h3.className = 'sc-set-row__title';
+  h3.textContent = titleText;
+  copy.append(h3);
+  if (subText) {
+    const p = document.createElement('p');
+    p.className = 'sc-set-row__sub';
+    p.textContent = subText;
+    copy.append(p);
   }
-  return { el, note };
+  row.append(copy);
+  if (controlEl) row.append(controlEl);
+  return row;
 }
 
+/* Copy-only row: a section marker inside the flat stack (theme packs, hub). */
+function sheetHead(titleText, subText) {
+  return sheetRow(titleText, subText, null);
+}
+
+/* Sheet L435-437 toggle: pill track, knob parks left off / right on. The
+   element owns its aria state; the draft owns truth and repaints via sync(). */
+function sheetToggle(initial, onFlip) {
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'sc-toggle';
+  btn.setAttribute('role', 'switch');
+  btn.setAttribute('aria-checked', initial ? 'true' : 'false');
+  const knob = document.createElement('span');
+  knob.className = 'sc-toggle__knob';
+  btn.append(knob);
+  btn.addEventListener('click', () => {
+    const next = btn.getAttribute('aria-checked') !== 'true';
+    onFlip(next);
+    btn.setAttribute('aria-checked', next ? 'true' : 'false');
+  });
+  return {
+    el: btn,
+    sync: (v) => btn.setAttribute('aria-checked', v ? 'true' : 'false'),
+  };
+}
+
+/* Select in the sheet's w-48 dialect (L446). */
+function sheetSelect(current, options, onPick) {
+  const sel = document.createElement('select');
+  sel.className = 'sc-set-select';
+  for (const o of options) {
+    const opt = document.createElement('option');
+    opt.value = o.value;
+    opt.textContent = o.label;
+    if (current === o.value) opt.selected = true;
+    sel.append(opt);
+  }
+  sel.addEventListener('change', () => onPick(sel.value));
+  return {
+    el: sel,
+    sync: (v) => {
+      sel.value = v;
+    },
+  };
+}
+
+/**
+ * Render the settings screen. Async only because theme packs load lazily;
+ * everything else composes synchronously around a live draft.
+ */
 export async function renderSettings(ctx) {
   const root = document.createElement('div');
   root.className = 'sc-settings';
-  /* Wave 12: the diagnostics mode line; the hub re-probe below updates it. */
-  let modeLineEl = null;
 
-  /* One lockup per screen (W7): the mark beside the title, never a second
-     wordmark. */
-  const titleRow = document.createElement('div');
-  titleRow.className = 'sc-settings__title-row';
-  const mark = document.createElement('sc-brand');
+  /* ---- sidebar: sheet L394-421, sticky inside the .sc-main scroller ---- */
+  const side = document.createElement('aside');
+  side.className = 'sc-settings__side';
   const title = document.createElement('h1');
   title.className = 'sc-settings__title';
   title.textContent = 'Settings';
-  titleRow.append(mark, title);
-  root.append(titleRow);
+  const nav = document.createElement('nav');
+  nav.className = 'sc-settings__nav';
+  side.append(title, nav);
 
-  /* Two deliberate columns so the wide layout never strands a dead half. */
-  const colA = document.createElement('div');
-  colA.className = 'sc-settings__col';
-  const colB = document.createElement('div');
-  colB.className = 'sc-settings__col';
+  const body = document.createElement('div');
+  body.className = 'sc-settings__body';
 
-  /* ---- profile ---- */
-  const profile = section(
-    'Profile',
-    "History belongs to a profile. Switching clears the shelf - Scenix never carries one profile's titles into another view.",
+  /* ---- the draft: what the controls touch before the footer commits ---- */
+  const prefs = ctx.prefs || {};
+  const draft = {
+    hwAccel: prefs.hwAccel != null ? !!prefs.hwAccel : true,
+    torrentProfile: prefs.torrentProfile || 'fast',
+    cacheGb: prefs.cacheGb != null ? prefs.cacheGb : 10,
+    communityAddons: !!prefs.communityAddons,
+    autoplayNext: !!prefs.autoplayNext,
+    audioLang: prefs.audioLang || 'en',
+    subLang: prefs.subLang || 'off',
+  };
+  const snapPrefs = { ...draft };
+  let snapAddon = { ...(ctx.addon.config || {}) };
+  const syncers = [];
+  const paintAll = () => syncers.forEach((fn) => fn());
+  const resnap = () => {
+    Object.assign(snapPrefs, draft);
+    snapAddon = { ...(ctx.addon.config || {}) };
+  };
+
+  /* ---- streaming pane: sheet L426-483 word-for-word ---- */
+  const panes = {};
+  function pane(id) {
+    if (panes[id]) return panes[id];
+    const sec = document.createElement('section');
+    sec.className = 'sc-settings__pane';
+    sec.dataset.pane = id;
+    panes[id] = sec;
+    body.append(sec);
+    return sec;
+  }
+  function paneHead(el, headText) {
+    const h2 = document.createElement('h2');
+    h2.className = 'sc-settings__head';
+    h2.textContent = headText;
+    el.append(h2);
+    return el;
+  }
+
+  const streamSec = paneHead(pane('streaming'), 'Streaming Settings');
+
+  const hwToggle = sheetToggle(draft.hwAccel, (v) => {
+    draft.hwAccel = v;
+  });
+  syncers.push(() => hwToggle.sync(draft.hwAccel));
+  streamSec.append(
+    sheetRow('Hardware Acceleration', 'Uses your GPU for faster video decoding.', hwToggle.el),
   );
+
+  const torrentSel = sheetSelect(draft.torrentProfile, TORRENT_PROFILES, (v) => {
+    draft.torrentProfile = v;
+  });
+  syncers.push(() => torrentSel.sync(draft.torrentProfile));
+  streamSec.append(
+    sheetRow('Torrent Profile', 'Balanced is recommended for most connections.', torrentSel.el),
+  );
+
+  /* Cache block (sheet L454-471): head row with the violet value, the track,
+     the scale. Live slider rather than the sheet's static w-1/3 div - same
+     silhouette, but it moves. */
+  const cacheBlock = document.createElement('div');
+  cacheBlock.className = 'sc-set-cache';
+  const cacheHead = document.createElement('div');
+  cacheHead.className = 'sc-set-cache__head';
+  const cacheCopy = document.createElement('div');
+  const cacheTitle = document.createElement('h3');
+  cacheTitle.className = 'sc-set-row__title';
+  cacheTitle.textContent = 'Cache Size';
+  const cacheSub = document.createElement('p');
+  cacheSub.className = 'sc-set-row__sub';
+  cacheSub.textContent = 'Space allocated for temporary video data. Stored, not yet enforced.';
+  cacheCopy.append(cacheTitle, cacheSub);
+  const cacheValue = document.createElement('span');
+  cacheValue.className = 'sc-set-cache__value';
+  cacheHead.append(cacheCopy, cacheValue);
+  const cacheRange = document.createElement('input');
+  cacheRange.className = 'sc-set-cache__range';
+  cacheRange.type = 'range';
+  cacheRange.min = '0';
+  cacheRange.max = String(CACHE_STEPS.length - 1);
+  cacheRange.step = '1';
+  const cacheScale = document.createElement('div');
+  cacheScale.className = 'sc-set-cache__scale';
+  for (const s of CACHE_STEPS) {
+    const span = document.createElement('span');
+    span.textContent = s.label;
+    cacheScale.append(span);
+  }
+  cacheBlock.append(cacheHead, cacheRange, cacheScale);
+  const cacheIdx = () => {
+    const i = CACHE_STEPS.findIndex((s) => s.gb === draft.cacheGb);
+    return i < 0 ? 2 : i;
+  };
+  const paintCache = () => {
+    const i = cacheIdx();
+    cacheValue.textContent = CACHE_STEPS[i].label;
+    cacheRange.value = String(i);
+    cacheRange.style.setProperty('--fill', `${Math.round((i / (CACHE_STEPS.length - 1)) * 100)}%`);
+  };
+  cacheRange.addEventListener('input', () => {
+    draft.cacheGb = CACHE_STEPS[Number(cacheRange.value)].gb;
+    paintCache();
+  });
+  syncers.push(paintCache);
+  streamSec.append(cacheBlock);
+
+  const comToggle = sheetToggle(draft.communityAddons, (v) => {
+    draft.communityAddons = v;
+  });
+  syncers.push(() => comToggle.sync(draft.communityAddons));
+  streamSec.append(
+    sheetRow('Community Addons', 'Enable loading of third-party streaming sources.', comToggle.el),
+  );
+
+  /* Added beyond the sheet: the clear-cache action had no home once Storage
+     stopped being a stop, and it belongs beside the cache it empties. */
+  const clearBtn = document.createElement('sc-button');
+  clearBtn.setAttribute('label', 'Clear cache');
+  clearBtn.setAttribute('variant', 'line');
+  clearBtn.addEventListener('sc-press', () => {
+    ctx.source.clearCache();
+    ctx.toast('Cache cleared', 'Mock progress reset - continue shelf and resume points are empty.', 'match');
+  });
+  streamSec.append(
+    sheetRow('Mock cache', 'Clearing resets resume points and empties the continue shelf.', clearBtn),
+  );
+
+  /* ---- player pane: the real playback defaults ---- */
+  const playSec = paneHead(pane('player'), 'Player Settings');
+  const autoToggle = sheetToggle(draft.autoplayNext, (v) => {
+    draft.autoplayNext = v;
+  });
+  syncers.push(() => autoToggle.sync(draft.autoplayNext));
+  playSec.append(
+    sheetRow('Autoplay next episode', 'The player re-seats the next episode at the end of playback.', autoToggle.el),
+  );
+  const audioSel = sheetSelect(draft.audioLang, LANGS, (v) => {
+    draft.audioLang = v;
+  });
+  syncers.push(() => audioSel.sync(draft.audioLang));
+  playSec.append(sheetRow('Default audio lang', 'Seeds the player track menu every time a title loads.', audioSel.el));
+
+  /* ---- addons pane: the manifest form, never hardcoded ---- */
+  const addonSec = paneHead(pane('addons'), 'Addons Settings');
+  const manifest = ctx.source.getAddonManifest();
+  const current = ctx.addon.config || {};
+  const fields = {};
+  const fieldInputs = [];
+  for (const c of manifest.config) {
+    const field = document.createElement('div');
+    field.className = 'sc-field';
+    if (c.type === 'checkbox') {
+      const wrap = document.createElement('label');
+      wrap.className = 'sc-field__check';
+      const input = document.createElement('input');
+      input.type = 'checkbox';
+      input.checked = !!current[c.key];
+      const span = document.createElement('span');
+      span.className = 'sc-field__label';
+      span.textContent = c.label;
+      wrap.append(input, span);
+      field.append(wrap);
+      fields[c.key] = () => input.checked;
+      fieldInputs.push({ key: c.key, el: input, kind: 'check' });
+    } else {
+      const label = document.createElement('label');
+      label.className = 'sc-field__label';
+      label.textContent = c.label;
+      let input;
+      if (c.type === 'select') {
+        input = document.createElement('select');
+        input.className = 'sc-field__select';
+        for (const o of c.options) {
+          const opt = document.createElement('option');
+          opt.value = o.value;
+          opt.textContent = o.label;
+          if (current[c.key] === o.value) opt.selected = true;
+          input.append(opt);
+        }
+      } else {
+        input = document.createElement('input');
+        input.className = 'sc-field__input';
+        input.type = c.type === 'number' ? 'number' : 'text';
+        if (c.type === 'number') {
+          input.min = String(c.min);
+          input.max = String(c.max);
+        }
+        input.value = String(current[c.key] != null ? current[c.key] : c.default);
+      }
+      field.append(label, input);
+      fields[c.key] = () => (c.type === 'number' ? Number(input.value) : input.value);
+      fieldInputs.push({ key: c.key, el: input, kind: c.type });
+    }
+    if (c.hint) {
+      const hint = document.createElement('p');
+      hint.className = 'sc-field__hint';
+      hint.textContent = c.hint;
+      field.append(hint);
+    }
+    addonSec.append(field);
+  }
+  const collectAddon = () => {
+    const values = {};
+    for (const [key, get] of Object.entries(fields)) values[key] = get();
+    return values;
+  };
+  const syncAddon = (src) => {
+    for (const f of fieldInputs) {
+      const v = src[f.key];
+      if (f.kind === 'check') f.el.checked = !!v;
+      else f.el.value = String(v != null ? v : '');
+    }
+  };
+  syncers.push(() => syncAddon(snapAddon));
+  const addonSaveBtn = document.createElement('sc-button');
+  addonSaveBtn.setAttribute('label', 'Save config');
+  addonSaveBtn.addEventListener('sc-press', () => {
+    const next = normalizeConfig(manifest, collectAddon());
+    ctx.addon.setConfig(next);
+    snapAddon = { ...next };
+    const keys = Object.keys(next);
+    ctx.toast(
+      'Config saved',
+      `Keys present: ${keys.length ? keys.join(', ') : 'none'} - an unchecked checkbox is omitted, never stored as false.`,
+      'match',
+    );
+  });
+  const sourcesBtn = document.createElement('sc-button');
+  sourcesBtn.setAttribute('label', 'Manage sources');
+  sourcesBtn.setAttribute('variant', 'line');
+  sourcesBtn.addEventListener('sc-press', () => ctx.navigate('#/sources'));
+  const addonRow = document.createElement('div');
+  addonRow.className = 'sc-settings__row';
+  addonRow.append(addonSaveBtn, sourcesBtn);
+  addonSec.append(addonRow);
+
+  /* ---- account pane: profile switching ---- */
+  const acctSec = paneHead(pane('account'), 'Account');
   const who = document.createElement('p');
   who.className = 'sc-settings__note';
   who.textContent = ctx.profile
-    ? `Current profile: ${ctx.profile.name}${ctx.profile.kids ? ' (kids)' : ''}.`
+    ? `Current profile: ${ctx.profile.name}${ctx.profile.kids ? ' (kids)' : ''}. History belongs to a profile; switching clears the shelf.`
     : 'No profile selected - the gate will ask on Home.';
+  acctSec.append(who);
   const switchBtn = document.createElement('sc-button');
   switchBtn.setAttribute('label', 'Switch profile');
   switchBtn.setAttribute('variant', 'line');
@@ -66,8 +397,6 @@ export async function renderSettings(ctx) {
     try { localStorage.removeItem('scenix.profile'); } catch { /* private mode */ }
     ctx.navigate('#/home');
   });
-  /* Wave 9: the manage and add screens live behind these two links - the
-     profile card is where a household goes to edit a person, not to switch. */
   const manageBtn = document.createElement('sc-button');
   manageBtn.setAttribute('label', 'Manage profiles');
   manageBtn.setAttribute('variant', 'line');
@@ -76,17 +405,28 @@ export async function renderSettings(ctx) {
   addBtn.setAttribute('label', 'Add profile');
   addBtn.setAttribute('variant', 'line');
   addBtn.addEventListener('sc-press', () => ctx.navigate('#/add'));
-  const profileRow = document.createElement('div');
-  profileRow.className = 'sc-settings__row';
-  profileRow.append(who, switchBtn, manageBtn, addBtn);
-  profile.el.append(profileRow);
-  colA.append(profile.el);
+  const acctRow = document.createElement('div');
+  acctRow.className = 'sc-settings__row';
+  acctRow.append(switchBtn, manageBtn, addBtn);
+  acctSec.append(acctRow);
 
-  /* ---- theme packs ---- */
-  const themeSec = section(
-    'Theme pack',
-    'Packs repaint tokens only. Geometry is identical across all five - U3 holds by construction.',
-  );
+  /* ---- subtitles pane: one real preference ---- */
+  const subSec = paneHead(pane('subtitles'), 'Subtitles');
+  const subSel = sheetSelect(draft.subLang, [{ value: 'off', label: 'Off' }, ...LANGS], (v) => {
+    draft.subLang = v;
+  });
+  syncers.push(() => subSel.sync(draft.subLang));
+  subSec.append(sheetRow('Default subtitle lang', 'Seeds the player caption menu; Off waits for a manual pick.', subSel.el));
+
+  /* ---- about pane: version, theme packs, hub honesty ---- */
+  const aboutSec = paneHead(pane('about'), 'About');
+  const verLine = document.createElement('p');
+  verLine.className = 'sc-settings__note';
+  verLine.textContent =
+    'Scenix shell v2 - wave 13 build (0.13.0). Dual-mode source: hub-backed when the hub answers on this network, mock fixture otherwise. Hub-backed mode plays real copies in the player.';
+  aboutSec.append(verLine);
+
+  aboutSec.append(sheetHead('Theme pack', 'Packs repaint tokens only. Geometry is identical across all five - U3 holds by construction.'));
   const packs = await ctx.theme.list();
   for (const p of packs) {
     let dotBg = 'var(--surface3)';
@@ -119,7 +459,7 @@ export async function renderSettings(ctx) {
       const res = await ctx.theme.apply(p.id);
       if (res.ok) {
         ctx.currentPack = p.id;
-        for (const r of themeSec.el.querySelectorAll('.sc-theme-row')) {
+        for (const r of aboutSec.querySelectorAll('.sc-theme-row')) {
           r.dataset.active = r.dataset.pack === p.id ? '1' : '0';
         }
         ctx.toast('Theme applied', `${p.name} - tokens repainted, geometry unchanged.`, 'match');
@@ -127,222 +467,104 @@ export async function renderSettings(ctx) {
         ctx.toast('Pack refused', res.errors.join('; '), 'warn');
       }
     });
-    themeSec.el.append(row);
+    aboutSec.append(row);
   }
-  colA.append(themeSec.el);
 
-  /* ---- playback defaults (wave 8): the selects seed the player ---- */
-  const playSec = section(
-    'Playback',
-    "These defaults seed the player's selects every time a title re-seats. They live in this browser only.",
-  );
-  const LANGS = [
-    { value: 'en', label: 'English' },
-    { value: 'hi', label: 'Hindi' },
-  ];
-  function prefRow(labelText, current, options, onPick) {
-    const row = document.createElement('div');
-    row.className = 'sc-settings__row';
-    const label = document.createElement('span');
-    label.className = 'sc-field__label';
-    label.textContent = labelText;
-    const sel = document.createElement('select');
-    sel.className = 'sc-field__select';
-    for (const o of options) {
-      const opt = document.createElement('option');
-      opt.value = o.value;
-      opt.textContent = o.label;
-      if (current === o.value) opt.selected = true;
-      sel.append(opt);
-    }
-    sel.addEventListener('change', () => onPick(sel.value));
-    row.append(label, sel);
-    return row;
-  }
-  playSec.el.append(prefRow('Default audio lang', ctx.prefs.audioLang, LANGS, (v) => {
-    ctx.savePrefs({ audioLang: v });
-    ctx.toast('Preference saved', `Default audio: ${LANGS.find((l) => l.value === v).label}.`, 'match');
-  }));
-  playSec.el.append(prefRow('Default subtitle lang', ctx.prefs.subLang, [{ value: 'off', label: 'Off' }, ...LANGS], (v) => {
-    ctx.savePrefs({ subLang: v });
-    ctx.toast('Preference saved', `Default subtitles: ${v === 'off' ? 'Off' : LANGS.find((l) => l.value === v).label}.`, 'match');
-  }));
-  /* autoplay-next rides the chip: the design kit's own note says chips carry
-     settings toggles where a checkbox would be too heavy. */
-  const autoRow = document.createElement('div');
-  autoRow.className = 'sc-settings__row';
-  const autoChip = document.createElement('sc-chip');
-  autoChip.setAttribute('label', 'Autoplay next episode');
-  autoChip.setAttribute('value', 'autoplay-next');
-  if (ctx.prefs.autoplayNext) autoChip.setAttribute('pressed', '');
-  autoChip.addEventListener('sc-toggle', (e) => {
-    ctx.savePrefs({ autoplayNext: e.detail.pressed });
-    ctx.toast(
-      'Preference saved',
-      e.detail.pressed
-        ? 'Autoplay-next on - the player re-seats the next episode at the end.'
-        : 'Autoplay-next off - the player holds at the end.',
-      'match',
-    );
-  });
-  autoRow.append(autoChip);
-  playSec.el.append(autoRow);
-  colA.append(playSec.el);
-
-  /* ---- hub ---- */
-  const status = ctx.hub.status();
-  const hubSec = section(
-    'Hub',
-    status.present ? 'Hub reachable - benefits are on.' : `${status.badge} ${status.note || ''}`.trim(),
-  );
-  const hubRow = document.createElement('div');
-  hubRow.className = 'sc-settings__row';
-  const reprobe = document.createElement('sc-button');
-  reprobe.setAttribute('label', 'Probe again');
-  reprobe.setAttribute('variant', 'line');
-  reprobe.addEventListener('sc-press', async () => {
-    const st = await ctx.hub.probe();
-    hubSec.note.textContent = st.present
-      ? 'Hub reachable - benefits are on.'
-      : `${st.badge} ${st.note || ''}`.trim();
-    if (modeLineEl) modeLineEl.textContent = st.present ? MODE_LINE_HUB : MODE_LINE_MOCK;
-    /* probe() announces on sc-hub-status itself - the badge and shelf follow
-       without this screen repeating the broadcast. */
-    ctx.toast('Hub probe done', st.present ? 'The hub answered.' : st.badge, st.present ? 'match' : 'neutral');
-  });
-  hubRow.append(reprobe);
-  hubSec.el.append(hubRow);
-  colB.append(hubSec.el);
-
-  /* ---- addon config (rendered from the manifest, never hardcoded) ---- */
-  const manifest = ctx.source.getAddonManifest();
-  const addonSec = section(manifest.name, manifest.description);
-  const current = ctx.addon.config;
-  const fields = {};
-  for (const c of manifest.config) {
-    const field = document.createElement('div');
-    field.className = 'sc-field';
-    if (c.type === 'checkbox') {
-      const wrap = document.createElement('label');
-      wrap.className = 'sc-field__check';
-      const input = document.createElement('input');
-      input.type = 'checkbox';
-      input.checked = !!current[c.key];
-      const span = document.createElement('span');
-      span.className = 'sc-field__label';
-      span.textContent = c.label;
-      wrap.append(input, span);
-      field.append(wrap);
-      fields[c.key] = () => input.checked;
-    } else {
-      const label = document.createElement('label');
-      label.className = 'sc-field__label';
-      label.textContent = c.label;
-      let input;
-      if (c.type === 'select') {
-        input = document.createElement('select');
-        input.className = 'sc-field__select';
-        for (const o of c.options) {
-          const opt = document.createElement('option');
-          opt.value = o.value;
-          opt.textContent = o.label;
-          if (current[c.key] === o.value) opt.selected = true;
-          input.append(opt);
-        }
-      } else {
-        input = document.createElement('input');
-        input.className = 'sc-field__input';
-        input.type = c.type === 'number' ? 'number' : 'text';
-        if (c.type === 'number') {
-          input.min = String(c.min);
-          input.max = String(c.max);
-        }
-        input.value = String(current[c.key] != null ? current[c.key] : c.default);
-      }
-      field.append(label, input);
-      fields[c.key] = () => (c.type === 'number' ? Number(input.value) : input.value);
-    }
-    if (c.hint) {
-      const hint = document.createElement('p');
-      hint.className = 'sc-field__hint';
-      hint.textContent = c.hint;
-      field.append(hint);
-    }
-    addonSec.el.append(field);
-  }
-  const saveRow = document.createElement('div');
-  saveRow.className = 'sc-settings__row';
-  const save = document.createElement('sc-button');
-  save.setAttribute('label', 'Save config');
-  save.addEventListener('sc-press', () => {
-    const values = {};
-    for (const [key, get] of Object.entries(fields)) values[key] = get();
-    const next = normalizeConfig(manifest, values);
-    ctx.addon.setConfig(next);
-    const keys = Object.keys(next);
-    ctx.toast(
-      'Config saved',
-      `Keys present: ${keys.length ? keys.join(', ') : 'none'} - an unchecked checkbox is omitted, never stored as false.`,
-      'match',
-    );
-  });
-  saveRow.append(save);
-  /* Wave 9: the shelf itself - installed list, directory, discover and the
-     URL add - lives on its own screen; this card links into it. */
-  const sourcesBtn = document.createElement('sc-button');
-  sourcesBtn.setAttribute('label', 'Manage sources');
-  sourcesBtn.setAttribute('variant', 'line');
-  sourcesBtn.addEventListener('sc-press', () => ctx.navigate('#/sources'));
-  const sourcesRow = document.createElement('div');
-  sourcesRow.className = 'sc-settings__row';
-  sourcesRow.append(sourcesBtn);
-  addonSec.el.append(saveRow, sourcesRow);
-  colB.append(addonSec.el);
-
-  /* ---- storage (wave 8): the mock cache clear ---- */
-  const storageSec = section(
-    'Storage',
-    'The mock cache holds no files - clearing it resets the mock progress facts, so the continue shelf and resume points come back empty.',
-  );
-  const clearBtn = document.createElement('sc-button');
-  clearBtn.setAttribute('label', 'Clear cache');
-  clearBtn.setAttribute('variant', 'line');
-  clearBtn.addEventListener('sc-press', () => {
-    ctx.source.clearCache();
-    ctx.toast('Cache cleared', 'Mock progress reset - continue shelf and resume points are empty.', 'match');
-  });
-  storageSec.el.append(clearBtn);
-  colB.append(storageSec.el);
-
-  /* ---- about: one honest version line ---- */
-  const aboutSec = section('About', null);
-  const verLine = document.createElement('p');
-  verLine.className = 'sc-settings__note';
-  verLine.textContent =
-    'Scenix shell v2 - wave 13 build (0.13.0). Dual-mode source: hub-backed when the hub answers on this network, mock fixture otherwise. Hub-backed mode plays real copies in the player.';
-  aboutSec.el.append(verLine);
-  colB.append(aboutSec.el);
-
-  /* ---- diagnostics ---- */
+  aboutSec.append(sheetHead('Diagnostics', 'Facts come from the mock fixture, or from the hub on this network when it answers.'));
   const names = ctx.registry.list().map((e) => `${e.name} (${e.slot.join('+')})`).join(', ');
-  const diagSec = section(
-    'Diagnostics',
-    'Facts come from the mock fixture, or from the hub on this network when it answers - the mode line below says which is live right now.',
-  );
-  const diagRow = document.createElement('p');
-  diagRow.className = 'sc-settings__note';
-  diagRow.textContent = `Registered: ${names}.`;
+  const diagNames = document.createElement('p');
+  diagNames.className = 'sc-settings__note';
+  diagNames.textContent = `Registered: ${names}.`;
   const modeLine = document.createElement('p');
   modeLine.className = 'sc-settings__note';
   modeLine.textContent = 'Probing the hub for the live mode...';
-  modeLineEl = modeLine;
-  diagSec.el.append(diagRow, modeLine);
+  aboutSec.append(diagNames, modeLine);
   ctx.hub.probe().then((st) => {
     modeLine.textContent = st.present ? MODE_LINE_HUB : MODE_LINE_MOCK;
   });
-  colB.append(diagSec.el);
+  const probeBtn = document.createElement('sc-button');
+  probeBtn.setAttribute('label', 'Probe again');
+  probeBtn.setAttribute('variant', 'line');
+  probeBtn.addEventListener('sc-press', async () => {
+    const st = await ctx.hub.probe();
+    modeLine.textContent = st.present ? MODE_LINE_HUB : MODE_LINE_MOCK;
+    ctx.toast('Hub probe done', st.present ? 'The hub answered.' : st.badge, st.present ? 'match' : 'neutral');
+  });
+  const probeRow = document.createElement('div');
+  probeRow.className = 'sc-settings__row';
+  probeRow.append(probeBtn);
+  aboutSec.append(probeRow);
 
-  root.append(colA, colB);
+  /* ---- footer: sheet L485-488, the commit point for the whole draft ---- */
+  const foot = document.createElement('div');
+  foot.className = 'sc-settings__foot';
+  const saveBtn = document.createElement('button');
+  saveBtn.type = 'button';
+  saveBtn.className = 'sc-settings__save';
+  saveBtn.textContent = 'Save Changes';
+  const discardBtn = document.createElement('button');
+  discardBtn.type = 'button';
+  discardBtn.className = 'sc-settings__discard';
+  discardBtn.textContent = 'Discard';
+  foot.append(saveBtn, discardBtn);
+  body.append(foot);
+
+  saveBtn.addEventListener('click', () => {
+    ctx.savePrefs({
+      hwAccel: draft.hwAccel,
+      torrentProfile: draft.torrentProfile,
+      cacheGb: draft.cacheGb,
+      communityAddons: draft.communityAddons,
+      autoplayNext: draft.autoplayNext,
+      audioLang: draft.audioLang,
+      subLang: draft.subLang,
+    });
+    const next = normalizeConfig(manifest, collectAddon());
+    ctx.addon.setConfig(next);
+    snapAddon = { ...next };
+    resnap();
+    const changed = Object.keys(draft).filter((k) => JSON.stringify(draft[k]) !== JSON.stringify(snapPrefs[k]));
+    ctx.toast(
+      'Settings saved',
+      changed.length ? `Changed: ${changed.join(', ')}.` : 'Nothing moved since the last save.',
+      'match',
+    );
+  });
+  discardBtn.addEventListener('click', () => {
+    Object.assign(draft, snapPrefs);
+    syncAddon(snapAddon);
+    paintAll();
+    ctx.toast('Changes discarded', 'Controls restored to the last saved state.', 'neutral');
+  });
+
+  /* ---- pane switching: sheet shows Streaming active on arrival ---- */
+  const stopBtns = [];
+  function show(id) {
+    for (const b of stopBtns) {
+      const on = b.dataset.stop === id;
+      b.classList.toggle('is-active', on);
+      if (on) b.setAttribute('aria-current', 'page');
+      else b.removeAttribute('aria-current');
+    }
+    for (const [pid, sec] of Object.entries(panes)) sec.classList.toggle('is-on', pid === id);
+  }
+  for (const s of STOPS) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'sc-settings__stop';
+    b.dataset.stop = s.id;
+    b.append(icon(s.glyph, 20));
+    const label = document.createElement('span');
+    label.textContent = s.label;
+    b.append(label);
+    b.addEventListener('click', () => show(s.id));
+    nav.append(b);
+    stopBtns.push(b);
+  }
+
+  root.append(side, body);
+  paintAll();
+  show(STOPS[0].id);
   return root;
 }
 

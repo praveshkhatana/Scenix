@@ -1863,47 +1863,228 @@ body:has(.sc-detail) .sc-nav { display: none; }
 .sc-empty__note { margin: 0; font-size: var(--t-meta); color: var(--ink3); max-width: var(--panel-w); }
 
 /* ---- settings ---- */
-/* Two deliberate columns: identity and theme on the left, operations and
-   diagnostics on the right. One column of cards beside dead space is not a
-   layout; the phone pass collapses back to a single column. */
+/* r167 rebase onto sheet 04 (design html L386-500): a sticky left sidebar
+   (w-72 surface panel, border-r white/5, p-10) beside one scrolling pane
+   column (p-16, h2 30 bold, rows stacked with label-left control-right
+   pairs). TOMBSTONES from the pre-rebase build: the two-column centered card
+   grid (.sc-settings grid + margin-inline), the __col strands and the boxed
+   __section cards are gone - panes are flat stacks on the stage now, and the
+   title-row mark lockup died with them because the sidebar owns the heading. */
 .sc-settings {
-  max-width: var(--settings-w);
-  /* The width is a decision, not an accident: the grid centers in the well
-     so 1440 does not leave the shelf hugging the left edge (lead nit). */
-  margin-inline: auto;
-  display: grid;
-  grid-template-columns: minmax(0, 1.08fr) minmax(0, .92fr);
-  gap: var(--row-gap) var(--gap);
-  align-items: start;
-}
-
-.sc-settings__title { grid-column: 1 / -1; margin: 0; font-size: var(--t-h3); font-weight: 700; }
-
-.sc-settings__col {
   display: flex;
-  flex-direction: column;
-  gap: var(--row-gap);
-  min-width: 0;
+  align-items: stretch;
+  min-height: 100%;
 }
 
-.sc-settings__section {
+/* Sidebar metrics are component literals off sheet L394-421: w-72 = 288,
+   p-10 = 40, h1 24 bold over mb-12 = 48, nav space-y-4 = 16, item py-2 with
+   gap-4 and a 20px glyph. Sticky inside the .sc-main scroller so the pane
+   column scrolls beneath it the way the sheet's fixed frame implies. */
+.sc-settings__side {
+  position: sticky;
+  top: 0;
+  align-self: flex-start;
+  flex: none;
+  width: calc(288px * var(--s));
+  min-height: 100%;
+  box-sizing: border-box;
+  padding: calc(40px * var(--s));
   background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: var(--r-panel);
-  padding: var(--panel-pad);
+  border-right: 1px solid rgba(255, 255, 255, 0.05);
   display: flex;
   flex-direction: column;
-  gap: var(--gap);
 }
+
+.sc-settings__title {
+  margin: 0 0 calc(48px * var(--s));
+  font-size: calc(24px * var(--s));
+  font-weight: 700;
+  color: var(--ink1);
+}
+
+.sc-settings__nav { display: flex; flex-direction: column; gap: calc(16px * var(--s)); }
+
+.sc-settings__stop {
+  display: flex;
+  align-items: center;
+  gap: calc(16px * var(--s));
+  padding: calc(8px * var(--s)) 0;
+  background: none;
+  border: 0;
+  cursor: pointer;
+  font-family: inherit;
+  font-size: calc(15px * var(--s));
+  font-weight: 500;
+  color: var(--ink3);
+  text-align: left;
+  transition: color 120ms ease;
+}
+
+.sc-settings__stop svg { flex: none; }
+.sc-settings__stop:hover { color: var(--ink2); }
+.sc-settings__stop.is-active { color: var(--brand); font-weight: 600; }
+
+/* Sheet L425-428: one content column at p-16 = 64; panes toggle inside it
+   and space-y-12 means 48 between every block of the active pane. */
+.sc-settings__body { flex: 1; min-width: 0; padding: calc(64px * var(--s)); }
+.sc-settings__pane { display: none; min-width: 0; max-width: 100%; }
+.sc-settings__pane.is-on { display: flex; flex-direction: column; }
+.sc-settings__pane.is-on > * + * { margin-top: calc(48px * var(--s)); }
+.sc-settings__pane.is-on > .sc-field + .sc-field { margin-top: calc(24px * var(--s)); }
+.sc-settings__pane.is-on > .sc-theme-row + .sc-theme-row { margin-top: calc(12px * var(--s)); }
 
 .sc-settings__head {
   margin: 0;
-  font-size: var(--t-panel-title);
+  font-size: calc(30px * var(--s));
   font-weight: 700;
   color: var(--ink1);
 }
 
 .sc-settings__note { margin: 0; font-size: var(--t-panel-note); color: var(--ink3); }
+
+/* Sheet L430-438 row dialect: copy left (h3 18 semibold over white/40 sub),
+   control right; selects take w-48 and the sheet's focus border. */
+.sc-set-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: calc(24px * var(--s));
+}
+
+.sc-set-row__copy { min-width: 0; }
+
+.sc-set-row__title { margin: 0; font-size: calc(18px * var(--s)); font-weight: 600; color: var(--ink1); }
+
+.sc-set-row__sub { margin: calc(4px * var(--s)) 0 0; font-size: var(--t-panel-note); color: var(--ink3); }
+
+.sc-set-select {
+  flex: none;
+  width: calc(192px * var(--s));
+  background: var(--surface2);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: var(--r-field);
+  padding: calc(8px * var(--s)) calc(16px * var(--s));
+  font-size: var(--t-field);
+  font-family: inherit;
+}
+
+.sc-set-select:focus { border-color: var(--brand); outline: none; }
+
+/* Sheet L435-437 / L453-455 toggle: w-14 h-8 pill, w-6 knob on a 4px inset;
+   on = brand track + white knob parked right, off = white/10 track + white/20
+   knob parked left. role=switch keeps keyboard semantics honest. */
+.sc-toggle {
+  flex: none;
+  display: flex;
+  align-items: center;
+  width: calc(56px * var(--s));
+  height: calc(32px * var(--s));
+  padding: calc(4px * var(--s));
+  border: 0;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.1);
+  cursor: pointer;
+  transition: background 140ms ease;
+}
+
+.sc-toggle__knob {
+  width: calc(24px * var(--s));
+  height: calc(24px * var(--s));
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.2);
+  transform: translateX(0);
+  transition: transform 140ms ease, background 140ms ease;
+}
+
+.sc-toggle[aria-checked='true'] { background: var(--brand); }
+
+.sc-toggle[aria-checked='true'] .sc-toggle__knob {
+  background: #fff;
+  transform: translateX(calc(24px * var(--s)));
+}
+
+/* Sheet L461-486 cache block: head row with a violet value, h-2 track with a
+   filled lead-in, scale labels under. Solid brand fill rather than the sheet
+   gradient: one accent hue per control beats a second gradient vocabulary on
+   this screen. The pref stores; the mock cache does not evict yet (labelled
+   honestly in the pane copy). */
+.sc-set-cache { display: flex; flex-direction: column; gap: calc(12px * var(--s)); max-width: calc(760px * var(--s)); }
+
+.sc-set-cache__head { display: flex; align-items: flex-end; justify-content: space-between; gap: calc(16px * var(--s)); }
+
+.sc-set-cache__value { font-size: var(--t-panel-note); font-weight: 700; color: var(--brand); white-space: nowrap; }
+
+.sc-set-cache__range {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: calc(8px * var(--s));
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--brand) 0 var(--fill, 33%), rgba(255, 255, 255, 0.05) var(--fill, 33%) 100%);
+  outline: none;
+  cursor: pointer;
+}
+
+.sc-set-cache__range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: calc(16px * var(--s));
+  height: calc(16px * var(--s));
+  border: 0;
+  border-radius: 999px;
+  background: #fff;
+}
+
+.sc-set-cache__range::-moz-range-thumb {
+  width: calc(16px * var(--s));
+  height: calc(16px * var(--s));
+  border: 0;
+  border-radius: 999px;
+  background: #fff;
+}
+
+.sc-set-cache__scale {
+  display: flex;
+  justify-content: space-between;
+  font-size: calc(12px * var(--s));
+  color: rgba(255, 255, 255, 0.2);
+}
+
+/* Sheet L485-488: the commit row - mt-20 pt-10 over a white/5 hairline, a
+   gradient Save pill and a ghost Discard that brightens on hover. */
+.sc-settings__foot {
+  margin-top: calc(80px * var(--s));
+  padding-top: calc(40px * var(--s));
+  border-top: 1px solid rgba(255, 255, 255, 0.05);
+  display: flex;
+  gap: calc(16px * var(--s));
+}
+.sc-settings__save {
+  background: var(--grad-brand);
+  color: #fff;
+  border: 0;
+  cursor: pointer;
+  font-family: inherit;
+  font-weight: 700;
+  font-size: calc(15px * var(--s));
+  padding: calc(12px * var(--s)) calc(32px * var(--s));
+  border-radius: 999px;
+}
+.sc-settings__save:hover { filter: brightness(1.08); }
+.sc-settings__discard {
+  background: none;
+  border: 0;
+  cursor: pointer;
+  font-family: inherit;
+  font-weight: 700;
+  font-size: calc(15px * var(--s));
+  color: rgba(255, 255, 255, 0.4);
+  padding: calc(12px * var(--s)) calc(32px * var(--s));
+  border-radius: 999px;
+  transition: color 120ms ease;
+}
+.sc-settings__discard:hover { color: #fff; }
 
 .sc-theme-row {
   display: flex;
@@ -1991,8 +2172,25 @@ body:has(.sc-detail) .sc-nav { display: none; }
   .sc-player__card { top: 24%; }
   /* the gate asks one question; it does not shout it in billboard type */
   .sc-gate__title { font-size: var(--t-h3); }
-  /* one column: a phone stacks, it never shrinks into two strands */
-  .sc-settings { grid-template-columns: 1fr; }
+  /* r167: the settings sidebar becomes a horizontal scroll strip above the
+     pane - insurance-level phone shape until the mobile round gives settings
+     its real treatment. The old single-column grid collapse died with the
+     pre-rebase card layout. */
+  .sc-settings { flex-direction: column; }
+  .sc-settings__side {
+    position: static;
+    width: 100%;
+    min-height: 0;
+    padding: calc(20px * var(--s)) calc(24px * var(--s));
+    border-right: 0;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+  }
+  .sc-settings__title { margin-bottom: calc(18px * var(--s)); font-size: var(--t-h3); }
+  .sc-settings__nav { flex-direction: row; overflow-x: auto; gap: calc(18px * var(--s)); }
+  .sc-settings__stop { white-space: nowrap; padding: calc(6px * var(--s)) 0; }
+  .sc-settings__body { padding: calc(28px * var(--s)) calc(24px * var(--s)); }
+  .sc-set-row { flex-wrap: wrap; }
+  .sc-set-cache { max-width: 100%; }
 }
 
 /* ==========================================================================

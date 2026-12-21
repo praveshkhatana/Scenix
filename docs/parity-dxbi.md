@@ -275,3 +275,51 @@ presentation layer gets rebuilt from scratch against dxbi source, section first.
   flips copy on both home and detail, so hash deltas alone never prove
   layout; summary-era claims proved stale again this round, every edit region
   re-read from disk first.
+
+- screen 04 (sheet 04 settings, design html L386-500): DONE r168 - REVERSED to
+  sheet-literal after owner ruling "har screen ka showcase exactly ese chaiye":
+  my r167 seven-stop honesty mapping (Playback/Storage/Hub/etc.) is dead; the
+  sidebar is now the sheet's six stops verbatim - Streaming (tower glyph,
+  ACTIVE on arrival), Player (play-circle), Addons (puzzle), Account (user),
+  Subtitles (text-aa), About (info) - idle text-white/40, active #7B5BF5
+  semibold, 20px glyphs, w-72 sticky surface panel, p-40. Streaming pane is
+  word-for-word L426-483: "Streaming Settings" h2, Hardware Acceleration toggle
+  ON ("Uses your GPU for faster video decoding."), Torrent Profile select
+  (Ultra Fast / Fast (Default) selected / Soft), Cache Size block with violet
+  "10 GB" value and SPACED scale labels (No Cache / 5 GB / 10 GB / Infinite),
+  Community Addons toggle OFF; then the L485-488 footer mt-20 pt-10 border-t
+  with gradient Save Changes pill + ghost Discard, restored and made REAL via
+  a draft object: controls mutate the draft, Save commits prefs plus the addon
+  manifest form through normalizeConfig/setConfig, Discard restores the mount
+  snapshot; eval proof true->false then discard->true. Real features that had
+  no sheet stop were remapped INTO the six: autoplay + audio lang under
+  Player, the manifest config form + Manage sources under Addons, profile
+  switch/manage/add under Account, subtitle lang under Subtitles, and under
+  About the wave-13 version line, the five theme packs with token dots, the
+  registered-addons names line, the hub mode line and Probe again. LOUD
+  additions beyond the sheet (owner-visible deviations): a fifth Streaming row
+  "Mock cache / Clear cache" because the clear-cache action lost its home when
+  Storage stopped being a stop; the cache sub-line extends the sheet sentence
+  with "Stored, not yet enforced." (mock never evicts); the cache track is a
+  live range input whose --fill paints 66% at 10 GB while the sheet's
+  decorative div shows w-1/3 - silhouette kept, motion added. Rhythm corrected
+  to the sheet space-y-12 = 48 between every pane block (r167's 24px base
+  deleted), with 24/12 exceptions for form fields and theme rows so those
+  stacks stay dense. Structure: new .sc-settings__body flex column owns the
+  p-64 padding and holds panes + footer (padding moved off __pane), phone
+  <=760 restacks to a horizontal scrolling nav strip (nav scrollWidth 503 vs
+  330 visible) with body padding 28/24, and the cache value got nowrap after
+  the phone shot showed "10 GB" wrapping. icons.js: tower / playCircle /
+  textAa added, palette / hub / storage removed and tombstoned in the file
+  comment. FRAME CHROME deliberately NOT cloned app-wide: the sheet's rounded
+  device border is a window mock, not an app surface - offered to owner.
+  Pending honest notes: hwAccel / torrentProfile / communityAddons now persist
+  to prefs but no shell consumer reads them yet; phone parity is insurance
+  level until the mobile reconciliation round; --settings-w remains an orphan
+  token since r167 (discuss before delete). Process notes: app.js imports
+  renderSettings as a NAMED export - a default-only rewrite dies with a page
+  exception and blank panes, caught here; the settings route scrolls on
+  document.scrollingElement, not .sc-main, so scroll asserts must target it;
+  sheetToggle needed an immediate aria repaint inside its click handler or the
+  draft flip stayed invisible until paintAll. Evidence:
+  r168-settings-desk-stream/streamfoot/player/about.png and the phone pair.
