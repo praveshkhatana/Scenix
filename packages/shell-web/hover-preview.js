@@ -22,8 +22,10 @@
 
    Activation rides the existing delegated path: the panel's buttons re-dispatch
    "sc-play" / "sc-activate" ON the card node, so app.js routing and the focal
-   morph stay the single owners of what activation means.
-   ========================================================================== */
+    morph stay the single owners of what activation means.
+    ========================================================================== */
+
+import { buildRatingChip } from '../design-kit/components/rating-chip.js';
 
 const DWELL_MS = 360;
 const EDGE = 12; /* viewport margin for the clamped placement */
@@ -116,13 +118,14 @@ export function initHoverPreview() {
     parts.matchSpan.textContent = typeof pct === 'number' && pct > 0 ? `${Math.round(pct)}% match` : '';
     parts.matchSpan.hidden = !parts.matchSpan.textContent;
 
+    /* r179: chip semantics live in one owner (rating-chip.js); the panel used
+       to stamp its own IMDb tick and mislabelled cert classes. */
     const score = card.rating;
-    parts.ratingSpan.textContent = '';
     parts.ratingSpan.hidden = !score;
     if (score) {
-      const tick = document.createElement('i');
-      tick.textContent = 'IMDb';
-      parts.ratingSpan.append(tick, document.createTextNode(` ${score}`));
+      const { kind, nodes } = buildRatingChip(score);
+      parts.ratingSpan.className = 'sc-hpreview__rating' + (kind === 'cert' ? ' sc-rating-cert' : '');
+      parts.ratingSpan.replaceChildren(...nodes);
     }
 
     const nowText = card.now;

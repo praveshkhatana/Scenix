@@ -360,6 +360,23 @@ sc-card:active .sc-card__art { scale: 0.97; }
   color: #000000;
   line-height: 1;
 }
+
+/* r179: cert-class chips share one recipe across both hosts (card badge and
+   hover-preview fact row): a bordered tag carrying no IMDb claim. Geometry
+   is shared here; ink and border follow each host's own surface. */
+.sc-rating-tag {
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  line-height: 1;
+  padding: calc(0.14rem * var(--s)) calc(0.3rem * var(--s));
+  border: calc(1px * var(--s)) solid currentColor;
+  border-radius: calc(3px * var(--s));
+  opacity: 0.92;
+}
+.sc-card__badge .sc-rating-tag { color: #ffffff; border-color: rgba(255, 255, 255, .55); }
+.sc-hpreview__rating .sc-rating-tag { color: var(--ink1); border-color: var(--mat-border); }
+/* No tick present, so the badge plate regains symmetric padding. */
+.sc-card__badge.sc-rating-cert { padding-left: calc(0.4rem * var(--s)); }
 .sc-hpreview__actions {
   display: flex;
   gap: calc(8px * var(--s));

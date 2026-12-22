@@ -623,6 +623,18 @@ const root = document.getElementById('sc-root');
 
   await renderRoute();
 
+  /* r179: the parse-time splash closes now that the first themed route sits
+     in the DOM. One honest fade through WAAPI; reduced motion skips straight
+     to gone (motion.js owns that flag, so nothing duplicates the decision). */
+  const bootSplash = document.getElementById('sc-boot');
+  if (bootSplash) {
+    if (motion.reducedMotion()) bootSplash.remove();
+    else {
+      const fade = bootSplash.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 240, fill: 'forwards' });
+      fade.onfinish = () => bootSplash.remove();
+    }
+  }
+
   /* Proof-eval handle: webshot eval steps reach the container and the motion
      module through this one object. It is the only window surface we expose. */
   window.__scenix = { ctx, motion, registry, theme, hub, addon };

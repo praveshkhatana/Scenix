@@ -17,6 +17,13 @@
   <link rel="stylesheet" href="shell.css">
 </head>
 <body>
+  <!-- r179: static boot splash painted at parse time, so the first frame is a
+       deliberate brand plate instead of an empty page while the module graph
+       and theme pack load. app.js retires it once the first route paints. -->
+  <div id="sc-boot" class="sc-boot" aria-hidden="true">
+    <span class="sc-boot__word">SCENIX</span>
+    <span class="sc-boot__hint">Preparing your shelf</span>
+  </div>
   <div id="sc-root"></div>
   <!-- Persistent layer the focal morph moves captured nodes through; it never
        holds content of its own, so route changes cannot orphan a node here. -->

@@ -3810,3 +3810,26 @@ sc-rail:focus-within { --sc-row-hot: 1; }
   .sc-footer { padding: calc(32px * var(--s)) var(--gutter) calc(28px * var(--s)); }
   .sc-footer__links { gap: calc(8px * var(--s)) calc(18px * var(--s)); }
 }
+
+/* ---- r179: static boot splash - parse-time paint, retired by app.js ---- */
+.sc-boot {
+  position: fixed;
+  inset: 0;
+  z-index: 500;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: calc(14px * var(--s));
+  background: var(--bg);
+}
+.sc-boot__word {
+  font-weight: 800;
+  letter-spacing: 0.32em;
+  font-size: calc(22px * var(--s));
+  color: var(--ink1);
+}
+.sc-boot__hint {
+  font-size: var(--t-meta);
+  color: var(--ink3);
+}

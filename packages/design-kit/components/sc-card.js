@@ -10,7 +10,9 @@
    posterSpec: { hueA, hueB, title } - deterministic gradient stage-lighting
    art, no external images. The lift lives on the child .sc-card__art (see
    components.css); this element stays put under the pointer.
-   ========================================================================== */
+    ========================================================================== */
+
+import { buildRatingChip } from './rating-chip.js';
 
 export class ScCard extends HTMLElement {
   static get observedAttributes() {
@@ -101,7 +103,8 @@ export class ScCard extends HTMLElement {
     return this.getAttribute('now');
   }
 
-  /** Score chip text (dxbi .dx-badge), e.g. "8.4". Null hides the badge. */
+  /** Rating chip text (dxbi .dx-badge): a numeric score or a cert class;
+      rating-chip.js decides which face it wears. Null hides the badge. */
   set rating(v) {
     this._ratingText = v == null || v === '' ? null : String(v);
     this._render();
@@ -138,9 +141,8 @@ export class ScCard extends HTMLElement {
     const badge = document.createElement('span');
     badge.className = 'sc-card__badge';
     badge.hidden = true;
-    const badgeTick = document.createElement('i');
-    badgeTick.textContent = 'IMDb';
-    badge.append(badgeTick);
+    /* r179: chip content arrives from rating-chip.js inside _render; the
+       plate starts empty and hidden until a rating fact exists. */
     const bar = document.createElement('div');
     bar.className = 'sc-card__progress';
     bar.hidden = true;
@@ -227,7 +229,9 @@ export class ScCard extends HTMLElement {
     const ratingText = this._ratingText;
     this._badge.hidden = ratingText == null;
     if (ratingText != null) {
-      this._badge.replaceChildren(this._badge.firstChild, document.createTextNode(ratingText));
+      const { kind, nodes } = buildRatingChip(ratingText);
+      this._badge.className = 'sc-card__badge' + (kind === 'cert' ? ' sc-rating-cert' : '');
+      this._badge.replaceChildren(...nodes);
     }
 
     const rank = this.rank;

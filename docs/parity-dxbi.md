@@ -737,4 +737,55 @@ imports and calls it once beside the delegated sc-activate/sc-play listeners.
   rather than hiding it; data fix belongs to the hub source, backlog.
 - Files: packages/shell-web/hover-preview.js (new), packages/shell-web/app.js
   (import + one init call), packages/design-kit/components.css (paint block),
-  docs/parity-dxbi.md.
+  docs/parity-dxbi.md.## r179 - boot splash never-blank first frame; rating chip gets ONE owner (cert vs score)
+
+Two root fixes landed together under one theme: the first frame must look deliberate,
+and every chip must claim only what it knows.
+
+### Fix 1 - static boot splash (blank-first-paint closed)
+- Cause traced in app.js bootstrap: `#sc-root` stayed empty until the whole module
+  graph plus `theme.apply(DEFAULT_PACK)` finished, so a cold real-network visitor saw
+  a bare page before the gate. The delay was never getProfiles (that is a synchronous
+  map in mock-source.js L681) - it was everything-before-first-render.
+- Fix: `packages/shell-web/index.html` now carries a parse-time plate (`#sc-boot`,
+  SCENIX wordmark + "Preparing your shelf"), styled once in shell.css (`.sc-boot`,
+  fixed inset 0, z 500, `var(--bg)`). app.js retires it right after `await renderRoute()`
+  with one WAAPI 240 ms fade; `motion.reducedMotion()` (the existing owner of that
+  flag) skips straight to removal. No timers, no second opinion about reduced motion.
+- Honesty about evidence: warm local boots finish before the first webshot step can
+  observe the plate (run A/D evals show splash coexisting with a painted root, and
+  `{splashGone:true}` post-boot in runs B and D - no lingering overlay over toasts or
+  morph layer). The guaranteed window is the cold one: parse-time markup cannot be
+  missed regardless of how long modules take.
+
+### Fix 2 - rating chip semantics owned once (rating-chip.js)
+- Discovery: fixture ratings are not scores at all. `mock-source.js` item() call sites
+  pass `'UA'`, `'U'`, `'A'` - Indian certification classes. Both consumers (sc-card
+  badge, r178 hover-preview fact row) stamped a yellow IMDb tick on every string, so
+  cert titles read as if IMDb had voted on them ("IMDb UA" chips in r178 proofs).
+- New owner: `packages/design-kit/components/rating-chip.js` exports `ratingKind()`
+  (score regex / cert set incl. U, UA, A, S, UACP7+, U/A13+ variants / anything else
+  earns no claim) and `buildRatingChip()` returning nodes. sc-card `_render` and
+  hover-preview fill() both defer; cert face paints a bordered `.sc-rating-tag`
+  (components.css, geometry shared, ink follows each host surface), score face keeps
+  the yellow tick. Unknown strings render plain - no invented authority.
+- Fixtures untouched: the data was intentional; the display was lying.
+
+### Verification (webshot, proof URL unchanged)
+- Run B desktop: all six visible badges `{txt:'UA'|'A', cls:'sc-card__badge sc-rating-cert'}`;
+  dwell-opened panel reports `{open:true, ratingCls:'sc-hpreview__rating sc-rating-cert',
+  ratingTxt:'UA', hasTag:true, imdbTick:false}`; `{splashGone:true}`. Pixels: r179-b.
+- Run C phone 390x844 touch: same cert classes on badges; hero + captions spaced
+  correctly. Pixels: r179-c.
+- Run D: `{splash:true}` with root painted at step start, `{splashGone:true, gateSeen:true}`
+  after boot. Run E settled a false alarm: `posterSpec.title` carries its spaces verbatim
+  ("The Great Grand Superhero"); the tight-looking panel glyphs are scale kerning, not
+  a data defect (title path untouched since r178).
+- Tool lesson banked: the preview dwell trigger is **pointerover**, not pointermove -
+  synthetic probes must dispatch `new PointerEvent('pointerover',{bubbles:true})` on the
+  card node or the panel never opens (cost one wasted run this round).
+
+- Files: packages/design-kit/components/rating-chip.js (new),
+  packages/design-kit/components/sc-card.js, packages/shell-web/hover-preview.js,
+  packages/design-kit/components.css, packages/shell-web/index.html,
+  packages/shell-web/shell.css, packages/shell-web/app.js, docs/parity-dxbi.md.
