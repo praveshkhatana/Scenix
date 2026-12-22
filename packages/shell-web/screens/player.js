@@ -51,7 +51,18 @@ function notFound(ctx, id, opts = {}) {
   back.setAttribute('label', 'Back home');
   back.setAttribute('variant', 'line');
   back.addEventListener('sc-press', () => ctx.navigate('#/home'));
-  el.append(t, n, back);
+  /* r175: an optional primary action rides between the note and the exit -
+     the media-error card carries a real "Try again", because promising a retry
+     while only offering an exit would be the honest-diagnostics lie in mirror
+     image. */
+  el.append(t, n);
+  if (opts.action) {
+    const act = document.createElement('sc-button');
+    act.setAttribute('label', opts.action.label);
+    act.addEventListener('sc-press', () => opts.action.onPress());
+    el.append(act);
+  }
+  el.append(back);
   return el;
 }
 
@@ -580,6 +591,13 @@ async function wireHubPlayback(ctx, id, r, onTeardown) {
   let silentLineUntil = 0;
   const SILENT_TEXT =
     'The engine has not sent picture yet - it is still walking to this copy.';
+  /* r175: a dead copy gets one narration owner too. The engine can queue a
+     timeupdate right after its error event, and the plain playing line would
+     clobber the failure story - "Playing the hub copy." painted over a src
+     that never decoded once. video.error self-clears on the next load(), so
+     this branch dies with the failure and needs no flag of its own. */
+  const FAILED_LINE =
+    'The hub handed back a copy this browser cannot play - the honest card fronts the stage.';
   const silentLineActive = () =>
     silentLineUntil > 0 && Date.now() < silentLineUntil && !firstFrame;
   function fireSilentLine() {
@@ -745,6 +763,9 @@ async function wireHubPlayback(ctx, id, r, onTeardown) {
      error lines still override everything - buffer truth beats position
      truth. */
   const lineFor = () => {
+    /* Failure outranks the walk and the resume alike: a src that never decoded
+       narrates itself until a retry clears video.error (see FAILED_LINE). */
+    if (r.video.error) return FAILED_LINE;
     if (reOpenWalking) return reOpenText;
     /* Silence outranks resume: with no picture at all, "picking up where you
        left off" would be a promise the stage cannot keep yet. */
@@ -933,16 +954,33 @@ async function wireHubPlayback(ctx, id, r, onTeardown) {
   r.video.addEventListener('error', () => {
     clearStall();
     clearFirstFrameWatch();
-    r.statusText.textContent =
-      'The hub handed back a copy this browser cannot play - the honest fallback below.';
+    r.statusText.textContent = FAILED_LINE;
     /* The chrome stays: this is a playback failure, not a missing title. The
-       mock-library wording would be a lie on the hub path. */
-    r.root.append(
-      notFound(ctx, id, {
-        title: 'This copy will not play',
-        note: 'The hub handed back a copy this browser cannot play. The chrome above stays honest - retry, or go back and pick another copy.',
-      }),
-    );
+       mock-library wording would be a lie on the hub path. r175: the panel
+       docks as a centred dialog INSIDE the frame (.sc-empty--drop) instead of
+       stacking under the 100dvh stage, which grew the document past the
+       viewport and crept the site footer into an immersive player. A repeated
+       failure replaces its own card, never stacks a second one. */
+    r.root.querySelectorAll('.sc-empty--drop').forEach((n) => n.remove());
+    const drop = notFound(ctx, id, {
+      title: 'This copy will not play',
+      note: 'The hub handed back a copy this browser cannot play. The chrome above stays honest - retry the bytes, or go back and pick another copy.',
+      action: {
+        label: 'Try again',
+        onPress: () => {
+          r.root.querySelectorAll('.sc-empty--drop').forEach((n) => n.remove());
+          setStateWord('Warming');
+          r.statusText.textContent = 'Reloading the copy from the hub address.';
+          r.video.load();
+          const p = r.video.play();
+          if (p && p.catch) {
+            p.catch(() => r.note('The browser held autoplay - the play button starts the copy.'));
+          }
+        },
+      },
+    });
+    drop.classList.add('sc-empty--drop');
+    r.root.append(drop);
   });
 
   const toggle = () => {

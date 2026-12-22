@@ -575,3 +575,55 @@ Logged-not-fixed: two consecutive webshot runs fell back to the mock home becaus
     26:01 across a 1.1s window starting from mid-position.
   Hub tier untouched by the resume fix: real media elements rewind natively on
   play() at duration, so the lie never existed there.
+
+## - hub-tier player proven against a stub; media-error card docks in-frame r175 -
+  The "player-route hub gap" diagnosis was wrong and is closed as a
+  misdiagnosis. app.js parseHash (L97-127) parses player hashes correctly, and
+  player.js L1259 fires the hub tier only when the id carries ':' AND
+  ctx.hubSource.hubOn(); mock ids without ':' fall to the mock tier BY DESIGN.
+  What looked like a dead hub route was a cold box: /healthz answered in 7.7s
+  and /app/v1/home in 19.2s over 394KB against shell budgets (getHome 4000ms),
+  so the mock fallback inside the probe window was honest, not a defect. Two
+  lessons for future proof runs: wait ~6000ms then eval-click .sc-gate__btn on
+  home boots, and player deep-links show no gate at all (by design).
+  Stub method now permanent: scripts/mock-hub.mjs answers /healthz and POST
+  /app/v1/play with a seat (durationMs 98*60*1000, fileName proof-copy-1080p.mp4,
+  audio hindi stereo + english 5.1, url /proof-media/absent.mp4?start=N); the
+  ?hub=<origin> query override redirects probe+request base. Working recipe URL:
+  http://127.0.0.1:8899/packages/shell-web/index.html?hub=http://127.0.0.1:8897#/player/proof:seat
+  Proof chain: .sc-player--hub true, video src from the stub origin, error code 4
+  for the absent file (as designed), titlecard "proof-copy-1080p.mp4 / Playing
+  the hub copy.", chips Hindi-Stereo + English-5.1, held-autoplay note shown
+  because headless holds autoplay. Proofs: r175-hub-player.png (mock home rows),
+  r175-stub-player.png (hub chrome idle), r175-stub-scroll.png (pre-fix overflow),
+  r175-stub-dialog.png (post-fix desktop), r175-stub-dialog-phone.png (phone),
+  r175-mock-regr.png (mock tier unharmed).
+  Real bug found en route: the media-error card was appended BELOW the 100dvh
+  stage (player.js error handler did root.append(notFound(...))), growing the
+  document to scrollH 821 vs clientH 703 and creeping the site footer into the
+  immersive player. Root fixes, one marker per concept: shell.css gains
+  .sc-player--hub { position: relative } and .sc-empty--drop (absolute, centered,
+  panel-width cap, z-index 8) so the one call site that wants an in-frame dialog
+  wears the marker while mock-miss keeps its full-screen replaceChildren flow;
+  notFound() accepts opts.action {label,onPress} rendered between note and the
+  Back-home exit; the error handler dedupes prior drops, rebuilds the card with
+  title "This copy will not play" and a Try again action (remove drops, Warming
+  chip, reload, play with the held-autoplay catch). sc-button dispatches
+  sc-press from its inner button.sc-btn, so host .click() does nothing - proofs
+  click .sc-btn.
+  Second narration bug traced with an in-page MutationObserver on
+  .sc-player__statustext: the engine queues a timeupdate right after its error
+  event, and lineFor()'s plain playing line clobbered the failure story ("Playing
+  the hub copy." painted over a src that never decoded). Root fix: FAILED_LINE
+  constant owned next to SILENT_TEXT and lineFor() grows a top-priority
+  `if (r.video.error)` branch - self-clearing because video.error dies with the
+  next load(), no parallel flag. Observer log before/after:
+  Reloading -> Buffering(waiting) -> FAILED_LINE -> clobber, becomes
+  Reloading -> Buffering(waiting) -> FAILED_LINE -> FAILED_LINE. Drops stay 1
+  across retry (dedupe holds).
+  scrollH 821 verdict: NOT caused by this change. The low-element walk shows
+  sc-footer sitting at bottom 821 on every full-viewport route (body child is
+  exactly 703), i.e. the all-routes footer peeks through an 118px wiggle on
+  immersive screens. Pre-existing; filed as backlog row, left alone here.
+  Phone tier proves the same chain: dialog centered at min(92vw, panel-w),
+  chrome intact above and below.
