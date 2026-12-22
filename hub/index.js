@@ -77,6 +77,29 @@ function authorized(req) {
 }
 const HUB_ID = process.env.HUB_ID || 'scenix-hub';
 const HUB_VERSION = process.env.HUB_VERSION || '0.1.0';
+// Origins additionally trusted for state-changing calls. Reads stay open to everyone (CORS `*`),
+// but a POST/PUT/DELETE arriving from another port or host is refused unless named here. The v2
+// shell is served by a static server in dev and may sit on a CDN or a phone proxy in deploys, so
+// the household lists those origins once instead of letting every write look like a stranger's.
+// Empty (the default) keeps the strict same-origin-only behaviour exactly as before.
+const WRITE_ORIGINS = String(process.env.SCNIX_WRITE_ORIGINS || '')
+  .split(',')
+  .map((entry) => entry.trim())
+  .filter(Boolean);
+
+/* One origin comparison used by the write gate below: scheme, host and port after the browser's
+   habit of eliding default ports is undone on both sides. A malformed value never matches. */
+function originEquals(a, b) {
+  try {
+    const want = new URL(String(a));
+    const got = new URL(String(b));
+    const port = (x) => Number(x.port) || (x.protocol === 'https:' ? 443 : x.protocol === 'http:' ? 80 : NaN);
+    return got.protocol === want.protocol && got.hostname.toLowerCase() === want.hostname.toLowerCase()
+      && port(got) === port(want);
+  } catch (e) {
+    return false;
+  }
+}
 
 const registry = require('./core/registry').load(ROOT);
 // The store is the hub's whole memory across restarts, so it has to follow DATA_DIR like every other
@@ -6504,23 +6527,21 @@ async function handle(req, res) {
     // working, and same-origin web UI fetches keep working, because the browser sends the hub's
     // own origin back on those. Without this, any page on the internet could POST at the hub's
     // routes with CORS `*` on reads and `POST` in the allowed methods.
+    // SCENIX_WRITE_ORIGINS widens the trusted set for split deployments (shell on one port, hub
+    // on another); see the WRITE_ORIGINS note at the top of this file.
     if (req.method !== 'GET' && req.method !== 'HEAD' && req.method !== 'OPTIONS') {
       const originHeader = String((req.headers && req.headers.origin) || '').trim();
       if (originHeader) {
         const own = origin(req);
-        const same = own && (() => {
-          try {
-            const want = new URL(own);
-            const got = new URL(originHeader);
-            // Browsers elide the default port of a scheme, so compare it that way on both sides.
-            const port = (x) => Number(x.port) || (x.protocol === 'https:' ? 443 : x.protocol === 'http:' ? 80 : NaN);
-            return got.protocol === want.protocol && got.hostname.toLowerCase() === want.hostname.toLowerCase()
-              && port(got) === port(want);
-          } catch (e) {
-            return false; // a malformed or `null` Origin is a stranger's Origin
-          }
-        })();
-        if (!same) return send(res, 403, { error: 'cross-origin write refused', origin: originHeader.slice(0, 96) });
+        const same = (own && originEquals(own, originHeader))
+          || WRITE_ORIGINS.some((allowed) => originEquals(allowed, originHeader));
+        if (!same) {
+          return send(res, 403, {
+            error: 'cross-origin write refused',
+            origin: originHeader.slice(0, 96),
+            allowed: WRITE_ORIGINS,
+          });
+        }
       }
     }
 
