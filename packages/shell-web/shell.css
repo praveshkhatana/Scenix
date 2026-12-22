@@ -1822,7 +1822,7 @@ body:has(.sc-detail) .sc-nav { display: none; }
   transition: height 80ms linear;
 }
 .sc-player__hud-label {
-  font-size: var(--t-micro);
+  font-size: var(--t-badge);
   font-weight: 600;
   letter-spacing: calc(.06em * var(--s));
   color: var(--ink2);
@@ -1836,6 +1836,31 @@ body:has(.sc-detail) .sc-nav { display: none; }
 @keyframes sc-ripple-fade {
   from { opacity: .9; }
   to { opacity: 0; }
+}
+/* r209 P6: the next-up card composes its body inside the shared sc-modal
+   panel; the panel keeps owning motion, focus and the exit. */
+.sc-nextup__line {
+  margin: 0;
+  font-size: var(--t-h3);
+  line-height: 1.15;
+  color: var(--ink1);
+}
+.sc-nextup__meta {
+  margin: calc(6px * var(--s)) 0 0;
+  font-size: var(--t-meta);
+  color: var(--ink2);
+}
+.sc-nextup__count {
+  margin: calc(14px * var(--s)) 0 0;
+  font-size: var(--t-panel-row);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--lime);
+}
+.sc-nextup__row {
+  display: flex;
+  gap: calc(10px * var(--s));
+  margin-top: calc(18px * var(--s));
 }
 
 /* The note and seat lines ride under the transport as quiet meta text -

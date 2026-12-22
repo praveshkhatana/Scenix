@@ -1569,3 +1569,46 @@ CSS lives beside the player block in shell.css: the ripple is a radial white-gra
 Evidence, phone 390x844 under --touch against the hub slow seat with a fresh profile per run: coarse gate verified true (stage touchAction none, and matchMedia coarse matches under the emulation); baseline pos 00:00 of 00:30; tap-unfold early and late both idle 0 so chrome stays revealed; tap-fold settles and stays at idle 1; double-tap produced the ripple element, pos 00:10 (exactly +10) and idle 0; a volume swipe from a planted base of 0.5 landed at 0.784 with muted true-to-false and label Volume 78%; a brightness swipe produced filter brightness(1.249) and label Brightness 63%; the hint toast sat in the stack beside the profile toast reading Touch controls ready; the localStorage hint flag read 1. Desktop control run: touchAction empty string, scrub intact, hover-preview debug function present - the module stayed inert. Plates kept: r208-gesture-toast.png, r208-gesture-ripple.png, r208-gesture-hud.png, r208-desk-control.png.
 
 Rulings: gestures attach on the hub tier only this round; the fixture tier owns no media element, so volume and brightness swipes would lie there - backlog note, revisit only if fixture seats ever grow bytes. Two wiring bugs surfaced and were fixed in-run: bare stage and wake identifiers inside wireHubPlayback must resolve through the wiring object (r.stage, r.wake), and the first ReferenceError silently skipped everything below it - paintPos, autoplay policy and the teardown registration - which the dead-gesture probes exposed before the cause was found.
+
+## r209 - the next-up card closes P6; one dead token dies with it
+
+Research ruling first: the design-ref line that called skip-intro and the episode
+picker missing was stale. Both already ride the fixture tier - the Skip Intro pill
+in the controls row, the Episodes chips sheet in settings, the next-episode pill at
+the stage edge. The one piece genuinely absent on both tiers was the centered
+next-up card, so that is what this round builds and nothing more.
+
+The card turns prefs.autoplayNext into its visible contract. With the pref off the
+clip simply ends, quiet by preference, exactly as before. With the pref on the old
+silent seat line plus a 1400ms timer is replaced by an sc-modal titled "Next up":
+the picked episode at h3 scale, the catalogued minutes, a live lime countdown, and
+two doors - Play now and Stay here. Every exit road resolves through one flag so
+onClose cannot double-fire a seat note: expiry re-seats through gotoEpisode (the
+single navigation door, clamped, title-card meta included), while Stay here, Esc,
+the scrim and the close button all seat the same honest line about staying. A stale
+door guard reads the panel open state before acting, because a closed panel stays
+in the DOM and a click on it after expiry used to advance twice in proof.
+
+Teardown follows the state: autoTimer is gone, clearInterval(countTimer) replaces
+it in __scCleanup, and the desktop title-card meta now rides the picked episode
+instead of always episode one.
+
+Token bug fixed in passing: r208 shipped .sc-player__hud-label against --t-micro,
+a token that does not exist anywhere in tokens.css, so the label silently inherited
+the body size. It now uses --t-badge, the same 12px microtype the ripple span
+already proved. No new tokens were added; the card borrows existing scales only,
+which is the rule the reference set at L114.
+
+Proof ran on the fixture with the real clock path: gate, settings toggle (matched
+by row text excluding the Community Addons ancestor, committed with Save Changes),
+seek to the true end, then let the scripted tail land the verdict. Desk plate shows
+the card at four seconds left; the Play now door reseated Episode 2 and moved the
+title-card meta with it. Phone plate shows the same card wrapping cleanly at 390px;
+the Stay here door closed it and seated the stay line. Two proof mechanics worth
+keeping: the settings screen commits only through Save Changes, and webshot's final
+--out save overwrites any mid-run shot written to the same path - keep them apart.
+
+Hub-tier P6 stays deferred on purpose: scripts/mock-hub.mjs serves only healthz,
+/app/v1 and /play identity branches, so hub seats carry no catalog or episode
+metadata for a card to read. Backlogged until the hub response can carry the next
+identity.

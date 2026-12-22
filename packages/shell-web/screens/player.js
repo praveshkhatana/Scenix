@@ -1504,7 +1504,12 @@ export async function renderPlayer(ctx, params) {
   let transport = 'idle';
   let qualIndex = 0;
   let epIndex = episodes ? 0 : -1;
-  let autoTimer = 0;
+  /* r209 P6: next-up card state - sc-modal owns the panel motion and focus,
+     this screen composes the body and owns the countdown. */
+  const nextUp = document.createElement('sc-modal');
+  let countTimer = 0;
+  let countLeft = 0;
+  let resolvedNext = false;
 
   const seekRow = document.createElement('div');
   seekRow.className = 'sc-player__seekrow';
@@ -1742,6 +1747,8 @@ export async function renderPlayer(ctx, params) {
     session.start();
     const ep = episodes[epIndex];
     seat(`Episode ${ep.num} of ${episodes.length}: ${ep.title} - re-seated from the top.`);
+    /* the desktop title-card meta rides the picked episode, not episode one */
+    fcardMeta.textContent = `Ep ${ep.num}: ${ep.title}`;
   };
 
   /* r172 desktop rebase pieces on the fixture stage: the grade wash, the top
@@ -1787,7 +1794,7 @@ export async function renderPlayer(ctx, params) {
   /* controls live inside the stage: the stage is the positioned box the
      bottom-anchored bar folds against, and the idle fade reads its opacity. */
   stage.append(glyph, stateEl, controls);
-  root.append(stage);
+  root.append(stage, nextUp);
 
   seek.addEventListener('input', () => {
     elapsed = Number(seek.value);
@@ -1811,6 +1818,69 @@ export async function renderPlayer(ctx, params) {
     paintTime();
     session.start();
   };
+  /* r209 P6: the next-up card turns the silent autoplay-next line into a
+     visible door set - let the count run, start now, or stay. sc-modal owns
+     the panel motion and the focus round-trip; only the body is composed
+     here, and every exit road resolves through one flag so onClose cannot
+     double-fire a seat note. */
+  const NEXT_UP_COUNT_S = 5;
+  const STAY_NOTE = 'Stayed on the finished clip - the next episode waits in the settings sheet.';
+  const stopCountdown = () => { clearInterval(countTimer); countTimer = 0; };
+  const takeOverNextUp = (then) => { resolvedNext = true; stopCountdown(); nextUp.close(); then(); };
+  function openNextUp() {
+    const ep = episodes[epIndex + 1];
+    const box = document.createElement('div');
+    const line = document.createElement('p');
+    line.className = 'sc-nextup__line';
+    line.textContent = `Episode ${ep.num} of ${episodes.length}: ${ep.title}`;
+    const meta = document.createElement('p');
+    meta.className = 'sc-nextup__meta';
+    meta.textContent = `${ep.durationMin} min catalogued - the count re-seats from the top.`;
+    const count = document.createElement('p');
+    count.className = 'sc-nextup__count';
+    countLeft = NEXT_UP_COUNT_S;
+    count.textContent = `Re-seating in ${countLeft}s`;
+    const row = document.createElement('div');
+    row.className = 'sc-nextup__row';
+    const playNow = document.createElement('button');
+    playNow.type = 'button';
+    playNow.className = 'sc-btn sc-btn--primary';
+    playNow.textContent = 'Play now';
+    /* the panel stays in the DOM after its exit; a stale door must not
+       advance twice when the count already seated the next episode */
+    playNow.addEventListener('click', () => {
+      if (nextUp.dataset.open === '1') takeOverNextUp(() => gotoEpisode(epIndex + 1));
+    });
+    const stayBtn = document.createElement('button');
+    stayBtn.type = 'button';
+    stayBtn.className = 'sc-btn sc-btn--ghost';
+    stayBtn.textContent = 'Stay here';
+    stayBtn.addEventListener('click', () => {
+      if (nextUp.dataset.open === '1') takeOverNextUp(() => seat(STAY_NOTE));
+    });
+    row.append(playNow, stayBtn);
+    box.append(line, meta, count, row);
+    resolvedNext = false;
+    nextUp.open({
+      title: 'Next up',
+      body: box,
+      onClose: () => {
+        if (!resolvedNext) {
+          resolvedNext = true;
+          stopCountdown();
+          seat(STAY_NOTE);
+        }
+      },
+    });
+    countTimer = setInterval(() => {
+      countLeft -= 1;
+      if (countLeft <= 0) {
+        takeOverNextUp(() => gotoEpisode(epIndex + 1));
+        return;
+      }
+      count.textContent = `Re-seating in ${countLeft}s`;
+    }, 1000);
+  }
   /* One finisher for every road that ends the clip: the script tail landing on a
      full position, or the clock itself crossing durationSec after a dry script.
      "Finished" therefore always means the position reached the end. */
@@ -1823,13 +1893,11 @@ export async function renderPlayer(ctx, params) {
     card.hidden = true;
     note(endedNote || 'End of the mock clip. Nothing real was streamed.');
     dropProgress(id);
+    /* r209 P6: with the pref on the card IS the contract - the silent seat
+       line it replaces offered no door back. With the pref off the clip
+       stays ended, quiet by preference. */
     if (ctx.prefs && ctx.prefs.autoplayNext && episodes && epIndex >= 0 && epIndex < episodes.length - 1) {
-      seat('Autoplay-next is on - the next episode re-seats in a moment.');
-      autoTimer = setTimeout(() => {
-        epIndex = epIndex + 1;
-        restartScript(0);
-        seat(`Autoplay-next: Episode ${episodes[epIndex].num} of ${episodes.length} - re-seated.`);
-      }, 1400);
+      openNextUp();
     }
   }
   const session = createPlayerSession({
@@ -1964,7 +2032,7 @@ export async function renderPlayer(ctx, params) {
     session.stop();
     clearTimeout(tallyTimer);
     clearTimeout(idleTimer);
-    clearTimeout(autoTimer);
+    clearInterval(countTimer);
     clearInterval(tick);
     window.removeEventListener('keydown', onKey, true);
   };
