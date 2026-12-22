@@ -154,7 +154,11 @@ Reference player = top bar + bottom bar over the video. Geometry from theme §12
 - screenshots/tv-player.jpg + tv-remote.webp → v2 player desktop focus-ring proof.
 - screenshots/hover.webp + preview.webp → v2 rail hover + seek preview (desktop).
 - phone tier: v2 home/player 390x844 --touch (no direct ref phone shot; use home.jpg layout).
-- reduced-motion: v2 player 390x844 --reduced (stillness degrade).
+- streaming honesty chain: v2 player 390x844 walk on a --lag 2500 mock hub (slow seat +
+  throttled wire); the state word must pass Negotiating -> Buffering -> Stalled -> Playing
+  while the honest narrative line tracks each phase (r216 proof, plates at repo root).
+- reduced-motion: v2 player 390x844 --reduced (stillness degrade; r216 proved: 8 running
+  animations normal vs 0 under the flag).
 
 ---
 

@@ -1744,3 +1744,14 @@ Plate: r215-microtype-phone.png (mylist, tabbar labels Home/Search/Library/Setti
 where they computed 7.2px before). NOT touched: fact/note/audios stay display:none on the
 phone tier (r213 design ruling); layout/space tokens keep pure scaling - the floor guards
 legibility, not density.
+
+## r216 - Streaming honesty under real latency: root cause plus full-chain proof
+- Scope: anchor 1's honesty chain on the --lag 2500 mock hub. Investigation round; the product code needed no change because the stall was real, not fake.
+- Verified chain (390x844 walk, 500ms logger): t=0.5s Negotiating / "Asking the hub for a copy..."; t=2.0s Buffering / "Buffering the copy the hub handed over."; t=5.0s Stalled / "This copy is stalling - holding the frame while the hub keeps working."; t=28.0s Playing / "Playing the hub copy." with rs=3 and 30s buffered. Plates r216-stream-stall.png and r216-stream-play.png at repo root.
+- Root cause of "readyState stuck at 0": shapes matrix on detached video elements (wav and webm, 206-with-content-length and chunked): any response still INCOMPLETE with an open socket never feeds the headless Edge demuxer - primer at commit stalls, trickle stalls, silence-then-burst stalls - while a body completing in one piece parses fine even after a silent gap, and a complete body on an open socket parses too. A CDP Network trace proved the burst reaches the renderer network stack (RES 206 plus DATA +24000) while element events stay zero, so the gap is pipeline-side, not transport-side and not player.js (a minimal bare page stalls identically).
+- Consequence: the mock-hub throttle script was honest but undocumented. The slow-branch comment now carries this ruling (no write at header time; the 26s flood completes the range and doubles as the recovery beat). A primer-at-commit experiment was tried, disproven by the matrix, and reverted.
+- "healing" CARD_KIND is NOT dead code: mock-source fixtures set state "healing" on two scenario rows and the player consumes them through CARD_KIND and the phase-word fallback. Kept as-is.
+- Reduced-motion proof-set row closed: same stepfile run with and without --reduced shows 8 running animations normally versus 0 under the flag; plate r216-reduced-phone.png. Conformance section 5 gained the streaming-chain bullet and a proved note on the reduced-motion bullet.
+- Proof-infra lesson: mid-walk plates need a wake (mouse verb about a second before each shot); idle-hide leaves the immersive stage painted bare, and three "plates" from different phases shared one sha256 until noticed.
+- Cleanup: tmp r216 scratch deleted including packages/shell-web/tmp-min.html; shapes servers on 8902/8903 stopped; serve 8899 and hubs 8897/8898 kept alive for later rounds.
+- Files changed: scripts/mock-hub.mjs (comment only) and docs/V2-REF-CONFORMANCE.md (section 5 bullets).

@@ -201,6 +201,13 @@ const server = http.createServer((req, res) => {
          floods home to prove recovery. Ranged requests pace their own window
          the same way, so a seek resumes with burst-then-flood honesty. */
       let sentTo = start - 1;
+      /* r216 shapes-matrix ruling: on this headless Edge build a media response
+         that is still INCOMPLETE (socket open, bytes arriving in pieces) never
+         feeds the demuxer - readyState stays 0 no matter how the bytes land
+         (primer-at-commit stalls, chunked trickle stalls, nothing-at-commit
+         stalls) - while a body that completes in one piece parses fine even
+         after a silent gap. Completing the range is what unlocks the element,
+         so the 26s flood is also the recovery beat; do not "prime" here again. */
       setTimeout(() => {
         sentTo = pump(start, Math.min(end, start + 23999));
       }, 800);
