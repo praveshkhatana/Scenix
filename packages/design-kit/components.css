@@ -588,9 +588,12 @@ sc-chip { display: inline-block; }
   border-color: var(--mat-border);
 }
 .sc-chip:focus { outline: none; }
+/* r192 sheet S06: an active filter chip wears the brand gradient (the sheet's
+   stremio-gradient pill), idle stays a white/5 ghost - one pressed language
+   for every chip surface in the app. */
 .sc-chip[aria-pressed='true'] {
-  background: var(--brand);
-  border-color: var(--brand);
+  background: var(--grad-brand);
+  border-color: transparent;
   color: var(--on-brand);
   font-weight: 700;
 }

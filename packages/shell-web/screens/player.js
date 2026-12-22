@@ -350,12 +350,12 @@ function buildHubPlayer(ctx, id) {
      terms. The identity line until the hub answers with a file name. */
   const titlecard = document.createElement('div');
   titlecard.className = 'sc-player__titlecard';
-  /* Sheet mobile showcase line 602: over the art the title wears an eyebrow
-     naming the session - WATCHING above the name. Desktop keeps the card as
-     it was; the eyebrow only surfaces inside the phone media block. */
+  /* r192 sheet S05/S06-mobile: over the art the title wears an eyebrow -
+     "Now playing" on the desktop lockup (S05 NOW PLAYING), the same voice
+     centered on phones. One string, both tiers (ledger r192 decision). */
   const eyebrow = document.createElement('span');
   eyebrow.className = 'sc-player__eyebrow';
-  eyebrow.textContent = 'Watching';
+  eyebrow.textContent = 'Now playing';
   const titleEl = document.createElement('p');
   titleEl.className = 'sc-player__title';
   titleEl.textContent = id;
@@ -453,7 +453,14 @@ function buildHubPlayer(ctx, id) {
   seatEl.textContent = 'Seat: waiting on the hub answer.';
   const seat = (text) => { seatEl.textContent = text; };
 
-  controls.append(seekRow, transportRow, audioRow, factEl, seatEl, noteEl);
+  /* r192 Netflix-clean: the three honesty lines used to stack as three rows
+     under the transport; they now share one quiet meta row so the picture
+     keeps the frame while chrome is awake. One owner, both tiers. */
+  const factsRow = document.createElement('div');
+  factsRow.className = 'sc-player__factsrow';
+  factsRow.append(factEl, seatEl, noteEl);
+
+  controls.append(seekRow, transportRow, audioRow, factsRow);
   stage.append(controls);
 
   /* r172 top bar: back walks history when there is one, else home; info opens

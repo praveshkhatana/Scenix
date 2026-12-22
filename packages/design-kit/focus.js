@@ -11,12 +11,14 @@
    same handler covers them.
    ========================================================================== */
 
+/* r192 ruling: text-entry surfaces wear their OWN focus language - the search
+   field draws a violet border plus bloom from :focus-within (sheet S06) - so
+   inputs/tareas stay out of the D-pad ring; a 12px pad frame around a full-
+   width field read as a stray second box. Discrete controls keep the ring. */
 const FOCUSABLE = [
   'a[href]',
   'button:not([disabled])',
-  'input:not([disabled])',
   'select:not([disabled])',
-  'textarea:not([disabled])',
   '[tabindex]:not([tabindex="-1"])',
   'sc-card[tabindex]',
 ].join(',');

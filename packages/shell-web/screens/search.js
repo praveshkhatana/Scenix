@@ -13,28 +13,39 @@
    ========================================================================== */
 
 import { SEARCH_SOURCE_HUB, SEARCH_FALLBACK_LINE } from '../hub-source.js';
+import { icon } from '../icons.js';
 
 export async function renderSearch(ctx) {
   const root = document.createElement('div');
+  /* r192 reference-language rebase: one centred column owns the page layout;
+     the screen CSS (.sc-search) carries the geometry so this file stays
+     composition-only like its header says. */
+  root.className = 'sc-search';
   /* Wave 12 dual mode: one probe decides the source for this render. While
      the hub answers, questions go to it; a refusal falls back to the mock
      shelf and the status line says which one answered. */
   const st = await ctx.hub.probe();
   const hubOn = st.present;
 
-  const field = document.createElement('div');
-  field.className = 'sc-search__field';
   const label = document.createElement('label');
-  label.className = 'sc-field__label';
+  label.className = 'sc-search__head';
   label.setAttribute('for', 'sc-search-input');
   label.textContent = hubOn ? 'Search titles on this network' : 'Search the mock catalogue';
+  const field = document.createElement('div');
+  field.className = 'sc-search__field';
+  /* The sheet's glass field wears a violet glyph on the left and a bare
+     transparent input - no inner border, no fill of its own. */
+  const glyph = document.createElement('span');
+  glyph.className = 'sc-search__icon';
+  glyph.setAttribute('aria-hidden', 'true');
+  glyph.append(icon('search'));
   const input = document.createElement('input');
   input.id = 'sc-search-input';
   input.className = 'sc-search__input';
   input.type = 'search';
   input.placeholder = 'Title, genre, or synopsis';
   input.autocomplete = 'off';
-  field.append(label, input);
+  field.append(glyph, input);
 
   const status = document.createElement('p');
   status.className = 'sc-search__note';
@@ -49,7 +60,7 @@ export async function renderSearch(ctx) {
   const results = document.createElement('div');
   results.className = 'sc-search__grid';
 
-  root.append(field, status, filters, results);
+  root.append(label, field, status, filters, results);
 
   let seq = 0;
   let lastHits = [];
@@ -86,10 +97,12 @@ export async function renderSearch(ctx) {
         const card = document.createElement('sc-card');
         card.dataset.id = item.id;
         card.posterSpec = item.posterSpec;
-        /* Wave 17 (Netflix layout): 16:9 grid - backdrop still first, portrait
-           poster only as the degrade. */
-        if (item.backdrop) card.art = item.backdrop;
-        else if (item.poster) card.art = item.poster;
+        /* r192 sheet S06: the search grid is a dense PORTRAIT wall (aspect 2/3
+           posters, title+meta below) - poster first, backdrop as the degrade.
+           Supersedes the wave-17 16:9 choice on this surface only. */
+        card.setAttribute('data-shape', 'poster');
+        if (item.poster) card.art = item.poster;
+        else if (item.backdrop) card.art = item.backdrop;
         card.artFallback = item.backdropFallback || item.posterFallback || null;
         const mparts = [];
         if (item.year) mparts.push(String(item.year));

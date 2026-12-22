@@ -31,8 +31,10 @@ import { renderGallery } from './screens/gallery.js';
 import { renderParty } from './screens/party.js';
 import { icon } from './icons.js';
 
-/* The five theme packs, in settings order. scenix-console is the default per
-   DESIGN.md. Packs repaint tokens; they never change geometry (U3). */
+/* The five theme packs, in settings order. scenix-scene is the default per the
+   owner ruling of 22 Dec 2026: its colours carry the downloaded reference sheet
+   (violet-black stage, brand gradient, lime facts). Packs repaint tokens; they
+   never change geometry (U3). */
 const PACKS = [
   { id: 'scenix-scene', url: '../sdk/themes/scenix-scene.json' },
   { id: 'scenix-dark', url: '../sdk/themes/scenix-dark.json' },
@@ -40,7 +42,7 @@ const PACKS = [
   { id: 'scenix-kids', url: '../sdk/themes/scenix-kids.json' },
   { id: 'scenix-console', url: '../sdk/themes/scenix-console.json' },
 ];
-const DEFAULT_PACK = 'scenix-console';
+const DEFAULT_PACK = 'scenix-scene';
 
 /* ---- wave 8 playback prefs: one small persisted object ----
    Default audio lang, default subtitle lang, autoplay-next. The player

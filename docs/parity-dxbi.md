@@ -1093,3 +1093,115 @@ Plates: `scripts/r191-a-desk-thumb.png` (hover, desktop),
 
 Observation accepted as-is: on phone the dragging panel briefly covers part
 of the status pill row; it is transient and floats like Netflix does.
+## r192 - reference UI alignment (owner ruling: the downloaded HTML sheet IS the target)
+
+Source of truth for the look: `C:\Users\dev\Downloads\design-32a286f7-f172-454f-9907-215ce0d172ff.html`
+("Stremio Design Ecosystem" sheet, 674 lines, Tailwind CDN mock). Owner ruling 22 Dec 2026:
+where this session's older product notes disagree with that sheet, the sheet wins.
+
+Reference palette (verbatim from its :root):
+- bg `#0D0B20`, surface `#181726`, deep indigo page `#060846`
+- brand gradient `linear-gradient(9deg, #1155D9, #7B5BF5)` (blue -> violet, 9deg)
+- semantic lime `#6DBB00` (badges, scores, live dots, active-nav indicator)
+- glass `rgba(255,255,255,0.04)` + blur(12px) + border `rgba(255,255,255,0.08)`
+- ink white; muted copies at white/40-white/60; focus ring `#7B5BF5` 4px offset 4
+- type: Plus Jakarta Sans 400-700, body letter-spacing 0.4px
+- radii: cards 12px, fields 14px, chips/buttons fully round
+Screen inventory (verified against the sheet body, 674 lines): 01 profile gate
+(swatch tiles rounded-2rem border-4 white + violet glow), 02 TV home dashboard
+(top gradient-fade nav bar, active link white + 4px violet underline, billboard
+left-aligned with lime badge-cinema pill and gradient Watch Now pill, Continue
+Watching row of w-80 aspect-video poster-cards with violet progress fill and
+title+meta BELOW the art), 03 desktop detail (icon sidebar, 450px hero, gradient
+Play Movie + glass Add to Library pills, three-column synopsis/cast/reviews),
+04 settings (surface sidebar + pane column, white/10 toggles with white/20 knobs),
+05 mobile feed, 06 mobile player (back circle, centred title + white/40 meta,
+bottom strip = time / gradient scrub / lime live pill / cast - nothing else).
+The sheet ships NO search screen and NO desktop player screen; those two v2
+surfaces are designed FROM the sheet's language, not copied from it:
+- Search (derived): one glass field, rounded-14, violet search glyph left,
+  transparent input, placeholder white/40; chip row under it (active = brand
+  gradient + white text, idle = white/10 border + white/60 text); results on a
+  centred max-w-6xl column of poster-cards - aspect-video art, title below the
+  art, meta white/40, hover scale-105 - mirroring the sheet's card anatomy.
+- Player (derived, owner ask "Netflix clean"): while playing, only the video and
+  the idle-hidden chrome row survive: skip-back glass circle, PLAY as a w-16
+  gradient circle, skip-forward glass circle, mm:ss time, flex-1 scrub (violet
+  fill), volume, gear, fullscreen. Chip selects, the seat/subtitle fact lines and
+  the hint line move into a gear-opened details tray; the persistent title block
+  goes with them. No permanent extra rows over the picture.
+- Home: sticky glass nav bar, wordmark in gradient text, billboard with skewed clip-path,
+  Watch Now = gradient rounded-full, More Info = glass rounded-full; rails scroll-snap.
+- Detail: skewed hero, kind pill in lime text, gradient Watch Now + glass Add to List,
+  cast avatars as gradient circles with initials, review cards with amber stars.
+
+ROOT CAUSE of "old theme ka blue everywhere" (found r192, fixed this round):
+tokens.css already carried the reference palette, but app.js ran `DEFAULT_PACK =
+'scenix-console'` and applyPackTokens repaints every mapped colour variable at runtime.
+The Console pack is the legacy blue world (bg #020814, surfaces #071225/#0D1D38, brand
+#2D8CFF, focus ring #EAF7FF) - so every screen shipped blue despite the sheet palette
+sitting in tokens.css. Fix: scenix-scene's colour tokens rebased onto the reference
+palette (lime/match/live kept as fact hues), `DEFAULT_PACK` switched to 'scenix-scene',
+and the stray hard-coded blues in shell.css/tokens.css repointed at tokens. Packs stay
+five; the other four remain opt-in variants, none of them the default any more.
+## r192 - search portrait grid, player focal chrome, focus-ring ruling
+
+Wave scope: sheet S06 search rebuild (portrait poster-first cards, field pill,
+chip filters), player chrome focal pass (white centre disc, glass skip pair,
+facts row), plus two systemic rulings taken from plate review.
+
+### Search (sheet S06, ref-d master sheet)
+- Field pill: radius 16s, padding 0 20s, gap 14s, idle border white/.1 over
+  rgba(.05) fill; :focus-within draws brand border plus a 40s violet bloom.
+  The magnifier glyph ships as a span inside the field (icons.js import), 24s.
+- Results grid: auto-fill minmax(clamp(10rem,16vw,13.5rem),1fr), gap 20s;
+  card hover SCALE removed here because portrait posters already lift by art.
+- Card art prefers POSTER shape first (data-shape poster), title and a
+  year-duration meta line sit BELOW the art. This SUPERSEDES the wave-17
+  landscape-row note for the search screen; home rails keep their own shapes.
+- Chip filters: genre then year pills; pressed state is now GLOBAL
+  (--grad-brand fill, transparent border) in components.css for sc-chip.
+- Honest diagnostics survive: hub refusal falls back to the local mock copy
+  and says so in the note line; empty query result panel states the miss.
+
+### Player chrome (ref-a desktop player + ref-d S05)
+- Centre play disc is WHITE on every tier: three sheets agree (S05 w-20 white
+  with dark glyph; ref-a mobile play w-20 h-20 WHITE text-black). The desktop
+  tier block still carried --grad-brand from an older wave and beat the base
+  rule on source order - fixed at that block; the old "gradient stands in for
+  the sheet 135deg" micro-deviation note is retired with it. Violet halo
+  (0 0 80s rgba(123,91,245,.45)) replaces the sheet's long black drop shadow.
+- Skip pair (back/fwd) wears quiet glass circles rgba(255,255,255,.1) blur(8)
+  on ALL tiers now; desktop and phone tier blocks previously forced them to
+  transparent bare glyphs, overriding the base glass rule. Hover lifts to .2.
+- Titlecard lockup moves TOP-LEFT on desktop: glass back circle, uppercase
+  eyebrow (the SAME 'Now playing' string both tiers, styled per tier), title,
+  one-line note. Phone keeps the centred top lockup untouched.
+- factsRow wrapper added under the audio row for fact/seat/note spans; on the
+  desktop tier the display:contents ordering renders that line above the
+  transport row (observed in plate, reads clean, accepted this round). Phone
+  shows the seat line under the seek row. Revisit if a later wave reorders.
+- Multi-audio chips render bottom-left beside the seat span; plate review once
+  misread stacked chips as a paint duplication - they are distinct surfaces.
+
+### Focus ring ruling (systemic, design-kit/focus.js)
+- FOCUSABLE drops input and textarea; select stays. Text-entry surfaces own
+  their focus language: the search field speaks through its :focus-within
+  border plus bloom (sheet S06). The D-pad ring pad (rect width * 0.012) drew
+  a ~12px halo around the full-width input and read as a stray second box in
+  plates. Discrete controls keep the ring unchanged.
+
+### Plate-fidelity note (headless shots)
+- webshot --w 1280 --h 720 yields a ~1246x623 inner viewport, so app.js
+  computeScale() pins --s near 0.577 and every calc(px * var(--s)) metric in
+  plates renders ~42% small. That is the designed scale path, not a defect;
+  shoot larger viewports when absolute-size fidelity must be judged.
+
+### Open gaps carried forward
+- toItem carries no rating, so rating-chips cannot paint on cards yet.
+- Desktop facts/status line placement above transport is cosmetic-tolerable.
+- Section 33 type candidates banked: Plus Jakarta Sans, letter-spacing .4px,
+  weights 500/600/700, tracking-widest kickers - adoption still undecided.
+
+Plates kept as untracked evidence: scripts/r192-home-{desk,phone}.png,
+scripts/r192-search-{desk,phone}.png, scripts/r192-player-{desk,phone}.png.

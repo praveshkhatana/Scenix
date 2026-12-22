@@ -147,7 +147,8 @@
   --tile-nav: calc(32px * var(--s));       /* w-8, brand tile */
   --r-tile: calc(8px * var(--s));          /* rounded-lg */
   --avatar-nav: calc(40px * var(--s));     /* w-10, profile avatar */
-  --avatar-fill: #4f46e5;                  /* bg-indigo-600 */
+  /* r192: the flat indigo avatar fill is gone - profile and cast discs paint
+     themselves with var(--grad-brand), the reference sheet's own circle fill. */
   --t-bill-title: calc(72px * var(--s));   /* text-7xl hero title */
   --t-cinema: calc(14px * var(--s));       /* text-sm, cinema badge */
   --mb-stack: calc(24px * var(--s));       /* mb-6 badge/title stack */
