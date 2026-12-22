@@ -1744,6 +1744,10 @@ body:has(.sc-detail) .sc-nav { display: none; }
   border-radius: var(--r-badge);
   background: var(--track);
 }
+/* r207 layered honesty: the author display above beats the UA hidden rule,
+   so state it again - a copy that has drawn no pixel yet shows only its
+   time bubble instead of an empty grey plate pretending to be picture. */
+.sc-player__thumb-frame[hidden] { display: none; }
 .sc-player__thumb-time {
   display: block;
   margin-top: calc(3px * var(--s));

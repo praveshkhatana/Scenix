@@ -13,6 +13,11 @@
    - Honest absence: a tainted canvas (remote origin without CORS headers),
      a dead duration, or a stream that refuses seeks simply keeps the panel
      hidden forever - the bar behaves exactly as before the layer existed.
+   - Layered honesty (r207): the time label is instant truth and appears the
+     moment the hand lands; the frame canvas reveals only after the CURRENT
+     copy has drawn one pixel of itself. An unseekable or audio-only seat
+     therefore gets a compact time bubble, never an empty grey plate
+     pretending to be picture.
    - Offset truth: displayed time equals sampler currentTime plus the hub
      re-open offset the player already computes, so the label always matches
      the two clocks flanking the bar.
@@ -36,6 +41,7 @@ export function attachSeekThumbs(opts) {
 
   let box = null;
   let lab = null;
+  let cvs = null;
   let ctx = null;
   let sampler = null;
   let dead = false;      /* tainted canvas: the layer never paints again */
@@ -61,8 +67,12 @@ export function attachSeekThumbs(opts) {
     box.setAttribute('aria-hidden', 'true');
     const canvas = document.createElement('canvas');
     canvas.className = 'sc-player__thumb-frame';
+    /* Hidden until this copy draws its first pixel: see the layered-honesty
+       rule at the top of the file. A fresh src re-hides it below. */
+    canvas.hidden = true;
     canvas.width = String(FRAME_W);
     canvas.height = String(FRAME_H);
+    cvs = canvas;
     lab = document.createElement('span');
     lab.className = 'sc-player__thumb-time';
     lab.textContent = '--:--';
@@ -94,6 +104,7 @@ export function attachSeekThumbs(opts) {
       sampler.src = v.currentSrc;
       trialDone = false;
       lastDrawnS = -1;
+      if (cvs) cvs.hidden = true; /* a new copy owes its first pixel again */
     }
     return sampler;
   };
@@ -141,6 +152,7 @@ export function attachSeekThumbs(opts) {
     const sw = FRAME_W / scale;
     const sh = FRAME_H / scale;
     ctx.drawImage(s, (vw - sw) / 2, (vh - sh) / 2, sw, sh, 0, 0, FRAME_W, FRAME_H);
+    if (cvs && cvs.hidden) cvs.hidden = false; /* sampled truth earned its plate */
     if (!trialDone) {
       trialDone = true;
       try {
@@ -157,7 +169,6 @@ export function attachSeekThumbs(opts) {
       }
     }
     lastDrawnS = local;
-    lab.textContent = clock(Math.floor(tShow));
   };
 
   const place = (xFracPx) => {
@@ -183,11 +194,20 @@ export function attachSeekThumbs(opts) {
     if (box) box.hidden = true;
   };
 
+  /* The clocks flanking the bar own nothing here: this label mirrors the
+     hovered instant from the first pointer move, frame or no frame. */
+  const setTime = (tShow) => {
+    lab.textContent = clock(Math.floor(tShow));
+  };
+
   const hoverAt = (clientX) => {
     const rect = wrap.getBoundingClientRect();
     const frac = Math.min(Math.max((clientX - rect.left) / rect.width, 0), 1);
     place(frac * rect.width);
-    request(frac * getDuration());
+    const d = getDuration();
+    if (!(d > 0)) return;
+    setTime(frac * d);
+    request(frac * d);
   };
 
   wrap.addEventListener('pointerenter', (e) => {
@@ -223,6 +243,7 @@ export function attachSeekThumbs(opts) {
     const max = Math.max(1, Number(seek.max));
     open();
     place(knobX());
+    if (d > 0) setTime((Number(seek.value) / max) * d);
     request((Number(seek.value) / max) * d);
   });
 
