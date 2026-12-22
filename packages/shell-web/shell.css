@@ -3972,8 +3972,7 @@ sc-rail:focus-within { --sc-row-hot: 1; }
   font-size: var(--t-meta);
   color: var(--ink3);
 }
-.sc-browse__grid,
-.sc-mylist__grid {
+.sc-browse__grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(var(--card-w), 1fr));
   gap: var(--gap);
@@ -3982,6 +3981,230 @@ sc-rail:focus-within { --sc-row-hot: 1; }
   display: flex;
   justify-content: center;
   margin-top: calc(6px * var(--s));
+}
+
+/* ---- my library (r225 fidelity pass, design export af19874e) ----
+   The sheet's content column, rebuilt piece by piece. Geometry borrows
+   existing tokens only: poster columns floor at --card-poster-w (the
+   Top-10 poster box), chips ride the shared sc-chip element, pills take
+   --r-button. Two rules below deviate from the shared browse grid on
+   purpose and are labelled where they sit. */
+.sc-mylist__count {
+  margin-left: calc(2px * var(--s));
+  padding: calc(4px * var(--s)) calc(10px * var(--s));
+  border-radius: calc(8px * var(--s));
+  background: color-mix(in srgb, var(--ink) 7%, transparent);
+  color: var(--ink3);
+  font-size: var(--t-meta);
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.sc-mylist__sortwrap {
+  position: relative;
+  margin-left: auto;
+}
+.sc-mylist__sortbtn {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(8px * var(--s));
+  padding: calc(8px * var(--s)) calc(14px * var(--s));
+  border: 1px solid var(--line);
+  border-radius: calc(12px * var(--s));
+  background: color-mix(in srgb, var(--ink) 5%, transparent);
+  color: var(--ink1);
+  font: inherit;
+  font-size: var(--t-meta);
+  font-weight: 600;
+  cursor: pointer;
+}
+.sc-mylist__sortbtn:hover { border-color: var(--border); }
+.sc-mylist__sortbtn svg {
+  inline-size: calc(15px * var(--s));
+  block-size: calc(15px * var(--s));
+  flex: none;
+}
+.sc-mylist__sortmenu {
+  position: absolute;
+  top: calc(100% + calc(6px * var(--s)));
+  right: 0;
+  z-index: 8;
+  min-width: calc(190px * var(--s));
+  padding: calc(6px * var(--s));
+  display: flex;
+  flex-direction: column;
+  gap: calc(2px * var(--s));
+  border: 1px solid var(--line);
+  border-radius: calc(12px * var(--s));
+  background: var(--surface2);
+  box-shadow: 0 calc(12px * var(--s)) calc(32px * var(--s)) rgba(0, 0, 0, 0.45);
+}
+/* Author display beats the UA [hidden] rule, so the closed menu needs this
+   explicit off switch or the dropdown photo-shoots itself open forever. */
+.sc-mylist__sortmenu[hidden] { display: none; }
+.sc-mylist__sortopt {
+  display: flex;
+  align-items: center;
+  gap: calc(8px * var(--s));
+  padding: calc(8px * var(--s)) calc(10px * var(--s));
+  border: 0;
+  border-radius: calc(8px * var(--s));
+  background: transparent;
+  color: var(--ink2);
+  font: inherit;
+  font-size: var(--t-meta);
+  text-align: left;
+  cursor: pointer;
+}
+.sc-mylist__sortopt:hover {
+  background: color-mix(in srgb, var(--ink) 8%, transparent);
+  color: var(--ink1);
+}
+.sc-mylist__sortcheck {
+  display: inline-flex;
+  visibility: hidden;
+  color: var(--brand);
+}
+.sc-mylist__sortcheck svg {
+  inline-size: calc(14px * var(--s));
+  block-size: calc(14px * var(--s));
+}
+.sc-mylist__sortopt[aria-checked='true'] { color: var(--ink); font-weight: 700; }
+.sc-mylist__sortopt[aria-checked='true'] .sc-mylist__sortcheck { visibility: visible; }
+
+/* Sticky filter bar: the sheet pins its chip row under the header behind a
+   blur. main.sc-main is the one scroller, so sticky top:0 lands flush under
+   the fixed nav without any offset math. */
+.sc-mylist__filters {
+  position: sticky;
+  top: 0;
+  z-index: 6;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: calc(12px * var(--s));
+  padding: calc(10px * var(--s)) 0;
+  background: color-mix(in srgb, var(--bg) 86%, transparent);
+  backdrop-filter: blur(10px);
+}
+.sc-mylist__chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--chip-gap);
+}
+.sc-mylist__search {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  margin-left: auto;
+  color: var(--ink3);
+}
+.sc-mylist__search > svg {
+  position: absolute;
+  left: calc(14px * var(--s));
+  inline-size: calc(16px * var(--s));
+  block-size: calc(16px * var(--s));
+  pointer-events: none;
+}
+.sc-mylist__search input {
+  inline-size: calc(240px * var(--s));
+  max-inline-size: 100%;
+  padding: calc(9px * var(--s)) calc(14px * var(--s)) calc(9px * var(--s)) calc(40px * var(--s));
+  border: 1px solid var(--line);
+  border-radius: var(--r-button);
+  background: color-mix(in srgb, var(--ink) 5%, transparent);
+  color: var(--ink);
+  font: inherit;
+  font-size: var(--t-meta);
+}
+.sc-mylist__search input::placeholder { color: var(--ink3); }
+.sc-mylist__search input:focus {
+  outline: none;
+  border-color: var(--brand);
+}
+
+/* r225 deliberate deviation: the library grid floors at the poster token,
+   not --card-w, because every cell is a portrait card; and the poster card
+   stretches to its column instead of holding the Top-10's fixed width, so
+   columns stay equal width like the sheet's grid-cols-6. Browse keeps the
+   shared landscape rule above untouched. */
+.sc-mylist__grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(var(--card-poster-w), 1fr));
+  gap: var(--gap);
+}
+.sc-mylist__grid sc-card[data-shape='poster'] { inline-size: auto; }
+
+/* Trailing CTA tile inside the grid (the sheet's Browse Addons cell). Same
+   portrait rhythm as the posters so the last row never stubs out. */
+.sc-mylist__ctatile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: calc(10px * var(--s));
+  aspect-ratio: 2 / 3;
+  border: 1px solid var(--line);
+  border-radius: calc(12px * var(--s));
+  background: color-mix(in srgb, var(--surface) 55%, transparent);
+  color: var(--ink3);
+  font-size: var(--t-meta);
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  text-decoration: none;
+  text-align: center;
+}
+.sc-mylist__ctatile:hover {
+  border-color: var(--brand);
+  color: var(--ink1);
+}
+.sc-mylist__ctatile svg {
+  inline-size: calc(22px * var(--s));
+  block-size: calc(22px * var(--s));
+}
+
+/* Empty states: the sheet's circular well plus gradient Discover pill, and
+   the narrowed-list recovery actions. */
+.sc-mylist__empty { padding-block: calc(28px * var(--s)); }
+.sc-mylist__well {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: calc(112px * var(--s));
+  block-size: calc(112px * var(--s));
+  margin-bottom: calc(16px * var(--s));
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--ink) 6%, transparent);
+  color: var(--ink3);
+}
+.sc-mylist__well svg {
+  inline-size: calc(44px * var(--s));
+  block-size: calc(44px * var(--s));
+}
+.sc-mylist__discover {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(8px * var(--s));
+  margin-top: calc(14px * var(--s));
+  padding: calc(10px * var(--s)) calc(22px * var(--s));
+  border-radius: var(--r-button);
+  background: var(--grad-brand);
+  color: #fff;
+  font-weight: 700;
+  text-decoration: none;
+}
+.sc-mylist__discover svg {
+  inline-size: calc(16px * var(--s));
+  block-size: calc(16px * var(--s));
+}
+.sc-mylist__discover:hover { filter: brightness(1.08); }
+.sc-mylist__emptyact {
+  display: flex;
+  justify-content: center;
+  margin-top: calc(10px * var(--s));
 }
 
 /* ---- category directory ---- */

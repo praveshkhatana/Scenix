@@ -66,6 +66,11 @@ const STROKE_PATHS = {
   tv: 'M3 5h18v12H3zM12 17v4M8 21h8',
   check: 'M4.5 12.5l5 5L19.5 7',
   sparkle: 'M12 3l1.9 5.6L19.5 10l-5.6 1.9L12 17.5l-1.9-5.6L4.5 10l5.6-1.9z',
+  /* r225: the library sheet's sort pill draws two marks the chrome table
+     did not carry - the ascending-sort arrows and the menu caret. Stroked
+     like the family; the caret is the sheet's caret-down shape verbatim. */
+  sortAsc: 'M11 5h9M11 12h6M11 19h3M5 17V7M2.5 9.5 5 7l2.5 2.5',
+  chevronDown: 'M6 9l6 6 6-6',
 };
 
 /* Filled paths: the transport cluster. */
