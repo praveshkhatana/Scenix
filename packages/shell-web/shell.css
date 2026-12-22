@@ -2349,13 +2349,18 @@ body:has(.sc-detail) .sc-nav { display: none; }
     box-shadow: 0 2px 6px rgba(0, 0, 0, .4);
   }
   /* The seat line stands in for the sheet's quiet left icon pair (chat,
-     stack): the phone tier keeps one honest carrier instead of dead glyphs. */
+     stack): the phone tier keeps one honest carrier instead of dead glyphs.
+     r213: at phone scale --s shrinks meta copy below the legibility floor and
+     a narrow box orphaned the tail word; a hard size floor plus balanced wrap
+     keeps the one honest carrier readable on a pocket screen. */
   .sc-player .sc-player__seat {
     position: absolute;
     left: calc(32px * var(--s));
     bottom: calc(48px * var(--s));
-    max-width: 45%;
-    font-size: calc(12px * var(--s));
+    max-width: 62%;
+    font-size: max(10px, calc(12px * var(--s)));
+    line-height: 1.35;
+    text-wrap: balance;
     color: rgba(255, 255, 255, .4);
     pointer-events: auto;
   }
