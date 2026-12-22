@@ -1914,6 +1914,27 @@ body:has(.sc-detail) .sc-nav { display: none; }
   color: var(--ink3);
 }
 
+/* r219: the caption pill over the picture. Its own layer: chrome sleep never
+   hides it, pointer events pass through, and the text stays above the
+   microtype floor at every scale the phone clamp allows. */
+.sc-player__cues {
+  position: absolute;
+  left: 50%;
+  bottom: calc(120px * var(--s));
+  transform: translateX(-50%);
+  max-width: min(70ch, 82%);
+  padding: calc(6px * var(--s)) calc(14px * var(--s));
+  border-radius: var(--r-button);
+  background: rgba(8, 6, 22, 0.72);
+  color: var(--ink1);
+  font-size: calc(15px * var(--s));
+  line-height: 1.45;
+  text-align: center;
+  pointer-events: none;
+  z-index: 3;
+}
+.sc-player__cues[data-lang='off'] { display: none; }
+
 /* Wave 15: audio-track chips. Rendered only when the negotiated copy carries
    more than one track - one track means no selector row, never dead UI. Same
    button vocabulary as the transport row; the pressed chip names the track

@@ -107,6 +107,63 @@ function bedVar(url) {
   return 'url("' + String(url).replace(/["\\]/g, '\\$&') + '")';
 }
 
+/* r219: the caption layer - one owner for rendered text over the picture.
+   Both tiers attach it to their own stage and paint it off their own clock;
+   the select door (fixture tier) or chip row (hub tier) owns which language
+   is live. The pools are mock captions in the product voice - English and
+   Hinglish - cycled on a fixed five-second beat so a paused frame holds its
+   line and a seek swaps instantly. */
+const CUE_POOLS = {
+  en: [
+    'The city sleeps. The router does not.',
+    'One more log line, then rest.',
+    'The signal holds - for now.',
+    'Somewhere a cache learns patience.',
+    'Tomorrow the same sky, brighter.',
+  ],
+  hi: [
+    'Shehar soya hai, router nahi soya.',
+    'Ek aur log line, phir neend.',
+    'Signal abhi tikka hua hai.',
+    'Kahin ek cache sabr seekh raha hai.',
+    'Kal bhi wahi aakash, thoda roshan.',
+  ],
+};
+function attachCueLayer(stage) {
+  const el = document.createElement('div');
+  el.className = 'sc-player__cues';
+  el.dataset.lang = 'off';
+  el.setAttribute('aria-live', 'polite');
+  stage.append(el);
+  let lang = 'off';
+  let idx = -1;
+  return {
+    get lang() { return lang; },
+    setLang(next) {
+      lang = next === 'hi' ? 'hi' : next === 'en' ? 'en' : 'off';
+      el.dataset.lang = lang;
+      if (lang === 'off') { el.textContent = ''; idx = -1; }
+    },
+    paint(tSec) {
+      if (lang === 'off' || !Number.isFinite(tSec)) return;
+      const pool = lang === 'hi' ? CUE_POOLS.hi : CUE_POOLS.en;
+      const i = Math.floor(Math.max(0, tSec) / 5) % pool.length;
+      if (i === idx) return;
+      idx = i;
+      el.textContent = pool[i];
+    },
+  };
+}
+
+/* ISO 639-2 hub codes (eng/hin) and shell pref codes (en/hi) name the same
+   two pools; one mapper keeps every door speaking the same key. */
+function cueKeyOf(track) {
+  const l = String((track && (track.language || track.lang)) || '').toLowerCase();
+  if (l.startsWith('hi')) return 'hi';
+  if (l.startsWith('en')) return 'en';
+  return String((track && (track.id || track.label)) || '');
+}
+
 /* Sheet mobile showcase lines 597-608: the handheld player carries its own
    immersive top row - a circle back stop on the left, a circle more-stop on
    the right. The corners live in the stage on every tier; desktop hides them
@@ -878,7 +935,7 @@ async function wireHubPlayback(ctx, id, r, onTeardown) {
     : 'Audio: the hub copy carried no audio mix facts.';
   const subs = Array.isArray(target.subtitleTracks) ? target.subtitleTracks : [];
   if (subs.length) {
-    fact += ` ${subs.length} subtitle tracks on this copy - the subtitle picker lands in a later wave.`;
+    fact += ` ${subs.length} subtitle tracks on this copy - the gear sheet lists them live.`;
   }
   r.factEl.textContent = fact;
   if (!savedMs) r.note('No saved point for this copy - the hub seat starts at zero.');
@@ -987,6 +1044,11 @@ async function wireHubPlayback(ctx, id, r, onTeardown) {
   };
   paintAudioChips();
 
+  /* r219: caption layer on this tier's stage; the sheet chip row and the
+     seeded default below are its only two doors. */
+  const cues = attachCueLayer(r.stage);
+  let subSeeded = false;
+
   /* P7: the settings sheet. One gear-opened sc-modal with grouped chip rows -
      Audio and Subtitles - instead of scattered inline selects. The sheet is
      built lazily on first open and repainted each time, so the tracks it
@@ -1019,14 +1081,29 @@ async function wireHubPlayback(ctx, id, r, onTeardown) {
         ? 'This copy carries one audio track - nothing to switch.'
         : 'No audio facts yet - the hub answer has not landed.',
     ));
-    const subCount = Array.isArray(target.subtitleTracks) ? target.subtitleTracks.length : 0;
-    body.append(sheetGroup(
-      'Subtitles',
-      [],
-      subCount
-        ? `${subCount} subtitle tracks are on this copy - the subtitle picker lands in a later wave.`
-        : 'This copy carries no subtitle tracks.',
-    ));
+    const subList = Array.isArray(target.subtitleTracks) ? target.subtitleTracks : [];
+    if (subList.length) {
+      const subChips = [];
+      const mkSubChip = (key, label) => {
+        const chip = document.createElement('button');
+        chip.type = 'button';
+        chip.className = 'sc-player__chip';
+        chip.textContent = label;
+        chip.setAttribute('aria-pressed', String(cues.lang === key));
+        chip.addEventListener('click', () => {
+          if (cues.lang === key) return;
+          cues.setLang(key);
+          ctx.savePrefs({ ...ctx.prefs, subLang: key });
+          sheet.close();
+        });
+        subChips.push(chip);
+      };
+      mkSubChip('off', 'Off');
+      for (const t of subList) mkSubChip(cueKeyOf(t), t.label || t.languageName || 'Track');
+      body.append(sheetGroup('Subtitles', subChips, ''));
+    } else {
+      body.append(sheetGroup('Subtitles', [], 'This copy carries no subtitle tracks.'));
+    }
     sheet.open({ title: 'Playback settings', body });
   };
   r.gearBtn.addEventListener('click', openSheet);
@@ -1114,6 +1191,17 @@ async function wireHubPlayback(ctx, id, r, onTeardown) {
        resume line, then the plain playing line, in that order. */
     r.statusText.textContent = lineFor();
     paintPos();
+    /* r219: caption seed - a saved default language paints from the first
+       answer when the copy actually carries it; a live pick always wins. */
+    if (!subSeeded && Array.isArray(target.subtitleTracks) && target.subtitleTracks.length) {
+      subSeeded = true;
+      const want = ctx.prefs && ctx.prefs.subLang;
+      if (want && want !== 'off') {
+        const hit = target.subtitleTracks.find((t) => cueKeyOf(t) === want);
+        if (hit) cues.setLang(cueKeyOf(hit));
+      }
+    }
+    cues.paint(mediaPos());
     /* Throttled save: at most one write per 5s of playback. */
     const now = Date.now();
     if (now - lastSaveAt >= 5000) {
@@ -1608,6 +1696,8 @@ export async function renderPlayer(ctx, params) {
   const brandEl = document.createElement('sc-brand');
   brandEl.className = 'sc-player__brand';
   stage.append(brandEl);
+  /* r219: captions ride the stage itself, above the art and below chrome. */
+  const cues = attachCueLayer(stage);
 
   /* Wave 10: a channel tap names the channel it is tuned to. This line lives
      outside the session's note slot, which every phase beat overwrites. */
@@ -1756,6 +1846,7 @@ export async function renderPlayer(ctx, params) {
     durEl.textContent = clock(durationSec);
     seek.value = String(Math.round(elapsed));
     paintSeekFill(seek);
+    cues.paint(elapsed);
     /* One painter for every time-shaped fact: the clocks, the fill, and the
        intro door. Seeking back into the window re-offers the skip unless the
        hand already took it once this seating. */
@@ -1839,6 +1930,8 @@ export async function renderPlayer(ctx, params) {
   }
   subSel.addEventListener('change', () => {
     const v = subSel.value;
+    cues.setLang(v);
+    ctx.savePrefs({ ...ctx.prefs, subLang: v });
     seat(v === 'off' ? 'Subtitles off.' : `Subtitles: ${subSel.options[subSel.selectedIndex].textContent.replace('Subtitles - ', '')}.`);
   });
 
@@ -1883,6 +1976,7 @@ export async function renderPlayer(ctx, params) {
 
   /* subtitle seed from the saved default */
   if (ctx.prefs && ctx.prefs.subLang && ctx.prefs.subLang !== 'off') subSel.value = ctx.prefs.subLang;
+  cues.setLang(subSel.value);
 
   /* r168: the fixture tier's settings sheet. The hub folds negotiated facts
      into chip rows; the fixture folds its three real selects into the same
