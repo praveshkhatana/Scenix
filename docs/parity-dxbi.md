@@ -655,3 +655,41 @@ Logged-not-fixed: two consecutive webshot runs fell back to the mock home becaus
   channels and games lobby above it). Home keeps its pre-existing wave-17
   window-scroll-to-footer behaviour untouched - that wiggle is intent there,
   the player wiggle was not.
+## - r177 stall honesty on the player -
+- Root gap: player.js listened to timeupdate/waiting/playing only. `stalled` was unwired and
+  the buffered band was repainted solely from paintPos/timeupdate, so during a starve the band
+  froze at its old width and the chip kept a stale word while the copy genuinely drained.
+- Root fix, single owner stays player.js: named onStarve() sets the word Buffering plus
+  "Buffering the copy the hub handed over.", escalates after 3000ms to Stalled plus "This copy
+  is stalling - holding the frame while the hub keeps working."; attached to BOTH waiting and
+  stalled. New progress listener calls the existing paintBuffered(), so the band cannot freeze
+  while bytes still land. No parallel branch, no timer patchwork around the invariant.
+- mock-hub gains two proof seats: slow (paced 24000-byte burst, remainder at 26s) and silent
+  (headers now, first byte only after 600s). The 600s silence outlives every commit lag seen in
+  headless runs, so the stalled chrome can be photographed without racing the renderer.
+  silent.wav serves tone-slow.wav bytes - no extra media asset.
+- Event-log proof across five desktop runs: install@t0 chip Stalled with band 0% readyState 0;
+  then progress+loadedmetadata land WHILE the chip still reads Stalled and the band jumps
+  0->100 (this is the new progress listener proving itself); canplay; playing flips the chip to
+  Playing; currentTime climbs; ended renders the FINISHED terminal chrome.
+- Visuals banked: scripts/r177-a-state-at-install.png (Playing mid-copy chrome, partial band),
+  r177-b-stalled.png (Stalled plateau: chip + stall line + empty scrub + play icon),
+  r177-c-recovered.png (FINISHED terminal: full green scrub, replay icon), r177-d-phone-stalled.png
+  (phone 390px: chip legible, stall line wraps to two lines inside the card, clocks split wide).
+- Regression: scripts/r177-f-error-card.png - the absent.mp4 error-card path is untouched by the
+  new seats: docked card plus Try again still render.
+- Backlog line CLOSED with facts, no code change: the suspected bottom-right clock-vs-fullscreen
+  overlap does not exist. Desktop rects measured identically twice (pos [291,525,337,535],
+  dur [909,525,955,535], scrub [348,523,898,538], right group [1207,554,1220,567], both
+  pairwise intersections false); phone splits the clocks to opposite edges (pos [23,744,48,755],
+  dur [342,744,367,755]) with scrub on its own row and the right group collapsed to zero.
+- Proof-tool lessons banked: dispatch a synthetic pointermove wake plus a short wait before EVERY
+  shot - player chrome auto-hides and an audio-only wav paints pure black without a video frame;
+  CDP capture EXECUTES late under load (a +120s skew was observed, and in one run both shots
+  landed on the post-ended surface), so shots must target stable plateaus, never real-time states;
+  media events dispatch roughly ten times later than wall clock headless while resource-timing
+  entries stay truthful; eval-click on a host element does not fire sc-press (the internal
+  light-DOM button owns it), so playback starts via v.play() in step evals.
+- Files: packages/shell-web/screens/player.js, scripts/mock-hub.mjs, scripts/webshot.mjs (one
+  explicit Page.navigate so a fresh profile lands on the requested url instead of the new-tab
+  page), docs/parity-dxbi.md.

@@ -923,7 +923,12 @@ async function wireHubPlayback(ctx, id, r, onTeardown) {
       writeProgress(id, mediaPos() * 1000);
     }
   });
-  r.video.addEventListener('waiting', () => {
+  /* The starve voice, one owner for "the engine needs bytes": 'waiting' fires
+     when playback must pause for data, 'stalled' fires when the fetch itself
+     goes quiet - same truth, so both wear this line and the 3s stall clock.
+     r177 wired 'stalled': an unhandled stalled event left the chrome claiming
+     Playing while the network sat silent. */
+  const onStarve = () => {
     clearStall();
     setStateWord('Buffering');
     r.statusText.textContent = 'Buffering the copy the hub handed over.';
@@ -933,7 +938,14 @@ async function wireHubPlayback(ctx, id, r, onTeardown) {
       r.statusText.textContent =
         'This copy is stalling - holding the frame while the hub keeps working.';
     }, 3000);
-  });
+  };
+  r.video.addEventListener('waiting', onStarve);
+  r.video.addEventListener('stalled', onStarve);
+  /* The buffered underlay breathes on every fetch advance, not only while
+     playback walks: inside a starve window timeupdate is silent yet bytes
+     still land, and a band frozen at the last walk under-reports what the
+     hub already delivered. */
+  r.video.addEventListener('progress', () => { paintBuffered(); });
   r.video.addEventListener('playing', () => {
     clearStall();
     markPlaying();

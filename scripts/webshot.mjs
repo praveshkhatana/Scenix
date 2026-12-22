@@ -129,6 +129,10 @@ const send = (method, params = {}) => new Promise((res) => {
 
 await send('Page.enable');
 await send('Runtime.enable');
+// The launch-url argument is advisory only: on a fresh profile Edge can settle
+// on its new-tab page instead of honoring it, so the run owns navigation here -
+// one explicit goto makes the live page deterministic for every step.
+await send('Page.navigate', { url });
 if (TOUCH) {
   // A phone run has to look like one at every layer the page reads: mobile layout metrics so vw units and
   // the viewport meta behave, touch events so ontouchstart and tap handlers exist, and emulated media
