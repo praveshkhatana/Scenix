@@ -1017,3 +1017,39 @@ Proofs captured against the live page:
   the sheet's proportions. Left alone until a stronger signal arrives.
 - Plates banked: r189-a-phone-gate, r189-b-phone-add, r189-c-desk-add,
   r189-d-desk-add-fixed, r189-e-phone-add-fixed, r189-f-search-chips-fixed.
+## Round 190 (2026-12-22): phone-tier first-class sweep - twelve routes at 390x844
+
+- **Sweep**: every route never before shot at phone tier captured at 390x844
+  `--touch` through the shared step template (gate click + hash nav), plates
+  r190-a..l covering search, detail, browse, categories, channels, mylist,
+  games, gallery, party, settings, sources, manage. Hash verified per run so
+  each plate sits on its intended route.
+- **Verdict: 12/12 pass, zero real defects.** Bottom tab bar present with the
+  correct active entry on every screen; chip rows wrap cleanly; cards drop to
+  two columns where desktop shows rails or grids; empty states stay honest
+  (mylist empty card, search field-plus-note block). Browse art even proved the
+  fixture pairing live: titles sit over their own artwork.
+- **Four suspects judged by DOM measurement, all disproven** - the downscale
+  squint illusion class again (after the r188 label seam and the preview-badge
+  clip): (a) settings tab strip looked like it clipped "Account", but the nav
+  measures scrollWidth 503 vs clientWidth 330 - the designed r167 horizontal
+  scroll strip - and the Account rect right edge 366 plus the cache-scale
+  "Infinite" label at 360 both sit inside the 366px content edge. (b) the
+  detail kicker read as "SY NO PSIS", yet both `.sc-detail__sechead` heads
+  compute identical tracking (1.41px at 10.08px) with scrollWidth equal to
+  clientWidth 364 - uniform letterspacing, nothing broken. (c) cast names
+  looked descender-clipped, but every `.sc-detail__pname` measures
+  clientWidth equal to scrollWidth with overflow visible - no truncation
+  anywhere. (d) the manage button read as "Addprofile", yet it computes
+  word-spacing 0 with normal letter-spacing at 14.4px, byte-identical styling
+  to the neighbouring "Change PIN" that reads fine.
+- **N1 closed** in V2-KNOWN-ISSUES.md: the structural fix already shipped
+  (mock-source.js `item()` carries art with title in one call); this round
+  supplies the live proof - browse pairs "Aadi Anant" with its Devanagari-logo
+  art and "The Great Grand Superhero" with its own poster, detail shows
+  "Dil Se" over the Z DIL SE logo band.
+- **Observation, no change**: the search phone empty state leaves a large dark
+  field under the input. Honest by design - no query typed, and the note line
+  says results come live from the hub - so suggestion chips there would be
+  content, not layout. Left alone until a stronger signal arrives.
+- Plates banked untracked: r190-a-phone-search through r190-l-phone-manage.
