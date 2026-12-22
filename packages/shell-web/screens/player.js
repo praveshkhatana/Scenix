@@ -157,6 +157,48 @@ function paintSeekFill(seek) {
   seek.style.setProperty('--sc-played', `${pct}%`);
 }
 
+/* P4 scrub preview owner: one builder for both tiers, so the bubble cannot
+   fork into two shapes. It reads the hovered time off the range's own box
+   geometry - the same truth the fill paints - and clamps inside the wrap so
+   the glass never hangs off an edge. Coarse hands are gated out at build:
+   a touch drag already owns the bar, a phantom tooltip would fight it. */
+function attachScrubPreview(scrubWrap, seek, noteFor) {
+  if (!window.matchMedia
+    || !window.matchMedia('(hover: hover) and (pointer: fine)').matches) return null;
+  const box = document.createElement('div');
+  box.className = 'sc-player__preview';
+  box.setAttribute('aria-hidden', 'true');
+  box.hidden = true;
+  const time = document.createElement('span');
+  time.className = 'sc-player__preview-time';
+  const note = document.createElement('span');
+  note.className = 'sc-player__preview-note';
+  note.hidden = true;
+  box.append(time, note);
+  scrubWrap.append(box);
+  const show = (clientX) => {
+    const rect = seek.getBoundingClientRect();
+    const max = Number(seek.max) || 0;
+    if (rect.width <= 0 || max <= 0) return;
+    const ratio = Math.min(1, Math.max(0, (clientX - rect.left) / rect.width));
+    box.hidden = false;
+    time.textContent = clock(ratio * max);
+    const line = noteFor ? noteFor(ratio * max) : '';
+    note.textContent = line;
+    note.hidden = line === '';
+    const half = box.offsetWidth / 2;
+    const spanW = scrubWrap.clientWidth;
+    const x = Math.min(Math.max(ratio * spanW, half), Math.max(half, spanW - half));
+    box.style.left = `${x}px`;
+  };
+  const hide = () => { box.hidden = true; };
+  seek.addEventListener('pointermove', (e) => show(e.clientX));
+  seek.addEventListener('pointerdown', (e) => show(e.clientX));
+  seek.addEventListener('pointerleave', hide);
+  seek.addEventListener('pointercancel', hide);
+  return box;
+}
+
 /* r168 chrome unification: the transport trio and the utility corner used to
    have two owners - drawn icons on the hub stage, unstyled word pills on the
    fixture stage - so the same app changed shape with the data source, and the
@@ -911,6 +953,9 @@ async function wireHubPlayback(ctx, id, r, onTeardown) {
       paintBuffered();
     }
   };
+  /* P4: the far edge the hub has actually sent - feeds the preview note only,
+     never the band itself, which keeps video.buffered as its one owner. */
+  let deliveredSec = 0;
   /* P4: the buffered underlay. The remux copy is sequential, so the element
      reports its buffered range from zero to the walked edge; the hub span
      scales it into the bar. One honest band, no invented progress. */
@@ -925,7 +970,16 @@ async function wireHubPlayback(ctx, id, r, onTeardown) {
     } catch { /* no buffered facts yet */ }
     const pct = d > 0 ? Math.min(100, (end / d) * 100) : 0;
     r.buffered.style.width = `${pct}%`;
+    deliveredSec = end;
   };
+  /* P4 preview: fine pointers get the pointer-following time bubble; the note
+     speaks only when the hand points past the delivered band. */
+  attachScrubPreview(r.scrubWrap, r.seek, (t) => {
+    const d = span();
+    return d > 0 && t > deliveredSec + 0.5
+      ? 'Past the delivered band - the hub has not sent these bytes yet.'
+      : '';
+  });
   r.video.addEventListener('loadedmetadata', () => {
     clearFirstFrameWatch(); /* metadata is the engine talking */
     paintPos();
@@ -1551,6 +1605,18 @@ export async function renderPlayer(ctx, params) {
     elapsed = Math.min(durationSec, introWindow.end + 0.5);
     paintTime();
     seat(`Skipped the intro - landed at ${clock(elapsed)}, the story moves on.`);
+  });
+
+  /* P4 preview: the fixture tier speaks through the same bubble - the intro
+     window names itself here, and the run-out names the end. */
+  attachScrubPreview(scrubWrap, seek, (t) => {
+    if (introWindow && t >= introWindow.start && t <= introWindow.end) {
+      return 'Inside the intro - Skip Intro is up here.';
+    }
+    if (durationSec > 0 && t >= durationSec - 1) {
+      return 'The run-out - the clip ends here.';
+    }
+    return '';
   });
 
   const paintTime = () => {

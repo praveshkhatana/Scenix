@@ -1702,6 +1702,42 @@ body:has(.sc-detail) .sc-nav { display: none; }
   border: none;
   cursor: pointer;
 }
+/* P4 scrub preview: the pointer-following bubble over the bar. Fine pointers
+   only - JS gates the wiring at build, this rule gates the paint, so neither
+   half can ship alone. Glass family shared with the skip pill above; the
+   clock rides tabular digits so the number never jumps under the hand. */
+.sc-player__preview {
+  position: absolute;
+  bottom: calc(100% + 10px * var(--s));
+  transform: translateX(-50%);
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: calc(2px * var(--s));
+  padding: calc(6px * var(--s)) calc(12px * var(--s));
+  border-radius: var(--r-card);
+  border: 1px solid rgba(255, 255, 255, .1);
+  background: rgba(255, 255, 255, .1);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+  pointer-events: none;
+  white-space: nowrap;
+}
+.sc-player__preview[hidden] { display: none; }
+.sc-player__preview-time {
+  font-size: var(--t-badge);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: #ffffff;
+}
+.sc-player__preview-note {
+  font-size: calc(11px * var(--s));
+  color: rgba(255, 255, 255, .7);
+}
+@media (hover: none), (pointer: coarse) {
+  .sc-player__preview { display: none; }
+}
 /* P3: tabular clocks - position larger and brighter, duration smaller. */
 .sc-player__clock {
   font-variant-numeric: tabular-nums;
