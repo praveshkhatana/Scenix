@@ -519,6 +519,13 @@ function buildHubPlayer(ctx, id) {
    the whole persistence layer: standalone-safe, no hub round trip, no profile
    semantics (the profile-backed progress POST stays out of this wave). */
 const PROGRESS_KEY = 'scenix.progress';
+/* The two resume rules, owned here once. A saved point under RESUME_MIN_MS is
+   noise and starts clean; a saved point sitting within RESUME_TAIL_MS of the
+   end is a finish line, not a resume point. Both tiers defer: the hub path
+   compares against the negotiated copy length, the fixture path against its
+   own durationSec. One map, one rule set, two owners of the arithmetic only. */
+const RESUME_MIN_MS = 5000;
+const RESUME_TAIL_MS = 10000;
 function readProgress(identity) {
   try {
     const raw = localStorage.getItem(PROGRESS_KEY);
@@ -570,12 +577,12 @@ async function wireHubPlayback(ctx, id, r, onTeardown) {
      its wave-8 position behavior by contract; two progress models must not
      fight over the same card. */
   const savedEntry = readProgress(id);
-  let savedMs = savedEntry && savedEntry.ms > 5000 ? savedEntry.ms : 0;
+  let savedMs = savedEntry && savedEntry.ms > RESUME_MIN_MS ? savedEntry.ms : 0;
   let target = await ctx.hubSource.playIdentity(id, { positionMs: savedMs });
   if (target && !target.refusal && savedMs > 0) {
     const durMs =
       typeof target.durationMs === 'number' && target.durationMs > 0 ? target.durationMs : 0;
-    if (durMs > 0 && savedMs >= durMs - 10000) {
+    if (durMs > 0 && savedMs >= durMs - RESUME_TAIL_MS) {
       /* The saved point sits at the tail of the copy: drop it, ask the start. */
       dropProgress(id);
       savedMs = 0;
@@ -1441,7 +1448,20 @@ export async function renderPlayer(ctx, params) {
   const seat = (text) => { seatEl.textContent = text; };
 
   /* transport state: the local optimistic clock, the UI flags, and the seat */
-  let elapsed = 0;
+  /* r205: the fixture tier defers to the same localStorage resume store the hub
+     path owns (PROGRESS_KEY above). One map, one rule set: under RESUME_MIN_MS
+     the saved point is noise and starts clean; within RESUME_TAIL_MS of the end
+     it is a finish line and drops, exactly like the hub drops it. */
+  const savedSeed = readProgress(id);
+  let seededSec = 0;
+  if (savedSeed && savedSeed.ms > RESUME_MIN_MS) {
+    const sec = Math.round(savedSeed.ms / 1000);
+    if (sec >= durationSec - RESUME_TAIL_MS / 1000) dropProgress(id);
+    else seededSec = Math.min(sec, durationSec);
+  }
+  let elapsed = seededSec;
+  const persistPosition = () => writeProgress(id, elapsed * 1000);
+  if (seededSec > 0) seat(`Resuming at ${clock(elapsed)} - this shelf kept your place.`);
   let playingUI = true;
   let muted = false;
   let transport = 'idle';
@@ -1521,16 +1541,20 @@ export async function renderPlayer(ctx, params) {
        after the clip ran out re-runs the script from the position the hand
        left, so the optimistic clock never claims to run while it cannot. */
     if (playingUI && transport === 'ended') {
-      session.start();
-      seat(`Replaying the mock script from ${clock(elapsed)} - the clock follows the hand.`);
+      /* r205: the position the hand left IS the end here, so a replay goes back
+         to the top instead of re-ending instantly on a stale verdict. */
+      restartScript(0);
+      seat('Replaying from the top - the clip had already run to its end.');
       return;
     }
+    if (!playingUI) persistPosition();
     seat(playingUI ? 'Playing - the mock clock runs.' : 'Paused - the mock clock holds here.');
   };
   playBtn.addEventListener('click', togglePlay);
   const nudge = (delta) => {
     elapsed = Math.min(durationSec, Math.max(0, elapsed + delta));
     paintTime();
+    persistPosition();
     seat(`${delta > 0 ? 'Moved +10s' : 'Moved -10s'} - optimistic, the clock follows the hand.`);
   };
   backBtn.addEventListener('click', () => nudge(-10));
@@ -1731,11 +1755,46 @@ export async function renderPlayer(ctx, params) {
   seek.addEventListener('input', () => {
     elapsed = Number(seek.value);
     paintTime();
+    persistPosition();
     seat(`Seeked to ${clock(elapsed)} - optimistic, the mock clock follows.`);
   });
 
   /* ---- the session: states, cards, tally, autoplay ---- */
   let tallyTimer = 0;
+  /* r205: the script tail and the position clock can disagree. When the scripted
+     beats run out mid-position the verdict is held back and the clock owns the
+     run to the true end; these flags carry that bargain between onState and tick. */
+  let scriptExhausted = false;
+  let endedNote = '';
+  const restartScript = (fromSec) => {
+    elapsed = fromSec;
+    introSkipped = false;
+    scriptExhausted = false;
+    endedNote = '';
+    paintTime();
+    session.start();
+  };
+  /* One finisher for every road that ends the clip: the script tail landing on a
+     full position, or the clock itself crossing durationSec after a dry script.
+     "Finished" therefore always means the position reached the end. */
+  function finishClip() {
+    transport = 'ended';
+    playingUI = false;
+    setPlaying(false);
+    stateEl.dataset.pulse = '0';
+    statusText.textContent = PHASE_WORD.ended;
+    card.hidden = true;
+    note(endedNote || 'End of the mock clip. Nothing real was streamed.');
+    dropProgress(id);
+    if (ctx.prefs && ctx.prefs.autoplayNext && episodes && epIndex >= 0 && epIndex < episodes.length - 1) {
+      seat('Autoplay-next is on - the next episode re-seats in a moment.');
+      autoTimer = setTimeout(() => {
+        epIndex = epIndex + 1;
+        restartScript(0);
+        seat(`Autoplay-next: Episode ${episodes[epIndex].num} of ${episodes.length} - re-seated.`);
+      }, 1400);
+    }
+  }
   const session = createPlayerSession({
     onState(s) {
       transport = s.state;
@@ -1764,19 +1823,18 @@ export async function renderPlayer(ctx, params) {
         tallyWrap.hidden = true;
       }
       if (s.state === 'ended') {
-        playingUI = false;
-        setPlaying(false);
-        if (ctx.prefs && ctx.prefs.autoplayNext && episodes && epIndex >= 0 && epIndex < episodes.length - 1) {
-          seat('Autoplay-next is on - the next episode re-seats in a moment.');
-          autoTimer = setTimeout(() => {
-            const next = epIndex + 1;
-            elapsed = 0;
-            introSkipped = false;
-            paintTime();
-            epIndex = next;
-            session.start();
-            seat(`Autoplay-next: Episode ${episodes[next].num} of ${episodes.length} - re-seated.`);
-          }, 1400);
+        endedNote = s.note || endedNote;
+        if (elapsed < durationSec - 0.5) {
+          /* Script dry before the position: hold the verdict, keep the narration
+             honest about who still owns the run to the end. */
+          scriptExhausted = true;
+          transport = 'playing';
+          statusText.textContent = PHASE_WORD.playing;
+          stateEl.dataset.pulse = '1';
+          card.hidden = true;
+          note('The scripted beats ran out before the position did - the clock finishes the clip at real speed now.');
+        } else {
+          finishClip();
         }
       }
     },
@@ -1788,6 +1846,9 @@ export async function renderPlayer(ctx, params) {
     if (transport !== 'playing' && transport !== 'healed') return;
     elapsed = Math.min(durationSec, elapsed + 0.25);
     paintTime();
+    /* r205: when the script ran dry mid-position the clock owns the verdict;
+       crossing the true end here is what finally ends the clip. */
+    if (scriptExhausted && elapsed >= durationSec) finishClip();
   }, 250);
   paintTime();
 
@@ -1860,6 +1921,9 @@ export async function renderPlayer(ctx, params) {
   wake();
 
   root.__scCleanup = () => {
+    /* Leaving mid-play leaves the hand's place behind: the same store the seed
+       reads, written by every hand move and the pause door. */
+    persistPosition();
     session.stop();
     clearTimeout(tallyTimer);
     clearTimeout(idleTimer);
