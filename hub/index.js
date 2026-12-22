@@ -101,6 +101,20 @@ function originEquals(a, b) {
   }
 }
 
+/* Loopback hosts any port: a page served from 127.0.0.1:ANY carries no weaker identity than the
+   Origin-less clients this gate already lets through (curl, adb, the TV app). Refusing one loopback
+   port while admitting every other machine's shell would protect nothing, so the v2 shell on its
+   own static server keeps its POST rights without any environment plumbing. Non-loopback foreign
+   origins still need the WRITE_ORIGINS list below. */
+function isLoopbackOrigin(value) {
+  try {
+    const name = new URL(String(value)).hostname.toLowerCase();
+    return name === '127.0.0.1' || name === 'localhost' || name === '[::1]' || name === '::1';
+  } catch (e) {
+    return false;
+  }
+}
+
 const registry = require('./core/registry').load(ROOT);
 // The store is the hub's whole memory across restarts, so it has to follow DATA_DIR like every other
 // file under it does (the item cache at ITEM_CACHE_FILE already did). Until now it moved only with
@@ -6534,6 +6548,7 @@ async function handle(req, res) {
       if (originHeader) {
         const own = origin(req);
         const same = (own && originEquals(own, originHeader))
+          || isLoopbackOrigin(originHeader)
           || WRITE_ORIGINS.some((allowed) => originEquals(allowed, originHeader));
         if (!same) {
           return send(res, 403, {
