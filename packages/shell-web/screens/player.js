@@ -249,11 +249,49 @@ function attachScrubPreview(scrubWrap, seek, noteFor) {
     box.style.left = `${x}px`;
   };
   const hide = () => { box.hidden = true; };
-  seek.addEventListener('pointermove', (e) => show(e.clientX));
-  seek.addEventListener('pointerdown', (e) => show(e.clientX));
-  seek.addEventListener('pointerleave', hide);
-  seek.addEventListener('pointercancel', hide);
+  /* r223: the wake area rides the designed row, not the bare four-pixel input.
+     Geometry still reads from the input - one truth for position - while a
+     hover anywhere over the twenty-two-pixel band wakes the bubble, so the
+     preview no longer demands pixel-perfect aim over a thin strip. */
+  scrubWrap.addEventListener('pointermove', (e) => show(e.clientX));
+  scrubWrap.addEventListener('pointerdown', (e) => show(e.clientX));
+  scrubWrap.addEventListener('pointerleave', hide);
+  scrubWrap.addEventListener('pointercancel', hide);
   return box;
+}
+
+/* r223: press anywhere on the designed scrub row - not only on the four-pixel
+   input - walks the value there. One owner for both tiers: each stage calls it
+   once beside its own preview wiring. A press that lands on the input itself
+   belongs to the native range gesture and is left alone; a press off it becomes
+   a jump plus a trailing commit through the same input/change narration, so
+   the optimistic clock and the seat line never fork into a second voice. */
+function attachBarJump(wrap, seek) {
+  let dragging = false;
+  const jumpTo = (clientX) => {
+    const rect = seek.getBoundingClientRect();
+    const max = Number(seek.max) || 0;
+    if (rect.width <= 0 || max <= 0) return;
+    const ratio = Math.min(1, Math.max(0, (clientX - rect.left) / rect.width));
+    seek.value = String(ratio * max);
+    seek.dispatchEvent(new Event('input', { bubbles: true }));
+  };
+  wrap.addEventListener('pointerdown', (e) => {
+    if (e.target === seek || e.button !== 0) return;
+    dragging = true;
+    try { wrap.setPointerCapture(e.pointerId); } catch { /* capture is a bonus */ }
+    jumpTo(e.clientX);
+  });
+  wrap.addEventListener('pointermove', (e) => {
+    if (dragging) jumpTo(e.clientX);
+  });
+  const lift = () => {
+    if (!dragging) return;
+    dragging = false;
+    seek.dispatchEvent(new Event('change', { bubbles: true }));
+  };
+  wrap.addEventListener('pointerup', lift);
+  wrap.addEventListener('pointercancel', lift);
 }
 
 /* r168 chrome unification: the transport trio and the utility corner used to
@@ -307,9 +345,13 @@ function buildTransportCluster(opts = {}) {
   utilsLeft.className = 'sc-player__utils-group sc-player__utils-group--left';
   const muteBtn = iconBtn('mute', 'Mute or unmute', true);
   muteBtn.setAttribute('aria-pressed', 'false');
-  const subsBtn = iconBtn('subtitles', 'Subtitle settings', true);
+  /* r223: one concept, one name. The corner door and the top-bar gear open the
+     same sheet, so assistive tech hears a single label from both - not two
+     dialects of the same destination. */
+  const settingsLabel = 'Audio and subtitle settings';
+  const subsBtn = iconBtn('subtitles', settingsLabel, true);
   utilsLeft.append(muteBtn, subsBtn);
-  const gearBtn = iconBtn('gear', 'Audio and subtitle settings', true);
+  const gearBtn = iconBtn('gear', settingsLabel, true);
   gearBtn.disabled = false;
   const fsBtn = iconBtn('fullscreen', 'Full screen', true);
   fsBtn.disabled = false;
@@ -688,6 +730,20 @@ function buildHubPlayer(ctx, id) {
     root.addEventListener(ev, wake, { passive: true });
   }
   wake();
+
+  /* r223: the keyboard layer was never missing - it was unsignposted. Fine
+     pointers get one honest sentence on first arrival so the keys have a front
+     door; the flag keeps it from repeating, and touch never pays for keys it
+     cannot press. Hub tier only, and mounted synchronously: the note belongs
+     to arrival, not to whichever playback fetch happens to finish last. */
+  if (window.matchMedia
+    && window.matchMedia('(hover: hover) and (pointer: fine)').matches
+    && !localStorage.getItem('scenix.player.keys.hint')) {
+    localStorage.setItem('scenix.player.keys.hint', '1');
+    ctx.toast('Keys are live here',
+      'Space play or pause, arrows ten seconds, m mute, f full screen, Esc back.',
+      'neutral');
+  }
 
   let teardownExtra = null;
   root.__scCleanup = () => {
@@ -1604,6 +1660,8 @@ async function wireHubPlayback(ctx, id, r, onTeardown) {
     getDuration: () => span(),
     debug: true,
   });
+  /* r223: the row answers a press anywhere on its band, shared owner above. */
+  attachBarJump(r.scrubWrap, r.seek);
   const toggleFullscreen = () => {
     const on = r.root.dataset.fs === '1';
     if (on) {
@@ -1891,6 +1949,8 @@ export async function renderPlayer(ctx, params) {
     }
     return '';
   });
+  /* r223: same shared owner as the hub stage - one jump policy, two doors. */
+  attachBarJump(scrubWrap, seek);
 
   const paintTime = () => {
     posEl.textContent = clock(elapsed);

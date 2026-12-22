@@ -1622,6 +1622,7 @@ body:has(.sc-detail) .sc-nav { display: none; }
    the remote target and the eye's resting point over art. */
 .sc-player__iconbtn {
   appearance: none;
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1640,6 +1641,15 @@ body:has(.sc-detail) .sc-nav { display: none; }
 .sc-player__iconbtn:hover { background: var(--chip-bg); color: var(--ink); }
 .sc-player__iconbtn:active { transform: scale(0.94); }
 .sc-player__iconbtn:disabled { opacity: 0.4; cursor: default; }
+/* r223: hit-area tax. The drawn circles keep their composed size while every
+   icon door wears an invisible four-pixel apron, so a pointer miss near the
+   ring still lands the tap - remote-control hands meet the small-target floor
+   with room to spare and the chrome does not grow a pixel. */
+.sc-player__iconbtn::after {
+  content: '';
+  position: absolute;
+  inset: calc(-4px * var(--s));
+}
 /* r192 sheet S05/ref-a agreement: the play button is a WHITE disc with a dark
    glyph and a wide violet halo - the one focal point over the art - while the
    skip pair rides quiet glass circles beside it (S05 w-16 bg-white/10 blur). */

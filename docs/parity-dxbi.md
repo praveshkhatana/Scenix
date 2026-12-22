@@ -1855,3 +1855,36 @@ until killed - the serial-run discipline stands; do not overlap browser runs.
 - The detail route deep-linked to hub:tt0133093 and painted the wave-12 refusal page ("No answer for ... That is a fact, not a crash."). Verified as designed behavior, not a defect: no mock-source item carries that id anywhere, the player synthesizes meta for it on its own path, and detail.js L65 owns exactly this miss state. An honest door working as built.
 - One naming question chased to ground because the phone player diag read differently from earlier desktop notes: the seat's display fileName is `tier-copy-<band>.wav` (mock-hub.mjs L118) while the stream URL on the wire is `/proof-media/tier-<band>.wav?start=...` (L152), which the hub serves by riding the tone-slow.wav bytes under the requested name (L176-181) - so no tier files exist on disk and none are missing. GET on the wire name returns 200 with 480044 bytes, matching the honest 30s 8kHz mono claim; GET on the display-only name 404s and nothing ever requests it. Both names are truthful at their layer; left untouched.
 - Net: verification round, zero source diff, zero regressions found. The phone tier stands cleared on top of r221.
+## r223 - Player overlay ergonomics: measure first, then four fixes
+Sweep order: target geometry, hit zones, labels, keyboard discoverability, short-height clipping, the factsrow overlap report.
+
+### Measured (hub tt0133093, desktop 1886x983)
+- Transport: back10/fwd10 40x40, pause 73x73, utils icons 36x36, header gear/info 25x25; seek input 772x5 sitting inside a `.sc-player__scrub` band 22-24px tall. The 5px strip lived inside a ~23px designed row: everything off-strip was dead for click-to-seek.
+- hintNodes=0 across the whole player chrome - zero affordance for Space/arrows/m/f/Esc.
+- 1280x500 sweep: hits=[] clip=[] - short-height layout closed with evidence, no change needed.
+- Pause focus ring: visible and usable, left as-is.
+
+### Two reports that dissolved under measurement
+- Factsrow "overlap": rects say gap >= 17px everywhere; the glued look is letter-spacing plus plate downscale. No change shipped; recorded so it does not get re-filed.
+- "Two gears open one sheet": intentional per the existing design comment (the corner door opens the same sheet as the gear). Kept - but the two buttons carried separate label literals, unified this round below.
+
+### Shipped (screens/player.js + shell.css)
+1. attachScrubPreview listeners retargeted from the 5px input to the wrap - the whole designed band now wakes the preview; geometry still reads the seek rect, hover math unchanged.
+2. New shared owner attachBarJump(wrap, seek): pointerdown anywhere on the band jumps, pointermove drags, lift dispatches change. Synthetic input/change ride the existing narration path (input paints fill and the optimistic seat line; change fires the hub reopen). Hub stage and fixture tier both call it - one owner, two tiers. Presses landing directly on the input are skipped by an e.target===seek guard, so the native path keeps its own behavior.
+3. `.sc-player__iconbtn` gains position:relative plus an invisible ::after apron at inset calc(-4px * var(--s)): every small icon gains WCAG target headroom without growing a visual pixel. Post-patch computed probe: apron absolute, button rects still 40x40 / 36x36 / 25x25. No prior ::after collision on the class.
+4. settingsLabel constant now feeds both the corner subtitle door and the topbar gear - doorsWithOneName:2 measured after the patch.
+5. Keys-hint toast, once per profile, fine pointers only: "Keys are live here / Space play or pause, arrows ten seconds, m mute, f full screen, Esc back." Flag scenix.player.keys.hint. Placement bug caught during verification: the first cut sat at the wireHubPlayback tail behind three data awaits (getDetail/getStreams/getChannels); an arrival probe showed the teardownExtra cleanup closure still installed at +4.8s while the flag stayed null. Moved into the synchronous buildHubPlayer mount path - the note belongs to arrival, not to whichever playback fetch finishes last. Final probe: flag "1", toast string present at about +2.1s.
+
+### Evidence trail
+- Desktop mid-band click at y=862 (inside the band, below the old strip): seek value 0 -> 19s and seat line "Seat: tier-copy-1080p.wav - re-opened by the hub." - native hit-test, optimistic paint, and hub narration proven in one chain.
+- Phone 390x844 touch run: matchMedia fine=false, hint flag stays null (touch never pays for keys it cannot press), touch-typed pointer burst moved 0 -> 15s.
+- node --check clean after the final move.
+- Plate: r223-keys-toast.png shows the toast over the seated stage.
+
+### Process notes
+- NCI attempt: the search route answered [404] "repo root is not registered to a Pegify workspace" - a failure shape new beyond board row 5074's 503s. Fell back to targeted source reads; grep/read against explicit v2 paths worked throughout.
+- Ledger near-miss: this entry was first appended to docs/PORT-LEDGER.md (a small porting-rules doc) before the mix-up was caught; PORT-LEDGER.md was restored from git and the entry re-appended here, the real round ledger since r001.
+
+### Carried forward
+- Four design-export HTML files landed in Downloads on Dec 22: "Stremio Design Ecosystem" (62KB), "Addon Community" (21KB), "My Library" (16KB), "Interstellar" (10KB). The Addon Community export is the reference r220-E was waiting on.
+- Release tag plus notes is the next candidate. r220-D prefs persistence still awaits owner answers; r220-E can now proceed from the export instead of waiting on a paste.
