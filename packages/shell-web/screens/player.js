@@ -814,6 +814,10 @@ async function wireHubPlayback(ctx, id, r, onTeardown) {
   let reOpenBusy = false;
   let lastIssuedMs = -1;
   let pendingSeekMs = 0;
+  /* r211: a dragged bar ending at zero must commit like any other aim, but a
+     bare 0 also arrives whenever nothing ever moved the bar. This sentinel is
+     the one fact separating the two, owned here next to pendingSeekMs. */
+  let seekTouched = false;
   let reOpenWalking = false;
   let reOpenText = '';
   let reseatMs = 0;
@@ -1299,6 +1303,7 @@ async function wireHubPlayback(ctx, id, r, onTeardown) {
     /* Optimistic scrub: the clock and the seat line follow the hand at once;
        the element only moves when the hub re-open lands. */
     pendingSeekMs = Math.round(t * 1000);
+    seekTouched = true;
     r.posEl.textContent = clock(Math.floor(t));
     paintSeekFill(r.seek);
     r.seat(`Aiming at ${clock(Math.floor(t))} - the seated copy walks first.`);
@@ -1315,8 +1320,14 @@ async function wireHubPlayback(ctx, id, r, onTeardown) {
        unless the trailing walk for this same point is already in flight. */
     clearTimeout(reOpenTimer);
     reOpenTimer = 0;
+    /* r211: the sentinel replaces the old pendingSeekMs > 0 gate, which dropped
+       a drag ending at exactly zero - the optimistic clock said 00:00 while the
+       seated copy never moved. A bare value set with no hand on the bar still
+       commits nothing. */
+    if (!seekTouched) return;
+    seekTouched = false;
     if (reOpenBusy && lastIssuedMs === pendingSeekMs) return;
-    if (pendingSeekMs > 0) aimAt(pendingSeekMs);
+    aimAt(pendingSeekMs);
   });
 
   /* r191: Netflix-style scrub frames - one owner module paints the floating
