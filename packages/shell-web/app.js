@@ -511,9 +511,13 @@ const root = document.getElementById('sc-root');
     if (prev && typeof prev.__scCleanup === 'function') prev.__scCleanup();
     main.replaceChildren(el);
     /* The footer lives under the well, not inside it: a shelf owns the scroll
-       well alone, so a screen render can never clobber the page furniture. */
-    if (el.__scFootHidden) footer.hidden = true;
-    else footer.hidden = false;
+       well alone, so a screen render can never clobber the page furniture.
+       r176: the player is immersive furniture-free like the tab bar - master
+       sheet #screen-player carries no page footer, and leaving the node in
+       flow made every 100dvh screen taller than the viewport (an 118px wiggle
+       exposing a black gap and a footer sliver under the stage). One rule,
+       beside the tab bar rule that already reads route.name for immersion. */
+    footer.hidden = route.name === 'player' || Boolean(el && el.__scFootHidden);
     /* Sheet mobile showcase lines 569-586: the tab bar lights the stop that
        owns the screen and steps aside where immersion rules - the player and
        the sign-in wall carry no bottom furniture. */

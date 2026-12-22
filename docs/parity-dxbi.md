@@ -627,3 +627,31 @@ Logged-not-fixed: two consecutive webshot runs fell back to the mock home becaus
   immersive screens. Pre-existing; filed as backlog row, left alone here.
   Phone tier proves the same chain: dialog centered at min(92vw, panel-w),
   chrome intact above and below.
+
+## - immersive player sheds the page footer; document stops wiggling r176 -
+  The r175 low-element walk blamed the all-routes sc-footer for an 821px
+  document on a 703px viewport. Root cause found in app.js renderRoute: the
+  footer node is permanent furniture (root.append(nav, main, footer, tabbar))
+  and only two escape hatches existed - el.__scFootHidden for the sign-in wall
+  and tabbar.hidden read straight from route.name for immersion. The player
+  used the second hatch for the tab bar but never for the footer, so on every
+  100dvh screen the footer sat in flow at 703..821: document taller than
+  viewport, window scrollable by 118px into a black gap plus a footer sliver
+  under an immersive stage that the master sheet (#screen-player) draws with
+  no page furniture at all.
+  Fix keeps one owner per concept: the immersion rule now lives beside the
+  tab-bar rule that already reads route.name - footer.hidden =
+  route.name === 'player' || Boolean(el && el.__scFootHidden). No new flag on
+  the screen element, no CSS band-aid; the shell router owns page furniture
+  visibility exactly as it already owns the tab bar's.
+  Verification: hub player desktop scrollH == clientH == 703 and window
+  scrollTo(0, 99999) leaves scrollTop 0 (proof r176-player-nofot.png, chrome
+  pixel-identical to the r175 dialog state); phone player 747 == 747
+  (r176-player-nofot-phone.png). Home regression sweep in the same round:
+  sign-in wall still hides the footer (gate run footHidden true), gated shelf
+  shows it again with the well owning its own 1962px internal scroll and the
+  footer closing the page under the well (footHidden false, rect 703..821,
+  proof r176-home-shelf-foot.png showing Top-10 row, category cards, live
+  channels and games lobby above it). Home keeps its pre-existing wave-17
+  window-scroll-to-footer behaviour untouched - that wiggle is intent there,
+  the player wiggle was not.
