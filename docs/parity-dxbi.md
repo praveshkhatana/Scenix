@@ -844,4 +844,23 @@ chrome-state proofs (warming / buffering / stalled / ended / error docks) stand
 as before because they never needed decoded bytes; picture-frame and
 end-to-end seek-from-mid pixel proofs stay deferred until a hub or build whose
 element consumes streams arrives. No shell code changed this round - the quirk
-is environmental and the range fix is scaffolding truth.
+is environmental and the range fix is scaffolding truth.### r182 - player bar audit: centre-occupant invariant + real corner tap boxes (closes the p81 overlap item)
+
+Measured on live proof seats (webshot pixels + geometry eval, both tiers):
+
+- The standing "times vs fullscreen overlap" item is CLOSED by measurement: pairwise rect intersection over clocks / seekrow / utils groups on desktop (vw 1246) and phone (vw 390) returns only the by-design nesting of the clocks inside the seekrow; the times row and the fullscreen glyph sit on distinct rows at every tier. Evidence: pre-fix shots scripts/r182-a-desk-bar.png and scripts/r182-b-phone-bar.png plus the eval JSON overlap arrays.
+- Real defect found instead: the centred error dialog (.sc-empty--drop, z-index 8) and the transport cluster fought for the same pixels. elementFromPoint at frame centre returned sc-empty__note while .sc-player__btns measured (0,393,390x58) underneath it - on phone the play disc simply vanished under the dialog while an errored copy was on screen.
+- Second defect: corner utility buttons had no box at all. The desktop min-width:761 block set width:auto / padding:0, so mute, subtitles and fullscreen were bare 13px glyphs; the phone immersive block gave them 32*s, measured 23px. Both sat under the 24px tap floor.
+
+Fixes (packages/shell-web/shell.css, one owner per concept):
+
+1. Centre-occupant invariant, base player section: `.sc-player:has(.sc-empty--drop) .sc-player__btns { display: none; }`. While the dialog owns the middle, the cluster yields it on every tier; the edges keep clock, scrub and utilities. A recovered copy (Try again succeeds, dock removed) brings the cluster straight back. transportrow is display:contents on both tiers, so yielding leaves no empty band.
+2. Desktop corner buttons regain a real 40*s inline-flex box; the svg keeps its own size inside and hover stays a colour shift, not a chip (min-width:761 block).
+3. Phone corner buttons 32*s -> 44*s (phone immersive block), clearing the 24px floor with margin.
+
+Verification, four states (eval JSON + pixels):
+
+- phone + dock: btns display none, utils 32x32, centre hit = dialog note - scripts/r182-d-phone-dock.png
+- phone without dock: btns flex centred (0,393,390x58), utils 32x32 - scripts/r182-e-phone-silent.png
+- desktop + dock: dialog clean, no disc tucked under the card edge - scripts/r182-c-desk-after.png
+- desktop without dock: btns flex (26,437,1194x52) - scripts/r182-g-desk-silent.png

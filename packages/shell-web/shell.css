@@ -1523,6 +1523,14 @@ body:has(.sc-detail) .sc-nav { display: none; }
 }
 .sc-player[data-idle='1'] { cursor: none; }
 
+/* r182: one occupant per frame centre, every tier. The centred error dialog
+   (.sc-empty--drop, z 8) and the transport cluster fought for the same pixels
+   while the dock was up - phone hit-testing proved the dialog won and the play
+   button vanished beneath it. While the dialog owns the middle the cluster
+   yields it; the edges keep clock, scrub and utilities, and a recovered copy
+   (Try again succeeds, dock removed) brings the cluster straight back. */
+.sc-player:has(.sc-empty--drop) .sc-player__btns { display: none; }
+
 /* P2: the transport row - the cluster centered, the utility corner right.
    The scrub row spans the full width above it. */
 .sc-player__transportrow {
@@ -1980,6 +1988,8 @@ body:has(.sc-detail) .sc-nav { display: none; }
     height: calc(36px * var(--s));
     margin-left: calc(4px * var(--s));
   }
+  /* r182: the centre-occupant invariant lives at the base section now -
+     one rule serves every tier, see .sc-player:has(.sc-empty--drop) above. */
   .sc-player .sc-player__utils {
     position: absolute;
     right: calc(32px * var(--s));
@@ -2003,8 +2013,10 @@ body:has(.sc-detail) .sc-nav { display: none; }
      picture and the watching stack instead. */
   .sc-player__glyph { display: none; }
   .sc-player .sc-player__utils .sc-player__iconbtn--sm {
-    width: calc(32px * var(--s));
-    height: calc(32px * var(--s));
+    /* r182: same one-owner lesson as desktop - the phone corner buttons were
+       a 23px glyph pair; 44*s keeps them clear of the 24px floor. */
+    width: calc(44px * var(--s));
+    height: calc(44px * var(--s));
   }
   .sc-player .sc-player__utils .sc-player__iconbtn--sm svg {
     width: calc(24px * var(--s));
@@ -2288,8 +2300,14 @@ body:has(.sc-detail) .sc-nav { display: none; }
   .sc-player .sc-player__utils-group { display: flex; align-items: center; gap: calc(24px * var(--s)); }
   .sc-player .sc-player__utils-group--right { gap: calc(32px * var(--s)); }
   .sc-player .sc-player__utils .sc-player__iconbtn--sm {
-    width: auto;
-    height: auto;
+    /* r182: a glyph with no box is a 13px target wearing an icon's clothes.
+       The corner controls get a real tap area again - the svg keeps its own
+       size inside, the hover stays a colour shift, not a chip. */
+    width: calc(40px * var(--s));
+    height: calc(40px * var(--s));
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
     background: transparent;
     border: 0;
     color: rgba(255, 255, 255, .85);
