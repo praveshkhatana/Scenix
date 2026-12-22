@@ -1,7 +1,0 @@
-wait:6000
-key:Tab
-key:Tab
-key:Space
-wait:3000
-eval:(function(){var p=document.querySelector('.sc-nav__pill').getBoundingClientRect();var t=document.querySelector('.sc-billboard__title');var tr=t?t.getBoundingClientRect():null;return JSON.stringify({reduced:matchMedia('(prefers-reduced-motion: reduce)').matches,pill:{x:Math.round(p.x),y:Math.round(p.y),w:Math.round(p.width),h:Math.round(p.height)},title:tr?{x:Math.round(tr.x),y:Math.round(tr.y),w:Math.round(tr.width),h:Math.round(tr.height)}:null});})()
-shot:.ui-shots/w7-reduced-home.png

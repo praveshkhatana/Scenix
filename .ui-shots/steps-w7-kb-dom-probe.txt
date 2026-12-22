@@ -1,6 +1,0 @@
-wait:6000
-eval:(function(){var b=document.querySelector('.sc-profile');if(b){b.click();return 'clicked';}return 'none';})()
-wait:4000
-eval:(function(){var bodyKids=[...document.body.children].map(function(c){return c.tagName+'.'+String(c.className).slice(0,18)+(c.id?('#'+c.id):'');}).join('|');var p=document.querySelector('.sc-btn--primary');var path=[];var n=p;while(n&&n!==document.body){path.unshift(n.tagName+'.'+String(n.className).slice(0,16));n=n.parentElement;}return JSON.stringify({bodyKids:bodyKids,playPath:path.join('>'),autofocus:p?p.autofocus:'?'});})()
-key:Tab
-eval:(function(){var a=document.activeElement;return JSON.stringify({t1:a.tagName+'.'+String(a.className).slice(0,24)});})()

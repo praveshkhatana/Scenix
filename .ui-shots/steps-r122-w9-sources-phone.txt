@@ -1,6 +1,0 @@
-wait:12000
-eval:(function(){var b=document.querySelector('.sc-profile');if(b){b.click();return 'clicked '+b.dataset.profile;}return 'none';})()
-wait:2500
-eval:(function(){location.hash='#/sources';return 1})()
-wait:4500
-shot:D:/projects/Scenix-v2/.ui-shots/r122-v2-w9-sources-phone.png

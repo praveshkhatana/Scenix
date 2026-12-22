@@ -1,7 +1,0 @@
-# run16 - phone detail re-shoot after the detail.js import fix
-wait:2600
-eval:(function(){ const b = document.querySelector('.sc-profile'); if (!b) return 'no-profile'; b.click(); return 'clicked'; })()
-wait:2800
-eval:location.hash = '#/detail/t07'; 'detail'
-wait:2400
-shot:.ui-shots/run16-detail-phone.png

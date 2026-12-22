@@ -1,8 +1,0 @@
-# run 8: phone detail t09 - title t-h3 + hero min-height step (breathing room under nav)
-wait:2500
-eval:document.querySelector('.sc-profile[data-profile="p-aarav"]').click()
-wait:1400
-eval:window.location.hash = '#/detail/t09'
-wait:1300
-shot:.ui-shots/r116-v2-phone-detail-t09.png
-eval:(() => { const h = document.querySelector('.sc-detail__hero').getBoundingClientRect(); const t = document.querySelector('.sc-detail__hero-title').getBoundingClientRect(); const nav = document.querySelector('.sc-nav').getBoundingClientRect(); return { heroTop: Math.round(h.top), heroBottom: Math.round(h.bottom), titleTop: Math.round(t.top), titleBottom: Math.round(t.bottom), navBottom: Math.round(nav.bottom), gapNavTitle: Math.round(t.top - nav.bottom) }; })()

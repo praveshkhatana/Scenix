@@ -1,8 +1,0 @@
-size:1406x803
-wait:6000
-eval:(function(){var b=document.querySelector('.sc-profile');if(b){b.click();return 'clicked';}return 'none';})()
-wait:2500
-eval:location.hash='#/player/imdb%3Att27730178'
-wait:8000
-eval:(function(){return {status:(document.querySelector('.sc-player__state')||{}).textContent||'NONE',card:(document.querySelector('.sc-empty__title')||{}).textContent||'NONE',note:(document.querySelector('.sc-empty__note')||{}).textContent||'NONE'};})()
-shot:D:/projects/Scenix-v2/.ui-shots/w13-live-player-refused-desktop.png

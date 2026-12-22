@@ -1,9 +1,0 @@
-wait:6000
-eval:(function(){var b=document.querySelector('.sc-profile');if(b){b.click();return 'clicked';}return 'none';})()
-wait:4500
-eval:(function(){var c=document.querySelector('sc-card');if(!c)return 'no card';c.click();return 'card clicked';})()
-wait:2500
-eval:(function(){var b=document.querySelector('.sc-btn--primary');var t=b&&(b.classList.contains('sc-btn')?b:b.querySelector('.sc-btn'))||b;if(!t)return 'no btn';t.click();return 'play clicked';})()
-wait:900
-eval:(function(){var badge=document.querySelector('.sc-hub-badge');var c=document.querySelector('.sc-player__controls');return JSON.stringify({badge:badge?badge.textContent:'none',badgeHidden:badge?badge.hidden:'none',ctrlOp:c?getComputedStyle(c).opacity:'none'});})()
-shot:D:/projects/Scenix-v2/.ui-shots/w6-live-player-desktop.png

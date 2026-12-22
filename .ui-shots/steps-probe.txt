@@ -1,7 +1,0 @@
-# probe - measure continue rail card geometry
-wait:2600
-size:1440x900
-wait:800
-eval:(function(){ const b = document.querySelector('.sc-profile'); if (!b) return 'no-profile'; b.click(); return 'clicked'; })()
-wait:2800
-eval:JSON.stringify([...document.querySelectorAll('#sc-rail-continue sc-card')].map(c => ({ w: c.offsetWidth, shape: c.dataset.shape || '', img: (c.querySelector('img') || {}).src ? c.querySelector('img').src.slice(0, 60) : 'none', artW: c.querySelector('.sc-card__art') ? c.querySelector('.sc-card__art').offsetWidth : 0 })))

@@ -1,4 +1,0 @@
-wait:6000
-eval:(function(){var b=document.querySelector('.sc-profile');if(b){b.click();}return 'clicked';})()
-wait:4000
-eval:(function(){var m=document.querySelector('.sc-main');var r=document.getElementById('sc-rail-continue');return JSON.stringify({mt:m.scrollTop,ro:r?r.offsetTop:-1,op:r&&r.offsetParent?r.offsetParent.className:'none',sh:m.scrollHeight,cht:m.clientHeight,ov:getComputedStyle(m).overflowY});})()

@@ -1,8 +1,0 @@
-wait:9000
-eval:(function(){var b=document.querySelector('.sc-profile');if(b){b.click();return 'clicked '+b.dataset.profile;}return 'none';})()
-wait:2000
-eval:(function(){location.hash='#/search';return 1})()
-wait:3000
-eval:(function(){var i=document.getElementById('sc-search-input');if(!i)return 'noinput';i.focus();i.value='the';i.dispatchEvent(new Event('input',{bubbles:true}));return 'typed';})()
-wait:7000
-shot:D:/projects/Scenix-v2/.ui-shots/r125-v2-w12-search-hub-desktop.png

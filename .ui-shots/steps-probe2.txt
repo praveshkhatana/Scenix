@@ -1,7 +1,0 @@
-# probe2 - continue rail rects
-wait:2600
-size:1440x900
-wait:800
-eval:(function(){ const b = document.querySelector('.sc-profile'); if (!b) return 'no-profile'; b.click(); return 'clicked'; })()
-wait:2800
-eval:JSON.stringify([...document.querySelectorAll('#sc-rail-continue sc-card')].map(c => { const r = c.getBoundingClientRect(); const i = c.querySelector('img'); return { x: Math.round(r.x), w: Math.round(r.width), h: Math.round(r.height), nw: i ? i.naturalWidth : 0, nh: i ? i.naturalHeight : 0, fit: i ? getComputedStyle(i).objectFit : '' }; }))

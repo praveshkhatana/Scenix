@@ -1,6 +1,0 @@
-wait:4500
-eval:location.hash
-eval:!!window.__scenix
-eval:(document.querySelector('main')||{}).childElementCount
-eval:(document.querySelector('main')||{}).innerHTML.slice(0,200)||'MAIN-EMPTY'
-shot:.ui-shots/w9-diag2-tmp.png

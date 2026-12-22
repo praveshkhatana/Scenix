@@ -1,2 +1,0 @@
-wait:4500
-shot:.ui-shots/w9-live-manage-desktop.png

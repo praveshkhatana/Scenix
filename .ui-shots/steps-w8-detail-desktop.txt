@@ -1,5 +1,0 @@
-wait:4000
-eval:(()=>{const c=document.querySelector('.sc-detail__cast'); if(c){c.scrollIntoView({block:'start'});} return 1})()
-shot:.ui-shots/w8-live-detail-desktop.png
-text:.sc-detail__cast
-text:.sc-detail__chip

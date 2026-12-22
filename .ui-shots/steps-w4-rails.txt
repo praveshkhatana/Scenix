@@ -1,6 +1,0 @@
-wait:6000
-eval:(function(){var b=document.querySelector('.sc-profile');if(b){b.click();return 'clicked';}return 'none';})()
-wait:4000
-eval:(function(){var r=document.getElementById('sc-rail-continue');if(!r)return 'no rail';r.scrollIntoView({block:'start'});return 'scrolled';})()
-wait:1800
-shot:D:/projects/Scenix-v2/.ui-shots/w4-rails-desktop.png

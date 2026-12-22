@@ -1,7 +1,0 @@
-wait:9000
-eval:(function(){var b=document.querySelector('.sc-profile');if(b){b.click();return 'clicked '+b.dataset.profile;}return 'none';})()
-wait:2000
-eval:(function(){location.hash='#/player/imdb%3Att27730178';return 'hash';})()
-wait:35000
-eval:(function(){var v=document.querySelector('video');if(!v)return 'no video';return JSON.stringify({rs:v.readyState,paused:v.paused,ct:Math.round(v.currentTime*10)/10,dur:Math.round(v.duration||0),src:(v.src||'').slice(0,70),err:v.error?v.error.code:null});})()
-shot:D:/projects/Scenix-v2/.ui-shots/r126-v2-w13-live-player-desktop.png

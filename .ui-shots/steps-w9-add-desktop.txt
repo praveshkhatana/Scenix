@@ -1,5 +1,0 @@
-wait:4500
-eval:(i=>{i.value='Meera';i.dispatchEvent(new Event('input'));return i.value})(document.querySelector('.sc-padd__form input'))
-click:js:document.querySelector('.sc-padd__kind[data-kind="kids"]').click()
-wait:400
-shot:.ui-shots/w9-live-add-desktop.png

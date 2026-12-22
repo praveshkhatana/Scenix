@@ -1,6 +1,0 @@
-size:1406x803
-wait:4500
-eval:document.querySelector('.sc-profile').click()
-wait:2500
-eval:({line:(document.querySelector('.sc-source-line')||{}).textContent||'NONE', rails:document.querySelectorAll('sc-rail').length, seeall:document.querySelectorAll('.sc-rail__seeall').length})
-shot:D:\projects\Scenix-v2\.ui-shots\w12-live-home-mock-desktop.png

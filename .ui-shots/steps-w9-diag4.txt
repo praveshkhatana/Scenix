@@ -1,6 +1,0 @@
-wait:4500
-eval:location.hash
-eval:(document.querySelector('.sc-padd__title')||{}).textContent||'MISSING'
-eval:document.querySelectorAll('.sc-padd__swatch').length
-eval:(document.querySelector('.sc-padd__tile')||{}).className||'NO-TILE'
-shot:.ui-shots/w9-diag-add-tmp.pngeval:(document.querySelector('.sc-padd__kindbadge')||{}).textContent||'NO-BADGE'

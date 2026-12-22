@@ -1,5 +1,0 @@
-wait:1000
-eval:(document.querySelector('.sc-player').dispatchEvent(new Event('pointermove')), 1)
-shot:.ui-shots/w8-live-player-desktop.png
-text:.sc-player__card-title
-text:.sc-player__seat

@@ -1,6 +1,0 @@
-wait:4500
-eval:(document.querySelector('.sc-sources__title')||{}).textContent||'TITLE-MISSING'
-eval:document.querySelectorAll('.sc-sources__row').length
-eval:(document.querySelector('.sc-sources__note')||{}).textContent||'NOTE-MISSING'
-eval:(document.querySelector('.sc-empty__note')||{}).textContent||'NO-ERROR'
-shot:.ui-shots/w9-diag-tmp.png

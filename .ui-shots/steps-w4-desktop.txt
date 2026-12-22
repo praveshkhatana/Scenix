@@ -1,8 +1,0 @@
-wait:6000
-eval:(function(){var b=document.querySelector('.sc-profile');if(b){b.click();return 'clicked '+b.dataset.profile;}return 'none';})()
-wait:4000
-shot:D:/projects/Scenix-v2/.ui-shots/w4-home-desktop.png
-eval:location.hash="#/settings";
-wait:2500
-shot:D:/projects/Scenix-v2/.ui-shots/w4-settings-desktop.png
-eval:(function(){var b=document.querySelector('.sc-hub-badge');return JSON.stringify({hidden:b.hidden,text:b.textContent,title:b.title});})()

@@ -1,8 +1,0 @@
-﻿wait:2600
-size:1440x900
-wait:500
-eval:(function(){ const b = document.querySelector('.sc-profile'); if (!b) return 'no-profile'; b.click(); return 'clicked'; })()
-wait:1500
-eval:(function(){ location.hash = '#/settings'; return 'settings'; })()
-wait:1600
-eval:(function(){ const m = document.querySelector('.sc-main'); const r = m.firstElementChild; const tr = r.querySelector('.sc-settings__title-row'); const card = r.querySelector('.sc-settings__section'); const rr = tr && tr.getBoundingClientRect(); const cr = card && card.getBoundingClientRect(); const nav = document.querySelector('.sc-nav').getBoundingClientRect(); return JSON.stringify({ scrollTop: m.scrollTop, rootClass: r.className, padTop: getComputedStyle(r).paddingTop, hasTitleRow: !!tr, titleRect: rr ? { t: Math.round(rr.top), h: Math.round(rr.height) } : null, cardRect: cr ? { t: Math.round(cr.top) } : null, navRect: { t: Math.round(nav.top), h: Math.round(nav.height) } }); })()

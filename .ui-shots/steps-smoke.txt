@@ -1,4 +1,0 @@
-wait:2500
-eval:window.__scenix ? 'booted' : 'NOT-BOOTED'
-eval:document.querySelector('.sc-gate__title') ? document.querySelector('.sc-gate__title').textContent : 'no-gate'
-shot:.ui-shots/smoke-gate.png

@@ -1,6 +1,0 @@
-wait:4500
-eval:location.hash
-eval:document.querySelectorAll('.sc-pmanage__row').length
-eval:(document.querySelector('.sc-pmanage__title')||{}).textContent||'MISSING'
-eval:(document.querySelector('.sc-pmanage__row[data-profile="p-ruhi"] .sc-pmanage__badge--kind')||{}).textContent||'NO-BADGE'
-shot:.ui-shots/w9-diag-manage-tmp.png

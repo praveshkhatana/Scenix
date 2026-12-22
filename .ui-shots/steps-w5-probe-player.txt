@@ -1,9 +1,0 @@
-wait:6000
-eval:(function(){var b=document.querySelector('.sc-profile');if(b){b.click();return 'clicked';}return 'none';})()
-wait:4500
-eval:(function(){var c=document.querySelector('sc-card');if(!c)return 'no card';c.click();return 'card clicked';})()
-wait:2500
-eval:(function(){var b=document.querySelector('.sc-btn--primary');var t=b&&(b.classList.contains('sc-btn')?b:b.querySelector('.sc-btn'))||b;if(!t)return 'no btn';t.click();return 'play clicked';})()
-wait:900
-eval:(function(){var c=document.querySelector('.sc-player__controls');if(!c)return 'no controls';var kids=[].map.call(c.children,function(k){var r=k.getBoundingClientRect();return {tag:k.tagName,cls:k.className,op:getComputedStyle(k).opacity,disp:getComputedStyle(k).display,x:Math.round(r.x),y:Math.round(r.y),w:Math.round(r.width),h:Math.round(r.height),txt:(k.textContent||'').slice(0,60)};});var r=c.getBoundingClientRect();return JSON.stringify({ctrl:{x:Math.round(r.x),y:Math.round(r.y),w:Math.round(r.width),h:Math.round(r.height),op:getComputedStyle(c).opacity},kids:kids},null,1);})()
-shot:D:/projects/Scenix-v2/.ui-shots/w5-live-player-desktop.png

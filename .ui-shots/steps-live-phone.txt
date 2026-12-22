@@ -1,4 +1,0 @@
-wait:6000
-eval:localStorage.setItem("scenix.profile","1004");localStorage.setItem("scenix.unlock","1004:"+Date.now());location.reload();
-wait:9000
-shot:D:/projects/Scenix-v2/.ui-shots/r119-v2-live-home-phone.png
