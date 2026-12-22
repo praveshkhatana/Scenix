@@ -20,6 +20,7 @@ import { createPlayerSession, clock } from '../../core/mock-source.js';
 import { attachArt } from '../art.js';
 import { icon } from '../icons.js';
 import { attachSeekThumbs } from '../seek-thumbs.js';
+import { attachPlayerGestures } from '../player-gestures.js';
 
 const PHASE_WORD = {
   idle: 'Idle',
@@ -508,7 +509,7 @@ function buildHubPlayer(ctx, id) {
     if (teardownExtra) teardownExtra();
   };
   wireHubPlayback(ctx, id, {
-    root, video, glyph: titleEl, titleMeta, statusText, stateChip, note, seat, audioRow,
+    root, video, stage, glyph: titleEl, titleMeta, statusText, stateChip, note, seat, audioRow,
     /* r206: the chrome-idle owner lives above; the async half borrows it.
        One wake, one timer - the wiring never grows its own copy. */
     wake,
@@ -1069,6 +1070,15 @@ async function wireHubPlayback(ctx, id, r, onTeardown) {
     r.cluster.setMuted(v);
   };
   r.muteBtn.addEventListener('click', () => setMuted(!muted));
+  /* r208: the phone gesture layer hangs off doors that already exist - nudge
+     for the double-tap seek, setMuted for the volume swipe's un-mute, wake for
+     the ripple's feedback. The module gates to coarse pointers itself and hands
+     back a no-op disposer on fine ones, so desktop keeps every door untouched. */
+  const gestures = attachPlayerGestures({
+    stage: r.stage, root: r.root, video: r.video, nudge, wake: r.wake, ctx,
+    isMuted: () => muted,
+    setMuted,
+  });
   /* Wave 13 autoplay policy, now shared by the first seat and every re-open:
      try unmuted, and if the browser holds it, mute and retry - the note says
      the copy runs muted until the hand unmutes. */
@@ -1349,6 +1359,7 @@ async function wireHubPlayback(ctx, id, r, onTeardown) {
     reOpenGen++; /* drop any in-flight re-open answer with the screen */
     clearTimeout(aimVerifyTimer);
     window.removeEventListener('keydown', onKey, true);
+    gestures();
     try { r.video.pause(); } catch { /* the copy never seated */ }
   });
 
