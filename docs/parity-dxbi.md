@@ -788,4 +788,33 @@ and every chip must claim only what it knows.
 - Files: packages/design-kit/components/rating-chip.js (new),
   packages/design-kit/components/sc-card.js, packages/shell-web/hover-preview.js,
   packages/design-kit/components.css, packages/shell-web/index.html,
-  packages/shell-web/shell.css, packages/shell-web/app.js, docs/parity-dxbi.md.
+  packages/shell-web/shell.css, packages/shell-web/app.js, docs/parity-dxbi.md.## r180 - player video surface owns no colour (bed art through to first frame)
+
+Root fix, single owner. `.sc-player__video` carried `background:#000` at the base
+rule while the phone tier re-granted `transparent` inside its own media block.
+Consequence on desktop: an opaque black box sat over the bed art before the
+first frame decoded (the glyph and warming chip survived only because they
+stack above it), and once the picture landed the letterbox bars stayed black
+even though the sheet intent (frame B: blurred bed edge to edge, crisp picture
+centred) wanted the bed to read through. The fix moves transparency into the
+base rule - the one owner of playback-surface paint - and deletes the phone
+override, now redundant. Both tiers agree by construction; the gradient
+stage-light is what shows when a copy carries no art at all.
+
+Routing truth found en route (cost one wasted capture pair): fixture ids
+without a colon (`t01`) never reach `buildHubPlayer` - renderPlayer sends them
+to the wave-8 mock stage, which has no `<video>` element at all. Only a colon
+identity with a hub answering gets the real surface. The working proof entry
+stays the r175 deep link `#/player/proof:seat`, which shows no gate by design.
+
+Proof (webshot, headless 1280x800 and 390x844 touch):
+eval JSON `{hub:true,video:true}` then `{bg:"rgba(0, 0, 0, 0)",err:true}` on
+the desktop run - the stub seat's absent.mp4 error dock centres over the
+gradient stage-light instead of a flat black void: r180-a-hub-idle.png.
+Phone tier pixel-unchanged after the override removal: r180-b-hub-phone.png.
+Honest limit recorded: bed art rides `--sc-bed` only when hub meta answers with
+a backdrop or poster (the builder sets it from `j.backdrop || j.poster`); the
+stub hub serves no meta, so these captures show the gradient, not art. The
+art-under-video mechanism itself is structural: the bed img and scrims stack
+below the z-auto video element, so transparency is what lets them stand
+through until the first frame paints.

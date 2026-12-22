@@ -1776,7 +1776,16 @@ body:has(.sc-detail) .sc-nav { display: none; }
   inline-size: 100%;
   block-size: 100%;
   object-fit: contain;
-  background: #000;
+  /* r180 root fix: the video surface owns NO colour of its own. An opaque
+     #000 here painted a black box over the bed art before the first frame
+     decoded - the placeholder glyph and warming chip survived only because
+     they stack above it, and the letterbox bars stayed black even once the
+     picture landed. Transparent lets the bed (crisp cover on this tier,
+     blurred edge-to-edge on the phone tier) stand under the picture from the
+     first byte to the first frame; the gradient stage-light is what shows if
+     a copy carries no art at all. The phone-only override that used to grant
+     this is gone: one owner, both tiers agree. */
+  background: transparent;
 }
 
 .sc-player__fact {
@@ -1892,7 +1901,6 @@ body:has(.sc-detail) .sc-nav { display: none; }
     opacity: 0.4;
     pointer-events: none;
   }
-  .sc-player--hub .sc-player__video { background: transparent; }
   .sc-player__stage > img { object-fit: contain; }
 
   /* Sheet frame B skip pair: solid triangles on the handheld frame, arcs off. */
