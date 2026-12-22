@@ -953,8 +953,8 @@ Proofs captured against the live page:
 - Skeleton-shimmer reduced-motion item CLOSED PROVEN (it was never stale, only
   unprovable until r187 gave the doors). Search screen under throttle 96kbps/400ms:
   computed style sampled every 40ms during the skeleton window. Full-motion door:
-  animationName sc-shimmer at 1.6s, and plate r188 shows the travelling highlight
-  band over six card skeletons. Reduced-motion door: animationName none at 0s and
+  animationName sc-shimmer at 1.6s, and plate r188-a-desk-shimmer shows the
+  travelling highlight band over six card skeletons. Reduced-motion door: animationName none at 0s and
   plate r188-r shows the same shapes as flat raised surfaces. The motion.css gate
   (global 1ms clamp plus the explicit .sc-skeleton__fill rule) fires exactly as
   written. Backlog item retired.
@@ -974,5 +974,5 @@ Proofs captured against the live page:
   seam on ~9.7px meta type against the dark bed, not a layout defect. Ring and
   toggle plates banked (r188-d/e) so the next reader does not re-run this hunt.
   Candidate follow-up if it ever bothers anyone: raise the --t-meta floor.
-- Plates banked: r188 (shimmer running), r188-r-desk-shimmer-rm (static),
-  r188-c-desk-search-fixed, r188-d-ring-on, r188-e-ring-off.
+- Plates banked: r188-a-desk-shimmer (shimmer running), r188-r-desk-shimmer-rm
+  (static), r188-c-desk-search-fixed, r188-d-ring-on, r188-e-ring-off.
