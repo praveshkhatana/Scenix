@@ -692,4 +692,49 @@ Logged-not-fixed: two consecutive webshot runs fell back to the mock home becaus
   light-DOM button owns it), so playback starts via v.play() in step evals.
 - Files: packages/shell-web/screens/player.js, scripts/mock-hub.mjs, scripts/webshot.mjs (one
   explicit Page.navigate so a fresh profile lands on the requested url instead of the new-tab
-  page), docs/parity-dxbi.md.
+  page), docs/parity-dxbi.md.## - r178 hover preview - the dwell-gated enlarged tile over every rail -
+
+Netflix case study, second beat. Wave-17's in-art overlay answers instantly;
+this layer answers after a dwell with the same facts bigger. One owner:
+new packages/shell-web/hover-preview.js exports initHoverPreview(); app.js
+imports and calls it once beside the delegated sc-activate/sc-play listeners.
+
+- Gate and dwell: pointerover delegation resolves closest('sc-card'); a card
+  must hold the pointer 360ms before the panel opens, so sweeping a rail never
+  strobes panels. Pointer class checked lazily per event via
+  matchMedia('(hover: hover) and (pointer: fine)'), never cached.
+- Lazy singleton: the panel node is built on first show only. Proof the touch
+  tier pays nothing: phone run reports the element absent entirely
+  (exists:false, coarse:true) - no DOM, no listeners firing work.
+- Zero layout shift by construction: position fixed, out of flow. Proved, not
+  assumed: second card rect and .sc-main scrollHeight byte-identical before
+  and after the panel opened.
+- Honesty: the panel repeats only what the hovered card already carries -
+  posterSpec title, meta, match percent, rating chip, now badge - plus a clone
+  of the live poster img so the bytes stay a cache hit. Nothing invented.
+  Shape-aware width: poster 300*s, land 420*s, matching the card's own aspect.
+- Activation rides the existing path: panel buttons re-dispatch sc-play or
+  sc-activate ON the card node, so app.js's two delegated listeners stay the
+  only routers and the focal morph still owns the transition.
+- Dismissal set: pointer leaving both card and panel, any press outside the
+  panel, Escape, scroll (capture, because rails scroll without bubbling),
+  resize, hashchange, and the two activation events.
+- Placement: prefers under the card, flips above when the viewport is short
+  (proved: panel bottom 512 <= card top 522, fully on screen), clamps
+  horizontally to a 12px margin (proved: right-edge pick lands at x=1039 =
+  vw-12-195). Keyboard parity: focus-visible opens at once, focus loss closes.
+- Paint lives in components.css after the card section: z-index 260, between
+  nav (200) and modal/toast (300/350) so a preview never eats a dialog;
+  surface idiom matches sc-modal/sc-toast (surface2, inset border ring, drop
+  shadow scaled by --s); entry animation reuses the sc-panel-in keyframe and
+  dies under prefers-reduced-motion.
+- Evidence: scripts/r178-a-desktop-preview.png (hero land card, 96% match,
+  cloned poster), r178-b-desktop-clamp.png (horizontal clamp), r178-d-
+  desktop-flip.png (flip above over the continue row), r178-c-phone-no-
+  preview.png (phone chrome untouched, panel never built).
+- Observation banked, not fixed: shelf-wide rating chips read "IMDb UA" across
+  every card - pre-existing hub/mock data quirk. The panel mirrors it faithfully
+  rather than hiding it; data fix belongs to the hub source, backlog.
+- Files: packages/shell-web/hover-preview.js (new), packages/shell-web/app.js
+  (import + one init call), packages/design-kit/components.css (paint block),
+  docs/parity-dxbi.md.

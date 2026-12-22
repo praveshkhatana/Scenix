@@ -1,0 +1,230 @@
+/* ==========================================================================
+   packages/shell-web/hover-preview.js - the dwell-gated hover preview.
+
+   Netflix case study, one owner: a single fixed-position panel over the rail,
+   fed by whichever sc-card earned the dwell. The card itself stays pure
+   (data + dispatch only, see sc-card.js) and the wave-17 in-art overlay stays
+   as the instant hint; this layer is the slower, richer beat that only fine
+   pointers get, so the touch tier never sees it and no layout ever shifts
+   (position: fixed, out of flow).
+
+   Rules this module owns alone:
+   - Dwell gate: a card must hold the pointer DWELL_MS before the panel opens,
+     so a sweeping cursor across a rail never strobes panels.
+   - Pointer gate: matchMedia('(hover: hover) and (pointer: fine)') is checked
+     at event time, never cached - a device change takes effect immediately.
+   - Keyboard parity: focus-visible on a card opens the panel at once (no
+     dwell), Escape or focus loss closes it.
+   - Honesty: the panel repeats only facts the hovered card already carries
+     (title, meta, match, score chip, now badge, art). Nothing invented.
+   - Dismissal: pointer leaving both card and panel, any press outside the
+     panel, scroll, resize, route change, or activation all close it.
+
+   Activation rides the existing delegated path: the panel's buttons re-dispatch
+   "sc-play" / "sc-activate" ON the card node, so app.js routing and the focal
+   morph stay the single owners of what activation means.
+   ========================================================================== */
+
+const DWELL_MS = 360;
+const EDGE = 12; /* viewport margin for the clamped placement */
+
+export function initHoverPreview() {
+  const finePointer = window.matchMedia('(hover: hover) and (pointer: fine)');
+  const gate = () => finePointer.matches;
+
+  let panel = null;
+  let parts = null;
+  let activeCard = null;
+  let pendingCard = null;
+  let dwellTimer = 0;
+
+  const has = (node, el) => Boolean(node && el && node.contains(el));
+
+  function build() {
+    panel = document.createElement('div');
+    panel.className = 'sc-hpreview';
+    panel.setAttribute('role', 'group');
+    panel.setAttribute('aria-label', 'Title preview');
+    panel.hidden = true;
+
+    const art = document.createElement('div');
+    art.className = 'sc-hpreview__art';
+
+    const body = document.createElement('div');
+    body.className = 'sc-hpreview__body';
+
+    const title = document.createElement('p');
+    title.className = 'sc-hpreview__title';
+
+    const meta = document.createElement('p');
+    meta.className = 'sc-hpreview__meta';
+
+    const facts = document.createElement('div');
+    facts.className = 'sc-hpreview__facts';
+    const matchSpan = document.createElement('span');
+    matchSpan.className = 'sc-hpreview__match';
+    const ratingSpan = document.createElement('span');
+    ratingSpan.className = 'sc-hpreview__rating';
+    facts.append(matchSpan, ratingSpan);
+
+    const actions = document.createElement('div');
+    actions.className = 'sc-hpreview__actions';
+    const playBtn = document.createElement('sc-button');
+    playBtn.setAttribute('variant', 'primary');
+    playBtn.setAttribute('size', 'small');
+    playBtn.setAttribute('label', 'Play');
+    const detailsBtn = document.createElement('sc-button');
+    detailsBtn.setAttribute('variant', 'line');
+    detailsBtn.setAttribute('size', 'small');
+    detailsBtn.setAttribute('label', 'Details');
+    actions.append(playBtn, detailsBtn);
+
+    body.append(title, meta, facts, actions);
+    panel.append(art, body);
+    document.body.append(panel);
+    parts = { art, title, meta, matchSpan, ratingSpan };
+
+    /* Panel-local activation: re-dispatch on the card so the ONE delegated
+       listener in app.js remains the only router. */
+    playBtn.addEventListener('click', () => fire(activeCard, 'sc-play'));
+    detailsBtn.addEventListener('click', () => fire(activeCard, 'sc-activate'));
+  }
+
+  function fire(card, name) {
+    if (!card || !card.dataset || !card.dataset.id) return;
+    card.dispatchEvent(new CustomEvent(name, { bubbles: true }));
+  }
+
+  function fill(card) {
+    const spec = card.posterSpec || {};
+    parts.art.classList.remove('sc-hpreview--land');
+    panel.classList.toggle('sc-hpreview--land', card.getAttribute('data-shape') === 'land');
+    const hueA = typeof spec.hueA === 'number' ? spec.hueA : 222;
+    const hueB = typeof spec.hueB === 'number' ? spec.hueB : 262;
+    parts.art.style.background = `linear-gradient(135deg, hsl(${hueA} 42% 26%), hsl(${hueB} 48% 14%))`;
+    /* Carry the loaded poster bytes over: cloning the live img keeps its src
+       (cache hit, no second fetch) and drops nothing the gradient was hiding. */
+    parts.art.querySelectorAll('img').forEach((n) => n.remove());
+    const live = card.querySelector('.sc-card__img');
+    if (live) parts.art.append(live.cloneNode(false));
+
+    parts.title.textContent = spec.title || '';
+    parts.meta.textContent = card.meta || '';
+    parts.meta.hidden = !parts.meta.textContent;
+
+    const pct = card.match;
+    parts.matchSpan.textContent = typeof pct === 'number' && pct > 0 ? `${Math.round(pct)}% match` : '';
+    parts.matchSpan.hidden = !parts.matchSpan.textContent;
+
+    const score = card.rating;
+    parts.ratingSpan.textContent = '';
+    parts.ratingSpan.hidden = !score;
+    if (score) {
+      const tick = document.createElement('i');
+      tick.textContent = 'IMDb';
+      parts.ratingSpan.append(tick, document.createTextNode(` ${score}`));
+    }
+
+    const nowText = card.now;
+    let nowChip = parts.art.querySelector('.sc-hpreview__now');
+    if (nowText && !nowChip) {
+      nowChip = document.createElement('span');
+      nowChip.className = 'sc-hpreview__now';
+      parts.art.append(nowChip);
+    }
+    if (nowChip) {
+      nowChip.textContent = String(nowText);
+      nowChip.hidden = !nowText;
+      nowChip.classList.toggle('sc-hpreview__now--live', nowText === 'live');
+    }
+  }
+
+  function place(card) {
+    panel.hidden = false;
+    const rect = card.getBoundingClientRect();
+    const pw = panel.offsetWidth;
+    const ph = panel.offsetHeight;
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    /* Prefer under the card; flip above when the viewport is short; clamp
+       horizontally so edge cards never push the panel off-screen. */
+    let top = rect.bottom + 10;
+    if (top + ph > vh - EDGE) top = rect.top - ph - 10;
+    if (top < EDGE) top = EDGE;
+    let left = rect.left;
+    if (left + pw > vw - EDGE) left = vw - EDGE - pw;
+    if (left < EDGE) left = EDGE;
+    panel.style.top = `${Math.round(top)}px`;
+    panel.style.left = `${Math.round(left)}px`;
+  }
+
+  function show(card) {
+    clearTimeout(dwellTimer);
+    pendingCard = null;
+    activeCard = card;
+    /* Lazy build: the touch tier never opens a panel, so it never pays for
+       the node either - one singleton, created the moment it is first earned. */
+    if (!panel) build();
+    fill(card);
+    place(card);
+  }
+
+  function hide() {
+    clearTimeout(dwellTimer);
+    pendingCard = null;
+    activeCard = null;
+    if (panel) panel.hidden = true;
+  }
+
+  document.addEventListener('pointerover', (e) => {
+    if (!gate()) return;
+    const card = e.target && e.target.closest ? e.target.closest('sc-card') : null;
+    if (!card || card === activeCard || card === pendingCard) return;
+    pendingCard = card;
+    clearTimeout(dwellTimer);
+    dwellTimer = setTimeout(() => show(card), DWELL_MS);
+  });
+
+  document.addEventListener('pointerout', (e) => {
+    const card = e.target && e.target.closest ? e.target.closest('sc-card') : null;
+    if (!card) return;
+    if (card !== activeCard && card !== pendingCard) return;
+    const rt = e.relatedTarget;
+    if (has(rt, card) || has(rt, panel)) return; /* staying inside the pair */
+    hide();
+  });
+
+  document.addEventListener('focusin', (e) => {
+    if (!gate()) return;
+    const t = e.target;
+    if (!(t instanceof Element)) return;
+    const card = t.closest('sc-card');
+    if (!card) return;
+    if (typeof t.matches === 'function' && t.matches(':focus-visible')) show(card);
+  });
+
+  document.addEventListener('focusout', (e) => {
+    const card = e.target && e.target.closest ? e.target.closest('sc-card') : null;
+    if (!card || card !== activeCard) return;
+    const rt = e.relatedTarget;
+    if (has(rt, card) || has(rt, panel)) return;
+    hide();
+  });
+
+  /* Any dismiss vector: press outside the panel, escape, scroll (capture -
+     rails scroll without bubbling), resize, route swap, activation. */
+  document.addEventListener('pointerdown', (e) => {
+    if (e.target && e.target.closest && e.target.closest('.sc-hpreview')) return;
+    hide();
+  }, true);
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') hide();
+  });
+  window.addEventListener('scroll', hide, true);
+  window.addEventListener('resize', hide);
+  document.addEventListener('sc-activate', hide);
+  document.addEventListener('sc-play', hide);
+  window.addEventListener('hashchange', hide);
+}
+
+export default initHoverPreview;

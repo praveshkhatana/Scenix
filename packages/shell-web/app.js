@@ -12,6 +12,7 @@ import { createAddonTransport, defaultConfig } from '../sdk/addon-sdk.js';
 import { createHubPort } from './hub-port.js';
 import { createHubSource } from './hub-source.js';
 import * as motion from './motion.js';
+import { initHoverPreview } from './hover-preview.js';
 import { installFocus, pushToast, focused, ringTo } from '../design-kit/index.js';
 import { renderHome } from './screens/home.js';
 import { renderSearch } from './screens/search.js';
@@ -480,6 +481,11 @@ const root = document.getElementById('sc-root');
     if (!card || !card.dataset.id) return;
     ctx.navigate(`#/player/${encodeURIComponent(card.dataset.id)}`);
   });
+
+  /* r178: one hover-preview singleton owns the dwell-gated enlarged tile over
+     every rail and grid; it re-dispatches sc-play/sc-activate on the card, so
+     the two listeners above stay the only activation paths. */
+  initHoverPreview();
 
   let renderSeq = 0;
   async function renderRoute() {

@@ -258,6 +258,118 @@ sc-card[data-now='live'] .sc-card__now { background: var(--live); color: var(--i
 /* dxbi.theme.css 640-646: a press shrinks the card 3% under the finger. */
 sc-card:active .sc-card__art { scale: 0.97; }
 
+/* ====================== sc-hover-preview (r178) ======================
+   Netflix case study, second beat: the in-art overlay answers instantly,
+   this fixed panel answers after a dwell and carries the same facts bigger.
+   Geometry owner is shell-web/hover-preview.js (one singleton, delegated);
+   this block only paints. position: fixed keeps every rail layout still -
+   opening the preview shifts zero pixels underneath it. Sits above the nav
+   (z 200) and below modal/toast (z 300/350): a preview never eats a dialog. */
+.sc-hpreview {
+  position: fixed;
+  z-index: 260;
+  inline-size: calc(300px * var(--s));
+  border-radius: var(--r-card);
+  overflow: hidden;
+  background: var(--surface2);
+  box-shadow:
+    inset 0 0 0 1px var(--border),
+    0 calc(18px * var(--s)) calc(50px * var(--s)) rgba(0, 0, 0, .6);
+  animation: sc-panel-in var(--motion-fast) var(--ease-arrive);
+}
+.sc-hpreview[hidden] { display: none; }
+.sc-hpreview--land { inline-size: calc(420px * var(--s)); }
+.sc-hpreview__art {
+  position: relative;
+  aspect-ratio: 2 / 3;
+  overflow: hidden;
+}
+.sc-hpreview--land .sc-hpreview__art { aspect-ratio: 16 / 9; }
+.sc-hpreview__art img {
+  position: absolute;
+  inset: 0;
+  inline-size: 100%;
+  block-size: 100%;
+  object-fit: cover;
+}
+.sc-hpreview__now {
+  position: absolute;
+  top: calc(8px * var(--s));
+  right: calc(8px * var(--s));
+  padding: calc(3px * var(--s)) calc(9px * var(--s));
+  border-radius: var(--r-badge);
+  background: rgba(0, 0, 0, .78);
+  color: var(--ink1);
+  font-size: var(--t-badge);
+  font-weight: 700;
+  letter-spacing: calc(.08em * var(--s));
+  text-transform: uppercase;
+}
+.sc-hpreview__now[hidden] { display: none; }
+.sc-hpreview__now--live { background: var(--live); color: var(--ink); }
+.sc-hpreview__body {
+  padding: calc(12px * var(--s)) calc(14px * var(--s)) calc(14px * var(--s));
+}
+.sc-hpreview__title {
+  margin: 0 0 calc(4px * var(--s)) 0;
+  font-size: var(--t-li);
+  font-weight: 700;
+  line-height: 1.25;
+  color: var(--ink);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.sc-hpreview__meta {
+  margin: 0 0 calc(8px * var(--s)) 0;
+  font-size: var(--t-panel-note);
+  color: var(--ink2);
+}
+.sc-hpreview__meta[hidden] { display: none; }
+.sc-hpreview__facts {
+  display: flex;
+  align-items: center;
+  gap: calc(12px * var(--s));
+  min-inline-size: calc(18px * var(--s));
+}
+.sc-hpreview__match {
+  font-size: var(--t-badge);
+  font-weight: 700;
+  color: var(--match);
+  white-space: nowrap;
+}
+.sc-hpreview__match[hidden] { display: none; }
+.sc-hpreview__rating {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(5px * var(--s));
+  font-size: var(--t-badge);
+  font-weight: 700;
+  color: var(--ink1);
+  white-space: nowrap;
+}
+.sc-hpreview__rating[hidden] { display: none; }
+.sc-hpreview__rating i {
+  font-style: normal;
+  font-size: calc(0.6rem * var(--s));
+  font-weight: 900;
+  padding: calc(0.12rem * var(--s)) calc(0.22rem * var(--s));
+  border-radius: calc(2px * var(--s));
+  background: #f5c518;
+  color: #000000;
+  line-height: 1;
+}
+.sc-hpreview__actions {
+  display: flex;
+  gap: calc(8px * var(--s));
+  margin-block-start: calc(12px * var(--s));
+}
+.sc-hpreview__actions sc-button { inline-size: auto; }
+@media (prefers-reduced-motion: reduce) {
+  .sc-hpreview { animation: none; }
+}
+
 /* ============================== sc-rail ============================== */
 
 sc-rail {
