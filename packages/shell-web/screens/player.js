@@ -509,6 +509,9 @@ function buildHubPlayer(ctx, id) {
   };
   wireHubPlayback(ctx, id, {
     root, video, glyph: titleEl, titleMeta, statusText, stateChip, note, seat, audioRow,
+    /* r206: the chrome-idle owner lives above; the async half borrows it.
+       One wake, one timer - the wiring never grows its own copy. */
+    wake,
     seek, posEl, durEl, buffered, scrubWrap, playBtn, backBtn, fwdBtn, muteBtn, fsBtn, gearBtn, factEl,
     cluster,
   }, (fn) => { teardownExtra = fn; });
@@ -539,6 +542,10 @@ function readProgress(identity) {
 }
 function writeProgress(identity, ms) {
   try {
+    /* r206 storage-owner rule: a zero-position write records nothing watched.
+       An errored src or a pause before the first frame must not seed the map
+       with ms:0 rows every later reader then has to ignore. */
+    if (!(ms > 0)) return;
     let map = {};
     const raw = localStorage.getItem(PROGRESS_KEY);
     if (raw) {
@@ -891,8 +898,12 @@ async function wireHubPlayback(ctx, id, r, onTeardown) {
   const paintPos = () => {
     const d = span();
     if (d > 0) {
-      r.seek.max = String(Math.floor(d));
-      r.seek.value = String(Math.floor(mediaPos()));
+      /* r206: the bar keeps sub-second truth. Flooring max AND value made a
+         4s copy render its Finished frame at 75% played (3 of 4) - the clocks
+         still floor for reading, but the fill is the geometry and geometry
+         must not quantise. Step stays 1 so drags snap to whole seconds. */
+      r.seek.max = String(d);
+      r.seek.value = String(Math.min(mediaPos(), d));
       r.posEl.textContent = clock(Math.floor(mediaPos()));
       r.durEl.textContent = clock(Math.floor(d));
       paintSeekFill(r.seek);
@@ -977,6 +988,15 @@ async function wireHubPlayback(ctx, id, r, onTeardown) {
     r.statusText.textContent = lineFor();
   });
   r.video.addEventListener('pause', () => { setPlayIcon(false); setStateWord('Paused'); });
+  /* r206 resume parity: the fixture tier persisted on pause and on teardown;
+     the hub tier saved only inside its 5s walk tick, so pausing mid-copy or
+     navigating away could discard up to five seconds of watched position.
+     Same map, same rules - these two hooks are the hub side of that deal. */
+  const saveNow = () => {
+    const ms = Math.round(mediaPos() * 1000);
+    if (ms > 0) writeProgress(id, ms);
+  };
+  r.video.addEventListener('pause', saveNow);
   r.video.addEventListener('ended', () => {
     clearStall();
     clearFirstFrameWatch();
@@ -984,6 +1004,9 @@ async function wireHubPlayback(ctx, id, r, onTeardown) {
     setPlayIcon(false);
     setStateWord('Finished');
     r.statusText.textContent = 'The copy reached its end.';
+    /* timeupdate can stop a tick short of the true end; the Ended verdict
+       pins the fill to the real finish so bar and word agree. */
+    paintPos();
   });
   r.video.addEventListener('error', () => {
     clearStall();
@@ -1273,7 +1296,7 @@ async function wireHubPlayback(ctx, id, r, onTeardown) {
     if (e.key === 'Escape') {
       e.preventDefault();
       if (r.root.dataset.idle !== '1') {
-        wake();
+        r.wake();
         r.root.dataset.idle = '1';
         return;
       }
@@ -1282,7 +1305,7 @@ async function wireHubPlayback(ctx, id, r, onTeardown) {
     }
     /* r196: same hand rule as the fixture stage - a keydown never reaches the
        root-side wake listeners, so the handler wakes the chrome itself. */
-    wake();
+    r.wake();
     if (inField) return;
     switch (e.key) {
       case ' ':
@@ -1316,6 +1339,9 @@ async function wireHubPlayback(ctx, id, r, onTeardown) {
   window.addEventListener('keydown', onKey, true);
 
   onTeardown(() => {
+    /* Park the walked position before the screen dies: mediaPos carries the
+       remux offset, so a resumed copy re-parks its own landing point. */
+    saveNow();
     clearStall();
     clearTimeout(reOpenTimer);
     clearFirstFrameWatch();
