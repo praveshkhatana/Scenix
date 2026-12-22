@@ -2175,3 +2175,47 @@ Open threads left honest: .24 runs old gate code until its checkout is updated (
 it here, but a direct LAN client on another origin would still be refused); local 8788 (p81) and
 8790 (main tree) stay up as spare rigs; the p81 gate port sits unpushed on codex/release-p81;
 one .24 genre chip reads "Aventura" beside English tags - third-party data kept honest, not edited.
+## r230 - the direct add-on door: community protocol straight from the browser
+
+The mission's hard constraint is that standalone mode - no hub in sight - must stand on
+its own feet like Stremio, with the hub as an optional better-experience layer. An add-on
+ecosystem that only works through the hub fails that test on day one, so this round opens
+the third door for add-on facts. Owner split, written down before code: core/mock-source
+createAddonAdmin keeps ownership of the curated community directory (the shelf rows),
+hub-source.js keeps the household hub wire (/app/v1/*), and the new
+packages/shell-web/addon-direct.js owns the browser-direct protocol - URLs a person
+pastes themselves, fetched from this device with no hub anywhere in the path. Three doors,
+one keeper each; nobody grows a fourth parallel branch.
+
+addon-direct.js is pure wire: normalizeAddonUrl accepts either Stremio convention (bare
+base or full manifest path, trailing slashes stripped), baseUrlOf reduces any spelling to
+one stable identity for de-duplication, readDirect/saveDirect persist the list under
+scenix.addons.direct and swallow private-mode storage failures, and probeManifest fetches
+with an 8-second abort and never throws - every outcome returns either a sanitized manifest
+or a human-phrased refusal reason (HTTP status, non-JSON answer, missing id/name, timeout,
+network message). The Add-ons screen gained a Direct add-ons band under the filter tools:
+one input, one sc-button, Enter also commits, persisted rows re-probe silently on every
+visit, and each row wears an honest status chip - probing..., connected (manifest name,
+version, types and resources), or refused: <reason> - plus a Remove control.
+
+Evidence gathered before writing anything: torrentio.strem.fun/manifest.json answered 200
+in 0.32s with access-control-allow-origin: *, which is what makes a browser-direct fetch
+legal at all; opensubtitles-v3 answered 429 and the deno cinemeta mirror is dead, so both
+stay out of the proof set; and the household hub at 192.168.0.24:8788 serves
+/app/v1/community-addon-directory with 128 real entries (id, name, version, trust,
+resources), parked as the future seeding source for suggested doors once a hub answers.
+
+Plates close it on both tiers. Desktop: the Torrentio row resolved its real name and
+"v0.0.15 - movie, series, anime, other - stream" meta with a green connected chip while
+https://nope.invalid/ wore a red refused: Failed to fetch chip beside a working Remove -
+the refusal told the truth instead of hiding. Phone at 390x844: the band wraps to a full-width
+input over its own button row, chips stack under names, tab bar clean, zero overflow. Two
+harness truths came out of the run and belong in the log: the :8899 relay serves the shell
+at /packages/shell-web/index.html and answers 404 at the root (the first plate pair was a
+black page), and --touch alone keeps window metrics - --w/--h are the real phone switch
+(the second plate pair shot at 1920x1080 before the fix).
+
+Open threads carried forward: the direct door proves manifests today; consuming their
+catalogs, streams and subtitles from home/detail/player when the hub is off is the next
+slice of the same door. Seeding suggested doors from community-addon-directory waits on the
+hub-reachable tier. Then r231 turns to settings parity.

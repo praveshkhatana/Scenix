@@ -31,6 +31,13 @@ import { icon } from '../icons.js';
 import lock from '../household-lock.js';
 import { askHouseholdPin } from '../pinpad.js';
 import { popIn, staggerRise } from '../motion.js';
+import {
+  readDirect,
+  saveDirect,
+  normalizeAddonUrl,
+  baseUrlOf,
+  probeManifest,
+} from '../addon-direct.js';
 
 /** Install tally, formatted the way the export prints it: millions carry a
     lime "+" suffix, thousands round to K, uncounted rows hide the stat. */
@@ -118,6 +125,39 @@ export async function renderAddons(ctx) {
   searchInput.setAttribute('aria-label', 'Search addons by name or description');
   tools.append(chips, searchInput);
 
+  /* ---- r230: the direct add-on door. The shelf above answers to the directory
+     owner and, with a hub reachable, to the household wire; this band answers to
+     the person using the device. Paste any community add-on URL and its manifest
+     is fetched straight from this browser - the standalone promise that keeps the
+     hub optional instead of mandatory. Owner split (ruling of r230): mock admin
+     owns curated directory facts, hub-source owns the hub wire, addon-direct.js
+     owns this browser-direct protocol. ---- */
+  const directBand = document.createElement('section');
+  directBand.className = 'sc-addons__direct';
+  const directHead = document.createElement('div');
+  directHead.className = 'sc-addons__direct-head';
+  const directTitle = document.createElement('h2');
+  directTitle.className = 'sc-addons__direct-title';
+  directTitle.textContent = 'Direct add-ons';
+  const directNote = document.createElement('p');
+  directNote.className = 'sc-addons__direct-note';
+  directNote.textContent =
+    'Your own door - paste any community add-on URL and this shell fetches its manifest straight from the browser. No hub needed.';
+  directHead.append(directTitle, directNote);
+  const directForm = document.createElement('div');
+  directForm.className = 'sc-addons__direct-form';
+  const directInput = document.createElement('input');
+  directInput.type = 'url';
+  directInput.className = 'sc-addons__direct-input';
+  directInput.placeholder = 'https://torrentio.strem.fun';
+  directInput.setAttribute('aria-label', 'Community add-on URL');
+  const directAdd = document.createElement('sc-button');
+  directAdd.setAttribute('label', 'Add add-on');
+  directForm.append(directInput, directAdd);
+  const directRows = document.createElement('ul');
+  directRows.className = 'sc-addons__direct-list';
+  directBand.append(directHead, directForm, directRows);
+
   /* ---- hero banner: the featured community row, export sheet 51b20d21 ---- */
   const hero = document.createElement('section');
   hero.className = 'sc-addons__hero';
@@ -166,7 +206,112 @@ export async function renderAddons(ctx) {
   });
 
   const modal = document.createElement('sc-modal'); // focus trap and Esc already exist in the kit
-  root.append(head, tools, hero, sectionTitle, grid, empty, modal);
+  root.append(head, tools, directBand, hero, sectionTitle, grid, empty, modal);
+
+  /* ---- direct door state: saved list plus a session-wide probe cache ---- */
+  let stored = readDirect();
+  const probed = new Map(); // base url -> finished probe result
+  const inflight = new Set(); // base urls currently being fetched
+
+  function paintDirect() {
+    directRows.replaceChildren();
+    for (const entry of stored) {
+      const base = baseUrlOf(entry.url);
+      const res = probed.get(base);
+      const li = document.createElement('li');
+      li.className = 'sc-addons__direct-row';
+      const info = document.createElement('div');
+      info.className = 'sc-addons__direct-info';
+      const nameB = document.createElement('b');
+      nameB.className = 'sc-addons__direct-name';
+      nameB.textContent = res && res.status === 'ok' ? res.manifest.name : base;
+      const meta = document.createElement('span');
+      meta.className = 'sc-addons__direct-meta';
+      if (res && res.status === 'ok') {
+        const bits = [];
+        if (res.manifest.version) bits.push(`v${res.manifest.version}`);
+        if (res.manifest.types.length) bits.push(res.manifest.types.join(', '));
+        if (res.manifest.resources.length) bits.push(res.manifest.resources.join(', '));
+        meta.textContent = bits.join(' - ') || entry.url;
+      } else {
+        meta.textContent = entry.url;
+      }
+      info.append(nameB, meta);
+      const chip = document.createElement('span');
+      chip.className = 'sc-addons__direct-state';
+      if (!res) {
+        chip.textContent = 'probing...';
+        chip.classList.add('sc-addons__direct-state--wait');
+      } else if (res.status === 'ok') {
+        chip.textContent = 'connected';
+        chip.classList.add('sc-addons__direct-state--ok');
+        chip.title = res.manifest.description || res.manifest.id;
+      } else {
+        chip.textContent = `refused: ${res.reason}`;
+        chip.classList.add('sc-addons__direct-state--bad');
+      }
+      const rm = document.createElement('button');
+      rm.type = 'button';
+      rm.className = 'sc-addons__direct-remove';
+      rm.textContent = 'Remove';
+      rm.addEventListener('click', () => {
+        stored = stored.filter((e) => baseUrlOf(e.url) !== base);
+        saveDirect(stored);
+        paintDirect();
+        ctx.toast('Add-on removed', `${base} will not be asked again on this device.`, 'neutral');
+      });
+      li.append(info, chip, rm);
+      directRows.append(li);
+    }
+  }
+
+  function kickProbe(entry) {
+    const base = baseUrlOf(entry.url);
+    if (probed.has(base) || inflight.has(base)) return;
+    inflight.add(base);
+    probeManifest(entry.url).then((res) => {
+      inflight.delete(base);
+      probed.set(base, res);
+      paintDirect();
+    });
+  }
+
+  function doAddDirect() {
+    const raw = directInput.value.trim();
+    if (!raw) {
+      ctx.toast('Nothing to add', 'Paste an add-on URL first - the field is empty.', 'warn');
+      return;
+    }
+    const url = normalizeAddonUrl(raw);
+    if (!url) {
+      ctx.toast(
+        'Not an add-on URL',
+        'A direct add-on needs an http(s) address; the shell appends /manifest.json when you leave it off.',
+        'warn',
+      );
+      return;
+    }
+    const base = baseUrlOf(url);
+    if (stored.some((e) => baseUrlOf(e.url) === base)) {
+      ctx.toast('Already on your list', `${base} is already wired as a direct add-on.`, 'warn');
+      return;
+    }
+    const entry = { url, addedAt: Date.now() };
+    stored = [...stored, entry];
+    saveDirect(stored);
+    directInput.value = '';
+    paintDirect();
+    kickProbe(entry);
+  }
+
+  directAdd.addEventListener('sc-press', doAddDirect);
+  directInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') doAddDirect();
+  });
+
+  /* Persisted doors re-probe silently on every visit; results land as chips. */
+  paintDirect();
+  for (const entry of stored) kickProbe(entry);
 
   /* ---- data snapshot: always straight from the admin port ---- */
   function refreshSnapshot() {

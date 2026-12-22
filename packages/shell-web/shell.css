@@ -4678,6 +4678,136 @@ sc-rail:focus-within { --sc-row-hot: 1; }
   outline-offset: 2px;
 }
 
+/* r230 direct add-on door: one slab under the filter tools. Same vocabulary as
+   the shelf (rounded slabs, translucent rows, brand purple for the waiting
+   state) but denser - a form and a list, not a grid of cards. */
+.sc-addons__direct {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 18px 20px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 20px;
+  background: rgba(255, 255, 255, 0.03);
+}
+.sc-addons__direct-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+  color: #ffffff;
+}
+.sc-addons__direct-note {
+  margin: 4px 0 0;
+  max-width: 72ch;
+  font-size: 12.5px;
+  color: rgba(255, 255, 255, 0.45);
+}
+.sc-addons__direct-form {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.sc-addons__direct-input {
+  flex: 1 1 260px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 999px;
+  padding: 10px 18px;
+  color: #ffffff;
+  font: inherit;
+}
+.sc-addons__direct-input::placeholder {
+  color: rgba(255, 255, 255, 0.35);
+}
+.sc-addons__direct-input:focus-visible {
+  outline: 2px solid #7b5bf5;
+  outline-offset: 2px;
+}
+.sc-addons__direct-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.sc-addons__direct-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 10px 14px;
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  border-radius: 14px;
+  background: rgba(13, 11, 32, 0.35);
+}
+.sc-addons__direct-info {
+  flex: 1 1 200px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.sc-addons__direct-name {
+  font-size: 13.5px;
+  color: #ffffff;
+  overflow-wrap: anywhere;
+}
+.sc-addons__direct-meta {
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.45);
+  overflow-wrap: anywhere;
+}
+.sc-addons__direct-state {
+  padding: 4px 10px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.3px;
+  color: rgba(255, 255, 255, 0.6);
+  white-space: nowrap;
+}
+.sc-addons__direct-state--wait {
+  color: #cbb8ff;
+  border-color: rgba(123, 91, 245, 0.4);
+  background: rgba(123, 91, 245, 0.12);
+}
+.sc-addons__direct-state--ok {
+  color: #8ce0b0;
+  border-color: rgba(72, 199, 124, 0.45);
+  background: rgba(72, 199, 124, 0.14);
+}
+.sc-addons__direct-state--bad {
+  color: #ff9d9d;
+  border-color: rgba(255, 107, 107, 0.4);
+  background: rgba(255, 107, 107, 0.1);
+}
+.sc-addons__direct-remove {
+  background: none;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 999px;
+  padding: 6px 12px;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.65);
+  cursor: pointer;
+  transition: color 0.15s ease, border-color 0.15s ease;
+}
+.sc-addons__direct-remove:hover {
+  color: #ffffff;
+  border-color: rgba(255, 255, 255, 0.3);
+}
+@media (max-width: 700px) {
+  .sc-addons__direct {
+    padding: 14px;
+  }
+  .sc-addons__direct-row {
+    align-items: flex-start;
+  }
+}
+
 /* Hero banner: the export hung an unsplash photo behind a scrim; offline
    culture paints the brand gradient instead and lets the addon glyph ride as
    the watermark. Same silhouette: rounded-3xl slab, copy left, actions under. */
