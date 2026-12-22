@@ -10,18 +10,13 @@ import { attachArt } from '../art.js';
 import { icon } from '../icons.js';
 import { HOME_SOURCE_HUB, HOME_SOURCE_MOCK, HOME_SOURCE_PROBING, HOME_SOURCE_SLOW } from '../hub-source.js';
 import { isMyList, toggleMyList } from '../mylist.js';
+import { makeCard, fmtDuration } from '../card-factory.js';
 
 function metaSpan(cls, text) {
   const s = document.createElement('span');
   if (cls) s.className = cls;
   s.textContent = text;
   return s;
-}
-
-function fmtDuration(min) {
-  const h = Math.floor(min / 60);
-  const m = Math.round(min % 60);
-  return h ? `${h}h ${m}m` : `${m}m`;
 }
 
 /* The genre a row leads with: the most common genre among its titles, ties
@@ -43,45 +38,9 @@ function dominantGenre(items) {
   return best;
 }
 
-function makeCard(item, opts = {}) {
-  const card = document.createElement('sc-card');
-  card.dataset.id = item.id;
-  card.posterSpec = item.posterSpec;
-  /* Brief section 7: the fixture carries real art; the card paints it over
-     the gradient stage-light and walks real -> seed -> gradient on failure.
-     r159 (dxbi port wave 1, theme.css 505-554 + 576-583): every shelf row is
-     a portrait poster carousel now - the 16:9 shelf box was a wave-17
-     invention the reference does not have; the user pivot rules toward the
-     reference pixels. Only the continue rail keeps the wide still. */
-  if (opts.land) {
-    card.dataset.shape = 'land';
-    if (item.backdrop) card.art = item.backdrop;
-    else if (item.poster) card.art = item.poster;
-    card.artFallback = item.backdropFallback || item.posterFallback || null;
-  } else {
-    card.dataset.shape = 'poster';
-    if (item.poster) card.art = item.poster;
-    else if (item.backdrop) card.art = item.backdrop;
-    card.artFallback = item.posterFallback || item.backdropFallback || null;
-  }
-  /* Wave 12: hub items may carry no year or runtime; the meta line shows
-     only the facts that arrived instead of printing nulls. */
-  const mparts = [];
-  if (item.year) mparts.push(String(item.year));
-  if (item.durationMin) mparts.push(fmtDuration(item.durationMin));
-  card.meta = mparts.join(' · ');
-  /* r198: hover scrim synopsis; same honesty rule as match and meta. */
-  if (item.synopsis) card.synopsis = item.synopsis;
-  /* dxbi.theme.css 1344: the hub rating rides the art as the single top-left
-     score chip; no rating fact, no chip. */
-  if (item.rating) card.rating = String(item.rating);
-  /* Wave 17 (Netflix layout): the hover overlay shows the match percent the
-     fixture carries; a hub item with no match fact shows no match span. */
-  if (typeof item.match === 'number') card.match = item.match;
-  if (typeof item.progress === 'number' && item.progress > 0) card.progress = item.progress;
-  if (opts.rank) card.rank = opts.rank;
-  return card;
-}
+/* r200: the private makeCard lived here until the consolidation wave gave the
+   wiring one owner (card-factory.js). Rail shapes stay visible at the call
+   site: continue rail wide, shelves portrait, reco grid portrait. */
 
 /* r160 scratch rebuild: the chip rail is retired here. The reference home has
    no chip strip between hero and shelves, so rendering one was extra chrome
@@ -566,7 +525,7 @@ export async function renderHome(ctx) {
     rail.items.forEach((item, i) => {
       railEl.track.append(
         makeCard(item, {
-          land: rail.key === 'continue',
+          shape: rail.key === 'continue' ? 'land' : 'poster',
           rank: rail.key === 'top10' ? i + 1 : null,
         }),
       );
@@ -611,7 +570,7 @@ export async function renderHome(ctx) {
          sheet's Title Case phrase is copy, not a casing law - one capitalised
          heading among sentence-case siblings reads as an accident. */
       recoEl.heading = 'Recommended for you';
-      recoItems.forEach((item) => recoEl.track.append(makeCard(item)));
+      recoItems.forEach((item) => recoEl.track.append(makeCard(item, { shape: 'poster' })));
       rails.append(recoEl);
     }
     root.append(rails);

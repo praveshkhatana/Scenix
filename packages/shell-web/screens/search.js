@@ -14,6 +14,7 @@
 
 import { SEARCH_SOURCE_HUB, SEARCH_FALLBACK_LINE } from '../hub-source.js';
 import { icon } from '../icons.js';
+import { makeCard } from '../card-factory.js';
 
 export async function renderSearch(ctx) {
   const root = document.createElement('div');
@@ -146,34 +147,16 @@ export async function renderSearch(ctx) {
   }
 
   function renderCards(hits) {
+    /* r200 consolidation: wiring owns itself in card-factory.js. Surface rules
+       stay declared here: r192 sheet S06 makes the wall a dense portrait grid,
+       r193 sheet S06 gives the first hit the cinema-badge treatment so the
+       answer leads the wall instead of hiding among equals. */
     results.replaceChildren(
-      ...hits.map((item, idx) => {
-        const card = document.createElement('sc-card');
-        card.dataset.id = item.id;
-        /* r193 sheet S06: the first hit wears the cinema-badge treatment -
-           lime "#1" plate plus a violet ring - so the answer to a question
-           leads the wall instead of hiding among equals. */
-        if (idx === 0) {
-          card.classList.add('sc-search__top');
-          card.now = '#1';
-        }
-        card.posterSpec = item.posterSpec;
-        /* r192 sheet S06: the search grid is a dense PORTRAIT wall (aspect 2/3
-           posters, title+meta below) - poster first, backdrop as the degrade.
-           Supersedes the wave-17 16:9 choice on this surface only. */
-        card.setAttribute('data-shape', 'poster');
-        if (item.poster) card.art = item.poster;
-        else if (item.backdrop) card.art = item.backdrop;
-        card.artFallback = item.backdropFallback || item.posterFallback || null;
-        const mparts = [];
-        if (item.year) mparts.push(String(item.year));
-        if (item.durationMin) mparts.push(`${item.durationMin}m`);
-        card.meta = mparts.join(' · ');
-        /* r198: search hits hover with synopsis too - the wall answers before
-           the click. Hub and mock both carry the field. */
-        if (item.synopsis) card.synopsis = item.synopsis;
-        return card;
-      }),
+      ...hits.map((item, idx) =>
+        makeCard(item, idx === 0
+          ? { shape: 'poster', now: '#1', topClass: 'sc-search__top' }
+          : { shape: 'poster' }),
+      ),
     );
   }
 

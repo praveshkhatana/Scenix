@@ -10,6 +10,7 @@
    ========================================================================== */
 
 import { makeSaveToggle, LIST_NAME } from '../mylist.js';
+import { makeCard } from '../card-factory.js';
 
 const PAGE = 12;
 
@@ -63,24 +64,16 @@ export async function renderBrowse(ctx, params) {
     paint();
   });
 
-  function makeCard(it) {
-    const card = document.createElement('sc-card');
-    card.dataset.id = it.id;
-    card.posterSpec = it.posterSpec;
-    /* Wave 17 (Netflix layout): the grid card is a 16:9 box now, so it rides
-       the backdrop still when the title has one; a portrait poster would be
-       stretched to fill. The fallback chain still walks real -> seed -> light. */
-    if (it.backdrop) card.art = it.backdrop;
-    else if (it.poster) card.art = it.poster;
-    card.artFallback = it.backdropFallback || it.posterFallback || null;
-    card.meta = `${it.year} · ${it.durationMin}m`;
-    /* r198: the grid hover scrim gets the same honest synopsis the rails carry. */
-    if (it.synopsis) card.synopsis = it.synopsis;
+  /* r200 consolidation: the private twelve lines moved to card-factory.js -
+     including its honest meta line, which here used to print "undefined" for
+     hub items without a year or runtime. This wrapper keeps only the save-star
+     closure and its toast voice local. Base shape (no data-shape) = the 16:9
+     grid box with the backdrop-first art chain. */
+  function cardFor(it) {
     const star = makeSaveToggle(it, (saved) => {
       ctx.toast(saved ? 'Saved to My list' : `Removed from ${LIST_NAME}`, it.title, 'neutral');
     });
-    card.append(star);
-    return card;
+    return makeCard(it, { star });
   }
 
   function emptyBlock() {
@@ -135,7 +128,7 @@ export async function renderBrowse(ctx, params) {
     }
     const slice = list.slice(0, shown);
     status.textContent = `Showing ${slice.length} of ${list.length} title${list.length === 1 ? '' : 's'}.`;
-    grid.replaceChildren(...slice.map(makeCard));
+    grid.replaceChildren(...slice.map(cardFor));
     moreWrap.replaceChildren();
     if (slice.length < list.length) {
       const more = document.createElement('sc-button');

@@ -8,6 +8,7 @@
    ========================================================================== */
 
 import { readIds, makeSaveToggle, LIST_NAME } from '../mylist.js';
+import { makeCard } from '../card-factory.js';
 
 export async function renderMyList(ctx) {
   const items = await ctx.source.getLibrary();
@@ -48,24 +49,14 @@ export async function renderMyList(ctx) {
     return el;
   }
 
-  function makeCard(it) {
-    const card = document.createElement('sc-card');
-    card.dataset.id = it.id;
-    card.posterSpec = it.posterSpec;
-    /* Wave 17 (Netflix layout): the grid card is a 16:9 box now - backdrop
-       still first, portrait poster only as the degrade. */
-    if (it.backdrop) card.art = it.backdrop;
-    else if (it.poster) card.art = it.poster;
-    card.artFallback = it.backdropFallback || it.posterFallback || null;
-    card.meta = `${it.year} · ${it.durationMin}m`;
-    /* r198: saved cards hover with the same one-line truth. */
-    if (it.synopsis) card.synopsis = it.synopsis;
+  /* r200 consolidation: shared wiring lives in card-factory.js; this wrapper
+     keeps the pressed-star remove action and its repaint hook local. */
+  function cardFor(it) {
     const star = makeSaveToggle(it, (saved) => {
       ctx.toast(saved ? 'Saved to My list' : `Removed from ${LIST_NAME}`, it.title, 'neutral');
       paint();
     });
-    card.append(star);
-    return card;
+    return makeCard(it, { star });
   }
 
   function paint() {
@@ -80,7 +71,7 @@ export async function renderMyList(ctx) {
       grid.replaceChildren(emptyBlock());
       return;
     }
-    grid.replaceChildren(...known.map(makeCard));
+    grid.replaceChildren(...known.map(cardFor));
   }
 
   paint();

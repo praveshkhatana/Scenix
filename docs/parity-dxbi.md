@@ -1348,3 +1348,45 @@ dark unchecked box with the brand accent available for the checked state.
 Webshot note banked: one stepfile can chain nav+open+shot pairs, so a whole
 modal family audits in a single run; close-between-surfaces via sc-modal.close()
 eval keeps each plate clean.
+
+## r200 - makeCard consolidation: one item-to-card factory for every screen
+
+Wave goal: banked debt since r198. Five private sc-card build sites had drifted
+(browse.js, detail.js like-rail, home.js rails plus reco grid, mylist.js, search.js
+inline); r198's synopsis pass-through needed four coordinated edits, proving the
+drift cost.
+
+New owner: packages/shell-web/card-factory.js - sole item-to-sc-card wiring.
+Exports fmtDuration(min) (house format "1h 12m", single owner after deleting two
+byte-identical private copies in home.js and detail.js), cardMeta(item) (honest
+parts joined with "·", missing fields omitted instead of printing undefined),
+and makeCard(item, opts). Opts: shape 'poster' or 'land' or base (omitted = base
+16:9 grid box, no attribute set), rank, now, topClass, star node passthrough;
+guarded synopsis/rating/match/progress passthroughs; card.meta always assigned.
+
+Rewires: home rails use shape land for continue, poster elsewhere, rank on top10;
+reco grid keeps poster; detail like-rail now gains meta/synopsis/rating
+passthroughs (deliberate consistency delta, previously art-only); browse/mylist
+keep their star toggle through a local cardFor wrapper passing opts.star; search
+wall uses poster shape with the #1 now badge plus top class on the first hit and
+house-formatted durations.
+
+Drift bugs fixed by consolidation: (1) browse and mylist printed "undefined .
+undefinedm" for hub items missing year or duration; (2) search printed bare "72m"
+against home's "1h 12m"; (3) fmtDuration existed in two private copies.
+
+Verification (webshot desk 1280x720 plus phone 390x844 --touch, chained
+stepfiles): home 29 cards undef-free; browse grid metas honest ("2024·52m",
+"2010·1h 38m") with 24 stars; search top hit carries violet ring plus now "#1",
+meta in house format; detail like rail 12 posters now carrying meta; phone mylist
+3 saved cards with pressed stars; phone browse metas honest. Phone card meta
+stays display:none via the pre-existing phone media rule (shell.css around L2521)
+- unchanged by this wave.
+
+Evidence: scripts/r200-home-desk.png, r200-browse-desk.png, r200-search-desk.png,
+r200-detail-like.png, r200-mylist-phone.png, r200-browse-phone.png.
+
+Tooling note: webshot.mjs takes steps via repeated --step flags or --stepfile
+(path); there is no hash: verb - navigation must be eval:location.hash='...'.
+The first r200 run used an invented --steps flag and silently shot an error page;
+the corrected runs are the evidence above.

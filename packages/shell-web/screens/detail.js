@@ -17,12 +17,7 @@ import { feature } from '../../sdk/features.js';
 import { DETAIL_FALLBACK_LINE, DETAIL_MISS_LINE } from '../hub-source.js';
 import { icon } from '../icons.js';
 import { isMyList, toggleMyList } from '../mylist.js';
-
-function fmtDuration(min) {
-  const h = Math.floor(min / 60);
-  const m = Math.round(min % 60);
-  return h ? `${h}h ${m}m` : `${m}m`;
-}
+import { makeCard, fmtDuration } from '../card-factory.js';
 
 function factRow(key, val) {
   const row = document.createElement('div');
@@ -384,17 +379,9 @@ export async function renderDetail(ctx, params) {
     like.className = 'sc-detail__like';
     like.heading = 'More like this';
     for (const it of likeItems) {
-      const card = document.createElement('sc-card');
-      card.dataset.id = it.id;
-      card.posterSpec = it.posterSpec;
-      /* Sheet 03 line 352: w-32 aspect-2/3 - the portrait poster slot, same
-         contract as home.js makeCard's poster branch. */
-      card.dataset.shape = 'poster';
-      if (it.poster) card.art = it.poster;
-      else if (it.backdrop) card.art = it.backdrop;
-      card.artFallback = it.posterFallback || it.backdropFallback || null;
-      if (typeof it.match === 'number') card.match = it.match;
-      like.track.append(card);
+      /* Sheet 03 line 352: w-32 aspect-2/3 - the portrait poster slot. One
+         owner since r200: card-factory.js builds the whole wiring. */
+      like.track.append(makeCard(it, { shape: 'poster' }));
     }
     main.append(like);
   }
