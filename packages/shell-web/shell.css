@@ -4357,3 +4357,412 @@ sc-rail:focus-within { --sc-row-hot: 1; }
   font-size: var(--t-meta);
   color: var(--ink3);
 }
+
+/* ==========================================================================
+   r224: the addon community screen (design export 51b20d21, recovered from
+   C:\Users\dev\Downloads). Palette values below are the export's own hexes
+   where it printed them (tile gradients, lime tally, purple badge), adapted
+   to this shell's tokens for surfaces. Layout note: the export parked filters
+   in a fixed sidebar; this shell turns them into chips above the grid.
+   ========================================================================== */
+.sc-addons {
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+  padding-bottom: 48px;
+}
+.sc-addons__title-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+.sc-addons__title-row h1 {
+  margin: 0;
+  font-size: 24px;
+  letter-spacing: 0.4px;
+}
+.sc-addons__badge {
+  background: rgba(123, 91, 245, 0.2);
+  color: #9d8dff;
+  border-radius: 999px;
+  padding: 4px 10px;
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+}
+.sc-addons__note {
+  margin: 6px 0 0;
+  font-size: 13px;
+  color: rgba(255, 255, 255, 0.45);
+}
+.sc-addons__tools {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+.sc-addons__chips {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.sc-addon-chip {
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  color: rgba(255, 255, 255, 0.65);
+  border-radius: 999px;
+  padding: 7px 14px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+.sc-addon-chip__count {
+  margin-left: 6px;
+  opacity: 0.6;
+  font-variant-numeric: tabular-nums;
+}
+.sc-addon-chip--on {
+  color: #ffffff;
+  background: rgba(123, 91, 245, 0.22);
+  border-color: rgba(123, 91, 245, 0.55);
+}
+.sc-addons__search {
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 999px;
+  padding: 10px 18px;
+  color: #ffffff;
+  width: 280px;
+  max-width: 100%;
+  font: inherit;
+}
+.sc-addons__search::placeholder {
+  color: rgba(255, 255, 255, 0.35);
+}
+.sc-addons__search:focus-visible {
+  outline: 2px solid #7b5bf5;
+  outline-offset: 2px;
+}
+
+/* Hero banner: the export hung an unsplash photo behind a scrim; offline
+   culture paints the brand gradient instead and lets the addon glyph ride as
+   the watermark. Same silhouette: rounded-3xl slab, copy left, actions under. */
+.sc-addons__hero {
+  position: relative;
+  overflow: hidden;
+  border-radius: 24px;
+  min-height: 236px;
+  padding: 32px;
+  display: flex;
+  align-items: flex-end;
+  background:
+    linear-gradient(90deg, var(--bg) 0%, rgba(13, 11, 32, 0.72) 46%, rgba(13, 11, 32, 0.22) 100%),
+    var(--grad-brand);
+}
+.sc-addons__hero-art {
+  position: absolute;
+  right: -24px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: #ffffff;
+  opacity: 0.16;
+  pointer-events: none;
+}
+.sc-addons__hero-art svg {
+  width: 240px;
+  height: 240px;
+}
+.sc-addons__hero-body {
+  position: relative;
+  max-width: 560px;
+}
+.sc-addons__eyebrow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+  color: #a78bfa;
+}
+.sc-addons__hero-name {
+  margin: 8px 0 6px;
+  font-size: 28px;
+  letter-spacing: 0.4px;
+}
+.sc-addons__hero-desc {
+  margin: 0 0 18px;
+  font-size: 14px;
+  line-height: 1.5;
+  color: rgba(255, 255, 255, 0.6);
+  max-width: 52ch;
+}
+.sc-addons__hero-actions {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.sc-addon-hero-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  border: 1px solid transparent;
+  border-radius: 12px;
+  padding: 10px 20px;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: filter 0.15s ease, background 0.15s ease;
+}
+.sc-addon-hero-btn--grad {
+  background: var(--grad-brand);
+  color: #ffffff;
+  box-shadow: 0 10px 30px -10px rgba(123, 91, 245, 0.45);
+}
+.sc-addon-hero-btn--glass {
+  background: rgba(255, 255, 255, 0.06);
+  border-color: rgba(255, 255, 255, 0.14);
+  color: rgba(255, 255, 255, 0.85);
+}
+
+.sc-addons__section {
+  margin: 6px 0 0;
+  font-size: 18px;
+  letter-spacing: 0.4px;
+}
+.sc-addons__grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 24px;
+}
+
+/* Card anatomy follows the export: art tile left, install tally right, copy
+   body, then a hairline footer carrying version and the single action. */
+.sc-addon-card {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  background: var(--surface);
+  border: 1px solid rgba(255, 255, 255, 0.05);
+  border-radius: 16px;
+  padding: 24px;
+  cursor: pointer;
+  transition: border-color 0.18s ease, transform 0.18s ease, box-shadow 0.18s ease;
+}
+.sc-addon-card:focus-visible {
+  outline: 2px solid #7b5bf5;
+  outline-offset: 2px;
+}
+.sc-addon-card__top {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+}
+.sc-addon-card__art {
+  width: 64px;
+  height: 64px;
+  border-radius: 16px;
+  display: grid;
+  place-items: center;
+  color: #ffffff;
+  flex: none;
+}
+.sc-addon-card__art svg {
+  width: 30px;
+  height: 30px;
+}
+/* Tile gradients: the export's tailwind pairs converted to 135deg stops. */
+.sc-addon-card__art--brand { background: linear-gradient(135deg, #1155d9, #7b5bf5); }
+.sc-addon-card__art--violet { background: linear-gradient(135deg, #8b5cf6, #6d28d9); }
+.sc-addon-card__art--slate { background: linear-gradient(135deg, #4b5563, #1f2937); }
+.sc-addon-card__art--cyan { background: linear-gradient(135deg, #22d3ee, #0e7490); }
+.sc-addon-card__art--steel { background: linear-gradient(135deg, #94a3b8, #475569); }
+.sc-addon-card__art--rose { background: linear-gradient(135deg, #fb7185, #be123c); }
+.sc-addon-card__art--ember { background: linear-gradient(135deg, #fb923c, #ef4444); }
+.sc-addon-card__art--azure { background: linear-gradient(135deg, #3b82f6, #4f46e5); }
+.sc-addon-card__art--jade { background: linear-gradient(135deg, #34d399, #0d9488); }
+.sc-addon-card__art--orchid { background: linear-gradient(135deg, #a855f7, #ec4899); }
+.sc-addon-card__art--amber { background: linear-gradient(135deg, #fbbf24, #ea580c); }
+.sc-addon-card__stats {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+}
+.sc-addon-card__stats-label {
+  font-size: 10px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+  color: rgba(255, 255, 255, 0.3);
+}
+.sc-addon-card__installs {
+  font-size: 15px;
+  font-weight: 700;
+  color: rgba(255, 255, 255, 0.6);
+}
+/* The export's colour rule: a million-or-more installs earns the lime, the
+   rest stay dim white. Derived here once, applied by the screen. */
+.sc-addon-card__installs--hot {
+  color: #6dbb00;
+}
+.sc-addon-card__body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.sc-addon-card__name {
+  margin: 0;
+  font-size: 16px;
+  letter-spacing: 0.4px;
+}
+.sc-addon-card__desc {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: rgba(255, 255, 255, 0.4);
+}
+.sc-addon-card__foot {
+  margin-top: auto;
+  padding-top: 16px;
+  border-top: 1px solid rgba(255, 255, 255, 0.05);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.sc-addon-card__version {
+  font-size: 10px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+  color: rgba(255, 255, 255, 0.25);
+}
+.sc-addon-card__state {
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+  color: #fbbf24;
+}
+.sc-addon-card__btn {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid transparent;
+  border-radius: 12px;
+  padding: 8px 18px;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: filter 0.15s ease, background 0.15s ease;
+}
+.sc-addon-card__btn--solid {
+  background: #7b5bf5;
+  color: #ffffff;
+}
+.sc-addon-card__btn--ghost {
+  background: rgba(255, 255, 255, 0.05);
+  border-color: rgba(255, 255, 255, 0.12);
+  color: rgba(255, 255, 255, 0.65);
+}
+.sc-addon-card__btn--ghost svg {
+  color: #6dbb00;
+}
+.sc-addons__empty-clear {
+  margin-top: 8px;
+}
+
+/* Detail modal body: facts as quiet rows, the action rides at the bottom. */
+.sc-addon-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.sc-addon-detail__desc {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.55;
+  color: rgba(255, 255, 255, 0.75);
+}
+.sc-addon-detail__row {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+  padding-top: 8px;
+  font-size: 13px;
+}
+.sc-addon-detail__row span {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+  color: rgba(255, 255, 255, 0.35);
+}
+.sc-addon-detail__hint {
+  margin: 0;
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.4);
+}
+.sc-addon-detail .sc-addon-card__btn {
+  align-self: flex-start;
+}
+
+@media (hover: hover) {
+  .sc-addon-card:hover {
+    border-color: rgba(123, 91, 245, 0.65);
+    transform: translateY(-4px);
+    box-shadow: 0 10px 30px -10px rgba(123, 91, 245, 0.3);
+  }
+  .sc-addon-hero-btn--grad:hover,
+  .sc-addon-card__btn--solid:hover {
+    filter: brightness(1.1);
+  }
+  .sc-addon-hero-btn--glass:hover,
+  .sc-addon-card__btn--ghost:hover {
+    background: rgba(255, 255, 255, 0.1);
+  }
+  .sc-addon-chip:hover {
+    border-color: rgba(255, 255, 255, 0.2);
+    color: #ffffff;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sc-addon-card {
+    transition: none;
+  }
+  .sc-addon-card:hover {
+    transform: none;
+  }
+}
+@media (max-width: 760px) {
+  .sc-addons__title-row h1 {
+    font-size: 20px;
+  }
+  .sc-addons__tools {
+    flex-direction: column-reverse;
+    align-items: stretch;
+  }
+  .sc-addons__search {
+    width: 100%;
+  }
+  .sc-addons__hero {
+    padding: 20px;
+    min-height: 200px;
+  }
+  .sc-addons__hero-name {
+    font-size: 22px;
+  }
+  .sc-addons__hero-art svg {
+    width: 160px;
+    height: 160px;
+  }
+}

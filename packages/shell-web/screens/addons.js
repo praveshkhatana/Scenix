@@ -1,0 +1,443 @@
+/* ==========================================================================
+   packages/shell-web/screens/addons.js - the addon community screen.
+
+   Recovered 22 Dec 2026 from design export 51b20d21 ("Addon Community"):
+   header with an Official & Verified badge, a featured hero banner, a
+   Recommended-for-you grid of install/remove cards, plus a working search
+   field and filter chips the export only drew static. Deviations from the
+   export, each on purpose:
+
+   - The export parked filters in a fixed sidebar. This shell has no sidebar
+     room, so All Addons / Movies / Series / Channels / Utility live as chips
+     above the grid, and an Installed chip swaps the grid to the installed
+     shelf instead. Counts are real fixture counts, never the export's
+     painted numbers.
+   - The hero photo is an unsplash URL. Offline culture wins: the banner
+     paints the brand gradient under a surface scrim with the addon glyph as
+     a watermark.
+   - Card copy says Scenix where the export said Stremio; this shell IS the
+     product. The export's "worlds largest" typo ships corrected.
+   - The carousel caret pair beside the section title is omitted: every card
+     is already on the page, so arrows would promise a scroll that cannot
+     happen.
+
+   Data owner: createAddonAdmin in core/mock-source.js owns every fact - the
+   rows, the directory projection, the install/remove semantics. This screen
+   renders those facts and mutates through the admin port only. It derives
+   nothing of its own beyond formatting (the install tally) and presentation
+   (art keys that map to CSS gradients, glyphs that map to icons.js).
+   ========================================================================== */
+import { icon } from '../icons.js';
+
+/** Install tally, formatted the way the export prints it: millions carry a
+    lime "+" suffix, thousands round to K, uncounted rows hide the stat. */
+function fmtInstalls(n) {
+  if (typeof n !== 'number') return null;
+  if (n >= 1e6) {
+    const m = Math.round((n / 1e6) * 10) / 10;
+    return { text: `${m % 1 === 0 ? m.toFixed(0) : m.toFixed(1)}M+`, hot: true };
+  }
+  if (n >= 1e3) return { text: `${Math.round(n / 1e3)}K`, hot: false };
+  return { text: String(n), hot: false };
+}
+
+export async function renderAddons(ctx) {
+  const root = document.createElement('div');
+  root.className = 'sc-addons';
+
+  const KINDS = ['Movies', 'Series', 'Channels', 'Utility'];
+  const state = { q: '', chip: 'all' }; // chip: all | kind:<K> | installed
+  const actionButtons = new Set(); // live card/hero buttons mirroring one row's state
+  let modalAction = null; // the detail modal's own button, synced alongside
+  let snap = { entries: [], installed: [], featured: null, gateOff: false };
+
+  /* ---- header: mark, title, verified badge, honest note ---- */
+  const head = document.createElement('header');
+  head.className = 'sc-addons__head';
+  const titleRow = document.createElement('div');
+  titleRow.className = 'sc-addons__title-row';
+  const brand = document.createElement('sc-brand'); // one owner of the mark, like every sibling screen
+  const h1 = document.createElement('h1');
+  h1.textContent = 'Addon Community';
+  const badge = document.createElement('span');
+  badge.className = 'sc-addons__badge';
+  badge.textContent = 'Official & Verified';
+  titleRow.append(brand, h1, badge);
+  const note = document.createElement('p');
+  note.className = 'sc-addons__note';
+  head.append(titleRow, note);
+
+  /* ---- tools: filter chips left, search right ---- */
+  const tools = document.createElement('div');
+  tools.className = 'sc-addons__tools';
+  const chips = document.createElement('div');
+  chips.className = 'sc-addons__chips';
+  chips.setAttribute('role', 'group');
+  chips.setAttribute('aria-label', 'Filter addons');
+  const searchInput = document.createElement('input');
+  searchInput.type = 'search';
+  searchInput.className = 'sc-addons__search';
+  searchInput.placeholder = 'Search addons...';
+  searchInput.setAttribute('aria-label', 'Search addons by name or description');
+  tools.append(chips, searchInput);
+
+  /* ---- hero banner: the featured community row, export sheet 51b20d21 ---- */
+  const hero = document.createElement('section');
+  hero.className = 'sc-addons__hero';
+  hero.hidden = true;
+  const heroWatermark = document.createElement('div');
+  heroWatermark.className = 'sc-addons__hero-art';
+  heroWatermark.setAttribute('aria-hidden', 'true');
+  const heroBody = document.createElement('div');
+  heroBody.className = 'sc-addons__hero-body';
+  const eyebrow = document.createElement('p');
+  eyebrow.className = 'sc-addons__eyebrow';
+  eyebrow.append(icon('sparkle', 14), document.createTextNode(' Featured Community Addon'));
+  const heroName = document.createElement('h2');
+  heroName.className = 'sc-addons__hero-name';
+  const heroDesc = document.createElement('p');
+  heroDesc.className = 'sc-addons__hero-desc';
+  const heroActions = document.createElement('div');
+  heroActions.className = 'sc-addons__hero-actions';
+  heroBody.append(eyebrow, heroName, heroDesc, heroActions);
+  hero.append(heroWatermark, heroBody);
+
+  /* ---- recommended section + grid ---- */
+  const sectionTitle = document.createElement('h2');
+  sectionTitle.className = 'sc-addons__section';
+  sectionTitle.textContent = 'Recommended for you';
+  const grid = document.createElement('div');
+  grid.className = 'sc-addons__grid';
+
+  const empty = document.createElement('div');
+  empty.className = 'sc-empty sc-addons__empty';
+  empty.hidden = true;
+  const emptyTitle = document.createElement('p');
+  emptyTitle.className = 'sc-empty__title';
+  const emptyNote = document.createElement('p');
+  emptyNote.className = 'sc-empty__note';
+  const emptyClear = document.createElement('button');
+  emptyClear.type = 'button';
+  emptyClear.className = 'sc-button sc-button--line sc-addons__empty-clear';
+  emptyClear.textContent = 'Clear search';
+  empty.append(emptyTitle, emptyNote, emptyClear);
+  emptyClear.addEventListener('click', () => {
+    state.q = '';
+    searchInput.value = '';
+    paint();
+    searchInput.focus();
+  });
+
+  const modal = document.createElement('sc-modal'); // focus trap and Esc already exist in the kit
+  root.append(head, tools, hero, sectionTitle, grid, empty, modal);
+
+  /* ---- data snapshot: always straight from the admin port ---- */
+  function refreshSnapshot() {
+    const dir = ctx.addonAdmin.communityDirectory();
+    note.textContent = dir.note;
+    const entries = dir.entries;
+    snap = {
+      entries,
+      installed: ctx.addonAdmin.listAddons(),
+      featured: entries.find((r) => r.featured) || null,
+      gateOff: entries.length === 0 && /off/i.test(dir.note),
+    };
+  }
+
+  function findRow(id) {
+    return [...snap.entries, ...snap.installed].find((r) => r.id === id) || null;
+  }
+
+  /* ---- action buttons: one fact, three looks (card, hero, modal) ---- */
+  function setCardAction(btn, row) {
+    btn.replaceChildren();
+    btn.classList.remove('sc-addon-card__btn--solid', 'sc-addon-card__btn--ghost');
+    if (row.installed) {
+      btn.classList.add('sc-addon-card__btn--ghost');
+      btn.append(icon('check', 14), document.createTextNode(' Installed'));
+      btn.setAttribute('aria-label', `Remove ${row.name}`);
+      btn.title = `Remove ${row.name}`;
+    } else {
+      btn.classList.add('sc-addon-card__btn--solid');
+      btn.append(icon('plus', 14), document.createTextNode(' Install'));
+      btn.setAttribute('aria-label', `Install ${row.name}`);
+      btn.title = `Install ${row.name}`;
+    }
+  }
+
+  function setHeroAction(btn, row) {
+    btn.replaceChildren();
+    btn.classList.toggle('sc-addon-hero-btn--grad', !row.installed);
+    btn.classList.toggle('sc-addon-hero-btn--glass', row.installed);
+    if (row.installed) {
+      btn.append(icon('check', 15), document.createTextNode(' Remove'));
+      btn.setAttribute('aria-label', `Remove ${row.name}`);
+    } else {
+      btn.append(icon('plus', 15), document.createTextNode(' Install Addon'));
+      btn.setAttribute('aria-label', `Install ${row.name}`);
+    }
+  }
+
+  function syncActions() {
+    for (const btn of actionButtons) {
+      const row = findRow(btn.dataset.addonId);
+      if (!row) continue;
+      if (btn.classList.contains('sc-addon-hero-btn')) setHeroAction(btn, row);
+      else setCardAction(btn, row);
+    }
+    if (modalAction) {
+      const row = findRow(modalAction.dataset.addonId);
+      if (row) setCardAction(modalAction, row);
+    }
+  }
+
+  function toggleAddon(row) {
+    const res = row.installed
+      ? ctx.addonAdmin.removeAddon(row.id)
+      : ctx.addonAdmin.installCommunity(row.id);
+    if (!res.ok) {
+      const gated = res.error === 'community-disabled';
+      ctx.toast(
+        gated ? 'Gate is closed' : 'Change refused',
+        gated
+          ? 'Community Addons are off - turn them back on in Settings, General.'
+          : `${row.name} could not be changed just now (${res.error}).`,
+        'warn',
+      );
+      return;
+    }
+    refreshSnapshot();
+    paint();
+    syncActions();
+    ctx.toast(
+      row.installed ? `${row.name} removed` : `${row.name} installed`,
+      row.installed
+        ? 'The shelf keeps its last answer until the next refresh.'
+        : 'Its listings join the home shelf on the next refresh.',
+      'neutral',
+    );
+  }
+
+  function makeActionButton(row) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'sc-addon-card__btn';
+    btn.dataset.addonId = row.id;
+    actionButtons.add(btn);
+    setCardAction(btn, row);
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      toggleAddon(findRow(row.id) || row);
+    });
+    return btn;
+  }
+
+  /* ---- one card, export sheet 51b20d21 anatomy ---- */
+  function makeCard(row) {
+    const card = document.createElement('article');
+    card.className = 'sc-addon-card';
+    card.dataset.id = row.id;
+
+    const top = document.createElement('div');
+    top.className = 'sc-addon-card__top';
+    const art = document.createElement('div');
+    art.className = `sc-addon-card__art sc-addon-card__art--${row.art || 'slate'}`;
+    art.setAttribute('aria-hidden', 'true');
+    art.append(icon(row.glyph || 'dots'));
+    top.append(art);
+
+    const stat = fmtInstalls(row.installs);
+    if (stat) {
+      const stats = document.createElement('div');
+      stats.className = 'sc-addon-card__stats';
+      const label = document.createElement('span');
+      label.className = 'sc-addon-card__stats-label';
+      label.textContent = 'Installs';
+      const value = document.createElement('b');
+      value.className = stat.hot ? 'sc-addon-card__installs sc-addon-card__installs--hot' : 'sc-addon-card__installs';
+      value.textContent = stat.text;
+      stats.append(label, value);
+      top.append(stats);
+    }
+
+    const body = document.createElement('div');
+    body.className = 'sc-addon-card__body';
+    const name = document.createElement('h3');
+    name.className = 'sc-addon-card__name';
+    name.textContent = row.name;
+    const desc = document.createElement('p');
+    desc.className = 'sc-addon-card__desc';
+    desc.textContent = row.description;
+    body.append(name, desc);
+
+    const foot = document.createElement('div');
+    foot.className = 'sc-addon-card__foot';
+    const version = document.createElement('span');
+    version.className = 'sc-addon-card__version';
+    version.textContent = row.version ? `Version ${row.version}` : 'Version unlisted';
+    foot.append(version);
+    if (row.state === 'dead') {
+      const quiet = document.createElement('span');
+      quiet.className = 'sc-addon-card__state';
+      quiet.textContent = 'Quiet';
+      quiet.title = 'Installed, but it has not answered recently.';
+      foot.append(quiet);
+    }
+    foot.append(makeActionButton(row));
+
+    card.append(top, body, foot);
+    card.addEventListener('click', () => openDetail(row.id));
+    return card;
+  }
+
+  /* ---- details modal ---- */
+  function openDetail(id) {
+    const row = findRow(id);
+    if (!row) return;
+    const wrap = document.createElement('div');
+    wrap.className = 'sc-addon-detail';
+    const desc = document.createElement('p');
+    desc.className = 'sc-addon-detail__desc';
+    desc.textContent = row.description;
+    wrap.append(desc);
+
+    const stat = fmtInstalls(row.installs);
+    const facts = [
+      ['Version', row.version || 'unlisted'],
+      ['Installs', stat ? stat.text : 'not counted'],
+      ['Kind', row.kind || 'Other'],
+      ['State', row.state || 'unknown'],
+    ];
+    for (const [k, v] of facts) {
+      const line = document.createElement('div');
+      line.className = 'sc-addon-detail__row';
+      const key = document.createElement('span');
+      key.textContent = k;
+      const val = document.createElement('b');
+      val.textContent = v;
+      line.append(key, val);
+      wrap.append(line);
+    }
+
+    const hint = document.createElement('p');
+    hint.className = 'sc-addon-detail__hint';
+    hint.textContent = 'Directory descriptor only - no live index is claimed behind this card.';
+    const action = makeActionButton(row);
+    modalAction = action;
+    wrap.append(hint, action);
+    modal.open({ title: row.name, body: wrap });
+  }
+
+  /* ---- chips: real counts, one active at a time ---- */
+  function buildChips() {
+    chips.replaceChildren();
+    const defs = [{ key: 'all', label: 'All addons', count: snap.entries.length }];
+    for (const k of KINDS) {
+      defs.push({ key: `kind:${k}`, label: k, count: snap.entries.filter((r) => r.kind === k).length });
+    }
+    defs.push({ key: 'installed', label: 'Installed', count: snap.installed.length });
+    for (const def of defs) {
+      const chip = document.createElement('button');
+      chip.type = 'button';
+      chip.className = 'sc-addon-chip';
+      chip.setAttribute('aria-pressed', String(state.chip === def.key));
+      if (state.chip === def.key) chip.classList.add('sc-addon-chip--on');
+      const count = document.createElement('span');
+      count.className = 'sc-addon-chip__count';
+      count.textContent = String(def.count);
+      chip.append(document.createTextNode(`${def.label} `), count);
+      chip.addEventListener('click', () => {
+        state.chip = def.key;
+        paint();
+      });
+      chips.append(chip);
+    }
+  }
+
+  /* ---- the one paint pass: everything derived lives here ---- */
+  function visibleRows() {
+    let rows;
+    if (state.chip === 'installed') rows = snap.installed;
+    else if (state.chip.startsWith('kind:')) {
+      const k = state.chip.slice(5);
+      rows = snap.entries.filter((r) => r.kind === k);
+    } else {
+      rows = snap.entries;
+    }
+    const q = state.q.trim().toLowerCase();
+    if (q) rows = rows.filter((r) => `${r.name} ${r.description}`.toLowerCase().includes(q));
+    return rows;
+  }
+
+  function paint() {
+    refreshSnapshot();
+    buildChips();
+    actionButtons.clear(); // card and hero buttons are rebuilt below; the modal keeps its own
+
+    /* Hero belongs to unfiltered browsing only; a search or a chip swap hides it. */
+    const filtered = state.q.trim() !== '' || state.chip !== 'all';
+    const feat = snap.featured;
+    if (feat && !filtered && !snap.gateOff) {
+      hero.hidden = false;
+      heroWatermark.replaceChildren(icon(feat.glyph || 'film'));
+      const shortVer = (feat.version || '').split('.').slice(0, 2).join('.');
+      heroName.textContent = shortVer ? `${feat.name} v${shortVer}` : feat.name;
+      heroDesc.textContent = feat.description;
+      heroActions.replaceChildren();
+      const primary = document.createElement('button');
+      primary.type = 'button';
+      primary.className = 'sc-addon-hero-btn sc-addon-hero-btn--grad';
+      primary.dataset.addonId = feat.id;
+      actionButtons.add(primary);
+      setHeroAction(primary, feat);
+      primary.addEventListener('click', () => toggleAddon(findRow(feat.id) || feat));
+      const details = document.createElement('button');
+      details.type = 'button';
+      details.className = 'sc-addon-hero-btn sc-addon-hero-btn--glass';
+      details.textContent = 'View Details';
+      details.addEventListener('click', () => openDetail(feat.id));
+      heroActions.append(primary, details);
+    } else {
+      hero.hidden = true;
+    }
+
+    let rows = visibleRows();
+    /* The hero already carries the featured row; repeating it in the grid
+       directly below would sell one addon twice on one screen. Filtered views
+       keep it, because filtering hides the hero. */
+    if (!hero.hidden && feat) rows = rows.filter((r) => r.id !== feat.id);
+    grid.replaceChildren(...rows.map(makeCard));
+
+    if (snap.gateOff) {
+      sectionTitle.hidden = true;
+      grid.hidden = true;
+      empty.hidden = false;
+      emptyTitle.textContent = 'The directory stayed quiet';
+      emptyNote.textContent = note.textContent;
+      emptyClear.hidden = true;
+    } else if (rows.length === 0 && hero.hidden) {
+      sectionTitle.hidden = false;
+      grid.hidden = true;
+      empty.hidden = false;
+      const q = state.q.trim();
+      emptyTitle.textContent = q ? 'Nothing matches that search' : 'No addons in this view';
+      emptyNote.textContent = q
+        ? `No addon in the directory answers "${q}". Try another word, or clear the search.`
+        : 'This filter holds no addons right now.';
+      emptyClear.hidden = q === '';
+    } else {
+      sectionTitle.hidden = false;
+      grid.hidden = false;
+      empty.hidden = true;
+    }
+  }
+
+  searchInput.addEventListener('input', () => {
+    state.q = searchInput.value;
+    paint();
+  });
+
+  refreshSnapshot();
+  paint();
+  return root;
+}

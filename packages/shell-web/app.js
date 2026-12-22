@@ -29,6 +29,7 @@ import { renderMyList } from './screens/mylist.js';
 import { renderGames } from './screens/games.js';
 import { renderGallery } from './screens/gallery.js';
 import { renderParty } from './screens/party.js';
+import { renderAddons } from './screens/addons.js';
 import { icon } from './icons.js';
 
 /* The five theme packs, in settings order. scenix-scene is the default per the
@@ -126,6 +127,9 @@ function parseHash() {
   if (name === 'games') return { name: 'games', params: {} };
   if (name === 'gallery') return { name: 'gallery', params: {} };
   if (name === 'party') return { name: 'party', params: {} };
+  /* r224: the addon community screen recovered from design export 51b20d21;
+     its fixtures live in core/mock-source.js and the card grid in screens/. */
+  if (name === 'addons') return { name: 'addons', params: {} };
   return { name: 'home', params: {} };
 }
 
@@ -211,10 +215,27 @@ function buildNav(ctx) {
   mylistIcon.setAttribute('class', 'sc-nav__link-icon');
   mylist.append(mylistIcon, mylistLabel);
 
-  /* Sheet screen 02 line 175: the left cluster is brand plus three links and
+  /* r224: Addons joins the row between Browse and My list - the design export
+     treats the community screen as a primary destination, so it earns nav
+     furniture on every tier instead of hiding behind Settings. */
+  const addons = document.createElement('a');
+  addons.className = 'sc-nav__link sc-nav__link--auto';
+  addons.href = '#/addons';
+  addons.setAttribute('aria-label', 'Addons');
+  addons.title = 'Addons';
+  const addonsLabel = document.createElement('span');
+  addonsLabel.className = 'sc-nav__link-label';
+  addonsLabel.textContent = 'Addons';
+  const addonsIcon = icon('puzzle');
+  // SVG elements expose className as a read-only SVGAnimatedString; the class
+  // list is the one writable surface.
+  addonsIcon.setAttribute('class', 'sc-nav__link-icon');
+  addons.append(addonsIcon, addonsLabel);
+
+  /* Sheet screen 02 line 175: the left cluster is brand plus the link row and
      nothing else - search lives once, as the bare glyph in the right cluster.
      The old duplicate search-row anchor retired in r165. */
-  pill.append(home, browse, mylist);
+  pill.append(home, browse, addons, mylist);
 
   /* Sheet screen 02 line 186: the right cluster is exactly three things -
      search, gear, avatar - and the hub badge retired with the bell in r165
@@ -278,8 +299,10 @@ function buildNav(ctx) {
 }
 
 /* Sheet mobile showcase lines 569-586: the handheld tier closes its page with
-   a bottom bar - four stops, icon over a 10px label, Home lit while home owns
-   the screen. The desktop shelf never shows it; the bar is phone furniture. */
+   a bottom bar - stops carry an icon over a 10px label, Home lit while home
+   owns the screen. r224 added the fifth stop (Addons) when the community
+   screen joined the primary routes. The desktop shelf never shows it; the bar
+   is phone furniture. */
 function buildTabbar(ctx) {
   const bar = document.createElement('nav');
   bar.className = 'sc-tabbar';
@@ -287,6 +310,7 @@ function buildTabbar(ctx) {
   const stops = [
     { route: 'home', href: '#/home', label: 'Home', glyph: 'home' },
     { route: 'search', href: '#/search', label: 'Search', glyph: 'search' },
+    { route: 'addons', href: '#/addons', label: 'Addons', glyph: 'puzzle' },
     { route: 'mylist', href: '#/mylist', label: 'Library', glyph: 'bookmark' },
     { route: 'settings', href: '#/settings', label: 'Settings', glyph: 'gear' },
   ];
@@ -396,6 +420,7 @@ async function boot() {
       games: renderGames,
       gallery: renderGallery,
       party: renderParty,
+      addons: renderAddons,
     },
     navigate(hash) {
       if (window.location.hash === hash) renderRoute();
@@ -443,6 +468,7 @@ function buildFooter(ctx) {
   links.append(
     go('Home', '#/home'),
     go('Browse', '#/browse'),
+    go('Addons', '#/addons'),
     go('My list', '#/mylist'),
     go('Settings', '#/settings'),
   );
@@ -537,7 +563,7 @@ const root = document.getElementById('sc-root');
     /* Sheet mobile showcase lines 569-586: the tab bar lights the stop that
        owns the screen and steps aside where immersion rules - the player and
        the sign-in wall carry no bottom furniture. */
-    const activeStop = { home: 'home', search: 'search', mylist: 'mylist', settings: 'settings' }[route.name] || '';
+    const activeStop = { home: 'home', search: 'search', addons: 'addons', mylist: 'mylist', settings: 'settings' }[route.name] || '';
     for (const item of tabbar.querySelectorAll('.sc-tabbar__item')) {
       if (item.dataset.route === activeStop) item.setAttribute('aria-current', 'page');
       else item.removeAttribute('aria-current');

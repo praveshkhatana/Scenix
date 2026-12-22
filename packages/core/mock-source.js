@@ -343,12 +343,18 @@ const ADDON_FIXTURES = [
     state: 'ready', lastAnswerSecAgo: 45, promoted: false,
     description: 'Vetted registry entry - the hub-reviewed catalog source.',
     config: [], savedConfig: {},
+    /* r224 shelf-descriptor fields, owned here with the row itself: version
+       string, install tally as a number (null when this fixture claims no
+       count), filter kind, tile art key and icon glyph for the community
+       screen (design export 51b20d21). */
+    version: '0.9.7', installs: null, kind: 'Movies', art: 'violet', glyph: 'film',
   },
   {
     id: 'a-local', name: 'Household Local Files', vetted: true, installed: true, enabled: true,
     state: 'ready', lastAnswerSecAgo: 3, promoted: false,
     description: 'Vetted registry entry - the local file source on this hub.',
     config: [], savedConfig: {},
+    version: '1.1.0', installs: 92000, kind: 'Utility', art: 'slate', glyph: 'bookmark',
   },
   {
     id: 'a-mock', name: 'Mock Source Addon', vetted: false, installed: true, enabled: true,
@@ -356,18 +362,69 @@ const ADDON_FIXTURES = [
     description: "The shell's own stand-in addon - carries the four-field config form.",
     config: ADDON_MANIFEST.config,
     savedConfig: { apiBase: 'http://127.0.0.1:8902/mock', maxResults: 24, sortMode: 'match' },
+    version: '1.0.0', installs: null, kind: 'Utility', art: 'cyan', glyph: 'puzzle',
   },
   {
     id: 'a-satellite', name: 'Old Satellite Mirror', vetted: false, installed: true, enabled: true,
     state: 'dead', lastAnswerSecAgo: 7200, promoted: false,
     description: 'Installed but quiet - the shelf says dead, not removed.',
     config: [], savedConfig: {},
+    version: '2.2.0', installs: 41000, kind: 'Channels', art: 'steel', glyph: 'dots',
   },
   {
     id: 'a-nightmarket', name: 'Night Market Streams', vetted: false, installed: false, enabled: false,
     state: 'ready', lastAnswerSecAgo: 300, promoted: false,
     description: 'A community-published source. It is not reviewed or endorsed by this hub.',
     config: [], savedConfig: {},
+    version: '0.4.1', installs: 67000, kind: 'Channels', art: 'rose', glyph: 'playCircle',
+  },
+  /* r224: the six community rows recovered from design export 51b20d21 ("Addon
+     Community"). Names, versions and install tallies follow the export; its
+     copy said Stremio and now says Scenix because this shell IS the product.
+     Torrentio carries the featured flag that drives the hero banner; Cinemeta
+     is vetted like the other first-party rows, so it lives on the installed
+     shelf rather than in the unreviewed directory. */
+  {
+    id: 'a-torrentio', name: 'Torrentio', vetted: false, installed: false, enabled: false,
+    state: 'ready', lastAnswerSecAgo: 300, promoted: false,
+    description: 'The most comprehensive streaming provider for community content. Integrates seamlessly with your existing library providers.',
+    config: [], savedConfig: {},
+    version: '2.4.0', installs: 3900000, kind: 'Movies', art: 'brand', glyph: 'film', featured: true,
+  },
+  {
+    id: 'a-cinemeta', name: 'Cinemeta', vetted: true, installed: true, enabled: true,
+    state: 'ready', lastAnswerSecAgo: 60, promoted: false,
+    description: 'Official movie and series metadata provider for the Scenix ecosystem.',
+    config: [], savedConfig: {},
+    version: '1.0.4', installs: 2400000, kind: 'Movies', art: 'ember', glyph: 'film',
+  },
+  {
+    id: 'a-opensubtitles', name: 'OpenSubtitles', vetted: false, installed: false, enabled: false,
+    state: 'ready', lastAnswerSecAgo: 300, promoted: false,
+    description: "The world's largest subtitle provider. Supports over 50 different languages.",
+    config: [], savedConfig: {},
+    version: '0.12.0', installs: 1800000, kind: 'Utility', art: 'azure', glyph: 'subtitles',
+  },
+  {
+    id: 'a-youtube-plus', name: 'YouTube Plus', vetted: false, installed: false, enabled: false,
+    state: 'ready', lastAnswerSecAgo: 300, promoted: false,
+    description: 'Watch your favorite YouTube creators directly inside the Scenix interface.',
+    config: [], savedConfig: {},
+    version: '3.1.2', installs: 840000, kind: 'Channels', art: 'jade', glyph: 'playCircle',
+  },
+  {
+    id: 'a-twitch-live', name: 'Twitch Live', vetted: false, installed: false, enabled: false,
+    state: 'ready', lastAnswerSecAgo: 300, promoted: false,
+    description: 'The best way to watch live gaming streams and esports tournaments.',
+    config: [], savedConfig: {},
+    version: '1.2.0', installs: 125000, kind: 'Channels', art: 'orchid', glyph: 'tv',
+  },
+  {
+    id: 'a-iptv-streams', name: 'IPTV Streams', vetted: false, installed: false, enabled: false,
+    state: 'ready', lastAnswerSecAgo: 300, promoted: false,
+    description: 'Access live TV channels from around the world using custom M3U playlists.',
+    config: [], savedConfig: {},
+    version: '2.0.1', installs: 342000, kind: 'Channels', art: 'amber', glyph: 'browse',
   },
 ];
 
@@ -527,7 +584,11 @@ export function createAddonAdmin(isCommunityOn = () => true) {
       return addonRows.filter((r) => r.installed).map(copy);
     },
 
-    /** Redacted descriptors only - never invent a directory that did not answer. */
+    /** Redacted descriptors only - never invent a directory that did not answer.
+        r224 widened the projection with the shelf-descriptor fields (version,
+        installs, kind, art, glyph, featured) so the addon community screen can
+        render cards without re-deriving facts; sources.js keeps reading the
+        same entries and simply ignores the added fields. */
     communityDirectory() {
       if (!isCommunityOn()) {
         return {
@@ -538,7 +599,15 @@ export function createAddonAdmin(isCommunityOn = () => true) {
       return {
         entries: addonRows
           .filter((r) => !r.vetted)
-          .map((r) => ({ id: r.id, name: r.name, description: r.description, installed: r.installed, state: r.state })),
+          .map((r) => ({
+            id: r.id, name: r.name, description: r.description, installed: r.installed, state: r.state,
+            version: r.version || null,
+            installs: typeof r.installs === 'number' ? r.installs : null,
+            kind: r.kind || 'Other',
+            art: r.art || 'slate',
+            glyph: r.glyph || 'dots',
+            featured: !!r.featured,
+          })),
         note: 'Mock community directory - descriptors only, no live index is claimed.',
       };
     },
