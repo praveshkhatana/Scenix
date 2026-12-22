@@ -879,4 +879,16 @@ Fixes:
 Verification after:
 
 - phone: four headings read 'Continue watching' / 'Trending now' / 'Top 10 today' / 'Recommended for you', all displayed; progress heights collapse to one value per rail (3.6px class, subpixel jitter aside). Plate scripts/r183-a-home-phone-post.png.
-- desktop: continue bars now 3.23-3.24px like every other rail (was pinned 2.59px).
+- desktop: continue bars now 3.23-3.24px like every other rail (was pinned 2.59px).### r184 - row-heading optical spacing: word breaks restored at the type owner
+
+Pixel sweep of the Top-10 shelf surfaced an optical defect that measurements alone missed and then explained: at row-title size and weight the house face keeps very tight space advances, so 'Top 10 today' rendered as one fused cluster ('Top10today') while sibling strings like the rail note kept visible gaps. In-page range widths proved the spaces were present with advance (~2.9px each at 16.8px) but optically invisible; an injected-word-spacing A/B (scripts/r184-b-desk-top10-zoom.png vs scripts/r184-c-desk-top10-ws2.png) showed +0.12em restores the word breaks cleanly.
+
+Fix: .sc-rail__title gains word-spacing: 0.12em in components.css - the selector already owns row-title tracking (the dxbi citation sits beside it), so the tuning lives with the other typographic decisions instead of a shell override. Em units make the rule tier-proof: desktop measured 2.0px added at 16.8px, phone computed 2.4px at 20px from the same single declaration.
+
+Suspicions closed by measurement this round (no code change):
+
+- Rank numerals: transparent fill is deliberate - white stroke plus dark halo (components.css r166 comment); legible over light and dark art in both tiers.
+- Card caption clipping: phone top10 titles measure clientHeight == scrollHeight == 17px at caption width 185px for all ten cards - the line-clamp never engages and nothing escapes; the apparent sliced 'The Last Projectionis' was an image-edge artifact of the downscaled plate.
+- Heading casing and resume-bar uniformity from r183 re-confirmed on the phone tier during this sweep.
+
+Verification plates after: scripts/r184-d-desk-top10-post.png (byte-identical sha to the winning A/B plate, proving the natural state now matches the tuned style) and scripts/r184-e-phone-top10-post.png ('Top 10 today' and 'Recommended for you' both read as spaced words).

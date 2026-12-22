@@ -407,6 +407,11 @@ sc-rail {
   font-weight: 700;
   color: var(--ink1);
   letter-spacing: -0.005em; /* dxbi.theme.css 456 */
+  /* r184: the house face keeps very tight space advances at row-title weight,
+     so 'Top 10 today' optically fused into one cluster. Measured A/B
+     (scripts/r184-b vs r184-c plates): +0.12em of word-spacing restores the
+     word breaks at every tier without disturbing the tracked letters. */
+  word-spacing: 0.12em;
 }
 .sc-rail__note {
   font-size: var(--t-meta);
