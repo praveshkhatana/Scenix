@@ -21,6 +21,8 @@
 import { normalizeConfig } from '../../sdk/addon-sdk.js';
 import { MODE_LINE_HUB, MODE_LINE_MOCK } from '../hub-source.js';
 import { icon } from '../icons.js';
+import lock from '../household-lock.js';
+import { openPinpad } from '../pinpad.js';
 
 /* Sheet 04 nav order and labels verbatim (L397-420). Glyphs come from icons.js,
    the sole shape owner; the sidebar draws them at 20 like the sheet's text-xl. */
@@ -291,6 +293,20 @@ export async function renderSettings(ctx) {
 
   /* ---- addons pane: the manifest form, never hardcoded ---- */
   const addonSec = paneHead(pane('addons'), 'Addons Settings');
+  /* r226 user ruling: the community directory has one front door and this is
+     it. The nav pills, tab bar and footer stopped pointing at #/addons; the
+     route still answers deep links through its own gate screen. The manifest
+     form below configures the transport - this row opens the shelf itself. */
+  const openDirBtn = document.createElement('sc-button');
+  openDirBtn.setAttribute('label', 'Open add-ons');
+  openDirBtn.addEventListener('sc-press', () => ctx.navigate('#/addons'));
+  addonSec.append(
+    sheetRow(
+      'Community directory',
+      'Browse and install community addons - the door the household PIN guards.',
+      openDirBtn,
+    ),
+  );
   const manifest = ctx.source.getAddonManifest();
   const current = ctx.addon.config || {};
   const fields = {};
@@ -391,6 +407,120 @@ export async function renderSettings(ctx) {
     ? `Current profile: ${ctx.profile.name}${ctx.profile.kids ? ' (kids)' : ''}. History belongs to a profile; switching clears the shelf.`
     : 'No profile selected - the gate will ask on Home.';
   acctSec.append(who);
+  /* r226: the household Settings PIN lives here - owner module
+     ../household-lock.js keeps digits, storage and the session flag; this row
+     only paints state and drives the three flows (set/change, prove-and-remove,
+     arm/disarm). v1 precedent: re-arming proves the stored PIN, disarming is
+     free, and one proof opens every guarded door until the next boot. Lock
+     edits commit immediately - they are device facts, not draft preferences,
+     so Save/Discard deliberately does not touch them. */
+  const pinRow = document.createElement('div');
+  pinRow.className = 'sc-set-row';
+  const pinCopy = document.createElement('div');
+  pinCopy.className = 'sc-set-row__copy';
+  const pinTitle = document.createElement('h3');
+  pinTitle.className = 'sc-set-row__title';
+  pinTitle.textContent = 'Household Settings PIN';
+  const pinSubP = document.createElement('p');
+  pinSubP.className = 'sc-set-row__sub';
+  pinCopy.append(pinTitle, pinSubP);
+  const pinCtrls = document.createElement('div');
+  pinCtrls.className = 'sc-settings__row';
+  const pinToggle = sheetToggle(lock.snapshot().enabled, async (v) => {
+    const st0 = lock.snapshot();
+    if (!v) {
+      lock.setEnabled(false);
+      ctx.toast('Settings PIN off', 'The household guard is disarmed - the PIN stays stored.', 'warn');
+      return;
+    }
+    if (st0.pin == null) {
+      const created = await openPinpad({
+        mode: 'set',
+        title: 'Choose a Settings PIN',
+        sub: 'Use 4 to 8 digits for the Settings PIN.',
+      });
+      if (created === false) {
+        pinToggle.sync(false);
+        return;
+      }
+      lock.setPin(created);
+      ctx.toast('Settings PIN on', 'Add-ons now open behind the household PIN.', 'match');
+      return;
+    }
+    const ok = await openPinpad({
+      mode: 'verify',
+      title: 'Prove the current PIN',
+      sub: 'Re-arming the lock asks the household PIN once more.',
+      check: (d) => d === st0.pin,
+    });
+    if (!ok) {
+      pinToggle.sync(false);
+      return;
+    }
+    lock.setEnabled(true);
+    ctx.toast('Settings PIN on', 'Add-ons are guarded again at the gate.', 'match');
+  });
+  const pinChange = document.createElement('sc-button');
+  pinChange.setAttribute('variant', 'line');
+  pinChange.addEventListener('sc-press', async () => {
+    const st0 = lock.snapshot();
+    if (st0.pin != null) {
+      const ok = await openPinpad({
+        mode: 'verify',
+        title: 'Current Settings PIN',
+        sub: 'Prove the household PIN before replacing it.',
+        check: (d) => d === st0.pin,
+      });
+      if (!ok) return;
+    }
+    const created = await openPinpad({
+      mode: 'set',
+      title: st0.pin == null ? 'Choose a Settings PIN' : 'New Settings PIN',
+      sub: 'Use 4 to 8 digits for the Settings PIN.',
+    });
+    if (created === false) return;
+    lock.setPin(created);
+    ctx.toast(
+      'Settings PIN saved',
+      st0.pin == null ? 'The household PIN now guards Add-ons behind Settings.' : 'The household PIN changed.',
+      'match',
+    );
+  });
+  const pinRemove = document.createElement('sc-button');
+  pinRemove.setAttribute('label', 'Remove');
+  pinRemove.setAttribute('variant', 'ghost');
+  pinRemove.addEventListener('sc-press', async () => {
+    const st0 = lock.snapshot();
+    const ok = await openPinpad({
+      mode: 'verify',
+      title: 'Confirm removal',
+      sub: 'Enter the household PIN to remove it entirely.',
+      check: (d) => d === st0.pin,
+    });
+    if (!ok) return;
+    lock.clearPin();
+    ctx.toast('Settings PIN removed', 'Add-ons open without proving anything again.', 'warn');
+  });
+  pinCtrls.append(pinChange, pinRemove, pinToggle.el);
+  pinRow.append(pinCopy, pinCtrls);
+  function paintPin() {
+    const st = lock.snapshot();
+    pinToggle.sync(st.enabled);
+    pinSubP.textContent =
+      st.pin == null
+        ? 'Off - Add-ons open without proving anything.'
+        : st.enabled
+          ? st.sessionUnlocked
+            ? 'On - unlocked for this session.'
+            : 'On - locked until proved at the gate.'
+          : 'Stored but disarmed - the gate stays open.';
+    pinChange.setAttribute('label', st.pin == null ? 'Set PIN' : 'Change PIN');
+    pinRemove.hidden = st.pin == null;
+  }
+  paintPin();
+  acctSec.append(pinRow);
+  const unLockSub = lock.onChange(() => paintPin());
+  root.__scCleanup = () => unLockSub();
   const switchBtn = document.createElement('sc-button');
   switchBtn.setAttribute('label', 'Switch profile');
   switchBtn.setAttribute('variant', 'line');

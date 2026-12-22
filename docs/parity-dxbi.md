@@ -1908,3 +1908,77 @@ Sweep order: target geometry, hit zones, labels, keyboard discoverability, short
 - Proof-recipe lesson worth keeping: the first desktop plate read NO GRID because the localStorage seed landed after boot had already rendered the empty state. Plates now put #/mylist in the URL and seed-then-reload, so storage exists before renderMyList reads it; the profile is seeded as scenix.profile=p-aarav (mock-source ids are p-aarav, p-isha, p-ruhi).
 - Probe evidence (webshot eval prints): default order t20,t15,t12,t11,t10,t09,t08,t07,t06,t05,t04,t03,t02,t01 (newest save first); menu hidden by default then open with aria-expanded true; facet movie narrows 14 to 5 with the pressed chip labelled; az sort reorders and moves the check mark; search 'a' reports Showing 9 of 14; Escape restores 14; unstar t20 drops the badge to 13 titles and recounts chips live with one toast; CTA href is #/addons; the sticky bar pins from top 210 to top 0 while .sc-main scrolls to its 274 maximum; the empty state shows the well, the My list is empty title and the Discover Titles href #/browse.
 - Plates: r225-library-desktop.png at 1886x983 and r225-library-phone.png at 390x844 touch, both shot from the served hub build after the two fixes above.
+
+## r226 - the Settings PIN: one door for the shelf that ships secrets
+
+The Ask: community add-ons carry install scripts and tokens, so the shelf that
+lists them deserves a household lock, v1-style. Parity arc turn 226 ports the
+whole v1 PIN ritual into shell-web and rules the navigation around it.
+
+### The nav ruling: one front door, deep links still welcome
+Add-on discovery loses its three nav seats this turn: the header pill, the
+phone tabbar stop, and the footer link all go. The owner call is that add-ons
+are a setup act, not a browse act - a household configures the directory once,
+not five times an evening. The single front door is Settings > Addons pane,
+where a new Community directory row carries the honest copy and an
+Open add-ons button that routes to #/addons. The route registration stays:
+deep links and bookmarks keep working, they just meet a guarded door when the
+PIN is armed. app.js drops the addons entry from the active-stop map so no
+screen pretends a missing stop is lit.
+
+### Owner modules: household-lock.js and pinpad.js
+household-lock.js owns every digit decision: storage key scenix.settings.lock
+holding {pin, enabled}, the validPin rule (/^\d{4,8}$/), corrupt-storage
+degradation to no-lock, and the session half kept in memory only - a boot never
+inherits last night's unlock, matching the v1 adminUnlocked precedent.
+pinpad.js owns the dialog and nothing else: two moods like v1 (verify checks
+an entry against the stored answer, set collects one from scratch), an honest
+dot field showing the full 4-to-8 room rather than just what was typed, the
+shake-on-wrong reflex as a CSS keyframe with a scoped reduced-motion override
+(the global kill switch covers transitions, not animations), and
+askHouseholdPin marking the session unlocked on success. Cancel, Escape and
+backdrop all resolve false so callers branch on one value.
+
+### v1 flows, honored exactly
+Re-arm proves: switching the lock on with no stored PIN opens the set-pad, and
+switching it on again with a stored PIN verifies first. Disarm is free: the
+toggle off never asks. One proof per boot: a verified session walks through
+every guarded door until reload. Change PIN verifies the old before collecting
+the new; Remove verifies then clears; each edit toasts warn-toned when it took
+something away.
+
+### The deviation, stated out loud
+Settings elsewhere drafts changes behind Save/Discard. The PIN row commits
+immediately instead: the lock is a device fact like theme, not a page draft,
+and a half-saved PIN that gates another screen would lie. The split is written
+in a settings.js comment next to the row so the next reader meets it as law.
+
+### Gate lives in the screen, not the router
+renderAddons guards at its top: locked boots return a lockgate card (tile,
+honest note about every guarded door opening until the next boot, and the
+Unlock add-ons button). A router-level guard would fork routing truth across
+two owners; the screen owning its own door keeps one source of truth. The same
+guard answers deep links while locked, which the phone plate proved by walking
+home then back to add-ons.
+
+### Motion and card craft
+motion.js gains popIn (pad entrance) and staggerRise (card arrival, .05 step,
+capped, clearProps so hover lifts survive). Entrance fires once per screen
+paint - filters and search repaint silently. sc-card gains the veil: a black
+wash revealing a centered play circle, gated to hover-capable pointers, plus
+the lifted-art hover at a pure translateY(-8px). No scale: the user complaint
+af19874e called scaling mush, so translate alone carries the rise and the
+house shadow stack sells it. components.css gains sc-button[hidden]
+display:none - the element idiom honors hidden now because author display was
+beating the UA attribute.
+
+### Proof plates
+r226-pinpad-set.png (set-pad over the Account pane), r226-probe2.png (PIN row
+with Remove hidden while empty), r226-pin-wrong.png (four lit dots plus the
+wrong-PIN error line), r226-addons-unlocked.png (grid after unlock), the
+phone trio r226-phone-gate / r226-phone-pinpad / r226-phone-addons, and
+r226-hover-lift.png. Hover numerics read straight from the DOM under the
+pointer: veil opacity 1 with art matrix(1,0,0,1,0,-8) hovered, 0 and none at
+idle. One observation logged, not chased: the purple ring on a hovered keypad
+key is the house focus ring following the pointer, which is focus.js doing its
+job.

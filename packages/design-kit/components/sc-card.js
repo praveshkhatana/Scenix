@@ -200,7 +200,25 @@ export class ScCard extends HTMLElement {
       this.dispatchEvent(new CustomEvent('sc-play', { bubbles: true, composed: true }));
     });
     overlay.append(ovMatch, ovMeta, ovPlay);
-    art.append(overlay);
+    /* r226 sheet af19874e L47-49 + L137: the reference hover paints a full-art
+       black/60 veil with ONE centred play mark, revealed only on hover/focus.
+       It rides under the bottom scrim (which keeps match/meta/quick play), is
+       pointer-transparent so card activation stays the single click path, and
+       never shows on touch tiers (CSS gates it beside the overlay). */
+    const veil = document.createElement('div');
+    veil.className = 'sc-card__veil';
+    veil.setAttribute('aria-hidden', 'true');
+    const veilPlay = document.createElement('span');
+    veilPlay.className = 'sc-card__veil-play';
+    const veilSvg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    veilSvg.setAttribute('viewBox', '0 0 24 24');
+    const veilPath = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    veilPath.setAttribute('d', 'M8 5.5v13a1 1 0 0 0 1.54.84l10-6.5a1 1 0 0 0 0-1.68l-10-6.5A1 1 0 0 0 8 5.5z');
+    veilPath.setAttribute('fill', 'currentColor');
+    veilSvg.append(veilPath);
+    veilPlay.append(veilSvg);
+    veil.append(veilPlay);
+    art.append(veil, overlay);
     this.append(art, caption);
     this._art = art;
     this._title = title;

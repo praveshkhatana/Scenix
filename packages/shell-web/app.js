@@ -12,6 +12,7 @@ import { createAddonTransport, defaultConfig } from '../sdk/addon-sdk.js';
 import { createHubPort } from './hub-port.js';
 import { createHubSource } from './hub-source.js';
 import * as motion from './motion.js';
+import lock from './household-lock.js';
 import { initHoverPreview } from './hover-preview.js';
 import { installFocus, pushToast, focused, ringTo } from '../design-kit/index.js';
 import { renderHome } from './screens/home.js';
@@ -215,27 +216,14 @@ function buildNav(ctx) {
   mylistIcon.setAttribute('class', 'sc-nav__link-icon');
   mylist.append(mylistIcon, mylistLabel);
 
-  /* r224: Addons joins the row between Browse and My list - the design export
-     treats the community screen as a primary destination, so it earns nav
-     furniture on every tier instead of hiding behind Settings. */
-  const addons = document.createElement('a');
-  addons.className = 'sc-nav__link sc-nav__link--auto';
-  addons.href = '#/addons';
-  addons.setAttribute('aria-label', 'Addons');
-  addons.title = 'Addons';
-  const addonsLabel = document.createElement('span');
-  addonsLabel.className = 'sc-nav__link-label';
-  addonsLabel.textContent = 'Addons';
-  const addonsIcon = icon('puzzle');
-  // SVG elements expose className as a read-only SVGAnimatedString; the class
-  // list is the one writable surface.
-  addonsIcon.setAttribute('class', 'sc-nav__link-icon');
-  addons.append(addonsIcon, addonsLabel);
-
   /* Sheet screen 02 line 175: the left cluster is brand plus the link row and
      nothing else - search lives once, as the bare glyph in the right cluster.
      The old duplicate search-row anchor retired in r165. */
-  pill.append(home, browse, addons, mylist);
+  /* r226 user ruling retires the r224 placement: users never reach Add-ons
+     directly. The community directory has ONE front door - Settings -> Addons
+     -> Open add-ons - and the household PIN guards that door. The route itself
+     (#/addons) stays alive for deep links; the gate screen meets them there. */
+  pill.append(home, browse, mylist);
 
   /* Sheet screen 02 line 186: the right cluster is exactly three things -
      search, gear, avatar - and the hub badge retired with the bell in r165
@@ -300,9 +288,9 @@ function buildNav(ctx) {
 
 /* Sheet mobile showcase lines 569-586: the handheld tier closes its page with
    a bottom bar - stops carry an icon over a 10px label, Home lit while home
-   owns the screen. r224 added the fifth stop (Addons) when the community
-   screen joined the primary routes. The desktop shelf never shows it; the bar
-   is phone furniture. */
+   owns the screen. r226 removes the r224 Addons stop with the same ruling that
+   pulled it from the desktop pills: the directory lives behind Settings now.
+   The desktop shelf never shows the bar; it is phone furniture. */
 function buildTabbar(ctx) {
   const bar = document.createElement('nav');
   bar.className = 'sc-tabbar';
@@ -310,7 +298,6 @@ function buildTabbar(ctx) {
   const stops = [
     { route: 'home', href: '#/home', label: 'Home', glyph: 'home' },
     { route: 'search', href: '#/search', label: 'Search', glyph: 'search' },
-    { route: 'addons', href: '#/addons', label: 'Addons', glyph: 'puzzle' },
     { route: 'mylist', href: '#/mylist', label: 'Library', glyph: 'bookmark' },
     { route: 'settings', href: '#/settings', label: 'Settings', glyph: 'gear' },
   ];
@@ -465,10 +452,11 @@ function buildFooter(ctx) {
     a.addEventListener('click', () => ctx.navigate(hash));
     return a;
   };
+  /* r226: the Addons footer link retires with the nav ruling - the directory's
+     front door is Settings, and a footer shortcut would be a second one. */
   links.append(
     go('Home', '#/home'),
     go('Browse', '#/browse'),
-    go('Addons', '#/addons'),
     go('My list', '#/mylist'),
     go('Settings', '#/settings'),
   );
@@ -563,7 +551,7 @@ const root = document.getElementById('sc-root');
     /* Sheet mobile showcase lines 569-586: the tab bar lights the stop that
        owns the screen and steps aside where immersion rules - the player and
        the sign-in wall carry no bottom furniture. */
-    const activeStop = { home: 'home', search: 'search', addons: 'addons', mylist: 'mylist', settings: 'settings' }[route.name] || '';
+    const activeStop = { home: 'home', search: 'search', mylist: 'mylist', settings: 'settings' }[route.name] || '';
     for (const item of tabbar.querySelectorAll('.sc-tabbar__item')) {
       if (item.dataset.route === activeStop) item.setAttribute('aria-current', 'page');
       else item.removeAttribute('aria-current');
@@ -673,7 +661,7 @@ const root = document.getElementById('sc-root');
 
   /* Proof-eval handle: webshot eval steps reach the container and the motion
      module through this one object. It is the only window surface we expose. */
-  window.__scenix = { ctx, motion, registry, theme, hub, addon };
+  window.__scenix = { ctx, motion, registry, theme, hub, addon, lock };
 }
 
 boot();

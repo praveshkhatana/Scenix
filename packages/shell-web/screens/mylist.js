@@ -34,6 +34,7 @@
 import { makeSaveToggle, readIds, LIST_NAME } from '../mylist.js';
 import { makeCard } from '../card-factory.js';
 import { icon } from '../icons.js';
+import { staggerRise } from '../motion.js';
 
 const SORTS = [
   { id: 'recent', label: 'Recently added' },
@@ -328,6 +329,9 @@ export async function renderMyList(ctx) {
     }
   }
 
+  /* r226: the saved shelf rises in on GSAP sc-arrive, once per visit - chips
+     and sort repaint without replaying the entrance. */
+  let gridRose = false;
   function paint() {
     refreshSaved();
     paintChips();
@@ -357,6 +361,10 @@ export async function renderMyList(ctx) {
     grid.className = 'sc-mylist__grid';
     grid.replaceChildren(...list.map(cardFor), ctaTile());
     bodyHost.replaceChildren(grid);
+    if (!gridRose) {
+      gridRose = true;
+      staggerRise(grid, 'sc-card');
+    }
   }
 
   root.__scCleanup = () => closeSort(false);

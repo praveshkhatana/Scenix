@@ -173,6 +173,51 @@ sc-card[data-shape='land'] .sc-card__art { aspect-ratio: 16 / 9; }
 }
 .sc-card__overlay-play:hover { background: rgba(255, 255, 255, .92); color: var(--bg); border-color: transparent; }
 
+/* r226 sheet af19874e L47-49 + L137: the reference hover dims the WHOLE art
+   under black/60 with one centred play mark. It lives under the bottom scrim
+   (which keeps match/meta/quick play), above rank/now/badge by DOM order, and
+   stays pointer-transparent so card activation remains the single click path.
+   Touch tiers never reveal it - the hover:hover gate beside the overlay owns
+   that decision once, for both layers. */
+.sc-card__veil {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: rgba(0, 0, 0, .6);
+  opacity: 0;
+  transition: opacity var(--motion-fast) linear;
+  pointer-events: none;
+  z-index: 3;
+}
+.sc-card__veil-play {
+  display: grid;
+  place-items: center;
+  inline-size: calc(52px * var(--s));
+  block-size: calc(52px * var(--s));
+  border: 1px solid rgba(255, 255, 255, .5);
+  border-radius: 50%;
+  background: rgba(0, 0, 0, .55);
+  color: #ffffff;
+  transform: scale(.9);
+  transition: transform var(--motion-fast) linear;
+}
+.sc-card__veil-play svg {
+  inline-size: calc(20px * var(--s));
+  block-size: calc(20px * var(--s));
+  margin-left: calc(2px * var(--s)); /* optical centring of the triangle */
+}
+@media (hover: hover) and (pointer: fine) {
+  sc-card:hover .sc-card__veil,
+  sc-card:focus-visible .sc-card__veil {
+    opacity: 1;
+  }
+  sc-card:hover .sc-card__veil-play,
+  sc-card:focus-visible .sc-card__veil-play {
+    transform: scale(1);
+  }
+}
+
 .sc-card__rank {
   position: absolute;
   left: calc(10px * var(--s));
@@ -243,10 +288,21 @@ sc-card[now='live'] .sc-card__now { background: var(--live); color: var(--ink); 
 .sc-card__badge[hidden] { display: none; }
 
 /* The lift rides on the child surface; the host never moves. */
+/* r226 sheet af19874e L42-45: the hovered card outranks its neighbours -
+   the host joins the stacking order so the raised art is never swallowed by
+   the next card's shadow. */
+sc-card { position: relative; }
 @media (hover: hover) and (pointer: fine) {
+  sc-card:hover,
+  sc-card:focus-visible {
+    z-index: 10;
+  }
+  /* r226 user complaint ported verbatim: the sheet lifts a card 8px with pure
+     translate - no scale. The old -4px + 1.035 zoom read as a swell, not a
+     lift; the house shadow and the 4% photo zoom stay as additive polish. */
   sc-card:hover .sc-card__art,
   sc-card:focus-visible .sc-card__art {
-    transform: translateY(-4px) scale(1.035);
+    transform: translateY(-8px);
     box-shadow:
       inset 0 0 0 1px var(--mat-border),
       /* r220: the borrowed dxbi double-edge came across as a loud white slab
@@ -519,6 +575,10 @@ sc-rail {
 /* ============================== sc-button ============================== */
 
 sc-button { display: inline-block; }
+/* r226: the author display above outranks the UA [hidden] rule, so the house
+   button needs its own off switch - the PIN row hides Remove when no PIN is
+   stored, and any future consumer gets the same honest behaviour. */
+sc-button[hidden] { display: none; }
 
 .sc-btn {
   display: inline-flex;

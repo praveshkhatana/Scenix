@@ -198,4 +198,61 @@ export function screenEnter(el) {
   el.classList.add('sc-screen');
 }
 
-export default { initMotion, reducedMotion, onReducedChange, captureMorph, playMorph, cancelMorph, killRoute, screenEnter };
+/* ---- r226: GSAP kit entrances (user directive: motion through gsap.com v3) ----
+   Two small owned effects join the morph above. Both defer to the same three
+   decisions this module already makes: the registered eases, the track()
+   bookkeeping so killRoute() cleans them up, and the reduced-motion flag.
+   Neither installs a timeline anywhere else in the app. */
+
+/** Pop a freshly mounted surface in: scale + rise on sc-arrive. Used by the
+ *  PIN pad panel and the lock gate card - one owner of "how dialogs arrive". */
+export function popIn(el) {
+  if (!el) return;
+  const gsap = window.gsap;
+  if (reduced || !gsap) return; /* the element simply appears, honestly still */
+  const tl = gsap.fromTo(
+    el,
+    { opacity: 0, y: 14, scale: 0.96 },
+    { opacity: 1, y: 0, scale: 1, duration: 0.3, ease: 'sc-arrive', clearProps: 'transform' },
+  );
+  track(tl);
+}
+
+/** Stagger-rise a list of freshly painted nodes (grids of cards). Each node
+ *  fades up on sc-arrive half a beat after the previous one; clearProps hands
+ *  the inline styles back so hover lifts are not fighting leftover transforms.
+ *  selector scopes the query inside root; reduced motion or missing vendor =
+ *  the nodes are already visible, nothing runs. */
+export function staggerRise(root, selector) {
+  if (!root) return;
+  const els = Array.from(root.querySelectorAll(selector || 'sc-card'));
+  if (!els.length) return;
+  const gsap = window.gsap;
+  if (reduced || !gsap) return;
+  const tl = gsap.fromTo(
+    els,
+    { opacity: 0, y: 18 },
+    {
+      opacity: 1,
+      y: 0,
+      duration: 0.45,
+      ease: 'sc-arrive',
+      stagger: { each: 0.05, from: 'start' },
+      clearProps: 'opacity,transform',
+    },
+  );
+  track(tl);
+}
+
+export default {
+  initMotion,
+  reducedMotion,
+  onReducedChange,
+  captureMorph,
+  playMorph,
+  cancelMorph,
+  killRoute,
+  screenEnter,
+  popIn,
+  staggerRise,
+};

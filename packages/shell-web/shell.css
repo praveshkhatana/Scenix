@@ -4989,3 +4989,180 @@ sc-rail:focus-within { --sc-row-hot: 1; }
     height: 160px;
   }
 }
+
+/* ====================== r226: household PIN pad + lock gate ======================
+   The Settings PIN door. pinpad.js paints .sc-pinwrap/.sc-pin__*; the addons
+   gate screen paints .sc-lockgate__*. Entrance motion belongs to motion.js
+   (popIn); only the wrong-PIN shake lives here as a keyframe, with its own
+   reduced-motion off switch because the global kill switch covers transitions,
+   not animations. Tokens carry fallbacks like every newer block. */
+.sc-pinwrap {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  background: rgba(0, 0, 0, .55);
+  backdrop-filter: blur(6px);
+}
+.sc-pin__panel {
+  inline-size: min(340px, 100%);
+  padding: calc(22px * var(--s));
+  border-radius: var(--r-card, 16px);
+  border: 1px solid var(--line);
+  background: var(--surface2, var(--surface));
+  box-shadow: 0 24px 70px rgba(0, 0, 0, .55);
+  display: flex;
+  flex-direction: column;
+  gap: calc(14px * var(--s));
+  outline: none;
+}
+.sc-pin__head {
+  display: flex;
+  gap: calc(12px * var(--s));
+  align-items: flex-start;
+}
+.sc-pin__glyph {
+  display: grid;
+  place-items: center;
+  inline-size: calc(40px * var(--s));
+  block-size: calc(40px * var(--s));
+  flex: 0 0 auto;
+  border-radius: 12px;
+  background: var(--grad-brand, linear-gradient(135deg, #7b5bf5, #4f46e5));
+  color: #ffffff;
+}
+.sc-pin__head h2 {
+  margin: 0;
+  font-size: var(--t-h3, 18px);
+  color: var(--ink1);
+}
+.sc-pin__sub {
+  margin: calc(4px * var(--s)) 0 0;
+  font-size: var(--t-panel-note, 12px);
+  color: var(--ink3);
+}
+.sc-pin__dots {
+  display: flex;
+  gap: calc(8px * var(--s));
+  justify-content: center;
+}
+.sc-pin__dot {
+  inline-size: calc(10px * var(--s));
+  block-size: calc(10px * var(--s));
+  border-radius: 50%;
+  border: 1px solid var(--line);
+  background: transparent;
+  transition: background var(--motion-fast) linear, border-color var(--motion-fast) linear;
+}
+.sc-pin__dot.is-filled {
+  background: var(--brand);
+  border-color: var(--brand);
+}
+.sc-pin__err {
+  margin: 0;
+  min-height: 1em;
+  font-size: var(--t-badge, 11px);
+  color: var(--live, #ff5470);
+  text-align: center;
+}
+.sc-pin__keys {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: calc(8px * var(--s));
+}
+.sc-pin__key {
+  appearance: none;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface3, rgba(255, 255, 255, .04));
+  color: var(--ink1);
+  font-size: calc(18px * var(--s));
+  font-weight: 600;
+  padding: calc(12px * var(--s)) 0;
+  cursor: pointer;
+  transition: background var(--motion-fast) linear;
+}
+.sc-pin__key:hover {
+  background: var(--mat-border, rgba(255, 255, 255, .12));
+}
+.sc-pin__key:active {
+  scale: .96;
+}
+.sc-pin__foot {
+  display: flex;
+  gap: var(--button-gap, 10px);
+  justify-content: flex-end;
+}
+.sc-pin__panel.is-wrong {
+  animation: sc-pin-shake .3s linear;
+}
+@keyframes sc-pin-shake {
+  0%, 100% { translate: 0 0; }
+  20% { translate: -8px 0; }
+  40% { translate: 8px 0; }
+  60% { translate: -5px 0; }
+  80% { translate: 5px 0; }
+}
+
+/* Lock gate: one centred card standing in for the community shelf while the
+   household PIN is armed and unproved this boot. */
+.sc-lockgate {
+  display: grid;
+  place-items: center;
+  min-height: 60vh;
+  padding: calc(24px * var(--s));
+}
+.sc-lockgate__card {
+  inline-size: min(420px, 100%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: calc(12px * var(--s));
+  padding: calc(28px * var(--s));
+  text-align: center;
+  border: 1px solid var(--line);
+  border-radius: var(--r-card, 16px);
+  background: var(--surface2, var(--surface));
+}
+.sc-lockgate__tile {
+  display: grid;
+  place-items: center;
+  inline-size: calc(52px * var(--s));
+  block-size: calc(52px * var(--s));
+  border-radius: 14px;
+  background: var(--grad-brand, linear-gradient(135deg, #7b5bf5, #4f46e5));
+  color: #ffffff;
+}
+.sc-lockgate__card h1 {
+  margin: 0;
+  font-size: var(--t-h2, 22px);
+  color: var(--ink1);
+}
+.sc-lockgate__note {
+  margin: 0;
+  font-size: var(--t-panel-note, 12px);
+  color: var(--ink3);
+  line-height: 1.5;
+}
+
+@media (max-width: 480px) {
+  .sc-pin__panel {
+    padding: 16px;
+    gap: 12px;
+  }
+  .sc-pin__key {
+    padding: 10px 0;
+    font-size: 16px;
+  }
+  .sc-lockgate {
+    min-height: 50vh;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sc-pin__panel.is-wrong {
+    animation: none;
+  }
+}

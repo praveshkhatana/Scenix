@@ -28,6 +28,9 @@
    (art keys that map to CSS gradients, glyphs that map to icons.js).
    ========================================================================== */
 import { icon } from '../icons.js';
+import lock from '../household-lock.js';
+import { askHouseholdPin } from '../pinpad.js';
+import { popIn, staggerRise } from '../motion.js';
 
 /** Install tally, formatted the way the export prints it: millions carry a
     lime "+" suffix, thousands round to K, uncounted rows hide the stat. */
@@ -41,12 +44,46 @@ function fmtInstalls(n) {
   return { text: String(n), hot: false };
 }
 
+/* r226 gate: the community shelf now has one front door (Settings -> Addons),
+   but the route itself still answers - a deep link, a bookmark, or a stale
+   footer memory all land here. When the household PIN is armed and this boot
+   has not proved it, the screen becomes the gate instead: one card, one button,
+   honest copy. The guard lives HERE, in the screen that owns the route, so no
+   router hook can drift out of sync with it (SSOT ruling of r226). */
+function lockGate(ctx) {
+  const root = document.createElement('div');
+  root.className = 'sc-addons sc-lockgate';
+  const card = document.createElement('div');
+  card.className = 'sc-lockgate__card';
+  const tile = document.createElement('span');
+  tile.className = 'sc-lockgate__tile';
+  tile.append(icon('lock', 28));
+  const h1 = document.createElement('h1');
+  h1.textContent = 'Add-ons sit behind the Settings PIN';
+  const p = document.createElement('p');
+  p.className = 'sc-lockgate__note';
+  p.textContent =
+    'One PIN for the household guards this shelf. Prove it once per session - every guarded door opens until the next boot.';
+  const btn = document.createElement('sc-button');
+  btn.setAttribute('label', 'Unlock add-ons');
+  btn.addEventListener('sc-press', async () => {
+    const ok = await askHouseholdPin(ctx, 'Enter the household PIN to open Add-ons.');
+    if (ok) ctx.navigate('#/addons');
+  });
+  card.append(tile, h1, p, btn);
+  root.append(card);
+  popIn(card);
+  return root;
+}
+
 export async function renderAddons(ctx) {
+  if (lock.isLockedNow()) return lockGate(ctx);
   const root = document.createElement('div');
   root.className = 'sc-addons';
 
   const KINDS = ['Movies', 'Series', 'Channels', 'Utility'];
   const state = { q: '', chip: 'all' }; // chip: all | kind:<K> | installed
+  let firstPaint = true; // r226: the GSAP rise plays once on the first fill
   const actionButtons = new Set(); // live card/hero buttons mirroring one row's state
   let modalAction = null; // the detail modal's own button, synced alongside
   let snap = { entries: [], installed: [], featured: null, gateOff: false };
@@ -407,6 +444,13 @@ export async function renderAddons(ctx) {
        keep it, because filtering hides the hero. */
     if (!hero.hidden && feat) rows = rows.filter((r) => r.id !== feat.id);
     grid.replaceChildren(...rows.map(makeCard));
+    /* r226: the grid rises in on GSAP sc-arrive, once per visit - filter chips
+       and search repaint instantly without replaying the entrance. clearProps
+       inside staggerRise hands transforms back to the CSS hover lift. */
+    if (firstPaint && !grid.hidden && rows.length) {
+      firstPaint = false;
+      staggerRise(grid, 'sc-card');
+    }
 
     if (snap.gateOff) {
       sectionTitle.hidden = true;
