@@ -3688,8 +3688,6 @@ sc-rail:focus-within { --sc-row-hot: 1; }
 .sc-cats,
 .sc-channels,
 .sc-mylist,
-.sc-games,
-.sc-gallery,
 .sc-party {
   display: flex;
   flex-direction: column;
@@ -3701,8 +3699,15 @@ sc-rail:focus-within { --sc-row-hot: 1; }
    gutter exactly like the search grid and the home rails; keeping them capped
    stranded half the desktop viewport as dead space (r194 plate evidence).
    Prose keeps its own measure through the shared note rule. */
+/* r197 extension: games and gallery are grid screens too, not directories. The
+   phone-tier sweep never showed it because a sub-600px viewport hides the cap;
+   the first desk plates of these three screens did - content hugged the left at
+   phone scale while half the desktop sat empty (scripts/r197-*-desk.png). They
+   join the span-gutter-to-gutter group now; row directories keep their measure. */
 .sc-browse,
-.sc-mylist {
+.sc-mylist,
+.sc-games,
+.sc-gallery {
   max-width: none;
 }
 
@@ -3958,7 +3963,9 @@ sc-rail:focus-within { --sc-row-hot: 1; }
 
 .sc-gallery__grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(calc(220px * var(--s)), 1fr));
+  /* r197: photo mosaic takes the house clamp idiom (search grid) so desk gets
+     medium frames instead of dinky 127px chips or phone-scale 2 columns. */
+  grid-template-columns: repeat(auto-fill, minmax(clamp(10rem, 16vw, 13.5rem), 1fr));
   gap: var(--gap);
 }
 .sc-photo {
