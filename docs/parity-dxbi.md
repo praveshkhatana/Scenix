@@ -817,4 +817,31 @@ a backdrop or poster (the builder sets it from `j.backdrop || j.poster`); the
 stub hub serves no meta, so these captures show the gradient, not art. The
 art-under-video mechanism itself is structural: the bed img and scrims stack
 below the z-auto video element, so transparency is what lets them stand
-through until the first frame paints.
+through until the first frame paints.## r181 - mock-hub learns byte ranges; headless media-stream quirk measured
+
+Root-level scaffold fix. The proof media route always answered 200 with the
+full body and never advertised ranges, so a mid-playback seek re-buffered from
+zero and seek-from-mid on a healthy source could not be honest even in
+principle. scripts/mock-hub.mjs now parses a single byte range (suffix form
+included), answers 206 with content-range, advertises accept-ranges on every
+wav response, paces the throttled and silent scripts relative to the requested
+window instead of fixed file offsets, flushes headers immediately instead of
+holding them until the first body write, and logs one [media] line per request
+(status, byte window, raw range header) so future proof runs can read server
+truth from job stdout. Verified with curl: no range gives 200 + accept-ranges;
+bytes=320000- gives 206 content-range bytes 320000-480043/480044 with
+content-length 160044.
+
+Harness quirk pinned while chasing a stuck readyState (measured, not guessed):
+on this headless build the media element receives nothing from an HTTP-served
+wav, while fetch() on the identical url collects the 24000-byte burst and a
+data-uri wav decodes to readyState 4. Seven bare Audio elements in one page
+each produced a server-side request and burst yet fired only loadstart - no
+loadedmetadata, progress, canplay or stalled - and flushing headers changed
+nothing. Decoder and transport both work; the element's own resource path to a
+streamed http body is what dies here. Consequences recorded honestly: the
+chrome-state proofs (warming / buffering / stalled / ended / error docks) stand
+as before because they never needed decoded bytes; picture-frame and
+end-to-end seek-from-mid pixel proofs stay deferred until a hub or build whose
+element consumes streams arrives. No shell code changed this round - the quirk
+is environmental and the range fix is scaffolding truth.

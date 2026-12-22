@@ -29,6 +29,28 @@ const CORS = {
   'access-control-allow-headers': 'content-type',
 };
 
+/* r181: one byte-range parser for the media route. Returns null when the
+   header is absent, malformed, multi-range or unsatisfiable, so the caller
+   falls back to a full 200 body instead of guessing. */
+function parseByteRange(header, total) {
+  if (!header) return null;
+  const m = /^bytes=(\d*)-(\d*)$/.exec(String(header).trim());
+  if (!m || (m[1] === '' && m[2] === '')) return null;
+  let start;
+  let end;
+  if (m[1] === '') {
+    const suffix = Number(m[2]);
+    if (!(suffix > 0)) return null;
+    start = Math.max(0, total - suffix);
+    end = total - 1;
+  } else {
+    start = Number(m[1]);
+    end = m[2] === '' ? total - 1 : Math.min(Number(m[2]), total - 1);
+  }
+  if (start >= total || start > end) return null;
+  return { start, end };
+}
+
 const server = http.createServer((req, res) => {
   if (req.method === 'OPTIONS') {
     res.writeHead(204, CORS);
@@ -97,41 +119,60 @@ const server = http.createServer((req, res) => {
       return;
     }
     const total = fs.statSync(file).size;
-    res.writeHead(200, {
+    /* r181: honour Range. A seek used to re-buffer the whole file from zero
+       because this route always answered 200 with the full body and never
+       advertised ranges; mid-playback seeks therefore read as a restart. One
+       owning window [start,end] below serves plain, throttled and silent
+       copies alike, and every response advertises accept-ranges. */
+    const want = parseByteRange(req.headers.range, total);
+    const start = want ? want.start : 0;
+    const end = want ? want.end : total - 1;
+    const head = {
       'content-type': 'audio/wav',
-      'content-length': String(total),
       'cache-control': 'no-store',
+      'accept-ranges': 'bytes',
       ...CORS,
-    });
+    };
+    if (want) head['content-range'] = `bytes ${start}-${end}/${total}`;
+    head['content-length'] = String(end - start + 1);
+    res.writeHead(want ? 206 : 200, head);
+    /* Node defers header transmission until the first body write; a streaming
+       proof server must not hold the handshake hostage to the throttle script. */
+    res.flushHeaders();
+    console.log(`[media] ${want ? 206 : 200} ${path.basename(url.pathname)} bytes=${start}-${end}/${total} range=${req.headers.range || '-'}`);
+    const fd = fs.openSync(file, 'r');
+    const readAt = (offset, length) => {
+      const buf = Buffer.alloc(length);
+      fs.readSync(fd, buf, 0, length, offset);
+      return buf;
+    };
+    const pump = (from, to) => {
+      let off = from;
+      while (off <= to) {
+        const n = Math.min(65536, to - off + 1);
+        res.write(readAt(off, n));
+        off += n;
+      }
+      return off;
+    };
+    const closeUp = () => {
+      res.end();
+      fs.closeSync(fd);
+    };
     if (/slow/.test(url.pathname)) {
       /* Throttle script, wall-clock ms from request: a 24000-byte burst (1.5s of
          playback at 16000 B/s) lands early, the wire then goes quiet for ~25s
          so the buffer drains mid-playback into waiting/stalled no matter when
          the viewer presses play inside the burst tail, and the remainder
-         floods home to prove recovery. */
-      const fd = fs.openSync(file, 'r');
-      const readAt = (offset, length) => {
-        const buf = Buffer.alloc(length);
-        fs.readSync(fd, buf, 0, length, offset);
-        return buf;
-      };
+         floods home to prove recovery. Ranged requests pace their own window
+         the same way, so a seek resumes with burst-then-flood honesty. */
+      let sentTo = start - 1;
       setTimeout(() => {
-        let off = 0;
-        while (off < 24000 && off < total) {
-          const n = Math.min(65536, 24000 - off, total - off);
-          res.write(readAt(off, n));
-          off += n;
-        }
+        sentTo = pump(start, Math.min(end, start + 23999));
       }, 800);
       setTimeout(() => {
-        let off = 24000;
-        while (off < total) {
-          const n = Math.min(65536, total - off);
-          res.write(readAt(off, n));
-          off += n;
-        }
-        res.end();
-        fs.closeSync(fd);
+        if (sentTo < end) pump(sentTo + 1, end);
+        closeUp();
       }, 26000);
       return;
     }
@@ -140,21 +181,14 @@ const server = http.createServer((req, res) => {
          sits in waiting/stalled the whole window instead of draining a burst.
          The window outlives any commit lag seen in headless proof runs, so the
          stalled chrome can be photographed without racing the renderer. */
-      const fd = fs.openSync(file, 'r');
       setTimeout(() => {
-        let off = 0;
-        while (off < total) {
-          const buf = Buffer.alloc(Math.min(65536, total - off));
-          fs.readSync(fd, buf, 0, buf.length, off);
-          res.write(buf);
-          off += buf.length;
-        }
-        res.end();
-        fs.closeSync(fd);
+        pump(start, end);
+        closeUp();
       }, 600000);
       return;
     }
-    fs.createReadStream(file).pipe(res);
+    pump(start, end);
+    closeUp();
     return;
   }
   res.writeHead(404, { 'content-type': 'application/json', ...CORS });
