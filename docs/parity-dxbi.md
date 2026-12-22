@@ -920,3 +920,32 @@ Proofs captured against the live page:
 - Full playthrough honesty: the clip reaches its declared end, ended true, and resource timing shows exactly ONE media request for the whole run - no stray refetches.
 - Seek-from-mid on a healthy source, photographed: pausing onto 3.0s lands on the green flash band reading 3.10s (scripts/r186-c-desk-seek-mid.png). Notably the network log gains no second entry: fifty-five kilobytes fit entirely in buffer, so the browser answers the seek from memory. That absence is the finding, not a miss - a healthy small source must not touch the wire for a seek, and the r181 Range fix stays proven separately by the throttled tone stream.
 - Seat duration claims four seconds against a 3.82-second recording; the 180ms delta is below anything the chrome displays and was left alone rather than papered over with a fabricated precision.
+### r187 - first-frame crossfade: the picture emerges from the bed, never pops over it
+- Owner split: shell.css owns the look (.sc-player__video sits at opacity 0 until
+  player.js flips .sc-player__video--seen; the seen rule transitions opacity over
+  --motion-med on --ease-arrive; a local prefers-reduced-motion block kills the
+  travel). player.js owns the moment: one loadeddata listener adds the class once -
+  loadeddata is when a frame has actually decoded, while 'playing' can be held back
+  for seconds by autoplay policy. Adding twice is a no-op; teardown discards the
+  element with the screen.
+- Pre-reveal stage proven unchanged: gradient bed under NEGOTIATING chrome with the
+  honest wait lines (plate r187-d). A silent engine never decodes a frame, so an
+  unseen video stays invisible over its bed - the wave 15 honesty survives.
+- PROOF GAP FOUND AND CLOSED IN THE TOOL: headless Chromium reports
+  prefers-reduced-motion: reduce unless something overrides it, so every CSS
+  transition in earlier webshot proofs silently landed on its end state and motion
+  itself stayed unproven. scripts/webshot.mjs gains --full-motion (CDP
+  Emulation.setEmulatedMedia no-preference), documented beside --reduced. This
+  round's fade was the first proof that needed mid-flight pixels and it exposed
+  the default; both doors now exist for every future motion claim.
+- Timeline sampler on a 50ms grid against the 2500ms-lag hub: computed opacity ran
+  0 ... 0 -> 0.86 -> 0.99 -> 1 across about 200ms, matching --motion-med 240ms on
+  cubic-bezier(.16, 1, .3, 1). The reduced-motion emulated run sampled 112 points
+  with ZERO intermediate opacities: the fact without the travel.
+- Phone tier untouched structurally: the seen class lands, metadata sets the
+  320/180 picture-band aspect, plate r187-f shows the full chrome column - header,
+  utility row, FINISHED chip, times, seat line - over the flash band.
+- Plates banked: r187-a desk reveal with chrome, r187-b late frame after idle hid
+  the chrome, r187-c settled, r187-d pre-frame bed window, r187-e late frame,
+  r187-f phone settled. Mid-fade PIXELS were not captured: a 240ms window loses to
+  shot-commit jitter, so the sampled opacity curve stands as the mid-fade evidence.

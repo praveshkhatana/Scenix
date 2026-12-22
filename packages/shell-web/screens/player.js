@@ -946,6 +946,13 @@ async function wireHubPlayback(ctx, id, r, onTeardown) {
      still land, and a band frozen at the last walk under-reports what the
      hub already delivered. */
   r.video.addEventListener('progress', () => { paintBuffered(); });
+  /* r187 first-frame crossfade owner: loadeddata is the moment a frame has
+     actually decoded - earlier than 'playing', which autoplay policy can hold
+     back for seconds. Flipping the seen class hands the reveal to CSS; adding
+     it twice is a no-op, and teardown discards the element with the screen. */
+  r.video.addEventListener('loadeddata', () => {
+    r.video.classList.add('sc-player__video--seen');
+  });
   r.video.addEventListener('playing', () => {
     clearStall();
     markPlaying();

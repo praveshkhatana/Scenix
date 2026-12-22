@@ -20,6 +20,9 @@
  * features, so the touch layout passes that gate on (pointer: coarse) actually execute.
  * `--reduced` emulates prefers-reduced-motion: reduce at the CDP media layer, so the reduced-motion
  * paths (short cross-fades, no transforms) execute exactly as they would for a user with that OS setting.
+ * `--full-motion` pushes the same query back to no-preference: headless Chromium reports reduce unless
+ * something overrides it, so without this flag every CSS transition in a proof silently lands on its
+ * end state and motion itself stays unproven.
  * `key:<Name>` sends one real key press (Tab, Enter, Escape, arrows, Space) through the browser input
  * pipeline - default actions included - and `key:<Mod>+<Name>` carries modifiers (Shift+Tab and friends);
  * `type:<text>` types character by character the same way. Together they make keyboard-only flows
@@ -160,6 +163,12 @@ if (argv.includes('--reduced')) {
   // media query. Send it through CDP the same way the touch block sends pointer/hover.
   await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
   console.log('reduced motion emulated');
+}
+if (argv.includes('--full-motion')) {
+  // Mirror of the block above with the opposite value: headless defaults to reduce, which flattens
+  // every transition these proofs want to photograph mid-flight. One owner for the query, two doors.
+  await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
+  console.log('full motion emulated');
 }
 await sleep(Number(opt('boot', 4000)));
 

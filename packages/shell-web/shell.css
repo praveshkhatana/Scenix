@@ -1795,9 +1795,25 @@ body:has(.sc-detail) .sc-nav { display: none; }
      picture landed. Transparent lets the bed (crisp cover on this tier,
      blurred edge-to-edge on the phone tier) stand under the picture from the
      first byte to the first frame; the gradient stage-light is what shows if
-     a copy carries no art at all. The phone-only override that used to grant
-     this is gone: one owner, both tiers agree. */
+   a copy carries no art at all. The phone-only override that used to grant
+   this is gone: one owner, both tiers agree. */
   background: transparent;
+}
+
+/* r187 first-frame crossfade: the picture emerges from the bed instead of
+   popping over it. Opacity starts at zero so the stage reads as designed bed
+   art until a frame actually decodes; player.js flips the seen class once on
+   loadeddata and this transition carries the reveal (motion-med is the house
+   token for small reveals). Reduced motion gets the fact without the travel:
+   same end state, no animation. A silent engine never decodes a frame, so an
+   unseen video stays invisible over its bed - the honest state, unchanged. */
+.sc-player__video { opacity: 0; }
+.sc-player__video--seen {
+  opacity: 1;
+  transition: opacity var(--motion-med) var(--ease-arrive);
+}
+@media (prefers-reduced-motion: reduce) {
+  .sc-player__video--seen { transition: none; }
 }
 
 .sc-player__fact {
