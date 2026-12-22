@@ -1500,3 +1500,26 @@ Wave scope: the sources/addons shelf plus profile manage/add on desk and phone, 
 
 Residual accepted: on short screens the footer now sits right after content with unused well beneath it (manage plate) - honest end-of-content placement rather than a sticky footer; tab bar and hover preview untouched by this wave.
 Hygiene: scripts/tmp-r203*.steps scratch removed after commit; the known Chrome flake exit-1 fired twice and the retry-once recipe held both times.
+## r204 - player chrome audit: stage height SSOT, screen padding tax, next-pill micro-type floor
+
+Wave pick: player chrome audit on the shipped placeholder/session player (desk 1280x720 tier, phone 390x844 --touch, laggy hub 8898). Navigation recipe proven this round: gate click -> first sc-card -> .sc-detplay -> eval pointermove wake (the webshot mouse verb does NOT wake folded controls headlessly) -> shot.
+
+Path fact pinned by probe: mock-hub item ids carry NO colon, so ?hub=mock demos always take the placeholder/session branch (player.js renderPlayer, seat/note built at L1440); buildHubPlayer (colon-id + hubOn gate at L1339) stays dormant in every demo tier and remains code-audited only. The desk plate's "Seat: 1080p - mock, English - Stereo." plus fixture topbar title confirm the branch visually.
+
+Backlog closures with proof:
+- "bottom-right times-vs-fullscreen overlap": NOT reproducible on either tier. Desk rects: dur clock @877,481 (9px tall, seek row) vs fullscreen iconbtn @1200,506 (utils row, 23px band below). Phone: utility duo row y~615, seek clocks y~747 - separate bands. CLOSED on rect + plate evidence.
+- buffering / first-frame honesty: PASS. Laggy hub frames r204-lag-warming.png (WARMING UP card: "The mock source is fetching the first segment. Nothing has been streamed yet." + "Starting picture..." pill + 00:00 clock, controls awake inside the idle window) and r204-lag-stalled.png (STALLED card warn-colour + "Buffering..." pill + folded chrome past the 3s stall clock + honest note incl. the one-heal-per-copy disclosure). Stall card top:26% centred placement is the designed anchor (shell.css .sc-player__card), not a defect.
+
+Fixes landed (root-level, single owner each):
+1. Stage height SSOT. Base .sc-player__stage was calc(100vh - var(--chrome-top)) while the player route hides the nav on BOTH tiers (body:has pattern at L1952 phone / L2329 desktop) - the subtraction reserved room for a bar that never rendered and stranded a dead bg band under the stage on desktop (probe: stage 568 vs viewport 623 = 55px). Base now declares height: 100dvh once; the phone block's duplicate declaration was removed so the base owns it. Verification probe: stageH == ih == 623 desk, == 844 phone.
+2. Screen padding tax zeroed for the player route. .sc-screen keeps padding-bottom calc(var(--gutter)*1.4) for scroll screens; on the player route that taxed the frame box (phone measured .sc-screen/.sc-player 862.14 over an 844 main = 18px clipped/scrollable phantom; desk carried the same tax as part of its bottom band). The existing :has(> .sc-player__stage) exception now zeroes padding-top AND padding-bottom in one global rule instead of per-tier patches.
+3. Next-episode pill micro-type floor. The desktop-only pill ran font-size calc(11px * var(--s)) = 6.345px computed (probe) on uppercase letterspaced type - illegible smear beside the fullscreen door, and the sole player element outside the token scale (--t-meta/--t-badge ride the same --s multiplier app-wide and were left alone as a global tokens.css decision). Now max(10px, calc(11px * var(--s))) plus white-space: nowrap, svg floored at max(12px, ...). Verification plate: "NEXT EPISODE" crisp at 10px, pill right of nothing it collides with.
+
+Deliberate non-changes (observations, not defects):
+- Type scale: --t-meta 15px*--s / --t-badge 12px*--s in design-kit/tokens.css make every meta line ~7-9px at the desk tier app-wide. Consistent across all shipped screens since long before this wave; changing player-only would fork the scale. Left as-is.
+- Phone seat line wraps ("Stereo." orphan): honest diagnostics footer carrying more than fits; tidiness lost to information, kept.
+- Orange smear at phone top-left corner: blurred bed art (--sc-bed cover + blur(8px)), not stray chrome; glyph hide rules already cover both tiers (L2143/L2337).
+- Phone plate sha unchanged after fix 2 because the 18px tax lived in clipped padding - structural fix, invisible pixels, probe-verified.
+- "Playing"/status word floating mid-bed on phone is the r196 parked anchor between picture and utility duo; deliberate.
+
+Plates shipped as evidence: scripts/r204-player-desk.png (full-bleed stage, controls hugging the true viewport bottom, legible pill, stall honesty visible live), scripts/r204-player-phone.png, scripts/r204-lag-warming.png, scripts/r204-lag-stalled.png.

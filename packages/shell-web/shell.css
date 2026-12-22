@@ -585,7 +585,11 @@ body:has(.sc-detail) .sc-nav { display: none; }
 }
 
 .sc-screen:has(> .sc-gate) { padding-bottom: 0; padding-top: 0; }
-.sc-screen:has(> .sc-player__stage) { padding-top: 0; }
+/* r204: the immersive frame owns the glass end to end. The scroll screens'
+   bottom gutter was still taxing the player route: phone measured an 18px
+   over-tall screen box under a clipped main, desktop carried the same tax as
+   dead band. Zero it here, once, for every tier. */
+.sc-screen:has(> .sc-player__stage) { padding-top: 0; padding-bottom: 0; }
 /* Sheet screen 02: the home billboard runs full-bleed under the fixed nav -
    the bar's two-stop fade is all that sits between art and viewport edge. */
 .sc-screen:has(.sc-billboard) { padding-top: 0; }
@@ -1343,7 +1347,11 @@ body:has(.sc-detail) .sc-nav { display: none; }
 /* ---- player: placeholder stage, honest state narration ---- */
 .sc-player__stage {
   position: relative;
-  height: calc(100vh - var(--chrome-top));
+  /* r204: the player route hides the nav on BOTH tiers (body:has pattern), so
+     subtracting --chrome-top reserved room for a bar that never renders and
+     stranded a dead bg band under the stage on desktop. The frame owns the
+     viewport; the handheld tier used to declare this itself - one owner now. */
+  height: 100dvh;
   margin: 0 calc(var(--gutter) * -1);
   display: flex;
   align-items: center;
@@ -1952,7 +1960,6 @@ body:has(.sc-detail) .sc-nav { display: none; }
   body:has(.sc-player) .sc-nav { display: none; }
   body:has(.sc-player) .sc-footer { display: none; }
   body:has(.sc-player) .sc-main { padding: 0; }
-  .sc-player .sc-player__stage { height: 100dvh; }
 
   /* Sheet L598-609: one immersive top row - the circles at the edges carry
      eight units of padding, and idle hands get the bare frame back. */
@@ -2462,16 +2469,20 @@ body:has(.sc-detail) .sc-nav { display: none; }
     cursor: pointer;
     background: rgba(255, 255, 255, .1);
     color: #fff;
-    font-size: calc(11px * var(--s));
+    /* r204: the --s scaler took this uppercase label to ~6px on desktop - below
+       any legible floor, a smear next to the fullscreen door. Micro type gets a
+       floor like every other sheet-derived fixed chrome mass. */
+    font-size: max(10px, calc(11px * var(--s)));
     font-weight: 700;
     letter-spacing: .1em;
     text-transform: uppercase;
+    white-space: nowrap;
     padding: calc(8px * var(--s)) calc(16px * var(--s));
     border-radius: calc(8px * var(--s));
   }
   .sc-player .sc-player__nextpill[hidden] { display: none; }
   .sc-player .sc-player__nextpill:hover { background: rgba(255, 255, 255, .18); }
-  .sc-player .sc-player__nextpill svg { width: calc(14px * var(--s)); height: calc(14px * var(--s)); }
+  .sc-player .sc-player__nextpill svg { width: max(12px, calc(14px * var(--s))); height: max(12px, calc(14px * var(--s))); }
 
   /* Honest diagnostics keep their places as a quiet meta footer under utils. */
   .sc-player .sc-player__audios,
