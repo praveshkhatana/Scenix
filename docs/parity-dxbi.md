@@ -1763,3 +1763,8 @@ legibility, not density.
 - Proof walk on desktop 1440x900: fresh profile shows the toggle checked; OFF plus save leaves Sources with zero directory rows, the off-note, zero install buttons and discover rows dropping 3 to 2; ON plus save restores 3 rows, 1 install button and 3 discover rows. Both saves toast "Changed: communityAddons.". Plates r217-community-off.png and r217-community-on.png at repo root.
 - Probe lesson: sheet row labels are h3 nodes; the first finder searched only span/label/div and reported notog, so DOM probes must enumerate tags case-insensitively instead of guessing wrappers.
 - Files changed: packages/core/mock-source.js, packages/shell-web/app.js, packages/shell-web/screens/settings.js.
+
+## r218 - All-route regression sweep plus desktop streaming-chain parity
+- Insurance sweep after the r215-r217 edits: desktop 1440x900 and phone 390x844 walks over home, detail, player, search, sources and settings. All twelve plates render deliberate content - the empty search state shows its heading, field and hint, and the settings streaming pane keeps Community Addons checked on a fresh profile in pixels - and neither run logged an exception.
+- The desktop lag-hub walk on port 8898 repeats the phone story from r216: the state-word history logs Negotiating near the 85.6s mark, Buffering by 105.6s, Stalled from 145.5s through 345.5s, then Playing at 365.6s, and the stall plate carries the STALLED chip with its honest narrative and facts row. Streaming honesty is now proven on both tiers, closing the parity claim for the buffering and first-frame anchor.
+- Files changed: docs/parity-dxbi.md (ledger only; proof plates r218-lag-stall.png and r218-lag-play.png stay untracked at repo root per standing practice).
