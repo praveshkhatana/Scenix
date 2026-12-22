@@ -53,6 +53,60 @@ export async function renderSearch(ctx) {
     ? SEARCH_SOURCE_HUB
     : 'The mock source holds 24 titles across three rails. Type to search it - an empty result is a fact, not an error.';
 
+  /* r193 sheet S06: recent searches wear quiet round tokens with a clock mark;
+     pressing one re-runs the query. Storage is best-effort - private mode
+     simply loses the row and the screen reads that as "no history yet". */
+  const RECENT_KEY = 'scenix.recentSearches';
+  const loadRecents = () => {
+    try {
+      const raw = JSON.parse(localStorage.getItem(RECENT_KEY) || '[]');
+      return Array.isArray(raw) ? raw.filter((t) => typeof t === 'string' && t.trim()) : [];
+    } catch {
+      return [];
+    }
+  };
+  const saveRecents = (list) => {
+    try {
+      localStorage.setItem(RECENT_KEY, JSON.stringify(list));
+    } catch {
+      /* private mode: the row stays session-only, which is honest enough */
+    }
+  };
+  let recentsList = loadRecents().slice(0, 6);
+  const recents = document.createElement('div');
+  recents.className = 'sc-search__recents';
+  recents.hidden = true;
+  const recentsHead = document.createElement('span');
+  recentsHead.className = 'sc-search__recents-head';
+  recentsHead.textContent = 'Recent';
+
+  function paintRecents() {
+    const frag = document.createDocumentFragment();
+    for (const term of recentsList) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'sc-search__recent';
+      btn.append(icon('clock'));
+      const span = document.createElement('span');
+      span.textContent = term;
+      btn.append(span);
+      btn.addEventListener('click', () => {
+        input.value = term;
+        input.dispatchEvent(new Event('input'));
+        input.focus({ preventScroll: true });
+      });
+      frag.append(btn);
+    }
+    recents.replaceChildren(recentsHead, frag);
+    recents.hidden = recentsList.length === 0;
+  }
+  function commitRecent(q) {
+    const key = q.toLowerCase();
+    recentsList = [q, ...recentsList.filter((t) => t.toLowerCase() !== key)].slice(0, 6);
+    saveRecents(recentsList);
+    paintRecents();
+  }
+
   const filters = document.createElement('div');
   filters.className = 'sc-search__filters';
   filters.hidden = true;
@@ -60,7 +114,7 @@ export async function renderSearch(ctx) {
   const results = document.createElement('div');
   results.className = 'sc-search__grid';
 
-  root.append(label, field, status, filters, results);
+  root.append(label, field, status, recents, filters, results);
 
   let seq = 0;
   let lastHits = [];
@@ -93,9 +147,16 @@ export async function renderSearch(ctx) {
 
   function renderCards(hits) {
     results.replaceChildren(
-      ...hits.map((item) => {
+      ...hits.map((item, idx) => {
         const card = document.createElement('sc-card');
         card.dataset.id = item.id;
+        /* r193 sheet S06: the first hit wears the cinema-badge treatment -
+           lime "#1" plate plus a violet ring - so the answer to a question
+           leads the wall instead of hiding among equals. */
+        if (idx === 0) {
+          card.classList.add('sc-search__top');
+          card.now = '#1';
+        }
         card.posterSpec = item.posterSpec;
         /* r192 sheet S06: the search grid is a dense PORTRAIT wall (aspect 2/3
            posters, title+meta below) - poster first, backdrop as the degrade.
@@ -176,6 +237,8 @@ export async function renderSearch(ctx) {
     const fromHub = !!hits;
     if (!hits) hits = await ctx.search(q);
     if (my !== seq) return;
+    /* Any settled question earns a recent token - hit or honest miss. */
+    commitRecent(q);
     if (!hits.length) {
       lastHits = [];
       lastFromHub = fromHub;
@@ -204,6 +267,7 @@ export async function renderSearch(ctx) {
   });
 
   requestAnimationFrame(() => input.focus({ preventScroll: true }));
+  paintRecents();
   return root;
 }
 

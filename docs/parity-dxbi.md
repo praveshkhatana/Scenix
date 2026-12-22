@@ -1205,3 +1205,24 @@ facts row), plus two systemic rulings taken from plate review.
 
 Plates kept as untracked evidence: scripts/r192-home-{desk,phone}.png,
 scripts/r192-search-{desk,phone}.png, scripts/r192-player-{desk,phone}.png.
+## r193 - search sheet S06 close-out: recent tokens + top result
+- Recent searches: localStorage key `scenix.recentSearches`, cap 6, case-insensitive
+  dedupe keeping newest; committed on every settled query (hit or honest miss);
+  row hidden while empty. Token = pill white/5 fill, white/10 border, white/60 ink
+  with a stroked clock glyph (new icons.js path, family-consistent). Click re-runs
+  through the existing input event - one pipeline owner, no second search path.
+- Always-visible row rationale: webshot runs a fresh profile (empty storage each
+  run), so the row is seeded inside the same steps; desk+phone plates prove chips
+  and results coexist in one frame.
+- Top result: first hit takes `sc-search__top` + `now="#1"`. Violet ring rides
+  `.sc-card__art` because the radius and overflow live there; the lime badge face
+  overrides `.sc-card__now` from shell.css (search scope owns the exception).
+- Root fix found en route: components.css keyed the live-red badge on
+  `[data-now='live']` but the setter writes the plain `now` attribute - selector
+  fixed to `[now='live']`; the red face had never painted for any consumer.
+- Settings parity re-check: settings screen already carries the sheet DNA (r168
+  era compose-only build) - no rebuild owed. Volume slider re-add stays deferred:
+  r172 retirement (mute door owns volume) stands until sheet evidence appears.
+- Plates reviewed PASS: r193-search-desk.png (RECENT row + clock chip, lime #1,
+  violet ring, filters below), r193-search-phone.png (same trio at 390px, two-col
+  grid, tabbar Search active).

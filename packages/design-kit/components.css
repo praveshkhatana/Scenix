@@ -204,7 +204,10 @@ sc-card[data-shape='land'] .sc-card__art { aspect-ratio: 16 / 9; }
   text-transform: uppercase;
   z-index: 3;
 }
-sc-card[data-now='live'] .sc-card__now { background: var(--live); color: var(--ink); }
+/* r193: the setter writes the plain "now" attribute (sc-card.js L99), so the
+   red-live variant keys on [now]; the old [data-now] selector never matched
+   anything and left the live badge wearing the black plate. */
+sc-card[now='live'] .sc-card__now { background: var(--live); color: var(--ink); }
 
 /* dxbi.theme.css 1344-1374 (.dx-badge): the score chip rides the art's
    top-left - blurred black plate, yellow IMDb tick, white number. One chip,
