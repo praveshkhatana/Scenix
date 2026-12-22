@@ -3655,6 +3655,15 @@ sc-rail:focus-within { --sc-row-hot: 1; }
   gap: calc(18px * var(--s));
   max-width: calc(1040px * var(--s));
 }
+/* r194 root fix: the 1040px measure above belongs to directory screens (lists
+   read better in a column). Grid screens - browse and my list - span gutter to
+   gutter exactly like the search grid and the home rails; keeping them capped
+   stranded half the desktop viewport as dead space (r194 plate evidence).
+   Prose keeps its own measure through the shared note rule. */
+.sc-browse,
+.sc-mylist {
+  max-width: none;
+}
 
 /* ---- browse ---- */
 .sc-browse__chips {

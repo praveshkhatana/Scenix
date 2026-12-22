@@ -1226,3 +1226,24 @@ scripts/r192-search-{desk,phone}.png, scripts/r192-player-{desk,phone}.png.
 - Plates reviewed PASS: r193-search-desk.png (RECENT row + clock chip, lime #1,
   violet ring, filters below), r193-search-phone.png (same trio at 390px, two-col
   grid, tabbar Search active).
+
+## r194 - grid screens escape the directory measure (browse + my list)
+- Defect proven on plates: .sc-mylist and .sc-browse inherited the wave-9 shared
+  max-width calc(1040px * var(--s)), so desktop grids stranded over half the
+  viewport as dead space while search and home rails run gutter to gutter.
+- Root fix: one scoped override right after the shared idiom block lifts the cap
+  for the two GRID screens only; directory screens (categories, channels, games,
+  gallery, party) keep the column measure on purpose because lists read better
+  narrow. Prose keeps its own measure through the shared note rule, so captions
+  never stretch into long lines.
+- Phone tier math checked before shipping: at 390px the old cap was already inert
+  (content-bound), and the mobile media query re-measures --card-w and --gutter,
+  so the r194 phone plate is byte-for-byte layout-equivalent - no regression owed.
+- Plates reviewed PASS: r194-mylist-desk.png (single shelf row across the gutter,
+  star chips pressed violet), r194-browse-desk.png (five columns edge to edge,
+  chip row above, honest count line below), r194-mylist-phone.png (two columns,
+  Library tab active, unchanged by the fix).
+- Reference clone reminder: C:\Users\dev\AppData\Local\Temp\dxbi-stremio is gone
+  and no URL survives in the ledger, so sheet sections can no longer be re-read
+  verbatim; banked DNA in this file is now the only spec source. Future waves that
+  need a section verbatim must ask the owner for the clone URL again.
