@@ -640,7 +640,13 @@ body:has(.sc-detail) .sc-nav { display: none; }
   cursor: pointer;
   font-family: inherit;
   color: var(--ink2);
-  opacity: .5;
+  /* r195: resting dim lifted from .5 to .8. The sheet quote ("the rest sit
+     dim until the hand reaches") survives, but at .5 the first-run wall read
+     as disabled buttons on the r195 plates - swatches desaturated past
+     recognisability and names greyed out before any hand arrived. .8 keeps a
+     quiet shelf while colour and type stay honest; hover/focus/active still
+     print full strength, so the reach gesture owns the payoff. */
+  opacity: .8;
   transition: opacity var(--motion-fast) linear;
 }
 .sc-gate__btn:hover,

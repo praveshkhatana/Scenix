@@ -1247,3 +1247,27 @@ scripts/r192-search-{desk,phone}.png, scripts/r192-player-{desk,phone}.png.
   and no URL survives in the ledger, so sheet sections can no longer be re-read
   verbatim; banked DNA in this file is now the only spec source. Future waves that
   need a section verbatim must ask the owner for the clone URL again.
+
+## r195 - secondary screen sweep plus the first-run wall honests up
+- Sweep evidence (desk plates, all PASS as deliberate): sources, profile
+  manage, add-profile and channels. List-style pages keep their capped column
+  on purpose - rows read better narrow than stretched; only GRID screens owed
+  the r194 gutter-to-gutter treatment. No code change from the sweep.
+- Gate defect proven on fresh-load plates (both tiers): .sc-gate__btn resting
+  opacity .5 desaturated every swatch past recognisability and greyed the
+  names, so the very first screen a new household sees read as a wall of
+  disabled buttons. The sheet quote survives ("the rest sit dim until the
+  hand reaches") but the number was ours, not the sheet's.
+- Root fix: single declaration in .sc-gate__btn lifted to opacity .8 with an
+  honest comment; hover/focus/active already print 1, so the reach gesture
+  keeps its payoff. Blast radius: gate buttons only, both tiers re-shot.
+- Idioms confirmed while auditing: phone wordmark hiding comes from the
+  shared .sc-nav__word breakpoint rule (mobile idiom, not a gate bug); the
+  kids smiley tile and dashed Add Profile tile match their sheet comments.
+- webshot lesson banked: a stepfile shot name is literal relative to node
+  cwd, so two tiers sharing one stepfile write the SAME file - the second
+  run overwrites the first plate. Per-tier stepfiles (or per-tier shot
+  names) are mandatory whenever one script feeds multiple viewport tiers.
+- Plates: r195-sources-desk.png, r195-manage-desk.png, r195-add-desk.png,
+  r195-channels-desk.png (sweep PASS), r195-gate-desk.png and
+  r195-gate-phone.png (post-fix PASS).
