@@ -9,7 +9,7 @@
    chrome states (negotiating, seated, clocks, transport) and the honest
    error line is part of the proof too.
 
-   Usage: node scripts/mock-hub.mjs [--port 8897]
+   Usage: node scripts/mock-hub.mjs [--port 8897] [--lag ms]
    ========================================================================== */
 import http from 'node:http';
 import fs from 'node:fs';
@@ -22,6 +22,12 @@ const MEDIA_DIR = path.join(HERE, 'proof-media');
 const argv = process.argv.slice(2);
 const portArg = argv.indexOf('--port');
 const PORT = Number(portArg >= 0 && argv[portArg + 1] ? argv[portArg + 1] : process.env.PORT || 8897);
+/* r185: --lag delays ONLY the seat answer, leaving media and healthz instant.
+   It opens an observation window for dispatch-level proofs (coalesced re-open,
+   re-open races) and doubles as the slow-negotiation case for first-frame
+   honesty: the shell must look deliberate while the hub is still thinking. */
+const lagArg = argv.indexOf('--lag');
+const LAG = Number(lagArg >= 0 && argv[lagArg + 1] ? argv[lagArg + 1] : 0);
 
 const CORS = {
   'access-control-allow-origin': '*',
@@ -105,8 +111,12 @@ const server = http.createServer((req, res) => {
             : `/proof-media/absent.mp4?start=${startMs}`,
         probe: { fileName: name },
       };
-      res.writeHead(200, { 'content-type': 'application/json', ...CORS });
-      res.end(JSON.stringify(seat));
+      const reply = () => {
+        res.writeHead(200, { 'content-type': 'application/json', ...CORS });
+        res.end(JSON.stringify(seat));
+      };
+      if (LAG > 0) setTimeout(reply, LAG);
+      else reply();
     });
     return;
   }

@@ -125,6 +125,15 @@ export function createHubSource(hub) {
      for ten to thirty seconds on the box. A refusal is NOT null: the hub
      answered, just not with a copy, so the player gets {refusal: status} and
      says which door closed. null stays reserved for "no hub on this network". */
+  /* r185: one negotiation per identical seat ask while it is in flight. A fast
+     re-open (double tap on a card, route bounce home-and-back) used to fire a
+     second POST /app/v1/play for the same identity while the first was still
+     thinking - measured against a lagging mock hub: two answers 519ms apart.
+     The key covers everything the body carries (identity, position, track
+     picks); a genuinely different ask - retry from zero, new track choices -
+     keeps its own door. Waiters share one promise and therefore one result
+     object; callers read it, nothing mutates the seat after delivery. */
+  const playInFlight = new Map();
   const PLAY_CODECS = ['avc1.42E01E', 'vp9', 'av01.0.05M.08'];
   async function playIdentity(identity, opts = {}) {
     if (!(await hubOn())) return null;
@@ -142,13 +151,28 @@ export function createHubSource(hub) {
     if (opts.audio) body.audio = opts.audio;
     if (opts.sub) body.sub = opts.sub;
     if (opts.audioMix) body.audioMix = opts.audioMix;
-    const res = await hub.requestFull('/app/v1/play', 35000, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(body),
-    });
-    if (res.status === 200 && res.data) return res.data;
-    return { refusal: res.status };
+    const key = JSON.stringify([
+      body.identity, body.positionMs, body.audio || null, body.sub || null, body.audioMix || null,
+    ]);
+    const pending = playInFlight.get(key);
+    if (pending) return pending;
+    const run = (async () => {
+      try {
+        const res = await hub.requestFull('/app/v1/play', 35000, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(body),
+        });
+        if (res.status === 200 && res.data) return res.data;
+        return { refusal: res.status };
+      } finally {
+        /* Only this generation clears the slot: a later identical ask that
+           arrived while this one settled must not evict its own successor. */
+        if (playInFlight.get(key) === run) playInFlight.delete(key);
+      }
+    })();
+    playInFlight.set(key, run);
+    return run;
   }
 
   /* apiUrl in v2 terms: absolute URLs ride through, hub-relative paths get

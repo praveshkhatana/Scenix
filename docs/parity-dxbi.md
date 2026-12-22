@@ -891,4 +891,19 @@ Suspicions closed by measurement this round (no code change):
 - Card caption clipping: phone top10 titles measure clientHeight == scrollHeight == 17px at caption width 185px for all ten cards - the line-clamp never engages and nothing escapes; the apparent sliced 'The Last Projectionis' was an image-edge artifact of the downscaled plate.
 - Heading casing and resume-bar uniformity from r183 re-confirmed on the phone tier during this sweep.
 
-Verification plates after: scripts/r184-d-desk-top10-post.png (byte-identical sha to the winning A/B plate, proving the natural state now matches the tuned style) and scripts/r184-e-phone-top10-post.png ('Top 10 today' and 'Recommended for you' both read as spaced words).
+Verification plates after: scripts/r184-d-desk-top10-post.png (byte-identical sha to the winning A/B plate, proving the natural state now matches the tuned style) and scripts/r184-e-phone-top10-post.png ('Top 10 today' and 'Recommended for you' both read as spaced words).### r185 - one negotiation per seat ask: play dispatch coalescing proven on a lagging hub
+
+The parked backlog item "hub-port dispatch coalescing" finally became measurable this round. scripts/mock-hub.mjs gained a --lag flag that delays ONLY the seat answer (media and healthz stay instant): it opens an observation window where re-open races can be photographed, and doubles as the slow-negotiation case the first-frame honesty target asks for. A second instance on port 8898 with --lag 2500 serves these proofs without touching the default 8897 instance.
+
+Baseline against the lagging hub: deep-link into #/player/proof:seat, bounce home-and-back inside the 2.5s window, and count completed POST /app/v1/play entries in resource timing. Two answers arrived, starts 5929ms and 6448ms apart - the second open negotiated the same identity while the first was still thinking, exactly the waste the backlog described.
+
+Fix at the owner: playIdentity in packages/shell-web/hub-source.js now keeps a module-scope playInFlight map keyed by JSON of everything the body carries (identity, positionMs, audio, sub, audioMix). An identical ask arriving while one is in flight returns the same promise; a genuinely different ask - retry from zero, new track picks - gets its own door. The settle path clears the slot only if the entry is still its own generation, so a successor registered during settling is never evicted. Waiters share one result object; nothing mutates the seat after delivery.
+
+Verification chain, all against the same lagging instance:
+
+- Post-fix replay of the race: ONE post, single start 6432ms - the overlapping open rode the in-flight promise.
+- Regression guard: re-open AFTER the first seat settled still dispatches fresh - two posts, starts 6353ms and 10202ms - so the dedupe never swallows a legitimate later request.
+- Surface proof after a doubled open: scripts/r185-c-desk-after-coalesce.png shows one clean honest-error card ("This copy will not play") fed by the shared seat, no duplicated chrome.
+- Honesty plate mid-negotiation: scripts/r185-a-desk-negotiate.png - NEGOTIATING chip with the cold-source sentence, "Seat: waiting on the hub answer", "The hub copy is still on its way": the lag is announced instead of faked.
+
+Transcription lesson logged again: the codec literal is av01.0.05M.08; two patch attempts failed on my hand-typed av01.005M.08 before a byte-level dump named the truth. Grep or read verbatim before every old_string.
