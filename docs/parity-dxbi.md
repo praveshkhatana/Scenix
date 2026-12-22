@@ -549,3 +549,29 @@ Logged-not-fixed: two consecutive webshot runs fell back to the mock home becaus
   * r173-g-hub-desktop.png: hub ON still rendered the MOCK tier DOM (live
     #/player route gap, backlog). Chrome proof therefore stands on mock runs;
     graceful-fallback behavior itself is a win for the anchor law.
+
+## - seek-from-mid and ended-resume honesty r174 -
+  Standing backlog items closed this wave:
+  * BOTTOM-RIGHT OVERLAP (times vs fullscreen): CLOSED by measurement, not
+    opinion. Rect probes on both tiers (desktop 1280x800, phone 390x844,
+    awake, t01) collected bounding rects for pill / fullscreen stop / total
+    clock / seat / note / mute and tested every pair for intersection:
+    zero pairs overlap on either tier. The r168 unification (clocks into the
+    seek row, utils into corner groups) removed the collision at root; these
+    probes are the regression guard for it. Proofs: r174-desk-rects.png,
+    r174-phone-rects.png (eval payloads in the run logs).
+  * SEEK-FROM-MID: verified on the mock tier end to end. Seeking to 50% mid
+    playback holds: --sc-played 50%, clock 26:00/52:00, seat line admits the
+    optimism ("the mock clock follows"). Proof: r174-seek-mid.png.
+  * ENDED-THEN-PLAY LIE FIXED AT ROOT. The optimistic tick gates on
+    transport being playing/healed, so after the script's final beat the play
+    button flipped playingUI while the clock stayed frozen - and the seat
+    line claimed "the mock clock runs". Root fix in the mock togglePlay: when
+    play is pressed on an ended verdict, the script re-runs FROM THE POSITION
+    THE HAND LEFT (elapsed kept) and the seat line says so verbatim ("Replaying
+    the mock script from 26:00 - the clock follows the hand."). Ended remains
+    a source verdict, never a hand verdict. Proof: r174-seek-resume.png -
+    chip cycles its honest phase beats again and the clock climbs 26:00 ->
+    26:01 across a 1.1s window starting from mid-position.
+  Hub tier untouched by the resume fix: real media elements rewind natively on
+  play() at duration, so the lie never existed there.

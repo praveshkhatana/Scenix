@@ -1411,6 +1411,14 @@ export async function renderPlayer(ctx, params) {
   const togglePlay = () => {
     playingUI = !playingUI;
     setPlaying(playingUI);
+    /* Ended is a verdict about the source, not about the hand: pressing play
+       after the clip ran out re-runs the script from the position the hand
+       left, so the optimistic clock never claims to run while it cannot. */
+    if (playingUI && transport === 'ended') {
+      session.start();
+      seat(`Replaying the mock script from ${clock(elapsed)} - the clock follows the hand.`);
+      return;
+    }
     seat(playingUI ? 'Playing - the mock clock runs.' : 'Paused - the mock clock holds here.');
   };
   playBtn.addEventListener('click', togglePlay);
