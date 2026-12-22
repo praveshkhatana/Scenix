@@ -1697,12 +1697,6 @@ body:has(.sc-detail) .sc-nav { display: none; }
   color: var(--ink3);
 }
 
-.sc-player__vol {
-  width: calc(96px * var(--s));
-  accent-color: var(--brand);
-  cursor: pointer;
-}
-
 /* The seat line: what the hand last did. Sits left of the session note. */
 .sc-player__seat {
   font-size: var(--t-meta);
@@ -1923,8 +1917,11 @@ body:has(.sc-detail) .sc-nav { display: none; }
     z-index: -1;
     pointer-events: none;
   }
-  .sc-player--hub .sc-player__transportrow { display: contents; }
-  .sc-player--hub .sc-player__btns {
+  /* r168: the immersive frame dresses every tier - the transport cluster is
+     centered over the art and the utility corner sits bottom-right for both
+     the hub copy and the fixture stage, so one owner of shape serves both. */
+  .sc-player .sc-player__transportrow { display: contents; }
+  .sc-player .sc-player__btns {
     position: absolute;
     top: 50%;
     left: 0;
@@ -1936,30 +1933,30 @@ body:has(.sc-detail) .sc-nav { display: none; }
     gap: calc(40px * var(--s));
     pointer-events: auto;
   }
-  .sc-player--hub .sc-player__btns > .sc-player__iconbtn:not(:nth-child(2)) {
+  .sc-player .sc-player__btns > .sc-player__iconbtn:not(:nth-child(2)) {
     width: calc(44px * var(--s));
     height: calc(44px * var(--s));
     background: transparent;
     border: 0;
     opacity: .8;
   }
-  .sc-player--hub .sc-player__btns > .sc-player__iconbtn:not(:nth-child(2)) svg {
+  .sc-player .sc-player__btns > .sc-player__iconbtn:not(:nth-child(2)) svg {
     width: calc(36px * var(--s));
     height: calc(36px * var(--s));
   }
-  .sc-player--hub .sc-player__btns > .sc-player__iconbtn:nth-child(2) {
+  .sc-player .sc-player__btns > .sc-player__iconbtn:nth-child(2) {
     width: calc(80px * var(--s));
     height: calc(80px * var(--s));
     background: #ffffff;
     color: #0d0b20;
     border-radius: 999px;
   }
-  .sc-player--hub .sc-player__btns > .sc-player__iconbtn:nth-child(2) svg {
+  .sc-player .sc-player__btns > .sc-player__iconbtn:nth-child(2) svg {
     width: calc(36px * var(--s));
     height: calc(36px * var(--s));
     margin-left: calc(4px * var(--s));
   }
-  .sc-player--hub .sc-player__utils {
+  .sc-player .sc-player__utils {
     position: absolute;
     right: calc(32px * var(--s));
     bottom: calc(48px * var(--s));
@@ -1969,34 +1966,23 @@ body:has(.sc-detail) .sc-nav { display: none; }
     gap: calc(24px * var(--s));
     pointer-events: auto;
   }
-  .sc-player--hub .sc-player__vol,
-  .sc-player--hub .sc-player__util--settings { display: none; }
-
-  /* The fixture tier keeps its word-chip furniture out of the immersive frame:
-     the sheet silhouette belongs to the real copy, and the mock column would
-     wrap text buttons over the art. Its one honest line - the combined clock -
-     rides the same times-row-and-bar shape the sheet carries. */
-  .sc-player:not(.sc-player--hub) .sc-player__btns { display: none; }
-  .sc-player:not(.sc-player--hub) .sc-player__time {
-    order: 2;
-    margin-left: auto;
-    font-size: calc(12px * var(--s));
-    font-weight: 700;
-    color: rgba(255, 255, 255, .6);
-  }
-  .sc-player:not(.sc-player--hub) .sc-player__seek {
-    order: 3;
-    flex: 0 0 100%;
-  }
+  /* r172: the desktop utility groups flatten back into one row on the phone,
+     and the desktop-only chrome - top bar, grade wash, fixture title card,
+     next-episode pill - stays hidden here; frame B wears its own silhouette. */
+  .sc-player .sc-player__utils > * { display: contents; }
+  .sc-player .sc-player__topbar,
+  .sc-player .sc-player__grade,
+  .sc-player .sc-player__nextpill,
+  .sc-player .sc-player__titlecard--fixture { display: none; }
 
   /* The giant fixture glyph is desktop furniture; the phone frame carries the
      picture and the watching stack instead. */
   .sc-player__glyph { display: none; }
-  .sc-player--hub .sc-player__utils .sc-player__iconbtn--sm {
+  .sc-player .sc-player__utils .sc-player__iconbtn--sm {
     width: calc(32px * var(--s));
     height: calc(32px * var(--s));
   }
-  .sc-player--hub .sc-player__utils .sc-player__iconbtn--sm svg {
+  .sc-player .sc-player__utils .sc-player__iconbtn--sm svg {
     width: calc(24px * var(--s));
     height: calc(24px * var(--s));
   }
@@ -2019,15 +2005,15 @@ body:has(.sc-detail) .sc-nav { display: none; }
     row-gap: calc(8px * var(--s));
     pointer-events: auto;
   }
-  .sc-player--hub .sc-player__clock {
+  .sc-player .sc-player__clock {
     font-size: calc(12px * var(--s));
     font-weight: 700;
     color: rgba(255, 255, 255, .6);
     min-width: 0;
   }
-  .sc-player--hub .sc-player__clock--pos { order: 1; margin-right: auto; text-align: left; }
-  .sc-player--hub .sc-player__clock--dur { order: 2; margin-left: auto; text-align: right; }
-  .sc-player--hub .sc-player__scrub {
+  .sc-player .sc-player__clock--pos { order: 1; margin-right: auto; text-align: left; }
+  .sc-player .sc-player__clock--dur { order: 2; margin-left: auto; text-align: right; }
+  .sc-player .sc-player__scrub {
     order: 3;
     flex: 0 0 100%;
     height: calc(20px * var(--s));
@@ -2081,6 +2067,263 @@ body:has(.sc-detail) .sc-nav { display: none; }
     background: rgba(255, 255, 255, .2);
     z-index: 5;
   }
+}
+
+/* ==========================================================================
+   r172 DESKTOP REBASE - owner ruling: the desktop player master is the sheet
+   "Stremio X" (#screen-player, design-2cd0c962 L279-358), not this repo's
+   phone-first invention. One DOM, one builder: every node above paints both
+   tiers; this block restyles the SAME nodes into the sheet's desktop chrome
+   and retires what the repo invented while the sheet went uncited. Source
+   order beats the base block; the phone block (<=760) never sees these rules.
+   Raw px ride the sheet's native desktop viewport, scaled by --s like house
+   chrome everywhere else.
+   ========================================================================== */
+@media (min-width: 761px) {
+  /* Top bar: back circle left, bare settings/info doors right. The title
+     stack between them is centred by the stage itself, see titlecard below. */
+  .sc-player .sc-player__topbar {
+    position: absolute;
+    top: calc(28px * var(--s));
+    left: calc(40px * var(--s));
+    right: calc(40px * var(--s));
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    z-index: 6;
+    transition: opacity .3s ease;
+  }
+  .sc-player[data-idle='1'] .sc-player__topbar { opacity: 0; pointer-events: none; }
+  .sc-player .sc-player__topback {
+    width: calc(48px * var(--s));
+    height: calc(48px * var(--s));
+    border-radius: 999px;
+    border: 0;
+    background: rgba(255, 255, 255, .1);
+    color: #fff;
+    display: grid;
+    place-items: center;
+    cursor: pointer;
+    transition: background .2s ease;
+  }
+  .sc-player .sc-player__topback:hover { background: rgba(255, 255, 255, .2); }
+  .sc-player .sc-player__topback svg { width: calc(20px * var(--s)); height: calc(20px * var(--s)); }
+  .sc-player .sc-player__toprights { display: flex; align-items: center; gap: calc(20px * var(--s)); }
+  .sc-player .sc-player__toprights button {
+    border: 0;
+    background: transparent;
+    color: rgba(255, 255, 255, .85);
+    width: calc(28px * var(--s));
+    height: calc(28px * var(--s));
+    display: grid;
+    place-items: center;
+    cursor: pointer;
+    padding: 0;
+  }
+  .sc-player .sc-player__toprights button:hover { color: #fff; }
+  .sc-player .sc-player__toprights svg { width: calc(24px * var(--s)); height: calc(24px * var(--s)); }
+
+  /* The title card centres over the art like the sheet's h4+p pair; the
+     WATCHING eyebrow is phone-only furniture. */
+  .sc-player .sc-player__titlecard {
+    position: absolute;
+    top: calc(34px * var(--s));
+    left: 50%;
+    transform: translateX(-50%);
+    bottom: auto;
+    text-align: center;
+    max-width: min(calc(560px * var(--s)), 60vw);
+    z-index: 5;
+    pointer-events: none;
+  }
+  .sc-player .sc-player__eyebrow { display: none; }
+  .sc-player .sc-player__title { font-size: calc(16px * var(--s)); font-weight: 700; color: #fff; }
+  .sc-player .sc-player__titlemeta {
+    font-size: calc(12px * var(--s));
+    color: rgba(255, 255, 255, .6);
+    margin-top: calc(2px * var(--s));
+  }
+
+  /* Retirements: the brand tile and the two scrim bands were repo inventions;
+     the sheet grades the whole stage in one wash instead. */
+  .sc-player .sc-player__brand { display: none; }
+  .sc-player .sc-player__scrim { display: none; }
+  .sc-player .sc-player__grade {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    z-index: 1;
+    background: linear-gradient(to top, rgba(0, 0, 0, .85), rgba(0, 0, 0, 0) 45%, rgba(0, 0, 0, .6));
+  }
+
+  /* The app nav header and the repo's giant stage watermark are not in the
+     sheet's frame: the nav drops a logo tile over the art, the glyph repeats
+     the title card at poster scale. The phone block already hides the glyph;
+     the nav hide follows the house body:has() pattern (gate/detail rules). */
+  body:has(.sc-player) .sc-nav { display: none; }
+  .sc-player .sc-player__glyph { display: none; }
+
+  /* Bottom stack: transportrow dissolves into the controls column (the phone
+     technique, reversed) so order can place btns / seek / utils deliberately. */
+  .sc-player .sc-player__controls {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    padding: 0 calc(40px * var(--s)) calc(28px * var(--s));
+    gap: 0;
+  }
+  .sc-player .sc-player__transportrow { display: contents; }
+  .sc-player .sc-player__btns {
+    order: 1;
+    position: static;
+    transform: none;
+    width: 100%;
+    justify-content: center;
+    gap: calc(48px * var(--s));
+    margin-bottom: calc(32px * var(--s));
+  }
+  .sc-player .sc-player__btns > .sc-player__iconbtn {
+    background: transparent;
+    border: 0;
+    color: rgba(255, 255, 255, .6);
+    width: calc(44px * var(--s));
+    height: calc(44px * var(--s));
+  }
+  .sc-player .sc-player__btns > .sc-player__iconbtn:hover { color: #fff; background: transparent; }
+  .sc-player .sc-player__btns > .sc-player__iconbtn svg { width: calc(30px * var(--s)); height: calc(30px * var(--s)); }
+  /* Centre play: the sheet's 80px disc with its deep drop shadow. Law #1: the
+     token gradient (--grad-brand, 9deg) stands in for the sheet's literal
+     135deg - logged as a micro-deviation in docs/parity-dxbi.md. */
+  .sc-player .sc-player__btns > .sc-player__iconbtn:nth-child(2) {
+    width: calc(80px * var(--s));
+    height: calc(80px * var(--s));
+    background: var(--grad-brand);
+    color: #fff;
+    box-shadow: 0 calc(25px * var(--s)) calc(50px * var(--s)) calc(-12px * var(--s)) rgba(0, 0, 0, .6);
+  }
+  .sc-player .sc-player__btns > .sc-player__iconbtn:nth-child(2) svg {
+    width: calc(36px * var(--s));
+    height: calc(36px * var(--s));
+  }
+
+  .sc-player .sc-player__seekrow {
+    order: 2;
+    position: static;
+    width: min(calc(1024px * var(--s)), 100%);
+    margin: 0 auto calc(16px * var(--s));
+    gap: calc(16px * var(--s));
+    align-items: center;
+  }
+  .sc-player .sc-player__clock {
+    font-size: calc(12px * var(--s));
+    font-weight: 700;
+    color: rgba(255, 255, 255, .9);
+    font-variant-numeric: tabular-nums;
+  }
+  .sc-player .sc-player__clock--dur { color: rgba(255, 255, 255, .6); }
+  .sc-player .sc-player__scrub { flex: 1; height: calc(24px * var(--s)); position: relative; }
+  /* Lime fill on desktop (the sheet's knob ring colour), brand gradient on
+     phone - split by media query, --sc-played stays the single owner. */
+  .sc-player .sc-player__seek {
+    height: calc(6px * var(--s));
+    border-radius: 999px;
+    background-color: rgba(255, 255, 255, .2);
+    background-image: linear-gradient(var(--lime), var(--lime));
+    background-size: var(--sc-played, 0%) 100%;
+    background-repeat: no-repeat;
+  }
+  .sc-player .sc-player__seek::-webkit-slider-thumb {
+    width: calc(16px * var(--s));
+    height: calc(16px * var(--s));
+    background: #ffffff;
+    box-shadow: 0 0 0 0 rgba(109, 187, 0, .45);
+    animation: sc-knob-pulse 2s ease-out infinite;
+  }
+  .sc-player .sc-player__seek::-moz-range-thumb {
+    width: calc(16px * var(--s));
+    height: calc(16px * var(--s));
+    background: #ffffff;
+    box-shadow: 0 0 0 0 rgba(109, 187, 0, .45);
+    animation: sc-knob-pulse 2s ease-out infinite;
+  }
+
+  .sc-player .sc-player__utils {
+    order: 3;
+    position: static;
+    transform: none;
+    width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-top: calc(8px * var(--s));
+  }
+  .sc-player .sc-player__utils-group { display: flex; align-items: center; gap: calc(24px * var(--s)); }
+  .sc-player .sc-player__utils-group--right { gap: calc(32px * var(--s)); }
+  .sc-player .sc-player__utils .sc-player__iconbtn--sm {
+    width: auto;
+    height: auto;
+    background: transparent;
+    border: 0;
+    color: rgba(255, 255, 255, .85);
+    padding: 0;
+  }
+  .sc-player .sc-player__utils .sc-player__iconbtn--sm:hover { color: #fff; background: transparent; }
+  .sc-player .sc-player__utils .sc-player__iconbtn--sm svg { width: calc(20px * var(--s)); height: calc(20px * var(--s)); }
+  .sc-player .sc-player__nextpill {
+    display: inline-flex;
+    align-items: center;
+    gap: calc(8px * var(--s));
+    border: 0;
+    cursor: pointer;
+    background: rgba(255, 255, 255, .1);
+    color: #fff;
+    font-size: calc(11px * var(--s));
+    font-weight: 700;
+    letter-spacing: .1em;
+    text-transform: uppercase;
+    padding: calc(8px * var(--s)) calc(16px * var(--s));
+    border-radius: calc(8px * var(--s));
+  }
+  .sc-player .sc-player__nextpill[hidden] { display: none; }
+  .sc-player .sc-player__nextpill:hover { background: rgba(255, 255, 255, .18); }
+  .sc-player .sc-player__nextpill svg { width: calc(14px * var(--s)); height: calc(14px * var(--s)); }
+
+  /* Honest diagnostics keep their places as a quiet meta footer under utils. */
+  .sc-player .sc-player__audios,
+  .sc-player .sc-player__fact,
+  .sc-player .sc-player__seat,
+  .sc-player .sc-player__note { order: 4; }
+  .sc-player .sc-player__seat { max-width: 62%; color: rgba(255, 255, 255, .45); }
+  .sc-player .sc-player__note { color: rgba(255, 255, 255, .35); }
+  /* The status rail moves up under the top bar so the taller bottom stack
+     never walks over it. */
+  .sc-player .sc-player__statusrail {
+    top: calc(96px * var(--s));
+    bottom: auto;
+    left: calc(40px * var(--s));
+  }
+  /* The honest status chip follows the same logic: the bottom stack grew
+     three rows deep on this tier, so its old floating position would walk
+     across the transport. Under the title card it reads as a caption. */
+  .sc-player .sc-player__state {
+    top: calc(96px * var(--s));
+    bottom: auto;
+  }
+}
+
+/* The sheet's watch-pulse: a lime ring breathing out of the seek knob. */
+@keyframes sc-knob-pulse {
+  0% { box-shadow: 0 0 0 0 rgba(109, 187, 0, .45); }
+  70% { box-shadow: 0 0 0 calc(10px * var(--s)) rgba(109, 187, 0, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(109, 187, 0, 0); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sc-player .sc-player__seek::-webkit-slider-thumb,
+  .sc-player .sc-player__seek::-moz-range-thumb { animation: none; }
 }
 
 @media (max-width: 760px) {
@@ -2630,8 +2873,7 @@ body:has(.sc-detail) .sc-nav { display: none; }
      detail route's phone insurance now lives in its own block above the trailer
      rules; nothing here needs to touch the detail screen anymore. */
   .sc-player__state { bottom: calc(255px * var(--s)); }
-  /* phone player bar: smaller text buttons, narrower volume, card higher */
-  .sc-player__vol { width: calc(72px * var(--s)); }
+  /* phone player bar: card higher (the volume slider retired in r172). */
   .sc-player__card { top: 24%; }
   /* the gate asks one question; it does not shout it in billboard type */
   .sc-gate__title { font-size: var(--t-h3); }

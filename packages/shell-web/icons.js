@@ -52,6 +52,9 @@ const STROKE_PATHS = {
   /* Sheet mobile showcase line 604: the player's more-stop reads as three
      stacked dots. Round caps turn the zero-length strokes into the dots. */
   dots: 'M12 5h.01M12 12h.01M12 19h.01',
+  /* r172 desktop rebase (sheet 2cd0c962 L338): the utility row's subtitle
+     door - a slab with two baseline dashes, stroked like the family. */
+  subtitles: 'M3 6a3 3 0 0 1 3-3h12a3 3 0 0 1 3 3v12a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3zM8 16h3M14 16h2',
 };
 
 /* Filled paths: the transport cluster. */
@@ -65,6 +68,9 @@ const FILL_PATHS = {
      arc arrows above stay the desktop voice. One owner, two tiers. */
   rewTri: 'M14 6v12L4.5 12z',
   ffTri: 'M10 6v12l9.5-6z',
+  /* r172: the sheet's next-episode pill carries a bar-plus-triangle skip mark
+     (phosphor skip-forward); the arc pair above keeps the transport voice. */
+  skipFwdBar: 'M5 5h2.4v14H5zM9.4 5.6v12.8L19 12z',
 };
 
 /**

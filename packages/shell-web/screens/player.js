@@ -3,8 +3,9 @@
 
    The placeholder stage narrates buffering / playing / stall / heal / end
    from the core's session clock; this screen renders the states AND the
-   control set over them (wave 8): play/pause, an optimistic seek bar with a
-   time label, volume + mute, audio track select, subtitle select, a
+   control set over them (wave 8): play/pause, an optimistic seek bar flanked
+   by two honest clocks, a mute door (the volume slider retired in r172),
+   audio track select, subtitle select, a
    source/quality picker that re-seats on the copy's facts, a fullscreen
    toggle, and prev/next episode when the mock detail carries episodes.
    Every control is real against mock state - none is a dead button.
@@ -143,6 +144,154 @@ function paintSeekFill(seek) {
   seek.style.setProperty('--sc-played', `${pct}%`);
 }
 
+/* r168 chrome unification: the transport trio and the utility corner used to
+   have two owners - drawn icons on the hub stage, unstyled word pills on the
+   fixture stage - so the same app changed shape with the data source, and the
+   phone frame hid the fixture cluster outright instead of dressing it. One
+   builder now owns both tiers: identical glyphs, aria labels and state
+   painters; each tier keeps only its handlers, honesty lines and sheet. */
+function buildTransportCluster(opts = {}) {
+  const live = opts.live === true;
+  const btns = document.createElement('div');
+  btns.className = 'sc-player__btns';
+  const iconBtn = (name, ariaLabel, small) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = small
+      ? 'sc-player__iconbtn sc-player__iconbtn--sm'
+      : 'sc-player__iconbtn';
+    b.setAttribute('aria-label', ariaLabel);
+    b.title = ariaLabel;
+    b.append(icon(name));
+    /* The hub stages these disabled until the copy answers; the fixture tier
+       is live from the first paint, so every door opens at once. */
+    b.disabled = !live;
+    return b;
+  };
+  const backBtn = iconBtn('skipBack', 'Back 10 seconds');
+  const playBtn = iconBtn('play', 'Play or pause');
+  const fwdBtn = iconBtn('skipFwd', 'Forward 10 seconds');
+  /* Sheet 05 frame B: the phone frame draws the skip pair as solid triangles.
+     Both glyphs ride the same two buttons - the arc arrow stays the desktop
+     voice - and the tier's media rule picks which one paints. */
+  backBtn.firstChild.classList.add('sc-player__ic-arc');
+  fwdBtn.firstChild.classList.add('sc-player__ic-arc');
+  const triOf = (name) => {
+    const s = icon(name);
+    s.classList.add('sc-player__ic-tri');
+    return s;
+  };
+  backBtn.append(triOf('rewTri'));
+  fwdBtn.append(triOf('ffTri'));
+  btns.append(backBtn, playBtn, fwdBtn);
+
+  const utils = document.createElement('div');
+  utils.className = 'sc-player__utils';
+  /* r172 desktop rebase (sheet 2cd0c962 L300-357): the utility corner splits
+     into two groups so the desktop sheet can space them apart - speaker plus
+     subtitle door on the left, next-episode pill plus full screen on the
+     right. The phone media block flattens both groups back into one row. */
+  const utilsLeft = document.createElement('div');
+  utilsLeft.className = 'sc-player__utils-group sc-player__utils-group--left';
+  const muteBtn = iconBtn('mute', 'Mute or unmute', true);
+  muteBtn.setAttribute('aria-pressed', 'false');
+  const subsBtn = iconBtn('subtitles', 'Subtitle settings', true);
+  utilsLeft.append(muteBtn, subsBtn);
+  const gearBtn = iconBtn('gear', 'Audio and subtitle settings', true);
+  gearBtn.disabled = false;
+  const fsBtn = iconBtn('fullscreen', 'Full screen', true);
+  fsBtn.disabled = false;
+  /* Sheet L344-352: the next-episode pill only earns its place when the copy
+     actually carries more episodes; callers unhide it once they know. */
+  const nextPill = document.createElement('button');
+  nextPill.type = 'button';
+  nextPill.className = 'sc-player__nextpill';
+  nextPill.hidden = true;
+  nextPill.append(document.createTextNode('Next Episode'));
+  nextPill.append(icon('skipFwdBar'));
+  const utilsRight = document.createElement('div');
+  utilsRight.className = 'sc-player__utils-group sc-player__utils-group--right';
+  utilsRight.append(nextPill, fsBtn);
+  utils.append(utilsLeft, utilsRight);
+  /* The gear left this row in r172: the desktop sheet parks settings and info
+     in the top bar beside the title. The phone tier hides that whole bar and
+     its corners more-stop opens the same sheet, so no door is lost. */
+
+  /* P2: one row carries the centered cluster and the right utility corner. */
+  const row = document.createElement('div');
+  row.className = 'sc-player__transportrow';
+  row.append(btns, utils);
+
+  /* State painters: one owner for glyph, aria label, tooltip and pressed
+     state, so no tier can leave a button wearing the other tier's word. */
+  const setPlaying = (playing) => {
+    playBtn.replaceChildren(icon(playing ? 'pause' : 'play'));
+    playBtn.setAttribute('aria-label', playing ? 'Pause' : 'Play');
+    playBtn.title = playing ? 'Pause' : 'Play';
+    playBtn.dataset.state = playing ? 'pause' : 'play';
+  };
+  const setMuted = (m) => {
+    muteBtn.replaceChildren(icon(m ? 'mute' : 'volume'));
+    muteBtn.setAttribute('aria-label', m ? 'Unmute' : 'Mute');
+    muteBtn.title = m ? 'Unmute' : 'Mute';
+    muteBtn.setAttribute('aria-pressed', m ? 'true' : 'false');
+  };
+  const setFullscreen = (on) => {
+    fsBtn.replaceChildren(icon(on ? 'exitFullscreen' : 'fullscreen'));
+    fsBtn.setAttribute('aria-label', on ? 'Exit full screen' : 'Full screen');
+    fsBtn.title = on ? 'Exit full screen' : 'Full screen';
+  };
+  return {
+    row, btns, utils, backBtn, playBtn, fwdBtn, muteBtn, subsBtn, nextPill,
+    gearBtn, fsBtn,
+    setPlaying, setMuted, setFullscreen,
+  };
+}
+
+/* r172 desktop rebase: the sheet's top bar (2cd0c962 L283-297) - a back
+   circle on the left and bare settings/info doors on the right; the title
+   stack between them is centred by the stage itself. Built for both tiers:
+   the phone media block hides the whole bar because frame B already wears
+   its own corners row over the art. */
+function buildTopbar() {
+  const bar = document.createElement('div');
+  bar.className = 'sc-player__topbar';
+  const backBtn = document.createElement('button');
+  backBtn.type = 'button';
+  backBtn.className = 'sc-player__topback';
+  backBtn.setAttribute('aria-label', 'Back to where you were');
+  backBtn.title = 'Back to where you were';
+  backBtn.append(icon('back'));
+  const rights = document.createElement('div');
+  rights.className = 'sc-player__toprights';
+  bar.append(backBtn, rights);
+  return { bar, backBtn, rights };
+}
+
+/* One silhouette for every settings sheet: a labelled group carrying either a
+   row of children or an honest empty note. Lifted to module level in r168 so
+   the fixture tier's sheet and the hub's sheet cannot drift apart. */
+function sheetGroup(labelText, chips, emptyNote) {
+  const group = document.createElement('div');
+  group.className = 'sc-player__sheetgroup';
+  const label = document.createElement('p');
+  label.className = 'sc-player__sheetlabel';
+  label.textContent = labelText;
+  group.append(label);
+  if (chips.length) {
+    const row = document.createElement('div');
+    row.className = 'sc-player__sheetrow';
+    for (const chip of chips) row.append(chip);
+    group.append(row);
+  } else if (emptyNote) {
+    const note = document.createElement('p');
+    note.className = 'sc-player__sheetnote';
+    note.textContent = emptyNote;
+    group.append(note);
+  }
+  return group;
+}
+
 /* ---- wave 13: the hub-backed player ----
    Same stage and the same honest control language, but the frame is a real
    <video> fed by the hub copy. One status line at a time, each saying what
@@ -173,6 +322,13 @@ function buildHubPlayer(ctx, id) {
   const scrimBottom = document.createElement('div');
   scrimBottom.className = 'sc-player__scrim sc-player__scrim--bottom';
   stage.append(scrimTop, scrimBottom);
+
+  /* r172: the desktop sheet grades the whole stage in one wash - black under
+     the chrome, clear across the middle, dim again at the top. One node owns
+     that gradient; the phone keeps its two scrims and hides this. */
+  const gradeEl = document.createElement('div');
+  gradeEl.className = 'sc-player__grade';
+  stage.append(gradeEl);
 
   const brandEl = document.createElement('sc-brand');
   brandEl.className = 'sc-player__brand';
@@ -245,66 +401,24 @@ function buildHubPlayer(ctx, id) {
   seekRow.append(posEl, scrubWrap, durEl);
 
   /* P2: the centered transport cluster - back10, play, fwd10 - with the
-     utility corner (mute + volume, settings, fullscreen) at the right edge.
-     Drawn icons with aria labels; the word labels retired to tooltips. */
-  const btns = document.createElement('div');
-  btns.className = 'sc-player__btns';
-  const iconBtn = (name, ariaLabel, small) => {
-    const b = document.createElement('button');
-    b.type = 'button';
-    b.className = small
-      ? 'sc-player__iconbtn sc-player__iconbtn--sm'
-      : 'sc-player__iconbtn';
-    b.setAttribute('aria-label', ariaLabel);
-    b.title = ariaLabel;
-    b.append(icon(name));
-    b.disabled = true;
-    return b;
-  };
-  const backBtn = iconBtn('skipBack', 'Back 10 seconds');
-  const playBtn = iconBtn('play', 'Play or pause');
-  const fwdBtn = iconBtn('skipFwd', 'Forward 10 seconds');
-  /* Sheet 05 frame B: the phone frame draws the skip pair as solid triangles.
-     Both glyphs ride the same two buttons - the arc arrow stays the desktop
-     voice - and the tier's media rule picks which one paints. */
-  backBtn.firstChild.classList.add('sc-player__ic-arc');
-  fwdBtn.firstChild.classList.add('sc-player__ic-arc');
-  const triOf = (name) => {
-    const s = icon(name);
-    s.classList.add('sc-player__ic-tri');
-    return s;
-  };
-  backBtn.append(triOf('rewTri'));
-  fwdBtn.append(triOf('ffTri'));
-  btns.append(backBtn, playBtn, fwdBtn);
-
-  const utils = document.createElement('div');
-  utils.className = 'sc-player__utils';
-  const muteBtn = iconBtn('mute', 'Mute or unmute', true);
-  muteBtn.setAttribute('aria-pressed', 'false');
-  const vol = document.createElement('input');
-  vol.type = 'range';
-  vol.className = 'sc-player__vol';
-  vol.min = '0';
-  vol.max = '100';
-  vol.step = '5';
-  vol.value = '80';
-  vol.disabled = true;
-  vol.setAttribute('aria-label', 'Volume');
-  const gearBtn = iconBtn('gear', 'Audio and subtitle settings', true);
-  gearBtn.disabled = false;
-  /* The phone tier folds the gear door away - the corner more-stop opens the
-     same sheet, so the quartet narrows to the sheet's mute plus fullscreen
-     duo without losing a single function. */
-  gearBtn.classList.add('sc-player__util--settings');
-  const fsBtn = iconBtn('fullscreen', 'Full screen', true);
-  fsBtn.disabled = false;
-  utils.append(muteBtn, vol, gearBtn, fsBtn);
+     utility groups (mute + subtitles on one side, next-episode pill +
+     fullscreen on the other; the settings gear moved to the top bar in
+     r172). The glyphs, aria labels and state painters are owned by
+     buildTransportCluster above; this tier only stages the doors disabled
+     until the copy answers, and wires handlers in the async half. */
+  const cluster = buildTransportCluster();
+  const btns = cluster.btns;
+  const utils = cluster.utils;
+  const backBtn = cluster.backBtn;
+  const playBtn = cluster.playBtn;
+  const fwdBtn = cluster.fwdBtn;
+  const muteBtn = cluster.muteBtn;
+  const subsBtn = cluster.subsBtn;
+  const gearBtn = cluster.gearBtn;
+  const fsBtn = cluster.fsBtn;
 
   /* P2: one row carries the centered cluster and the right utility corner. */
-  const transportRow = document.createElement('div');
-  transportRow.className = 'sc-player__transportrow';
-  transportRow.append(btns, utils);
+  const transportRow = cluster.row;
 
   /* P7: the settings sheet - one gear-opened sc-modal with grouped chip rows
      (Audio, Subtitles). The inline audio chip row retires into the sheet. */
@@ -329,6 +443,27 @@ function buildHubPlayer(ctx, id) {
 
   controls.append(seekRow, transportRow, audioRow, factEl, seatEl, noteEl);
   stage.append(controls);
+
+  /* r172 top bar: back walks history when there is one, else home; info opens
+     this copy's detail page; the gear moves here from the utility row. */
+  const topbar = buildTopbar();
+  const infoBtn = document.createElement('button');
+  infoBtn.type = 'button';
+  infoBtn.className = 'sc-player__topinfo';
+  infoBtn.setAttribute('aria-label', 'More about this title');
+  infoBtn.title = 'More about this title';
+  infoBtn.append(icon('info'));
+  topbar.rights.append(gearBtn, infoBtn);
+  topbar.backBtn.addEventListener('click', () => {
+    if (window.history.length > 1) window.history.back();
+    else ctx.navigate('#/home');
+  });
+  infoBtn.addEventListener('click', () => ctx.navigate(`#/detail/${id}`));
+  subsBtn.addEventListener('click', () => {
+    if (typeof root.__scOpenSheet === 'function') root.__scOpenSheet();
+  });
+  stage.append(topbar.bar);
+
   stage.append(buildStageCorners(ctx, () => {
     if (typeof root.__scOpenSheet === 'function') root.__scOpenSheet();
   }), buildHomeBar());
@@ -355,7 +490,8 @@ function buildHubPlayer(ctx, id) {
   };
   wireHubPlayback(ctx, id, {
     root, video, glyph: titleEl, titleMeta, statusText, stateChip, note, seat, audioRow,
-    seek, posEl, durEl, buffered, playBtn, backBtn, fwdBtn, muteBtn, vol, fsBtn, gearBtn, factEl,
+    seek, posEl, durEl, buffered, playBtn, backBtn, fwdBtn, muteBtn, fsBtn, gearBtn, factEl,
+    cluster,
   }, (fn) => { teardownExtra = fn; });
   return root;
 }
@@ -559,7 +695,7 @@ async function wireHubPlayback(ctx, id, r, onTeardown) {
     r.glyph.textContent = fileName;
     r.titleMeta.textContent = 'The hub copy is seated - picture and audio facts below.';
   }
-  for (const b of [r.playBtn, r.backBtn, r.fwdBtn, r.muteBtn, r.vol, r.seek]) {
+  for (const b of [r.playBtn, r.backBtn, r.fwdBtn, r.muteBtn, r.seek]) {
     b.disabled = false;
   }
 
@@ -655,26 +791,8 @@ async function wireHubPlayback(ctx, id, r, onTeardown) {
      shows are the tracks the hub last answered with. */
   const sheet = document.createElement('sc-modal');
   r.root.append(sheet);
-  const sheetGroup = (labelText, chips, emptyNote) => {
-    const group = document.createElement('div');
-    group.className = 'sc-player__sheetgroup';
-    const label = document.createElement('p');
-    label.className = 'sc-player__sheetlabel';
-    label.textContent = labelText;
-    group.append(label);
-    if (chips.length) {
-      const row = document.createElement('div');
-      row.className = 'sc-player__sheetrow';
-      for (const chip of chips) row.append(chip);
-      group.append(row);
-    } else if (emptyNote) {
-      const note = document.createElement('p');
-      note.className = 'sc-player__sheetnote';
-      note.textContent = emptyNote;
-      group.append(note);
-    }
-    return group;
-  };
+  /* sheetGroup itself lives at module level now (r168): the fixture tier's
+     sheet builds the same silhouette over its own facts. */
   const openSheet = () => {
     const body = document.createElement('div');
     const audioChips = [];
@@ -720,9 +838,7 @@ async function wireHubPlayback(ctx, id, r, onTeardown) {
   /* P2: the transport button carries drawn icons; the state lives in
      data-state and aria-label, never in swapped text nodes. */
   const setPlayIcon = (playing) => {
-    r.playBtn.replaceChildren(icon(playing ? 'pause' : 'play'));
-    r.playBtn.setAttribute('aria-label', playing ? 'Pause' : 'Play');
-    r.playBtn.dataset.state = playing ? 'pause' : 'play';
+    r.cluster.setPlaying(playing);
   };
   /* The title card doubles as the identity glyph: once the picture lands the
      card stays (it names the title) and the meta line takes the live note. */
@@ -855,10 +971,7 @@ async function wireHubPlayback(ctx, id, r, onTeardown) {
   const setMuted = (v) => {
     muted = v;
     r.video.muted = v;
-    r.muteBtn.replaceChildren(icon(v ? 'mute' : 'volume'));
-    r.muteBtn.setAttribute('aria-label', v ? 'Unmute' : 'Mute');
-    r.muteBtn.title = v ? 'Unmute' : 'Mute';
-    r.muteBtn.setAttribute('aria-pressed', v ? 'true' : 'false');
+    r.cluster.setMuted(v);
   };
   r.muteBtn.addEventListener('click', () => setMuted(!muted));
   /* Wave 13 autoplay policy, now shared by the first seat and every re-open:
@@ -1019,10 +1132,6 @@ async function wireHubPlayback(ctx, id, r, onTeardown) {
     }, 400);
   }
 
-  r.vol.addEventListener('input', () => {
-    r.video.volume = Number(r.vol.value) / 100;
-    r.seat(`Volume ${r.vol.value}%.`);
-  });
   r.seek.addEventListener('input', () => {
     const d = span();
     if (d <= 0) return;
@@ -1054,17 +1163,13 @@ async function wireHubPlayback(ctx, id, r, onTeardown) {
     const on = r.root.dataset.fs === '1';
     if (on) {
       r.root.dataset.fs = '0';
-      r.fsBtn.replaceChildren(icon('fullscreen'));
-      r.fsBtn.setAttribute('aria-label', 'Full screen');
-      r.fsBtn.title = 'Full screen';
+      r.cluster.setFullscreen(false);
       if (document.fullscreenElement && document.exitFullscreen) {
         document.exitFullscreen().catch(() => {});
       }
     } else {
       r.root.dataset.fs = '1';
-      r.fsBtn.replaceChildren(icon('exitFullscreen'));
-      r.fsBtn.setAttribute('aria-label', 'Exit full screen');
-      r.fsBtn.title = 'Exit full screen';
+      r.cluster.setFullscreen(true);
       const req = document.documentElement.requestFullscreen
         && document.documentElement.requestFullscreen();
       if (req && req.catch) {
@@ -1215,9 +1320,14 @@ export async function renderPlayer(ctx, params) {
   card.append(cardTitle, cardNote);
   stage.append(card);
   /* The placeholder stage wears the same immersive corners and home indicator
-     as the hub stage; it has no settings sheet, so the more-stop stays hidden
-     rather than opening an empty dialog. */
-  stage.append(buildStageCorners(ctx, null), buildHomeBar());
+     as the hub stage; r168 gave the fixture tier a settings sheet of its own,
+     so the more-stop earns its place next to the back stop. */
+  stage.append(
+    buildStageCorners(ctx, () => {
+      if (typeof root.__scOpenSheet === 'function') root.__scOpenSheet();
+    }),
+    buildHomeBar(),
+  );
 
   const stateEl = document.createElement('div');
   stateEl.className = 'sc-player__state';
@@ -1254,7 +1364,6 @@ export async function renderPlayer(ctx, params) {
   let elapsed = 0;
   let playingUI = true;
   let muted = false;
-  let volume = 80;
   let transport = 'idle';
   let qualIndex = 0;
   let epIndex = episodes ? 0 : -1;
@@ -1262,6 +1371,14 @@ export async function renderPlayer(ctx, params) {
 
   const seekRow = document.createElement('div');
   seekRow.className = 'sc-player__seekrow';
+  /* r172: the fixture row now wears the hub's clock-scrub-clock silhouette -
+     one shape both tiers read, and the phone media block flanks the edges for
+     whichever tier is looking. The combined time span retired with it. */
+  const posEl = document.createElement('span');
+  posEl.className = 'sc-player__clock sc-player__clock--pos';
+  posEl.textContent = '--:--';
+  const scrubWrap = document.createElement('div');
+  scrubWrap.className = 'sc-player__scrub';
   const seek = document.createElement('input');
   seek.type = 'range';
   seek.className = 'sc-player__seek';
@@ -1270,65 +1387,50 @@ export async function renderPlayer(ctx, params) {
   seek.step = '1';
   seek.value = '0';
   seek.setAttribute('aria-label', 'Seek position');
-  const timeEl = document.createElement('span');
-  timeEl.className = 'sc-player__time';
-  seekRow.append(seek, timeEl);
+  scrubWrap.append(seek);
+  const durEl = document.createElement('span');
+  durEl.className = 'sc-player__clock sc-player__clock--dur';
+  durEl.textContent = '--:--';
+  seekRow.append(posEl, scrubWrap, durEl);
 
   const paintTime = () => {
-    timeEl.textContent = `${clock(elapsed)} / ${clock(durationSec)}`;
+    posEl.textContent = clock(elapsed);
+    durEl.textContent = clock(durationSec);
     seek.value = String(Math.round(elapsed));
     paintSeekFill(seek);
   };
 
-  const btns = document.createElement('div');
-  btns.className = 'sc-player__btns';
-  function textBtn(label, onPress, ariaLabel) {
-    const b = document.createElement('button');
-    b.type = 'button';
-    b.className = 'sc-player__btn';
-    b.textContent = label;
-    if (ariaLabel) b.setAttribute('aria-label', ariaLabel);
-    b.addEventListener('click', onPress);
-    return b;
-  }
+  /* r168: the fixture tier wears the same cluster the hub wears - drawn icons,
+     one aria voice, the same state painters - live from the first paint,
+     because a mock clock needs no negotiation before it can answer the hand. */
+  const cluster = buildTransportCluster({ live: true });
+  const transportRow = cluster.row;
+  const { backBtn, playBtn, fwdBtn, muteBtn, subsBtn, nextPill, gearBtn, fsBtn } = cluster;
+  const { setPlaying, setMuted, setFullscreen } = cluster;
 
-  const playBtn = textBtn('Pause', () => togglePlay(), 'Play or pause');
   const togglePlay = () => {
     playingUI = !playingUI;
-    playBtn.textContent = playingUI ? 'Pause' : 'Play';
+    setPlaying(playingUI);
     seat(playingUI ? 'Playing - the mock clock runs.' : 'Paused - the mock clock holds here.');
   };
+  playBtn.addEventListener('click', togglePlay);
   const nudge = (delta) => {
     elapsed = Math.min(durationSec, Math.max(0, elapsed + delta));
     paintTime();
     seat(`${delta > 0 ? 'Moved +10s' : 'Moved -10s'} - optimistic, the clock follows the hand.`);
   };
-  btns.append(
-    playBtn,
-    textBtn('-10s', () => nudge(-10)),
-    textBtn('+10s', () => nudge(10)),
-  );
+  backBtn.addEventListener('click', () => nudge(-10));
+  fwdBtn.addEventListener('click', () => nudge(10));
 
-  const muteBtn = textBtn('Mute', () => toggleMute(), 'Mute or unmute');
   const toggleMute = () => {
     muted = !muted;
-    muteBtn.textContent = muted ? 'Unmute' : 'Mute';
-    muteBtn.setAttribute('aria-pressed', muted ? 'true' : 'false');
-    seat(muted ? 'Muted - the mock track is silent.' : `Unmuted - volume at ${volume}%.`);
+    setMuted(muted);
+    /* r172: the volume slider retired app-wide - the sheet's utility row has
+       no slider, so the mute door owns volume and speaks honestly about it. */
+    seat(muted ? 'Muted - the mock track is silent.' : 'Unmuted - the mock track speaks.');
   };
-  const vol = document.createElement('input');
-  vol.type = 'range';
-  vol.className = 'sc-player__vol';
-  vol.min = '0';
-  vol.max = '100';
-  vol.step = '5';
-  vol.value = String(volume);
-  vol.setAttribute('aria-label', 'Volume');
-  vol.addEventListener('input', () => {
-    volume = Number(vol.value);
-    seat(`Volume ${volume}% (mock).`);
-  });
-  btns.append(muteBtn, vol);
+  muteBtn.addEventListener('click', toggleMute);
+  setPlaying(true);
 
   /* audio track select: seeded from the saved default lang, options are the
      current seat's audio[] facts */
@@ -1404,43 +1506,108 @@ export async function renderPlayer(ctx, params) {
   /* subtitle seed from the saved default */
   if (ctx.prefs && ctx.prefs.subLang && ctx.prefs.subLang !== 'off') subSel.value = ctx.prefs.subLang;
 
+  /* r168: the fixture tier's settings sheet. The hub folds negotiated facts
+     into chip rows; the fixture folds its three real selects into the same
+     sc-modal silhouette, plus an episode shelf when the detail carries one -
+     one door (gear or corner dots), one owner, no orphan control anywhere. */
+  const sheet = document.createElement('sc-modal');
+  root.append(sheet);
+  const openSheet = () => {
+    const body = document.createElement('div');
+    body.append(sheetGroup('Audio', [audioSel], ''));
+    body.append(sheetGroup('Subtitles', [subSel], ''));
+    body.append(sheetGroup('Stream quality', [qualSel], ''));
+    if (episodes) {
+      const chips = episodes.map((ep, i) => {
+        const chip = document.createElement('button');
+        chip.type = 'button';
+        chip.className = 'sc-player__chip';
+        chip.textContent = `Ep ${ep.num}: ${ep.title}`;
+        chip.setAttribute('aria-pressed', i === epIndex ? 'true' : 'false');
+        chip.addEventListener('click', () => {
+          sheet.close();
+          gotoEpisode(i);
+        });
+        return chip;
+      });
+      body.append(sheetGroup('Episodes', chips, ''));
+    }
+    sheet.open({ title: 'Playback settings', body });
+  };
+  gearBtn.addEventListener('click', openSheet);
+  root.__scOpenSheet = openSheet;
+
   /* fullscreen: real requestFullscreen with an honest note when the window
      refuses; the stage keeps its in-page full-bleed either way */
-  const fsBtn = textBtn('Full screen', () => toggleFullscreen());
   const toggleFullscreen = () => {
     const on = root.dataset.fs === '1';
     if (on) {
       root.dataset.fs = '0';
-      fsBtn.textContent = 'Full screen';
+      setFullscreen(false);
       if (document.fullscreenElement && document.exitFullscreen) document.exitFullscreen().catch(() => {});
       seat('Left fullscreen - the stage frame returns.');
     } else {
       root.dataset.fs = '1';
-      fsBtn.textContent = 'Exit full screen';
+      setFullscreen(true);
       const req = document.documentElement.requestFullscreen && document.documentElement.requestFullscreen();
       if (req && req.catch) req.catch(() => seat('Fullscreen refused by the window - the stage stays in-page full-bleed.'));
       seat('Fullscreen requested - the stage takes the frame.');
     }
   };
-  btns.append(fsBtn);
+  fsBtn.addEventListener('click', toggleFullscreen);
 
-  /* episodes: prev/next only when the mock detail carries a shelf */
-  if (episodes) {
-    const gotoEpisode = (i) => {
-      epIndex = Math.min(episodes.length - 1, Math.max(0, i));
-      elapsed = 0;
-      paintTime();
-      session.start();
-      const ep = episodes[epIndex];
-      seat(`Episode ${ep.num} of ${episodes.length}: ${ep.title} - re-seated from the top.`);
-    };
-    btns.append(
-      textBtn('Prev ep', () => gotoEpisode(epIndex - 1)),
-      textBtn('Next ep', () => gotoEpisode(epIndex + 1)),
-    );
+  /* Episode navigation moved into the settings sheet (r168): the prev/next
+     pills wrapped a column of words over the art on phones. Each chip re-seats
+     the optimistic clock at the picked film. */
+  const gotoEpisode = (i) => {
+    epIndex = Math.min(episodes.length - 1, Math.max(0, i));
+    elapsed = 0;
+    paintTime();
+    session.start();
+    const ep = episodes[epIndex];
+    seat(`Episode ${ep.num} of ${episodes.length}: ${ep.title} - re-seated from the top.`);
+  };
+
+  /* r172 desktop rebase pieces on the fixture stage: the grade wash, the top
+     bar (gear parked here, info door to this copy's detail page) and a
+     title-card-shaped stack the desktop sheet centres over the art. The phone
+     block hides all three; frame B keeps its own corners and watching stack. */
+  const gradeEl = document.createElement('div');
+  gradeEl.className = 'sc-player__grade';
+  const topbar = buildTopbar();
+  const infoBtn = document.createElement('button');
+  infoBtn.type = 'button';
+  infoBtn.className = 'sc-player__topinfo';
+  infoBtn.setAttribute('aria-label', 'More about this title');
+  infoBtn.title = 'More about this title';
+  infoBtn.append(icon('info'));
+  topbar.rights.append(gearBtn, infoBtn);
+  topbar.backBtn.addEventListener('click', () => {
+    if (window.history.length > 1) window.history.back();
+    else ctx.navigate('#/home');
+  });
+  infoBtn.addEventListener('click', () => ctx.navigate(`#/detail/${id}`));
+  subsBtn.addEventListener('click', () => {
+    if (typeof root.__scOpenSheet === 'function') root.__scOpenSheet();
+  });
+  if (episodes && episodes.length > 1) {
+    nextPill.hidden = false;
+    nextPill.addEventListener('click', () => gotoEpisode(epIndex + 1));
   }
+  const fcard = document.createElement('div');
+  fcard.className = 'sc-player__titlecard sc-player__titlecard--fixture';
+  const fcardTitle = document.createElement('p');
+  fcardTitle.className = 'sc-player__title';
+  fcardTitle.textContent = item.title;
+  const fcardMeta = document.createElement('p');
+  fcardMeta.className = 'sc-player__titlemeta';
+  fcardMeta.textContent = episodes && episodes.length
+    ? `Ep ${episodes[0].num}: ${episodes[0].title}`
+    : `${streams[0].label} - mock copy.`;
+  fcard.append(fcardTitle, fcardMeta);
+  stage.append(gradeEl, fcard, topbar.bar);
 
-  controls.append(seekRow, btns, seatEl, noteEl);
+  controls.append(seekRow, transportRow, seatEl, noteEl);
   /* controls live inside the stage: the stage is the positioned box the
      bottom-anchored bar folds against, and the idle fade reads its opacity. */
   stage.append(glyph, stateEl, controls);
@@ -1483,7 +1650,7 @@ export async function renderPlayer(ctx, params) {
       }
       if (s.state === 'ended') {
         playingUI = false;
-        playBtn.textContent = 'Play';
+        setPlaying(false);
         if (ctx.prefs && ctx.prefs.autoplayNext && episodes && epIndex >= 0 && epIndex < episodes.length - 1) {
           seat('Autoplay-next is on - the next episode re-seats in a moment.');
           autoTimer = setTimeout(() => {

@@ -474,3 +474,78 @@ Logged-not-fixed: two consecutive webshot runs fell back to the mock home becaus
   * Boot-to-first-content runs 4-6s on this dev box (pre-existing, unrelated).
   Deliberately kept: PROBE_TIMEOUT_MS 3000, REPROBE_DELAY_MS 6000 single retry,
   SLOW_ROWS_MS 2500, getHome 4000.
+
+## - player chrome unification r168 -
+  Owner directive: one DOM for both tiers, phone silhouette frozen on the 32a286f7
+  Frame B proof. Every change below is additive for the phone block or tier-scoped;
+  new nodes emit on BOTH tiers and the opposing tier hides them.
+  Unified this wave:
+  * Utility row merged into ONE `.sc-player__utils` owner row: mute + subtitles in
+    one group on the left, next-episode pill + fullscreen in the other on the right.
+  * Next-episode pill is conditional: hidden whenever the item carries one episode
+    or fewer (movies never advertise a next). Proven on t03 (hidden) and t01 (shown).
+  * Clocks unified under the same `.sc-player__clock` selectors on both tiers.
+    PHONE-MOCK DELTA versus the r170 proof: the phone now wears the flanking
+    elapsed/total clocks the hub already had; accepted deliberately so the two
+    tiers share one truth instead of two near-copies.
+  DELETIONS (loud, owner-approved direction):
+  * `.sc-player__vol` volume slider RETIRED APP-WIDE. Mute is the only audio door
+    now; the slider owned no behavior the mute button plus the subtitle sheet did
+    not already cover. CSS, JS writer and markup all removed in the same commit.
+  * `.util--settings` class deleted; the settings gear moved to the top bar.
+  * Mock combined-clock span deleted; phone time-span rule deleted.
+  Verification: r168-mock-desktop.png, r168-mock-phone.png, r168-hub-phone.png.
+
+## - desktop player rebase onto the 2cd0c962 frame r173 -
+  Owner ruling: the desktop player master is design-2cd0c962 ("Stremio X"), its
+  #screen-player section IS the target. Phone tier STAYS on Frame B; nothing here
+  rebases it. Mechanism: ONE source-of-truth restyle block `@media (min-width:
+  761px)` written AFTER the phone homebar block so source order wins without
+  touching a single phone rule; every desktop-only node is hidden on phone inside
+  that same discipline.
+  What the desktop frame now carries, from the sheet:
+  * Top bar: circular back stop left, centered bold title + white/60 meta pair,
+    gear + info stops right.
+  * Centered title card retires the repo brand tile and scrim title at this tier.
+  * Full-bleed grade wash (to-black / transparent / to-black/60) replaces scrims.
+  * Transport column: arc-side buttons around an 80px brand-gradient disc,
+    max-w-5xl seek row with tabular clocks and a lime (--sc-played) fill plus a
+    knob wearing `sc-knob-pulse` (keyframes + reduced-motion guard live OUTSIDE
+    the media block), utility corners with the NEXT EPISODE pill.
+  Deviations from the sheet literal, all deliberate:
+  * Side transport glyphs stay the repo's arc arrows; no new rewind-10/ff-10 art.
+  * Disc gradient rides the house `--grad-brand` token (9deg) instead of the
+    sheet's 135deg literal; the token owns one gradient for the whole shell.
+  * Info stop maps to #/detail, the sheet leaves it decorative.
+  * Next-pill conditional retained from r168 (hidden at one episode or fewer).
+  * Desktop seek fill is LIME per sheet; phone keeps the brand gradient fill
+    (Frame B proof). One owner (`paintSeekFill`) reports one percentage; the two
+    tiers paint it differently.
+  * Extras the sheet never had, kept as honest diagnostics and ordered into a
+    fourth footer row: audios/fact/seat/note lines; status rail moves to top-left
+    under the top bar; the status chip parks under the title card as a caption.
+  * Gear sits in the TOP BAR here (it sat in utils on phone until r172 deleted
+    that class); subtitles toggle added beside mute on both tiers.
+  * Desktop raw px ride the house `--s` scale like every other screen, so chrome
+    reads proportionally smaller than the sheet's literal pixels at 1280w.
+    Accepted: house chrome consistency outranks pixel-literal cloning.
+  * Grade wash does NOT fade on idle (sheet-faithful); only chrome fades.
+  * Brand tile + stage glyph watermark + app nav header retire on desktop: the
+    sheet frame owns all three pieces of ground. Nav hide follows the house
+    `body:has(.sc-player)` pattern already used by gate/detail.
+  Found by shots this wave, fixed at root:
+  * The giant centered watermark was `.sc-player__glyph` (item.title at --t-h1),
+    and the blue tile top-left was the app-level `header.sc-nav`, not player DOM.
+  * The status chip's old floating bottom position walked across the taller
+    desktop stack; repositioned before any pixel complained twice.
+  Verification:
+  * r173-a-mock-desktop.png (movie t03, idle: pill hidden=true correct, seek 0.11%
+    honest, volGone, clocks ["00:05","74:00"]).
+  * r173-d-mock-desktop-series.png (series t01, awake: pill flex visible, fcard
+    ep line, top bar rights=2, lime seek, nav/glyph gone).
+  * r173-e/f-mock-phone*.png: phone regression clean - topbar/grade/pill/fixture
+    display:none, utils contents-flattened, grad seek intact, clocks present
+    (the accepted r168 delta).
+  * r173-g-hub-desktop.png: hub ON still rendered the MOCK tier DOM (live
+    #/player route gap, backlog). Chrome proof therefore stands on mock runs;
+    graceful-fallback behavior itself is a win for the anchor law.
