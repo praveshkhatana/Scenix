@@ -532,7 +532,11 @@ sc-rail[data-layout='grid'] { display: none; }
   font-size: var(--t-cinema);
   color: rgba(255, 255, 255, .4);
 }
-#sc-rail-continue .sc-card__progress { height: calc(4px * var(--s)); }
+/* r183: the continue row's 4px*var(--s) progress override is retired. Bar
+   thickness has one owner - components.css .sc-card__progress at 5px*var(--s) -
+   and the quiet-row DNA above covers caption voice only, not art-overlay
+   geometry. Measured drift was 2.59px vs 3.24px on desktop with no stated
+   invariant behind it; every rail now carries the same bar. */
 
 /* ---- profile gate: ecosystem-sheet screen 01, the privacy seam ----
    Sheet geometry at 1920: brand lockup pinned top-left, question heading over

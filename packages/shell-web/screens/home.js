@@ -604,7 +604,11 @@ export async function renderHome(ctx) {
       const recoEl = document.createElement('sc-rail');
       recoEl.id = 'sc-rail-reco';
       recoEl.setAttribute('data-layout', 'grid');
-      recoEl.heading = 'Recommended for You';
+      /* Shelf headings speak one voice: sentence case, the voice every hub-side
+         rail label already carries ('Continue watching', 'Trending now'). The
+         sheet's Title Case phrase is copy, not a casing law - one capitalised
+         heading among sentence-case siblings reads as an accident. */
+      recoEl.heading = 'Recommended for you';
       recoItems.forEach((item) => recoEl.track.append(makeCard(item)));
       rails.append(recoEl);
     }

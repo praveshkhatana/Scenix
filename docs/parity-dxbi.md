@@ -863,4 +863,20 @@ Verification, four states (eval JSON + pixels):
 - phone + dock: btns display none, utils 32x32, centre hit = dialog note - scripts/r182-d-phone-dock.png
 - phone without dock: btns flex centred (0,393,390x58), utils 32x32 - scripts/r182-e-phone-silent.png
 - desktop + dock: dialog clean, no disc tucked under the card edge - scripts/r182-c-desk-after.png
-- desktop without dock: btns flex (26,437,1194x52) - scripts/r182-g-desk-silent.png
+- desktop without dock: btns flex (26,437,1194x52) - scripts/r182-g-desk-silent.png### r183 - shelf voice pass: one casing rule for rail headings, one owner for resume-bar thickness
+
+Measured first, on live mock hub home (webshot eval JSON, desktop 1280 and phone 390):
+
+- Rail headings: 'Continue watching', 'Trending now', 'Top 10 today' all sentence case at 16.8px/700/-0.084px/#e5f2ff, while the synthesised reco shelf printed 'Recommended for You' - a hardcoded Title Case string among sentence-case siblings. The sheet's phrase is copy, not a casing law; one capitalised heading reads as an accident.
+- Resume bars: components.css owns .sc-card__progress at 5px*var(--s); shell.css overrode the continue row to 4px*var(--s) inside a block whose contract is caption DNA only. Measured drift: continue 2.59px vs every other rail 3.24px on desktop, with no stated invariant behind the thinner bar.
+- The standing 'continue-card opacity diff' item closes by measurement here: a descendant-by-descendant computed-opacity dump of the continue card vs a trending card shows identical values everywhere (rating tag .92 both, hover overlay 0 both, everything else 1); the only deltas are the declared DNA (title weight 500, meta rgba(255,255,255,.4)) plus the undeclared progress height retired below.
+
+Fixes:
+
+1. screens/home.js: reco heading becomes 'Recommended for you', with a comment naming the shelf-heading voice rule so the next synthesised shelf defers instead of reinventing casing.
+2. shell.css: the #sc-rail-continue progress-height override is deleted; the base owner governs every rail. r183 comment records the retirement and the measured numbers.
+
+Verification after:
+
+- phone: four headings read 'Continue watching' / 'Trending now' / 'Top 10 today' / 'Recommended for you', all displayed; progress heights collapse to one value per rail (3.6px class, subpixel jitter aside). Plate scripts/r183-a-home-phone-post.png.
+- desktop: continue bars now 3.23-3.24px like every other rail (was pinned 2.59px).
