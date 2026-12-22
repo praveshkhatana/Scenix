@@ -1669,6 +1669,42 @@ body:has(.sc-detail) .sc-nav { display: none; }
   min-width: calc(72px * var(--s));
 }
 
+/* r191: scrub frame preview - the floating panel owned by seek-thumbs.js.
+   Painted in the hover preview's surface language (surface2, inset border
+   ring, card radius); it lives inside .sc-player__scrub, so folding the
+   controls folds the panel with them, and pointer-events none keeps the
+   range input underneath fully grabbable at every moment. */
+.sc-player__thumb {
+  position: absolute;
+  bottom: calc(100% + calc(8px * var(--s)));
+  z-index: 3;
+  inline-size: calc(168px * var(--s));
+  padding: calc(4px * var(--s));
+  border-radius: var(--r-card);
+  background: var(--surface2);
+  box-shadow: inset 0 0 0 1px var(--border);
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+.sc-player__thumb[hidden] { display: none; }
+.sc-player__thumb-frame {
+  display: block;
+  inline-size: 100%;
+  aspect-ratio: 16 / 9;
+  border-radius: var(--r-badge);
+  background: var(--track);
+}
+.sc-player__thumb-time {
+  display: block;
+  margin-top: calc(3px * var(--s));
+  font-size: var(--t-badge);
+  font-weight: 700;
+  letter-spacing: calc(.08em * var(--s));
+  color: var(--ink2);
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
 /* The note and seat lines ride under the transport as quiet meta text -
    the honest narration stays, but inside the designed column, not floating. */
 .sc-player__note {

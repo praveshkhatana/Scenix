@@ -19,6 +19,7 @@
 import { createPlayerSession, clock } from '../../core/mock-source.js';
 import { attachArt } from '../art.js';
 import { icon } from '../icons.js';
+import { attachSeekThumbs } from '../seek-thumbs.js';
 
 const PHASE_WORD = {
   idle: 'Idle',
@@ -501,7 +502,7 @@ function buildHubPlayer(ctx, id) {
   };
   wireHubPlayback(ctx, id, {
     root, video, glyph: titleEl, titleMeta, statusText, stateChip, note, seat, audioRow,
-    seek, posEl, durEl, buffered, playBtn, backBtn, fwdBtn, muteBtn, fsBtn, gearBtn, factEl,
+    seek, posEl, durEl, buffered, scrubWrap, playBtn, backBtn, fwdBtn, muteBtn, fsBtn, gearBtn, factEl,
     cluster,
   }, (fn) => { teardownExtra = fn; });
   return root;
@@ -1215,6 +1216,18 @@ async function wireHubPlayback(ctx, id, r, onTeardown) {
     reOpenTimer = 0;
     if (reOpenBusy && lastIssuedMs === pendingSeekMs) return;
     if (pendingSeekMs > 0) aimAt(pendingSeekMs);
+  });
+
+  /* r191: Netflix-style scrub frames - one owner module paints the floating
+     panel over the bar; this tier only hands it the doors, the seated video
+     and the honest offset/duration getters it must respect. */
+  attachSeekThumbs({
+    wrap: r.scrubWrap,
+    seek: r.seek,
+    getVideo: () => r.video,
+    getOffset: () => offsetSec,
+    getDuration: () => span(),
+    debug: true,
   });
   const toggleFullscreen = () => {
     const on = r.root.dataset.fs === '1';

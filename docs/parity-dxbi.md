@@ -1053,3 +1053,43 @@ Proofs captured against the live page:
   says results come live from the hub - so suggestion chips there would be
   content, not layout. Left alone until a stronger signal arrives.
 - Plates banked untracked: r190-a-phone-search through r190-l-phone-manage.
+## r191 - scrub-bar frame previews (seek thumbnails)
+
+Netflix case study, player beat: rest or drag the scrub bar and a floating
+16:9 panel shows the frame at that instant with its mm:ss label, instead of
+the viewer guessing from time alone. New owner module
+`packages/shell-web/seek-thumbs.js`; `screens/player.js` only stages doors
+(wrap, range input, seated video, offset + span getters); the paint block in
+`shell.css` reuses the hover preview's surface language (surface2, inset
+border ring, card radius).
+
+Parity beats covered: mouse hover, touch drag (pointermove during the
+gesture) and keyboard arrows (range input events) ride one show path; the
+panel lives inside `.sc-player__scrub`, so folding idle chrome folds it too;
+pointer-events none keeps the bar grabbable underneath.
+
+Honesty gates, all deliberate absences rather than fake art: dead duration
+never builds the layer; an unseekable copy skips silently; a tainted canvas
+retires the layer for the session; a hub re-open that swaps src resets the
+sampler and every verdict with it.
+
+Two real bugs found and fixed while proving: (1) `scrubWrap` was missing
+from the wireHubPlayback door bag - ReferenceError, added; (2) the canvas
+taint gotcha - a media element WITHOUT the crossorigin attribute taints the
+canvas even when the hub sends access-control-allow-origin, because the
+fetch itself must run in CORS mode; the sampler now asks for CORS first and
+falls back to one bare load if the host refuses CORS-mode fetches.
+
+Self-verifying proof: marker.webm burns its own running clock into every
+frame, and the thumb frames read 2.51s / 2.01s against seeks of 2.4s / 2.0s
+on desktop and phone - the pixels agree with the seek math.
+
+Scope note: attached to the main player route only; the fixture-plane
+player variant keeps its plain bar this wave.
+
+Plates: `scripts/r191-a-desk-thumb.png` (hover, desktop),
+`scripts/r191-b-phone-thumb.png` (drag, phone),
+`scripts/r191-c-desk-diag.png` (probe run).
+
+Observation accepted as-is: on phone the dragging panel briefly covers part
+of the status pill row; it is transient and floats like Netflix does.
