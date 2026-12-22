@@ -57,6 +57,11 @@ function parseByteRange(header, total) {
   return { start, end };
 }
 
+/* r186: the proof-media owner answers any container a player can be pointed
+   at, not only wav. Extension picks content-type; a missing file stays an
+   honest 404; everything below (Range, throttle script) is container-blind. */
+const MEDIA_TYPES = { '.wav': 'audio/wav', '.webm': 'video/webm', '.mp4': 'video/mp4' };
+
 const server = http.createServer((req, res) => {
   if (req.method === 'OPTIONS') {
     res.writeHead(204, CORS);
@@ -84,12 +89,16 @@ const server = http.createServer((req, res) => {
          starvation plateau the stall chrome can be photographed on without
          racing the renderer, then floods so recovery is a stable plateau too. */
       const isSilent = /silent/.test(String(ask.identity || ''));
-      const name = isSlow || isSilent ? 'tone-slow.wav' : 'proof-copy-1080p.mp4';
+      /* "marker" serves the synthetic canvas recording: real video bytes with
+         a known second-by-second picture, so first-frame paint and mid-file
+         seeks can be photographed instead of argued about. */
+      const isMarker = /marker/.test(String(ask.identity || ''));
+      const name = isMarker ? 'marker.webm' : isSlow || isSilent ? 'tone-slow.wav' : 'proof-copy-1080p.mp4';
       const seat = {
         identity: ask.identity || 'proof:seat',
         /* The tone stream really is 30s at 8kHz mono; the seat must not claim
            98 minutes over bytes that say otherwise. */
-        durationMs: isSlow || isSilent ? 30 * 1000 : 98 * 60 * 1000,
+        durationMs: isMarker ? 4 * 1000 : isSlow || isSilent ? 30 * 1000 : 98 * 60 * 1000,
         fileName: name,
         audioTracks: [
           { id: 'a:0', label: 'Hindi - Stereo', language: 'hin', languageName: 'Hindi', channels: 2, default: true },
@@ -108,7 +117,9 @@ const server = http.createServer((req, res) => {
           ? `/proof-media/tone-slow.wav?start=${startMs}`
           : isSilent
             ? `/proof-media/silent.wav?start=${startMs}`
-            : `/proof-media/absent.mp4?start=${startMs}`,
+            : isMarker
+              ? `/proof-media/marker.webm?start=${startMs}`
+              : `/proof-media/absent.mp4?start=${startMs}`,
         probe: { fileName: name },
       };
       const reply = () => {
@@ -120,7 +131,8 @@ const server = http.createServer((req, res) => {
     });
     return;
   }
-  if (url.pathname.startsWith('/proof-media/') && url.pathname.endsWith('.wav')) {
+  const mediaExt = path.extname(url.pathname);
+  if (url.pathname.startsWith('/proof-media/') && MEDIA_TYPES[mediaExt]) {
     const srcName = /silent/.test(url.pathname) ? 'tone-slow.wav' : path.basename(url.pathname);
     const file = path.join(MEDIA_DIR, srcName);
     if (!fs.existsSync(file)) {
@@ -138,7 +150,7 @@ const server = http.createServer((req, res) => {
     const start = want ? want.start : 0;
     const end = want ? want.end : total - 1;
     const head = {
-      'content-type': 'audio/wav',
+      'content-type': MEDIA_TYPES[mediaExt],
       'cache-control': 'no-store',
       'accept-ranges': 'bytes',
       ...CORS,

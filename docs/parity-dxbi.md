@@ -906,4 +906,17 @@ Verification chain, all against the same lagging instance:
 - Surface proof after a doubled open: scripts/r185-c-desk-after-coalesce.png shows one clean honest-error card ("This copy will not play") fed by the shared seat, no duplicated chrome.
 - Honesty plate mid-negotiation: scripts/r185-a-desk-negotiate.png - NEGOTIATING chip with the cold-source sentence, "Seat: waiting on the hub answer", "The hub copy is still on its way": the lag is announced instead of faked.
 
-Transcription lesson logged again: the codec literal is av01.0.05M.08; two patch attempts failed on my hand-typed av01.005M.08 before a byte-level dump named the truth. Grep or read verbatim before every old_string.
+Transcription lesson logged again: the codec literal is av01.0.05M.08; two patch attempts failed on my hand-typed av01.005M.08 before a byte-level dump named the truth. Grep or read verbatim before every old_string.### r186 - real video bytes enter the proof kit: marker.webm plus a container-blind media owner
+
+Until now every player proof on this repo rode audio-only wav seats or the absent-copy error path: first-frame paint and mid-file seeks could be argued about but never photographed, because no real video bytes existed locally and ffmpeg is not installed. This round manufactures them in-repo. The generator recipe stays beside its fixture at scripts/proof-media/gen-marker.steps: a canvas paints a second-indexed colour band, a white flash bar on band three, a running timestamp and a moving locator rectangle; MediaRecorder captures that stream for four seconds inside headless Chromium; the webm leaves the page through sliced base64 evals and lands as scripts/proof-media/marker.webm, 55944 bytes, byte-exact against the size the page claimed.
+
+Two tool truths fell out of the exfil. Webshot truncates any single eval result near four thousand characters, so one-shot base64 silently lost its tail; slicing into bounded chunks and reassembling outside the page is the durable shape. And PowerShell's greater-than redirection writes UTF-16LE, which made the first decoder blind until it tried both readings.
+
+With bytes in hand the mock hub grew up: the proof-media route now maps any known extension to its content-type (wav, webm, mp4), keeps missing files an honest 404, and its Range machinery is container-blind by construction - one owning window serves all copies. A marker identity answers a four-second seat pointing at the recording.
+
+Proofs captured against the live page:
+
+- Fast first frame, measured in the open: navigation, hash change, wake, and by the first plate the copy is already two seconds into playback with readyState four - seat, load and decode together inside roughly a second after the route flip. scripts/r186-a-desk-firstframe.png shows the whole deliberate surface while moving: PLAYING chip, honest seat line, track chips, muted-auto-play notice, live progress over 00:04.
+- Full playthrough honesty: the clip reaches its declared end, ended true, and resource timing shows exactly ONE media request for the whole run - no stray refetches.
+- Seek-from-mid on a healthy source, photographed: pausing onto 3.0s lands on the green flash band reading 3.10s (scripts/r186-c-desk-seek-mid.png). Notably the network log gains no second entry: fifty-five kilobytes fit entirely in buffer, so the browser answers the seek from memory. That absence is the finding, not a miss - a healthy small source must not touch the wire for a seek, and the r181 Range fix stays proven separately by the throttled tone stream.
+- Seat duration claims four seconds against a 3.82-second recording; the 180ms delta is below anything the chrome displays and was left alone rather than papered over with a fabricated precision.
