@@ -1273,6 +1273,9 @@ async function wireHubPlayback(ctx, id, r, onTeardown) {
       ctx.navigate('#/home');
       return;
     }
+    /* r196: same hand rule as the fixture stage - a keydown never reaches the
+       root-side wake listeners, so the handler wakes the chrome itself. */
+    wake();
     if (inField) return;
     switch (e.key) {
       case ' ':
@@ -1470,11 +1473,37 @@ export async function renderPlayer(ctx, params) {
   durEl.textContent = '--:--';
   seekRow.append(posEl, scrubWrap, durEl);
 
+  /* r196: the Skip Intro door. The catalog says WHERE the opening-title
+     window sits (item.intro); this screen owns showing the pill inside it and
+     the one-tap exit out of it. Absolute over the control bar's top edge so
+     neither tier's stack moves when the pill appears or folds away. */
+  const introWindow = item.intro || null;
+  let introSkipped = false;
+  const skipBtn = document.createElement('button');
+  skipBtn.type = 'button';
+  skipBtn.className = 'sc-player__skip';
+  skipBtn.textContent = 'Skip Intro';
+  skipBtn.hidden = true;
+  skipBtn.addEventListener('click', () => {
+    introSkipped = true;
+    elapsed = Math.min(durationSec, introWindow.end + 0.5);
+    paintTime();
+    seat(`Skipped the intro - landed at ${clock(elapsed)}, the story moves on.`);
+  });
+
   const paintTime = () => {
     posEl.textContent = clock(elapsed);
     durEl.textContent = clock(durationSec);
     seek.value = String(Math.round(elapsed));
     paintSeekFill(seek);
+    /* One painter for every time-shaped fact: the clocks, the fill, and the
+       intro door. Seeking back into the window re-offers the skip unless the
+       hand already took it once this seating. */
+    if (introWindow && !introSkipped) {
+      skipBtn.hidden = !(elapsed >= introWindow.start - 0.5 && elapsed <= introWindow.end);
+    } else {
+      skipBtn.hidden = true;
+    }
   };
 
   /* r168: the fixture tier wears the same cluster the hub wears - drawn icons,
@@ -1647,6 +1676,7 @@ export async function renderPlayer(ctx, params) {
   const gotoEpisode = (i) => {
     epIndex = Math.min(episodes.length - 1, Math.max(0, i));
     elapsed = 0;
+    introSkipped = false; /* a fresh episode carries its own opening titles */
     paintTime();
     session.start();
     const ep = episodes[epIndex];
@@ -1692,7 +1722,7 @@ export async function renderPlayer(ctx, params) {
   fcard.append(fcardTitle, fcardMeta);
   stage.append(gradeEl, fcard, topbar.bar);
 
-  controls.append(seekRow, transportRow, seatEl, noteEl);
+  controls.append(seekRow, transportRow, seatEl, noteEl, skipBtn);
   /* controls live inside the stage: the stage is the positioned box the
      bottom-anchored bar folds against, and the idle fade reads its opacity. */
   stage.append(glyph, stateEl, controls);
@@ -1741,6 +1771,7 @@ export async function renderPlayer(ctx, params) {
           autoTimer = setTimeout(() => {
             const next = epIndex + 1;
             elapsed = 0;
+            introSkipped = false;
             paintTime();
             epIndex = next;
             session.start();
@@ -1766,11 +1797,24 @@ export async function renderPlayer(ctx, params) {
   const onKey = (e) => {
     const t = e.target;
     const inField = t && t.tagName && ['INPUT', 'SELECT', 'BUTTON', 'TEXTAREA'].includes(t.tagName);
+    /* P9 parity (r196): Back hides the chrome first; only a second Back leaves
+       the stage - the hub player already owned this semantic, the fixture
+       stage defers to the same ruling now. */
     if (e.key === 'Escape') {
       e.preventDefault();
+      if (root.dataset.idle !== '1') {
+        wake();
+        root.dataset.idle = '1';
+        return;
+      }
       ctx.navigate('#/home');
       return;
     }
+    /* r196: any other key IS a hand. The root-side wake listeners never see a
+       keydown - its event path runs body-document-window, not through this
+       screen - so arrows used to move the clock behind folded chrome. Wake
+       here where the keys actually land; wake exists by the time any key fires. */
+    wake();
     if (inField) return;
     switch (e.key) {
       case ' ':

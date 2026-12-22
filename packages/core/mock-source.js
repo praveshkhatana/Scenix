@@ -129,7 +129,7 @@ function episodeList(id, title) {
    CTV) are branding, not show art, and one BMS URL 404s at fetch time;
    those ids ride seeds instead. */
 
-function item(id, title, year, kind, genres, match, durationMin, rating, hueA, hueB, synopsis, art = null, with51 = false) {
+function item(id, title, year, kind, genres, match, durationMin, rating, hueA, hueB, synopsis, art = null, with51 = false, intro = null) {
   const a = art || {};
   return {
     id,
@@ -161,6 +161,11 @@ function item(id, title, year, kind, genres, match, durationMin, rating, hueA, h
     cast: castFor(id),
     subtitles: SUBTITLE_LANGS.map((s) => ({ ...s })),
     episodes: kind === 'series' ? episodeList(id, title) : null,
+    /* r196: the opening-title window in seconds, when this copy has one. The
+       player owns showing and skipping the door; the catalog owns WHERE the
+       window sits, same as every other fact about the copy. Null stays null -
+       no invented intros on titles that never had them. */
+    intro,
     progress: null,
   };
 }
@@ -170,11 +175,11 @@ function item(id, title, year, kind, genres, match, durationMin, rating, hueA, h
 const LIBRARY = [
   /* continue rail (1-6) */
   /* title + art paired in one call: each artwork's own logo names its title */
-  item('t01', 'The Great Grand Superhero', 2024, 'series', ['comedy', 'family'], 96, 52, 'UA', 222, 262, 'A washed-up caped hero answers an alien visitation on the worst possible Tuesday.', { backdrop: 'https://akamaividz2.zee5.com/image/upload/w_1920,h_1080,c_scale/resources/0-0-1z51018288/list_original/1920x1080list8eabbd8fe95e44c993c2b66363f1c445fe94eb7dcabf413da2348fce30a31e2b.jpg' }, true),
+  item('t01', 'The Great Grand Superhero', 2024, 'series', ['comedy', 'family'], 96, 52, 'UA', 222, 262, 'A washed-up caped hero answers an alien visitation on the worst possible Tuesday.', { backdrop: 'https://akamaividz2.zee5.com/image/upload/w_1920,h_1080,c_scale/resources/0-0-1z51018288/list_original/1920x1080list8eabbd8fe95e44c993c2b66363f1c445fe94eb7dcabf413da2348fce30a31e2b.jpg' }, true, { start: 34, end: 72 }),
   item('t02', 'Little Fockers', 2010, 'movie', ['comedy'], 91, 98, 'UA', 205, 240, 'The grown children grow older and the parents grow louder.', { poster: 'https://images.justwatch.com/poster/11087098/s332/img' }),
   item('t03', 'Paper Lanterns', 2022, 'doc', ['culture'], 88, 74, 'U', 32, 18, 'The last makers of a hundred-year-old lantern craft carry it into a digital age.'),
   item('t04', 'Aadi Anant', 2024, 'series', ['drama', 'family'], 93, 48, 'UA', 150, 190, 'Two generations of one family settle the debts and the blessings that bind them.', { backdrop: 'https://assets-in.bmscdn.com/iedb/movies/images/tr:w-1920/mobile/listing/xxlarge/aadi-anant-et00521921-1791724793.jpg' }, true),
-  item('t05', 'Ohh My Dog', 2021, 'movie', ['comedy', 'drama'], 84, 104, 'UA', 12, 40, 'A city boy and a village stray rewrite the rules his grandfather died by.', { backdrop: 'https://cdn.district.in/movies-assets/images/cinema/_Cover%20(19)-7e2ca0a0-79ed-11f1-b895-858708eb020d.jpg' }),
+  item('t05', 'Ohh My Dog', 2021, 'movie', ['comedy', 'drama'], 84, 104, 'UA', 12, 40, 'A city boy and a village stray rewrite the rules his grandfather died by.', { backdrop: 'https://cdn.district.in/movies-assets/images/cinema/_Cover%20(19)-7e2ca0a0-79ed-11f1-b895-858708eb020d.jpg' }, false, { start: 41, end: 86 }),
   item('t06', 'Dulhaniya Le Aaegi', 2023, 'movie', ['romance', 'comedy'], 87, 66, 'UA', 210, 250, 'A wedding season turns into a race against the bride\'s own arrival time.', { backdrop: 'https://cdn.district.in/movies-assets/images/cinema/_Cover-78239970-81c7-11f1-9c3c-57708fd1bd44.jpg' }),
   /* trending rail (7-14) */
   item('t07', 'Dil Se', 2024, 'series', ['drama'], 90, 44, 'UA', 18, 34, 'A late-night host takes a call from a listener who knows too much.', { backdrop: 'https://d2mxb63djushzm.cloudfront.net/images/Zee_Dil_Se.png' }, true),

@@ -1526,6 +1526,32 @@ body:has(.sc-detail) .sc-nav { display: none; }
     transform var(--motion-med) var(--ease-exit);
 }
 
+/* r196: the Skip Intro door floats over the control bar's top edge - controls
+   are already the positioned box, so no new containing block is introduced
+   and the pill rides the same idle fold as the bar it sits on. Sheet DNA:
+   white/10 glass, blur, px-7 py-2.5, rounded-full, bold small type. */
+.sc-player__skip {
+  position: absolute;
+  right: var(--gutter);
+  bottom: 100%;
+  margin-bottom: calc(10px * var(--s));
+  padding: calc(10px * var(--s)) calc(28px * var(--s));
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, .1);
+  background: rgba(255, 255, 255, .1);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+  color: #ffffff;
+  font-family: inherit;
+  font-size: calc(14px * var(--s));
+  font-weight: 700;
+  cursor: pointer;
+  transition: background var(--motion-fast) linear;
+}
+.sc-player__skip[hidden] { display: none; }
+.sc-player__skip:hover,
+.sc-player__skip:focus-visible { background: rgba(255, 255, 255, .2); }
+
 /* Chrome auto-hide (lead nit): the player is a stage, not a form. Idle hands
    get the full frame; any pointer or key wakes the controls. */
 .sc-player[data-idle='1'] .sc-player__controls {
@@ -2027,6 +2053,15 @@ body:has(.sc-detail) .sc-nav { display: none; }
     background: linear-gradient(to top, rgba(0, 0, 0, .9) 35%, transparent);
     z-index: -1;
     pointer-events: none;
+  }
+  /* r196: on the handheld pane the controls cover the whole frame, so the
+     bar-top anchor would push the pill off-screen. It keeps its meaning -
+     right hand side, above the chrome it belongs to - parked in the quiet
+     band between the crisp picture and the utility duo. */
+  .sc-player .sc-player__skip {
+    right: calc(24px * var(--s));
+    bottom: calc(356px * var(--s));
+    margin-bottom: 0;
   }
   /* r168: the immersive frame dresses every tier - the transport cluster is
      centered over the art and the utility corner sits bottom-right for both
