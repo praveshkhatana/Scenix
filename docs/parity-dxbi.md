@@ -976,3 +976,44 @@ Proofs captured against the live page:
   Candidate follow-up if it ever bothers anyone: raise the --t-meta floor.
 - Plates banked: r188-a-desk-shimmer (shimmer running), r188-r-desk-shimmer-rm
   (static), r188-c-desk-search-fixed, r188-d-ring-on, r188-e-ring-off.
+## r189 - pressed sc-chip was white-on-white; gate/add screens filmed on both tiers
+
+- **Defect found by first-ever phone/desk plates of the gate and add screens**
+  (plates r189-a/b/c): the pressed `sc-chip` rendered as a BLANK pill. Root cause
+  at token level: components.css pressed rule paired `background: var(--ink)`
+  with `color: var(--on-brand)`, and its comment claimed the tokens "resolve to
+  exactly that pair (white-on-black)" - false in this theme, where `--ink` and
+  `--on-brand` are BOTH `#ffffff` (tokens.css L58, L107). Contrast 1.0:1, label
+  invisible. One owning rule, two surfaces hit: profile-add Languages chips and
+  every search filter chip.
+- **Fix (root, one rule)**: pressed state now wears the filled-control voice the
+  ecosystem sheet already mandates - flat controls take the brand end so pressed
+  states read like the sheet toggles (tokens.css r162 note; `sc-btn--primary`
+  L530 uses the identical pair). New pair: `background/border-color: var(--brand)`
+  + `color: var(--on-brand)`. Comment corrected to tell the truth about the old
+  pair instead of repeating the lie.
+- **Theme-pack truth banked**: the live pack is `scenix-console` (app.js registry;
+  brand `#2D8CFF`, chipBg `rgba(201,228,255,.13)` - the sampled unpressed chip
+  colour matched it exactly). Packs map ~40 colour keys but NOT on-brand, so
+  `--on-brand` stays `#ffffff` under every pack; the pressed pill therefore takes
+  each pack's brand fill with white ink. Console contrast 3.33:1, default-violet
+  surface 4.52:1 - same accepted tradeoff as primary buttons, noted not chased.
+- **Proof**: add-screen desk + phone eval sampled the pressed chip computed style
+  -> `rgb(45,140,255)|rgb(255,255,255)` (plates r189-d/e); search route re-proved
+  end-to-end: type 'star', click the INNER `.sc-chip` button, sample all six ->
+  first chip `true:rgb(45,140,255)|white`, rest unpressed translucent (plate
+  r189-f shows the blue 'drama' pill with a readable label). Probe lesson banked:
+  sc-chip listens on its inner button, so `host.click()` is a silent no-op -
+  click `main sc-chip .sc-chip` in proofs.
+- **Disproven, banked so nobody hunts again**: (a) the preview-tile kind badge is
+  NOT clipped - rects measured tile 42-184 vs badge 145-178, fully inside at 6px
+  inset; the "cut pill" look is downscale muddling, third instance of this class
+  after the r188 label seam. (b) The missing SCENIX wordmark next to the nav mark
+  is deliberate: shell.css L59-60 "The gate lockup keeps the letterspaced word;
+  the bar no longer carries one", hidden under 1100px by design.
+- **Observation, no change**: phone gate wraps its tile row 3+1 (Aarav/Isha/Ruhi
+  then Add Profile), centred, with Manage below. Reads as a secondary-action
+  cluster rather than an accident; four-across would need tiles under ~86px and
+  the sheet's proportions. Left alone until a stronger signal arrives.
+- Plates banked: r189-a-phone-gate, r189-b-phone-add, r189-c-desk-add,
+  r189-d-desk-add-fixed, r189-e-phone-add-fixed, r189-f-search-chips-fixed.

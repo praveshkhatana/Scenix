@@ -557,8 +557,11 @@ sc-chip { display: inline-block; }
 
 /* Geometry follows dxbi theme section 9 verbatim in spirit: a 2.2rem-tall
    pill with generous side padding and semi-bold micro type. Pressed state is
-   the ref's solid white-on-black via --ink/--on-brand, which our tokens
-   already resolve to exactly that pair. */
+   the ref's solid inversion; r189 proved the ink/on-brand pair CANNOT carry
+   it here - both tokens resolve to #ffffff in this dark theme, so the old
+   rule painted white-on-white and the label vanished. Filled controls in
+   this ecosystem wear the violet end (tokens.css r162 note), which also
+   clears AA against the white label at micro sizes. */
 .sc-chip {
   display: inline-flex;
   align-items: center;
@@ -586,8 +589,8 @@ sc-chip { display: inline-block; }
 }
 .sc-chip:focus { outline: none; }
 .sc-chip[aria-pressed='true'] {
-  background: var(--ink);
-  border-color: var(--ink);
+  background: var(--brand);
+  border-color: var(--brand);
   color: var(--on-brand);
   font-weight: 700;
 }
