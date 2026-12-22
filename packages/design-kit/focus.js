@@ -82,13 +82,25 @@ function visibleFocusables(root = document) {
 }
 
 /* ---- spatial search: nearest focusable in a direction ---- */
+/* r214: arrows never leave the topmost open modal layer. A D-pad Down on a
+   settings sheet used to land on buttons hidden behind its scrim - the stacking
+   rule sc-modal already applies to Tab, owned here so every tier inherits it.
+   With a modal up and no in-layer target the ring holds still instead of
+   teleporting to a covered layer; with no modal up nothing changes. */
+function topOpenModal() {
+  const open = [...document.querySelectorAll('sc-modal[data-open="1"]')];
+  return open.length ? open[open.length - 1] : null;
+}
+
 function nearest(from, dir) {
   const a = rectOf(from);
   const ac = { x: a.x + a.w / 2, y: a.y + a.h / 2 };
+  const layer = topOpenModal();
   let best = null;
   let bestScore = Infinity;
   for (const el of visibleFocusables()) {
     if (el === from) continue;
+    if (layer && el.closest('sc-modal') !== layer) continue;
     const b = rectOf(el);
     const bc = { x: b.x + b.w / 2, y: b.y + b.h / 2 };
     const dx = bc.x - ac.x;

@@ -1663,3 +1663,51 @@ Anomalies jo is round me suhave:
 - Fact/note/audios stay display:none on phone tier (unchanged): the seat line is the single honest carrier there, which is why the fix targets only its type and wrap.
 - Visibility diagnosis (ops, no code change): GitHub default branch `main` is an unrelated public lineage - 10 commits from its own "Initial public commit", no merge base with v2, different layout (app/, hub/, design-system/, macos/). All round work lives on `v2` (926 commits ahead at diagnosis; tip e10f767 pushed same day). Headless `git credential fill` yields no token on this machine, so the default-branch flip via API was not possible; owner can flip in repo Settings or green-light an unrelated-histories merge of main into v2.
 - Live-app freshness proven end to end: served player.js contains buildNextUpCard x5 and the skip-pill class, Cache-Control is no-store, no service worker is registered, and the single static server (node scripts/serve.mjs --port 8899) roots at the v2 checkout. Port 8898 is the lag variant mock-hub, 8901 an r158 leftover slowhub; neither serves app bytes. The home line "Mock fixture rows - hub not answering." is honest diagnostics, not a regression: mock-hub answers only /healthz, POST /app/v1/play and media routes - there is no shelves route by design, so home falls back to fixtures and says so.
+
+## r214 - P9 focus-ring proof walk + modal-layer clamp
+
+Proof walk for conformance row P9 ("v2 player desktop focus-ring proof", remote-first across
+all tiers). The focus manager already existed as one owner - packages/design-kit/focus.js,
+installed once at shell-web/app.js boot - so this round proved it live and fixed the one real
+gap the walk exposed.
+
+Proven on plates (root, untracked):
+- r214-focus-home1.png - first arrow key puts the violet ring on the nav logo tile: keyboard
+  entry works from a cold load.
+- r214-focus-home2.png - spatial Right then Down walks the ring Home link -> Watch Now pill:
+  nearest() quadrant search works outside any modal.
+- r214-focus-player.png - chrome revealed by focusin, ring rides the centre play circle; the
+  next-up card stacking over the player is the normal end-of-clip state, not a defect.
+- r214-focus-modal.png / r214-focus-clamp-right.png - sc-modal opens Playback settings, its
+  open() round-trip auto-focuses the first control (Hindi - Stereo chip wears the ring), and
+  ArrowRight steps to English - 5.1 inside the same layer.
+- z-audit: .sc-focus-ring sits at z 400, above nav 200 / toast 300 / modal 350-tier layers;
+  only the retired post-boot splash (500) outranks it, so the ring paints over every live
+  surface including open modals.
+
+Defect found and fixed (root level, one owner):
+- Spatial nearest() ignored modal stacking. With Playback settings open, ArrowDown sent the
+  ring to Play now on the next-up card hidden BEHIND the scrim - the ring escaped the surface
+  the hand was touching (probe evidence: active element moved out of the sheet while both
+  modals stayed op 1 and open). sc-modal already enforces this rule for Tab; arrows now defer
+  to the same stacking order via topOpenModal() in focus.js: candidates are restricted to the
+  last-opened sc-modal[data-open="1"], and with a modal up but no in-layer target the ring
+  holds still instead of teleporting to a covered layer. With no modal up nothing changes.
+  Blast radius: design-kit focus.js nearest() only; every tier inherits it; the rail card-step
+  branch in onKeyDown stays unclamped on purpose (carousel semantics predate modals and modals
+  rarely cover rails).
+- Re-proved deterministically on hub:slow-tone (30s seat, no next-up countdown): ArrowDown
+  keeps the ring on Hindi - Stereo with an identical rect, ArrowRight advances to English - 5.1
+  (r214-focus-clamp-right.png).
+
+Environmental note, not chased further:
+- On the hub:marker seat the next-up auto-take countdown (~4s after clip end) races any
+  remote-first proof window. Interleaving runs produced intermittent all-black capture frames
+  (ring visible, page background only) while every DOM probe stayed sane - open flags, ancestor
+  opacities, inline styles and the ring target. Headless compositor drop around the take/
+  navigate moment is the working theory; moving the proofs to the slow-tone seat removes the
+  race entirely, which is why the shipped plates use it.
+
+No other code change needed: FOCUSABLE exclusion of inputs/textareas (r192 ruling), the glide
+motion token, theme-sdk focusColor mapping and the UA-outline retirement were all verified in
+place during the audit.
