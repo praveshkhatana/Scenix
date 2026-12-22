@@ -1711,3 +1711,36 @@ Environmental note, not chased further:
 No other code change needed: FOCUSABLE exclusion of inputs/textareas (r192 ruling), the glide
 motion token, theme-sdk focusColor mapping and the UA-outline retirement were all verified in
 place during the audit.
+
+## r215 - phone microtype legibility-floor audit + systemic fix
+
+Systemic audit of the r213 finding (seat-row type computing below a legible size once --s
+shrank it to .72 on phone). Method: phone walk (390x844, --touch) over seven routes - home,
+browse, mylist, search, settings, detail/t01, player/hub:slow-tone - probing every rendered
+leaf text node and recording computed font-size below 10.5px.
+
+Census BEFORE (phone, --s = .72): worst offender sc-tabbar__label at 7.2px (the primary mobile
+navigation itself), then an 8.64px cluster - card overlay match/meta lines, nav chip avatar
+letter, footer wordmark, settings cache scale labels, detail techchip, player eyebrow, state
+word and both transport clocks; plus inline rem calcs down to 0.6rem*--s = 6.9px on card
+badges and hover-preview rating ticks. Detail sechead/pname/title sat at 10.08px (above the
+chosen floor, left alone).
+
+Fix (root level, one owner for the value): tokens.css gains --fs-min: 10px beside the type
+scale, and every rule that could compute under it defers via max(var(--fs-min), calc(N *
+var(--s))) - the same idiom r213 used locally on the seat row, now system-wide:
+- tokens.css: --t-badge floored (covers stateword, footer word, chip avatar, card overlay
+  match/meta, hover-preview rating base in one edit - single source of truth).
+- shell.css (12 rules): detail techchip/infolab/gchip/tile, player preview-note, both eyebrow
+  tiers, both phone-tier clock overrides, titlemeta, settings cache scale, tabbar label.
+- components.css (3 rules): card badge + its IMDb-style tick, hover-preview rating tick.
+Blast radius: type sizes only, phone tier moves; desktop --s = 1 keeps every base >= 10px
+unchanged except the two 9.6px rem calcs which rise to 10px by design (global floor). Badge
+pill geometry still scales with --s; 10px text centers inside the 15.5px phone pill without
+overflow on the plate.
+
+Census AFTER: zero rendered text nodes under 10px on all seven routes (probe threshold <10).
+Plate: r215-microtype-phone.png (mylist, tabbar labels Home/Search/Library/Settings legible
+where they computed 7.2px before). NOT touched: fact/note/audios stay display:none on the
+phone tier (r213 design ruling); layout/space tokens keep pure scaling - the floor guards
+legibility, not density.

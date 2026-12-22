@@ -938,7 +938,7 @@ body:has(.sc-detail) .sc-nav { display: none; }
   padding: calc(2px * var(--s)) calc(8px * var(--s));
   border: 1px solid rgba(255, 255, 255, .2);
   border-radius: calc(4px * var(--s));
-  font-size: calc(12px * var(--s));
+  font-size: max(var(--fs-min), calc(12px * var(--s))); /* r215 floor */
   color: rgba(255, 255, 255, .8);
 }
 
@@ -1190,7 +1190,7 @@ body:has(.sc-detail) .sc-nav { display: none; }
 
 .sc-detail__infolab {
   margin: 0 0 calc(8px * var(--s));
-  font-size: calc(12px * var(--s));
+  font-size: max(var(--fs-min), calc(12px * var(--s))); /* r215 floor */
   font-weight: 700;
   letter-spacing: .14em;
   text-transform: uppercase;
@@ -1207,7 +1207,7 @@ body:has(.sc-detail) .sc-nav { display: none; }
   padding: calc(4px * var(--s)) calc(12px * var(--s));
   border-radius: 999px;
   background: rgba(255, 255, 255, .05);
-  font-size: calc(12px * var(--s));
+  font-size: max(var(--fs-min), calc(12px * var(--s))); /* r215 floor */
   color: rgba(255, 255, 255, .8);
 }
 
@@ -1223,7 +1223,7 @@ body:has(.sc-detail) .sc-nav { display: none; }
   width: calc(32px * var(--s));
   height: calc(32px * var(--s));
   border-radius: calc(6px * var(--s));
-  font-size: calc(10px * var(--s));
+  font-size: max(var(--fs-min), calc(10px * var(--s))); /* r215 floor */
   font-weight: 700;
   color: #fff;
 }
@@ -1732,7 +1732,7 @@ body:has(.sc-detail) .sc-nav { display: none; }
   color: #ffffff;
 }
 .sc-player__preview-note {
-  font-size: calc(11px * var(--s));
+  font-size: max(var(--fs-min), calc(11px * var(--s))); /* r215 floor */
   color: rgba(255, 255, 255, .7);
 }
 @media (hover: none), (pointer: coarse) {
@@ -2124,7 +2124,7 @@ body:has(.sc-detail) .sc-nav { display: none; }
      same visual line - eyebrow xs/60 bold tracking-widest over sm semibold. */
   .sc-player__eyebrow {
     display: block;
-    font-size: calc(12px * var(--s));
+    font-size: max(var(--fs-min), calc(12px * var(--s))); /* r215 floor */
     line-height: 1.2;
     font-weight: 700;
     letter-spacing: 0.1em;
@@ -2315,7 +2315,7 @@ body:has(.sc-detail) .sc-nav { display: none; }
     pointer-events: auto;
   }
   .sc-player .sc-player__clock {
-    font-size: calc(12px * var(--s));
+    font-size: max(var(--fs-min), calc(12px * var(--s))); /* r215 floor */
     font-weight: 700;
     color: rgba(255, 255, 255, .6);
     min-width: 0;
@@ -2453,7 +2453,7 @@ body:has(.sc-detail) .sc-nav { display: none; }
   .sc-player .sc-player__eyebrow {
     display: block;
     margin: 0 0 calc(4px * var(--s));
-    font-size: calc(10px * var(--s));
+    font-size: max(var(--fs-min), calc(10px * var(--s))); /* r215 floor */
     font-weight: 700;
     letter-spacing: .14em;
     text-transform: uppercase;
@@ -2461,7 +2461,7 @@ body:has(.sc-detail) .sc-nav { display: none; }
   }
   .sc-player .sc-player__title { font-size: calc(20px * var(--s)); font-weight: 700; color: #fff; }
   .sc-player .sc-player__titlemeta {
-    font-size: calc(12px * var(--s));
+    font-size: max(var(--fs-min), calc(12px * var(--s))); /* r215 floor */
     color: rgba(255, 255, 255, .6);
     margin-top: calc(2px * var(--s));
   }
@@ -2550,7 +2550,7 @@ body:has(.sc-detail) .sc-nav { display: none; }
     align-items: center;
   }
   .sc-player .sc-player__clock {
-    font-size: calc(12px * var(--s));
+    font-size: max(var(--fs-min), calc(12px * var(--s))); /* r215 floor */
     font-weight: 700;
     color: rgba(255, 255, 255, .9);
     font-variant-numeric: tabular-nums;
@@ -3174,7 +3174,7 @@ sc-card.sc-search__top .sc-card__now { background: var(--lime); color: var(--on-
 .sc-set-cache__scale {
   display: flex;
   justify-content: space-between;
-  font-size: calc(12px * var(--s));
+  font-size: max(var(--fs-min), calc(12px * var(--s))); /* r215 floor */
   color: rgba(255, 255, 255, 0.2);
 }
 
@@ -3305,7 +3305,7 @@ sc-card.sc-search__top .sc-card__now { background: var(--lime); color: var(--on-
     gap: calc(4px * var(--s)); color: rgba(255, 255, 255, .4); text-decoration: none;
   }
   .sc-tabbar__icon { width: calc(24px * var(--s)); height: calc(24px * var(--s)); }
-  .sc-tabbar__label { font-size: calc(10px * var(--s)); font-weight: 700; }
+  .sc-tabbar__label { font-size: max(var(--fs-min), calc(10px * var(--s))); font-weight: 700; } /* r215 floor */
   .sc-tabbar__item[aria-current='page'] { color: var(--accent); }
   /* the bar floats over the well; the shelf pads its tail so the last row
      never hides underneath while the bar owns the bottom edge. */

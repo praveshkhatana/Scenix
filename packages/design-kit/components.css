@@ -225,14 +225,14 @@ sc-card[now='live'] .sc-card__now { background: var(--live); color: var(--ink); 
   border-radius: calc(4px * var(--s));
   background: rgba(0, 0, 0, .72);
   backdrop-filter: blur(6px);
-  font-size: calc(0.72rem * var(--s));
+  font-size: max(var(--fs-min), calc(0.72rem * var(--s))); /* r215 floor */
   font-weight: 700;
   color: #ffffff;
   pointer-events: none;
 }
 .sc-card__badge i {
   font-style: normal;
-  font-size: calc(0.6rem * var(--s));
+  font-size: max(var(--fs-min), calc(0.6rem * var(--s))); /* r215 floor */
   font-weight: 800; /* r201: hosted faces top out at 800 */
   padding: calc(0.12rem * var(--s)) calc(0.22rem * var(--s));
   border-radius: calc(2px * var(--s));
@@ -369,7 +369,7 @@ sc-card:active .sc-card__art { scale: 0.97; }
 .sc-hpreview__rating[hidden] { display: none; }
 .sc-hpreview__rating i {
   font-style: normal;
-  font-size: calc(0.6rem * var(--s));
+  font-size: max(var(--fs-min), calc(0.6rem * var(--s))); /* r215 floor */
   font-weight: 800; /* r201: hosted faces top out at 800 */
   padding: calc(0.12rem * var(--s)) calc(0.22rem * var(--s));
   border-radius: calc(2px * var(--s));

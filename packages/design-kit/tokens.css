@@ -166,6 +166,11 @@
   --avatar-nav: calc(40px * var(--s));     /* w-10, profile avatar */
   /* r192: the flat indigo avatar fill is gone - profile and cast discs paint
      themselves with var(--grad-brand), the reference sheet's own circle fill. */
+  /* r215 legibility floor: --s shrinks every scaled type on phone (--s = .72)
+     and the census found rendered text down to 7.2px there (tabbar labels).
+     One owner for the floor value; every sub-floor rule defers to it via
+     max(var(--fs-min), calc(Npx * var(--s))). Desktop --s = 1 keeps bases. */
+  --fs-min: 10px;
   --t-bill-title: calc(72px * var(--s));   /* text-7xl hero title */
   --t-cinema: calc(14px * var(--s));       /* text-sm, cinema badge */
   --mb-stack: calc(24px * var(--s));       /* mb-6 badge/title stack */
@@ -195,7 +200,7 @@
   --t-explore: calc(18px * var(--s));
   --t-caption: calc(18px * var(--s));
   --t-meta: calc(15px * var(--s));
-  --t-badge: calc(12px * var(--s));
+  --t-badge: max(var(--fs-min), calc(12px * var(--s)));
   --t-li: calc(22px * var(--s));
   --t-li-meta: calc(20px * var(--s));
   --t-readout: calc(20px * var(--s));
