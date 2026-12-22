@@ -151,8 +151,11 @@ export function createHubSource(hub) {
     if (opts.audio) body.audio = opts.audio;
     if (opts.sub) body.sub = opts.sub;
     if (opts.audioMix) body.audioMix = opts.audioMix;
+    /* r220: an explicit band pick replaces the auto default; the coalescing
+       key already covers it because the whole body shape rides the key. */
+    if (opts.quality) body.quality = opts.quality;
     const key = JSON.stringify([
-      body.identity, body.positionMs, body.audio || null, body.sub || null, body.audioMix || null,
+      body.identity, body.positionMs, body.audio || null, body.sub || null, body.audioMix || null, body.quality,
     ]);
     const pending = playInFlight.get(key);
     if (pending) return pending;

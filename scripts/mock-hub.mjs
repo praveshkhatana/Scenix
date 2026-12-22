@@ -62,6 +62,16 @@ function parseByteRange(header, total) {
    honest 404; everything below (Range, throttle script) is container-blind. */
 const MEDIA_TYPES = { '.wav': 'audio/wav', '.webm': 'video/webm', '.mp4': 'video/mp4' };
 
+/* r220: the quality ladder this mock serves. Bands are a delivery promise, not
+   a codec fact: every band plays the same 30s proof tone, but each spends its
+   byte budget at its own pace (the tier script below), so a lower band stalls
+   visibly longer before the element unlocks. Wire truth over codec fiction. */
+const TIERS = ['1080p', '720p', '480p'];
+/* [burstBytes at 800ms, body-complete ms] - the same completing-body contract
+   the slow seat lives by (r216): the element unlocks when the range finishes,
+   so the finish time IS the pre-playback stall each band shows. */
+const TIER_SCRIPT = { '1080p': [23999, 5000], '720p': [12000, 12000], '480p': [6000, 20000] };
+
 const server = http.createServer((req, res) => {
   if (req.method === 'OPTIONS') {
     res.writeHead(204, CORS);
@@ -93,12 +103,24 @@ const server = http.createServer((req, res) => {
          a known second-by-second picture, so first-frame paint and mid-file
          seeks can be photographed instead of argued about. */
       const isMarker = /marker/.test(String(ask.identity || ''));
-      const name = isMarker ? 'marker.webm' : isSlow || isSilent ? 'tone-slow.wav' : 'proof-copy-1080p.mp4';
+      /* r220 reshaped: the plain seat serves band-tiered copies and answers a
+         'dead' identity with the old absent path, so the honest-failure door
+         stays reachable on purpose. */
+      const band = TIERS.includes(ask.quality) ? ask.quality : '1080p';
+      const isDead = /(^|[^a-z0-9])dead([^a-z0-9]|$)/i.test(String(ask.identity || ''));
+      const isPlainTier = !isMarker && !isSlow && !isSilent && !isDead;
+      const name = isMarker
+        ? 'marker.webm'
+        : isSlow || isSilent
+          ? 'tone-slow.wav'
+          : isDead
+            ? 'proof-copy-dead.mp4'
+            : `tier-copy-${band}.wav`;
       const seat = {
         identity: ask.identity || 'proof:seat',
         /* The tone stream really is 30s at 8kHz mono; the seat must not claim
            98 minutes over bytes that say otherwise. */
-        durationMs: isMarker ? 4 * 1000 : isSlow || isSilent ? 30 * 1000 : 98 * 60 * 1000,
+        durationMs: isMarker ? 4 * 1000 : isSlow || isSilent || isPlainTier ? 30 * 1000 : 98 * 60 * 1000,
         fileName: name,
         audioTracks: [
           { id: 'a:0', label: 'Hindi - Stereo', language: 'hin', languageName: 'Hindi', channels: 2, default: true },
@@ -107,19 +129,27 @@ const server = http.createServer((req, res) => {
         selectedAudio: 'a:0',
         audioMix: { language: 'hin', languageName: 'Hindi' },
         subtitleTracks: [{ id: 's:0', label: 'English', language: 'eng' }],
+        /* r220: the quality facts the player's sheet draws from - the ladder
+           this mock serves and the band an auto or explicit ask landed on. */
+        quality: isPlainTier
+          ? { asked: ask.quality || 'auto', applied: band, offered: TIERS }
+          : { asked: ask.quality || 'auto', applied: null, offered: [] },
         /* The url points at a path this server does not serve: the element
            exercises its honest error line, which is itself a proof state.
            r177: an identity carrying "slow" asks for the throttled tone
            stream instead - real bytes arriving slower than playback consumes
-           them, so the stall chrome is proven on a living network, not only
-           on the dead-end error path. */
+         them, so the stall chrome is proven on a living network, not only
+         on the dead-end error path. r220: the plain seat now carries real
+         band-tiered bytes; only a 'dead' identity keeps the absent path. */
         url: isSlow
           ? `/proof-media/tone-slow.wav?start=${startMs}`
           : isSilent
             ? `/proof-media/silent.wav?start=${startMs}`
             : isMarker
               ? `/proof-media/marker.webm?start=${startMs}`
-              : `/proof-media/absent.mp4?start=${startMs}`,
+              : isDead
+                ? `/proof-media/absent.mp4?start=${startMs}`
+                : `/proof-media/tier-${band}.wav?start=${startMs}`,
         probe: { fileName: name },
         /* r212 P6: episode-rail facts for the two real-byte seats. The marker
            copy carries a sub-two-second opening-title window and points at the
@@ -145,7 +175,10 @@ const server = http.createServer((req, res) => {
   }
   const mediaExt = path.extname(url.pathname);
   if (url.pathname.startsWith('/proof-media/') && MEDIA_TYPES[mediaExt]) {
-    const srcName = /silent/.test(url.pathname) ? 'tone-slow.wav' : path.basename(url.pathname);
+    const tierHit = /tier-(1080p|720p|480p)\.wav/.exec(url.pathname);
+    /* Tier copies ride the tone bytes under their own names - the wire stays
+       honest about what the element actually decodes. */
+    const srcName = /silent|tier-(1080p|720p|480p)\.wav/.test(url.pathname) ? 'tone-slow.wav' : path.basename(url.pathname);
     const file = path.join(MEDIA_DIR, srcName);
     if (!fs.existsSync(file)) {
       res.writeHead(404, { 'content-type': 'application/json', ...CORS });
@@ -226,6 +259,26 @@ const server = http.createServer((req, res) => {
         pump(start, end);
         closeUp();
       }, 600000);
+      return;
+    }
+    if (tierHit) {
+      /* Band script, same completing-body contract as the slow seat (r216):
+         an early burst lands at 800ms, then the body completes at the band's
+         finish time - that gap IS the pre-playback stall each band shows, so
+         three bands unlock at three visibly different paces. The sheet's
+         quality chips change what the wire does, not just what it says. */
+      const [burstBytes, finishMs] = TIER_SCRIPT[tierHit[1]];
+      let sentTo = start - 1;
+      setTimeout(() => {
+        sentTo = pump(start, Math.min(end, start + burstBytes));
+      }, 800);
+      setTimeout(() => {
+        /* pump() returns the offset ONE PAST the last byte written, so the
+           remainder resumes AT sentTo - a sentTo+1 here would drop a byte per
+           window and leave the body one short of its content-length. */
+        if (sentTo <= end) pump(sentTo, end);
+        closeUp();
+      }, finishMs);
       return;
     }
     pump(start, end);

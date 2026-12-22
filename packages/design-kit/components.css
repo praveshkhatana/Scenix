@@ -249,7 +249,10 @@ sc-card[now='live'] .sc-card__now { background: var(--live); color: var(--ink); 
     transform: translateY(-4px) scale(1.035);
     box-shadow:
       inset 0 0 0 1px var(--mat-border),
-      inset 0 0 0 2px rgba(255, 255, 255, .85),
+      /* r220: the borrowed dxbi double-edge came across as a loud white slab
+         next to the ring manager's violet border. The bright edge drops to a
+         hairline weight so the managed ring stays the only strong signal. */
+      inset 0 0 0 2px rgba(255, 255, 255, .38),
       0 calc(18px * var(--s)) calc(50px * var(--s)) rgba(0, 0, 0, .6);
   }
   /* dxbi.theme.css 652-658: the photo itself zooms 4% under the same hover. */

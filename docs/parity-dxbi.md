@@ -1771,3 +1771,69 @@ legibility, not density.
 ## r219 - Live subtitle layer on both player tiers
 
 The sheet promised subtitles since r161 but neither tier painted a frame of caption ever. This round makes the cue layer real, one owner per concept: `CUE_POOLS` in player.js holds the two mock caption tracks (en and hi, five-beat cycles), `attachCueLayer(stage)` builds the single `.sc-player__cues` pill owner, and `cueKeyOf(track)` bridges the ISO-639 codes the two sources speak (fixture en/hi, hub eng/hin) onto the pref vocabulary the settings pane already owned. Fixture tier keeps its select widget and now seeds from `prefs.subLang` on mount and repaints on every clock tick; hub tier gains real chip rows (Off plus one chip per track) in the playback sheet, writes the choice back through `savePrefs`, and seeds once from the stored preference when the stream starts. The paint call rides the existing timeupdate handler so the captions advance with the media clock, not a second timer. Preference writes spread the loaded object because savePrefs replaces whole; the seeded path learned the same discipline this round. Shell CSS owns the pill geometry (bottom offset above the transport cluster, language-keyed visibility) and nothing else. Proven both tiers: desktop fixture mid-caption plate and phone fixture plate from the walk, plus the hub sheet plate showing the new chip rows live.
+## r220 - Ring alignment, pinned rail, de-boxed columns, and a real quality ladder
+
+Four gaps closed in one round, each at its root cause, each with fresh webshot proof plates.
+
+### A. Focus/hover ring rejoins the theme (design-kit)
+`components.css` card-hover inset white dropped from .85 alpha to .38; `motion.css`
+`.sc-focus-ring` box-shadow now mixes `--focus-ring` 34% transparent instead of a raw
+bright band. One source of truth for the ring stays in focus.js logic; only its paint
+was out of step with tokens. Proof: r220-ring-hover.png - the hovered continue-watching
+card carries a soft indigo inset, no longer a harsh white frame.
+
+### B. Detail rail is truly fixed on desktop (shell.css)
+Desktop `.sc-drail` moves to `position:fixed; z-index:20` and `.sc-detail__page` gains
+`margin-left: calc(80px * var(--s))`, so the logo rail no longer scrolls away mid-page;
+phone tier (<=700px) keeps it static with zero left margin because phone detail lives
+under the bottom nav. Nav already hides on detail routes, so no collision path exists.
+Proof: r220-detail-rail.png - deep scroll shows the full-height rail pinned while content
+flows beside it; r220-phone-player-era phone detail shot confirms full-width phone layout.
+
+### C. Home columns stop pretending to be panels (home.js + shell.css)
+The three under-rail columns lose their padding/background/border/radius - a column is a
+list with a head, never a container fighting the page. The dead colB "more" note becomes
+three named channel preview rows (`Spice TV`, `Cinema One`, `Field Notes`, each with its
+now-title or an honest Off air) plus one `All N channels` button reading the live count.
+Dead `.sc-home__more-note` rule deleted. Proof-run follow-up fix, same round: with panels
+de-boxed, `space-between` pinned every meta/count at the far right of a wide grid track
+and read as a detached second list; `.sc-home__more-link` moves to `flex-start` so counts
+sit beside their names. Proof: r220-home-columns.png.
+
+### D. Player gains a Stream-quality ladder over a real hub contract (player.js + hub-source.js + mock-hub.mjs)
+- `selectedQuality` state seeds from the seat (`quality.applied` or auto). The gear sheet
+  grows a STREAM QUALITY group after Subtitles: Auto plus every band the seat says it
+  serves, chips identical to the audio pattern, aria-pressed against selection. Picking a
+  band closes the sheet and re-negotiates at the current playback point through
+  `reOpen(posMs, {quality})`; hub-source forwards `body.quality` (coalescing key includes
+  it) and a non-200 comes back as `{refusal: status}`. When the answer carries no quality
+  facts the sheet says so honestly instead of drawing empty chips; `sheetGroup` gained a
+  fourth `hint` parameter because its third slot only renders when chips are absent -
+  caught by the first proof run where the Auto-explainer silently vanished.
+- Mock hub now answers tiers for real: plain fixture ids resolve to a band (auto seats
+  1080p), serve `/proof-media/tier-<band>.wav` with an honest 30s duration (was borrowing
+  a 98-minute claim), burst 24KB at 800ms then complete the body by 5s/12s/20s per band -
+  keeping the r216 rule that an incomplete media response never feeds the demuxer. Seats
+  carry `quality: {asked, applied, offered}`; marker/slow/silent identities keep their old
+  behavior untouched. A `dead` identity now has its own door: `absent.mp4` copy name, zero
+  offered bands, refusal-style seat rather than a silent fake success.
+- Product change, deliberate: before this round the default player seat pointed at a
+  media URL the mock did not serve, so plain fixtures opened into a stall card. Now they
+  open into a playing 30-second tone copy - the first frame is real everywhere.
+- Known observation, deliberately not touched: the pre-existing slow branch still skips
+  one byte per window (`sentTo + 1` where pump returns one past the last written byte);
+  the new tier code uses `sentTo` correctly. Behavior baked into r216-r219 proofs; a later
+  round can align it without visual drift.
+
+Proof evidence beyond plates: server probes answered auto->tier-copy-1080p.wav dur=30000
+applied=1080p, 480p ask -> correct url/quality block, dead -> absent copy + zero offers,
+marker unchanged; Range GET came back byte-exact `bytes 100000-109999/480044`. Client run
+log: default seat `src=tier-1080p.wav t=0 paused=false`; after clicking 480p the video
+re-seated at `tier-480p.wav?start=1694..2135` (offset honored, dur 0 while streaming -
+the r216 contract visible in the wild); reopened sheet reads
+`pressed:Hindi - Stereo,Off,480p`. Phone proof rerun with a 7s settle shows
+`t=2.1 dur=30 paused=false readyState=4` and a PLAYING badge (r220-phone-player.png) -
+an earlier 4s settle caught honest initial buffering, which was correct but weak evidence.
+
+Operation note: two webshot runs fired in parallel this round and the second Edge hung
+until killed - the serial-run discipline stands; do not overlap browser runs.

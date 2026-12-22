@@ -139,7 +139,9 @@
   margin: 0;
   border: var(--ring-w) solid var(--focus-ring);
   border-radius: var(--r-card);
-  box-shadow: 0 0 0 1px rgba(0, 0, 0, .55), 0 0 var(--focus-glow) rgba(255, 255, 255, .28);
+  /* r220: the white haze read as a smudge on the navy ground; the glow now
+     tints toward the ring's own accent so the halo belongs to the theme. */
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, .55), 0 0 var(--focus-glow) color-mix(in srgb, var(--focus-ring) 34%, transparent);
   pointer-events: none;
   opacity: 0;
   z-index: 400;

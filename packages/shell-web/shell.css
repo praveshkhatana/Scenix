@@ -735,24 +735,36 @@ body:has(.sc-detail) .sc-nav { display: none; }
 .sc-detail__page {
   flex: 1;
   min-width: 0;
+  /* r220: the rail leaves the flow (fixed), so the page column re-buys the
+     gutter the aside used to occupy. */
+  margin-left: calc(80px * var(--s));
 }
 
 /* Sheet 03 lines 267-281: w-20 rail, border-right white/5, icons at white/40
-   with the brand tile on top and the gear pinned to the floor. Sticky inside
-   its stretched column so navigation never scrolls away while the page does.
-   No active state: detail is not a nav destination, so highlighting any stop
-   would invent a hierarchy the sheet does not draw. */
+   with the brand tile on top and the gear pinned to the floor. Fixed to the
+   viewport so navigation never scrolls away while the page does (r220 root
+   fix - sticky detached on short pages). No active state: detail is not a
+   nav destination, so highlighting any stop would invent a hierarchy the
+   sheet does not draw. */
 .sc-drail {
-  flex: 0 0 calc(80px * var(--s));
   width: calc(80px * var(--s));
   border-right: 1px solid rgba(255, 255, 255, .05);
   background: rgba(11, 11, 13, .9);
+  /* r220 root fix: sticky could not survive short pages - once the scroll
+     passed (container height minus 100svh) the stick hit the container floor
+     and rode upward out of the viewport, detaching the nav mid-scroll. A
+     fixed rail owns the same contract with no geometry games: it simply
+     cannot leave. The detail root's negative gutter already puts x=0 flush
+     with the viewport edge, so left:0 lands where the sheet draws it. */
+  position: fixed;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  z-index: 20;
 }
 
 .sc-drail__stick {
-  position: sticky;
-  top: 0;
-  height: 100svh;
+  height: 100%;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -1292,11 +1304,15 @@ body:has(.sc-detail) .sc-nav { display: none; }
 @media (max-width: 700px) {
   .sc-detail { flex-direction: column; }
   .sc-drail {
-    flex: 0 0 auto;
     width: 100%;
     border-right: none;
     border-bottom: 1px solid rgba(255, 255, 255, .05);
+    /* The desktop fixed rail must not leak into the folded layout: here it
+       lies down as a static top strip and the page column stops paying the
+       side gutter. */
+    position: static;
   }
+  .sc-detail__page { margin-left: 0; }
   .sc-drail__stick {
     position: static;
     height: auto;
@@ -4008,7 +4024,8 @@ sc-rail:focus-within { --sc-row-hot: 1; }
   white-space: nowrap;
 }
 
-/* ---- home: the two columns under the rails ---- */
+/* ---- home: the three plain columns under the rails (r220: no panel boxes;
+   a column is a list with a head, never a container fighting the page) ---- */
 .sc-home__more {
   display: grid;
   grid-template-columns: 1fr 1fr 1fr;
@@ -4019,10 +4036,6 @@ sc-rail:focus-within { --sc-row-hot: 1; }
   display: flex;
   flex-direction: column;
   gap: calc(10px * var(--s));
-  padding: calc(18px * var(--s));
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: var(--r-card);
 }
 .sc-home__more-title {
   margin: 0 0 calc(6px * var(--s));
@@ -4033,7 +4046,10 @@ sc-rail:focus-within { --sc-row-hot: 1; }
 .sc-home__more-link {
   display: flex;
   align-items: baseline;
-  justify-content: space-between;
+  /* r220 follow-up: with the panels de-boxed a column spans its whole grid
+     track, and space-between pinned every count at the far right - the meta
+     read as a detached second list. The count belongs beside its name. */
+  justify-content: flex-start;
   gap: calc(10px * var(--s));
   color: var(--ink2);
   text-decoration: none;
@@ -4045,12 +4061,6 @@ sc-rail:focus-within { --sc-row-hot: 1; }
   color: var(--ink3);
   white-space: nowrap;
 }
-.sc-home__more-note {
-  margin: 0;
-  font-size: var(--t-meta);
-  color: var(--ink3);
-}
-
 /* ---- phone tier: the two new links go icon-only, like search ----
    (the icon comes back through .sc-nav__link-icon, shown at the nav block) */
 @media (max-width: 760px) {

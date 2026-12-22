@@ -575,9 +575,10 @@ export async function renderHome(ctx) {
     }
     root.append(rails);
 
-  /* Wave 10: categories and channels ride home as two honest columns. The
+  /* Wave 10, reshaped r220: three plain columns, no panel boxes. The
      category links preset browse with the shelf's genre; the channels column
-     opens the channel list and never invents a now-playing line here. */
+     previews its first three now-playing lines (name plus programme) and the
+     button carries anyone who wants the full list. Nothing invents a clock. */
   const [cats, chans, games, gal] = await Promise.all([
     ctx.source.getCategories(),
     ctx.source.getChannels(),
@@ -609,14 +610,22 @@ export async function renderHome(ctx) {
   const colBT = document.createElement('h2');
   colBT.className = 'sc-home__more-title';
   colBT.textContent = 'Live channels';
-  const colBNote = document.createElement('p');
-  colBNote.className = 'sc-home__more-note';
-  colBNote.textContent = `${chans.length} mock channels, each with a fixture clock. The now-playing line lives on the channel list, not here.`;
+  colB.append(colBT);
+  for (const c of chans.slice(0, 3)) {
+    const a = document.createElement('a');
+    a.className = 'sc-home__more-link';
+    a.href = '#/channels';
+    a.append(
+      metaSpan('', c.name),
+      metaSpan('sc-home__more-count', c.now ? c.now.title : 'Off air'),
+    );
+    colB.append(a);
+  }
   const openCh = document.createElement('sc-button');
-  openCh.setAttribute('label', 'Open channels');
+  openCh.setAttribute('label', `All ${chans.length} channels`);
   openCh.setAttribute('variant', 'line');
   openCh.addEventListener('sc-press', () => ctx.navigate('#/channels'));
-  colB.append(colBT, colBNote, openCh);
+  colB.append(openCh);
 
   /* Wave 11: the third column carries the fixture planes. Counts are read
      from the fixtures at render time; the party count stays a gate label,

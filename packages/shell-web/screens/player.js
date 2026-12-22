@@ -383,7 +383,7 @@ function buildTopbar() {
 /* One silhouette for every settings sheet: a labelled group carrying either a
    row of children or an honest empty note. Lifted to module level in r168 so
    the fixture tier's sheet and the hub's sheet cannot drift apart. */
-function sheetGroup(labelText, chips, emptyNote) {
+function sheetGroup(labelText, chips, emptyNote, hint) {
   const group = document.createElement('div');
   group.className = 'sc-player__sheetgroup';
   const label = document.createElement('p');
@@ -400,6 +400,14 @@ function sheetGroup(labelText, chips, emptyNote) {
     note.className = 'sc-player__sheetnote';
     note.textContent = emptyNote;
     group.append(note);
+  }
+  /* r220: a hint speaks even when chips exist - the quality ladder needs its
+     Auto-explainer beside the chips it describes. */
+  if (hint) {
+    const h = document.createElement('p');
+    h.className = 'sc-player__sheetnote';
+    h.textContent = hint;
+    group.append(h);
   }
   return group;
 }
@@ -927,6 +935,10 @@ async function wireHubPlayback(ctx, id, r, onTeardown) {
     || currentTracks.find((t) => t && t.default)
     || null;
   if (!selectedAudioId && sel && sel.id) selectedAudioId = sel.id;
+  /* r220: the quality pick rides the same contract as the audio pick - one
+     variable owned here, moved only when a fresh seat actually lands. The
+     seat answers name the applied band and the ladder it serves. */
+  let selectedQuality = (target.quality && target.quality.applied) || 'auto';
   const mix = target.audioMix && typeof target.audioMix === 'object' ? target.audioMix : null;
   const lang = (mix && (mix.languageName || mix.language)) || (sel && sel.language) || '';
   const trackTitle = sel && sel.title ? sel.title : '';
@@ -1103,6 +1115,41 @@ async function wireHubPlayback(ctx, id, r, onTeardown) {
       body.append(sheetGroup('Subtitles', subChips, ''));
     } else {
       body.append(sheetGroup('Subtitles', [], 'This copy carries no subtitle tracks.'));
+    }
+    /* r220: the quality group mirrors the fixture tier's picker over the hub
+       contract - Auto plus every band the seat says it serves. A pick walks a
+       fresh negotiation at the current point, exactly like an audio swap. */
+    const qFacts = target.quality && typeof target.quality === 'object' ? target.quality : null;
+    const qOffered = Array.isArray(qFacts && qFacts.offered)
+      ? qFacts.offered.filter((b) => typeof b === 'string' && b)
+      : [];
+    if (qOffered.length) {
+      const qChips = [];
+      const mkQChip = (key, label) => {
+        const chip = document.createElement('button');
+        chip.type = 'button';
+        chip.className = 'sc-player__chip';
+        chip.textContent = label;
+        chip.setAttribute('aria-pressed', String(selectedQuality === key));
+        chip.addEventListener('click', () => {
+          if (selectedQuality === key) return;
+          sheet.close();
+          void reOpen(Math.round(mediaPos() * 1000), { quality: key });
+        });
+        qChips.push(chip);
+      };
+      mkQChip('auto', 'Auto');
+      for (const b of qOffered) if (b !== 'auto') mkQChip(b, b);
+      body.append(
+        sheetGroup(
+          'Stream quality',
+          qChips,
+          null,
+          'Auto seats the best band this device can carry.',
+        ),
+      );
+    } else {
+      body.append(sheetGroup('Stream quality', [], 'This hub answer carries no quality facts.'));
     }
     sheet.open({ title: 'Playback settings', body });
   };
@@ -1387,6 +1434,7 @@ async function wireHubPlayback(ctx, id, r, onTeardown) {
         audio: opts.audio,
         sub: opts.sub,
         audioMix: opts.audioMix,
+        quality: opts.quality,
       });
     } catch {
       fresh = null;
@@ -1415,7 +1463,7 @@ async function wireHubPlayback(ctx, id, r, onTeardown) {
        or sub pick, not for the seat. A position-only aim that comes back
        without an offset would swap onto a zero-based seat and silently drop
        the progress, so refuse those and keep the copy already playing. */
-    const needOffset = at > 0 && !opts.audio && !opts.sub && !opts.audioMix;
+    const needOffset = at > 0 && !opts.audio && !opts.sub && !opts.audioMix && !opts.quality;
     if (!freshHasOffset && needOffset) {
       r.statusText.textContent =
         `The hub re-opened but handed a seat without an offset - the current copy keeps playing at ${clock(Math.floor(mediaPos()))}.`;
@@ -1434,6 +1482,9 @@ async function wireHubPlayback(ctx, id, r, onTeardown) {
     if (opts.audio) {
       selectedAudioId = opts.audio;
       reseatLabel = audioLabelFor(opts.audio);
+    }
+    if (opts.quality) {
+      selectedQuality = (fresh.quality && fresh.quality.applied) || opts.quality;
     }
     r.video.src = freshUrl; /* the very URL the offset check above blessed */
     r.video.preload = 'auto';
