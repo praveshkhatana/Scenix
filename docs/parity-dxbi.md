@@ -2032,3 +2032,72 @@ tab bar alone. Re-shot plate r227-detail-phone.png proves it.
 Tooling note: one phone sweep webshot hung for 10 minutes BEFORE browser launch (zero
 chrome processes, zero stdout, zero plates); killed and the identical command retried
 clean in one pass. Environmental flake, no code cause found; retry-on-hang is the remedy.
+
+## r228 - real-hub parity proof, write-gate fix, and the GitHub hygiene rule applied
+
+Owner mandate this round (stated repeatedly): nothing conversational, private, or pictorial goes to
+GitHub. No screenshots in commits, no chat context in repo docs. Everything below honors that rule.
+
+### Hygiene enforcement (verified)
+- Discovery: Scenix-v2 is a LINKED WORKTREE of D:\projects\Scenix (.git/worktrees/Scenix-v2, branch
+  v2, same origin). Per-worktree info/exclude is never read by git; rules must live in the COMMON dir
+  D:/projects/Scenix/.git/info/exclude. check-ignore -v proves every pattern active there.
+- Exclude patterns now: /webshot.png, /*.png, /.ui-shots/, /tmp-*, /r[0-9]*, /scripts/r[0-9]*,
+  /scripts/tmp-*, /scripts/proof-media/tone-slow.wav, /docs/V2-MISSION.md. Pattern /r[0-9]* keeps
+  README.md safe because Windows FS is case-insensitive (digits after r required).
+- Chore commit 3e7261a (v2): untracked 32 root proof pngs, the whole .ui-shots/ tree, webshot.png via
+  git rm --cached; disk copies kept. git status in v2 is clean afterwards.
+- docs/V2-MISSION.md stays untracked local-only (mission, wire map, settings gap, pivot arc, topology).
+- docs/parity-dxbi.md (this ledger) STAYS tracked by decision: engineering work-log, not conversation.
+  Owner may veto; untracking is the same two-command shape as the plates.
+- History rewrite deliberately skipped: old pushed pngs remain in history; going forward clean.
+
+### Hub write-gate root cause and fix (v1 repo, hub/index.js)
+- Symptom: every write (POST /app/v1/play and friends) from the split topology (shell :8899, hub
+  :8790) answered 403 cross-origin write refused; reads were fine because CORS is star.
+- Gate owner: the cross-origin write block near index.js:6530. Non-GET/HEAD/OPTIONS with an Origin
+  header must equal the hub's own origin. Curl proof before fix: POST with Origin 8899 -> 403;
+  without Origin the gate passed (400 identity required = wrong curl body, gate fine).
+- First attempt SCENIX_WRITE_ORIGINS env allowlist (committed 03c4528 on v1 launch-readiness) worked
+  in theory but died in practice: THIS HARNESS CHAIN DROPS ENV VALUES CONTAINING "://" BEFORE THE
+  NODE CHILD SEE THEM (measured: plain values and numbers survive, URLs arrive undefined). That is an
+  environment fact, recorded here so nobody re-litigates it.
+- Root-level fix instead of plumbing: isLoopbackOrigin() beside originEquals(); the gate now passes
+  own origin OR any loopback host any port OR SCENIX_WRITE_ORIGINS entry. Rationale written in code:
+  a loopback page carries no weaker identity than the Origin-less clients already admitted, so
+  refusing 127.0.0.1:8899 while admitting curl protects nothing. Env knob stays as the escape hatch
+  for non-loopback foreign origins. Verified: POST with Origin 8899 now reaches the handler
+  (400/404 business answers, never gate 403).
+- Dev launcher hub/dev-8790.ps1 added so restarts reproduce PORT plus env exactly; job output shows
+  full boot banner (addons mounted, caches restored, gateway builtin up).
+
+### Proof plates against the REAL hub (static shell :8899 + ?hub=:8790)
+- Home: r228-real-home-desk.png GOOD - real metahub posters, hero "Dig" NOW STREAMING, continue row.
+- Detail: r228-diag-desk.png GOOD - real meta render (Heart of the Beast, 99%, synopsis, Play Movie).
+  A later frame of the same route showed the mock empty card: when the upstream addons flap (cinemeta
+  timeouts, torrentio 429 bursts logged all evening) the probe/rows/meta calls land in the dead window
+  and the shell falls back honestly. Contract working as designed, not a rendering bug.
+- Player: r228-real-player-desk.png - honest refusal card "The hub answered 404 for imdb:tt7526136 -
+  no copy to seat". Curl of the exact v2 body confirms why: {"error":"no playable source",
+  "code":"upstream-unavailable"} naming cinemeta(35)/torrent-catalogs(6)/demo-arcade(4)/torrentio(4)
+  with nextAction advice. Today the strem.io family refuses us (429) or times out; the player names
+  the door instead of faking a stream. Playing-path proof remains the mock/lag hub plates.
+- Demo-arcade addon host (:8791) is not running on this box, so one named source is dark by choice.
+
+### Gaps queued for r229 (real-hub testing paid for these)
+- Hub /meta should serve its item-cache copy when every upstream addon is down (rows already do via
+  BUDGET cached/partial lines; meta does not), so repeat detail opens survive an upstream death.
+- When the hub is reachable but one call fails mid-session, screens should print the named fallback
+  lines (DETAIL_FALLBACK_LINE family) rather than dropping to pure-mock wording; probe cache 30s makes
+  flap windows look like source switches.
+- Standalone-mode design (client speaks community-addon protocol direct, hub optional accelerator)
+  and the settings-parity port stay planned behind these fixes.
+
+### Verification commands used this round
+- git check-ignore -v webshot.png docs/V2-MISSION.md r228-real-home-desk.png tmp-r228-real3.step
+  .ui-shots/probe.png (all five matched common-dir exclude).
+- curl POST /app/v1/play with file body (--data-binary @file; inline -d quoting lies in pwsh) and
+  Origin 8899: gate passed, business answer arrived.
+- node scripts/webshot.mjs "<url>" --stepfile f --out out.png --w 1886 --h 983; beware CLI --out
+  re-captures AFTER stepfile shot: lines and overwrites them - point --out at scratch when the
+  stepfile saves its own plates.
