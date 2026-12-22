@@ -1390,3 +1390,31 @@ Tooling note: webshot.mjs takes steps via repeated --step flags or --stepfile
 (path); there is no hash: verb - navigation must be eval:location.hash='...'.
 The first r200 run used an invented --steps flag and silently shot an error page;
 the corrected runs are the evidence above.
+
+## r201 - type-face truth wave (self-hosted PJS, honest weight ceiling, select clip)
+
+- Discovery that reframed the round: the 'Plus Jakarta Sans' entry in --font/--font-brand was NOT a dead
+  phantom - index.html loaded it from the Google Fonts CDN (css2 var range 400..800) since r162. The real
+  defect was the opposite: the primary face depended on internet while the house value is self-host/offline
+  safety; an offline run silently swapped to the Inter fallback AND lost true 600 (only 400/500/700 there).
+- Fix: latin-subset variable woff2 (v12, 400-800, 27348 bytes, wOF2 magic verified) saved as
+  packages/design-kit/font/PlusJakartaSans-var.woff2; new @font-face in tokens.css declares it under its own
+  family name with font-weight 400 800; the three CDN link tags (two preconnects + stylesheet) are gone from
+  index.html. Stale comments in tokens.css and index.html corrected to record the self-host fact.
+- Proof: headless run reports performance resource entry PlusJakartaSans-var.woff2@127.0.0.1:8899 (relay
+  origin, zero gstatic hits), document.fonts.check('600 16px "Plus Jakarta Sans"') true, body computed
+  letter-spacing 0.4px (closes the banked ls .4px adoption item - it was already live at tokens body rule).
+  Fallback note: check for 'Scenix Sans' 400 reads false because nothing on screen requests it first; lazy
+  load is correct behaviour, files exist on disk and the relay serves them.
+- Weight-ceiling honesty: hosted faces top out at 800, so the two font-weight 900 rules (components.css
+  .sc-card__badge i and .sc-hpreview__rating i, the yellow IMDb chip glyphs) became 800 with a comment; they
+  previously rendered clamped-to-800 anyway, pixels unchanged. Remaining 800 rules are now served exactly.
+- Bonus defect found on the settings plate: .sc-set-select had a fixed width calc(192px * var(--s)) which at
+  the 1280 tier (~0.577) left ~111px and clipped the longest option label "Fast (Default)". Root fix in one
+  owner rule: width auto plus min-width calc(150px * var(--s)); re-shot plate shows the full label.
+- Plates committed: scripts/r201-home-desk.png (hero + continue rail, PJS glyphs intact, no regression),
+  scripts/r201-settings-desk.png (row titles at true 600 semibold, select label complete).
+- Probe artifact noted, not a product bug: an eval counting .sc-card ran ~2.4s after load and saw 0 while the
+  shot taken immediately after showed the rails - hub rows land a beat later than the gate dismissal wait.
+- Scratch cleanup: the Inter SemiBold woff2 downloaded earlier this round (before the CDN link discovery made
+  it unnecessary) was removed again within the same session; tmp-r201*.steps and tmp-r201-last*.png removed.

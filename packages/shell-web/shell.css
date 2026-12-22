@@ -2923,7 +2923,10 @@ sc-card.sc-search__top .sc-card__now { background: var(--lime); color: var(--on-
 
 .sc-set-select {
   flex: none;
-  width: calc(192px * var(--s));
+  /* r201: fixed 192px clipped "Fast (Default)" at the scaled tiers; size to
+     the longest option instead, with a floor so short lists keep presence. */
+  width: auto;
+  min-width: calc(150px * var(--s));
   background: var(--surface2);
   color: var(--ink);
   border: 1px solid var(--line);

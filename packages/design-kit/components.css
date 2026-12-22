@@ -233,7 +233,7 @@ sc-card[now='live'] .sc-card__now { background: var(--live); color: var(--ink); 
 .sc-card__badge i {
   font-style: normal;
   font-size: calc(0.6rem * var(--s));
-  font-weight: 900;
+  font-weight: 800; /* r201: hosted faces top out at 800 */
   padding: calc(0.12rem * var(--s)) calc(0.22rem * var(--s));
   border-radius: calc(2px * var(--s));
   background: #f5c518;
@@ -370,7 +370,7 @@ sc-card:active .sc-card__art { scale: 0.97; }
 .sc-hpreview__rating i {
   font-style: normal;
   font-size: calc(0.6rem * var(--s));
-  font-weight: 900;
+  font-weight: 800; /* r201: hosted faces top out at 800 */
   padding: calc(0.12rem * var(--s)) calc(0.22rem * var(--s));
   border-radius: calc(2px * var(--s));
   background: #f5c518;
