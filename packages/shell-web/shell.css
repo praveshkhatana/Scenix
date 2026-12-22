@@ -2546,7 +2546,14 @@ body:has(.sc-detail) .sc-nav { display: none; }
 }
 
 /* ---- search ---- */
+/* The field defers to .sc-field's form rhythm (column + token gap): a bare
+   div left the label 2px above the glowing border and the meta type read as
+   struck through. One owner for form spacing keeps every field looking the
+   same wherever it lives. */
 .sc-search__field {
+  display: flex;
+  flex-direction: column;
+  gap: calc(6px * var(--s));
   width: min(var(--modal-w), 100%);
   margin: var(--gap) 0 var(--row-gap);
 }

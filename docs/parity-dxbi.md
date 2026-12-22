@@ -949,3 +949,30 @@ Proofs captured against the live page:
   the chrome, r187-c settled, r187-d pre-frame bed window, r187-e late frame,
   r187-f phone settled. Mid-fade PIXELS were not captured: a 240ms window loses to
   shot-commit jitter, so the sampled opacity curve stands as the mid-fade evidence.
+### r188 - skeleton shimmer closed with evidence, dead tokens gone, search field rhythm owned
+- Skeleton-shimmer reduced-motion item CLOSED PROVEN (it was never stale, only
+  unprovable until r187 gave the doors). Search screen under throttle 96kbps/400ms:
+  computed style sampled every 40ms during the skeleton window. Full-motion door:
+  animationName sc-shimmer at 1.6s, and plate r188 shows the travelling highlight
+  band over six card skeletons. Reduced-motion door: animationName none at 0s and
+  plate r188-r shows the same shapes as flat raised surfaces. The motion.css gate
+  (global 1ms clamp plus the explicit .sc-skeleton__fill rule) fires exactly as
+  written. Backlog item retired.
+- Dead tokens removed: --numeral-w / --numeral-h sat in tokens.css with zero
+  consumers anywhere in css or js (theme-sdk maps only the numeral stroke/fill
+  vars, components.css draws the rank numeral from --numeral-stroke alone). The
+  wave-era rank-geometry pair went unused when r184 moved numerals to transparent
+  fill; deleting leaves one source of truth for numerals.
+- Search field adopts the .sc-field form rhythm (flex column, token gap): a bare
+  wrapper had left the label flush on the glowing input border. Measured before
+  and after; gap resolves through --s like every other token.
+- COLLISION INVESTIGATION, DISPROVED AND RECORDED: plates still read as if a
+  line struck through the search label. Probes: label rect 75..87 vs input top
+  96 (clear), single label node, no text-decoration, elementsFromPoint stack at
+  label centre shows LABEL -> field -> screen -> main with nothing painted over,
+  focus-ring toggle changes nothing at the label. Verdict: subpixel antialiasing
+  seam on ~9.7px meta type against the dark bed, not a layout defect. Ring and
+  toggle plates banked (r188-d/e) so the next reader does not re-run this hunt.
+  Candidate follow-up if it ever bothers anyone: raise the --t-meta floor.
+- Plates banked: r188 (shimmer running), r188-r-desk-shimmer-rm (static),
+  r188-c-desk-search-fixed, r188-d-ring-on, r188-e-ring-off.

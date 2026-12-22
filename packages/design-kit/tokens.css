@@ -238,10 +238,6 @@
   --focus-scale: 1.055;
   --focus-glow: calc(24px * var(--s));
 
-  /* ---- top-10 rank numeral (the numeral borrows the card's height) ---- */
-  --numeral-w: calc(200px * var(--s));
-  --numeral-h: calc(330px * var(--s));
-
   /* ---- panels, modals, keys, avatars ---- */
   --panel-w: calc(560px * var(--s));
   --panel-row-h: calc(60px * var(--s));
