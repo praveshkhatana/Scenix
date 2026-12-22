@@ -1298,30 +1298,18 @@ body:has(.sc-detail) .sc-nav { display: none; }
 .sc-detail__trailer-title { margin: 0; font-size: var(--t-sub); font-weight: 700; color: var(--ink); }
 .sc-detail__trailer-note { margin: 0; font-size: var(--t-meta); color: var(--ink2); }
 
-/* Phone insurance until the mobile-frames round does the real pass: the rail
-   lies down as a top strip, the hero shortens, the body grid folds to one
-   column and the action row wraps under the title. */
+/* Phone insurance until the mobile-frames round does the real pass: the hero
+   shortens, the body grid folds to one column and the action row wraps under
+   the title. The rail no longer lies down here - see the hide rule below. */
 @media (max-width: 700px) {
   .sc-detail { flex-direction: column; }
-  .sc-drail {
-    width: 100%;
-    border-right: none;
-    border-bottom: 1px solid rgba(255, 255, 255, .05);
-    /* The desktop fixed rail must not leak into the folded layout: here it
-       lies down as a static top strip and the page column stops paying the
-       side gutter. */
-    position: static;
-  }
+  /* r227: on phones the bottom tab bar is the one primary nav - every other
+     screen shows it alone. The desktop rail lying flat used to stack a second
+     strip of stops above the hero, gear included though the tab bar already
+     owns Settings. Hiding it keeps phone chrome one layer everywhere; Browse
+     stays reachable from home exactly as it is from every other screen. */
+  .sc-drail { display: none; }
   .sc-detail__page { margin-left: 0; }
-  .sc-drail__stick {
-    position: static;
-    height: auto;
-    flex-direction: row;
-    gap: calc(20px * var(--s));
-    padding: calc(12px * var(--s)) var(--gutter);
-  }
-  .sc-drail__brand { margin-bottom: 0; }
-  .sc-drail__gear { margin-top: 0; margin-left: auto; }
   .sc-detail__stage { height: calc(340px * var(--s)); }
   .sc-detail__herorow { flex-direction: column; align-items: flex-start; }
   .sc-detail__title { font-size: calc(32px * var(--s)); }

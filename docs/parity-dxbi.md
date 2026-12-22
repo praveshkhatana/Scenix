@@ -1982,3 +1982,53 @@ pointer: veil opacity 1 with art matrix(1,0,0,1,0,-8) hovered, 0 and none at
 idle. One observation logged, not chased: the purple ring on a hovered keypad
 key is the house focus ring following the pointer, which is focus.js doing its
 job.
+
+## r227 - post-r226 shared-layer two-tier regression sweep
+Method: r226 touched SHARED layers (components.css sc-card veil + hidden-button rule,
+shell.css/nav, makeCard markup consumed by home/browse/detail/mylist/search), so this
+round re-shot the whole shared surface on both tiers in ONE browser session per tier
+(hash-switching routes inside a single webshot run to keep serial discipline). Standing
+backlog re-checked first and confirmed CLOSED in this ledger: overlap x3, hover-preview +
+Top-10, buffering/first-frame (r204/r216/r218), seek-from-mid (r211), search screen maturity
+(240 lines: 240ms debounce owned by ctx.search container, race-token seq, recents key
+`scenix.recentSearches`, genre/year chips, skeleton, honest empty).
+
+Plates kept (9): r227-browse-desk, r227-detail-desk, r227-search-desk, r227-player-desk,
+r227-foot-desk, r227-browse-phone, r227-detail-phone, r227-player-phone,
+r227-settings-phone.
+
+Verdicts - both tiers deliberate:
+- Browse: chip wrap clean on phone (2-col grid), Show-12-more present, desktop hover
+  flyout live on Ironwood Pass.
+- Search: honest status line ("Hub search refused or silent - these results are mock"),
+  RECENT token, filter chips, grid. Observation: two rings coexisted on the grid - the
+  hover ring + veil + play circle under the pointer, and a thin violet outline on another
+  card. Read as house focus behaviour (focus.js gliding `.sc-focus-ring` parked on the
+  non-pointer card after scripted navigation), benign; recorded, not fixed.
+- Foot-desk: settings scrolled to floor confirms the r226 ruling holds - footer links
+  Home/Browse/My list/Settings with NO Addons stop, plus the household line
+  "(c) 2026 Scenix. One household, one shelf."
+- Player stalls on BOTH tiers at 00:44 with the heal toast: NOT a regression. Owner named:
+  packages/core/mock-source.js L468-469 scripts the healing beat (`clock(44)` status +
+  "Self-heal: one silent heal per copy per film..." note) for the mock session path.
+  Related fact pinned while proving this: a bare `t01` id carries no colon, so renderPlayer
+  (player.js L1769) takes the MOCK branch - no `<video>` node exists on that route by
+  design (bed-art stage + scripted beats); the hub player with a real video element only
+  mounts for colon-prefixed ids. Two probe runs that reported NOVIDEO were correct probes.
+- Settings phone: pane strip clips at the right edge ("Accour"); owner check says the strip
+  is `overflow-x: auto` (shell.css L3396), so the clip is a scroller edge, swipe-reachable.
+  Left as-is; polish candidate only.
+
+Fix shipped (one CSS rule, root-level): `.sc-drail { display: none; }` inside the existing
+max-700 block (shell.css). Why: the desktop detail rail lay down as a second top strip on
+phones while every other screen shows only the bottom tab bar - two nav layers on one
+screen, gear included though the tab bar owns Settings. Hiding the rail makes phone chrome
+ONE layer everywhere (tab bar is the single phone primary nav; Browse stays reachable from
+home exactly as from every other screen). Desktop unchanged: the rail still owns detail
+navigation above 700px, and `body:has(.sc-detail) .sc-nav { display: none; }` (L556) keeps
+the global nav out of detail on both tiers, so detail phone now reads hero-first under the
+tab bar alone. Re-shot plate r227-detail-phone.png proves it.
+
+Tooling note: one phone sweep webshot hung for 10 minutes BEFORE browser launch (zero
+chrome processes, zero stdout, zero plates); killed and the identical command retried
+clean in one pass. Environmental flake, no code cause found; retry-on-hang is the remedy.
