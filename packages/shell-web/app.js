@@ -463,7 +463,14 @@ const root = document.getElementById('sc-root');
   const main = document.createElement('main');
   main.className = 'sc-main';
   const tabbar = buildTabbar(ctx);
-  root.append(nav, main, footer, tabbar);
+  /* r203: the footer joins the well instead of stacking under it. As a sibling
+     after a height:100% main, it added its own ~106px to the document every
+     route, and body's overflow:hidden propagates to the viewport, so the user
+     wheel could never reach it - the page furniture existed only for forced
+     scrolls (scripts/r203-sources-desk-foot.png pre-fix). Inside main the
+     footer closes the shelf at the end of the one scroller, as wave 17 always
+     meant, and the document stops overflowing. */
+  root.append(nav, main, tabbar);
 
   /* One delegated activation path: any sc-card anywhere routes to detail and
      arms the focal morph before the route change kills in-flight timelines. */
@@ -517,14 +524,13 @@ const root = document.getElementById('sc-root');
 
     const prev = main.firstElementChild;
     if (prev && typeof prev.__scCleanup === 'function') prev.__scCleanup();
-    main.replaceChildren(el);
-    /* The footer lives under the well, not inside it: a shelf owns the scroll
-       well alone, so a screen render can never clobber the page furniture.
-       r176: the player is immersive furniture-free like the tab bar - master
-       sheet #screen-player carries no page footer, and leaving the node in
-       flow made every 100dvh screen taller than the viewport (an 118px wiggle
-       exposing a black gap and a footer sliver under the stage). One rule,
-       beside the tab bar rule that already reads route.name for immersion. */
+    /* r203: the footer rides inside the well as the second child, so every
+       screen closes with the page furniture at the end of its own scroll
+       content. The old split (footer below a height:100% main) left ~106px of
+       unreachable document on every route and let a forced window scroll
+       survive navigation - the manage plate caught its title clipped under the
+       nav by exactly that leftover depth. Player and gate keep hiding the node. */
+    main.replaceChildren(el, footer);
     footer.hidden = route.name === 'player' || Boolean(el && el.__scFootHidden);
     /* Sheet mobile showcase lines 569-586: the tab bar lights the stop that
        owns the screen and steps aside where immersion rules - the player and

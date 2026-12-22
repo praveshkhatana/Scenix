@@ -3573,7 +3573,12 @@ sc-card.sc-search__top .sc-card__now { background: var(--lime); color: var(--on-
   .sc-padd__cols { grid-template-columns: 1fr; }
   .sc-padd__tile { width: calc(160px * var(--s)); height: calc(160px * var(--s)); }
   .sc-padd__initials { font-size: calc(52px * var(--s)); }
+  /* r203: stacked forms must not inherit the row's flex basis - in a column
+     axis `flex: 1 1 320px*s` turns that basis into a HEIGHT and left ~185px of
+     dead air under the Source URL input before the Add source button
+     (scripts/r203-sources-phone-foot.png). Zero basis restores the stack. */
   .sc-sources__form { align-items: stretch; flex-direction: column; }
+  .sc-sources__form .sc-field { flex: 0 0 auto; }
 }
 
 /* ==========================================================================
@@ -3721,10 +3726,17 @@ sc-rail:focus-within { --sc-row-hot: 1; }
    search screen already owns the centred-column idiom for non-grid surfaces
    (width min(72rem,100%) + margin-inline auto); directories join it by centring
    their capped measure. Phone tiers are under the cap either way, so nothing
-   moves there. */
+   moves there. r203 extends the same ruling to the admin row screens
+   (.sc-sources, .sc-pmanage, .sc-padd): scripts/r203-sources-desk.png and
+   scripts/r203-manage-desk.png showed the identical left-hug, and those three
+   carry their cap from the shared block at the top of this file, so this rule
+   stays the single owner of where every capped column sits. */
 .sc-cats,
 .sc-channels,
-.sc-party {
+.sc-party,
+.sc-sources,
+.sc-pmanage,
+.sc-padd {
   margin-inline: auto;
 }
 
