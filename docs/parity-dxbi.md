@@ -1316,3 +1316,35 @@ Not re-swept this round: browse/mylist/search grids were not re-shot; their
 change is one guarded pass-through line each. Pre-existing debt noted again:
 five local makeCard duplicates wire card fields per screen; consolidation into
 one shared factory remains a future wave, not silently folded in here.
+
+## r199 - last unshot screen closed; modal-family audit finds one UA-widget defect
+
+Two coverage gaps closed with pixels, not guesses.
+
+1. Categories DESK plate shot for the first time (scripts/r199-cats-desk.png).
+   Verdict PASS, zero code change: capped row-directory consistent with the
+   r195 list-screen ruling, honest per-shelf counts, clear title/lede hierarchy.
+   With this plate every screen in the shell now has a desktop AND a phone
+   plate somewhere in scripts/.
+
+2. Modal-family audit (sc-modal is the single owner; six call sites: gallery
+   lightbox, player playback settings sheet x2 variants, detail about-this-
+   source, sources configure dialog, profile-manage PIN dialog). Desk plates
+   for four surfaces plus phone spot-checks of the two most-touched ones:
+   r199-modal-lightbox.png, r199-modal-sources.png, r199-modal-about.png,
+   r199-modal-sheet.png, r199-modal-lightbox-phone.png,
+   r199-modal-sheet-phone.png. All read deliberate: scrim dims+blurs the bed,
+   focus trap lands on the first meaningful control (close when none exists),
+   grouped chip rows and fact rows follow house typography.
+
+The one real defect the audit found: native form widgets ignored the dark app.
+Chrome paints an UNCHECKED checkbox, form controls and scrollbars in light
+scheme unless color-scheme says otherwise; accent-color only tints the checked
+state. The sources configure dialog showed a glaring white box on the dark
+scrim. Root fix, one declaration: color-scheme: dark in tokens.css :root, the
+single owner of :root. Reshoot proves it: r199-modal-sources.png now shows a
+dark unchecked box with the brand accent available for the checked state.
+
+Webshot note banked: one stepfile can chain nav+open+shot pairs, so a whole
+modal family audits in a single run; close-between-surfaces via sc-modal.close()
+eval keeps each plate clean.

@@ -38,6 +38,12 @@
 }
 
 :root {
+  /* r199: the app is dark end to end, so UA-drawn widgets must know it. Without
+     this Chrome paints native checkboxes (unchecked), form controls and scrollbars
+     in their light scheme - the sources config dialog showed a glaring white box on
+     a dark scrim. accent-color only tints the checked state; color-scheme flips the
+     whole UA widget family. One declaration here because tokens.css owns :root. */
+  color-scheme: dark;
   /* ---- colour tokens (defaults; a pack repaints them) ----
      These defaults mirror the design system's near-white brand stage: the page
      paints the right look before any script runs. */
