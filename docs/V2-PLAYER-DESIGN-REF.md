@@ -228,7 +228,7 @@ sc-brand). Motion timelines live in the v2 motion.js and MOTION-SPEC tokens only
 | P3 tabular time typography | Netflix/YouTube stable monospaced clocks, position>duration | landed (wave 16) | S |
 | P4 scrub buffered/preview/chapters | Netflix hover preview + buffered underlay; Disney+ chapters | landed minus chapters (r210): buffered underlay hub tier, pointer-following preview bubble both tiers on fine pointers | M |
 | P5 title overlay over scrim | Netflix/Disney+ title+meta over scrim | landed (wave 16) | S |
-| P6 skip-intro / next-up / picker | Netflix skip-intro + next-up; YouTube picker | partial (fixture tier complete r209: skip-intro pill, episode picker, next-up card; hub tier awaits catalog metadata) | M |
+| P6 skip-intro / next-up / picker | Netflix skip-intro + next-up; YouTube picker | landed both tiers (fixture complete r209 incl. episode picker; hub r212: skip-intro pill + shared next-up card owner over mock-hub playlist-order intro/next metadata; picker stays fixture-only - hub catalog has no series grouping yet) | M |
 | P7 settings sheet (sc-modal) | Netflix/Disney+/YouTube gear sheet | partial (audio+subtitles landed wave 16; speed/quality pending) | M |
 | P8 phone gesture layer | YouTube/Netflix double-tap + swipe | landed (r208) hub tier: double-tap seek + ripple, swipe volume/brightness HUD, tap-toggle chrome, one-time hint; fixture tier deferred - no media element for honest bytes | M |
 | P9 D-pad focus order / OK/Back | Netflix/Disney+/Jellyfin/Plex player focus map | missing | S |

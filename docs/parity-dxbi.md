@@ -1640,3 +1640,20 @@ Green proof on the marker seat: after zeroing, currentTime 0.00, clock 00:00, an
 Harness lesson recorded: headless runs do not guarantee natural playback advance on every seat, so commit proofs must discriminate through currentTime probes after dispatched input/change events, never through elapsed wall-clock waits - the first red run burned two cycles waiting for a clock that was never going to move on its own.
 
 Backlog corrections this round: shelf hover previews (r178 dwell-gated enlarged tiles over every rail) and Top-10 prominence (the r176 row plus the r184 optical word-spacing fix) were already closed and leave the standing list; the stale-list habit is itself noted here so future rounds re-verify before trusting the backlog copy.
+
+## r212 - Next-up panel ka owner extraction, dono tiers par live
+P6 ka hub tier bhi complete. Fixture player ke andar local ban hua sc-modal + countdown + resolvedNext flag ab module-level owner `buildNextUpCard()` hai: ek hi panel body (title line, meta line, countdown, Play now / Stay here buttons) aur ek hi exit-bargain (open() ek baar resolve hoti hai, onClose sirf tab jab koi road na chui ho). Fixture tier apne paas sirf words aur roads rakhta hai (gotoEpisode(epIndex+1), STAY_NOTE seat line); hub tier apne words aur roads le kar aaya (hash deep-link `#/player/<id>` re-seat, stay hone par honest seat line). Do parallel branches nahi - decision table ka owner ek hi jagah.
+
+Hub metadata contract sach bola: scripts/mock-hub.mjs ka play branch ab playlist order follow karta hai - marker copy ko `intro{start:0,end:1.5}` aur `next{identity:'hub:slow-tone', title, durationMs}` milta hai; slow-tone ko intro window milta hai par next nahi (catalog ka honest tail). Player side: skip pill `.sc-player__skip` controls me rebuild hoti hai, show window `[start-0.5, end]`, click par `aimAt(round((end+0.5)*1000))` aur seat line me landing clock bolta hai; paintPos har tick par pill ka hidden state update karta hai; video `ended` par agar `target.next.identity` string hai to shared card khulta hai.
+
+Proofs (headless, real bytes):
+- Hub pill pre-click: `preClickSkipHidden:false` pos 00:00; click ke baad seat `Skipped the intro - landed at 00:02, the story moves on.` aur pill `hidden:true`.
+- Hub end-to-end: currentTime 3.6 force + play -> ended -> card open, line `Up next on the hub: Slow tone stream - Ep 2`, count `Re-seating in 3s`; Play now -> hash `#/player/hub:slow-tone` -> seat dobara negotiate hui.
+- Fixture regression: `scenix.prefs` me `autoplayNext:true` seed karna pada kyunki DEFAULT_PREFS me ye false hai (r209 ka proof pref toggle se pass hua tha). Seek 40 -> pill visible pos 00:41; PLAYER_SCRIPT ka dry beat (~17.2s session playback ke baad) -> finishClip -> card `Episode 2 of 6: The Great Grand Superhero - Episode 2`, count `Re-seating in 4s`; Play now -> seat `Episode 2 of 6 ...` pos 00:00.
+- Plates: repo root par r212-nextup-hub.png aur r212-nextup-fixture.png - dono par wahi owner card, sirf words tier ke apne.
+
+Anomalies jo is round me suhave:
+- Shell ek hidden sc-modal pehle mount karta hai, is liye `document.querySelector('sc-modal')` shadow modal deta hai; proof selectors ko `dataset.open==='1'` filter lagana pada (fixture run me n=2 observe hua).
+- Fixture ka ended natural wall-clock se nahi aata: seek-to-max ke baad bhi scripted stalls/heals beech me aate hain, is liye full script budget chahiye. Chhoti waits ne ise regression bana diya tha.
+- webshot ka `no debuggable page appeared` do baar back-to-back aaya; manual Edge probe (port 9224, fresh dir) 1s me up aaya, phir retry pass - transient harness flake, code defect nahi.
+- `Select-Object -Last N` ne baar-baar pehle evals ka nizaaf kiya; multi-probe runs me sab kuch ek JSON eval me simulate karna parta hai.

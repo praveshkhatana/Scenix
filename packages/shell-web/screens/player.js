@@ -353,6 +353,85 @@ function sheetGroup(labelText, chips, emptyNote) {
    is true: negotiating, buffering, playing, stalling, ended, or the browser
    refusing the copy. A refusal or a silent hub gets its own honest card
    above, never the mock-miss note. */
+/* ---- r212 P6: the next-up card owner ----
+   One panel body, one countdown, and every exit road resolved through a single
+   flag so onClose cannot double-fire the stay note. The fixture tier and the
+   hub tier both defer here; each tier only names its own words and its own
+   re-seat actions. sc-modal still owns panel motion and the focus round-trip. */
+function buildNextUpCard() {
+  const el = document.createElement('sc-modal');
+  let countTimer = 0;
+  let countLeft = 0;
+  let resolvedNext = false;
+  const stopCountdown = () => { clearInterval(countTimer); countTimer = 0; };
+  const take = (then) => { resolvedNext = true; stopCountdown(); el.close(); then(); };
+  function open(opts) {
+    const box = document.createElement('div');
+    const line = document.createElement('p');
+    line.className = 'sc-nextup__line';
+    line.textContent = opts.lineText;
+    const meta = document.createElement('p');
+    meta.className = 'sc-nextup__meta';
+    meta.textContent = opts.metaText;
+    const count = document.createElement('p');
+    count.className = 'sc-nextup__count';
+    countLeft = opts.countFrom;
+    count.textContent = `Re-seating in ${countLeft}s`;
+    const row = document.createElement('div');
+    row.className = 'sc-nextup__row';
+    const playNow = document.createElement('button');
+    playNow.type = 'button';
+    playNow.className = 'sc-btn sc-btn--primary';
+    playNow.textContent = 'Play now';
+    /* the panel stays in the DOM after its exit; a stale door must not
+       advance twice when the count already seated the next episode */
+    playNow.addEventListener('click', () => {
+      if (el.dataset.open === '1') take(opts.onTake);
+    });
+    const stayBtn = document.createElement('button');
+    stayBtn.type = 'button';
+    stayBtn.className = 'sc-btn sc-btn--ghost';
+    stayBtn.textContent = 'Stay here';
+    stayBtn.addEventListener('click', () => {
+      if (el.dataset.open === '1') take(opts.onStay);
+    });
+    row.append(playNow, stayBtn);
+    box.append(line, meta, count, row);
+    resolvedNext = false;
+    el.open({
+      title: 'Next up',
+      body: box,
+      onClose: () => {
+        if (!resolvedNext) {
+          resolvedNext = true;
+          stopCountdown();
+          opts.onStay();
+        }
+      },
+    });
+    countTimer = setInterval(() => {
+      countLeft -= 1;
+      if (countLeft <= 0) {
+        take(opts.onTake);
+        return;
+      }
+      count.textContent = `Re-seating in ${countLeft}s`;
+    }, 1000);
+  }
+  return {
+    el,
+    open,
+    isOpen: () => el.dataset.open === '1',
+    dispose: () => stopCountdown(),
+  };
+}
+
+/* ---- wave 13: the hub-backed player ----
+   Same stage and the same honest control language, but the frame is a real
+   <video> fed by the hub copy. One status line at a time, each saying what
+   is true: negotiating, buffering, playing, stalling, ended, or the browser
+   refusing the copy. A refusal or a silent hub gets its own honest card
+   above, never the mock-miss note. */
 function buildHubPlayer(ctx, id) {
   const root = document.createElement('div');
   /* The --hub class scopes the wave-14 phone-stage CSS to the real picture;
@@ -557,6 +636,7 @@ function buildHubPlayer(ctx, id) {
     wake,
     seek, posEl, durEl, buffered, scrubWrap, playBtn, backBtn, fwdBtn, muteBtn, fsBtn, gearBtn, factEl,
     cluster,
+    controls,
   }, (fn) => { teardownExtra = fn; });
   return root;
 }
@@ -804,6 +884,38 @@ async function wireHubPlayback(ctx, id, r, onTeardown) {
   if (!savedMs) r.note('No saved point for this copy - the hub seat starts at zero.');
   r.seat(`Seat: ${fileName || id} - negotiated by the hub.`);
 
+  /* r212 P6 hub tier: the seat answer may carry the two episode-rail facts the
+     fixture catalog used to own - an intro window for the Skip Intro door and a
+     next-copy identity for the next-up card. Absent facts leave the doors out
+     entirely; nothing here invents a window or an episode. */
+  const introWin = target.intro && Number.isFinite(target.intro.start) && Number.isFinite(target.intro.end)
+    ? target.intro
+    : null;
+  let introSkipped = false;
+  let skipDoor = null;
+  if (introWin) {
+    const skipBtn = document.createElement('button');
+    skipBtn.type = 'button';
+    skipBtn.className = 'sc-player__skip';
+    skipBtn.textContent = 'Skip Intro';
+    skipBtn.hidden = true;
+    skipBtn.addEventListener('click', () => {
+      introSkipped = true;
+      skipBtn.hidden = true;
+      aimAt(Math.round((introWin.end + 0.5) * 1000));
+      r.seat(`Skipped the intro - landed at ${clock(Math.floor(introWin.end + 0.5))}, the story moves on.`);
+    });
+    r.controls.append(skipBtn);
+    skipDoor = {
+      btn: skipBtn,
+      update: (t) => {
+        skipBtn.hidden = introSkipped || !(t >= introWin.start - 0.5 && t <= introWin.end);
+      },
+    };
+  }
+  const nextHubCard = buildNextUpCard();
+  r.stage.append(nextHubCard.el);
+
   /* Wave 15: honest seek = hub re-open. The remux copy is sequential and
      unseekable, so writing video.currentTime never lands; p81 solved this
      years ago by asking the hub to re-open the copy at the aimed point. One
@@ -955,6 +1067,7 @@ async function wireHubPlayback(ctx, id, r, onTeardown) {
       r.durEl.textContent = clock(Math.floor(d));
       paintSeekFill(r.seek);
       paintBuffered();
+      if (skipDoor) skipDoor.update(mediaPos());
     }
   };
   /* P4: the far edge the hub has actually sent - feeds the preview note only,
@@ -1066,6 +1179,17 @@ async function wireHubPlayback(ctx, id, r, onTeardown) {
     /* timeupdate can stop a tick short of the true end; the Ended verdict
        pins the fill to the real finish so bar and word agree. */
     paintPos();
+    /* r212 P6 hub tier: a seat answer carrying a next copy turns the silent
+       end into the same visible door set the fixture tier offers. */
+    if (target.next && typeof target.next.identity === 'string') {
+      nextHubCard.open({
+        lineText: `Up next on the hub: ${target.next.title || target.next.identity}`,
+        metaText: `${Math.max(1, Math.round(target.next.durationMs / 60000))} min catalogued - the count re-seats from the top.`,
+        countFrom: 5,
+        onTake: () => { location.hash = `#/player/${encodeURIComponent(target.next.identity)}`; },
+        onStay: () => r.seat('Stayed on the finished copy - the next episode waits in the catalog.'),
+      });
+    }
   });
   r.video.addEventListener('error', () => {
     clearStall();
@@ -1569,12 +1693,9 @@ export async function renderPlayer(ctx, params) {
   let transport = 'idle';
   let qualIndex = 0;
   let epIndex = episodes ? 0 : -1;
-  /* r209 P6: next-up card state - sc-modal owns the panel motion and focus,
-     this screen composes the body and owns the countdown. */
-  const nextUp = document.createElement('sc-modal');
-  let countTimer = 0;
-  let countLeft = 0;
-  let resolvedNext = false;
+  /* r212: the card body, the countdown and the exit-flag bargain moved to the
+     shared buildNextUpCard owner; this screen keeps its words and its roads. */
+  const nextUp = buildNextUpCard();
 
   const seekRow = document.createElement('div');
   seekRow.className = 'sc-player__seekrow';
@@ -1871,7 +1992,7 @@ export async function renderPlayer(ctx, params) {
   /* controls live inside the stage: the stage is the positioned box the
      bottom-anchored bar folds against, and the idle fade reads its opacity. */
   stage.append(glyph, stateEl, controls);
-  root.append(stage, nextUp);
+  root.append(stage, nextUp.el);
 
   seek.addEventListener('input', () => {
     elapsed = Number(seek.value);
@@ -1896,67 +2017,20 @@ export async function renderPlayer(ctx, params) {
     session.start();
   };
   /* r209 P6: the next-up card turns the silent autoplay-next line into a
-     visible door set - let the count run, start now, or stay. sc-modal owns
-     the panel motion and the focus round-trip; only the body is composed
-     here, and every exit road resolves through one flag so onClose cannot
-     double-fire a seat note. */
+     visible door set - let the count run, start now, or stay. The body, the
+     countdown and the exit-flag bargain live in buildNextUpCard above; this
+     screen only names its words and its two re-seat roads. */
   const NEXT_UP_COUNT_S = 5;
   const STAY_NOTE = 'Stayed on the finished clip - the next episode waits in the settings sheet.';
-  const stopCountdown = () => { clearInterval(countTimer); countTimer = 0; };
-  const takeOverNextUp = (then) => { resolvedNext = true; stopCountdown(); nextUp.close(); then(); };
   function openNextUp() {
     const ep = episodes[epIndex + 1];
-    const box = document.createElement('div');
-    const line = document.createElement('p');
-    line.className = 'sc-nextup__line';
-    line.textContent = `Episode ${ep.num} of ${episodes.length}: ${ep.title}`;
-    const meta = document.createElement('p');
-    meta.className = 'sc-nextup__meta';
-    meta.textContent = `${ep.durationMin} min catalogued - the count re-seats from the top.`;
-    const count = document.createElement('p');
-    count.className = 'sc-nextup__count';
-    countLeft = NEXT_UP_COUNT_S;
-    count.textContent = `Re-seating in ${countLeft}s`;
-    const row = document.createElement('div');
-    row.className = 'sc-nextup__row';
-    const playNow = document.createElement('button');
-    playNow.type = 'button';
-    playNow.className = 'sc-btn sc-btn--primary';
-    playNow.textContent = 'Play now';
-    /* the panel stays in the DOM after its exit; a stale door must not
-       advance twice when the count already seated the next episode */
-    playNow.addEventListener('click', () => {
-      if (nextUp.dataset.open === '1') takeOverNextUp(() => gotoEpisode(epIndex + 1));
-    });
-    const stayBtn = document.createElement('button');
-    stayBtn.type = 'button';
-    stayBtn.className = 'sc-btn sc-btn--ghost';
-    stayBtn.textContent = 'Stay here';
-    stayBtn.addEventListener('click', () => {
-      if (nextUp.dataset.open === '1') takeOverNextUp(() => seat(STAY_NOTE));
-    });
-    row.append(playNow, stayBtn);
-    box.append(line, meta, count, row);
-    resolvedNext = false;
     nextUp.open({
-      title: 'Next up',
-      body: box,
-      onClose: () => {
-        if (!resolvedNext) {
-          resolvedNext = true;
-          stopCountdown();
-          seat(STAY_NOTE);
-        }
-      },
+      lineText: `Episode ${ep.num} of ${episodes.length}: ${ep.title}`,
+      metaText: `${ep.durationMin} min catalogued - the count re-seats from the top.`,
+      countFrom: NEXT_UP_COUNT_S,
+      onTake: () => gotoEpisode(epIndex + 1),
+      onStay: () => seat(STAY_NOTE),
     });
-    countTimer = setInterval(() => {
-      countLeft -= 1;
-      if (countLeft <= 0) {
-        takeOverNextUp(() => gotoEpisode(epIndex + 1));
-        return;
-      }
-      count.textContent = `Re-seating in ${countLeft}s`;
-    }, 1000);
   }
   /* One finisher for every road that ends the clip: the script tail landing on a
      full position, or the clock itself crossing durationSec after a dry script.
@@ -2109,7 +2183,7 @@ export async function renderPlayer(ctx, params) {
     session.stop();
     clearTimeout(tallyTimer);
     clearTimeout(idleTimer);
-    clearInterval(countTimer);
+    nextUp.dispose();
     clearInterval(tick);
     window.removeEventListener('keydown', onKey, true);
   };

@@ -121,6 +121,18 @@ const server = http.createServer((req, res) => {
               ? `/proof-media/marker.webm?start=${startMs}`
               : `/proof-media/absent.mp4?start=${startMs}`,
         probe: { fileName: name },
+        /* r212 P6: episode-rail facts for the two real-byte seats. The marker
+           copy carries a sub-two-second opening-title window and points at the
+           slow seat as its next episode; the slow seat carries a four-second
+           window and no next - the mock playlist honestly ends there. */
+        ...(isMarker
+          ? {
+            intro: { start: 0, end: 1.5 },
+            next: { identity: 'hub:slow-tone', title: 'Slow tone stream - Ep 2', durationMs: 30000 },
+          }
+          : isSlow
+            ? { intro: { start: 1, end: 4 } }
+            : {}),
       };
       const reply = () => {
         res.writeHead(200, { 'content-type': 'application/json', ...CORS });
