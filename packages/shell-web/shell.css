@@ -3713,6 +3713,20 @@ sc-rail:focus-within { --sc-row-hot: 1; }
 .sc-gallery {
   max-width: none;
 }
+/* r202 root fix: the three row directories above kept the 1040px measure but
+   never said where that column sits, so on any desktop wider than twice the
+   measure the list hugged the left gutter and stranded the rest of the stage
+   empty (scripts/r202-channels-desk.png, scripts/r202-party-desk.png - six of
+   ten rows of white space read as a broken page, not a designed one). The
+   search screen already owns the centred-column idiom for non-grid surfaces
+   (width min(72rem,100%) + margin-inline auto); directories join it by centring
+   their capped measure. Phone tiers are under the cap either way, so nothing
+   moves there. */
+.sc-cats,
+.sc-channels,
+.sc-party {
+  margin-inline: auto;
+}
 
 /* ---- browse ---- */
 .sc-browse__chips {

@@ -81,6 +81,16 @@ const TOUCH = argv.includes('--touch');
 
 const child = spawn(browser, [
   '--headless=new', '--disable-gpu', '--hide-scrollbars',
+  /* r202: a windowless headless renderer still reads as occluded to Chrome's
+     power policy, so page timers get background-tab throttling even while
+     document.visibilityState says "visible" (measured: a 1s setTimeout sat
+     unfired past its deadline until a frame-forcing step woke it). Foreground
+     users never see that policy, so anything timed - hero rotation, idle-hide,
+     debounce wakes - would under-report here. These three flags put the harness
+     on foreground-tab timer semantics; rotation and similar proofs become
+     honest measurements instead of artifacts. */
+  '--disable-background-timer-throttling', '--disable-renderer-backgrounding',
+  '--disable-backgrounding-occluded-windows',
   `--remote-debugging-port=${PORT}`, `--window-size=${W},${H}`,
   '--no-first-run', '--no-default-browser-check', '--user-data-dir=' + PROFILE,
   url,
@@ -163,12 +173,14 @@ if (argv.includes('--reduced')) {
   // media query. Send it through CDP the same way the touch block sends pointer/hover.
   await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
   console.log('reduced motion emulated');
-}
-if (argv.includes('--full-motion')) {
-  // Mirror of the block above with the opposite value: headless defaults to reduce, which flattens
-  // every transition these proofs want to photograph mid-flight. One owner for the query, two doors.
+} else {
+  /* r202: inverted the default door. This headless build reports prefers-reduced-motion: reduce
+     out of the box, so an unflagged run silently took the static path - no ken-burns, no tick
+     fill, no auto-rotation - and every plate photographed the rare frame instead of the common
+     one. Most real users carry no OS preference, so no-preference is now the baseline here and
+     --reduced stays the door for the deliberate static proof. */
   await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
-  console.log('full motion emulated');
+  console.log(argv.includes('--full-motion') ? 'full motion emulated' : 'full motion is the default door now');
 }
 await sleep(Number(opt('boot', 4000)));
 

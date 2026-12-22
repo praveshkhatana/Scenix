@@ -1418,3 +1418,74 @@ the corrected runs are the evidence above.
   shot taken immediately after showed the rails - hub rows land a beat later than the gate dismissal wait.
 - Scratch cleanup: the Inter SemiBold woff2 downloaded earlier this round (before the CDN link discovery made
   it unnecessary) was removed again within the same session; tmp-r201*.steps and tmp-r201-last*.png removed.
+
+## r202 - billboard rotation recheck (root cause: harness, not product) + directory desktop centring
+
+Wave: home hero rotation had been "done" at r160 but never re-proven after many rounds of
+harness drift; channels and party were also under-swept (first desk plates ever taken).
+
+### 1. Rotation mystery - diagnosed to a harness lie, then proven live
+
+Symptom: three separate probe runs (t+2s, t+5s, t+12.5s) all read active slide 0 with six
+dots present; the 9s HERO_INTERVAL_MS clock appeared dead. Diagnosis chain, each step a
+measured discriminator rather than a guess:
+
+- DOM probes are per-eval querySelectorAll reads, so they cannot depend on window state;
+  act staying 0 across runs was real signal, not runner desync.
+- A runner anomaly chased first was my own bug: an IIFE written without its invocation
+  parens evaluates to a function object, which serializes as {} - two probes printed "{}"
+  because of that, not because the page misbehaved. Plain expressions and called IIFEs
+  round-trip fine; noted here so the next reader does not re-chase it.
+- Timer-fire probe: document.visibilityState reported "visible" while a plain 1s setTimeout
+  sat unfired past its deadline in one run and fired in another - the signature of Chrome's
+  occlusion-based background throttling hitting a windowless renderer. webshot.mjs now
+  launches chrome with --disable-background-timer-throttling,
+  --disable-renderer-backgrounding and --disable-backgrounding-occluded-windows so timed
+  behaviour is measured on foreground-tab semantics (foreground users never see that policy).
+- The real culprit: this headless build reports prefers-reduced-motion: reduce out of the
+  box. home.js billboard() therefore tags itself is-static and schedule() returns before
+  arming anything - no timer existed at all, which matched every observation (no clears, no
+  reschedules, tagged node still connected at +11s). The harness already owned a --full-motion
+  door for exactly this, but an unflagged run silently took the static path, so every plate
+  photographed the rare frame instead of the common one. Fixed at the owner: an unflagged run
+  now emulates no-preference (the majority real-user state) and prints "full motion is the
+  default door now"; --reduced remains the deliberate static proof.
+- Proof after both fixes: same stepfile that showed act 0 for twelve seconds now ends at
+  act 1 with title "Aadi Anant", and scripts/r202-home-rotated.png shows slide 2 mid-life -
+  lime NOW STREAMING chip, fact line, synopsis, Watch Now plus My Library, tick fill on the
+  second dot, Continue rail beneath. Auto-rotation is now proven end-to-end, not assumed.
+
+Product code was innocent throughout; the invariant that protects it: any timed UI proof must
+run on foreground timer semantics AND on no-preference media, or it measures the harness.
+
+### 2. Directory screens stranded their measure on desktop (root fix, shell.css)
+
+First-ever desk plates of channels and party showed the row list hugging the left gutter at
+the 1040px times var(--s) directory measure with roughly half the stage empty - six-plus rows of dead
+space reading as a broken page rather than a designed one. Categories shares the same container
+rule and would strand identically. r194 had ruled grid screens span gutter-to-gutter while row
+directories keep their measure, but nobody had ever said where the capped column sits. Root
+fix follows the idiom the house already owns: .sc-search centres its non-grid column with
+width min(72rem,100%) plus margin-inline auto, so .sc-cats, .sc-channels and .sc-party now
+carry margin-inline: auto beside their cap (shell.css, immediately after the r197 block).
+Phone tiers sit under the cap either way, so nothing moves there. Re-shot plates confirm all
+three directories compose as centred columns: scripts/r202-channels-desk.png,
+scripts/r202-party-desk.png, scripts/r202-cats-desk.png. Residual accepted: a four-row mock
+list still leaves vertical air below it; if these lists ever grow, a two-column grid at wide
+tiers is the next design move, not a wider single column.
+
+### 3. Phone sweep of the same screens - clean
+
+scripts/r202-channels-phone.png, scripts/r202-party-phone.png and scripts/r202-home-phone.png
+show stacked rows with wrapped LIVE chip and action button under the body (the existing
+sub-600px row rule), bottom nav intact, TRENDING chip variant on the phone hero. One artifact
+noted, not fixed: a flat-gradient poster placeholder on one Continue-watching card is cold-cache
+image timing in a fresh profile, not a layout defect - the same card carries real art on the
+desk plate from the same data.
+
+### Ledger hygiene notes
+
+- webshot.mjs eval handling was audited during the chase and found correct; the only quirk
+  discovered is the IIFE-parens trap above, which is prose knowledge, not code.
+- Plate set for this round: r202-home-rotated.png plus the three centred directory desks and
+  the three phone shots listed above. Root webshot.png untouched as always.
