@@ -74,6 +74,8 @@ export async function renderBrowse(ctx, params) {
     else if (it.poster) card.art = it.poster;
     card.artFallback = it.backdropFallback || it.posterFallback || null;
     card.meta = `${it.year} · ${it.durationMin}m`;
+    /* r198: the grid hover scrim gets the same honest synopsis the rails carry. */
+    if (it.synopsis) card.synopsis = it.synopsis;
     const star = makeSaveToggle(it, (saved) => {
       ctx.toast(saved ? 'Saved to My list' : `Removed from ${LIST_NAME}`, it.title, 'neutral');
     });

@@ -330,6 +330,20 @@ sc-card:active .sc-card__art { scale: 0.97; }
   color: var(--ink2);
 }
 .sc-hpreview__meta[hidden] { display: none; }
+/* r198: the flyout repeats the synopsis the hovered card already carries -
+   same honesty rule as the rest of the panel. Clamped at three lines so a
+   long hub overview never stretches the fixed-position box past the well. */
+.sc-hpreview__desc {
+  margin: 0 0 calc(8px * var(--s)) 0;
+  font-size: var(--t-meta);
+  line-height: 1.4;
+  color: var(--ink2);
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.sc-hpreview__desc[hidden] { display: none; }
 .sc-hpreview__facts {
   display: flex;
   align-items: center;

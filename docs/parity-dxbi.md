@@ -1283,3 +1283,36 @@ scripts/r192-search-{desk,phone}.png, scripts/r192-player-{desk,phone}.png.
 - Root cause and ruling extension, not a new patch: r194 already ruled that directory lists keep a column measure while grid screens span gutter to gutter, but moved only browse and mylist. Games and gallery are grid screens by the same words; they join the uncapped group now and the r194 comment records the extension honestly. Party, cats and channels stay capped because they are row directories - the channels desk plate passed review with this measure at r195, so party inheriting it is consistency, not oversight.
 - Gallery grid metric moved from `minmax(calc(220px * var(--s)), 1fr)` (which uncapped would have produced dinky ~127px chips on desk) to the house clamp idiom already owned by the search grid: `minmax(clamp(10rem, 16vw, 13.5rem), 1fr)` - medium photo frames on wide viewports, unchanged phone columns. Games keeps the shared `var(--card-w)` auto-fill like browse, so card metrics stay one owner.
 - Evidence: scripts/r197-games-desk.png (six-across shelf, all eight titles reachable, NotInstalled chips visible on the two unbundled ones), r197-gallery-desk.png (five-column mosaic, captions legible), r197-party-desk.png (rows at column measure, deliberate). Pre-fix states showed 2-column and 3-column clusters stranded left with the right half of the viewport empty; plates were overwritten by the verified re-shoot, the before-states live only in this round's transcript.
+## r198 - hover synopsis lands in the dwell flyout only (SSOT ruling)
+
+Trigger: standing backlog item "hover previews where they fit our shelves"
+(Netflix case study beat). First desk plate of the hover family ever shot
+(scripts/r198-hover-desk.png, real CDP mouse move via the webshot `mouse:js:`
+step - the first plate to prove :hover state, not just rest state).
+
+Observed on that plate: two hover layers fired together and the synopsis echo
+was ugly - wave-17 in-art scrim AND the dwell flyout (hover-preview.js, which
+already existed) would both want the prose once sc-card grew a synopsis fact.
+
+Ruling (one source of truth per concept):
+- sc-card.js grows a `synopsis` setter as DATA ONLY (no _render wiring): the
+  node carries the fact, four local makeCard producers (home/browse/mylist/
+  search) pass it through when the fixture or hub carries one.
+- The wave-17 overlay stays the INSTANT hint: match, meta, play button. Its
+  CSS returns to the pre-r198 single-row flex block verbatim; the interim
+  column+desc experiment from the first plate was reverted before commit, so
+  history carries neither half-state.
+- hover-preview.js is the SOLE owner of hover prose: new `.sc-hpreview__desc`
+  slot (components.css, clamp 3 at --t-meta), filled in fill() from
+  card.synopsis only when present - same honesty rule as every other panel
+  fact. No synopsis fact, no line.
+
+Evidence: scripts/r198-hover-desk.png (flyout shows title/meta/synopsis/
+match+rating/Play+Details; hovered card scrim shows one facts row, no echo);
+scripts/r198-hover-phone.png (touch tier: querySelector proof that no
+.sc-hpreview node exists and overlay opacity is 0; rail renders deliberate).
+
+Not re-swept this round: browse/mylist/search grids were not re-shot; their
+change is one guarded pass-through line each. Pre-existing debt noted again:
+five local makeCard duplicates wire card fields per screen; consolidation into
+one shared factory remains a future wave, not silently folded in here.

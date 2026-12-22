@@ -123,6 +123,17 @@ export class ScCard extends HTMLElement {
     return this._matchPct;
   }
 
+  /** r198: one honest sentence of synopsis carried on the node as DATA. The
+      fixture and hub both provide it (ports.js synopsis); hover-preview.js
+      is the sole owner that paints it (the flyout), so the wave-17 instant
+      hint never echoes the same prose twice during a dwell. */
+  set synopsis(text) {
+    this._synopsisText = text == null || text === '' ? null : String(text);
+  }
+  get synopsis() {
+    return this._synopsisText;
+  }
+
   _build() {
     this._built = true;
     /* The card is a column: art on top, caption below (the QA idiom -
@@ -161,7 +172,9 @@ export class ScCard extends HTMLElement {
        bottom scrim with the match line, the meta line, and one play button.
        The play button dispatches "sc-play" (bubbles) so the shell routes it;
        the card itself still dispatches "sc-activate" for detail. The overlay
-       never paints on touch tiers (CSS gates it on hover:hover). */
+       never paints on touch tiers (CSS gates it on hover:hover).
+       r198 ruling: the scrim stays the INSTANT hint (match, meta, play); the
+       slower rich beat owns the synopsis prose - see hover-preview.js. */
     const overlay = document.createElement('div');
     overlay.className = 'sc-card__overlay';
     const ovMatch = document.createElement('span');

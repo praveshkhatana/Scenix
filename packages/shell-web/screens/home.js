@@ -70,6 +70,8 @@ function makeCard(item, opts = {}) {
   if (item.year) mparts.push(String(item.year));
   if (item.durationMin) mparts.push(fmtDuration(item.durationMin));
   card.meta = mparts.join(' · ');
+  /* r198: hover scrim synopsis; same honesty rule as match and meta. */
+  if (item.synopsis) card.synopsis = item.synopsis;
   /* dxbi.theme.css 1344: the hub rating rides the art as the single top-left
      score chip; no rating fact, no chip. */
   if (item.rating) card.rating = String(item.rating);

@@ -61,6 +61,12 @@ export function initHoverPreview() {
     const meta = document.createElement('p');
     meta.className = 'sc-hpreview__meta';
 
+    /* r198: synopsis slot - filled from the hovered card only when the card
+       actually carries one (the honesty rule at the top of this file). */
+    const desc = document.createElement('p');
+    desc.className = 'sc-hpreview__desc';
+    desc.hidden = true;
+
     const facts = document.createElement('div');
     facts.className = 'sc-hpreview__facts';
     const matchSpan = document.createElement('span');
@@ -81,10 +87,10 @@ export function initHoverPreview() {
     detailsBtn.setAttribute('label', 'Details');
     actions.append(playBtn, detailsBtn);
 
-    body.append(title, meta, facts, actions);
+    body.append(title, meta, desc, facts, actions);
     panel.append(art, body);
     document.body.append(panel);
-    parts = { art, title, meta, matchSpan, ratingSpan };
+    parts = { art, title, meta, desc, matchSpan, ratingSpan };
 
     /* Panel-local activation: re-dispatch on the card so the ONE delegated
        listener in app.js remains the only router. */
@@ -113,6 +119,12 @@ export function initHoverPreview() {
     parts.title.textContent = spec.title || '';
     parts.meta.textContent = card.meta || '';
     parts.meta.hidden = !parts.meta.textContent;
+
+    /* r198: the flyout says what the title is about before the viewer pays
+       for a detail visit; no synopsis fact, no line. */
+    const syn = typeof card.synopsis === 'string' ? card.synopsis : null;
+    parts.desc.hidden = syn == null || syn === '';
+    if (!parts.desc.hidden) parts.desc.textContent = syn;
 
     const pct = card.match;
     parts.matchSpan.textContent = typeof pct === 'number' && pct > 0 ? `${Math.round(pct)}% match` : '';

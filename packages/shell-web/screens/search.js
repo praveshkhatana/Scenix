@@ -169,6 +169,9 @@ export async function renderSearch(ctx) {
         if (item.year) mparts.push(String(item.year));
         if (item.durationMin) mparts.push(`${item.durationMin}m`);
         card.meta = mparts.join(' · ');
+        /* r198: search hits hover with synopsis too - the wall answers before
+           the click. Hub and mock both carry the field. */
+        if (item.synopsis) card.synopsis = item.synopsis;
         return card;
       }),
     );
