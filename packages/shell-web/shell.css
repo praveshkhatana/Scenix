@@ -3915,6 +3915,19 @@ sc-rail:focus-within { --sc-row-hot: 1; }
 .sc-gallery {
   max-width: none;
 }
+/* r221 root fix: games and gallery shipped as plain blocks while every row
+   directory breathes through the flex-column gap at the top of this file, so
+   their title-row, note, status and grid stacked flush - the desk plates read
+   fused ("pair." touching the tap hint on one baseline, tiles against the
+   last prose line). The two screens join the same 18px column rhythm now;
+   widths stay owned by the group rules around this one, and both roots only
+   contain stacked blocks, so nothing inside reflows sideways. */
+.sc-games,
+.sc-gallery {
+  display: flex;
+  flex-direction: column;
+  gap: calc(18px * var(--s));
+}
 /* r202 root fix: the three row directories above kept the 1040px measure but
    never said where that column sits, so on any desktop wider than twice the
    measure the list hugged the left gutter and stranded the rest of the stage
