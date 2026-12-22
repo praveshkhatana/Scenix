@@ -70,6 +70,56 @@ export function createHubSource(hub) {
     return g.filter((x) => typeof x === 'string' && x && x !== 'Undefined' && x !== 'Unknown');
   }
 
+  /* r229: addon meta is third-party payload - cinemeta on the household hub
+     ships cast as {name, character, profile} objects while older rigs sent bare
+     strings. The wire boundary owns the shape decision so no screen can crash on
+     one addon's opinion: every entry becomes {name, character, profile}, legacy
+     string entries keep working, anything unnameable drops out. */
+  function personList(c) {
+    if (!Array.isArray(c)) return [];
+    const out = [];
+    for (const e of c) {
+      if (typeof e === 'string') {
+        if (e) out.push({ name: e, character: '', profile: null });
+        continue;
+      }
+      if (e && typeof e === 'object' && typeof e.name === 'string' && e.name) {
+        out.push({
+          name: e.name,
+          character: typeof e.character === 'string' ? e.character : '',
+          profile: typeof e.profile === 'string' && e.profile ? e.profile : null,
+        });
+      }
+    }
+    return out;
+  }
+
+  /* r229: the household hub meta answer carries a real provider list under
+     sources (fenixflix/torrentio style entries with label, quality, seeders).
+     The shell used to drop it because its own mock never had one; the wire
+     boundary owns the shape now so the streams panel can show live choices.
+     band normalizes display quality tokens onto the hero chip vocabulary. */
+  const BAND_OF = { '2160p': 'uhd', '4k': 'uhd', uhd: 'uhd', '1080p': 'fhd', fhd: 'fhd', '720p': 'hd', hd: 'hd', '480p': 'sd', sd: 'sd' };
+  function sourceList(s) {
+    if (!Array.isArray(s)) return [];
+    const out = [];
+    for (const e of s) {
+      if (!e || typeof e !== 'object') continue;
+      const q = typeof e.quality === 'string' ? e.quality : '';
+      const label = typeof e.label === 'string' && e.label ? e.label
+        : (typeof e.tagline === 'string' && e.tagline ? e.tagline : (q || 'unnamed stream'));
+      out.push({
+        label,
+        quality: q,
+        band: BAND_OF[q.toLowerCase()] || null,
+        provider: typeof e.provider === 'string' ? e.provider : '',
+        note: typeof e.tagline === 'string' && e.tagline ? e.tagline : null,
+        audio: [],
+      });
+    }
+    return out;
+  }
+
   function toItem(it) {
     return {
       id: it.identity,
@@ -89,7 +139,8 @@ export function createHubSource(hub) {
       progress: typeof it.progress === 'number' && it.progress > 0 ? it.progress : 0,
       posterSpec: { hueA: 214, hueB: 252, title: it.title || it.identity },
       synopsis: it.overview || '',
-      cast: Array.isArray(it.cast) ? it.cast : [],
+      cast: personList(it.cast),
+      streams: sourceList(it.sources),
     };
   }
 

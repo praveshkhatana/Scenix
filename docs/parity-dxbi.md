@@ -2101,3 +2101,77 @@ GitHub. No screenshots in commits, no chat context in repo docs. Everything belo
 - node scripts/webshot.mjs "<url>" --stepfile f --out out.png --w 1886 --h 983; beware CLI --out
   re-captures AFTER stepfile shot: lines and overwrites them - point --out at scratch when the
   stepfile saves its own plates.
+## r229 - the fake-error hunt ended at a third machine
+
+Plan said "add meta-cache fallback". Reads killed that first: hub/index.js makeCtx resolve()
+already seeds parts=[cachedItem(identity)], META SETTLE waits pendingFor up to 9s and re-asks
+once, and a live GET /app/v1/meta/imdb:tt7526136 returned 200 with real tiles. The fallback was
+built-in all along. What was actually broken was the test topology, and measuring it found three
+different hubs wearing the same port number.
+
+Measured facts, no assumptions left standing:
+
+- This machine used to answer 8788 from the Scenix-p81 worktree (branch codex/release-p81,
+  653KB hub/index.js vs main's 483KB, diverged at b36e800). Its addon world has eight providers
+  and zero torrent-capable ones, so every play probe there answered no-copy with tried:[].
+- The 8790 clone (main tree, 12 providers incl torrentio) hit real strem.io 429 windows during
+  the probe span and answered honest upstream-unavailable. Both answers were true for their rig.
+- The household's real hub is NOT this machine: 192.168.0.24:8788 is a separate Linux box
+  (ARP MAC 8c-ec-4b-ba-af-a9, TTL 64) running the v1 hub and v1 UI with 24 addons - torrentio,
+  hdhub, desiflix, indiastreams, muft, raghav-sources, tpb-4k-porn and friends. POST play for
+  imdb:tt7526136 there returns a real copy: Heart.of.the.Beast.2026.1080p.AMZN.WEB-DL.Hindi
+  via pixeldrain, probe 206 at 8388 kbps. So "v1 me sab add-ons kaam kar rahe hain" was accurate
+  about THAT box, and every v2 refusal I reported earlier was a rig artifact, not a shell bug.
+- The v1 UI is served by .24 itself, so its browser fetches are same-origin and its strict
+  write gate never fires there. Any other origin - including this machine's v2 shell - gets 403
+  cross-origin write refused because that box still runs pre-fix gate code (ssh publickey denied,
+  so no remote patch tonight).
+
+Changes landed this round:
+
+- Ported the proven loopback + SCENIX_WRITE_ORIGINS write-gate fix from launch-readiness into
+  D:\projects\Scenix-p81\hub\index.js (isLoopbackOrigin, originEquals, WRITE_ORIGINS const,
+  gate uses all three). Local 8788 relaunched from p81 with the env set; verified 127.0.0.1
+  origins pass, strangers refuse with the allowed list echoed.
+- Found scripts/serve.mjs already owns the split-deployment relay: /app/* and /healthz forward
+  to HUB_ORIGIN and delete the Origin header on the way out, which is exactly what a strict
+  same-origin gate needs. Relaunched 8899 with HUB_ORIGIN=http://192.168.0.24:8788. Verified
+  through the relay: /healthz reports 24 addons and POST /app/v1/play with an explicit
+  http://127.0.0.1:8899 Origin returns the real HDHub copy instead of 403.
+- Plates against the real hub: r229-realm-home-desk/detail/player and the phone trio
+  r229-realm-*-phone.png, shot through the 8899 relay.
+
+Two more things the real-hub plates earned their keep on:
+
+- The first detail render against .24 died with "name.split is not a function": that box's cinemeta
+  ships cast as {name, character, profile} objects while every rig tested until tonight sent bare
+  strings or nothing, so the screen crashed on third-party data shape exactly where the ecosystem
+  promise begins. Fix at the wire boundary instead of the symptom: hub-source toItem now runs cast
+  through personList(), which accepts string entries, object entries with a name, and drops the rest,
+  so no screen can crash on one addon's opinion again. detail.js then earns the upgrade - entries
+  with a profile URL show the real TMDB face over an initials disc that survives load errors, and
+  the character name renders under the actor when the addon named one.
+- webshot.mjs learned two harness truths tonight. Step-file verbs carry a human space after the
+  colon, and an untrimmed arg wrote six plates behind a leading space in the filename, which also
+  made absolute paths resolve under cwd because a leading space defeats drive-letter parsing. And a
+  dead browser used to hang a run forever in silence; send() now bounds every CDP call at 45s and
+  reports the timeout in the log instead (it caught a stalled screenshot mid-run and the run still
+  finished its remaining shots).
+
+- The same plates exposed a second dropped field: .24 meta carries a real provider list under
+  sources (torrentio-style rows with label, quality, seeders), and the shell had been emptying the
+  streams panel in hub mode because every rig tested until tonight answered meta without one. The
+  wire boundary owns that shape now too - toItem maps sources through sourceList(), normalizing each
+  row onto label/quality/band/provider/note - and detail.js renders hub rows through the same
+  renderer as mock rows, counting them in the panel head and letting the hero band chip light from
+  the normalized token. When a hub truly sends no providers the honest note still stands alone.
+- Plate timing taught one harness truth more: cold metahub.space batches take longer than the old
+  three-second settle, so early phone plates painted stage-light gradients over art that was still
+  in flight (a DOM probe showed the same images loaded fine fifteen seconds later). The step files
+  now wait nine seconds after the gate before the home shot; product behaviour was never wrong,
+  only the camera.
+
+Open threads left honest: .24 runs old gate code until its checkout is updated (the relay hides
+it here, but a direct LAN client on another origin would still be refused); local 8788 (p81) and
+8790 (main tree) stay up as spare rigs; the p81 gate port sits unpushed on codex/release-p81;
+one .24 genre chip reads "Aventura" beside English tags - third-party data kept honest, not edited.

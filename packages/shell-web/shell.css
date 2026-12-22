@@ -1242,9 +1242,9 @@ body:has(.sc-detail) .sc-nav { display: none; }
 
 .sc-detail__tile--pic { background: var(--indigo); }
 
-/* Sheet 03 lines 349-366: Top Cast as round initials discs over names. The
-   mock library carries names only - a photo slot with no photo in the data
-   would be an invented face, so every disc is type on the avatar fill. */
+/* Sheet 03 lines 349-366: Top Cast as round discs over names. r229: hub-sourced
+   entries may carry a profile URL, so the disc keeps its initials type underneath
+   and a photo underlays it when one exists; name-only data stays type-on-fill. */
 .sc-detail__castrow {
   display: flex;
   flex-wrap: wrap;
@@ -1273,6 +1273,18 @@ body:has(.sc-detail) .sc-nav { display: none; }
   font-size: calc(18px * var(--s));
   font-weight: 700;
   color: rgba(255, 255, 255, .9);
+  position: relative;
+  overflow: hidden;
+}
+
+/* Photo underlay for cast faces that arrive with a profile URL; absolute inside
+   the round face so object-fit crops to a circle instead of stretching the disc. */
+.sc-detail__face-img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
 }
 
 .sc-detail__pname {
@@ -1280,6 +1292,13 @@ body:has(.sc-detail) .sc-nav { display: none; }
   font-weight: 500;
   color: rgba(255, 255, 255, .6);
   text-align: center;
+}
+
+.sc-detail__pchar {
+  font-size: calc(12px * var(--s));
+  color: rgba(255, 255, 255, .38);
+  text-align: center;
+  line-height: 1.25;
 }
 
 .sc-detail__trailer {

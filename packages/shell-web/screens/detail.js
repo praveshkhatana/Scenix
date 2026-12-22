@@ -36,6 +36,9 @@ function factRow(key, val) {
    plain note when a stream declares none. pre-wrap in CSS keeps the lines. */
 function audioLines(stream) {
   if (!stream.audio || !stream.audio.length) {
+    // r229: hub-sourced streams carry no track array but do carry a tagline
+    // naming audio and size; showing that fact beats an empty-handed note.
+    if (stream.note) return stream.note;
     return 'No audio facts declared for this stream.';
   }
   return stream.audio
@@ -150,13 +153,18 @@ export async function renderDetail(ctx, params) {
     if (st.present) extraLine = DETAIL_FALLBACK_LINE;
   }
 
-  const streams = hubMode ? [] : await ctx.source.getStreams(id);
+  // r229: hub mode used to hard-empty the stream list because the rigs tested
+  // until then answered meta without providers; the real household hub does
+  // carry one on the wire, so hub items now speak through their mapped lists.
+  const streams = hubMode ? (item.streams || []) : await ctx.source.getStreams(id);
   const facts = hubMode
     ? {
         sourceId: 'hub /app/v1/meta',
         region: 'this network',
         fetchedAt: Date.now(),
-        note: 'Meta answered by the hub on this network. Streams stay on the mock player.',
+        note: streams.length
+          ? 'Meta and the stream list answered by the hub on this network.'
+          : 'Meta answered by the hub on this network. Streams stay on the mock player.',
       }
     : ctx.source.getFacts();
 
@@ -234,7 +242,9 @@ export async function renderDetail(ctx, params) {
   const BAND_LABEL = { sd: 'SD', hd: 'HD', fhd: 'FHD', uhd: '4K', '2160p': '4K' };
   let bestBand = null;
   for (const band of BAND_ORDER) {
-    if (streams.some((s) => s.quality === band)) bestBand = band;
+    // Hub streams normalize onto band tokens at the wire boundary; mock
+    // streams carry the token in quality. One check serves both shapes.
+    if (streams.some((s) => (s.band || s.quality) === band)) bestBand = band;
   }
   if (bestBand) {
     const chip = document.createElement('span');
@@ -320,30 +330,49 @@ export async function renderDetail(ctx, params) {
   main.append(synSec);
 
   /* Sheet 03 lines 349-366: Top Cast as a row of round avatars over names.
-     The mock library carries names only, so every face is an initials disc -
-     a photo slot with no photo in the data would be an invented face. */
+     r229: hub-source now hands every entry {name, character, profile}; entries
+     with a profile URL get their real face (photo underlay that falls back to
+     the initials disc on load error), name-only entries keep the disc, and the
+     character sits under the name when the addon named one. */
   if (feature('detailCast') && (item.cast || []).length) {
     const castHead = document.createElement('h3');
     castHead.className = 'sc-detail__sechead';
     castHead.textContent = 'Top Cast';
     const castrow = document.createElement('div');
     castrow.className = 'sc-detail__castrow';
-    for (const name of item.cast.slice(0, 6)) {
+    for (const entry of item.cast.slice(0, 6)) {
       const person = document.createElement('div');
       person.className = 'sc-detail__person';
       const face = document.createElement('span');
       face.className = 'sc-detail__face';
       face.setAttribute('aria-hidden', 'true');
-      const initials = name
+      const initials = entry.name
         .split(/\s+/)
         .slice(0, 2)
         .map((w) => w.charAt(0).toUpperCase())
         .join('');
       face.textContent = initials;
+      if (entry.profile) {
+        // Photo underlays the initials: if the CDN stalls or refuses, the disc
+        // stays visible underneath instead of leaving an empty circle.
+        const img = document.createElement('img');
+        img.className = 'sc-detail__face-img';
+        img.src = entry.profile;
+        img.alt = '';
+        img.loading = 'lazy';
+        img.addEventListener('error', () => img.remove(), { once: true });
+        face.append(img);
+      }
       const pname = document.createElement('span');
       pname.className = 'sc-detail__pname';
-      pname.textContent = name;
+      pname.textContent = entry.name;
       person.append(face, pname);
+      if (entry.character) {
+        const pchar = document.createElement('span');
+        pchar.className = 'sc-detail__pchar';
+        pchar.textContent = entry.character;
+        person.append(pchar);
+      }
       castrow.append(person);
     }
     const castSec = document.createElement('section');
@@ -452,8 +481,9 @@ export async function renderDetail(ctx, params) {
   }
   if (infoBlocks) side.append(info);
 
-  /* Section 8 right panel: the streams list in the ref skin. Hub mode carries
-     no stream list, so its note stands alone - honesty, not an empty frame.
+  /* Section 8 right panel: the streams list in the ref skin. r229: hub mode
+     renders the same rows when the hub meta carried providers; its honest
+     note stands alone only when the list really is empty.
      r166: the panel sits in the side column now, a static glass card instead
      of a floating sidebar over the stage. */
   const panel = document.createElement('aside');
@@ -463,7 +493,7 @@ export async function renderDetail(ctx, params) {
   const headTitle = document.createElement('b');
   headTitle.textContent = hubMode ? 'Streams' : 'Streams (mock)';
   head.append(headTitle);
-  if (!hubMode && streams.length) {
+  if (streams.length) {
     const count = document.createElement('span');
     count.className = 'sc-detail__panelcount';
     count.textContent = String(streams.length);
@@ -471,16 +501,13 @@ export async function renderDetail(ctx, params) {
   }
   const list = document.createElement('div');
   list.className = 'sc-detail__panellist';
-  if (hubMode) {
+  if (!streams.length) {
     const n = document.createElement('p');
     n.className = 'sc-detail__nonote';
     n.textContent =
-      'The hub meta answer carries no stream list; playback stays on the mock player.';
-    list.append(n);
-  } else if (!streams.length) {
-    const n = document.createElement('p');
-    n.className = 'sc-detail__nonote';
-    n.textContent = 'This title declares no streams. That is a fact, not a crash.';
+      hubMode
+        ? 'The hub meta answer carries no stream list; playback stays on the mock player.'
+        : 'This title declares no streams. That is a fact, not a crash.';
     list.append(n);
   } else {
     for (const stream of streams) {

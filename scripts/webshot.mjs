@@ -134,9 +134,15 @@ ws.onmessage = (ev) => {
     console.log('page[exception]:', String(txt).split('\n').slice(0, 6).join(' | ').slice(0, 2000));
   }
 };
+// Dead-browser hardening: if the browser dies mid-run its pending CDP replies never arrive and a
+// bare promise hangs the whole run in silence (measured tonight: runner alive ten minutes with zero
+// browser processes left). A bounded wait turns that silent stall into a named failure in the log.
 const send = (method, params = {}) => new Promise((res) => {
   const mid = ++id;
-  pending.set(mid, res);
+  const timer = setTimeout(() => {
+    if (pending.delete(mid)) res({ result: null, error: 'cdp timeout 45000ms on ' + method });
+  }, 45000);
+  pending.set(mid, (msg) => { clearTimeout(timer); res(msg); });
   ws.send(JSON.stringify({ id: mid, method, params }));
 });
 
@@ -186,7 +192,10 @@ await sleep(Number(opt('boot', 4000)));
 
 for (const step of steps) {
   const kind = step.slice(0, step.indexOf(':'));
-  const arg = step.slice(step.indexOf(':') + 1);
+  // Trim: stepfile lines read as "verb: payload" with a human space after the colon, and an untrimmed
+  // arg carries that space into filenames (" shot.png") or makes absolute paths resolve under cwd (a
+  // leading space defeats drive-letter parsing). Measured tonight: six plates vanished behind a space.
+  const arg = step.slice(step.indexOf(':') + 1).trim();
   if (kind === 'wait') await sleep(Number(arg));
   else if (kind === 'size') {
     // A layout audit needs one session across many viewports: restarting the browser per width loses the
