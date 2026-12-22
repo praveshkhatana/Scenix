@@ -151,7 +151,9 @@ export async function renderSettings(ctx) {
     hwAccel: prefs.hwAccel != null ? !!prefs.hwAccel : true,
     torrentProfile: prefs.torrentProfile || 'fast',
     cacheGb: prefs.cacheGb != null ? prefs.cacheGb : 10,
-    communityAddons: !!prefs.communityAddons,
+    /* Opt-out semantics (r217): a profile that never touched this pref keeps
+       the community directory visible; only an explicit false turns it off. */
+    communityAddons: prefs.communityAddons != null ? !!prefs.communityAddons : true,
     autoplayNext: !!prefs.autoplayNext,
     audioLang: prefs.audioLang || 'en',
     subLang: prefs.subLang || 'off',
@@ -522,8 +524,10 @@ export async function renderSettings(ctx) {
     const next = normalizeConfig(manifest, collectAddon());
     ctx.addon.setConfig(next);
     snapAddon = { ...next };
-    resnap();
+    /* Diff BEFORE resnap: the snapshot must still hold the pre-commit values,
+       otherwise every save reports "Nothing moved" and the toast lies. */
     const changed = Object.keys(draft).filter((k) => JSON.stringify(draft[k]) !== JSON.stringify(snapPrefs[k]));
+    resnap();
     ctx.toast(
       'Settings saved',
       changed.length ? `Changed: ${changed.join(', ')}.` : 'Nothing moved since the last save.',

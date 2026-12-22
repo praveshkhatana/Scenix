@@ -358,8 +358,10 @@ async function boot() {
 
   registry.register('mock-source', ['source', 'catalog', 'progress', 'themes'], () => source);
   /* Wave 9: the addon admin rides the registry beside the source, same
-     multi-slot registration pattern - two slots, one factory. */
-  const addonAdmin = createAddonAdmin();
+     multi-slot registration pattern - two slots, one factory. r217: the prefs
+     accessor hands the community gate to the port; the Settings toggle then
+     has exactly one consumer path instead of a saved-but-unread preference. */
+  const addonAdmin = createAddonAdmin(() => ctx.prefs.communityAddons !== false);
   registry.register('mock-addon-admin', ['addons', 'addon-admin'], () => addonAdmin);
 
   const ctx = {

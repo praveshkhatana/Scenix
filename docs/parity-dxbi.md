@@ -1755,3 +1755,11 @@ legibility, not density.
 - Proof-infra lesson: mid-walk plates need a wake (mouse verb about a second before each shot); idle-hide leaves the immersive stage painted bare, and three "plates" from different phases shared one sha256 until noticed.
 - Cleanup: tmp r216 scratch deleted including packages/shell-web/tmp-min.html; shapes servers on 8902/8903 stopped; serve 8899 and hubs 8897/8898 kept alive for later rounds.
 - Files changed: scripts/mock-hub.mjs (comment only) and docs/V2-REF-CONFORMANCE.md (section 5 bullets).
+
+## r217 - Community addons gate: from decorative toggle to one consumer path
+- Gap found: the communityAddons preference was written by Settings and read by nobody; the Sources community directory, its Install buttons and the discover listings all behaved as if the toggle did not exist. One source of truth restored at the root: createAddonAdmin now takes a prefs accessor (app.js passes the community flag) and the port owns the gate - communityDirectory answers an empty list plus an honest off-note while disabled, installCommunity refuses with community-disabled, and discoverListings stops publishing third-party rows while vetted rows keep their shelf voice.
+- Settings default flipped to opt-out semantics so a profile that never touched the pref keeps the directory visible; only an explicit false turns it off.
+- Honesty bug caught by the proof plate's toast: the save handler ran resnap() before computing the changed-key diff, so every save toasted "Nothing moved since the last save." even after real edits. The diff now runs before resnap and the toast names the changed keys.
+- Proof walk on desktop 1440x900: fresh profile shows the toggle checked; OFF plus save leaves Sources with zero directory rows, the off-note, zero install buttons and discover rows dropping 3 to 2; ON plus save restores 3 rows, 1 install button and 3 discover rows. Both saves toast "Changed: communityAddons.". Plates r217-community-off.png and r217-community-on.png at repo root.
+- Probe lesson: sheet row labels are h3 nodes; the first finder searched only span/label/div and reported notog, so DOM probes must enumerate tags case-insensitively instead of guessing wrappers.
+- Files changed: packages/core/mock-source.js, packages/shell-web/app.js, packages/shell-web/screens/settings.js.

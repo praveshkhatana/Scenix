@@ -501,6 +501,9 @@ function facts(sourceId, note) {
    The registry keeps its multi-slot registration pattern: app.js registers
    this port under the "addons" + "addon-admin" slots beside the source's own. */
 
+/* Ownership note (r217): the community-loading gate lives HERE, not per screen.
+   app.js hands createAddonAdmin a prefs accessor, so the Settings toggle has
+   exactly one consumer path: this port. Screens never re-decide it. */
 let addonRows = ADDON_FIXTURES.map((r) => ({
   ...r,
   config: r.config.map((c) => ({ ...c })),
@@ -510,7 +513,7 @@ let addonRows = ADDON_FIXTURES.map((r) => ({
 /** Mutable profile rows: the gate reads them, the manage screen edits them. */
 let profileRows = PROFILES.map((p) => ({ ...p, languages: [...p.languages] }));
 
-export function createAddonAdmin() {
+export function createAddonAdmin(isCommunityOn = () => true) {
   function row(id) {
     return addonRows.find((r) => r.id === id) || null;
   }
@@ -526,6 +529,12 @@ export function createAddonAdmin() {
 
     /** Redacted descriptors only - never invent a directory that did not answer. */
     communityDirectory() {
+      if (!isCommunityOn()) {
+        return {
+          entries: [],
+          note: 'Community Addons are off - enable them in Streaming settings to browse third-party sources.',
+        };
+      }
       return {
         entries: addonRows
           .filter((r) => !r.vetted)
@@ -538,7 +547,9 @@ export function createAddonAdmin() {
     discoverListings() {
       return DISCOVER_LISTINGS.filter((l) => {
         const r = row(l.sourceId);
-        return r && r.installed && r.enabled;
+        /* With the community gate off, third-party rows stop publishing too;
+           vetted first-party rows keep their shelf voice either way. */
+        return r && r.installed && r.enabled && (r.vetted || isCommunityOn());
       }).map((l) => ({ ...l, sourceName: row(l.sourceId).name }));
     },
 
@@ -555,6 +566,7 @@ export function createAddonAdmin() {
       const r = row(id);
       if (!r) return { ok: false, error: 'unknown-addon' };
       if (r.installed) return { ok: false, error: 'already-installed' };
+      if (!isCommunityOn()) return { ok: false, error: 'community-disabled' };
       r.installed = true;
       r.enabled = true;
       r.lastAnswerSecAgo = 0;
