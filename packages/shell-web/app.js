@@ -656,19 +656,34 @@ const root = document.getElementById('sc-root');
 
   /* Profile persistence: the shelf survives a reload only for the profile the
      user picked. The stored id is re-resolved against the source, so a removed
-     or renamed profile falls back to the gate instead of a ghost shelf. */
+     or renamed profile falls back to the gate instead of a ghost shelf.
+     r263: this block also owns the single-profile law - "who do we boot as" is
+     one decision with one owner, and it must land BEFORE the first renderRoute,
+     because syncNav reads ctx.profile at the top of every render (the gate-click
+     flow re-renders through a hashchange, but an auto-enter never navigates).
+     The law itself borrows dx.bi's starter picker (CHANGELOG: "with one viewer
+     the picker never shows at start"): a household of one meets the shelf, not
+     a wall holding a single tile. Zero profiles still means the gate - its Add
+     tile is the way out of an empty house. */
   const storedProfileId = (() => {
     try { return localStorage.getItem('scenix.profile'); } catch { return null; }
   })();
-  if (storedProfileId) {
-    try {
-      const profiles = await source.getProfiles();
-      const match = profiles.find((p) => p.id === storedProfileId);
-      if (match) ctx.profile = match;
-      else localStorage.removeItem('scenix.profile');
-    } catch {
-      localStorage.removeItem('scenix.profile');
+  try {
+    const profiles = await source.getProfiles();
+    const match = storedProfileId ? profiles.find((p) => p.id === storedProfileId) : null;
+    if (match) {
+      ctx.profile = match;
+    } else {
+      if (storedProfileId) localStorage.removeItem('scenix.profile');
+      if (profiles.length === 1) {
+        const sole = profiles[0];
+        ctx.profile = sole;
+        try { localStorage.setItem('scenix.profile', sole.id); } catch { /* private mode: session-only */ }
+        ctx.toast('Profile loaded', `Showing only ${sole.name}'s shelf.`, 'match');
+      }
     }
+  } catch {
+    localStorage.removeItem('scenix.profile');
   }
 
   await renderRoute();

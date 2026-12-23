@@ -286,8 +286,12 @@ function billboard(ctx, items) {
    pinned top-left, the question over the shelf, and one big rounded-square
    colour tile per profile - the remembered profile carries the white border
    and the violet glow, the rest sit dim until the hand reaches for them. */
-async function gate(ctx) {
-  const profiles = await ctx.source.getProfiles();
+/* Presentation only. Whether this screen exists at all is renderHome's call
+   (single-profile law below), so gate receives the rows instead of refetching
+   them - one source per render, same rule the rails follow. Layout stays
+   ecosystem-sheet screen 01: lockup top-left, question over the shelf, one
+   rounded-square colour tile per profile. */
+function gate(ctx, profiles) {
   const el = document.createElement('section');
   el.className = 'sc-gate';
 
@@ -371,11 +375,27 @@ async function gate(ctx) {
   manage.addEventListener('click', () => ctx.navigate('#/manage'));
 
   el.append(brand, head, row, manage);
+  /* dx.bi starter-picker law (Who's watching entry, CHANGELOG v2.38 era): the
+     selection lands on the remembered viewer, else the first face, so keyboard
+     and remote users never tab-hunt past the question they already see.
+     preventScroll keeps the phone viewport where the hand left it. */
+  requestAnimationFrame(() => {
+    const remembered = el.querySelector('.sc-gate__btn[data-active="1"]');
+    const firstTile = el.querySelector('.sc-gate__btn:not(.sc-gate__btn--add)');
+    const target = remembered || firstTile;
+    if (target) target.focus({ preventScroll: true });
+  });
   return el;
 }
 
 export async function renderHome(ctx) {
-  if (!ctx.profile) return gate(ctx);
+  /* The single-profile law lives in app.js boot ("who do we boot as" is one
+     decision with one owner, and it must land before the first syncNav - a
+     lone-profile enter never navigates, so chrome synced inside this render
+     would stay pre-profile). What belongs here is only the presentation half:
+     no profile means the question screen, and its rows are fetched once for
+     this question only (gate() is synchronous on purpose). */
+  if (!ctx.profile) return gate(ctx, await ctx.source.getProfiles());
 
   /* Wave 12 dual mode: one source per render, never a mix. The probe gates
      the hub endpoints; a hub home that answers builds every rail, the chips
