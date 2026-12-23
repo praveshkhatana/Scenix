@@ -142,37 +142,60 @@ function buildRail(ctx) {
 
 export async function renderDetail(ctx, params) {
   const id = params && params.id;
-  /* Wave 12 dual mode: the hub meta answers when the hub is up; a refusal
-     falls back to the mock shelf with one honest line, and a hub id the
-     mock shelf does not carry gets the honest miss instead. */
-  const st = await ctx.hub.probe();
-  let item = null;
-  let extraLine = null;
-  let hubMode = false;
-  /* r246: the episode shelf needs the raw episodes[] before toItem drops it.
-     One normalizer owns the shape (hub-source.js), both tiers feed it: the
-     hub meta answer on one side, the fixture library on the other. */
-  let shelfEps = [];
-  if (st.present) {
-    const hubItem = await ctx.hubSource.meta(id);
-    if (hubItem) {
-      item = ctx.hubSource.toItem(hubItem);
-      hubMode = true;
-      shelfEps = wireEpisodes(hubItem.episodes);
+  /* r287 fast first frame: the fixture library answers from a sync map, so
+     the sheet paints on microtask time. The hub tier - probe plus meta over
+     the wire - upgrades the painted sheet underneath instead of gating it;
+     home already teaches this rhythm with its progressive rows. A hub-only
+     id the shelf does not carry still walks the old sequential door, because
+     only the hub can confirm that miss. */
+  const local = await ctx.source.getDetail(id);
+  if (!local) {
+    const st = await ctx.hub.probe();
+    let item = null;
+    let shelfEps = [];
+    let hubMode = false;
+    if (st.present) {
+      const hubItem = await ctx.hubSource.meta(id);
+      if (hubItem) {
+        item = ctx.hubSource.toItem(hubItem);
+        hubMode = true;
+        shelfEps = wireEpisodes(hubItem.episodes);
+      }
     }
-  }
-  if (!item) {
-    item = await ctx.source.getDetail(id);
     if (!item) return st.present ? notFoundHub(ctx, id) : notFound(ctx, id);
-    if (st.present) extraLine = DETAIL_FALLBACK_LINE;
+    const streams = item.streams || [];
+    return buildSheet(ctx, id, {
+      item,
+      streams,
+      shelfEps,
+      extraLine: st.present ? DETAIL_FALLBACK_LINE : null,
+      facts: makeFacts(ctx, hubMode, streams),
+      hubMode,
+    });
   }
-  if (!hubMode) shelfEps = wireEpisodes(item.episodes);
-
+  /* r246: the episode shelf needs the raw episodes[] before toItem drops it.
+     One normalizer owns the shape (hub-source.js), both tiers feed it. */
+  const shelfEps0 = wireEpisodes(local.episodes);
   // r229: hub mode used to hard-empty the stream list because the rigs tested
   // until then answered meta without providers; the real household hub does
   // carry one on the wire, so hub items now speak through their mapped lists.
-  const streams = hubMode ? (item.streams || []) : await ctx.source.getStreams(id);
-  const facts = hubMode
+  const streams0 = await ctx.source.getStreams(id);
+  const root0 = await buildSheet(ctx, id, {
+    item: local,
+    streams: streams0,
+    shelfEps: shelfEps0,
+    extraLine: null,
+    facts: makeFacts(ctx, false, streams0),
+    hubMode: false,
+  });
+  upgradeSheet(ctx, id, root0, { item: local, streams: streams0, shelfEps: shelfEps0 });
+  return root0;
+}
+
+/* The About dialog and the footer speak one facts sentence; both tiers feed
+   the same builder so the voice never forks by call site. */
+function makeFacts(ctx, hubMode, streams) {
+  return hubMode
     ? {
         sourceId: 'hub /app/v1/meta',
         region: 'this network',
@@ -182,6 +205,52 @@ export async function renderDetail(ctx, params) {
           : 'Meta answered by the hub on this network. Streams stay on the mock player.',
       }
     : ctx.source.getFacts();
+}
+
+/* The background upgrade: when the hub answers, rebuild through the same
+   builder and swap in place with the scroll held. A detached root means the
+   viewer left the route - nobody patches a screen off the glass. */
+function upgradeSheet(ctx, id, root, base) {
+  (async () => {
+    const st = await ctx.hub.probe();
+    let payload = null;
+    if (st.present) {
+      const hubItem = await ctx.hubSource.meta(id);
+      if (hubItem) {
+        const item = ctx.hubSource.toItem(hubItem);
+        const streams = item.streams || [];
+        payload = {
+          item,
+          streams,
+          shelfEps: wireEpisodes(hubItem.episodes),
+          extraLine: null,
+          facts: makeFacts(ctx, true, streams),
+          hubMode: true,
+        };
+      } else {
+        payload = {
+          item: base.item,
+          streams: base.streams,
+          shelfEps: base.shelfEps,
+          extraLine: DETAIL_FALLBACK_LINE,
+          facts: makeFacts(ctx, false, base.streams),
+          hubMode: false,
+        };
+      }
+    }
+    if (!payload || !root.isConnected) return;
+    const next = await buildSheet(ctx, id, payload);
+    const holder = root.parentElement;
+    const top = holder ? holder.scrollTop : 0;
+    root.replaceWith(next);
+    if (holder) holder.scrollTop = top;
+  })().catch(() => {
+    /* A refused upgrade keeps the painted shelf; the next entry retries. */
+  });
+}
+
+async function buildSheet(ctx, id, a) {
+  const { item, streams, shelfEps, extraLine, facts, hubMode } = a;
 
   const root = document.createElement('div');
   root.className = 'sc-detail';
