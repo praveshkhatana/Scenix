@@ -2219,3 +2219,82 @@ Open threads carried forward: the direct door proves manifests today; consuming 
 catalogs, streams and subtitles from home/detail/player when the hub is off is the next
 slice of the same door. Seeding suggested doors from community-addon-directory waits on the
 hub-reachable tier. Then r231 turns to settings parity.
+## r231 - the Add-ons shelf meets the live community index
+
+Owner split written down before code: the hub owns the index truth (one GET
+/app/v1/community-addon-directory, 128 entries on the household box at
+192.168.0.24:8788), the screen owns presentation, and hub-source.js owns the
+wire: `directory()`, `installCommunityAddon(id)` (POST with the acknowledgement
+body the protocol demands), `removeAddon(id)` (DELETE /app/v1/addons/{id}).
+Nothing else fetches the directory, so no second cache can disagree with the
+first. Live rows replace the mock shelf entirely once the hub answers: mock
+entries survive only where they are installed, merged behind the same cards,
+and every chip count becomes server truth (All 130 = 128 live + 2 locally
+installed mocks; Movies 113, Series 14, Channels 2, Utility 1, Installed 5).
+Each live row carries a deterministic kind tile - movie/series/channel/utility
+map to brand/violet/cyan/slate art with film/tv/tower/puzzle glyphs - so a
+descriptor with no artwork still lands on a deliberate card. The header badge
+swaps its claim with the mode: Official & Verified while the shelf describes
+itself, Community index while the hub answers, because an unreviewed index
+cannot ship a verified badge without lying. The featured hero hides in live
+mode - the directory publishes no featured flag - and that deviation is a
+documented hole until the hub grows one, not a silent omission.
+
+Install and remove run on the hub itself, guarded by a mutating set so a
+double click cannot double-fire, with every refusal branch speaking plainly:
+configuration-required hands the flow to the Sources parity round that will own
+setup sessions, 403 names the household PIN, 404 calls the listing stale and
+resyncs, anything else reports the status code verbatim. A success captures the
+addon id from the install response - the directory rows carry no provenance, so
+that response is the only place the communityId-to-addonId map exists - and a
+silent resync then lets server truth replace this visit's local flips. One live
+fetch per visit starts after the mock shelf is painted so the fast first frame
+always wins; a miss retries on the hub's re-probe rhythm, bounded at three
+attempts, because one flaky probe must not freeze the shelf in fiction for a
+whole visit. Measured: a run whose probe blinked produced a byte-identical
+mock plate (same sha256 as the offline capture) and that duplicate became the
+proof the retry gap was real.
+
+The household hub then corrected an assumption this log had been carrying. An
+earlier round recorded that 192.168.0.24 keeps no lock key in /app/v1/settings
+and therefore admits admin mutations without a session. Wrong for mutations:
+POST .../community-addon-directory/{id}/install answers 403
+{"error":"the household settings PIN is needed","gate":"settings-lock",
+"sessionRequired":true} both through the relay and straight from node, while
+the GET directory stays open to anyone. The relay is innocent by construction -
+it forwards every request header but Origin and pipes bodies - which isolates
+the gate to the hub itself. So browsing is live today and installing waits on
+the hub-PIN unlock pane that belongs to the Settings parity round; the 403 toast
+says exactly that instead of pointing at a door that does not exist yet.
+household-lock.js stays what it is: the local UI lock over the Add-ons route,
+a different owner from the hub's session gate.
+
+Two latent defects closed on the way. Author-level display rules beat the UA
+[hidden] rule, and three Add-ons elements - the grid, the empty state, the hero
+- set display in shell.css while paint() toggles them through the attribute, so
+every filtered view since r226 kept painting the hero slab over an empty result
+set; explicit [hidden] guards now sit beside each rule, the house pattern the
+mylist sortmenu comment already spelled out. And the webshot harness raced its
+own fixed debugging port across back-to-back runs ("no debuggable page
+appeared"); per-run --port removes the race, and a phone plate without --touch
+or with under six seconds of wait photographs the boot splash instead of the
+shelf.
+
+Plates close it on three tiers. Desktop 1920x1080: the live note names the
+household hub and 128 entries, chips carry server counts, cards show real
+community names (Clockrr, addic7ed subtitles by dexter21767, AfterCredits, AIO
+Subtitle PRO) with their versions, and no hero interrupts. Phone 390x844 with
+touch metrics: the note wraps, chips stack two rows, the direct band folds
+full-width, one card column over the tab bar. Offline against a dead hub origin:
+the mock shelf returns whole - Mock Source Addon, Old Satellite Mirror, the
+Torrentio hero and the quiet chip - because a refused index must cost nothing
+but the claim. Forensic eval runs pinned the gate story: directory flags read
+installed:false before and after an attempted install while the addon list holds
+31 rows, and the direct POST proves the 403 is the hub's, not the relay's.
+
+Open threads carried forward: the hub-PIN unlock pane inside Settings parity;
+whether the directory flips its installed flag once an install actually succeeds
+(untested - the gate blocked the first success); provenance columns for
+community ids on addon rows; consuming direct-door catalogs, streams and
+subtitles into home/detail/player when the hub is off; then the SDK and theme
+surface that makes this ecosystem shippable to outside developers.

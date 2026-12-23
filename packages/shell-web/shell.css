@@ -3036,6 +3036,7 @@ sc-card.sc-search__top .sc-card__now { background: var(--lime); color: var(--on-
   border-radius: calc(14px * var(--s));
   backdrop-filter: blur(12px);
 }
+.sc-empty[hidden] { display: none; }
 
 .sc-empty__title { margin: 0; font-size: var(--t-sub); font-weight: 500; color: var(--ink1); }
 .sc-empty__note { margin: 0; font-size: var(--t-meta); color: var(--ink3); max-width: var(--panel-w); }
@@ -4823,6 +4824,10 @@ sc-rail:focus-within { --sc-row-hot: 1; }
     linear-gradient(90deg, var(--bg) 0%, rgba(13, 11, 32, 0.72) 46%, rgba(13, 11, 32, 0.22) 100%),
     var(--grad-brand);
 }
+/* Author display beats the UA [hidden] rule (house ruling, see the mylist sortmenu
+   comment): the live index publishes no featured flag, so live mode and every
+   filtered view hide this slab through the attribute - the guard makes that real. */
+.sc-addons__hero[hidden] { display: none; }
 .sc-addons__hero-art {
   position: absolute;
   right: -24px;
@@ -4901,6 +4906,7 @@ sc-rail:focus-within { --sc-row-hot: 1; }
   grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
   gap: 24px;
 }
+.sc-addons__grid[hidden] { display: none; }
 
 /* Card anatomy follows the export: art tile left, install tally right, copy
    body, then a hairline footer carrying version and the single action. */

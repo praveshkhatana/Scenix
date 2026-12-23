@@ -235,6 +235,55 @@ export function createHubSource(hub) {
     return /^https?:/i.test(u) ? u : hub.base() + u;
   }
 
+  /* ---- r231: the LIVE community directory wire -------------------------------------
+     Owner split ruling (written here first, honoured by screens/addons.js): the hub
+     owns catalog MEMBERSHIP and descriptor facts whenever it answers - name, version,
+     description, types and the installed flag derived from its own provenance store.
+     This module owns the wire-to-descriptor normalization and nothing else; the screen
+     owns projection (chips, search, hero) and the mock admin owns offline fallback.
+     A live row carries live:true so the screen can route install/remove to these two
+     routes instead of the local admin port:
+       POST /app/v1/community-addon-directory/{id}/install  (acknowledgement body)
+       DELETE /app/v1/addons/{id}                            (by addon id when known)
+     The hub redacts transport addresses on purpose (no URL ever crosses this wire), so
+     a live row can never feed the direct door by URL - that door owns its own inputs. */
+  const LIVE_TILES = {
+    Movies: { art: 'brand', glyph: 'film' },
+    Series: { art: 'violet', glyph: 'tv' },
+    Channels: { art: 'cyan', glyph: 'tower' },
+    Utility: { art: 'slate', glyph: 'puzzle' },
+  };
+
+  function liveKindOf(types) {
+    const t = Array.isArray(types) ? types : [];
+    if (t.includes('movie')) return 'Movies';
+    if (t.includes('series')) return 'Series';
+    if (t.includes('channel')) return 'Channels';
+    return 'Utility';
+  }
+
+  function normalizeLiveEntry(e) {
+    const kind = liveKindOf(e && e.types);
+    const tile = LIVE_TILES[kind];
+    const id = String((e && e.id) || '').trim();
+    if (!id) return null;
+    return {
+      id,
+      name: String((e && e.name) || 'unnamed addon'),
+      description: String((e && e.description) || ''),
+      installed: !!(e && e.installed),
+      state: e && e.installed ? 'ready' : null,
+      version: (e && e.version) || null,
+      /* The live index publishes no install tally; hiding the stat beats inventing one. */
+      installs: null,
+      kind,
+      art: tile.art,
+      glyph: tile.glyph,
+      featured: false,
+      live: true,
+    };
+  }
+
   /* Ported verbatim from p81 hub/web/js/api.js:342-356 - proxied copy first,
      then relative url, then the header-carrying proxy form, then raw url. */
   function streamUrl(target) {
@@ -274,6 +323,41 @@ export function createHubSource(hub) {
       if (!(await hubOn())) return null;
       const j = await hub.request('/app/v1/profiles', 3000);
       return j && Array.isArray(j.profiles) ? j : null;
+    },
+    /** The hub's redacted community directory, normalized; null on any refusal. */
+    async directory() {
+      if (!(await hubOn())) return null;
+      const j = await hub.request('/app/v1/community-addon-directory', 9000);
+      if (!j || !Array.isArray(j.entries)) return null;
+      const entries = j.entries.map(normalizeLiveEntry).filter(Boolean);
+      if (!entries.length) return null;
+      return { notice: typeof j.notice === 'string' ? j.notice : '', entries };
+    },
+    /** Install one community entry by its opaque id. The acknowledgement is mandatory
+        on this route; sending it here means the screen never has to know that rule. */
+    async installCommunityAddon(id) {
+      if (!(await hubOn())) return { ok: false, status: 0 };
+      const res = await hub.requestFull(
+        `/app/v1/community-addon-directory/${encodeURIComponent(id)}/install`,
+        15000,
+        {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ nonEndorsementAcknowledged: true }),
+        },
+      );
+      return res.status === 200 && res.data
+        ? { ok: true, data: res.data }
+        : { ok: false, status: res.status, code: (res.data && res.data.code) || null };
+    },
+    /** Remove an installed addon by hub-side id; the caller supplies the community-id
+        fallback and reads the 404 honestly. */
+    async removeAddon(id) {
+      if (!(await hubOn())) return { ok: false, status: 0 };
+      const res = await hub.requestFull(`/app/v1/addons/${encodeURIComponent(id)}`, 8000, {
+        method: 'DELETE',
+      });
+      return res.status === 200 ? { ok: true, data: res.data } : { ok: false, status: res.status };
     },
   };
 }

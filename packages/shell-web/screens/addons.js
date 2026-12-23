@@ -26,6 +26,12 @@
    renders those facts and mutates through the admin port only. It derives
    nothing of its own beyond formatting (the install tally) and presentation
    (art keys that map to CSS gradients, glyphs that map to icons.js).
+
+   r231 upgrade - three owners share this screen and each answer is labelled:
+   when the household hub answers, hub-source.directory() owns catalog membership
+   and descriptor facts (the grid shows the REAL index, not fiction); the mock
+   admin keeps the offline shelf; addon-direct.js keeps the browser-direct door
+   below. The merge rule lives in refreshSnapshot() and is written down there.
    ========================================================================== */
 import { icon } from '../icons.js';
 import lock from '../household-lock.js';
@@ -94,6 +100,14 @@ export async function renderAddons(ctx) {
   const actionButtons = new Set(); // live card/hero buttons mirroring one row's state
   let modalAction = null; // the detail modal's own button, synced alongside
   let snap = { entries: [], installed: [], featured: null, gateOff: false };
+  /* r231 live-index state: one fetch per visit, merged over the mock shelf.
+     liveFlip holds install/remove decisions made on THIS visit so the grid never
+     waits for the hub's next directory answer to show the truth the user just made. */
+  let liveDir = null; // normalized live directory once it lands, null while refused
+  let liveBusy = false; // a fetch is in flight
+  const liveFlip = new Map(); // community id -> installed boolean decided locally
+  const liveAddonIds = new Map(); // community id -> hub addon id learned from an install reply
+  const mutating = new Set(); // community ids with an install/remove request in flight
 
   /* ---- header: mark, title, verified badge, honest note ---- */
   const head = document.createElement('header');
@@ -313,17 +327,35 @@ export async function renderAddons(ctx) {
   paintDirect();
   for (const entry of stored) kickProbe(entry);
 
-  /* ---- data snapshot: always straight from the admin port ---- */
+  /* ---- data snapshot: mock shelf first, live index merged over it -------------
+     Owner ruling (r231): when the hub answered, IT owns membership and descriptors;
+     local mutations (liveFlip) ride on top until the next silent resync replaces
+     them with server truth. Mock rows survive only as installed ones - they are
+     this device's own history, not fiction the live index needs to vouch for.
+     The featured hero is a mock-mode marketing slab: the live index publishes no
+     featured flag, so live mode hides the hero instead of inventing a favourite.
+     Search stays local over whichever list is on the shelf - the hub also exposes
+     ?q= for clients that prefer server-side filtering; this screen keeps ONE code
+     path for both sources rather than growing a second filter branch. */
   function refreshSnapshot() {
     const dir = ctx.addonAdmin.communityDirectory();
-    note.textContent = dir.note;
-    const entries = dir.entries;
-    snap = {
-      entries,
-      installed: ctx.addonAdmin.listAddons(),
-      featured: entries.find((r) => r.featured) || null,
-      gateOff: entries.length === 0 && /off/i.test(dir.note),
-    };
+    const gateOff = dir.entries.length === 0 && /off/i.test(dir.note);
+    let entries = dir.entries;
+    let featured = entries.find((r) => r.featured) || null;
+    let installed = ctx.addonAdmin.listAddons();
+    let noteText = dir.note;
+    if (!gateOff && liveDir) {
+      const live = liveDir.entries.map((r) => {
+        const on = liveFlip.has(r.id) ? liveFlip.get(r.id) : r.installed;
+        return { ...r, installed: on, state: on ? 'ready' : null };
+      });
+      entries = [...live, ...dir.entries.filter((r) => r.installed)];
+      installed = [...ctx.addonAdmin.listAddons(), ...live.filter((r) => r.installed)];
+      featured = null;
+      noteText = `Live community index from your household hub - ${live.length} entries. ${liveDir.notice}`;
+    }
+    note.textContent = noteText;
+    snap = { entries, installed, featured, gateOff };
   }
 
   function findRow(id) {
@@ -373,7 +405,9 @@ export async function renderAddons(ctx) {
     }
   }
 
-  function toggleAddon(row) {
+  async function toggleAddon(row) {
+    if (mutating.has(row.id)) return;
+    if (row.live) return toggleLive(row);
     const res = row.installed
       ? ctx.addonAdmin.removeAddon(row.id)
       : ctx.addonAdmin.installCommunity(row.id);
@@ -398,6 +432,124 @@ export async function renderAddons(ctx) {
         : 'Its listings join the home shelf on the next refresh.',
       'neutral',
     );
+  }
+
+  /* Live rows mutate on the hub, not here. The acknowledgement rule, the opaque
+     ids and the addon-id bookkeeping all belong to hub-source; this layer only
+     reads the refusal codes and says them honestly - no invented success. */
+  async function toggleLive(row) {
+    mutating.add(row.id);
+    try {
+      if (row.installed) {
+        const hubId = liveAddonIds.get(row.id) || row.id;
+        const res = await ctx.hubSource.removeAddon(hubId);
+        if (res.ok) {
+          liveFlip.set(row.id, false);
+          liveAddonIds.delete(row.id);
+          refreshSnapshot();
+          paint();
+          syncActions();
+          ctx.toast(
+            `${row.name} removed`,
+            'The hub dropped it; its listings leave the home shelf on the next refresh.',
+            'neutral',
+          );
+          resyncLive();
+          return;
+        }
+        if (res.status === 404) {
+          ctx.toast(
+            'Hub does not know that id',
+            `${row.name} is installed on the hub under another id. A resync will align the shelf.`,
+            'warn',
+          );
+          return;
+        }
+        ctx.toast('Removal refused', `${row.name} could not be removed (hub status ${res.status}).`, 'warn');
+        return;
+      }
+      const res = await ctx.hubSource.installCommunityAddon(row.id);
+      if (res.ok) {
+        liveFlip.set(row.id, true);
+        const hubId = res.data && res.data.addon && res.data.addon.id;
+        if (hubId) liveAddonIds.set(row.id, hubId);
+        refreshSnapshot();
+        paint();
+        syncActions();
+        ctx.toast(
+          `${row.name} installed`,
+          'Its listings join the home shelf on the next refresh.',
+          'neutral',
+        );
+        resyncLive();
+        return;
+      }
+      if (res.code === 'configuration-required') {
+        ctx.toast(
+          'Setup step missing',
+          `${row.name} needs a browser-side setup step first - that flow belongs to the Sources parity work.`,
+          'warn',
+        );
+      } else if (res.status === 403) {
+        ctx.toast(
+          'Household PIN needed',
+          'This hub keeps installs and removals behind its household PIN. Browsing stays open; the unlock pane lands with Settings parity.',
+          'warn',
+        );
+      } else if (res.code === 'unknown-addon') {
+        ctx.toast('Stale listing', `${row.name} is no longer on the hub index. A resync will align the shelf.`, 'warn');
+      } else {
+        ctx.toast('Install refused', `${row.name} could not be installed (hub status ${res.status}).`, 'warn');
+      }
+    } finally {
+      mutating.delete(row.id);
+    }
+  }
+
+  /* Silent resync: re-read the directory so server truth replaces this visit's
+     local flips. A refusal here changes nothing - the shelf keeps what it showed. */
+  function resyncLive() {
+    ctx.hubSource
+      .directory()
+      .then((j) => {
+        if (!root.isConnected || !j) return;
+        liveDir = j;
+        liveFlip.clear();
+        refreshSnapshot();
+        paint();
+        syncActions();
+      })
+      .catch(() => {});
+  }
+
+  /* One live fetch per visit, started AFTER the mock shelf is already painted:
+     the fast first frame wins, the truth lands a moment later and swaps in place.
+     A refusal leaves the mock shelf standing and claims nothing - but a flaky
+     probe must not freeze the shelf in fiction for the whole visit, so a miss
+     retries on the hub's own re-probe rhythm (bounded, never forever). */
+  let liveAttempts = 0;
+  function kickLive() {
+    if (liveBusy || liveDir || liveAttempts >= 3) return;
+    liveBusy = true;
+    liveAttempts += 1;
+    ctx.hubSource
+      .directory()
+      .then((j) => {
+        liveBusy = false;
+        if (!root.isConnected) return;
+        if (!j) {
+          if (liveAttempts < 3) setTimeout(kickLive, 6000);
+          return;
+        }
+        liveDir = j;
+        refreshSnapshot();
+        paint();
+        syncActions();
+      })
+      .catch(() => {
+        liveBusy = false;
+        if (root.isConnected && liveAttempts < 3) setTimeout(kickLive, 6000);
+      });
   }
 
   function makeActionButton(row) {
@@ -488,7 +640,7 @@ export async function renderAddons(ctx) {
       ['Version', row.version || 'unlisted'],
       ['Installs', stat ? stat.text : 'not counted'],
       ['Kind', row.kind || 'Other'],
-      ['State', row.state || 'unknown'],
+      ['State', row.state || (row.live ? 'not installed' : 'unknown')],
     ];
     for (const [k, v] of facts) {
       const line = document.createElement('div');
@@ -503,7 +655,9 @@ export async function renderAddons(ctx) {
 
     const hint = document.createElement('p');
     hint.className = 'sc-addon-detail__hint';
-    hint.textContent = 'Directory descriptor only - no live index is claimed behind this card.';
+    hint.textContent = row.live
+      ? 'Descriptor from the hub live index - install and remove run on the hub itself.'
+      : 'Directory descriptor only - no live index is claimed behind this card.';
     const action = makeActionButton(row);
     modalAction = action;
     wrap.append(hint, action);
@@ -553,6 +707,9 @@ export async function renderAddons(ctx) {
 
   function paint() {
     refreshSnapshot();
+    /* The export badge says Official & Verified; a live hub index reviews nothing,
+       so live mode swaps the claim instead of shipping a contradiction. */
+    badge.textContent = liveDir ? 'Community index' : 'Official & Verified';
     buildChips();
     actionButtons.clear(); // card and hero buttons are rebuilt below; the modal keeps its own
 
@@ -628,5 +785,6 @@ export async function renderAddons(ctx) {
 
   refreshSnapshot();
   paint();
+  kickLive();
   return root;
 }
