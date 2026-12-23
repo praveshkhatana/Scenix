@@ -32,6 +32,7 @@ const STOPS = [
   { id: 'addons', label: 'Addons', glyph: 'puzzle' },
   { id: 'account', label: 'Account', glyph: 'user' },
   { id: 'subtitles', label: 'Subtitles', glyph: 'textAa' },
+  { id: 'interface', label: 'Interface', glyph: 'sparkle' },
   { id: 'about', label: 'About', glyph: 'info' },
 ];
 
@@ -159,6 +160,9 @@ export async function renderSettings(ctx) {
     autoplayNext: !!prefs.autoplayNext,
     audioLang: prefs.audioLang || 'en',
     subLang: prefs.subLang || 'off',
+    /* Same opt-out contract as communityAddons (r217): untouched profiles keep
+       the intro; only an explicit false silences the boot plate (r282). */
+    introAnimation: prefs.introAnimation != null ? !!prefs.introAnimation : true,
   };
   const snapPrefs = { ...draft };
   let snapAddon = { ...(ctx.addon.config || {}) };
@@ -550,6 +554,16 @@ export async function renderSettings(ctx) {
   syncers.push(() => subSel.sync(draft.subLang));
   subSec.append(sheetRow('Default subtitle lang', 'Seeds the player caption menu; Off waits for a manual pick.', subSel.el));
 
+  /* ---- interface pane: r282 gave the boot intro a home of its own ---- */
+  const ifaceSec = paneHead(pane('interface'), 'Interface');
+  const introToggle = sheetToggle(draft.introAnimation, (v) => {
+    draft.introAnimation = v;
+  });
+  syncers.push(() => introToggle.sync(draft.introAnimation));
+  ifaceSec.append(
+    sheetRow('Intro animation', 'Plays the brand plate once per start; Esc or a tap skips it.', introToggle.el),
+  );
+
   /* ---- about pane: version, theme packs, hub honesty ---- */
   const aboutSec = paneHead(pane('about'), 'About');
   const verLine = document.createElement('p');
@@ -828,6 +842,7 @@ export async function renderSettings(ctx) {
       autoplayNext: draft.autoplayNext,
       audioLang: draft.audioLang,
       subLang: draft.subLang,
+      introAnimation: draft.introAnimation,
     });
     const next = normalizeConfig(manifest, collectAddon());
     ctx.addon.setConfig(next);

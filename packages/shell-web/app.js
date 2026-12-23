@@ -406,6 +406,10 @@ const bootCurtain = createBootCurtain({
   getSplash: () => document.getElementById('sc-boot'),
   pushToast,
   reduced: () => motion.reducedMotion(),
+  /* r282: the intro pref rides the same persisted object as every other pref;
+     read through loadPrefs() because arm() runs before ctx exists. Opt-out
+     semantics like communityAddons: only an explicit false turns it off. */
+  enabled: () => loadPrefs().introAnimation !== false,
   canAnimate: typeof HTMLElement !== 'undefined' && 'animate' in HTMLElement.prototype,
   animate: (el, frames, opts) => el.animate(frames, opts),
   onEvent: noteBoot,

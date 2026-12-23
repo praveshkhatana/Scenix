@@ -11,8 +11,11 @@
         those exact inputs);
      4. offers raised while the plate covers the stage queue behind it and drain
         once it retires (dx.bi: offer X after the intro, never on top of it);
-     5. everything degrades: no WAAPI means the r179 static plate behaviour,
-        reduced motion means straight to gone (motion.js owns that flag).
+      5. everything degrades: no WAAPI means the r179 static plate behaviour,
+         reduced motion means straight to gone (motion.js owns that flag).
+      6. a person can turn the whole intro off in Settings (r282); when off the
+         plate leaves at arm with no beat and every offer rides the instant
+         path, exactly like reduced motion but chosen rather than detected.
 
    Every environment fact arrives through deps so a plain node process can run
    the whole law set as a behaviour test (the dxbi tools/*.mjs habit): the page
@@ -109,6 +112,16 @@ export function createBootCurtain(deps) {
   function arm(splash, keyHost) {
     state.t0 = D.now();
     note('curtain-arm');
+    /* r282: the pref arrives as an environment fact beside reduced(). Off means
+       the plate must not play at all - it leaves at once and retire() later is
+       a no-op, so offers raised during boot never queue behind a dead plate. */
+    if (D.enabled && !D.enabled()) {
+      const gone = splash || D.getSplash();
+      if (gone) gone.remove();
+      state.retired = true;
+      note('curtain-off');
+      return;
+    }
     playBeat(splash);
     watchSkip(splash, keyHost);
   }

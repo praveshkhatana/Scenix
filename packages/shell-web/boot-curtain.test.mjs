@@ -44,6 +44,7 @@ function makeEnv(opts = {}) {
     splash: opts.noSplash ? null : makeSplash(),
     keyListeners: [],
     reduced: !!opts.reduced,
+    enabled: opts.enabled !== false,
     canAnimate: opts.canAnimate !== false,
     animates: [],
   };
@@ -55,6 +56,7 @@ function makeEnv(opts = {}) {
     getSplash: () => env.splash,
     pushToast: (item) => env.pushed.push(item),
     reduced: () => env.reduced,
+    enabled: () => env.enabled,
     canAnimate: env.canAnimate,
     animate: (el, frames, o) => { env.animates.push({ el, frames, o }); },
     onEvent: (ev, extra) => env.events.push(Object.assign({ ev }, extra)),
@@ -176,6 +178,25 @@ for (const press of ['Enter', 'Escape']) {
   let threw = false;
   try { env.curtain.retire(); } catch { threw = true; }
   check('missing plate degrades quietly', !threw && env.pushed.length === 0);
+}
+
+/* Law 6 (r282): the intro pref off means no plate, no beat, no skip listeners. */
+{
+  const env = makeEnv({ t0: 100, enabled: false });
+  env.curtain.arm(env.splash, env.keyHost);
+  check('off pref removes the plate at arm', env.splash.removed === true);
+  check('off pref plays no beat and arms no listeners', env.animates.length === 0 && env.keyListeners.length === 0);
+  check('off pref answers retired at once', env.curtain.state.retired === true && env.evs().includes('curtain-off'));
+  env.curtain.toast({ title: 'anytime' });
+  check('off pref sends offers straight through', env.pushed.length === 1 && env.evs().includes('toast-instant'));
+  env.curtain.retire();
+  check('late retire stays silent', !env.evs().includes('retire-now') && !env.evs().includes('retire-scheduled'));
+}
+{
+  // The gate must stay one-directional: on keeps the choreography alive.
+  const env = makeEnv({ t0: 100 });
+  env.curtain.arm(env.splash, env.keyHost);
+  check('on pref keeps beats and the live plate', env.animates.length > 0 && !env.splash.removed && env.curtain.state.retired === false);
 }
 
 console.log(failures === 0 ? 'ALL GREEN' : failures + ' FAILURES');
