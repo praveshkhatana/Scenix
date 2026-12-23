@@ -750,10 +750,20 @@ function buildHubPlayer(ctx, id, epOpts) {
      the title card fade with it, so idle hands get the full frame (P1). */
   let idleTimer = 0;
   const IDLE_MS = 2600;
+  /* r260: a starve window is not stillness - the chrome narrates missing bytes,
+     so folding it would mute the only honest voice on screen. Defer the fold
+     while the window is open and re-arm the full countdown behind it. */
+  const fold = () => {
+    if (root.dataset.starve === '1') {
+      idleTimer = setTimeout(fold, IDLE_MS);
+      return;
+    }
+    root.dataset.idle = '1';
+  };
   const wake = () => {
     root.dataset.idle = '0';
     clearTimeout(idleTimer);
-    idleTimer = setTimeout(() => { root.dataset.idle = '1'; }, IDLE_MS);
+    idleTimer = setTimeout(fold, IDLE_MS);
   };
   for (const ev of ['pointermove', 'pointerdown', 'keydown', 'focusin']) {
     root.addEventListener(ev, wake, { passive: true });
@@ -1336,6 +1346,19 @@ async function wireHubPlayback(ctx, id, r, onTeardown, epOpts = null) {
      flips only when the 3s timer escalates; playing, ended and error drop it
      together with starving. */
   let stalled = false;
+  /* r260 owner of "the screen must not fold away mid-starve": every writer of
+     starving/stalled goes through markStarve, which mirrors the window onto
+     root.dataset.starve. Both idle-fold owners read that one key instead of
+     growing their own copy of the flag - one truth, several readers. */
+  const markStarve = () => {
+    const open = starving || stalled;
+    const was = r.root.dataset.starve === '1';
+    r.root.dataset.starve = open ? '1' : '0';
+    /* r260b: opening a window must also UN-fold an already-folded stage -
+       the defer gate only stops a pending fold, it never revives a done one.
+       Closing needs no door: the wake's own armed timer folds again 2.6s on. */
+    if (open && !was) r.wake();
+  };
   const BUFFER_LINE = 'Buffering the copy the hub handed over.';
   const STALL_LINE =
     'This copy is stalling - holding the frame while the hub keeps working.';
@@ -1464,12 +1487,14 @@ async function wireHubPlayback(ctx, id, r, onTeardown, epOpts = null) {
     clearStall();
     starving = true;
     stalled = false;
+    markStarve();
     setStateWord('Buffering');
     r.statusText.textContent = starveVoice();
     stallTimer = setTimeout(() => {
       clearFirstFrameWatch(); /* the stall line owns the truth now */
       setStateWord('Stalled');
       stalled = true;
+      markStarve();
       r.statusText.textContent = starveVoice();
     }, 3000);
   };
@@ -1506,6 +1531,7 @@ async function wireHubPlayback(ctx, id, r, onTeardown, epOpts = null) {
     clearStall();
     starving = false;
     stalled = false;
+    markStarve();
     markPlaying();
     if (resumeLineUntil > 0) {
       resumeLineUntil = Math.max(resumeLineUntil, Date.now() + 20000);
@@ -1543,6 +1569,7 @@ async function wireHubPlayback(ctx, id, r, onTeardown, epOpts = null) {
     clearStall();
     starving = false;
     stalled = false;
+    markStarve();
     clearFirstFrameWatch();
     dropProgress(savedKey);
     setPlayIcon(false);
@@ -1581,6 +1608,7 @@ async function wireHubPlayback(ctx, id, r, onTeardown, epOpts = null) {
     clearStall();
     starving = false;
     stalled = false;
+    markStarve();
     clearFirstFrameWatch();
     r.statusText.textContent = FAILED_LINE;
     /* The chrome stays: this is a playback failure, not a missing title. The
@@ -2483,6 +2511,13 @@ export async function renderPlayer(ctx, params) {
       statusText.textContent = s.status || PHASE_WORD[s.state] || s.state;
       stateEl.dataset.pulse = s.pulse ? '1' : '0';
       const kind = CARD_KIND[s.state];
+      /* r260 split ownership, written down: the hub tier marks its starve
+         window in markStarve; the fixture tier's phases mark theirs here, so
+         both stages hold one key the idle-fold gates read. */
+      const open = Boolean(kind);
+      const was = root.dataset.starve === '1';
+      root.dataset.starve = open ? '1' : '0';
+      if (open && !was) wake();
       /* r252: the stall card and the bottom note used to print the same s.note
          at once - the centered WARMING/STALLED card plus an identical dim line
          under the transport, one sentence narrated twice in one frame (measured:
@@ -2599,10 +2634,20 @@ export async function renderPlayer(ctx, params) {
      pointer or key wakes the controls; 2.6s of stillness folds them away. */
   let idleTimer = 0;
   const IDLE_MS = 2600;
+  /* r260: same defer-the-fold contract as the hub stage above - this closure
+     reads the same root.dataset.starve key, written by the session phase
+     mirror below (fixture tier) or markStarve (hub tier). One key, two doors. */
+  const fold = () => {
+    if (root.dataset.starve === '1') {
+      idleTimer = setTimeout(fold, IDLE_MS);
+      return;
+    }
+    root.dataset.idle = '1';
+  };
   const wake = () => {
     root.dataset.idle = '0';
     clearTimeout(idleTimer);
-    idleTimer = setTimeout(() => { root.dataset.idle = '1'; }, IDLE_MS);
+    idleTimer = setTimeout(fold, IDLE_MS);
   };
   for (const ev of ['pointermove', 'pointerdown', 'keydown', 'focusin']) {
     root.addEventListener(ev, wake, { passive: true });
