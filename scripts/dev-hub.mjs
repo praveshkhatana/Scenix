@@ -287,6 +287,77 @@ async function refreshHealthMirror() {
 setInterval(refreshHealthMirror, HEALTH_MIRROR_MS).unref();
 refreshHealthMirror();
 
+/* r291: the same cold-upstream disease reaches content routes. Upstream assembles
+   /app/v1/search in tens of seconds when cold (measured 27s), while every client
+   budget above this line dies far sooner (the shell's search leg allows 8s), so
+   the first visitor of any question eats a null and the wall never upgrades.
+   Stale-while-revalidate turns the double into the warming layer: a fresh entry
+   serves instantly, a stale entry serves instantly AND refreshes behind the
+   answer, a cold miss holds ONE shared flight open past every client budget so
+   the slowest caller warms the route for everybody after it. In-flight dedupe
+   means a late re-ask joins the original flight instead of stacking load. */
+const ROUTE_TTL_MS = 120000;
+const ROUTE_BUDGET_MS = 45000;
+const routeCache = new Map();
+const routeFlights = new Map();
+async function upstreamGet(url) {
+  const res = await fetch(url, { signal: AbortSignal.timeout(ROUTE_BUDGET_MS) });
+  const buf = Buffer.from(await res.arrayBuffer());
+  const cth = res.headers.get('content-type');
+  return { status: res.status, contentType: cth, buf };
+}
+function storeRoute(key, entry) {
+  routeCache.set(key, { at: Date.now(), entry });
+  return entry;
+}
+function routeFlight(key) {
+  let flight = routeFlights.get(key);
+  if (flight) return flight;
+  flight = upstreamGet(UPSTREAM + key)
+    .then((entry) => storeRoute(key, entry))
+    .catch((err) => {
+      routeFlights.delete(key);
+      throw err;
+    });
+  flight.finally(() => routeFlights.delete(key));
+  routeFlights.set(key, flight);
+  return flight;
+}
+function serveEntry(res, entry, tag) {
+  const headers = { 'cache-control': 'no-store', 'x-devhub-cache': tag };
+  if (entry.contentType) headers['content-type'] = entry.contentType;
+  res.writeHead(entry.status, Object.assign(headers, { 'content-length': entry.buf.length }));
+  res.end(entry.buf);
+}
+async function cachedProxy(req, res) {
+  if (req.method !== 'GET') return proxy(req, res);
+  const key = req.url;
+  const t0 = Date.now();
+  const hit = routeCache.get(key);
+  if (hit && Date.now() - hit.at < ROUTE_TTL_MS) {
+    serveEntry(res, hit.entry, 'fresh');
+    console.log(`[dev-hub] cache ${key} fresh (${Date.now() - t0}ms)`);
+    return;
+  }
+  if (hit) {
+    serveEntry(res, hit.entry, 'stale');
+    console.log(`[dev-hub] cache ${key} stale-served, refreshing (${Date.now() - t0}ms)`);
+    routeFlight(key).catch(() => {});
+    return;
+  }
+  try {
+    const entry = await routeFlight(key);
+    serveEntry(res, entry, 'cold');
+    console.log(`[dev-hub] cache ${key} cold-miss warmed (${Date.now() - t0}ms)`);
+  } catch (err) {
+    console.log(`[dev-hub] cache ${key} FAILED: ${err.message}`);
+    sendJson(res, 502, { error: 'upstream unreachable', detail: String(err && err.message) });
+  }
+}
+/* Boot-time keep-warm: the home rails are the first thing any visitor sees, so
+   their coldest assembly should happen here, unsolicited, before anyone asks. */
+routeFlight('/app/v1/home').catch(() => {});
+
 const server = http.createServer(async (req, res) => {
   const u = new URL(req.url, 'http://localhost');
   const p = u.pathname;
@@ -342,7 +413,7 @@ const server = http.createServer(async (req, res) => {
     return;
   }
   if (p.startsWith('/app/v1/')) {
-    proxy(req, res);
+    cachedProxy(req, res);
     return;
   }
   if (req.method === 'GET') {

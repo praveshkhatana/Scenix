@@ -131,6 +131,25 @@ export async function renderSearch(ctx) {
   let lastScope = 'local'; /* 'local' | 'merged': which tiers feed the wall */
   let activeGenre = null;
   let activeYear = null;
+  /* r291 late-answer channel. The hub leg races the input on an 8s budget, but
+     a cold upstream can assemble an answer in tens of seconds (measured 27s on
+     /app/v1/search), so the first wall can stand local-only while the network
+     is merely slow, not absent. These track the settled question and whether
+     its hub leg ever saw a present hub, so a presence flip or one grace retry
+     can upgrade the wall without waiting for another keystroke. Interim bridge
+     until the upstream assembly latency gets its own root fix. */
+  let lastQuery = '';
+  let hubLegQ = null;
+  let hubLegPresent = false;
+  let lastLocalCount = 0;
+  let graceTimer = 0;
+  const GRACE_MS = 12000;
+  /* One identity rule for merging tiers, owned here so the handler and the
+     late upgrade cannot drift apart. */
+  const keyOf = (h) => String(h.id || h.identity || h.title || '');
+  /* Facets compare case-insensitively: the local shelf spells genres lowercase,
+     hub addons capitalise them; one chip per genre regardless of spelling. */
+  const genreKeyOf = (g) => String(g).trim().toLowerCase();
 
   function showEmpty(title, note) {
     const el = document.createElement('div');
@@ -172,7 +191,12 @@ export async function renderSearch(ctx) {
   /* The chip row: one chip per distinct genre and year in the last answer,
      pressed carries the active filter, pressing again clears it. */
   function renderFilters() {
-    const genres = [...new Set(lastHits.flatMap((h) => h.genres || []))].slice(0, 8);
+    const genreMap = new Map();
+    for (const g of lastHits.flatMap((h) => h.genres || [])) {
+      const k = genreKeyOf(g);
+      if (!genreMap.has(k)) genreMap.set(k, String(g));
+    }
+    const genres = [...genreMap.values()].slice(0, 8);
     const years = [...new Set(lastHits.map((h) => h.year).filter((y) => y != null))].sort((a, b) => b - a).slice(0, 6);
     const frag = document.createDocumentFragment();
     for (const g of genres) {
@@ -203,7 +227,9 @@ export async function renderSearch(ctx) {
 
   function applyFilters() {
     const shown = lastHits.filter(
-      (h) => (!activeGenre || (h.genres || []).includes(activeGenre)) && (!activeYear || h.year === activeYear),
+      (h) =>
+        (!activeGenre || (h.genres || []).some((g) => genreKeyOf(g) === genreKeyOf(activeGenre))) &&
+        (!activeYear || h.year === activeYear),
     );
     renderFilters();
     const what = lastScope === 'merged' ? 'titles' : 'local titles';
@@ -216,13 +242,50 @@ export async function renderSearch(ctx) {
     renderCards(shown);
   }
 
+  /* r291: upgrade a standing wall from a hub answer that arrived after the
+     race settled - either a presence flip event or the single grace retry.
+     Every exit bails on a newer keystroke, a cleared box, or nothing unseen. */
+  async function upgradeWall(q, my) {
+    if (my !== seq || input.value.trim() !== q) return;
+    if (lastScope === 'merged') return;
+    const hubHits = await ctx.hubSource.search(q);
+    if (my !== seq || input.value.trim() !== q) return;
+    if (!hubHits || !hubHits.length) return;
+    const seenKeys = new Set(lastHits.map(keyOf));
+    const added = hubHits.filter((h) => !seenKeys.has(keyOf(h)));
+    if (!added.length) return;
+    lastHits = [...lastHits, ...added];
+    lastScope = 'merged';
+    activeGenre = null;
+    activeYear = null;
+    renderFilters();
+    status.textContent = lastLocalCount
+      ? `${lastHits.length} titles match "${q}": ${lastLocalCount} local, ${added.length} from this network, answered late. Chips narrow them.`
+      : `${added.length} titles from this network match "${q}", answered late. Chips narrow them.`;
+    renderCards(lastHits);
+  }
+
+  /* A hub appearing after a false or missing probe must not strand the wall
+     local-only: the flip re-runs the leg once for the settled question. */
+  const onHubStatus = (e) => {
+    const detail = e && e.detail ? e.detail : null;
+    const present = detail ? !!detail.present : ctx.hub.status().present;
+    if (!present || !lastQuery) return;
+    if (hubLegQ === lastQuery && hubLegPresent) return; /* the leg already saw a live hub */
+    void upgradeWall(lastQuery, seq);
+  };
+  document.addEventListener('sc-hub-status', onHubStatus);
+
   input.addEventListener('input', async () => {
     const my = ++seq;
+    clearTimeout(graceTimer);
     const q = input.value.trim();
     if (!q) {
       lastHits = [];
       activeGenre = null;
       activeYear = null;
+      lastQuery = '';
+      hubLegQ = null;
       filters.hidden = true;
       showEmpty('Nothing typed yet', 'Type a title, a genre, or a word from a synopsis.');
       return;
@@ -236,6 +299,7 @@ export async function renderSearch(ctx) {
     if (my !== seq) return;
     /* Any settled question earns a recent token - hit or honest miss. */
     commitRecent(q);
+    lastQuery = q;
     if (localHits.length) {
       lastHits = [...localHits];
       lastScope = 'local';
@@ -248,12 +312,19 @@ export async function renderSearch(ctx) {
       status.textContent += st.present ? '. This network is still answering.' : '. Chips narrow them.';
       renderCards(localHits);
     }
+    lastLocalCount = localHits.length;
     /* With nothing local the skeleton holds until the merge settles: a
        local-only empty state would be a lie while the hub is still out. */
     let hubHits = null;
+    hubLegQ = q;
+    hubLegPresent = !!st.present;
     if (st.present) hubHits = await ctx.hubSource.search(q);
     if (my !== seq) return;
-    const keyOf = (h) => String(h.id || h.identity || h.title || '');
+    /* A refused or timed-out leg is not an honest empty answer: arm one grace
+       retry so a slow upstream can still upgrade this wall unprompted. */
+    if (st.present && hubHits === null) {
+      graceTimer = setTimeout(() => { void upgradeWall(q, my); }, GRACE_MS);
+    }
     const seenKeys = new Set(lastHits.map(keyOf));
     const hubOnly = hubHits && hubHits.length
       ? hubHits.filter((h) => !seenKeys.has(keyOf(h)))
@@ -272,8 +343,10 @@ export async function renderSearch(ctx) {
     }
     if (localHits.length) {
       /* The wall already stands; only the honesty clause arrives late. */
-      if (st.present) {
-        status.textContent = `${localHits.length} local title${localHits.length === 1 ? '' : 's'} match "${q}". ${SEARCH_FALLBACK_LINE}`;
+      if (hubHits === null) {
+        status.textContent = `${localHits.length} local title${localHits.length === 1 ? '' : 's'} match "${q}". This network has not answered yet - the wall upgrades if it arrives.`;
+      } else if (st.present) {
+        status.textContent = `${localHits.length} local title${localHits.length === 1 ? '' : 's'} match "${q}". This network answered with nothing new.`;
       }
       return;
     }
@@ -288,10 +361,19 @@ export async function renderSearch(ctx) {
     showEmpty(
       `No match for "${q}"`,
       st.present
-        ? `${facts.note} This network answered with nothing for the same question.`
+        ? hubHits === null
+          ? `${facts.note} This network did not answer in time; the wall upgrades if it arrives.`
+          : `${facts.note} This network answered with nothing for the same question.`
         : facts.note,
     );
   });
+
+  const prevCleanup = root.__scCleanup;
+  root.__scCleanup = () => {
+    if (prevCleanup) prevCleanup();
+    clearTimeout(graceTimer);
+    document.removeEventListener('sc-hub-status', onHubStatus);
+  };
 
   requestAnimationFrame(() => input.focus({ preventScroll: true }));
   paintRecents();
