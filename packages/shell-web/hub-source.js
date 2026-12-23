@@ -36,6 +36,15 @@ export const MODE_LINE_HUB =
 export const MODE_LINE_MOCK =
   'Mode: mock - no hub answering on this network, every shelf runs on fixtures.';
 
+/* r247: the meta feed owns one owner here, in hub-source.meta(): every re-entry
+   (back-loop seat walks, detail-to-player round trips) used to pay the full
+   network round trip again because each surface re-fetched on mount. This map
+   dedupes concurrent callers into a single flight and keeps resolved answers
+   for the session lifetime. Empty answers and failures are evicted so a hub
+   flap stays retryable on the next open; a catalog edit mid-session needs a
+   reload - reload is the documented invalidation door. */
+const scMetaCache = new Map();
+
 /* r246: the hub meta answer already carries a flat episodes[] list for
    series ({season, episode, title, synopsis, releasedAt, thumb, remoteId}),
    but no shell surface consumed it - buildHubPlayer had no episode concept at
@@ -389,8 +398,21 @@ export function createHubSource(hub) {
     },
     async meta(id) {
       if (!(await hubOn())) return null;
-      const j = await hub.request(`/app/v1/meta/${encodeURIComponent(id)}`, 12000);
-      return j && j.identity ? j : null;
+      const key = String(id);
+      const cached = scMetaCache.get(key);
+      if (cached) return cached;
+      const flight = hub
+        .request(`/app/v1/meta/${encodeURIComponent(id)}`, 12000)
+        .then((j) => {
+          const ok = j && j.identity ? j : null;
+          if (!ok) scMetaCache.delete(key);
+          return ok;
+        });
+      scMetaCache.set(key, flight);
+      /* Observer only: evict failures so the next open retries, while the
+         caller still sees the rejection on its own chain. */
+      flight.catch(() => scMetaCache.delete(key));
+      return flight;
     },
     async profiles() {
       if (!(await hubOn())) return null;
