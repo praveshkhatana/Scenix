@@ -190,11 +190,63 @@ function onKeyDown(e) {
   if (inRail && (dir === 'left' || dir === 'right')) {
     const cards = [...inRail.querySelectorAll('sc-card')];
     const i = cards.indexOf(from);
+    /* r258b: measured burst-trace glitch - when the walk reaches the rail tail
+       the spatial chain could step onto rail chrome (the edge arrow button).
+       A hidden arrow cannot take focus at all (verified: focus() on a hidden
+       chevron is a no-op, which once masqueraded as a branch failure), but a
+       VISIBLE one has indexOf -1 in the card list, so cards[-1+1] silently
+       wrapped focus back to the FIRST card and a held Right appeared to loop
+       the shelf. Chrome inside a rail now enters the card list at the edge
+       matching its direction: the next arrow takes the first card, the prev
+       arrow the last (verified: unhidden prev arrow + ArrowLeft lands on the
+       last card). Pointer users get the same semantics from the chevrons. */
+    if (i === -1) {
+      const edge = dir === 'right' ? cards[0] : cards[cards.length - 1];
+      if (edge) {
+        e.preventDefault();
+        focusAndGlide(edge);
+        return;
+      }
+    }
     const next = cards[i + (dir === 'right' ? 1 : -1)];
     if (next) {
       e.preventDefault();
       focusAndGlide(next);
       return;
+    }
+    /* r258: boundary guard - page the track instead of leaving the rail while
+       the track still has room in this direction. Characterization first: the
+       opening reading ("cards past the fold unreachable, ejection yanks the
+       track to scrollLeft 0") was WRONG. Paced and burst trails both show the
+       walk revealing every card (each focusAndGlide scrollIntoViews inline,
+       and Chromium fast-forwards repeatedly cancelled smooth scrolls), so at
+       the DOM tail scrollLeft already pins to max: measured sl 190/421/652/
+       883/1154 with room shrinking 964..0 on the fixture Top-10 rail. The old
+       "sl reset to 0" was spatial re-entry from OUTSIDE the rail gliding back
+       to card 0, not a broken fold. So this block is labelled GUARD, not fix:
+       it fires only on geometry where the DOM edge precedes the scroll edge
+       (a last card that leaves slack, hub-fed rows of different widths); in
+       the fixture room reaches 0 exactly at the tail and the guard stays
+       silent. When it does fire it scrolls ~one viewport page and holds the
+       ring on the edge card; at the true scroll boundary the fall-through to
+       spatial search remains, which is when leaving sideways is correct. No
+       settle-timer: the page scrolls, selection holds, geometry stays read at
+       press time. Owner of the rule: this file. */
+    const track = inRail.querySelector('.sc-rail__track');
+    if (track) {
+      const delta = dir === 'right' ? 1 : -1;
+      const room = delta > 0
+        ? track.scrollWidth - track.clientWidth - track.scrollLeft
+        : track.scrollLeft;
+      if (room > 4) {
+        e.preventDefault();
+        const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+        track.scrollBy({
+          left: delta * Math.round(track.clientWidth * 0.8),
+          behavior: reduce ? 'auto' : 'smooth',
+        });
+        return;
+      }
     }
     // Edge of the rail: fall through to spatial search.
   }

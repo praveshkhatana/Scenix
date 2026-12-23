@@ -2811,3 +2811,48 @@ D-pad/spatial-nav ownership ruling plus one chrome exclusion at its single owner
 - Fix at the single owner (focus.js visibleFocusables filter): .sc-bill__dot leaves the arrow/D-pad graph, extending the r242 ruling that transient/positional chrome stays Tab- and pointer-reachable but never wins a directional step. Dots paginate billboard slides inside one block; measured pre-fix trail parked ring on dot-after-dot so leaving the hero zone cost as many presses as the slide count. Post-fix trail: Right -> sc-billinfo, Right -> Pokemon card, Right -> The Awful Truth, Down -> Family Affairs rail card, Down -> Pirlimpimpim, ring dataset.on=1 throughout. Plate promoted: r257-keynav.png (violet ring crisply around The Awful Truth after ArrowDown from Pokemon, flyout open on the focused card).
 - Instrumentation note: window.__knT trace markers plus a capture-phase focusin/focusout logger with Error().stack slices were the fast truth tool this round; every silent return needed its own marker or a seeding branch masqueraded as a swallowed exception. All traces lived in the deleted keynav.js, so no scratch lines reached the committed tree.
 - NCI probe attempted this span: answers 403 shared_bearer_user_data_denied (worse than the tracked 503 row 5074); fell back to targeted source reads as usual.
+
+## r258 - rail nav characterized, boundary guard, chrome-entry fix
+
+Probes: fixture tier served by :8901 (live worktree edits), webshot ports
+9730-9739, fresh profile per run, Aarav gate each time.
+
+Corrected diagnosis first. The opening reading ("1154px of cards past the
+fold unreachable; ejection yanked the track back to scrollLeft 0") was
+WRONG, disproved by two trails. Paced walk (one press per 260ms eval):
+titles advanced every press while sl followed 190/421/652/883/1154 and room
+shrank 964/733/502/271/0. Burst walk (12 synchronous dispatches): the chain
+still visited all 10 cards because Chromium fast-forwards repeatedly
+cancelled smooth scrollIntoView calls. So at the DOM tail scrollLeft already
+pins to max, room is 0, and the old ejection to spatial search was the
+CORRECT boundary behaviour; the remembered "sl reset to 0" was spatial
+re-entry from OUTSIDE the rail gliding back to card 0 with scrollRail on.
+
+Fix 1 (real glitch, committed): rail chrome entry. At the tail the chain
+could step onto the edge chevron. A HIDDEN chevron cannot take focus at all
+(focus() on display:none is a no-op - this once masqueraded as a dead branch
+until the probe unhid it), but a VISIBLE one has indexOf -1 in the card
+list, so cards[-1+1] silently wrapped focus to the FIRST card and a held
+Right appeared to loop the shelf (burst trail: ten cards, then sc-rail__
+arrow, then back into card 0/1). Chrome inside a rail now enters the card
+list at the edge matching its direction. Verified: unhidden prev arrow +
+ArrowLeft lands on the last card (idx 9, event defaultPrevented true).
+
+Guard 2 (labelled GUARD, not fix): at a DOM edge with room remaining in the
+pressed direction, page the track ~0.8 viewport widths and hold the ring on
+the edge card; only at the true scroll boundary does fall-through to spatial
+search remain. In the fixture this stays silent because room reaches 0
+exactly at the tail; it exists for geometry where the DOM edge precedes the
+scroll edge (a last card leaving slack, hub-fed rows of different widths).
+No settle timers anywhere: the page scrolls, selection holds, geometry is
+read at press time. Owner of both rules: packages/design-kit/focus.js.
+
+Serving integrity proof: HTTP GET of the served focus.js returned byte length
+13354 identical to disk, with both r258 markers present, after the second
+patch - ruling out stale-server theories that four identical trails raised.
+
+Plate r258-rail-tail.png: Top-10 track scrolled to its tail (cards 6-10 in
+view) with the focus ring crisp on the last card "Take Charge of My Heart",
+sl=1154=max. NCI not queried this round (board row 5074 still open, 403
+shared_bearer_user_data_denied); targeted source reads plus probe trails
+used instead.
