@@ -816,3 +816,39 @@ sc-brand {
   flex: 0 0 auto;
 }
 sc-brand svg { display: block; inline-size: 100%; block-size: 100%; }
+
+/* ============================== scrollbar skin ============================== */
+/* r268: one owner for the app's VERTICAL scroller bars - the page column and
+   the modal panel. Both used to fall back to the platform bar: overlay pills on
+   current Chromium, OS-grey classics on older stacks, and no grabbable
+   affordance for a mouse anywhere. The skin is thin and token-tinted, so fine
+   pointers see and drag a slim page scroll, overlay browsers get a tinted
+   flash, and touch keeps the clean geometry every phone plate proved: coarse
+   pointers hide the bar outright. Horizontal rails deliberately opt out - their
+   hover arrows and edge masks own that affordance (rulings above them), so
+   .sc-rail__track stays hidden by its own rules. A new vertical scroller joins
+   the :where() list below to inherit the skin instead of growing a sixth owner. */
+:where(.sc-main, .sc-modal__panel) {
+  scrollbar-width: thin;
+  scrollbar-color: var(--border) transparent;
+}
+:where(.sc-main, .sc-modal__panel)::-webkit-scrollbar {
+  inline-size: 10px;
+}
+:where(.sc-main, .sc-modal__panel)::-webkit-scrollbar-track {
+  background: transparent;
+}
+:where(.sc-main, .sc-modal__panel)::-webkit-scrollbar-thumb {
+  background-color: var(--border);
+  border: 3px solid transparent;
+  border-radius: 999px;
+  background-clip: padding-box;
+  min-block-size: 48px;
+}
+:where(.sc-main, .sc-modal__panel)::-webkit-scrollbar-thumb:hover {
+  background-color: var(--mat-border);
+}
+@media (pointer: coarse) {
+  :where(.sc-main, .sc-modal__panel) { scrollbar-width: none; }
+  :where(.sc-main, .sc-modal__panel)::-webkit-scrollbar { display: none; }
+}
