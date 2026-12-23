@@ -647,6 +647,9 @@ export async function renderSettings(ctx) {
       const res = await ctx.theme.apply(p.id);
       if (res.ok) {
         ctx.currentPack = p.id;
+        /* r300: write through the one prefs writer so the choice survives a
+           reload; app.js boot owns reading it back. */
+        ctx.savePrefs({ themePack: p.id });
         for (const r of aboutSec.querySelectorAll('.sc-theme-row')) {
           r.dataset.active = r.dataset.pack === p.id ? '1' : '0';
         }

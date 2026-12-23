@@ -56,7 +56,11 @@ const DEFAULT_PACK = 'scenix-scene';
    seeds its selects from here; settings writes through ctx.savePrefs().
    Missing or corrupt storage falls back to the defaults, never throws. */
 const PREFS_KEY = 'scenix.prefs';
-const DEFAULT_PREFS = { audioLang: 'en', subLang: 'off', autoplayNext: false };
+/* r300: themePack joins the persisted prefs so the chosen pack survives a
+   reload - boot below reads it back instead of always repainting DEFAULT_PACK.
+   loadPrefs spreads DEFAULT_PREFS first, so old stored prefs migrate for free
+   and a corrupt blob still lands on the default. */
+const DEFAULT_PREFS = { audioLang: 'en', subLang: 'off', autoplayNext: false, themePack: DEFAULT_PACK };
 
 function loadPrefs() {
   try {
@@ -723,7 +727,25 @@ const root = document.getElementById('sc-root');
   main.addEventListener('scroll', syncNavSolid, { passive: true });
   syncNavSolid();
 
-  await theme.apply(DEFAULT_PACK).catch((err) => console.warn('[shell] default pack failed:', err));
+  /* r300: theme persistence at boot. prefs.themePack is the single owner of
+     "which pack was chosen"; this is the one place that turns it into paint.
+     A saved pack that now throws (removed from PACKS) or fails validation falls
+     back to DEFAULT_PACK rather than leaving the shell unstyled - the old
+     line repainted DEFAULT_PACK every boot and silently discarded the choice. */
+  const savedPack = ctx.prefs.themePack || DEFAULT_PACK;
+  let packApplied = null;
+  for (const candidateId of savedPack === DEFAULT_PACK ? [DEFAULT_PACK] : [savedPack, DEFAULT_PACK]) {
+    try {
+      const res = await theme.apply(candidateId);
+      if (res && res.ok) {
+        packApplied = candidateId;
+        break;
+      }
+    } catch (err) {
+      console.warn('[shell] pack failed to load:', candidateId, err);
+    }
+  }
+  ctx.currentPack = packApplied || DEFAULT_PACK;
 
   /* r165: the hub badge retired with the bell (sheet screen 02 right cluster
      is search/gear/avatar only); the probe still seeds the presence flag so a
