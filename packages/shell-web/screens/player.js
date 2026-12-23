@@ -2398,7 +2398,13 @@ export async function renderPlayer(ctx, params) {
     paintTime();
     session.start();
     const ep = episodes[epIndex];
-    seat(`Episode ${ep.num} of ${episodes.length}: ${ep.title} - re-seated from the top.`);
+    /* r266: a synthetic titleless episode must not leave a dangling colon in
+       the seat line; the token-free sentence stays clean either way. */
+    seat(
+      ep.title
+        ? `Episode ${ep.num} of ${episodes.length}: ${ep.title} - re-seated from the top.`
+        : `Episode ${ep.num} of ${episodes.length} - re-seated from the top.`,
+    );
     /* the desktop title-card meta rides the picked episode, not episode one */
     fcardMeta.textContent = epLine(ep);
   };

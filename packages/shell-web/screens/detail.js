@@ -384,11 +384,24 @@ export async function renderDetail(ctx, params) {
       art.append(token);
       const label = document.createElement('span');
       label.className = 'sc-detail__eplabel';
-      const tTitle = document.createElement('span');
-      tTitle.className = 'sc-detail__eptitle';
-      tTitle.textContent = ep.title || epToken(ep);
-      label.append(tTitle);
-      if (ep.year) {
+      /* r266: label priority - a real wire title first; with none, the
+         secondary facts that help pick a copy (runtime, then year); with
+         nothing left the label node is omitted because the chip on the art
+         already names the episode. The old fallback repeated the chip and
+         clipped the series name on every tier. */
+      const subLine = ep.durationMin
+        ? fmtDuration(ep.durationMin)
+        : ep.year
+          ? String(ep.year)
+          : '';
+      const labelText = ep.title || subLine;
+      if (labelText) {
+        const tTitle = document.createElement('span');
+        tTitle.className = 'sc-detail__eptitle';
+        tTitle.textContent = labelText;
+        label.append(tTitle);
+      }
+      if (!ep.title && ep.year) {
         const tYear = document.createElement('span');
         tYear.className = 'sc-detail__epyear';
         tYear.textContent = String(ep.year);

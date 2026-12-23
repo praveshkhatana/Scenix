@@ -79,6 +79,13 @@ export function wireEpisodes(list) {
       thumb: typeof e.thumb === 'string' ? e.thumb : '',
       remoteId: typeof e.remoteId === 'string' ? e.remoteId : '',
       year,
+      /* r266: runtime was normalized away here, so the one fact an episode
+         picker actually weighs (how long is this copy) never reached any
+         surface. Pass it through like every other honest field. */
+      durationMin:
+        isFinite(Number(e.durationMin)) && Number(e.durationMin) > 0
+          ? Math.round(Number(e.durationMin))
+          : null,
     });
   }
   return out;

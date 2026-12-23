@@ -117,7 +117,13 @@ function episodeList(id, title) {
   for (let n = 1; n <= 6; n += 1) {
     out.push({
       num: n,
-      title: `${title} - Episode ${n}`,
+      /* r266: the generator owns facts only - number and runtime. The series
+         name is context every surface already paints (hero above the shelf,
+         chrome above the player), so baking it into every title made tile
+         labels repeat it three times and clip on every tier. Names are the
+         vocabulary owners' job: epToken/epLine in hub-source.js synthesize
+         them; a real wire carries its own titles and wins unchanged. */
+      title: '',
       durationMin: 38 + ((seed + n * 5) % 12),
     });
   }
