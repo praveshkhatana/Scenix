@@ -627,6 +627,92 @@ export async function renderSettings(ctx) {
   probeRow.append(probeBtn);
   aboutSec.append(probeRow);
 
+  /* r233: the hub publishes a deep health document at /healthz - software
+     identity, an addon census with last-fetch errors, gateway engine state,
+     debrid readiness and cache water levels. Diagnostics until now showed
+     presence only; this section spends that document on rows a household can
+     act on. The hub owns every number and the shell never invents one: a
+     missing hub, or a hub that answers the door without the document, paints
+     an honest single row instead of stale zeroes. */
+  const healthSec = document.createElement('div');
+  healthSec.className = 'sc-hub-health';
+  aboutSec.append(healthSec);
+  let healthBusy = false;
+  async function paintHealth() {
+    if (healthBusy) return;
+    healthBusy = true;
+    try {
+      healthSec.textContent = '';
+      if (!ctx.hub.status().present) {
+        healthSec.append(sheetRow('Hub health', 'No hub answered on this network - there is no health document to read.'));
+        return;
+      }
+      const h = await ctx.hub.request('/healthz', 8000);
+      if (!h || typeof h !== 'object') {
+        healthSec.append(sheetRow('Hub health', 'The hub answered the door but no health document came with it.'));
+        return;
+      }
+      healthSec.append(
+        sheetHead(
+          'Hub health',
+          'Live facts from the hub health document. Repainted when the connection state flips or when you ask again.',
+        ),
+      );
+      const ident = [h.hub, h.version].filter(Boolean).join(' ');
+      const listen = h.port ? ` on port ${h.port}` : '';
+      const tlsWord = h.tls ? 'with TLS' : 'without TLS';
+      const schemeWord = h.scheme === 'https' ? 'https' : 'http';
+      healthSec.append(sheetRow('Hub software', `${ident || 'unnamed hub'}${listen} over ${schemeWord} ${tlsWord}.`));
+      const census = h.addons && typeof h.addons === 'object' ? Object.values(h.addons) : [];
+      const enabled = census.filter((a) => a && a.enabled).length;
+      const broken = census.filter((a) => a && a.error);
+      let addonSub = `${census.length} registered, ${enabled} enabled.`;
+      if (broken.length) {
+        const shown = broken.slice(0, 4).map((a) => a.name || a.id).join(', ');
+        addonSub += ` ${broken.length} reported an error at their last fetch (${shown}${broken.length > 4 ? ', others' : ''}).`;
+      } else {
+        addonSub += ' No addon reported an error at its last fetch.';
+      }
+      healthSec.append(sheetRow('Addons the hub serves', addonSub));
+      const gw = h.gateway && typeof h.gateway === 'object' ? h.gateway : null;
+      if (gw) {
+        const kind = gw.engineKind === 'external' ? 'An external engine' : 'The builtin engine';
+        const reach = gw.reachable ? 'is reachable' : 'is not reachable right now';
+        const prep = Number.isFinite(gw.prepared) ? ` ${gw.prepared} prepared streams held warm.` : '';
+        healthSec.append(sheetRow('Stream gateway', `${kind} in mode ${gw.mode || 'unknown'}, and it ${reach}.${prep}`));
+      }
+      const deb = h.debrid && typeof h.debrid === 'object' ? h.debrid : null;
+      if (deb && typeof deb.note === 'string' && deb.note) {
+        healthSec.append(sheetRow('Debrid accounts', deb.note));
+      }
+      const seg = h.caches && h.caches.segcache && typeof h.caches.segcache === 'object' ? h.caches.segcache : null;
+      if (seg) {
+        healthSec.append(
+          sheetRow(
+            'Cache water levels',
+            `The segment cache holds ${seg.diskMB} MB of ${seg.capMB} MB; the item store sits at ${seg.storeMB} of ${seg.storeCapMB} MB with ${seg.storeEntries} entries.`,
+          ),
+        );
+      }
+      const note = document.createElement('p');
+      note.className = 'sc-settings__note';
+      note.textContent = `Health document fetched at ${new Date().toLocaleTimeString()}.`;
+      healthSec.append(note);
+      const ctrlRow = document.createElement('div');
+      ctrlRow.className = 'sc-settings__row';
+      const refreshBtn = document.createElement('sc-button');
+      refreshBtn.setAttribute('label', 'Refresh health');
+      refreshBtn.setAttribute('variant', 'line');
+      refreshBtn.addEventListener('sc-press', () => {
+        paintHealth();
+      });
+      ctrlRow.append(refreshBtn);
+      healthSec.append(ctrlRow);
+    } finally {
+      healthBusy = false;
+    }
+  }
+
   /* r232: the hub guards its own mutations behind ITS Settings PIN - a server-
      side secret, separate from this device's household-lock gate. One honest
      row reports both facts (what the hub asks, what this device holds) and mints
@@ -708,6 +794,7 @@ export async function renderSettings(ctx) {
      replacing it here would silently unhook that. */
   function onHubStatusFlip() {
     paintHubSession();
+    paintHealth();
   }
   document.addEventListener('sc-hub-status', onHubStatusFlip);
   const prevScreenCleanup = root.__scCleanup;
@@ -716,6 +803,7 @@ export async function renderSettings(ctx) {
     document.removeEventListener('sc-hub-status', onHubStatusFlip);
   };
   paintHubSession();
+  paintHealth();
 
   /* ---- footer: sheet L485-488, the commit point for the whole draft ---- */
   const foot = document.createElement('div');

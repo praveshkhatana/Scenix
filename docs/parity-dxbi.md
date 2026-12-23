@@ -2325,3 +2325,23 @@ surface that makes this ecosystem shippable to outside developers.
 - Harness note kept honest: webshot takes the URL as argv[0]; a --url flag is not read and the run
   silently stays on the browser new-tab page. Two runs were lost to that silence before the fix.
 - Still open: the install-flip full loop needs the real .24 Settings PIN value (user item one).
+## r233 - the hub health document finally spends itself on honest rows
+- Settings About gains the Hub health section this parity round planned: software identity
+  (scenix-hub version, port, scheme, TLS), the addon census with last-fetch error counts and the
+  first four offending names, gateway engine kind/mode/reachability/prepared count, the debrid
+  note verbatim from the hub, and cache water levels (segment disk MB against cap, item store MB
+  against cap, entry count). Every number comes from /healthz; the shell owns no arithmetic here.
+- The section degrades honestly like everything else in this build: with no hub on the network one
+  row says so and paints no controls; a hub that answers without the document says exactly that.
+  A fetched-at timestamp sits above the Refresh health line button so staleness is visible, not
+  assumed. paintHealth rides the same sc-hub-status flip channel as the session row, so a late cold
+  hub probe repaints both instead of leaving stale copy.
+- Evidence: desk plate r233-hubhealth-desk after the comma-splice copy fix ("in mode auto, and it
+  is reachable"); eval JSON matched curl ground truth field for field (24 registered, 22 enabled,
+  18 errored starting Torrentio/FenixFlix/HdHub/DesiFlix; external engine reachable, 45 prepared;
+  debrid note verbatim; 2 of 2048 MB segment, 3754 of 4096 MB store, 60 entries). Phone 390x844
+  paints six rows with a 133px Refresh target; ?hub=off paints exactly one row and zero buttons.
+- NCI log for this slice: search route answered 403 shared_bearer_user_data_denied (the earlier
+  503 nci_timeout has mutated but the lane is still closed); fell back to targeted reads of
+  settings.js and a live healthz dump before writing any code.
+- Still open: the install-flip full loop needs the real .24 Settings PIN value (user item one).
