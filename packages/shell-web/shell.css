@@ -3298,6 +3298,22 @@ sc-card.sc-search__top .sc-card__now { background: var(--lime); color: var(--on-
 
 .sc-settings__nav { display: flex; flex-direction: column; gap: calc(16px * var(--s)); }
 
+/* r273: settings.js toggles the two data attributes whenever the phone row has
+   tabs behind an edge; the mask fades that edge so hidden tabs are felt instead
+   of discovered. A fitting row leaves both attributes false and stays unmasked. */
+.sc-settings__nav[data-fade-start='true']:not([data-fade-end='true']) {
+  -webkit-mask-image: linear-gradient(to right, transparent 0, #000 calc(28px * var(--s)));
+  mask-image: linear-gradient(to right, transparent 0, #000 calc(28px * var(--s)));
+}
+.sc-settings__nav[data-fade-end='true']:not([data-fade-start='true']) {
+  -webkit-mask-image: linear-gradient(to left, transparent 0, #000 calc(28px * var(--s)));
+  mask-image: linear-gradient(to left, transparent 0, #000 calc(28px * var(--s)));
+}
+.sc-settings__nav[data-fade-start='true'][data-fade-end='true'] {
+  -webkit-mask-image: linear-gradient(to right, transparent 0, #000 calc(28px * var(--s)), #000 calc(100% - 28px * var(--s)), transparent 100%);
+  mask-image: linear-gradient(to right, transparent 0, #000 calc(28px * var(--s)), #000 calc(100% - 28px * var(--s)), transparent 100%);
+}
+
 .sc-settings__stop {
   display: flex;
   align-items: center;

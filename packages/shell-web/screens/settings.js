@@ -874,6 +874,19 @@ export async function renderSettings(ctx) {
     stopBtns.push(b);
   }
 
+  /* r273: on phone widths this nav becomes a horizontal row and tabs can sit
+     off-screen with no cue at all. This screen owns the honest state - which
+     edges still hold content - and shell.css paints the fade from it. The
+     attributes stay false whenever the row fits, so desktop never sees them. */
+  const syncNavFade = () => {
+    const max = nav.scrollWidth - nav.clientWidth;
+    nav.dataset.fadeStart = String(max > 4 && nav.scrollLeft > 4);
+    nav.dataset.fadeEnd = String(max > 4 && nav.scrollLeft < max - 4);
+  };
+  nav.addEventListener('scroll', syncNavFade, { passive: true });
+  new ResizeObserver(syncNavFade).observe(nav);
+  syncNavFade();
+
   root.append(side, body);
   paintAll();
   show(STOPS[0].id);
