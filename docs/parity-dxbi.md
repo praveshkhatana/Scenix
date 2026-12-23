@@ -2645,3 +2645,22 @@ static strip whose width override had become redundant. Verified by computed sty
 sampling during a throttled nav - track colour and full width constant, core position
 moving between samples - plus plates two phases apart showing the line present and a
 post-resolve shot proving it clears once meta lands.
+
+## r244
+Two audits closed with pixels instead of assumptions.
+
+Large viewport first. At 1920x1080 the app scale settles at 1 and the browse wall
+lays five balanced columns with symmetric gutters; at the 2526px test width the
+scale clamps at its 1.2 ceiling so cards grow to 455px tracks while type keeps
+proportion. The column ladder tokens turned out not to be dead after all: the home
+rails consume them for per-view shelf density, while the browse wrap grid owns its
+auto-fill sizing from the card width token. Two surfaces, two owners, each stated
+where it lives - no silent third branch.
+
+Then the regression matrix: thirteen routes swept in single browser passes on both
+tiers, desktop 1440x900 and phone 390x844 touch, every route shot and reviewed on
+labelled contact sheets. All thirteen render deliberate on both form factors. On a
+fresh session with no profile picked, search and detail answer with the profile
+gate plus a toast that names the missing precondition outright, which is the honest
+diagnostic behaviour the shell promises rather than a defect. Nothing broke since
+the caption-floor, focus-atomic and stall-cue rounds; no source change was owed.
