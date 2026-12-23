@@ -2392,3 +2392,45 @@ and zero overlapping bands on both tiers. Desk utils stayed static full-width
 Noted for later, not fixed here: the desk seat line prints
 "mock,English" without the space after the comma - factline copy assembly, own
 slice when touched.
+## r235 - standalone detail crash: mock cast never matched the wire contract
+
+A route sweep of the handheld pane (gate, home after profile pick, addons,
+search, my list, detail) using a horizontal-overflow probe per route found one
+real defect and closed four suspicions.
+
+The defect: opening any title detail while no hub answers threw
+`Cannot read properties of undefined (reading 'split')` inside renderDetail
+and fell back to the generic error screen. The detail screen consumes one cast
+shape, `{name, character, profile}`, because hub-source.personList publishes
+exactly that for live addon payloads; hub-mode renders therefore worked. The
+mock source, which is also a wire boundary and the only answer in standalone
+mode, published bare strings from its cast pool, so `entry.name.split` met a
+string. Every standalone detail open - deep link or card tap - hit the error
+screen. Fix at the owning boundary: castFor now maps each pool pick onto the
+contract shape with an empty character and null profile, mirroring what
+personList guarantees for live payloads. Verified on three plates: hub mode
+phone, standalone phone and desktop all render four cast entries with
+initial discs and names, zero page errors (r235-detail-phone.png,
+r235-detail-phone-off.png, r235-detail-desk.png).
+
+Suspicions closed without a change, with evidence:
+
+- The profile gate ("Who's watching?") is the true owner of the bare hash;
+  earlier "home" probes had silently captured other frames because webshot
+  re-saves its `--out` file at exit and overwrites mid-run step shots. Route
+  probes now read the DOM identity of the rendered screen instead of trusting
+  the frame.
+- Home rails flag horizontal overflow by design: `.sc-rail__track` measures
+  `overflow-x:auto` with scrollWidth above clientWidth, and the document
+  scroller stays at viewport width. The addons hero watermark bleeding past
+  the right edge is likewise authored (`right:-24px`, opacity 0.16) and clipped
+  by the card.
+- The seat line suspected of printing "mock,English" was read character by
+  character from the live DOM: comma then space are present; the joined look
+  was a preview-downscale artifact.
+- Search and my list pass the overflow probe clean; my list shows its honest
+  empty state with the Discover Titles door.
+
+Standalone messaging stayed honest through the sweep: the profile-load toast
+names the shelf ("Showing only Aarav's shelf") and the my list copy states
+that saved titles live in this browser under one key.

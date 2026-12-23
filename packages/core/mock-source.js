@@ -88,9 +88,18 @@ function hashOf(text, mod) {
   return h;
 }
 
+/* r235: the detail screen consumes one cast shape - {name, character,
+   profile} - because hub-source.personList publishes exactly that for live
+   addon payloads. This source is a wire boundary too, so bare pool strings
+   were normalized here instead of leaving detail.js to guess: before this
+   fix every standalone detail open crashed on entry.name.split of a string. */
 function castFor(id) {
   const start = hashOf(id, CAST_POOL.length);
-  return [0, 1, 2, 3].map((i) => CAST_POOL[(start + i) % CAST_POOL.length]);
+  return [0, 1, 2, 3].map((i) => ({
+    name: CAST_POOL[(start + i) % CAST_POOL.length],
+    character: '',
+    profile: null,
+  }));
 }
 
 /* Every title carries two subtitle languages; the player offers Off plus
