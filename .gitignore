@@ -11,7 +11,7 @@ hub/data/
 # family profile names live in hub/profiles.json (gitignored); profiles.example.json is the template
 hub/profiles.json
 
-# working material and research trail — local only, not part of the public tree
+# working material and research trail - local only, not part of the public tree
 shots/
 refs/
 qa/
@@ -32,3 +32,18 @@ design-system/.captures/
 .proof/
 .tmp-errprofile/
 .ws-profile/
+.ui-shots/
+
+# r271 owner ruling: the repo keeps code and logic only - screenshots, the
+# parity ledger and every discussion doc stay local. This file is the single
+# owner of ignore rules; .git/info/exclude defers to it.
+/webshot.png
+/*.png
+/tmp-*
+/scripts/r[0-9]*
+/scripts/tmp-*
+docs/
+tmp/
+.impeccable/
+# runtime-generated proof audio (gen-marker.steps and marker.webm stay tracked)
+scripts/proof-media/*.wav
