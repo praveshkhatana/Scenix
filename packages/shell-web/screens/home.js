@@ -517,7 +517,13 @@ export async function renderHome(ctx) {
       `${watched} of your watched plus ${pad.length} recent adds stand in - ` +
       'the chart fills as you watch.';
   }
+  /* r250: the reco grid below already states the law - empty data means no
+     section at all rather than an empty frame - but the rail loop ignored it,
+     so a fresh profile (no history anywhere) got a Continue watching head
+     promising rows over bare space. The shelf list obeys the same law now:
+     a rail with nothing on it is not drawn, on any tier or source. */
   for (const rail of catalog.rails) {
+    if (!Array.isArray(rail.items) || !rail.items.length) continue;
     const railEl = document.createElement('sc-rail');
     railEl.id = `sc-rail-${rail.key}`;
     railEl.heading = rail.title;

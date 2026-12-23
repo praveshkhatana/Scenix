@@ -2754,3 +2754,10 @@ clocks at 00:10, the seek thumb at the end, the seat line and the util row on
 their own rows with no overlap. Keeper: r249-phone-parked.png.
 
 Ports 9656-9661 consumed; next free 9662.
+
+## r250 - an empty shelf does not draw its frame on any tier
+- Probe: standalone `?hub=off` cold path on dev-hub statics (:8901), fresh browser profile each run, ports 9662-9668 consumed: gate -> Add Profile -> Create "Meera" -> Manage -> Home tab -> Who's watching? -> pick tile -> Home.
+- Find: a fresh profile (no progress anywhere) got a "Continue watching" head plus its note floating over ~88px of bare space before Trending now. Owner map: mock-source.js L738 answers continue ids from PROFILE_PROGRESS[profileId] (fresh = {} => items []), while hub rows/continue.js L21 already returns [] when history is empty. So both sources agreed there is nothing to show; only the shell rail loop still drew the frame. The reco grid two screens below had stated the law in its own comment ("empty data means no section at all rather than an empty frame") and the rail loop never obeyed it.
+- Fix (packages/shell-web/screens/home.js, rail build loop): one guard - a rail whose items are missing or empty is not appended, comment names the reco-grid law as the owner of this rule. Root-level: the renderer stops promising rows it cannot fill; neither source needed a change because both already told the truth.
+- Proof: post-fix solo dump walks hero -> source line -> "Trending now" with the Continue head gone; [data-id] card count unchanged at 26 (the empty rail contributed none). Regression: seeded Aarav, who carries three progress keys, still renders #sc-rail-continue with 3 land cards (port 9668 probe, body shows the Continue watching head). node --check passed on home.js.
+- Plate: r250-solo-home.png - fixed solo home at 1440px: billboard, honest source line, Trending shelf directly beneath, no dead band.
