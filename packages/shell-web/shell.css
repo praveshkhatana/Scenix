@@ -611,11 +611,11 @@ sc-rail[data-layout='grid'] { display: none; }
    link before a profile exists. Retire it while the gate owns the screen. */
 body:has(.sc-gate) .sc-nav { display: none; }
 
-/* Sheet screen 03 gives the detail route its own side rail instead of the top
-   bar: retire the nav here too, or two navigation systems would print over
-   one another. The rail owns home/browse/my-list/search/settings on this
-   route; browser back still works, the glass back button retired with it. */
-body:has(.sc-detail) .sc-nav { display: none; }
+/* r297 owner ruling: body:has(.sc-detail) .sc-nav display:none lived here
+   while sheet 03 drew a left rail on this route instead. With buildRail dead
+   the split is gone - ONE chrome everywhere means the top bar survives detail
+   like every other screen. Gate (pre-profile) and player (full-bleed video)
+   still retire it deliberately; those are separate rulings, untouched. */
 
 .sc-gate {
   /* No nav above means no chrome offset; the gate fills the viewport so its
@@ -655,12 +655,9 @@ body:has(.sc-detail) .sc-nav { display: none; }
 /* Sheet screen 02: the home billboard runs full-bleed under the fixed nav -
    the bar's two-stop fade is all that sits between art and viewport edge. */
 .sc-screen:has(.sc-billboard) { padding-top: 0; }
-/* Same trick on the detail route: with the nav gone the hero band starts at
-   the viewport edge, exactly where sheet 03 puts its art. motion.js hangs the
-   .sc-screen class on the route root itself, so the self-match half of this
-   selector is the one that fires; the :has half covers any future wrapper. */
-.sc-screen.sc-detail,
-.sc-screen:has(.sc-detail) { padding-top: 0; }
+/* r297: the detail route's padding-top zero died with its hidden nav. The
+   hero now clears the top bar exactly like every ordinary screen does; the
+   full-bleed exception stays unique to the home billboard above. */
 
 .sc-gate__head {
   /* Sheet L125: mb-16 = 64 between question and shelf; the column is centered
@@ -797,67 +794,12 @@ body:has(.sc-detail) .sc-nav { display: none; }
 .sc-detail__page {
   flex: 1;
   min-width: 0;
-  /* r220: the rail leaves the flow (fixed), so the page column re-buys the
-     gutter the aside used to occupy. */
-  margin-left: calc(80px * var(--s));
 }
 
-/* Sheet 03 lines 267-281: w-20 rail, border-right white/5, icons at white/40
-   with the brand tile on top and the gear pinned to the floor. Fixed to the
-   viewport so navigation never scrolls away while the page does (r220 root
-   fix - sticky detached on short pages). No active state: detail is not a
-   nav destination, so highlighting any stop would invent a hierarchy the
-   sheet does not draw. */
-.sc-drail {
-  width: calc(80px * var(--s));
-  border-right: 1px solid rgba(255, 255, 255, .05);
-  background: rgba(11, 11, 13, .9);
-  /* r220 root fix: sticky could not survive short pages - once the scroll
-     passed (container height minus 100svh) the stick hit the container floor
-     and rode upward out of the viewport, detaching the nav mid-scroll. A
-     fixed rail owns the same contract with no geometry games: it simply
-     cannot leave. The detail root's negative gutter already puts x=0 flush
-     with the viewport edge, so left:0 lands where the sheet draws it. */
-  position: fixed;
-  left: 0;
-  top: 0;
-  bottom: 0;
-  z-index: 20;
-}
-
-.sc-drail__stick {
-  height: 100%;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: calc(32px * var(--s));
-  padding-block: calc(32px * var(--s));
-}
-
-/* r264: the rail leads with the bare mark, same owner as every other header. */
-.sc-drail__brand {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  margin-bottom: calc(16px * var(--s));
-  color: var(--ink);
-}
-.sc-drail__brand sc-brand { --brand-size: calc(26px * var(--s)); }
-
-.sc-drail__link {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  color: rgba(255, 255, 255, .4);
-  transition: color 0.2s;
-}
-
-.sc-drail__link:hover,
-.sc-drail__link:focus-visible {
-  color: #fff;
-}
-
-.sc-drail__gear { margin-top: auto; }
+/* r297 tombstone: .sc-drail (the fixed left rail of sheet 03) lived here
+   until the owner ruling retired per-screen nav splits - the shell top bar
+   owns navigation on every route now, detail included. Do not resurrect the
+   rail without a ruling at the same level that says why. */
 
 .sc-detail__stage {
   position: relative;
@@ -1454,16 +1396,10 @@ body:has(.sc-detail) .sc-nav { display: none; }
 
 /* Phone insurance until the mobile-frames round does the real pass: the hero
    shortens, the body grid folds to one column and the action row wraps under
-   the title. The rail no longer lies down here - see the hide rule below. */
+   the title. Chrome is already uniform post-r297 (top bar everywhere), so no
+   rail-hiding rules remain in this block. */
 @media (max-width: 700px) {
   .sc-detail { flex-direction: column; }
-  /* r227: on phones the bottom tab bar is the one primary nav - every other
-     screen shows it alone. The desktop rail lying flat used to stack a second
-     strip of stops above the hero, gear included though the tab bar already
-     owns Settings. Hiding it keeps phone chrome one layer everywhere; Browse
-     stays reachable from home exactly as it is from every other screen. */
-  .sc-drail { display: none; }
-  .sc-detail__page { margin-left: 0; }
   .sc-detail__stage { height: calc(340px * var(--s)); }
   .sc-detail__herorow { flex-direction: column; align-items: flex-start; }
   .sc-detail__title { font-size: calc(32px * var(--s)); }

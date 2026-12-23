@@ -1,9 +1,12 @@
 /* ==========================================================================
    packages/shell-web/screens/detail.js - composition only.
 
-   r166 rebase on ecosystem-sheet screen 03 (detail): the top bar retires on
-   this route and a fixed side rail owns navigation (brand tile, home, browse,
-   my list, sources, gear pinned low). The hero is one 450-unit art band with
+   r166 rebased this route on ecosystem-sheet screen 03, which drew a left
+   side rail instead of the top bar. Owner ruling r297 retires that split:
+   ONE chrome everywhere - the shell's top bar survives here like on every
+   other screen, and buildRail/.sc-drail die with it. Consistency outranks
+   sheet furniture when the two disagree about who owns navigation.
+   The hero is one 450-unit art band with
    a single to-top veil and a bottom row - title plus fact line left, action
    pills right. Below it a three-column-body grid: synopsis, cast faces and
    the similar shelf down the wide column; a glass info panel and the streams
@@ -89,56 +92,6 @@ function notFoundHub(ctx, id) {
   return el;
 }
 
-/* Sheet 03 lines 265-283: the left rail is the whole navigation on this
-   route. Brand tile on top, four stops down the column, the gear pinned to
-   the floor with margin-top auto. Sticky inside its column so the rail never
-   scrolls away while the page does. */
-const RAIL_STOPS = [
-  { glyph: 'home', hash: '#/home', label: 'Home' },
-  { glyph: 'browse', hash: '#/browse', label: 'Browse' },
-  { glyph: 'star', hash: '#/mylist', label: 'My list' },
-  { glyph: 'search', hash: '#/search', label: 'Search' },
-];
-
-function buildRail(ctx) {
-  const aside = document.createElement('aside');
-  aside.className = 'sc-drail';
-  const stick = document.createElement('div');
-  stick.className = 'sc-drail__stick';
-
-  const brand = document.createElement('a');
-  brand.className = 'sc-drail__brand';
-  brand.href = '#/home';
-  brand.setAttribute('aria-label', 'Scenix home');
-  /* r264: one mark everywhere - the rail leads with <sc-brand>, not a play
-     glyph parked in a gradient tile. */
-  brand.append(document.createElement('sc-brand'));
-  stick.append(brand);
-
-  for (const stop of RAIL_STOPS) {
-    const link = document.createElement('a');
-    link.className = 'sc-drail__link';
-    link.href = stop.hash;
-    link.setAttribute('aria-label', stop.label);
-    link.title = stop.label;
-    link.append(icon(stop.glyph, 22));
-    stick.append(link);
-  }
-
-  const gear = document.createElement('a');
-  gear.className = 'sc-drail__link sc-drail__gear';
-  gear.href = '#/settings';
-  gear.setAttribute('aria-label', 'Settings');
-  gear.title = 'Settings';
-  gear.append(icon('gear', 22));
-  stick.append(gear);
-
-  aside.append(stick);
-  /* The rail carries no active state on purpose: detail is not a nav
-     destination, so highlighting any stop here would invent a hierarchy the
-     sheet does not draw. */
-  return aside;
-}
 
 export async function renderDetail(ctx, params) {
   const id = params && params.id;
@@ -254,7 +207,6 @@ async function buildSheet(ctx, id, a) {
 
   const root = document.createElement('div');
   root.className = 'sc-detail';
-  root.append(buildRail(ctx));
 
   const page = document.createElement('div');
   page.className = 'sc-detail__page';
