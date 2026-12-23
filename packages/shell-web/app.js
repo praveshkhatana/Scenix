@@ -14,7 +14,7 @@ import { createHubSource } from './hub-source.js';
 import * as motion from './motion.js';
 import lock from './household-lock.js';
 import { initHoverPreview } from './hover-preview.js';
-import { installFocus, pushToast, focused, ringTo } from '../design-kit/index.js';
+import { installFocus, pushToast, focused, ringTo, brandSvgMarkup } from '../design-kit/index.js';
 import { renderHome } from './screens/home.js';
 import { renderSearch } from './screens/search.js';
 import { renderDetail } from './screens/detail.js';
@@ -156,18 +156,15 @@ function buildNav(ctx) {
   const nav = document.createElement('header');
   nav.className = 'sc-nav';
 
-  /* Sheet screen 02 line 172: the bar brand is a single gradient tile with a
-     play glyph - w-8 h-8 rounded-lg stremio-gradient - and nothing else. The
-     SCENIX wordmark retires from the bar in r165; the gate keeps its own
-     lockup, so the word still lives in exactly one place on any screen. */
+  /* r264: the bar brand is the product mark itself - <sc-brand>, the same
+     element every screen header carries. The old gradient tile with a play
+     glyph was a second logo competing with the real one. Wordmark ruling
+     unchanged: the gate owns the letterspaced word, the bar never carries one. */
   const brand = document.createElement('button');
   brand.type = 'button';
   brand.className = 'sc-nav__brand';
   brand.setAttribute('aria-label', 'Scenix home');
-  const tileMark = document.createElement('span');
-  tileMark.className = 'sc-nav__mark';
-  tileMark.append(icon('play'));
-  brand.append(tileMark);
+  brand.append(document.createElement('sc-brand'));
   brand.addEventListener('click', () => ctx.navigate('#/home'));
 
   /* Wave 17 (Netflix layout): the links are plain text buttons in a row,
@@ -362,10 +359,33 @@ function errorScreen(err) {
   return el;
 }
 
+/* r264: tab icon and splash mark are painted from the one mark geometry in
+   brand-mark.js at boot - no asset file ever carries a second copy of the
+   paths. The favicon fill reads --brand off the live root so the icon tracks
+   whichever theme pack is active. */
+function emitBrandChrome() {
+  const brandHex = (getComputedStyle(document.documentElement)
+    .getPropertyValue('--brand') || '').trim() || '#7b5bf5';
+  const link = document.createElement('link');
+  link.rel = 'icon';
+  link.type = 'image/svg+xml';
+  link.href = 'data:image/svg+xml;utf8,' + encodeURIComponent(brandSvgMarkup(brandHex));
+  document.head.append(link);
+  const splash = document.getElementById('sc-boot');
+  if (splash && !splash.querySelector('.sc-boot__mark')) {
+    const holder = document.createElement('span');
+    holder.className = 'sc-boot__mark';
+    holder.setAttribute('aria-hidden', 'true');
+    holder.innerHTML = brandSvgMarkup('currentColor');
+    splash.prepend(holder);
+  }
+}
+
 /* ---- boot ---- */
 async function boot() {
   motion.initMotion();
   installFocus();
+  emitBrandChrome();
 
   const registry = createRegistry();
   const source = createMockSource();

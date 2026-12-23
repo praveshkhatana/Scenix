@@ -161,8 +161,8 @@
      lines 163-290); the owning rule cites the sheet line in its comment. */
   --cluster-gap: calc(32px * var(--s));    /* gap-8, right cluster */
   --icon-xl: calc(30px * var(--s));        /* text-3xl, bare nav icons */
-  --tile-nav: calc(32px * var(--s));       /* w-8, brand tile */
-  --r-tile: calc(8px * var(--s));          /* rounded-lg */
+  /* r264: --tile-nav / --r-tile retired - the nav brand tile is gone, the bar
+     carries <sc-brand> bare, so nothing scales those two numbers anymore. */
   --avatar-nav: calc(40px * var(--s));     /* w-10, profile avatar */
   /* r192: the flat indigo avatar fill is gone - profile and cast discs paint
      themselves with var(--grad-brand), the reference sheet's own circle fill. */

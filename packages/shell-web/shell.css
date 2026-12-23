@@ -42,20 +42,10 @@
   font-family: inherit;
 }
 
-/* Sheet screen 02 line 172: the bar brand is a single gradient tile with a
-   play glyph (w-8 h-8 rounded-lg stremio-gradient). The SCENIX wordmark left
-   the bar in r165; the gate keeps its own lockup, so the word still lives in
-   exactly one place per screen. */
-.sc-nav__mark {
-  width: var(--tile-nav);
-  height: var(--tile-nav);
-  border-radius: var(--r-tile);
-  background: var(--grad-brand);
-  color: #ffffff;
-  display: grid;
-  place-items: center;
-}
-.sc-nav__mark svg { width: calc(18px * var(--s)); height: calc(18px * var(--s)); }
+/* r264: the bar brand is the product mark itself - <sc-brand>, sized at bar
+   scale, in ink like the rest of the chrome. The gradient play-tile it
+   replaces was a second logo competing with the real one. */
+.sc-nav__brand sc-brand { --brand-size: calc(26px * var(--s)); color: var(--ink); }
 /* The gate lockup keeps the letterspaced word; the bar no longer carries one. */
 .sc-nav__word {
   font-size: var(--t-brand);
@@ -146,7 +136,9 @@
   cursor: pointer;
 }
 .sc-nav__chip[hidden] { display: none; }
-.sc-nav__chip:hover .sc-nav__chip-avatar { outline: 2px solid rgba(255, 255, 255, .5); }
+/* r264: hover payoff stays on the disc but stops boxing it - a circular halo
+   follows the avatar radius, where the old 2px outline drew a square cage. */
+.sc-nav__chip:hover .sc-nav__chip-avatar { box-shadow: 0 0 0 2px rgba(255, 255, 255, .35); }
 .sc-nav__chip-avatar {
   width: var(--avatar-nav);
   height: var(--avatar-nav);
@@ -816,17 +808,15 @@ body:has(.sc-detail) .sc-nav { display: none; }
   padding-block: calc(32px * var(--s));
 }
 
+/* r264: the rail leads with the bare mark, same owner as every other header. */
 .sc-drail__brand {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: calc(40px * var(--s));
-  height: calc(40px * var(--s));
   margin-bottom: calc(16px * var(--s));
-  border-radius: calc(8px * var(--s));
-  background: var(--grad-brand);
-  color: #fff;
+  color: var(--ink);
 }
+.sc-drail__brand sc-brand { --brand-size: calc(26px * var(--s)); }
 
 .sc-drail__link {
   display: inline-flex;
@@ -1374,11 +1364,8 @@ body:has(.sc-detail) .sc-nav { display: none; }
   transform: translateY(calc(-2px * var(--s)));
 }
 
-.sc-detail__eptile:focus-visible {
-  outline: 2px solid rgba(255, 255, 255, .5);
-  outline-offset: 3px;
-  border-radius: calc(12px * var(--s));
-}
+/* r264: episode focus is the ring's job; the second white rectangle offset
+   outside the tile doubled every focused frame on this screen. */
 
 .sc-detail__epart {
   position: relative;
@@ -2953,7 +2940,9 @@ body:has(.sc-detail) .sc-nav { display: none; }
   .sc-card__meta { display: none; }
   /* The sheet's hero carries no carousel affordance on handheld. */
   .sc-bill__dots { display: none; }
-  .sc-nav__brand { background: var(--grad-brand); }
+  /* r264: retired the sheet-05 gradient tile behind the brand - with <sc-brand>
+     now owning the mark everywhere, a boxed logo on handheld read as the last
+     stray bounding box. The mark rides bare at every width. */
 
   /* Sheet 05 L521: portrait 10/14 slab inset by px-6 py-4, copy stack sitting
      bottom-8 left-8 right-8 INSIDE the art over a from-black/80 bottom veil. */
@@ -4096,6 +4085,7 @@ sc-rail:focus-within { --sc-row-hot: 1; }
   align-items: center;
   gap: calc(12px * var(--s));
 }
+.sc-addons__title-row sc-brand,
 .sc-browse__title-row sc-brand,
 .sc-cats__title-row sc-brand,
 .sc-channels__title-row sc-brand,
@@ -4801,6 +4791,14 @@ sc-rail:focus-within { --sc-row-hot: 1; }
   gap: calc(14px * var(--s));
   background: var(--bg);
 }
+/* r264: the splash leads with the mark, serialized from brand-mark.js at
+   boot; color rides the token stack like every other surface. */
+.sc-boot__mark {
+  inline-size: calc(44px * var(--s));
+  block-size: calc(44px * var(--s));
+  color: var(--ink1);
+}
+.sc-boot__mark svg { display: block; inline-size: 100%; block-size: 100%; }
 .sc-boot__word {
   font-weight: 800;
   letter-spacing: 0.32em;
@@ -4898,7 +4896,7 @@ sc-rail:focus-within { --sc-row-hot: 1; }
   color: rgba(255, 255, 255, 0.35);
 }
 .sc-addons__search:focus-visible {
-  outline: 2px solid #7b5bf5;
+  outline: 2px solid var(--brand);
   outline-offset: 2px;
 }
 
@@ -4944,7 +4942,7 @@ sc-rail:focus-within { --sc-row-hot: 1; }
   color: rgba(255, 255, 255, 0.35);
 }
 .sc-addons__direct-input:focus-visible {
-  outline: 2px solid #7b5bf5;
+  outline: 2px solid var(--brand);
   outline-offset: 2px;
 }
 .sc-addons__direct-list {
@@ -5144,10 +5142,8 @@ sc-rail:focus-within { --sc-row-hot: 1; }
   cursor: pointer;
   transition: border-color 0.18s ease, transform 0.18s ease, box-shadow 0.18s ease;
 }
-.sc-addon-card:focus-visible {
-  outline: 2px solid #7b5bf5;
-  outline-offset: 2px;
-}
+/* r264: addon-card focus is the ring's job; the screen used to draw a second
+   purple rectangle offset outside the card border on top of it. */
 .sc-addon-card__top {
   display: flex;
   justify-content: space-between;

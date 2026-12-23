@@ -42,3 +42,13 @@ export class ScBrand extends HTMLElement {
 if (!customElements.get('sc-brand')) customElements.define('sc-brand', ScBrand);
 
 export default ScBrand;
+
+/* r264: the same geometry as a standalone SVG string - the favicon link and
+   the boot splash mark are serialized from here at runtime, so no asset file
+   ever carries a second copy of these paths. Fill is caller-chosen; the
+   component itself stays currentColor-driven. */
+export function brandSvgMarkup(fill = 'currentColor') {
+  const paths = MARK_PATHS.map((d) => `<path d="${d}" fill="${fill}"/>`).join('');
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">` +
+    `<g transform="translate(8.5 8.5)">${paths}</g></svg>`;
+}

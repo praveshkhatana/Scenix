@@ -110,7 +110,9 @@ function buildRail(ctx) {
   brand.className = 'sc-drail__brand';
   brand.href = '#/home';
   brand.setAttribute('aria-label', 'Scenix home');
-  brand.append(icon('play', 18));
+  /* r264: one mark everywhere - the rail leads with <sc-brand>, not a play
+     glyph parked in a gradient tile. */
+  brand.append(document.createElement('sc-brand'));
   stick.append(brand);
 
   for (const stop of RAIL_STOPS) {

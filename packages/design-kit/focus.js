@@ -43,9 +43,23 @@ function rectOf(el) {
   return { x: Math.round(r.left), y: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height) };
 }
 
+/* r264: a computed radius of empty or 0 means the surface has no shape of its
+   own; drawing that verbatim turns every focus into a square bounding cage.
+   The shared card radius is the house fallback so the ring always reads
+   shaped, never boxy. */
 function ringRadius(el) {
-  const cs = getComputedStyle(el);
-  return cs.borderRadius || '0px';
+  const br = getComputedStyle(el).borderRadius;
+  if (!br || br === 'auto' || br === '0px') return 'var(--r-card, 12px)';
+  return br;
+}
+
+/* r264: composite controls must not be caged whole - a gate button wraps tile
+   plus label, and boxing the pair reads as a bounding rectangle. A screen
+   marks its visual face with [data-ring-anchor]; geometry stays here, screens
+   only declare which child is the face. */
+function ringAnchor(el) {
+  if (typeof el.querySelector !== 'function') return el;
+  return el.querySelector('[data-ring-anchor]') || el;
 }
 
 /** Move the ring onto an element. Pass null to hide it. */
@@ -56,13 +70,14 @@ export function ringTo(el) {
     current = null;
     return;
   }
-  const rect = rectOf(el);
+  const face = ringAnchor(el);
+  const rect = rectOf(face);
   const pad = Math.max(2, Math.round(rect.w * 0.012));
   r.style.left = `${rect.x - pad}px`;
   r.style.top = `${rect.y - pad}px`;
   r.style.width = `${rect.w + pad * 2}px`;
   r.style.height = `${rect.h + pad * 2}px`;
-  r.style.borderRadius = ringRadius(el);
+  r.style.borderRadius = ringRadius(face);
   r.dataset.on = '1';
   current = el;
 }

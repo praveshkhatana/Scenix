@@ -331,6 +331,9 @@ function gate(ctx, profiles) {
     const tile = document.createElement('span');
     tile.className = 'sc-gate__tile';
     tile.style.background = p.swatch;
+    /* r264: focus.js resolves [data-ring-anchor] when present, so the ring
+       hugs this swatch instead of caging the whole tile-plus-label button. */
+    tile.dataset.ringAnchor = '1';
     /* Sheet L144-148: the kids tile carries a smiley glyph, not a letter. */
     if (p.kids) {
       tile.append(icon('smiley', 96));
@@ -359,6 +362,7 @@ function gate(ctx, profiles) {
   add.className = 'sc-gate__btn sc-gate__btn--add';
   const addTile = document.createElement('span');
   addTile.className = 'sc-gate__tile sc-gate__tile--add';
+  addTile.dataset.ringAnchor = '1';
   addTile.append(icon('plus', 48));
   const addName = document.createElement('span');
   addName.className = 'sc-gate__name';
