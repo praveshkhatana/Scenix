@@ -74,13 +74,18 @@ function savePrefs(prefs) {
 /* ---- scale: the one place that turns the viewport into --s ----
    Ported from p81 hub/web/theme.js computeScale. Phone tier (<=760px)
    clamps 0.72..1 against a 700px reference; desktop fits 1920x1080 and
-   clamps 0.5..1.2. Packs never touch this. */
+   clamps 0.72..1.2. Both tiers share one readability floor: the smallest
+   component type in the sheets is 11px * --s, so 0.72 keeps labels above
+   8px; the old 0.5 floor let windowed desktops (a 866px-wide window measured
+   --s 0.5) render 5px chips on 93px episode tiles - miniature, not designed.
+   r251 raised the desktop floor to the phone tier's own number. Packs never
+   touch this. */
 function computeScale() {
   const w = window.innerWidth;
   const h = window.innerHeight;
   if (w <= 760) return Math.min(1, Math.max(0.72, w / 700));
   const fit = Math.min(w / 1920, h / 1080);
-  return Math.min(1.2, Math.max(0.5, fit));
+  return Math.min(1.2, Math.max(0.72, fit));
 }
 
 function applyScale() {
