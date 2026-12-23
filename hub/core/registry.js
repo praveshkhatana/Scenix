@@ -84,6 +84,10 @@ function scanKind(kind, dir, failures) {
   for (const name of names) {
     const file = path.join(dir, name);
     let mod;
+    // Plugin files are required synchronously at boot, so any blocking work inside one delays the
+    // moment the hub can open its port and answer a liveness ping. Time each require and name the
+    // slow ones instead of leaving an anonymous silence in the boot log.
+    const t0 = process.hrtime.bigint();
     try {
       mod = require(file);
     } catch (e) {
@@ -91,6 +95,8 @@ function scanKind(kind, dir, failures) {
       log('PLUGIN LOAD FAIL', kind, name, e.message);
       continue;
     }
+    const loadMs = Number(process.hrtime.bigint() - t0) / 1e6;
+    if (loadMs >= 250) log('PLUGIN LOAD SLOW', kind, name, Math.round(loadMs) + 'ms');
     const problem = mod && typeof mod === 'object' ? VALIDATORS[kind](mod, name) : 'module.exports must be an object';
     if (problem) {
       failures.push({ kind, file: name, error: problem });
