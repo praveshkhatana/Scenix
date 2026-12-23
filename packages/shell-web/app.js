@@ -13,6 +13,8 @@ import { createHubPort } from './hub-port.js';
 import { createHubSource } from './hub-source.js';
 import * as motion from './motion.js';
 import { createBootCurtain } from './boot-curtain.js';
+import { createStarterArranger } from './starter-addons.js';
+import { readDirect, saveDirect, probeManifest } from './addon-direct.js';
 import lock from './household-lock.js';
 import { initHoverPreview } from './hover-preview.js';
 import { installFocus, pushToast, focused, ringTo, brandSvgMarkup } from '../design-kit/index.js';
@@ -737,6 +739,39 @@ const root = document.getElementById('sc-root');
     localStorage.removeItem('scenix.profile');
   }
 
+  /* r281: the starter doors arrange themselves once, in parallel with the
+     first paint. dx.bi's laws live in starter-addons.js (pure plan/arrange,
+     handled memory, SETUP marker, busy guard); this block only supplies the
+     environment facts and says the result out loud when something changed.
+     A toast raised before the curtain retires queues behind the plate like
+     every other offer; probes that refuse stay unhandled and retry next
+     start, so offline today never means dropped forever. */
+  const starterArranger = createStarterArranger({
+    enabled: () => ctx.prefs.communityAddons !== false,
+    readDoors: readDirect,
+    saveDoors: saveDirect,
+    probe: probeManifest,
+    storage: {
+      get: (k) => { try { return localStorage.getItem(k); } catch { return null; } },
+      set: (k, v) => { try { localStorage.setItem(k, v); } catch { /* private mode: session-only */ } },
+    },
+    now: () => Date.now(),
+    /* r281 measured: paintDirect reads storage only at render time, so a save
+       landing behind an open addons screen painted zero rows until the next
+       visit. Repaint the shelf once the arrangement leaves storage settled -
+       only when that shelf is the one on screen. */
+    onChange: () => { if (location.hash.indexOf('#/addons') === 0) renderRoute(); },
+  });
+  starterArranger.arrangeOnce().then((res) => {
+    noteBoot(`starter:${res.outcome}`, { added: res.added.length, failed: res.failed.length });
+    if (res.changed && res.added.length) {
+      const names = res.added.map((a) => a.name).join(', ');
+      ctx.toast('Starter add-ons arranged', `${names} wired on this device - the Add-ons shelf lists them.`, 'match');
+    }
+  }).catch((err) => {
+    noteBoot('starter:error', { msg: String((err && err.message) || err) });
+  });
+
   await renderRoute();
 
   /* r179 law kept, r280 extended: the parse-time splash closes once the first
@@ -747,7 +782,7 @@ const root = document.getElementById('sc-root');
   /* Proof-eval handle: webshot eval steps reach the container and the motion
      module through this one object; the r280 bootLog rides inside it so the
      window still carries exactly one surface we expose. */
-  window.__scenix = { ctx, motion, registry, theme, hub, addon, lock, bootLog };
+  window.__scenix = { ctx, motion, registry, theme, hub, addon, lock, bootLog, starterArranger };
 }
 
 boot();

@@ -32,14 +32,52 @@
  * activation in keyboard proofs uses Space while links and cards use Enter.
  */
 import { spawn } from 'node:child_process';
-import { writeFileSync, existsSync, readFileSync, mkdtempSync } from 'node:fs';
+import { writeFileSync, existsSync, readFileSync, mkdtempSync, rmSync, readdirSync, statSync } from 'node:fs';
+import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+
+// Startup sweep: the per-run cleanup below cannot run when the agent cancels or the runner is killed,
+// so orphans would pile up forever (measured 2026-12-23: 826 dirs / ~32GB in two days filled C:).
+// Every new run first removes sibling profiles untouched for over 6h - a live run finishes in minutes,
+// so nothing in flight can be caught. Only the webshot-profile- prefix under tmpdir is ever touched.
+{
+  const PRUNE_AFTER_MS = 6 * 60 * 60 * 1000;
+  try {
+    const now = Date.now();
+    for (const name of readdirSync(tmpdir())) {
+      if (!name.startsWith('webshot-profile-')) continue;
+      try {
+        const dir = join(tmpdir(), name);
+        const st = statSync(dir);
+        // Finished-run marker: a profile whose run exited cleanly deletes itself best-effort below; if
+        // lingering browser handles blocked that delete, the marker lets a later sweep reap it after a
+        // 2-minute grace period, when those handles are gone for sure.
+        let done = false;
+        try { done = now - statSync(join(dir, '.webshot-done')).mtimeMs > 2 * 60 * 1000; } catch { /* no marker */ }
+        const born = st.birthtimeMs || st.mtimeMs;
+        if (done || now - born > PRUNE_AFTER_MS) rmSync(dir, { recursive: true, force: true });
+      } catch { /* vanished or locked mid-sweep: housekeeping never fails the shot */ }
+    }
+  } catch { /* unreadable tmpdir: proceed without sweeping */ }
+}
 
 // Fresh profile per run: a force-killed browser leaves Singleton* locks in a shared profile dir and the
 // next launch never becomes debuggable ("no debuggable page appeared"). mkdtemp keeps every run isolated,
 // and localStorage never leaks a profile pick from one run into the next.
+const OWN_PROFILE = !process.env.WEBSHOT_PROFILE;
 const PROFILE = process.env.WEBSHOT_PROFILE || mkdtempSync(join(tmpdir(), 'webshot-profile-'));
+
+// Per-run cleanup: the isolation above costs a full browser profile per shot unless the directory dies
+// with the run. Registered on exit so the failure paths (target() timeout, uncaught step errors) clean up
+// too; WEBSHOT_KEEP_PROFILE=1 keeps the directory for debugging a weird run. A runner killed hard still
+// skips this - that residue is what the startup sweep above absorbs.
+// The actual delete needs the spawned browser (defined further down), so the graceful path lives at the
+// bottom of this file. Registered here instead: any failure path (target() timeout, thrown step) still
+// reaches process exit, where writing the marker is safe, and the next run's sweep reaps the directory.
+if (OWN_PROFILE && process.env.WEBSHOT_KEEP_PROFILE !== '1') {
+  process.on('exit', () => { try { writeFileSync(join(PROFILE, '.webshot-done'), ''); } catch { /* best effort */ } });
+}
 
 // Forward slashes throughout: Windows resolves them everywhere, and a string literal cannot lose a
 // separator to an invalid escape sequence on the way here.
@@ -76,7 +114,23 @@ const steps = argv.filter((_, i) => i > 0 && argv[i - 1] === '--step').filter(Bo
     }
   }
 }
-const PORT = Number(opt('port', 9223));
+/* r281: a fixed debug port makes an orphan fatal. Measured tonight: a headless browser
+   left alive by an interrupted run kept port 9223 for hours, and every later launch
+   silently attached to the orphan's stale page and profile - old modules, old localStorage,
+   hours-old performance clock - while the fresh spawn died on the port clash unseen. An
+   ephemeral free port chosen per launch means a new run can never land on a stranger's
+   browser; --port stays available for deliberate reuse of a known instance. */
+function findFreePort() {
+  return new Promise((resolve, reject) => {
+    const srv = createServer();
+    srv.once('error', reject);
+    srv.listen(0, '127.0.0.1', () => {
+      const p = srv.address().port;
+      srv.close(() => resolve(p));
+    });
+  });
+}
+const PORT = Number(opt('port', 0)) || (await findFreePort());
 const TOUCH = argv.includes('--touch');
 
 const child = spawn(browser, [
@@ -95,6 +149,11 @@ const child = spawn(browser, [
   '--no-first-run', '--no-default-browser-check', '--user-data-dir=' + PROFILE,
   url,
 ], { stdio: 'ignore' });
+
+/* Best-effort reaping on abnormal exit: the graceful path below covers completed runs;
+   an interrupted run (thrown step, hard kill mid-loop) would otherwise leave the browser
+   holding its profile directory and debug port until the startup sweep reaps it. */
+process.on('exit', () => { try { child.kill(); } catch { /* already dead */ } });
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -336,5 +395,15 @@ const fin = await send('Page.captureScreenshot', { format: 'png' });
 if (fin.result && fin.result.data) { writeFileSync(OUT, Buffer.from(fin.result.data, 'base64')); console.log('saved', OUT); }
 else console.log('final shot failed:', JSON.stringify(fin.error || null));
 ws.close();
-child.kill();
+// Graceful cleanup: give the browser a moment to actually die - child.kill() only requests it, and msedge
+// helper processes holding Cache/Crashpad files for another second are exactly what makes rmSync fail on
+// Windows. The exit-handler marker below covers this run either way; the delete is pure best effort.
+if (OWN_PROFILE && process.env.WEBSHOT_KEEP_PROFILE !== '1') {
+  await new Promise((res) => {
+    const t = setTimeout(res, 3000);
+    child.once('exit', () => { clearTimeout(t); setTimeout(res, 500); });
+    child.kill();
+  });
+  try { rmSync(PROFILE, { recursive: true, force: true }); } catch { /* locked: sweep reaps it via the marker */ }
+}
 process.exit(0);
