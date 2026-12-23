@@ -22,16 +22,16 @@ export async function renderSearch(ctx) {
      the screen CSS (.sc-search) carries the geometry so this file stays
      composition-only like its header says. */
   root.className = 'sc-search';
-  /* Wave 12 dual mode: one probe decides the source for this render. While
-     the hub answers, questions go to it; a refusal falls back to the mock
-     shelf and the status line says which one answered. */
-  const st = await ctx.hub.probe();
-  const hubOn = st.present;
+  /* r288 fast first answer: the probe no longer gates the paint. The chrome
+     lands immediately; until the first question settles the standing copy
+     stays tier-neutral and the probe verdict rewrites it once in background. */
+  const probeP = ctx.hub.probe();
+  let typedOnce = false;
 
   const label = document.createElement('label');
   label.className = 'sc-search__head';
   label.setAttribute('for', 'sc-search-input');
-  label.textContent = hubOn ? 'Search titles on this network' : 'Search the mock catalogue';
+  label.textContent = 'Ask in plain words';
   const field = document.createElement('div');
   field.className = 'sc-search__field';
   /* The sheet's glass field wears a violet glyph on the left and a bare
@@ -50,9 +50,18 @@ export async function renderSearch(ctx) {
 
   const status = document.createElement('p');
   status.className = 'sc-search__note';
-  status.textContent = hubOn
-    ? SEARCH_SOURCE_HUB
-    : 'The mock source holds 24 titles across three rails. Type to search it - an empty result is a fact, not an error.';
+  status.textContent = 'Answers from this network and the local shelf land on one wall.';
+  probeP
+    .then((st) => {
+      if (typedOnce) return; /* the first settled answer owns the line already */
+      label.textContent = st.present ? 'Search titles on this network' : 'Search the mock catalogue';
+      status.textContent = st.present
+        ? SEARCH_SOURCE_HUB
+        : 'The mock source holds 24 titles across three rails. Type to search it - an empty result is a fact, not an error.';
+    })
+    .catch(() => {
+      /* A refused probe simply never rewrites the copy; typing still works. */
+    });
 
   /* r193 sheet S06: recent searches wear quiet round tokens with a clock mark;
      pressing one re-runs the query. Storage is best-effort - private mode
@@ -119,7 +128,7 @@ export async function renderSearch(ctx) {
 
   let seq = 0;
   let lastHits = [];
-  let lastFromHub = false;
+  let lastScope = 'local'; /* 'local' | 'merged': which tiers feed the wall */
   let activeGenre = null;
   let activeYear = null;
 
@@ -197,7 +206,7 @@ export async function renderSearch(ctx) {
       (h) => (!activeGenre || (h.genres || []).includes(activeGenre)) && (!activeYear || h.year === activeYear),
     );
     renderFilters();
-    const what = lastFromHub ? 'hub titles' : 'mock titles';
+    const what = lastScope === 'merged' ? 'titles' : 'local titles';
     if (!shown.length) {
       status.textContent = `No ${what} match those chips. The empty state is honest, not an error.`;
       showEmpty('No match for those filters', 'Press the chip again to clear it, or type a new question.');
@@ -218,38 +227,70 @@ export async function renderSearch(ctx) {
       showEmpty('Nothing typed yet', 'Type a title, a genre, or a word from a synopsis.');
       return;
     }
+    typedOnce = true;
     showSkeleton();
-    let hits = hubOn ? await ctx.hubSource.search(q) : null;
-    const fromHub = !!hits;
-    if (!hits) hits = await ctx.search(q);
+    /* r288: both tiers race. The local shelf answers inside the debounce
+       window and paints the first wall; the hub fan-out upgrades underneath
+       when its addons settle, so typing never waits on the slowest tier. */
+    const [st, localHits] = await Promise.all([probeP, ctx.search(q)]);
     if (my !== seq) return;
     /* Any settled question earns a recent token - hit or honest miss. */
     commitRecent(q);
-    if (!hits.length) {
-      lastHits = [];
-      lastFromHub = fromHub;
-      filters.hidden = true;
-      if (fromHub) {
-        status.textContent = `The hub answered with nothing for "${q}". That is a fact, not an error.`;
-        showEmpty(`No hub title matches "${q}"`, 'The hub answered with an empty item list - an empty result is a fact, not an error.');
-      } else {
-        const facts = await ctx.source.searchFacts(q);
-        if (my !== seq) return;
-        showEmpty(`No match for "${q}"`, facts.note);
+    if (localHits.length) {
+      lastHits = [...localHits];
+      lastScope = 'local';
+      activeGenre = null;
+      activeYear = null;
+      renderFilters();
+      status.textContent = localHits.length === 1
+        ? `1 local title matches "${q}"`
+        : `${localHits.length} local titles match "${q}"`;
+      status.textContent += st.present ? '. This network is still answering.' : '. Chips narrow them.';
+      renderCards(localHits);
+    }
+    /* With nothing local the skeleton holds until the merge settles: a
+       local-only empty state would be a lie while the hub is still out. */
+    let hubHits = null;
+    if (st.present) hubHits = await ctx.hubSource.search(q);
+    if (my !== seq) return;
+    const keyOf = (h) => String(h.id || h.identity || h.title || '');
+    const seenKeys = new Set(lastHits.map(keyOf));
+    const hubOnly = hubHits && hubHits.length
+      ? hubHits.filter((h) => !seenKeys.has(keyOf(h)))
+      : [];
+    if (hubOnly.length) {
+      lastHits = [...lastHits, ...hubOnly];
+      lastScope = 'merged';
+      activeGenre = null;
+      activeYear = null;
+      renderFilters();
+      status.textContent = localHits.length
+        ? `${lastHits.length} titles match "${q}": ${localHits.length} local, ${hubOnly.length} from this network. Chips narrow them.`
+        : `${hubOnly.length} titles from this network match "${q}". The local shelf added nothing - chips narrow them.`;
+      renderCards(lastHits);
+      return;
+    }
+    if (localHits.length) {
+      /* The wall already stands; only the honesty clause arrives late. */
+      if (st.present) {
+        status.textContent = `${localHits.length} local title${localHits.length === 1 ? '' : 's'} match "${q}". ${SEARCH_FALLBACK_LINE}`;
       }
       return;
     }
-    lastHits = hits;
-    lastFromHub = fromHub;
+    /* Both tiers silent: one honest miss that names every door knocked on. */
+    lastHits = [];
+    lastScope = 'local';
     activeGenre = null;
     activeYear = null;
-    status.textContent = fromHub
-      ? `${hits.length} titles from the hub match "${q}". Chips narrow them.`
-      : hubOn
-        ? `${SEARCH_FALLBACK_LINE} ${hits.length} mock title${hits.length === 1 ? '' : 's'} match "${q}".`
-        : `${hits.length} mock title${hits.length === 1 ? '' : 's'} match "${q}". Chips narrow them.`;
-    renderFilters();
-    renderCards(hits);
+    filters.hidden = true;
+    const facts = await ctx.source.searchFacts(q);
+    if (my !== seq) return;
+    showEmpty(
+      `No match for "${q}"`,
+      st.present
+        ? `${facts.note} This network answered with nothing for the same question.`
+        : facts.note,
+    );
   });
 
   requestAnimationFrame(() => input.focus({ preventScroll: true }));
