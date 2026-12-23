@@ -2856,3 +2856,54 @@ view) with the focus ring crisp on the last card "Take Charge of My Heart",
 sl=1154=max. NCI not queried this round (board row 5074 still open, 403
 shared_bearer_user_data_denied); targeted source reads plus probe trails
 used instead.
+
+## r259
+
+Player bottom-bar audit round. Target was the old backlog claim of a bottom-right
+overlap between the time clocks and the fullscreen button. Characterization first,
+code second: five reachable states were measured before any fix was allowed.
+
+Measure method: named-rect map over pos/dur/seekrow/btns/utilsL/utilsR/fs/skip/pill/
+seat/note, pairwise intersection with ancestor-containment excluded (naive
+intersection counts parent-child boxes as overlaps and flags everything). Wake fires
+PointerEvent + mousemove on the player element itself; a document-level dispatch
+never reaches the stage listeners and leaves controls folded at shot time.
+
+Results, all with controls awake (data-idle 0):
+- fixture desktop vw 1246: eight named boxes, zero sibling intersections.
+- fixture phone vw 518: utils groups dissolve under the pane stack, clocks and fs
+  sit in one right column with a clean vertical gap, zero intersections.
+- intermediate vw 866: nine named boxes including seat and note, zero intersections.
+- hub tier phone vw 518 (unthrottled proxy, PLAYING state): plate shows the stacked
+  pane crisp - chip row, clocks, scrubber, seat plus utility trio - nothing touching.
+- fullscreen: requestFullscreen is refused by headless Chromium (fullscreenElement
+  null after click), so that state stays unreachable for plates; noted honestly.
+
+Ruling: the claimed times-versus-fullscreen overlap does not exist in any reachable
+configuration. The layout reflows that risk away (pane stack puts clocks above the
+utility row; desktop keeps them on separate rows). Backlog item closed as stale,
+no CSS change made against a phantom.
+
+Second closure from the same probes: seek-from-mid honesty on the hub tier. A drag
+to 8s of a 10s clip samples pre-seek 8.8, lands optimistic clock 00:08 immediately,
+walks at 1x, ends Finished at 00:10. The apparent 8.8-to-8.2 regression was a probe
+bug (first snapshot stored the function instead of calling it), not app behaviour.
+aimAt verify window and the starve-voice handback at L1807-1822 behave as written.
+
+Tooling lessons banked this round:
+- Stepfile assembly: never concatenate here-strings with plus; the join swallows the
+  newline and merges wait:500 with the next eval: into one unparseable line, which
+  presents as a silently dropped eval. Join block arrays with newline instead. This
+  masqueraded for two runs as the known webshot long-eval-null ghost.
+- One shot: path reused across tier runs clobbers the previous tier's png before its
+  own out copy lands; give each tier its own sink or run once per command.
+- scripts/webshot.mjs still carries 49 unstaged insertion lines from earlier rounds
+  by design; this round adds none.
+
+NCI not queried: board row 5074 still open (every route 503 nci_timeout), so owner
+facts came from targeted source reads of packages/shell-web/screens/player.js and
+packages/shell-web/shell.css layout blocks, as in r258.
+
+Plates: r259-controls-desk.png (desktop 1246, awake controls, Buffering voice) and
+r259-player-hubphone.png (hub tier phone pane, Playing, clean stack). Both untracked
+root pngs per hygiene law.
