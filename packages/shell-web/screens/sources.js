@@ -132,8 +132,10 @@ export async function renderSources(ctx) {
       paint();
     });
     actions.append(cancel, save);
-    form.append(actions);
-    modal.open({ title: `Configure - ${row.name}`, body: form });
+    // r272: Cancel and Save leave the scroller - the kit pins them as the
+    // footer under the same ruling as the addon-detail action (probed: Save
+    // sat at top 446 against a 292 body bottom on phone-landscape before this).
+    modal.open({ title: `Configure - ${row.name}`, body: form, footer: actions });
   }
 
   function paint() {
