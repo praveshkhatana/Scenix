@@ -2402,6 +2402,12 @@ body:has(.sc-detail) .sc-nav { display: none; }
     width: calc(24px * var(--s));
     height: calc(24px * var(--s));
   }
+  /* r239: the --s scaler sits near 0.72 on a phone, so every composed control
+     lands under the 44px touch floor even where the sheet asked for 44 - the
+     corner doors measured 32px with the base apron adding three more. The apron
+     owns the floor now: a fixed invisible ring, out of flow so nothing shifts,
+     that turns a miss near the glyph into a landing tap. Silhouettes stay put. */
+  .sc-player .sc-player__iconbtn::after { inset: -7px; }
 
   /* Sheet L623-632: the times row flanks the edges (xs bold white/60) and the
      bar rides alone beneath it - one flex row folded into two by wrap. The
@@ -2432,7 +2438,10 @@ body:has(.sc-detail) .sc-nav { display: none; }
   .sc-player .sc-player__scrub {
     order: 3;
     flex: 0 0 100%;
-    height: calc(20px * var(--s));
+    /* r239: a 14px drag band under an 11px knob is a remote-control habit on a
+       glass screen. The wrapper gains real grab height - fixed floor beats the
+       --s scaler - and the painted 6px bar keeps its silhouette inside. */
+    height: max(calc(20px * var(--s)), 28px);
   }
   .sc-player .sc-player__buffered { display: none; }
   .sc-player .sc-player__seek {
@@ -2443,15 +2452,16 @@ body:has(.sc-detail) .sc-nav { display: none; }
     background-size: var(--sc-played, 0%) 100%;
     background-repeat: no-repeat;
   }
+  /* r239: knob head readable under a thumb - fixed floor beats the scaler. */
   .sc-player .sc-player__seek::-webkit-slider-thumb {
-    width: calc(16px * var(--s));
-    height: calc(16px * var(--s));
+    width: max(calc(16px * var(--s)), 22px);
+    height: max(calc(16px * var(--s)), 22px);
     background: #ffffff;
     box-shadow: 0 2px 6px rgba(0, 0, 0, .4);
   }
   .sc-player .sc-player__seek::-moz-range-thumb {
-    width: calc(16px * var(--s));
-    height: calc(16px * var(--s));
+    width: max(calc(16px * var(--s)), 22px);
+    height: max(calc(16px * var(--s)), 22px);
     background: #ffffff;
     box-shadow: 0 2px 6px rgba(0, 0, 0, .4);
   }

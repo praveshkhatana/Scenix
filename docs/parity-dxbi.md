@@ -2507,3 +2507,33 @@ Cut this round:
   at this cut: unknown production settings-lock pin, the blocked native index query
   lane, and synthetic-gesture fullscreen rejection. Alpha is labelled honestly
   because those gaps are real, not because the proven surfaces are shaky.
+
+## r239 - player touch ergonomics: the scaler was eating the tap floor
+
+Measured the whole control surface at both tiers before touching anything. Desktop is
+honest: centre play 59px, skip discs 32px, utility doors 29px, all seated on the stage
+bottom with clean rows. The phone tier told a different story: every composed control
+carries calc(Npx * var(--s)) and --s sits near 0.72 on a pocket screen, so the sheet's
+44px doors landed at 32px, the base four-pixel apron added three more, and the drag
+band was 14px tall under an 11px knob. A thumb does not miss by three pixels.
+
+Root fixes in the phone pass of shell.css, one owner each:
+
+- The invisible apron owns the touch floor now: a fixed -7px ring on every player icon
+  door, out of flow so no silhouette moves and no verified row shifts. Element probes
+  at centre plus three edges land on the button for all three transport doors.
+- The scrub wrapper gains a fixed 28px grab height where the scaler offered 14; the
+  painted 6px bar keeps its silhouette inside the taller band. Pointer probes at a
+  quarter, half and three quarters of the band all hit the scrub, and a pointerdown at
+  sixty percent still drives the optimistic jump (clock moved to 31:08 with the reseat
+  narration intact).
+- The slider knob gets a 22px fixed head over the scaler's 11px, webkit and moz both.
+
+Verified after: utils corner 778-809, scrub band 747-775, clocks 729-741, state chip
+608-660 - no pairwise intersection remains, and the drag-jump path still paints its
+optimistic line. Plate kept at the root shows the readable knob and calm rows.
+
+Lesson recorded for future CSS passes: two rules of equal specificity inside one media
+block resolve by source order, so a fix inserted above an existing rule silently loses
+to it. Merge into the original rule or place after; the first attempt here measured
+unchanged rects until the values were folded into the later rule itself.
