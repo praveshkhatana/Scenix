@@ -196,6 +196,16 @@
   flex-direction: column;
 }
 
+/* r290: the well is a column flex scroller and flex children default to
+   flex-shrink:1 - a tall screen (the About diagnostics stack, a full search
+   wall) was squeezed down to the well's own height while its overflow:visible
+   remainder kept painting underneath the footer band, which read as the footer
+   landing mid-page. Screens keep their natural height inside the well; the
+   r265 short-screen floor is untouched (min-height and the footer's
+   margin-top:auto still rest short routes), and the player stage owns
+   100dvh for itself so cinema mode never leaned on the shrink. */
+.sc-main > .sc-screen { flex-shrink: 0; }
+
 /* Scroll affordance: the fold fades content out instead of slicing a rail in
    half, so a half-visible row always reads as "more below", never as crop. */
 .sc-main::after {
@@ -3274,7 +3284,6 @@ sc-card.sc-search__top .sc-card__now { background: var(--lime); color: var(--on-
   align-self: flex-start;
   flex: none;
   width: calc(288px * var(--s));
-  min-height: 100%;
   box-sizing: border-box;
   padding: calc(40px * var(--s));
   background: var(--surface);

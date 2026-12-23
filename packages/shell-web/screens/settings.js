@@ -658,15 +658,21 @@ export async function renderSettings(ctx) {
     aboutSec.append(row);
   }
 
-  aboutSec.append(sheetHead('Diagnostics', 'Facts come from the mock fixture, or from the hub on this network when it answers.'));
+  aboutSec.append(
+    sheetHead('Diagnostics', 'What this build wired up, and what the network answered during this visit.'),
+  );
   const names = ctx.registry.list().map((e) => `${e.name} (${e.slot.join('+')})`).join(', ');
-  const diagNames = document.createElement('p');
-  diagNames.className = 'sc-settings__note';
-  diagNames.textContent = `Registered: ${names}.`;
+  /* r290: the mode answer leads now. The old order opened on "Registered:
+     mock-source(...)", so a household read a hub-backed visit as still running
+     on fixtures - wiring is not data. Services follow, named as what they are,
+     with their role in a hub-backed visit stated in the same breath. */
   const modeLine = document.createElement('p');
   modeLine.className = 'sc-settings__note';
   modeLine.textContent = 'Probing the hub for the live mode...';
-  aboutSec.append(diagNames, modeLine);
+  const diagNames = document.createElement('p');
+  diagNames.className = 'sc-settings__note';
+  diagNames.textContent = `Services wired in this build: ${names}. Hub-backed visits read rows from the hub first; the local shelf only answers where the hub refuses.`;
+  aboutSec.append(modeLine, diagNames);
   ctx.hub.probe().then((st) => {
     modeLine.textContent = st.present ? MODE_LINE_HUB : MODE_LINE_MOCK;
   });

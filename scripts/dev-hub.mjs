@@ -263,6 +263,30 @@ async function readBody(req) {
   }
 }
 
+/* r290: /healthz is also the settings screen's deep-document door - settings.js
+   reads hub identity, addon census, gateway, debrid and cache rows from it - but
+   the upstream census can take tens of seconds to assemble. Serving that per
+   request blows every reader's short budget; answering with a fast stub instead
+   carries none of those fields, which painted "unnamed hub, 0 addons" beside a
+   perfectly healthy hub. Keep a background mirror on an interval: readers get
+   the upstream document instantly, staleness stays bounded by HEALTH_MIRROR_MS,
+   and until the first fetch lands the old stub still answers so the probe door
+   never hangs on a cold upstream. */
+const HEALTH_MIRROR_MS = 15000;
+let healthMirror = null;
+async function refreshHealthMirror() {
+  try {
+    const res = await fetch(`${UPSTREAM}/healthz`, { signal: AbortSignal.timeout(45000) });
+    if (!res.ok) return;
+    const doc = await res.json();
+    if (doc && typeof doc === 'object') healthMirror = doc;
+  } catch {
+    /* keep the previous mirror; the stub covers a cold start */
+  }
+}
+setInterval(refreshHealthMirror, HEALTH_MIRROR_MS).unref();
+refreshHealthMirror();
+
 const server = http.createServer(async (req, res) => {
   const u = new URL(req.url, 'http://localhost');
   const p = u.pathname;
@@ -270,8 +294,13 @@ const server = http.createServer(async (req, res) => {
   const done = (line) => console.log(`[dev-hub] ${req.method} ${p} ${line} (${Date.now() - t0}ms)`);
 
   if (p === '/healthz') {
+    if (healthMirror) {
+      sendJson(res, 200, healthMirror);
+      done('200 mirrored');
+      return;
+    }
     sendJson(res, 200, { ok: true, software: 'scenix-dev-hub', upstream: UPSTREAM });
-    done('200');
+    done('200 stub');
     return;
   }
   if (p === '/app/v1/play' && req.method === 'POST') {
