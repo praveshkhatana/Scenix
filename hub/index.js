@@ -404,6 +404,10 @@ function kickBootWarm(source) {
   addons.warmGenres()
     .then((n) => { if (n) console.log('genres: ' + n + ' catalog pages warmed from what the addons declare'); })
     .catch(() => {});
+  // Row counts for /healthz are the last boot-warm item: they read the caches the kicks above fill, and a
+  // poller arriving right after the gate should find them ready instead of paying for them inline. A poll
+  // that beat the gate to it already paid for the pass, so fresh counts stand and this stays quiet.
+  if (!healthRows || Date.now() - healthRowsAt >= HEALTH_ROWS_TTL_MS) computeHealthRows('boot-warm');
 }
 
 // ---- plugin lifecycle -----------------------------------------------------------------------------
@@ -1658,6 +1662,15 @@ function readBody(req) {
 let healthCache = null;
 let healthCacheAt = 0;
 let healthInflight = null; // the single build in flight, shared by concurrent /healthz callers
+// Row counts are the only part of the health body that costs a pipeline pass (every row built twice, once
+// per profile kind). They used to ride inside the memoised body, so every cold-cache poller paid for them
+// inside its own request -- mid-boot that landed two full pipelines exactly where the boot churn was still
+// fighting for the loop, which is how liveness pings started answering tens of seconds late. Split out:
+// computed in the background behind one flight, served from cache, named honestly while pending.
+const HEALTH_ROWS_TTL_MS = 120000;
+let healthRows = null;
+let healthRowsAt = 0;
+let healthRowsInflight = null;
 
 async function healthBody() {
   if (healthCache && Date.now() - healthCacheAt < HEALTH_CACHE_MS) return healthCache;
@@ -1671,17 +1684,6 @@ async function healthBody() {
     }
     addonStats[p.id] = { kind: p.kind, priority: p.priority, native: p.native === true, ...stats };
   }
-  // Per-row counts: every row built once with a profile that can see it, through the same
-  // pipeline home uses (cache-only addons + a budget, so /healthz cannot hang).
-  const rows = {};
-  const kidsProfile = store.profiles().find((p) => p.kind === 'kids') || { id: '-', kind: 'kids' };
-  const bigProfile = store.profiles().find((p) => p.kind !== 'kids') || { id: '-', kind: 'adult' };
-  const counts = await Promise.all(registry.rows.map(async (row) => {
-    const ctx = makeCtx(row.scope === 'kids' ? kidsProfile : bigProfile, HEALTH_BUDGET_MS);
-    const items = await buildRow(row, ctx, HEALTH_BUDGET_MS);
-    return [row.id, { items: items.length, order: row.order, scope: row.scope || 'all', card: row.card }];
-  }));
-  for (const [id, value] of counts) rows[id] = value;
   const body = {
     status: 'ok',
     hub: HUB_ID,
@@ -1690,7 +1692,6 @@ async function healthBody() {
     scheme: SCHEME,
     tls: !!tlsOptions,
     addons: addonStats,
-    rows,
     rules: registry.rules.map((r) => ({ id: r.id, order: r.order })),
     store: store.stats(),
     gateway: Object.assign({}, gateway.status(), {
@@ -1756,6 +1757,33 @@ async function healthBody() {
   healthCache = body;
   healthCacheAt = Date.now();
   return body;
+}
+
+/**
+ * Per-row counts: every row built once with a profile that can see it, through the same pipeline home
+ * uses (cache-only addons + a budget, so this cannot hang). Runs in the background behind ONE flight and
+ * leaves its result cached for the /healthz route to read, because a liveness ping must never wait on a
+ * pipeline build that a poller three minutes ago already paid for.
+ */
+function computeHealthRows(reason) {
+  if (healthRowsInflight) return healthRowsInflight;
+  const t0 = Date.now();
+  healthRowsInflight = (async () => {
+    const kidsProfile = store.profiles().find((p) => p.kind === 'kids') || { id: '-', kind: 'kids' };
+    const bigProfile = store.profiles().find((p) => p.kind !== 'kids') || { id: '-', kind: 'adult' };
+    const counts = await Promise.all(registry.rows.map(async (row) => {
+      const ctx = makeCtx(row.scope === 'kids' ? kidsProfile : bigProfile, HEALTH_BUDGET_MS);
+      const items = await buildRow(row, ctx, HEALTH_BUDGET_MS);
+      return [row.id, { items: items.length, order: row.order, scope: row.scope || 'all', card: row.card }];
+    }));
+    const out = {};
+    for (const [id, value] of counts) out[id] = value;
+    healthRows = out;
+    healthRowsAt = Date.now();
+    log('HEALTH ROWS', reason, Object.keys(out).length + ' rows in ' + (Date.now() - t0) + 'ms');
+    return out;
+  })().finally(() => { healthRowsInflight = null; });
+  return healthRowsInflight;
 }
 
 /**
@@ -6708,6 +6736,21 @@ async function handle(req, res) {
       // the silence. The family needs this to tell "the title has no copies" from "the source is down".
       try {
         if (body) body.addonUpstream = { failing: addons.upstreamFailures };
+      } catch (e) { /* keep the memoised snapshot */ }
+      // Rows ride outside the memo now: answer immediately from what is cached, name the state while the
+      // background pass runs, and never make a liveness ping pay for a pipeline build inside its request.
+      if (!healthRows && !healthRowsInflight) computeHealthRows('poll');
+      try {
+        if (body) {
+          const ageMs = Date.now() - healthRowsAt;
+          body.rows = healthRows;
+          body.rowsState = healthRows
+            ? (ageMs < HEALTH_ROWS_TTL_MS ? 'fresh' : 'stale')
+            : (healthRowsInflight ? 'computing' : 'pending');
+          body.rowsBuiltAt = healthRowsAt || null;
+          // Stale counts still answer this poll; the refresh runs beside it instead of holding it.
+          if (body.rowsState === 'stale') computeHealthRows('swr');
+        }
       } catch (e) { /* keep the memoised snapshot */ }
       return send(res, 200, body);
     }
