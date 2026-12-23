@@ -12,6 +12,8 @@ import { reducedMotion } from '../motion.js';
 import { HOME_SOURCE_HUB, HOME_SOURCE_MOCK, HOME_SOURCE_PROBING, HOME_SOURCE_SLOW } from '../hub-source.js';
 import { isMyList, toggleMyList } from '../mylist.js';
 import { makeCard, fmtDuration } from '../card-factory.js';
+/* r298: the gate asks for a PIN before loading any profile that has one set. */
+import { openPinpad } from '../pinpad.js';
 
 function metaSpan(cls, text) {
   const s = document.createElement('span');
@@ -331,6 +333,7 @@ function gate(ctx, profiles) {
     b.dataset.profile = p.id;
     if (p.id === saved) b.dataset.active = '1';
 
+    /* r298: locked-profile tiles carry a corner badge so users see at a glance which ones ask for a number. */
     const tile = document.createElement('span');
     tile.className = 'sc-gate__tile';
     tile.style.background = p.swatch;
@@ -344,12 +347,37 @@ function gate(ctx, profiles) {
       tile.textContent = p.name.slice(0, 1);
     }
 
+    /* r298: locked-profile tiles carry a corner badge so users see at a glance which ones ask for a number. */
+    if (p.pinSet) {
+      const lockBadge = document.createElement('span');
+      lockBadge.className = 'sc-gate__lock';
+      lockBadge.title = 'PIN required';
+      lockBadge.innerHTML = `<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M18 8h-1V6c0-2.76-2.24-5-5-5S7 3.24 7 6v2H6c-1.1 0-2 .9-2 2v10c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V10c0-1.1-.9-2-2-2zm-6 9c-1.1 0-2-.9-2-2s.9-2 2-2 2 .9 2 2-.9 2-2 2zM9 8V6c0-1.66 1.34-3 3-3s3 1.34 3 3v2H9z"/></svg>`;
+      tile.append(lockBadge);
+    }
+
     const nm = document.createElement('span');
     nm.className = 'sc-gate__name';
     nm.textContent = p.name;
 
     b.append(tile, nm);
-    b.addEventListener('click', () => {
+    /* r298: locked profiles ask for their number first; unlock or cancel decides if we load. */
+    b.addEventListener('click', async () => {
+      const alreadyIn = p.id === saved && p.pinSet;
+      
+      if (p.pinSet && !alreadyIn) {
+        const ok = await openPinpad({
+          mode: 'verify',
+          title: `${p.name}'s PIN`,
+          sub: 'Enter the digits for this profile.',
+          wrongMsg: `That number is not on ${p.name}.`,
+          okLabel: 'Unlock',
+          check: (pin) => ctx.source.verifyProfilePin(p.id, pin),
+        });
+        
+        if (!ok) return; /* user cancelled or wrong number - do nothing */
+      }
+      
       ctx.profile = p;
       try { localStorage.setItem('scenix.profile', p.id); } catch { /* private mode: session-only */ }
       ctx.toast('Profile loaded', `Showing only ${p.name}'s shelf.`, 'match');

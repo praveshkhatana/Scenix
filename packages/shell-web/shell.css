@@ -716,6 +716,8 @@ body:has(.sc-gate) .sc-nav { display: none; }
 .sc-gate__btn:focus-visible { opacity: 1; }
 
 .sc-gate__tile {
+  /* r298: relative so the PIN lock badge (absolute) anchors to this tile. */
+  position: relative;
   width: calc(192px * var(--s));
   height: calc(192px * var(--s));
   border-radius: calc(32px * var(--s));
@@ -754,6 +756,22 @@ body:has(.sc-gate) .sc-nav { display: none; }
 }
 
 .sc-gate__name { font-size: calc(24px * var(--s)); font-weight: 500; color: var(--ink1); }
+
+/* r298: the corner lock icon for PIN-protected profiles sits absolute inside
+   each tile so it never clips or overlaps with initials/smileys. */
+.sc-gate__lock {
+  position: absolute;
+  top: calc(6px * var(--s));
+  right: calc(6px * var(--s));
+  width: calc(32px * var(--s));
+  height: calc(32px * var(--s));
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, .7);
+  backdrop-filter: blur(4px);
+}
 
 /* r169: the corner Kids chip is gone - sheet L144-148 puts a smiley glyph
    inside the kids tile instead of a letter, which says it louder. */
@@ -3873,6 +3891,24 @@ sc-card.sc-search__top .sc-card__now { background: var(--lime); color: var(--on-
   font-weight: 500;
 }
 .sc-keypad__key:hover { background: var(--surface3); }
+
+/* r298: the Go key confirms an entry of any legal length (4-8), so it wears
+   the brand fill instead of the neutral key surface - it is the one key that
+   submits rather than types. */
+.sc-keypad__go {
+  background: var(--brand);
+  color: var(--on-brand);
+  font-size: var(--t-meta);
+}
+.sc-keypad__go:hover { background: var(--brand-deep); }
+
+/* r298: remove-profile confirmation copy inside the shared sc-modal. */
+.sc-pmanage__confirm-body p {
+  margin: 0 0 calc(16px * var(--s));
+  color: var(--ink2);
+  font-size: var(--t-readout);
+  line-height: 1.5;
+}
 
 /* r275: phone-landscape leaves roughly 218px of modal body and the full-size
    keypad ran to 409, so the lower digit rows hid behind a scroll inside the

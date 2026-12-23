@@ -11,18 +11,17 @@
    Split of ownership, written down once: localStorage holds the durable half
    ({ pin, enabled }) under key scenix.settings.lock; THIS module holds the
    session half (sessionUnlocked) in memory, which resets on every boot like
-   v1's adminUnlocked. Screens and app.js defer to these exports; nobody else
-   reads or writes the storage key, and nobody keeps a second copy of the
-   digit rule.
+    v1's adminUnlocked. Screens and app.js defer to these exports; nobody else
+    reads or writes the storage key. r298 moved the digit rule itself into
+    core/pin-rule.js so profile PINs share exactly one definition.
    ========================================================================== */
 
-const KEY = 'scenix.settings.lock';
-const DIGITS = /^\d{4,8}$/;
+import { validPin } from '../core/pin-rule.js';
 
-/** The v1 digit rule verbatim: 4 to 8 digits, nothing else. */
-export function validPin(pin) {
-  return typeof pin === 'string' && DIGITS.test(pin);
-}
+const KEY = 'scenix.settings.lock';
+
+/* Re-exported for existing callers; the rule lives in core/pin-rule.js now. */
+export { validPin };
 
 /** Read the durable half. A corrupt entry degrades to "no lock", never throws. */
 function readState() {
@@ -30,7 +29,7 @@ function readState() {
     const raw = localStorage.getItem(KEY);
     if (!raw) return { pin: null, enabled: false };
     const parsed = JSON.parse(raw);
-    const pin = typeof parsed.pin === 'string' && DIGITS.test(parsed.pin) ? parsed.pin : null;
+    const pin = validPin(parsed.pin) ? parsed.pin : null;
     return { pin, enabled: pin != null && !!parsed.enabled };
   } catch {
     return { pin: null, enabled: false };

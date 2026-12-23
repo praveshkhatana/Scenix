@@ -1,9 +1,9 @@
 /* ==========================================================================
    packages/design-kit/components/sc-button.js - the one button element.
    Variants: primary (filled ink), ghost (translucent), line (outlined),
-   size: small. Press feedback is a scale(.97) on --motion-instant. The label
-   comes from the slot or the `label` attribute; screens never restyle a
-   button, they pick a variant.
+   danger (destructive red, r298), size: small. Press feedback is a scale(.97)
+   on --motion-instant. The label comes from the slot or the `label`
+   attribute; screens never restyle a button, they pick a variant.
    ========================================================================== */
 
 export class ScButton extends HTMLElement {

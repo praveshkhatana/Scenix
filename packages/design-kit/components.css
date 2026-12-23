@@ -506,6 +506,12 @@ sc-button[hidden] { display: none; }
 }
 .sc-btn--line:hover { color: var(--ink1); box-shadow: inset 0 0 0 1px var(--mat-border); }
 
+/* r298: the danger variant marks a destructive action (remove profile). The
+   token is a fixed red across packs - unlike brand fill, deletion should not
+   change colour with the theme. */
+.sc-btn--danger { background: #c0392b; color: #ffffff; }
+.sc-btn--danger:hover { background: #a93226; }
+
 .sc-btn--small {
   padding: calc(10px * var(--s)) calc(20px * var(--s));
   font-size: var(--t-chip);

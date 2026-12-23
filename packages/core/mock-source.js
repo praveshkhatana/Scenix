@@ -10,6 +10,7 @@
    ========================================================================== */
 
 import { normalizeConfig } from '../sdk/addon-sdk.js';
+import { validPin, MIN_PIN_LEN, MAX_PIN_LEN } from './pin-rule.js';
 
 /* ---- helpers ---- */
 
@@ -294,7 +295,7 @@ const PARTY_ROOMS = [
 
 /* Wave 9: the editable fields ride the same fixture rows - kind, the
    languages a profile may watch, and whether a PIN is on it. The PINs are
-   mock facts kept in this page only; nothing leaves the browser. */
+   mock facts seeded into localStorage when first accessed (see profile-store). */
 const PROFILES = [
   { id: 'p-aarav', name: 'Aarav', swatch: '#8de2a0', kids: false, languages: ['en'], pinSet: true, pin: '1234' },
   { id: 'p-isha', name: 'Isha', swatch: '#7aa7ff', kids: false, languages: ['en', 'hi'], pinSet: false, pin: null },
@@ -727,8 +728,10 @@ export function createAddonAdmin(isCommunityOn = () => true) {
  * fixture above. One call per shell boot; the returned object is what the
  * registry stores for the "source" and "progress" slots.
  */
-export function createMockSource() {
+export function createMockSource(opts) {
   const sourceId = 'mock-source';
+  /* r298: optional persistence delegate. When present (app.js supplies it after boot), every profile method below delegates there wholesale; otherwise legacy in-memory behavior stands unchanged. */
+  const persist = opts && opts.persist ? opts.persist : null;
 
   function withProgress(profileId, it) {
     if (cacheCleared) return { ...it, progress: null };
@@ -780,12 +783,12 @@ export function createMockSource() {
     },
 
     async getProfiles() {
+      if (persist) return persist.list();
       return profileRows.map((p) => ({ ...p, languages: [...p.languages] }));
     },
 
-    /* Wave 9 profile admin: the manage and add screens edit these rows. The
-       PIN facts stay in this page; a wrong number is refused honestly. */
     updateProfile(id, patch) {
+      if (persist) return persist.patch(id, patch);
       const p = profileRows.find((x) => x.id === id);
       if (!p) return { ok: false, error: 'unknown-profile' };
       if (patch.name != null && String(patch.name).trim()) p.name = String(patch.name).trim();
@@ -799,21 +802,24 @@ export function createMockSource() {
     },
 
     verifyProfilePin(id, pin) {
+      if (persist) return persist.verifyPin(id, pin);
       const p = profileRows.find((x) => x.id === id);
       if (!p || !p.pinSet) return false;
       return String(pin) === String(p.pin);
     },
 
     setProfilePin(id, pin) {
+      if (persist) return persist.setPin(id, pin);
       const p = profileRows.find((x) => x.id === id);
       if (!p) return { ok: false, error: 'unknown-profile' };
-      if (!/^\d{4}$/.test(String(pin))) return { ok: false, error: 'A PIN is four digits.' };
+      if (!validPin(String(pin))) return { ok: false, error: `A PIN is ${MIN_PIN_LEN} to ${MAX_PIN_LEN} digits.` };
       p.pin = String(pin);
       p.pinSet = true;
       return { ok: true, profile: { ...p, languages: [...p.languages] } };
     },
 
     addProfile(input) {
+      if (persist) return persist.add(input);
       const name = String((input && input.name) || '').trim();
       if (!name) return { ok: false, error: 'A name is required - the gate shows it.' };
       if (profileRows.some((p) => p.name.toLowerCase() === name.toLowerCase())) {
@@ -830,6 +836,14 @@ export function createMockSource() {
       };
       profileRows.push(p);
       return { ok: true, profile: { ...p, languages: [...p.languages] } };
+    },
+
+    removeProfile(id) {
+      if (persist) return persist.remove(id);
+      const i = profileRows.findIndex((x) => x.id === id);
+      if (i < 0) return { ok: false, error: 'unknown-profile' };
+      profileRows.splice(i, 1);
+      return { ok: true };
     },
 
     /* CatalogPort */

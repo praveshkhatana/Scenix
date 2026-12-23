@@ -2,12 +2,13 @@
    packages/shell-web/screens/profile-manage.js - wave 9, p81 manage.js parity.
 
    One row per profile: name, kind badge, language chips, the kids lock and
-   the PIN. PIN changes go through a mock keypad modal - the current number
-   is asked at the moment the protected control is touched, and the sheet
-   repaints from the fixture answer, so it can never show a change that did
-   not happen. The rows are the fixture rows; nothing here persists past the
-   page load beyond what the shell already keeps in this browser.
+   the PIN. Changes go through a mock keypad modal - the current number is
+   asked at the moment the protected control is touched, then saved to storage
+   so edits survive reloads (r298). The rows are fixture-seeded on first run;
+   after that this store owns all mutations.
    ========================================================================== */
+
+import { MIN_PIN_LEN, MAX_PIN_LEN, validPin } from '../../core/pin-rule.js';
 
 const LANG_NAMES = { en: 'English', hi: 'Hindi' };
 
@@ -40,13 +41,34 @@ export async function renderProfileManage(ctx) {
   titleRow.append(document.createElement('sc-brand'));
   titleRow.append(el('h1', 'sc-pmanage__title', 'Manage profiles'));
   root.append(titleRow);
-  root.append(el('p', 'sc-pmanage__note', 'Kind, languages and the PIN live on these rows. A locked profile asks for its number before anything changes.'));
+  /* r298: note text updated to reflect persistence - rows now survive reloads. */
+  root.append(el('p', 'sc-pmanage__note', 'Kind, languages and the PIN live on these rows. A locked profile asks for its number before anything changes. Changes stay saved in this browser.'));
 
   const list = el('div', 'sc-pmanage__list');
   root.append(list);
 
   const modal = document.createElement('sc-modal');
   root.append(modal);
+
+  /* r298: one reusable confirm modal for destructive actions (remove profile).
+     Same sc-modal system as the keypad - focus trap and Escape come free. */
+  const confirmModal = document.createElement('sc-modal');
+  root.append(confirmModal);
+
+  /** Ask before a destructive action. Resolves true only on explicit confirm. */
+  function askConfirm(title, text, okLabel) {
+    return new Promise((resolve) => {
+      const body = el('div', 'sc-pmanage__confirm-body');
+      body.append(el('p', '', text));
+      const footer = el('div', 'sc-pmanage__actions');
+      const cancelBtn = button('Cancel', 'cancel', 'ghost');
+      const okBtn = button(okLabel, 'ok', 'danger');
+      cancelBtn.addEventListener('sc-press', () => { confirmModal.close(); resolve(false); });
+      okBtn.addEventListener('sc-press', () => { confirmModal.close(); resolve(true); });
+      footer.append(cancelBtn, okBtn);
+      confirmModal.open({ title, body, footer, onClose: () => resolve(false) });
+    });
+  }
 
   /* The keypad: current number first when a PIN is on, then new, then repeat.
      Backing out at any step writes nothing - no half-made change. */
@@ -59,7 +81,7 @@ export async function renderProfileManage(ctx) {
     const prompt = el('p', 'sc-keypad__prompt', '');
     const display = el('div', 'sc-keypad__display');
     const dots = [];
-    for (let i = 0; i < 4; i++) {
+    for (let i = 0; i < MAX_PIN_LEN; i++) {
       const d = el('span', 'sc-keypad__dot');
       d.dataset.on = '0';
       dots.push(d);
@@ -71,7 +93,7 @@ export async function renderProfileManage(ctx) {
     function render() {
       prompt.textContent =
         step === 'current' ? `Enter the PIN on ${p.name}.`
-        : step === 'new' ? 'Enter a new four-digit PIN.'
+        : step === 'new' ? `Enter a new PIN (${MIN_PIN_LEN} to ${MAX_PIN_LEN} digits).`
         : 'Repeat the number.';
       dots.forEach((d, i) => {
         d.dataset.on = i < entry.length ? '1' : '0';
@@ -95,46 +117,64 @@ export async function renderProfileManage(ctx) {
           render();
           return;
         }
-        if (entry.length >= 4) return;
+        if (entry.length >= MAX_PIN_LEN) return;
         entry += label;
         render();
-        if (entry.length !== 4) return;
-        const done = entry;
-        entry = '';
-        if (step === 'current') {
-          if (!ctx.source.verifyProfilePin(p.id, done)) {
-            fail('That number is not on this profile.');
-            return;
-          }
-          step = 'new';
-          render();
-        } else if (step === 'new') {
-          firstNew = done;
-          step = 'confirm';
-          render();
-        } else {
-          if (done !== firstNew) {
-            step = 'new';
-            fail('The two numbers did not match.');
-            return;
-          }
-          const res = ctx.source.setProfilePin(p.id, done);
-          modal.close();
-          if (!res.ok) {
-            ctx.toast('PIN not changed', res.error, 'warn');
-            return;
-          }
-          ctx.toast('PIN changed', `${p.name} now answers to the new number.`, 'match');
-          paint();
-        }
       });
       return b;
     }
+
+    /* r298: Submit button added for flexible-length validation - users press this when done typing. */
+    const goBtn = el('button', 'sc-keypad__key sc-keypad__go', 'Go');
+    goBtn.type = 'button';
+    goBtn.dataset.act = 'go';
+    goBtn.addEventListener('click', () => {
+      err.hidden = true;
+      
+      if (!validPin(entry)) {
+        fail(`Enter ${MIN_PIN_LEN} to ${MAX_PIN_LEN} digits.`);
+        return;
+      }
+      
+      const done = entry;
+      entry = '';
+      
+      if (step === 'current') {
+        if (!ctx.source.verifyProfilePin(p.id, done)) {
+          fail('That number is not on this profile.');
+          return;
+        }
+        firstNew = null;
+        step = 'new';
+        render();
+      } else if (step === 'new') {
+        firstNew = done;
+        step = 'confirm';
+        render();
+      } else {
+        if (done !== firstNew) {
+          step = 'new';
+          fail('The two numbers did not match.');
+          return;
+        }
+        
+        const res = ctx.source.setProfilePin(p.id, done);
+        modal.close();
+        if (!res.ok) {
+          ctx.toast('PIN not changed', res.error, 'warn');
+          return paint();
+        }
+        
+        ctx.toast('PIN changed', `${p.name} now answers to the new number.`, 'match');
+        return paint();
+      }
+    });
 
     const grid = el('div', 'sc-keypad__grid');
     for (const d of ['1', '2', '3', '4', '5', '6', '7', '8', '9']) grid.append(key(d));
     grid.append(key('Clear'));
     grid.append(key('0'));
+    grid.append(goBtn); /* r298: Go button added for explicit submission. */
     wrap.append(prompt, display, err, grid);
     /* r267: render once at open so the instruction line and dot state exist
        before the first keypress. render() used to run only inside the key
@@ -191,7 +231,38 @@ export async function renderProfileManage(ctx) {
       });
       const pinBtn = button('Change PIN', 'pin', 'line');
       pinBtn.addEventListener('sc-press', () => openKeypad(p));
-      actions.append(kidsChip, pinBtn);
+      
+      /* r298: Remove profile added to actions row; confirmation via the shared
+         sc-modal so focus handling matches the rest of the app. */
+      const removeBtn = button('Remove', 'remove', 'ghost');
+      removeBtn.dataset.act = `remove:${p.id}`;
+      removeBtn.addEventListener('sc-press', async () => {
+        const confirmed = await askConfirm(
+          `Remove ${p.name}?`,
+          `${p.name} leaves the gate and every shelf filter with it. This cannot be undone.`,
+          'Remove',
+        );
+        if (!confirmed) return;
+
+        const res = ctx.source.removeProfile(p.id);
+        if (!res.ok) {
+          ctx.toast('Cannot remove', res.error, 'warn');
+          paint();
+          return;
+        }
+
+        /* r298: removing the active profile must not leave a ghost shelf -
+           drop back to the gate so the next tap picks a real row. */
+        if (ctx.profile && ctx.profile.id === p.id) {
+          ctx.profile = null;
+          try { localStorage.removeItem('scenix.profile'); } catch { /* private mode */ }
+        }
+
+        ctx.toast(`${p.name} removed`, '', 'match');
+        paint();
+      });
+      
+      actions.append(kidsChip, pinBtn, removeBtn);
       row.append(actions);
 
       list.append(row);
@@ -203,7 +274,15 @@ export async function renderProfileManage(ctx) {
   const footRow = el('div', 'sc-pmanage__foot');
   const addBtn = button('Add profile', 'add', 'line');
   addBtn.addEventListener('sc-press', () => ctx.navigate('#/add'));
-  footRow.append(addBtn);
+  
+  /* r298: Done button added to close the manage screen. The gate lives at #/home
+     (renderHome shows it when ctx.profile is null), so Done always returns there. */
+  const doneBtn = button('Done', 'done', 'ghost');
+  doneBtn.addEventListener('sc-press', () => {
+    ctx.navigate('#/home');
+  });
+  
+  footRow.append(addBtn, doneBtn);
   root.append(footRow);
 
   return root;

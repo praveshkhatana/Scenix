@@ -18,9 +18,9 @@
 import { icon } from './icons.js';
 import { popIn } from './motion.js';
 import lock from './household-lock.js';
-
-const MIN_LEN = 4;
-const MAX_LEN = 8;
+/* r298: boundaries come from core/pin-rule.js so this pad, the household lock
+   and the profile store never disagree on where the range stops. */
+import { MIN_PIN_LEN as MIN_LEN, MAX_PIN_LEN as MAX_LEN } from '../core/pin-rule.js';
 
 /**
  * Open the pad. opts: { mode: 'verify'|'set', title, sub, check(entry),
@@ -146,7 +146,7 @@ export function openPinpad(opts = {}) {
         entry = entry.slice(0, -1);
       } else {
         if (entry.length >= MAX_LEN) {
-          showErr(`That is already ${MAX_LEN} digits - the household rule stops here.`);
+          showErr(`That is already ${MAX_LEN} digits - the rule stops here.`);
           return;
         }
         entry += k;
@@ -157,7 +157,7 @@ export function openPinpad(opts = {}) {
       if (entry.length < MIN_LEN) return;
       if (mode === 'set') {
         if (!lock.validPin(entry)) {
-          showErr('Use 4 to 8 digits for the Settings PIN.');
+          showErr(`Use ${MIN_LEN} to ${MAX_LEN} digits for the Settings PIN.`);
           return;
         }
         settle(entry);

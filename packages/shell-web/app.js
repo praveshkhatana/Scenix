@@ -6,7 +6,10 @@
    compose facts from ports; this file never computes a fact of its own.
    ========================================================================== */
 import { createRegistry } from '../core/registry.js';
-import { createMockSource, createAddonAdmin } from '../core/mock-source.js';
+/* r298: PROFILES rides the same module as the source factory - the seed for
+   the profile store is the fixture itself, so no second copy of the rows. */
+import { createMockSource, createAddonAdmin, PROFILES } from '../core/mock-source.js';
+import { createProfileStore } from './profile-store.js';
 import { createThemeSdk } from '../sdk/theme-sdk.js';
 import { createAddonTransport, defaultConfig } from '../sdk/addon-sdk.js';
 import { createHubPort } from './hub-port.js';
@@ -427,7 +430,8 @@ async function boot() {
   bootCurtain.arm(document.getElementById('sc-boot'), window);
 
   const registry = createRegistry();
-  const source = createMockSource();
+  const profileStore = createProfileStore(() => PROFILES);
+  const source = createMockSource({ persist: profileStore });
   const theme = createThemeSdk(PACKS);
   const hub = createHubPort();
   /* Wave 12: the hub-backed adapter sits beside the hub port. Screens ask
