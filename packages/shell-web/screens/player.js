@@ -1331,6 +1331,30 @@ async function wireHubPlayback(ctx, id, r, onTeardown, epOpts = null) {
      an unguarded handler shouted Playing over a frozen frame. Every exit
      (playing, ended, error) lowers this flag; nothing else may. */
   let starving = false;
+  /* r249: the starve window has two voices and both names live here so every
+     writer asks the window which one is true instead of guessing. stalled
+     flips only when the 3s timer escalates; playing, ended and error drop it
+     together with starving. */
+  let stalled = false;
+  const BUFFER_LINE = 'Buffering the copy the hub handed over.';
+  const STALL_LINE =
+    'This copy is stalling - holding the frame while the hub keeps working.';
+  /* r249 second seam: a seek parked at the clip end inside a starve can leave
+     the engine at duration with almost nothing decoded and the network idle -
+     the bytes past the gap will never walk in because there is no request
+     left to make. Promising "the hub keeps working" there is the dishonest
+     half of the stall line, so the end-park gets its own voice naming the
+     exit the hand already has: play walks the copy from the top. */
+  const END_LINE =
+    'Parked at the end with frames still missing - play walks the copy from the top.';
+  const parkedAtEnd = () => {
+    const d = r.video.duration;
+    return isFinite(d) && d > 0 && r.video.currentTime >= d - 0.3;
+  };
+  const starveVoice = () => {
+    if (parkedAtEnd()) return END_LINE;
+    return stalled ? STALL_LINE : BUFFER_LINE;
+  };
   /* P2: the transport button carries drawn icons; the state lives in
      data-state and aria-label, never in swapped text nodes. */
   const setPlayIcon = (playing) => {
@@ -1438,13 +1462,14 @@ async function wireHubPlayback(ctx, id, r, onTeardown, epOpts = null) {
   const onStarve = () => {
     clearStall();
     starving = true;
+    stalled = false;
     setStateWord('Buffering');
-    r.statusText.textContent = 'Buffering the copy the hub handed over.';
+    r.statusText.textContent = starveVoice();
     stallTimer = setTimeout(() => {
       clearFirstFrameWatch(); /* the stall line owns the truth now */
       setStateWord('Stalled');
-      r.statusText.textContent =
-        'This copy is stalling - holding the frame while the hub keeps working.';
+      stalled = true;
+      r.statusText.textContent = starveVoice();
     }, 3000);
   };
   r.video.addEventListener('waiting', onStarve);
@@ -1464,6 +1489,7 @@ async function wireHubPlayback(ctx, id, r, onTeardown, epOpts = null) {
   r.video.addEventListener('playing', () => {
     clearStall();
     starving = false;
+    stalled = false;
     markPlaying();
     if (resumeLineUntil > 0) {
       resumeLineUntil = Math.max(resumeLineUntil, Date.now() + 20000);
@@ -1483,6 +1509,7 @@ async function wireHubPlayback(ctx, id, r, onTeardown, epOpts = null) {
   r.video.addEventListener('ended', () => {
     clearStall();
     starving = false;
+    stalled = false;
     clearFirstFrameWatch();
     dropProgress(savedKey);
     setPlayIcon(false);
@@ -1520,6 +1547,7 @@ async function wireHubPlayback(ctx, id, r, onTeardown, epOpts = null) {
   r.video.addEventListener('error', () => {
     clearStall();
     starving = false;
+    stalled = false;
     clearFirstFrameWatch();
     r.statusText.textContent = FAILED_LINE;
     /* The chrome stays: this is a playback failure, not a missing title. The
@@ -1552,6 +1580,14 @@ async function wireHubPlayback(ctx, id, r, onTeardown, epOpts = null) {
 
   const toggle = () => {
     if (r.video.paused) {
+      /* r249 end-park exit: chromium rewinds from the top only after a genuine
+         ended, and an end-park inside a starve never finishes - play() would
+         sit on bytes past the gap forever. The hand asking for play is the
+         moment to move the seat to zero ourselves; aimAt owns the move so the
+         seat line, clock and verify all narrate it instead of going silent.
+         readyState >= 2 at the end means frames decoded and ended is coming,
+         so a healthy last-half-second pause keeps its place. */
+      if (parkedAtEnd() && r.video.readyState < 2) aimAt(0);
       const p = r.video.play();
       if (p && p.catch) {
         p.catch(() => r.note('The browser held autoplay - the play button starts the copy.'));
@@ -1746,7 +1782,10 @@ async function wireHubPlayback(ctx, id, r, onTeardown, epOpts = null) {
       if (wasPlaying && v.paused) {
         try { v.play(); } catch { /* the policy holds it; play button stays */ }
       }
-      r.statusText.textContent = lineFor();
+      /* r249: the aim landed, but the rail voice follows the window, not the
+         wish - a seek inside a starve hands the line back to the starve
+         voice instead of shouting Playing over a still-frozen frame. */
+      r.statusText.textContent = starving ? starveVoice() : lineFor();
     }, 400);
   }
 

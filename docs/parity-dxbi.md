@@ -2703,3 +2703,54 @@ the caption-floor, focus-atomic and stall-cue rounds; no source change was owed.
 - Evidence (port 9655, dev-hub paced at 30kBps against ~78.6kBps consumption): across a 3.2s freeze the rail held chip=Buffering with the Buffering line through six 500ms samples (t 24468-26956), then Stalled with the stalling line at about t 27422 (waiting at 24422 plus 3s); recovery restored the Playing line on canplay plus playing; clocks stayed frozen at 00:01 with ct 1.97 against dur 00:10 the whole window. Plate r248-stalled.png shows the STALLED chip, the honest line, frozen clocks, the buffered underlay and a real BBB frame on stage.
 - Accepted observation: the titlecard meta line keeps "Playing the hub copy." during a stall because it is set once on the first frame; the statusrail is the live voice (role=status, aria-live), so the card meta reads as transport ownership rather than instantaneous state. Deliberate, left alone.
 - Ports consumed this round: 9650 through 9655. Next free: 9656.
+
+## r249 - starve voice ownership completed: aim verify guard plus the end-park third voice, phone tier proof
+
+Context: r248 guarded the timeupdate writer behind the starving flag but left
+two doors open: the aimAt verify restored lineFor() unconditionally 400ms
+after any seek, and a seek parked at the clip end inside a starve deadlocked
+the engine with no honest voice at all.
+
+Method: phone probe at --w 390 (innerWidth 518, phone media applies) against
+the 30kBps dev-hub. A KeyboardEvent dispatched on document.body reaches the
+window capture keydown listener, so CDP-free keys drive nudge/toggle inside
+async polling evals. Run one waited for the Stalled chip then fired ArrowLeft;
+run two fired ArrowRight.
+
+Finding 1: ArrowLeft landed in the seeded head region and recovered inside
+250ms - it never entered the starve-at-verify window, so run one proved
+nothing about the guard. ArrowRight clamped to the clip end where the gap sat
+and the freeze continued; pre-fix the verify would have shouted the playing
+line over the frozen frame at +400ms.
+
+Fix 1 (owner stays the starve window): BUFFER_LINE and STALL_LINE names plus
+a stalled flag now live beside starving; starveVoice() picks between them and
+onStarve, the 3s escalation and the aimAt verify all ask the window instead
+of guessing. Proof: END/BUFFER voice held across +250/+600/+1800ms samples
+and through the Stalled escalation (ports 9657-9658).
+
+Finding 2: after the end seek the dev-hub request log shows NO further media
+range - the network had nothing left to do while the engine sat at
+currentTime = duration with readyState 1. Chromium rewinds from the top only
+after a genuine ended event, which this park never produces, so play() cannot
+escape either: probe v4 cycled pause/play twice and stayed parked for 5.5s+.
+
+Fix 2: END_LINE third voice gated by parkedAtEnd() (currentTime within 0.3s
+of duration) so the promise "the hub keeps working" is replaced by naming the
+exit; and toggle()'s play branch moves the seat to zero itself via aimAt(0)
+when parked at the end with readyState below 2. readyState >= 2 at the end
+means frames decoded and ended is coming, so a healthy last-half-second pause
+keeps its place. aimAt owns the move so seat line, clock paint and the 400ms
+verify narrate the rewind instead of going silent.
+
+Proof chain (port 9660): park held END_LINE across Buffering, escalation and
+verify; first Space gave Paused plus END_LINE; second Space produced ct 0.01
+readyState 4 Playing with the honest reseat line and the clock walking
+0.01 -> 3.01 across eight samples.
+
+Phone deliberateness: rail rect [24,837,471,35] inside a 983px viewport; the
+parked plate shows the PAUSED chip with the two-line wrapped END voice, both
+clocks at 00:10, the seek thumb at the end, the seat line and the util row on
+their own rows with no overlap. Keeper: r249-phone-parked.png.
+
+Ports 9656-9661 consumed; next free 9662.
