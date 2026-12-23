@@ -2434,3 +2434,32 @@ Suspicions closed without a change, with evidence:
 Standalone messaging stayed honest through the sweep: the profile-load toast
 names the shelf ("Showing only Aarav's shelf") and the my list copy states
 that saved titles live in this browser under one key.
+## r236 - the stall cue: a slow nav now shows work in flight
+
+The remaining-route sweep finished the matrix: every route from the bare hash
+to party renders its own screen on phone and desktop with zero horizontal
+overflow (browse, categories, channels, games, gallery, party, manage, sources
+probed clean on both tiers; search, my list and detail carried over from
+r235). One artifact of that sweep turned into this round's fix: navigating to a
+slow route left the previous screen on display with no signal at all while the
+URL had already moved on - under a throttled network the party lobbies arrived
+seconds later and the window between tap and swap read as a dead control.
+
+Route rendering owns exactly one await per navigation, so it owns the cue.
+app.js now flags the well busy past a 180ms grace period whenever a render is
+still in flight and clears the flag on success and failure alike; shell.css
+draws a two-pixel indeterminate brand bar sticky to the top of the single
+scroller, lifted above the fixed nav because that nav's top stop is solid page
+background and would paint the bar out exactly where the eye looks for
+progress. Reduced motion swaps the sweep for an honest static rule. Fast local
+renders never reach the grace period, so ordinary taps stay flash-free.
+
+Proof: with the network lied about at 20kbps/600ms, a tap on party captured at
+400ms shows the bar sweeping over the still-mounted home screen on phone and
+desktop (r236-stall-phone.png, r236-stall-desk.png), with aria-busy true and
+the busy class asserted in the same eval as each capture; releasing the
+throttle lands the lobby rows and clears both signals. A second suspicion from
+the sweep closed as timing, not defect: a desktop probe once read the gallery
+screen under the party URL because the party render had not finished yet; with
+a longer wait the same probe reads sc-party, which is the stale-frame race the
+cue now acknowledges in chrome.

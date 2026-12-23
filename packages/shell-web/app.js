@@ -527,12 +527,28 @@ const root = document.getElementById('sc-root');
       return;
     }
     const render = ctx.screens[route.name] || ctx.screens.home;
+    /* r236 stall cue: while a slow screen waits on hub or addon answers the old
+       screen stays put with no signal and the URL has already moved on, which
+       reads as a dead tap. Route rendering owns this one wait, so the busy flag
+       lives here: past a short grace period the well shows an indeterminate
+       brand bar (shell.css .sc-main--busy), and fast local renders never flash
+       it. The flag clears on success and on failure alike. */
+    let stallTimer = 0;
+    main.classList.remove('sc-main--busy');
+    stallTimer = window.setTimeout(() => {
+      main.classList.add('sc-main--busy');
+      main.setAttribute('aria-busy', 'true');
+    }, 180);
     let el = null;
     try {
       el = await render(ctx, route.params);
     } catch (err) {
       console.error('[shell] screen render failed:', err);
       el = errorScreen(err);
+    } finally {
+      window.clearTimeout(stallTimer);
+      main.classList.remove('sc-main--busy');
+      main.setAttribute('aria-busy', 'false');
     }
     if (seq !== renderSeq) return; /* a newer route won the race */
     /* The profile gate owns the whole page: no footer under a sign-in wall. */
