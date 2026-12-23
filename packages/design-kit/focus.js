@@ -94,15 +94,13 @@ function visibleFocusables(root = document) {
     const cs = getComputedStyle(el);
     if (cs.visibility === 'hidden' || cs.display === 'none') return false;
     /* r242: the spatial graph holds CONTENT stops only. A card is atomic - its
-       inner overlay play button duplicates the stop the card already is - and a
-       hover-preview panel is transient chrome that opens over the gap between
-       rows, so its action buttons used to hijack Down mid-grid (measured trail:
-       card, flyout button, card instead of card, card). Both stay fully reachable
-       by Tab and pointer; only arrow/D-pad steps skip them, keeping rows intact
-       for every directional device at once. Owner of the ruling: this file. */
+       inner overlay play button duplicates the stop the card already is - so
+       arrow/D-pad steps skip inner chrome and keep rows intact for every
+       directional device at once; inner buttons stay fully reachable by Tab
+       and pointer. Owner of the ruling: this file. (r286: the transient
+       hover-preview exclusion died together with that module.) */
     const hostCard = el.closest('sc-card');
     if (hostCard && el !== hostCard) return false;
-    if (el.closest('.sc-hpreview')) return false;
     /* r257 ruling, extending r242: the billboard carousel dots are positional
        chrome, not content stops - they paginate slides inside one block. A
        measured trail had the ring park on dot-after-dot (card, billinfo,

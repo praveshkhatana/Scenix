@@ -206,3 +206,27 @@
   .sc-state-pulse { animation: none !important; opacity: .8; }
   .sc-skeleton__fill { animation: none !important; }
 }
+
+/* ---- r286 View Transition cross-fade -------------------------------
+   The route swap in app.js wraps itself in startViewTransition whenever the
+   browser offers it; these two snapshot animations carry the OLD and NEW
+   pixels across the swap. Old leaves fast on the exit curve, new arrives on
+   --ease-arrive, mirroring the legacy .sc-screen pairing so the fallback
+   path and the VT path read as one language. Reduced motion skips the whole
+   block through the no-preference guard: the plain swap remains. */
+@keyframes sc-vt-out {
+  from { opacity: 1; transform: translateY(0); }
+  to { opacity: 0; transform: translateY(calc(-6px * var(--s))); }
+}
+@keyframes sc-vt-in {
+  from { opacity: 0; transform: translateY(calc(10px * var(--s))); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  ::view-transition-old(root) {
+    animation: sc-vt-out 140ms var(--ease-exit) both;
+  }
+  ::view-transition-new(root) {
+    animation: sc-vt-in 240ms var(--ease-arrive) both;
+  }
+}

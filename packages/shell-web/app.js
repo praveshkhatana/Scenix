@@ -16,7 +16,6 @@ import { createBootCurtain } from './boot-curtain.js';
 import { createStarterArranger } from './starter-addons.js';
 import { readDirect, saveDirect, probeManifest } from './addon-direct.js';
 import lock from './household-lock.js';
-import { initHoverPreview } from './hover-preview.js';
 import { installFocus, pushToast, focused, ringTo, brandSvgMarkup } from '../design-kit/index.js';
 import { renderHome } from './screens/home.js';
 import { renderSearch } from './screens/search.js';
@@ -567,20 +566,16 @@ const root = document.getElementById('sc-root');
     ctx.navigate(`#/detail/${encodeURIComponent(card.dataset.id)}`);
   });
 
-  /* Wave 17 (Netflix layout): the card's hover-overlay Play button dispatches
-     "sc-play" instead - it routes straight to the player and never arms the
-     morph (the frame, not the card, is what the viewer asked for). The button
-     stops propagation, so the card's own sc-activate never fires beside it. */
+  /* Wave 17 (Netflix layout): a release over the card's overlay play mark
+     dispatches "sc-play" instead of sc-activate - it routes straight to the
+     player and never arms the morph (the frame, not the card, is what the
+     viewer asked for). sc-card owns which of the two a gesture emits, so the
+     two listeners below stay the only activation paths. */
   root.addEventListener('sc-play', (e) => {
     const card = e.target && e.target.closest ? e.target.closest('sc-card') : null;
     if (!card || !card.dataset.id) return;
     ctx.navigate(`#/player/${encodeURIComponent(card.dataset.id)}`);
   });
-
-  /* r178: one hover-preview singleton owns the dwell-gated enlarged tile over
-     every rail and grid; it re-dispatches sc-play/sc-activate on the card, so
-     the two listeners above stay the only activation paths. */
-  initHoverPreview();
 
   let renderSeq = 0;
   async function renderRoute() {
@@ -624,51 +619,70 @@ const root = document.getElementById('sc-root');
     /* The profile gate owns the whole page: no footer under a sign-in wall. */
     if (route.name === 'home' && !ctx.profile) el.__scFootHidden = true;
 
-    const prev = main.firstElementChild;
-    if (prev && typeof prev.__scCleanup === 'function') prev.__scCleanup();
-    /* r203: the footer rides inside the well as the second child, so every
-       screen closes with the page furniture at the end of its own scroll
-       content. The old split (footer below a height:100% main) left ~106px of
-       unreachable document on every route and let a forced window scroll
-       survive navigation - the manage plate caught its title clipped under the
-       nav by exactly that leftover depth. Player and gate keep hiding the node. */
-    main.replaceChildren(el, footer);
-    footer.hidden = route.name === 'player' || Boolean(el && el.__scFootHidden);
-    /* Sheet mobile showcase lines 569-586: the tab bar lights the stop that
-       owns the screen and steps aside where immersion rules - the player and
-       the sign-in wall carry no bottom furniture. */
-    const activeStop = { home: 'home', search: 'search', mylist: 'mylist', settings: 'settings' }[route.name] || '';
-    for (const item of tabbar.querySelectorAll('.sc-tabbar__item')) {
-      if (item.dataset.route === activeStop) item.setAttribute('aria-current', 'page');
-      else item.removeAttribute('aria-current');
-    }
-    tabbar.hidden = route.name === 'player' || (route.name === 'home' && !ctx.profile);
-    /* A new screen starts at its top: carrying the previous scroll depth into
-       new content opens mid-page, mid-sentence. */
-    main.scrollTop = 0;
-    /* The ring follows the last focused node; a route swap unmounts it, and a
-       ring left pointing at a disconnected element hovers over the chrome. */
-    const focusedEl = focused();
-    if (focusedEl && !focusedEl.isConnected) ringTo(null);
-    motion.screenEnter(el);
+    /* r286 route-transition upgrade: the DOM swap runs inside a View
+       Transition whenever the browser offers one and motion is not reduced.
+       The snapshot pair cross-fades the OLD screen's real pixels across the
+       swap, so a route change reads as one surface gliding into the next
+       instead of an empty-well flash followed by an entrance animation.
+       Browsers without startViewTransition, and reduced-motion sessions,
+       keep the legacy .sc-screen fade+slide untouched - one owner either way. */
+    const swapScreens = () => {
+      const prev = main.firstElementChild;
+      if (prev && typeof prev.__scCleanup === 'function') prev.__scCleanup();
+      /* r203: the footer rides inside the well as the second child, so every
+         screen closes with the page furniture at the end of its own scroll
+         content. The old split (footer below a height:100% main) left ~106px of
+         unreachable document on every route and let a forced window scroll
+         survive navigation - the manage plate caught its title clipped under the
+         nav by exactly that leftover depth. Player and gate keep hiding the node. */
+      main.replaceChildren(el, footer);
+      footer.hidden = route.name === 'player' || Boolean(el && el.__scFootHidden);
+      /* Sheet mobile showcase lines 569-586: the tab bar lights the stop that
+         owns the screen and steps aside where immersion rules - the player and
+         the sign-in wall carry no bottom furniture. */
+      const activeStop = { home: 'home', search: 'search', mylist: 'mylist', settings: 'settings' }[route.name] || '';
+      for (const item of tabbar.querySelectorAll('.sc-tabbar__item')) {
+        if (item.dataset.route === activeStop) item.setAttribute('aria-current', 'page');
+        else item.removeAttribute('aria-current');
+      }
+      tabbar.hidden = route.name === 'player' || (route.name === 'home' && !ctx.profile);
+      /* A new screen starts at its top: carrying the previous scroll depth into
+         new content opens mid-page, mid-sentence. */
+      main.scrollTop = 0;
+      /* The ring follows the last focused node; a route swap unmounts it, and a
+         ring left pointing at a disconnected element hovers over the chrome. */
+      const focusedEl = focused();
+      if (focusedEl && !focusedEl.isConnected) ringTo(null);
+      motion.screenEnter(el);
 
-    if (route.name === 'detail' && motion.hasPendingMorph()) {
-      const slot = el.querySelector('.sc-detail__hero');
-      if (slot) {
-        /* the migrated card title lands in the same place; the fallback
-           headline steps aside so the stage copy never doubles */
-        const fallback = slot.querySelector('.sc-detail__hero-title');
-        if (fallback) fallback.hidden = true;
-        motion.playMorph(slot);
+      if (route.name === 'detail' && motion.hasPendingMorph()) {
+        const slot = el.querySelector('.sc-detail__hero');
+        if (slot) {
+          /* the migrated card title lands in the same place; the fallback
+             headline steps aside so the stage copy never doubles */
+          const fallback = slot.querySelector('.sc-detail__hero-title');
+          if (fallback) fallback.hidden = true;
+          motion.playMorph(slot);
+        } else {
+          motion.cancelMorph();
+        }
       } else {
         motion.cancelMorph();
       }
-    } else {
-      motion.cancelMorph();
-    }
 
-    for (const a of nav.querySelectorAll('.sc-nav__link')) {
-      a.dataset.active = a.getAttribute('href') === `#/${route.name}` ? '1' : '0';
+      for (const a of nav.querySelectorAll('.sc-nav__link')) {
+        a.dataset.active = a.getAttribute('href') === `#/${route.name}` ? '1' : '0';
+      }
+    };
+    if (typeof document.startViewTransition === 'function' && !motion.reducedMotion()) {
+      window.__scVtCount = (window.__scVtCount || 0) + 1;
+      document.documentElement.classList.add('sc-vt');
+      const vt = document.startViewTransition(swapScreens);
+      const clearVt = () => document.documentElement.classList.remove('sc-vt');
+      if (vt.finished && typeof vt.finished.then === 'function') vt.finished.then(clearVt, clearVt);
+      else clearVt();
+    } else {
+      swapScreens();
     }
   }
 

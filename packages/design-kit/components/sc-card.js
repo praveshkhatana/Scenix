@@ -14,6 +14,28 @@
 
 import { buildRatingChip } from './rating-chip.js';
 
+/* r286: pending press origins keyed by pointerId, plus the single document-
+   level release judge they feed. Module scope because every card instance
+   shares ONE gesture truth: a tap is judged by where the press landed and
+   where the release lands against the card's CURRENT rect - never by which
+   node the DOM decided to deliver the event to. */
+const SC_CARD_TAP_SLOP_PX = 12;
+const SC_CARD_TAPS = new Map();
+let scCardReleaseWired = false;
+function scCardJudgeRelease(e) {
+  const t = SC_CARD_TAPS.get(e.pointerId);
+  SC_CARD_TAPS.delete(e.pointerId);
+  if (!t || !e.isPrimary) return;
+  const card = t.card;
+  if (!card.isConnected) return;
+  if (Math.hypot(e.clientX - t.x, e.clientY - t.y) > SC_CARD_TAP_SLOP_PX) return; /* dragged, not tapped */
+  const r = card.getBoundingClientRect();
+  if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) return;
+  const ov = card._ovPlay ? card._ovPlay.getBoundingClientRect() : null;
+  const onPlay = Boolean(ov) && e.clientX >= ov.left && e.clientX <= ov.right && e.clientY >= ov.top && e.clientY <= ov.bottom;
+  card.dispatchEvent(new CustomEvent(onPlay ? 'sc-play' : 'sc-activate', { bubbles: true, composed: true }));
+}
+
 export class ScCard extends HTMLElement {
   static get observedAttributes() {
     return ['now', 'rank'];
@@ -124,9 +146,9 @@ export class ScCard extends HTMLElement {
   }
 
   /** r198: one honest sentence of synopsis carried on the node as DATA. The
-      fixture and hub both provide it (ports.js synopsis); hover-preview.js
-      is the sole owner that paints it (the flyout), so the wave-17 instant
-      hint never echoes the same prose twice during a dwell. */
+      fixture and hub both provide it (ports.js synopsis); detail.js is the
+      sole owner that paints it (r286: the hover flyout that once echoed it
+      is gone, so the wave-17 instant hint no longer duplicates prose). */
   set synopsis(text) {
     this._synopsisText = text == null || text === '' ? null : String(text);
   }
@@ -170,11 +192,11 @@ export class ScCard extends HTMLElement {
     caption.append(title, meta);
     /* Wave 17 (Netflix layout): the hover overlay rides INSIDE the art - a
        bottom scrim with the match line, the meta line, and one play button.
-       The play button dispatches "sc-play" (bubbles) so the shell routes it;
-       the card itself still dispatches "sc-activate" for detail. The overlay
-       never paints on touch tiers (CSS gates it on hover:hover).
-       r198 ruling: the scrim stays the INSTANT hint (match, meta, play); the
-       slower rich beat owns the synopsis prose - see hover-preview.js. */
+       A release over the play mark dispatches "sc-play" (bubbles) so the
+       shell routes it; a release anywhere else on the card dispatches
+       "sc-activate" for detail. The overlay never paints on touch tiers
+       (CSS gates it on hover:hover). r198 ruling kept: the scrim is the
+       INSTANT hint (match, meta, play); detail owns the synopsis prose. */
     const overlay = document.createElement('div');
     overlay.className = 'sc-card__overlay';
     const ovMatch = document.createElement('span');
@@ -195,10 +217,6 @@ export class ScCard extends HTMLElement {
     playPath.setAttribute('fill', 'currentColor');
     playSvg.append(playPath);
     ovPlay.append(playSvg);
-    ovPlay.addEventListener('click', (e) => {
-      e.stopPropagation(); /* the card's own click must not also fire */
-      this.dispatchEvent(new CustomEvent('sc-play', { bubbles: true, composed: true }));
-    });
     overlay.append(ovMatch, ovMeta, ovPlay);
     /* r226 sheet af19874e L47-49 + L137: the reference hover paints a full-art
        black/60 veil with ONE centred play mark, revealed only on hover/focus.
@@ -230,9 +248,26 @@ export class ScCard extends HTMLElement {
     this._fill = fill;
     this._ovMatch = ovMatch;
     this._ovMeta = ovMeta;
+    this._ovPlay = ovPlay;
     this._renderArt();
-    this.addEventListener('click', () => {
-      this.dispatchEvent(new CustomEvent('sc-activate', { bubbles: true, composed: true }));
+    /* r286 root fix: activation no longer rides on "click", nor even on the
+       host seeing its own pointerup. Measured failure: hover lift, press
+       shrink and focus-scale churn mutate style state between pointerdown and
+       pointerup, and the release hit-test resolves ABOVE the card (measured
+       trace: down on .sc-card__veil-play, up delivered to .sc-rail__track
+       while the card rect stayed put under the cursor), so click retargets to
+       the common ancestor and the shell never hears the tap. The press origin
+       therefore registers here and the DOCUMENT judges the release by pure
+       geometry: primary pointer, slop radius, current host rect; over the
+       overlay play mark it emits sc-play, anywhere else sc-activate. Retarget
+       staleness cannot steal the gesture on any tier. */
+    if (!scCardReleaseWired) {
+      scCardReleaseWired = true;
+      document.addEventListener('pointerup', scCardJudgeRelease);
+      document.addEventListener('pointercancel', (e) => { SC_CARD_TAPS.delete(e.pointerId); });
+    }
+    this.addEventListener('pointerdown', (e) => {
+      if (e.isPrimary && e.button === 0) SC_CARD_TAPS.set(e.pointerId, { card: this, x: e.clientX, y: e.clientY });
     });
     this.addEventListener('keydown', (e) => {
       if (e.key === 'Enter' || e.key === ' ') {

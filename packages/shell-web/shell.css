@@ -265,6 +265,14 @@
     sc-screen-slide var(--motion-slow) var(--ease-arrive);
 }
 
+/* r286: when a View Transition owns the swap, the snapshot pair already
+   cross-fades the whole root; running the per-screen entrance on top doubled
+   the motion and re-paid the fade inside the new snapshot. The class still
+   carries the layout paddings further down - only the animation steps aside. */
+html.sc-vt .sc-screen {
+  animation: none;
+}
+
 /* ---- home: billboard, rebuilt from scratch r160 --------------------------
    Ported off dxbi.theme.css section 6 (893-1264). The old v2 stage block
    (fixed --billboard-h height, single veil, mask-reveal title) is gone, not
