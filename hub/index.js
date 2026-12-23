@@ -370,6 +370,44 @@ const previewTelemetry = OFFLINE_PREVIEW ? {
 
 // ---- plugin lifecycle -----------------------------------------------------------------------------
 
+// Two kinds of boot work, measured apart (probe scripts/tmp-r294-boot.mjs, deleted at closeout). Provider
+// catalog ticks feed the request path: gating them made the first /app/v1/home answer in 10389ms instead of
+// 4705ms, because the first household request joins exactly those upstream flights - so they stay at module
+// load, below. Legacy compat loads, faces and genre shelves never enter a request; they only race it. Those
+// three take their turn through ONE gate instead: they start when the hub has answered its first non-healthz
+// client, or after WARM_FALLBACK_MS when no client ever will (headless gates, CI), whichever comes first.
+const WARM_FALLBACK_MS = 12000;
+let warmKicked = false;
+let warmKickTimer = null;
+function kickBootWarm(source) {
+  if (warmKicked) return;
+  warmKicked = true;
+  if (warmKickTimer) {
+    clearTimeout(warmKickTimer);
+    warmKickTimer = null;
+  }
+  log('BOOT WARM', source, '- compat loads, faces and genre shelves start from here');
+  if (OFFLINE_PREVIEW) {
+    previewTelemetry.skipped.avatars++;
+    previewTelemetry.skipped.genres++;
+    return;
+  }
+  // Legacy compat load in the background, exactly as the old addon did on listen.
+  for (const p of compatProviders()) ensureCompat(p);
+  // Faces are the first thing a household sees, before they have watched a single thing, so the pictures
+  // are fetched at boot and kept. A profile screen then answers from this box in milliseconds.
+  avatars.warm();
+  // Genre shelves read whatever the addons have already said. On a fresh process that is nothing, so the
+  // first home page a household sees after a restart is missing Action, Comedy and Horror entirely, and it
+  // only fills in once someone happens to look at them. Warm the genres the addons themselves declare, in
+  // the background, never inside a request.
+  addons.warmGenres()
+    .then((n) => { if (n) console.log('genres: ' + n + ' catalog pages warmed from what the addons declare'); })
+    .catch(() => {});
+}
+
+// ---- plugin lifecycle -----------------------------------------------------------------------------
+
 for (const p of registry.providers) {
   if (OFFLINE_PREVIEW) {
     previewTelemetry.skipped.providerStarts++;
@@ -8274,10 +8312,19 @@ async function handle(req, res) {
   }
 }
 
+// The gate opens on the first completed answer that is not a liveness ping: that is the moment the hub has
+// proven it serves, and everything merely opportunistic may take its turn afterwards.
+const trackedHandle = (req, res) => {
+  const done = () => {
+    if (!req.url.startsWith('/healthz')) kickBootWarm('first-serve');
+  };
+  return Promise.resolve(handle(req, res)).then(done, done);
+};
+
 // A certificate pair turns the hub into an https server directly. A household that puts the hub behind
 // a TLS terminator instead still gets the right scheme from `core/origin.js`, because the proxy is the
 // machine the television actually talks to.
-const server = tlsOptions ? https.createServer(tlsOptions, handle) : http.createServer(handle);
+const server = tlsOptions ? https.createServer(tlsOptions, trackedHandle) : http.createServer(trackedHandle);
 
 server.listen(PORT, HUB_BIND, () => {
   const bindLabel = HUB_BIND.includes(':') ? '[' + HUB_BIND + ']' : HUB_BIND;
@@ -8328,24 +8375,9 @@ server.listen(PORT, HUB_BIND, () => {
     ? (remux.status().binVersion || 'ffmpeg') + ' at ' + remux.status().bin + ' - fragmented MP4 and HLS, '
       + remux.status().max + ' concurrent, video always copied'
     : 'NO ffmpeg (' + remux.status().binNote + ') - container "mp4"/"hls" answer 503, native playback unaffected');
-  // Addons warm their own caches on their own schedule (see each addon's start()).
-  // Kick the legacy compat load in the background too, exactly as the old addon did on listen.
-  for (const p of compatProviders()) ensureCompat(p);
-  // Faces are the first thing a household sees, before they have watched a single thing, so the pictures
-  // are fetched at boot and kept. A profile screen then answers from this box in milliseconds.
-  if (OFFLINE_PREVIEW) {
-    previewTelemetry.skipped.avatars++;
-    previewTelemetry.skipped.genres++;
-  } else {
-    avatars.warm();
-    // Genre shelves read whatever the addons have already said. On a fresh process that is nothing, so the
-    // first home page a household sees after a restart is missing Action, Comedy and Horror entirely, and it
-    // only fills in once someone happens to look at them. Warm the genres the addons themselves declare, in
-    // the background, never inside a request.
-    addons.warmGenres()
-      .then((n) => { if (n) console.log('genres: ' + n + ' catalog pages warmed from what the addons declare'); })
-      .catch(() => {});
-  }
+  // Warm holds its breath until the gate opens (see kickBootWarm): the fallback timer below covers silent
+  // boots; a live hub opens the gate itself the moment its first real client is answered.
+  warmKickTimer = setTimeout(() => kickBootWarm('fallback'), WARM_FALLBACK_MS);
 });
 
 // The one export this file has ever needed. A gate that wants the seat arithmetic used to have no way to
