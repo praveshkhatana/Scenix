@@ -297,6 +297,15 @@ export async function renderDetail(ctx, params) {
   const libSync = () => {
     const saved = isMyList(item.id);
     lib.setAttribute('aria-pressed', saved ? 'true' : 'false');
+    // r276: the phone tier hides the label span, and display:none text leaves
+    // the accessible name - the title alone is not enough there. The state
+    // word stays honest because it tracks the same save as the toast.
+    lib.setAttribute(
+      'aria-label',
+      saved
+        ? `Remove ${item.posterSpec.title} from My list`
+        : `Add ${item.posterSpec.title} to My list`,
+    );
     lib.title = saved
       ? `Remove ${item.posterSpec.title} from My list`
       : `Save ${item.posterSpec.title} to My list`;

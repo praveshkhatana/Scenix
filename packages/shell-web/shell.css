@@ -1471,7 +1471,15 @@ body:has(.sc-detail) .sc-nav { display: none; }
   .sc-detail__stage { height: calc(340px * var(--s)); }
   .sc-detail__herorow { flex-direction: column; align-items: flex-start; }
   .sc-detail__title { font-size: calc(32px * var(--s)); }
-  .sc-detail__actions { flex-wrap: wrap; }
+  /* r276: wrapping let the round About control drop alone onto a second line
+     under the two wide pills - an orphan circle that read as an accident. On
+     this tier the library pill goes icon-only (its title plus the aria-label
+     detail.js keeps synced carry the words), so Play, Add and About share one
+     deliberate row at thumb height instead. */
+  .sc-detail__actions { flex-wrap: nowrap; gap: calc(10px * var(--s)); }
+  .sc-detlib span { display: none; }
+  .sc-detplay,
+  .sc-detlib { padding: calc(12px * var(--s)) calc(20px * var(--s)); }
   .sc-detail__body { grid-template-columns: minmax(0, 1fr); }
 }
 
