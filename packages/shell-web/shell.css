@@ -4838,11 +4838,13 @@ sc-rail:focus-within { --sc-row-hot: 1; }
   background: var(--bg);
 }
 /* r264: the splash leads with the mark, serialized from brand-mark.js at
-   boot; color rides the token stack like every other surface. */
+   boot; r280 tints it with the live brand token so the intro beat carries the
+   same accent the sidebar and pills wear, exactly as dx.bi shifts its intro
+   film to the chosen accent colour. */
 .sc-boot__mark {
   inline-size: calc(44px * var(--s));
   block-size: calc(44px * var(--s));
-  color: var(--ink1);
+  color: var(--brand);
 }
 .sc-boot__mark svg { display: block; inline-size: 100%; block-size: 100%; }
 .sc-boot__word {

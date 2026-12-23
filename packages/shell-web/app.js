@@ -12,6 +12,7 @@ import { createAddonTransport, defaultConfig } from '../sdk/addon-sdk.js';
 import { createHubPort } from './hub-port.js';
 import { createHubSource } from './hub-source.js';
 import * as motion from './motion.js';
+import { createBootCurtain } from './boot-curtain.js';
 import lock from './household-lock.js';
 import { initHoverPreview } from './hover-preview.js';
 import { installFocus, pushToast, focused, ringTo, brandSvgMarkup } from '../design-kit/index.js';
@@ -381,11 +382,41 @@ function emitBrandChrome() {
   }
 }
 
+/* r280 borrow of dx.bi's intro laws (its CHANGELOG: the film plays each start,
+   skips on Esc/Enter/click, never sits on top of other offers, and degrades to
+   a plain mark when the decoder fails). The laws themselves live in
+   boot-curtain.js so a plain node process can run them as a behaviour test;
+   this file only wires environment facts into deps and keeps the monotonic
+   bootLog that rides inside window.__scenix for in-page proof. */
+const bootLog = [];
+function noteBoot(ev, extra) {
+  bootLog.push(Object.assign({ ev, t: Math.round(performance.now()) }, extra || {}));
+}
+const bootCurtain = createBootCurtain({
+  /* Proof hook, same spirit as dx.bi rendering its intro film off-band in
+     tools/: ?bootdwell=<ms> raises the minimum dwell so a capture harness whose
+     steps start seconds after boot can still observe the plate, its skip and
+     its toast queue. Production URLs carry no parameter and get 900. */
+  minDwellMs: Number((/[?&]bootdwell=(\d+)/.exec(window.location.search) || [])[1]) || 900,
+  now: () => performance.now(),
+  schedule: (fn, ms) => setTimeout(fn, ms),
+  cancel: (id) => clearTimeout(id),
+  getSplash: () => document.getElementById('sc-boot'),
+  pushToast,
+  reduced: () => motion.reducedMotion(),
+  canAnimate: typeof HTMLElement !== 'undefined' && 'animate' in HTMLElement.prototype,
+  animate: (el, frames, opts) => el.animate(frames, opts),
+  onEvent: noteBoot,
+});
+
 /* ---- boot ---- */
 async function boot() {
   motion.initMotion();
   installFocus();
   emitBrandChrome();
+  /* r280: the curtain clock starts here, at boot's first statement after the
+     chrome paint, so the dwell measures what users perceive as the open. */
+  bootCurtain.arm(document.getElementById('sc-boot'), window);
 
   const registry = createRegistry();
   const source = createMockSource();
@@ -444,7 +475,7 @@ async function boot() {
       else window.location.hash = hash;
     },
     toast(title, body, tone) {
-      pushToast({ title, body: body || '', tone: tone || 'neutral', ms: 3200 });
+      bootCurtain.toast({ title, body: body || '', tone: tone || 'neutral', ms: 3200 });
     },
   };
   ctx.search = debounce((q) => source.search(q), 240);
@@ -708,21 +739,15 @@ const root = document.getElementById('sc-root');
 
   await renderRoute();
 
-  /* r179: the parse-time splash closes now that the first themed route sits
-     in the DOM. One honest fade through WAAPI; reduced motion skips straight
-     to gone (motion.js owns that flag, so nothing duplicates the decision). */
-  const bootSplash = document.getElementById('sc-boot');
-  if (bootSplash) {
-    if (motion.reducedMotion()) bootSplash.remove();
-    else {
-      const fade = bootSplash.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 240, fill: 'forwards' });
-      fade.onfinish = () => bootSplash.remove();
-    }
-  }
+  /* r179 law kept, r280 extended: the parse-time splash closes once the first
+     themed route sits in the DOM AND the minimum dwell has passed; a skip press
+     collapses both waits (motion.js still owns the reduced-motion flag). */
+  bootCurtain.retire();
 
   /* Proof-eval handle: webshot eval steps reach the container and the motion
-     module through this one object. It is the only window surface we expose. */
-  window.__scenix = { ctx, motion, registry, theme, hub, addon, lock };
+     module through this one object; the r280 bootLog rides inside it so the
+     window still carries exactly one surface we expose. */
+  window.__scenix = { ctx, motion, registry, theme, hub, addon, lock, bootLog };
 }
 
 boot();
