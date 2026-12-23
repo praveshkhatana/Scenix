@@ -1039,12 +1039,21 @@ body:has(.sc-detail) .sc-nav { display: none; }
 
 /* Sheet 03 lines 313-328: gradient Play pill and glass library pill share
    px-8/py-3 metrics; the round info control keeps its glass circle because
-   the source facts live there (labelled deviation - the sheet draws two). */
+   the source facts live there (labelled deviation - the sheet draws two).
+   r279 consolidation: the actions row and the round control each owned two
+   base blocks - this sheet block plus an unscaled rem paste sitting ~60 lines
+   below that won every conflict by cascade order alone. One owner per concept
+   now, and the surviving declarations are exactly the ones the cascade handed
+   the page before this edit (computed styles audited on desktop and phone),
+   so the merge changes nothing on screen. Normalising these values onto the
+   scaled-px convention is a separate design call and stays out of it. */
 .sc-detail__actions {
   display: flex;
-  gap: calc(16px * var(--s));
+  gap: 0.6rem;
   align-items: center;
   flex-shrink: 0;
+  flex-wrap: wrap;
+  margin-top: 1.75rem;
 }
 
 .sc-detplay,
@@ -1082,41 +1091,6 @@ body:has(.sc-detail) .sc-nav { display: none; }
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: calc(44px * var(--s));
-  height: calc(44px * var(--s));
-  min-width: calc(44px * var(--s));
-  border-radius: 999px;
-  cursor: pointer;
-  background: rgba(255, 255, 255, .05);
-  border: 1px solid rgba(255, 255, 255, .1);
-  backdrop-filter: blur(10px);
-  color: var(--ink);
-  transition: background-color 0.2s, border-color 0.2s, transform 0.2s var(--ease-arrive);
-}
-
-.sc-detail__round:hover,
-.sc-detail__round:focus-visible {
-  border-color: #fff;
-  background: rgba(255, 255, 255, 0.12);
-  transform: translateY(-1px);
-}
-
-/* r166 tombstones: __genres and __desc retired with the old preview column -
-   genres now paint as chips in the side info panel (__gchips/__gchip) and the
-   synopsis moved into the copy column as __synopsis. */
-
-.sc-detail__actions {
-  display: flex;
-  gap: 0.6rem;
-  align-items: center;
-  flex-wrap: wrap;
-  margin-top: 1.75rem;
-}
-
-.sc-detail__round {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
   width: 3rem;
   height: 3rem;
   min-width: 3rem;
@@ -1135,6 +1109,10 @@ body:has(.sc-detail) .sc-nav { display: none; }
   background: rgba(255, 255, 255, 0.12);
   transform: translateY(-1px);
 }
+
+/* r166 tombstones: __genres and __desc retired with the old preview column -
+   genres now paint as chips in the side info panel (__gchips/__gchip) and the
+   synopsis moved into the copy column as __synopsis. */
 
 /* r166: the streams panel is a static glass card in the side column now, not
    a floating sidebar clamped over the stage. Sheet 03 draws no streams panel
