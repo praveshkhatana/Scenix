@@ -2914,3 +2914,26 @@ root pngs per hygiene law.
 - Fix v2: the defer gate alone could not revive an already-folded stage when a SECOND window opened (first post-fix trace: t+32.9s idle=1 with starve=1). markStarve now edge-wakes through r.wake on the closed-to-open transition; the fixture mirror edge-wakes through its own closure. Closing needs no door - the wake's armed timer folds again 2.6s after the window ends.
 - Evidence: :8901 throttled cold run ports 9757/9759 show both windows held awake (idle=0 across every starve sample); :8902 with throttle applied pre-route (port 9761) holds a 16s window, heals at t+29.9 and folds back at t+30.6 (no leak); phone 518x900 (port 9763) holds awake; fixture ?hub=off (port 9764) shows card visible plus idle=0 during stall kinds, fold resuming between phases and the second window un-folding. Plates r260-stall-desk.png and r260-stall-phone.png.
 - Characterized edges kept as-is: pausing inside a starve holds the chrome awake (settleRecovery returns early while paused - a pause is engagement, not idleness); the Buffering/Stalled word oscillation under flaky bytes stays (r249 cadence, each flip backed by a fetch event).
+
+## r261 - sub-518px phone geometry blind spot closed; seat/utils overlap root-fixed
+Method: webshot --touch turns on mobile device metrics at launch (L197 override), which bypasses the
+headless window floor of 518 (--window-size is advisory only; a probe with --w 360 and no --touch
+reported innerWidth 518 because nothing overrode it). With --touch --w 360 --h 780: innerWidth 360,
+pointer coarse, hover none, plate 360x780. size: step re-overrides mid-run (320x700 audited same way).
+Audit canary: every leaf rect against viewport plus pairwise intersect test between the seat box and
+every visible player button. Findings at 360x780 and 320x700: home/player/settings sheet show zero
+unintended overflow (document scrollWidth equals innerWidth everywhere); the only overflow flags are
+rail cards inside horizontal scrollers - by design, scoped to the rail. Real defect found on the player
+bottom band: .sc-player__seat (phone tier, absolute left) wrapped its identity line under the absolute
+utils cluster; at 360 the mute glyph printed on the tail characters (seat right edge x=223 vs Unmute
+left edge x=207), same overlap present at 518 in the r260 phone plate, which was shot WITHOUT --touch
+and therefore carried desktop media semantics - noted as a caveat on that plate.
+Fix (shell.css phone block, owner of the phone-tier seat): max-width min(62%, calc(100% - 180px)).
+The 180px reserve is measured, not guessed: cluster owns the right 153px (Unmute left x=207 at iw=360),
+seat left pad costs 23px, 4px slack. Both owners stay absolute; only the reserved span changes.
+Verify: pairwise intersect canary reports hits=[] at 360 (seatR=203 < 207) and at 518 (seatR=345);
+3x crop-zoom of the fixed band shows three clean wrap lines left of the glyphs.
+Left open on purpose: the seat second line still ends on a dangling " - " connector (cosmetic, own
+seed); carousel scroller overflow stays as-is; r260 phone plate keeps its desktop-metrics caveat.
+Plates: r261-phone-home.png (360x780 touch home), r261-phone-seatfix.png (360x780 player mid-buffer
+with the seat clear of the utils cluster).

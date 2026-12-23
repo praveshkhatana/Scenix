@@ -2593,12 +2593,18 @@ body:has(.sc-detail) .sc-nav { display: none; }
      stack): the phone tier keeps one honest carrier instead of dead glyphs.
      r213: at phone scale --s shrinks meta copy below the legibility floor and
      a narrow box orphaned the tail word; a hard size floor plus balanced wrap
-     keeps the one honest carrier readable on a pocket screen. */
+     keeps the one honest carrier readable on a pocket screen.
+     r261: 62% alone let the first wrapped line slide UNDER the absolutely
+     placed utils cluster - measured at 360 and 518, the mute glyph printed on
+     the identity tail. Seat and utils gutters share one band, so the seat now
+     reserves the gutter: the cluster owns the right 153px (Unmute left edge
+     measured at x=207 of 360), the seat's left pad costs 23px, plus 4px of
+     slack - a 180px reserve. Both owners stay absolute; only the span changes. */
   .sc-player .sc-player__seat {
     position: absolute;
     left: calc(32px * var(--s));
     bottom: calc(48px * var(--s));
-    max-width: 62%;
+    max-width: min(62%, calc(100% - 180px));
     font-size: max(10px, calc(12px * var(--s)));
     line-height: 1.35;
     text-wrap: balance;
