@@ -2449,8 +2449,15 @@ export async function renderPlayer(ctx, params) {
       transport = s.state;
       statusText.textContent = s.status || PHASE_WORD[s.state] || s.state;
       stateEl.dataset.pulse = s.pulse ? '1' : '0';
-      if (s.note) note(s.note);
       const kind = CARD_KIND[s.state];
+      /* r252: the stall card and the bottom note used to print the same s.note
+         at once - the centered WARMING/STALLED card plus an identical dim line
+         under the transport, one sentence narrated twice in one frame (measured:
+         .sc-player__card-note and .sc-player__note both opacity 1 with the mock
+         stall copy). The card owns those moments; the bottom line speaks only
+         for states without a card, so its silence during a card is the design,
+         not a dropped write. */
+      if (s.note && !kind) note(s.note);
       if (kind) {
         card.hidden = false;
         card.dataset.kind = kind;
