@@ -554,6 +554,9 @@ sc-rail {
   -webkit-mask-image: linear-gradient(to right, transparent 0, #000 calc(var(--gutter) - 0.6rem), #000 calc(100% - var(--gutter) + 0.6rem), transparent 100%);
 }
 .sc-rail__track::-webkit-scrollbar { display: none; }
+/* r274: sc-rail.js adds this class while a mouse drag owns the track; the
+   grabbing cursor and the selection lock are the look half of that gesture. */
+.sc-rail__track.is-dragging { cursor: grabbing; user-select: none; }
 .sc-rail__track > sc-card {
   scroll-snap-align: start;
   flex: 0 0 calc(100% / var(--sc-cols, 7));

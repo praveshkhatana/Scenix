@@ -87,6 +87,46 @@ export class ScRail extends HTMLElement {
     });
     this._track.addEventListener('scroll', syncArrows, { passive: true });
     this._syncArrows = syncArrows;
+
+    /* r274: mouse users had no way to grab the row - native drag does nothing
+       on an overflow scroller and a wheel only turns vertical. Pointer-captured
+       dragging gives the desktop tier the same grab feel touch gets free from
+       native scrolling; touch pointers stay out of this path so the two never
+       double-apply. A drag that actually moved swallows the click that follows
+       it, so letting go over a card never opens a detail the user did not aim. */
+    let drag = null;
+    const trackEl = this._track;
+    trackEl.addEventListener('pointerdown', (e) => {
+      if (e.pointerType !== 'mouse' || e.button !== 0) return;
+      drag = { x: e.clientX, left: trackEl.scrollLeft, moved: false };
+      // Capture keeps the gesture alive outside the track; a synthetic or
+      // already-released pointer has no active id to capture, which must not
+      // kill the drag itself.
+      try { trackEl.setPointerCapture(e.pointerId); } catch (err) { /* uncaptured still drags */ }
+    });
+    trackEl.addEventListener('pointermove', (e) => {
+      if (!drag) return;
+      const dx = e.clientX - drag.x;
+      if (!drag.moved && Math.abs(dx) < 6) return;
+      drag.moved = true;
+      trackEl.classList.add('is-dragging');
+      trackEl.scrollLeft = drag.left - dx;
+    });
+    const endDrag = () => {
+      if (!drag) return;
+      const wasMoved = drag.moved;
+      drag = null;
+      trackEl.classList.remove('is-dragging');
+      if (wasMoved) this._draggedAt = performance.now();
+    };
+    trackEl.addEventListener('pointerup', endDrag);
+    trackEl.addEventListener('pointercancel', endDrag);
+    trackEl.addEventListener('click', (e) => {
+      if (performance.now() - (this._draggedAt == null ? -1e9 : this._draggedAt) < 250) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    }, true);
   }
 
   /** Set the rail heading and optional note from the screen. */
