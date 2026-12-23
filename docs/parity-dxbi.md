@@ -2463,3 +2463,16 @@ the sweep closed as timing, not defect: a desktop probe once read the gallery
 screen under the party URL because the party render had not finished yet; with
 a longer wait the same probe reads sc-party, which is the stale-frame race the
 cue now acknowledges in chrome.
+## r237 - backlog verifications plus the toast tabbar lift
+
+Three standing backlog items closed with measurements, then one real defect fixed.
+
+Verified clean, no code needed:
+
+- Bottom-right chrome overlap (times vs fullscreen). Rect intersections measured in four states: phone normal, desktop normal, tally forced visible on both tiers, and phone after a fullscreen button press. Clocks ride one row (y749-761 phone, y855-868 desk), the utility cluster the next row (y784+/y894+), gaps of 20px or more, zero intersections anywhere including the centered tally sliver. Native requestFullscreen rejects a synthetic click (untrusted gesture), so the fullscreen state was reasoned from the same rows; the authored geometry never stacks the two clusters.
+- Seek from mid on a healthy source. A pointerdown at 60 percent of the scrub walks the clock optimistically to 31:12 at once, and 1.5s later the seated copy reports 31:13 Playing - the optimistic clock and the hub walk agree. Harness lesson recorded: the jump listener owns `.sc-player__scrub`, not its parent `.sc-player__seekrow`; dispatching on the parent silently does nothing because listeners do not run on descendants. An earlier probe against the parent read as a seek defect and was not one.
+- Top-10 prominence per the Netflix case study. The ranked rail passes rank through makeCard into the card attribute and ten ranked cards paint the near-h1 haloed numeral (measured 31x76 box on desktop). Shelf signal already lives on the shelf.
+
+Fixed this round:
+
+- Toasts stole taps from the middle tabs on a phone. The sc-toast stack sits fixed at the bottom gutter while the floating tab bar owns the same edge below it (toast z350 over bar z40), so for the whole roughly three second life of a toast the two middle tabs were covered and untappable. Root fix in the shell phone pass beside the existing body:has padding precedent: while the bar shows, the toast stack lifts clear of it by the same 96*s clearance the shelf tail already uses. Desktop has no bar and never moves; the toast component keeps ownership of its own look, the shell owns the chrome-aware offset. Proof: toast rect [118,710-377,775] against bar [0,786-844], intersection false, and the plate shows all four tab labels fully visible under the floating toast.

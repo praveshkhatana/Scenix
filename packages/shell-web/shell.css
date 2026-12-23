@@ -3418,6 +3418,11 @@ sc-card.sc-search__top .sc-card__now { background: var(--lime); color: var(--on-
   /* the bar floats over the well; the shelf pads its tail so the last row
      never hides underneath while the bar owns the bottom edge. */
   body:has(.sc-tabbar:not([hidden])) .sc-main { padding-bottom: calc(96px * var(--s)); }
+  /* r237: the toast stack sits at the bottom gutter, which on a phone lands
+     exactly on the floating tab bar - its items then steal taps from the two
+     middle tabs for the whole ~3s of a toast life. Lift the stack clear of the
+     bar only while the bar shows; desktop has no bar and never moves. */
+  body:has(.sc-tabbar:not([hidden])) sc-toast { bottom: calc(96px * var(--s)); }
   /* r160: the billboard title size now rides its clamp() in the rebuilt block;
      the per-breakpoint override is gone with the old rule it pointed at. */
   /* r166: the r161 phone pass pointed at classes the sheet-03 rebuild removed
