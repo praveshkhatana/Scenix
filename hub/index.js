@@ -1145,12 +1145,26 @@ function ruleDropBody(identity, drops) {
   };
 }
 
+// Titles ruled between two returns of the event loop. Small enough that no single rebuild can hold the
+// loop for hundreds of milliseconds, large enough that the yield cost stays invisible in total latency.
+const PIPELINE_YIELD_EVERY = 48;
+
 async function pipeline(items, ctx, drops) {
   const deduped = merge.dedupe(items, registry.priorities);
   store.touchItems(deduped);
   for (const it of deduped) await contributeSources(it);
   warmStreams(deduped.slice(0, addons.limits.WARM_STREAMS).map((it) => it.identity));
   const kept = [];
+  // The tally below must not depend on whether the caller passed `drops`: rows and search rule
+  // silently and were about to lose their only diagnostic. This local trail is what the log reads.
+  const droppedHere = [];
+  // Every rule below settles through promises that never touch I/O, so hundreds of them resolve inside
+  // one uninterrupted microtask drain: the event loop hands out no sockets until the whole shelf has
+  // been ruled. That is how a home rebuild - forced every few minutes by the proxy refresh and again by
+  // every row the viewer opens - made unrelated searches wait behind the posters instead of beside
+  // them. Handing the loop back every few dozen titles keeps one rebuild from monopolising it: the
+  // shelf arrives identical, just interleaved with live traffic instead of imposed upon it.
+  let sinceYield = 0;
   for (const start of deduped) {
     let it = start;
     for (const rule of registry.rules) {
@@ -1172,10 +1186,7 @@ async function pipeline(items, ctx, drops) {
           // not on the kids list" -- which is true and tells the family nothing about the copies.
           removedByRule: start && start._copiesRemovedByRule,
         });
-        log('DROP BY RULE', (start && start.identity) || '?', rule.id,
-          'tier', start && start.tier, 'minAge', start && start.minAge,
-          'langs', JSON.stringify((start && start.languages) || null),
-          'for profile', ctx.profile && ctx.profile.id);
+        droppedHere.push({ identity: (start && start.identity) || '?', rule: rule.id });
         break;
       }
     }
@@ -1185,6 +1196,23 @@ async function pipeline(items, ctx, drops) {
     // detail page on every screen (app and browser) can then speak the truth about My List.
     it.inList = ctx.store.inList(ctx.profile.id, it.identity);
     kept.push(it);
+    if (++sinceYield >= PIPELINE_YIELD_EVERY) {
+      sinceYield = 0;
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+  }
+  // One line per rebuild instead of one per dropped title: a strict language allowlist can drop whole
+  // shelves in a single pass, and every stringify-plus-write landed inside the same block that was
+  // already starving the loop. The tally names the ruling rules and samples identities, which
+  // is what a hunt actually asks for; the per-title trail stays available through `drops` on the route.
+  if (droppedHere.length) {
+    const tally = {};
+    for (const d of droppedHere) tally[d.rule] = (tally[d.rule] || 0) + 1;
+    const ranked = Object.keys(tally).sort((a, b) => tally[b] - tally[a])
+      .slice(0, 4).map((rule) => rule + ':' + tally[rule]).join(' ');
+    log('DROP SUMMARY', 'profile', (ctx.profile && ctx.profile.id) || '-',
+      'dropped', droppedHere.length, ranked,
+      'samples', droppedHere.slice(0, 5).map((d) => d.identity).join(','));
   }
   return kept;
 }
