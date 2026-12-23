@@ -904,6 +904,35 @@ function cachedItem(identity) {
 
 // ---- the row context (what a row's build(ctx) gets) -----------------------------------------------
 
+/** Single owner for the provider-to-catalog fan-out. library() and the search route
+ *  awaited every catalog one after another, so a cold answer paid the SUM of all addon
+ *  latencies instead of their max - the disease resolve() below already cured for meta
+ *  ("ask the addons together, not one after another"). Order stays deterministic: jobs
+ *  queue in provider/catalog iteration order and Promise.all preserves it, so
+ *  merge.dedupe sees the same sequence the serial loops produced. The matcher returns
+ *  the extra payload for a wanted catalog and undefined for one this path skips. */
+async function collectCatalogItems(ctx, matcher, budget) {
+  const jobs = [];
+  for (const p of registry.providers) {
+    if (typeof p.catalog !== 'function') continue;
+    let cats = [];
+    try {
+      cats = (typeof p.catalogs === 'function' ? await p.catalogs() : []) || [];
+    } catch (e) {
+      log('CATALOGS FAIL', p.id, e.message);
+    }
+    for (const c of cats) {
+      const extra = matcher(c);
+      if (extra === undefined) continue;
+      jobs.push(ctx.catalog(p.id, c.id, extra, budget));
+    }
+  }
+  const settled = await Promise.all(jobs);
+  const out = [];
+  for (const items of settled) if (items && items.length) out.push(...items);
+  return out;
+}
+
 function makeCtx(profile, metaBudget) {
   const memo = { library: null };
   const ctx = {
@@ -934,17 +963,7 @@ function makeCtx(profile, metaBudget) {
       // Memoised as a PROMISE: several rows of the same request ask for the library in parallel.
       if (!memo.library) {
         memo.library = (async () => {
-          const all = [];
-          for (const p of registry.providers) {
-            if (typeof p.catalog !== 'function') continue;
-            let cats = [];
-            try {
-              cats = (typeof p.catalogs === 'function' ? await p.catalogs() : []) || [];
-            } catch (e) {
-              log('CATALOGS FAIL', p.id, e.message);
-            }
-            for (const c of cats) all.push(...(await ctx.catalog(p.id, c.id)));
-          }
+          const all = await collectCatalogItems(ctx, () => ({}));
           const items = merge.dedupe(all, registry.priorities);
           store.touchItems(items);
           return items;
@@ -7242,18 +7261,11 @@ async function handle(req, res) {
       const ctx = makeCtx(profile, HEALTH_BUDGET_MS);
       // Two sources of answers, one pipeline: what the hub already carries (instant, offline) and any
       // addon whose catalog declares a search extra. Both then pass the same profile rules.
-      const all = searchLibrary(await ctx.library(), q);
-      for (const p of registry.providers) {
-        if (typeof p.catalog !== 'function') continue;
-        let cats = [];
-        try {
-          cats = (typeof p.catalogs === 'function' ? await p.catalogs() : []) || [];
-        } catch (e) { /* skip */ }
-        for (const c of cats) {
-          if (!(c.extra || []).includes('search')) continue;
-          all.push(...(await ctx.catalog(p.id, c.id, { search: q }, SEARCH_BUDGET_MS)));
-        }
-      }
+      const all = [
+        ...searchLibrary(await ctx.library(), q),
+        ...(await collectCatalogItems(ctx, (c) => ((c.extra || []).includes('search')
+          ? { search: q } : undefined), SEARCH_BUDGET_MS)),
+      ];
       const items = generalItems('search', await pipeline(all, ctx)).slice(0, SEARCH_MAX);
       // A search hit the viewer can see is a tile the next tap will ask for by identity. If search
       // results are the one place the tile cache was not filled, a first tap on a fresh result is

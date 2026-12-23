@@ -26,6 +26,11 @@ const BASE = String(process.env.FRAMEXTV_API || 'https://api.framextv.cc').repla
 const UA = process.env.FRAMEXTV_UA || 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Safari/537.36';
 const STREAM_TTL_MS = Number(process.env.FRAMEXTV_STREAM_TTL_MS || 3 * 60 * 1000);
 const CATALOG_TTL_MS = Number(process.env.FRAMEXTV_CATALOG_TTL_MS || 60 * 1000);
+// How long an expired catalog page may still answer while a refresh runs behind it. Past this the
+// page is treated as simply missing and the caller waits. This is the hub-side half of the
+// stale-while-revalidate bargain the dev proxy made for HTTP callers in r291: mobile and TV talk
+// to the hub directly, so the policy has to live where the fetch happens, not in a dev tool.
+const CATALOG_STALE_MAX_MS = Number(process.env.FRAMEXTV_CATALOG_STALE_MAX_MS || 15 * 60 * 1000);
 const REQUEST_TIMEOUT_MS = Number(process.env.FRAMEXTV_TIMEOUT_MS || 15000);
 
 const log = (...a) => console.log(new Date().toISOString(), ...a);
@@ -44,6 +49,14 @@ const LANG_WORDS = {
 const streamCache = new Map(); // identity -> { raw, at }
 const catalogCache = new Map(); // catalog id + page/query -> { body, at }
 const titleCache = new Map(); // base identity -> { title, year, type }
+// In-flight catalog fetches, keyed like catalogCache. Two callers asking for the same query at
+// the same moment used to start two upstream calls; they now share one and the fetch log says
+// how many rode along. This is provider-local policy: it owns this Map and nothing else reads it.
+const catalogFlights = new Map();
+// Last time each key's stale-serve was announced. A past-TTL page can be asked for by dozens of
+// concurrent requests in the same millisecond; one announcement per key per five seconds keeps the
+// log a diagnostic instead of a flood while still proving the mechanism fires.
+const staleLoggedAt = new Map();
 
 // Generous enough that a household never notices it (a week of browsing is a few hundred identities),
 // but bounded: these maps grow with every tile a search or catalog row touches, and an unbounded one
@@ -406,13 +419,47 @@ async function metaForFramextv(id, hint) {
   return item;
 }
 
+/** One upstream call per key, shared by every caller that asks while it is in the air. */
+function freshFlight(key, path, params) {
+  const existing = catalogFlights.get(key);
+  if (existing) {
+    existing.shared += 1;
+    return existing.promise;
+  }
+  const box = { shared: 0, promise: null };
+  const startedAt = Date.now();
+  const settle = () => { if (catalogFlights.get(key) === box) catalogFlights.delete(key); };
+  const promise = api(path, params).then((res) => {
+    const items = (res && res.success !== false && Array.isArray(res.results))
+      ? res.results.map(mapCatalogItem).filter(Boolean) : null;
+    if (items) {
+      catalogCache.set(key, { body: items, at: Date.now() });
+      bounded(catalogCache);
+    }
+    console.log(new Date().toISOString(), 'CATALOG FETCH', key, (Date.now() - startedAt) + 'ms',
+      'shared=' + box.shared, items ? items.length + ' items' : 'no answer');
+    settle();
+    return items;
+  }, (e) => {
+    console.log(new Date().toISOString(), 'CATALOG FETCH FAIL', key, String(e.message).slice(0, 90),
+      'shared=' + box.shared);
+    settle();
+    return null;
+  });
+  box.promise = promise;
+  catalogFlights.set(key, box);
+  return promise;
+}
+
 async function catalogPage(catalogId, extra = {}) {
   const page = Math.max(1, Math.min(50, Number(extra.page) || 1));
   const limit = Number(extra.limit);
   const key = catalogId + ':' + page + ':' + String(extra.search || '');
   const hit = catalogCache.get(key);
-  if (hit && Date.now() - hit.at < CATALOG_TTL_MS) {
-    return Number.isFinite(limit) ? hit.body.slice(0, limit) : hit.body;
+  const now = Date.now();
+  const serve = (body) => (Number.isFinite(limit) ? body.slice(0, limit) : body);
+  if (hit && now - hit.at < CATALOG_TTL_MS) {
+    return serve(hit.body);
   }
   let path = '/api/trending';
   if (catalogId === 'framextv-movies') path = '/api/movies';
@@ -425,12 +472,22 @@ async function catalogPage(catalogId, extra = {}) {
   // mounted catalog exactly once — including this one. A warm-up with nothing to search is nothing
   // to ask: answer empty and keep the log clean for failures that mean something.
   if (catalogId === 'framextv-search' && !String(extra.search || '').trim()) return [];
-  const res = await api(path, params);
-  if (!res || res.success === false) return [];
-  const items = (Array.isArray(res.results) ? res.results : []).map(mapCatalogItem).filter(Boolean);
-  catalogCache.set(key, { body: items, at: Date.now() });
-  bounded(catalogCache);
-  return Number.isFinite(limit) ? items.slice(0, limit) : items;
+  // Expired but not ancient: answer from the old page now and refresh behind it. A repeat search
+  // past the TTL must not pay the upstream round trip again for freshness nobody is waiting on;
+  // only past CATALOG_STALE_MAX_MS is the old page treated as simply missing.
+  if (hit && now - hit.at < CATALOG_STALE_MAX_MS) {
+    const lastLog = staleLoggedAt.get(key) || 0;
+    if (now - lastLog > 5000) {
+      staleLoggedAt.set(key, now);
+      bounded(staleLoggedAt);
+      console.log(new Date().toISOString(), 'STALE-SERVED', key, 'age=' + (now - hit.at) + 'ms',
+        'refreshing behind the answer');
+    }
+    freshFlight(key, path, params).catch(() => {});
+    return serve(hit.body);
+  }
+  const items = await freshFlight(key, path, params);
+  return serve(items || []);
 }
 
 function parseExpiry(url) {
