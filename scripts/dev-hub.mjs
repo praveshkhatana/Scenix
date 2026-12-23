@@ -68,16 +68,36 @@ function paceFinish(p) {
   if (!wasLive || p.ended) return;
   p.ended = true;
   try { p.res.end(); } catch { /* client hung up mid-stream */ }
-  console.log(`[dev-hub] media ${p.status} throttled ${MEDIA_KBPS}kBps bytes=${p.start}-${p.end} done in ${Date.now() - p.t0}ms`);
+  /* r254: name the delivered span, not the requested one. A browser cancelling
+     a speculative range used to log its full slice bounds as if transferred,
+     which made a 1.3s cancel look like a 788kB delivery on a 30kBps wire. */
+  const got = Math.min(p.off, p.slice.length);
+  const state = p.off >= p.slice.length ? 'complete' : 'cancelled-at';
+  console.log(`[dev-hub] media ${p.status} throttled ${MEDIA_KBPS}kBps bytes=${p.start}-${p.start + got - 1} of ${p.start}-${p.end} ${state} in ${Date.now() - p.t0}ms`);
   paceStopIfIdle();
 }
 function pacePump() {
-  const chunk = Math.max(512, Math.round((MEDIA_KBPS * 1024 * PACE_TICK_MS) / 1000));
-  for (const p of Array.from(pacers)) {
+  /* r254: the budget is AGGREGATE, as the header comment above promises - one
+     tick splits it evenly across every live response so N parallel range
+     requests still sum to MEDIA_KBPS. Handing each pacer the full chunk made
+     the pipe N times faster than the ceiling the starve voices must survive
+     (measured 45.9kBps aggregate from two connections on a 30kBps double).
+     Leftover bytes past an even split go to the first pacers one byte at a
+     time; a pacer that would receive zero bytes this tick simply waits for
+     the next, which keeps fairness when many responses are live at once. */
+  const budget = Math.max(512, Math.round((MEDIA_KBPS * 1024 * PACE_TICK_MS) / 1000));
+  const live = Array.from(pacers);
+  if (!live.length) { paceStopIfIdle(); return; }
+  const share = Math.floor(budget / live.length);
+  let spare = budget - share * live.length;
+  for (const p of live) {
     if (p.off >= p.slice.length) { paceFinish(p); continue; }
-    const n = Math.min(chunk, p.slice.length - p.off);
-    try { p.res.write(p.slice.subarray(p.off, p.off + n)); } catch { /* closed underneath us */ }
-    p.off += n;
+    let n = share;
+    if (spare > 0) { n += 1; spare -= 1; }
+    if (n === 0) continue; /* starved this tick; the others carry the budget */
+    const w = Math.min(n, p.slice.length - p.off);
+    try { p.res.write(p.slice.subarray(p.off, p.off + w)); } catch { /* closed underneath us */ }
+    p.off += w;
     if (p.off >= p.slice.length) paceFinish(p);
   }
   paceStopIfIdle();
