@@ -186,6 +186,14 @@
   height: 100%;
   overflow-y: auto;
   overflow-x: hidden;
+  /* r265 short-screen floor law: routes whose content cannot fill the well
+     (search empty state, an empty library) used to leave the page footer
+     floating mid-screen above dead space. A column flex well with the footer
+     pinned by margin-top:auto rests it on the floor of the well instead;
+     tall screens are untouched because an auto margin resolves to zero
+     once content overflows the container. */
+  display: flex;
+  flex-direction: column;
 }
 
 /* Scroll affordance: the fold fades content out instead of slicing a rail in
@@ -4198,6 +4206,13 @@ sc-rail:focus-within { --sc-row-hot: 1; }
   grid-template-columns: repeat(auto-fill, minmax(var(--card-w), 1fr));
   gap: var(--gap);
 }
+/* r265: grid cells stretch but the shared card kept its fixed inline-size,
+   so a narrow tier painted one poster beside a dead half-column (measured on
+   the 360px sweep plate). The r225 mylist deviation (poster cards stretch to
+   their column) now owns browse too: equal columns like the sheet grid. */
+.sc-browse__grid sc-card {
+  inline-size: auto;
+}
 .sc-browse__more {
   display: flex;
   justify-content: center;
@@ -4730,6 +4745,9 @@ sc-rail:focus-within { --sc-row-hot: 1; }
   display: flex;
   flex-direction: column;
   gap: calc(18px * var(--s));
+  /* r265: rests on the floor of the flex well (.sc-main) when a screen is
+     too short to push it down naturally. */
+  margin-top: auto;
 }
 .sc-footer[hidden] { display: none; }
 .sc-footer__brand {
@@ -4922,7 +4940,10 @@ sc-rail:focus-within { --sc-row-hot: 1; }
   margin: 4px 0 0;
   max-width: 72ch;
   font-size: 12.5px;
-  color: rgba(255, 255, 255, 0.45);
+  /* r265: the direct-add-on door bypassed the shared ink language and faded
+     below every other muted line on the shelf; join the token like the rest
+     of the app does. */
+  color: var(--ink3);
 }
 .sc-addons__direct-form {
   display: flex;
@@ -4939,7 +4960,7 @@ sc-rail:focus-within { --sc-row-hot: 1; }
   font: inherit;
 }
 .sc-addons__direct-input::placeholder {
-  color: rgba(255, 255, 255, 0.35);
+  color: var(--ink3);
 }
 .sc-addons__direct-input:focus-visible {
   outline: 2px solid var(--brand);
