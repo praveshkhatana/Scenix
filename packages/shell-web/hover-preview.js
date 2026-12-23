@@ -172,7 +172,27 @@ export function initHoverPreview() {
        horizontally so edge cards never push the panel off-screen. */
     let top = rect.bottom + 10;
     if (top + ph > vh - EDGE) top = rect.top - ph - 10;
-    if (top < EDGE) top = EDGE;
+    /* r256: a short viewport can refuse BOTH vertical homes (tall card plus
+       tall panel in less room than either needs). Clamping to EDGE then parked
+       the panel on top of its own card and the hover context vanished. The
+       side doors open before that clamp: beside the card when the row has the
+       width for it, clamped only as the last resort. */
+    if (top < EDGE || top + ph > vh - EDGE) {
+      const sideRight = rect.right + 12;
+      const sideLeft = rect.left - pw - 12;
+      const sideTop = Math.min(Math.max(rect.top, EDGE), Math.max(EDGE, vh - ph - EDGE));
+      if (sideRight + pw <= vw - EDGE) {
+        panel.style.top = `${Math.round(sideTop)}px`;
+        panel.style.left = `${Math.round(sideRight)}px`;
+        return;
+      }
+      if (sideLeft >= EDGE) {
+        panel.style.top = `${Math.round(sideTop)}px`;
+        panel.style.left = `${Math.round(sideLeft)}px`;
+        return;
+      }
+      top = Math.min(Math.max(top, EDGE), Math.max(EDGE, vh - ph - EDGE));
+    }
     let left = rect.left;
     if (left + pw > vw - EDGE) left = vw - EDGE - pw;
     if (left < EDGE) left = EDGE;
