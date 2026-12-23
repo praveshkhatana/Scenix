@@ -707,9 +707,15 @@ sc-modal[data-closing='1'] .sc-modal__scrim {
 
 .sc-modal__panel {
   position: relative;
+  /* r270: the panel is a fixed-chrome column - title and close button stay put
+     while only .sc-modal__body scrolls, so a constrained-height viewport can no
+     longer scroll the close button out of reach (probed at scrollTop 3717 with
+     the X at -3646 before this). overflow hidden also stops the double bar. */
+  display: flex;
+  flex-direction: column;
   inline-size: min(var(--modal-w), 100%);
   max-block-size: min(78vh, 100%);
-  overflow-y: auto;
+  overflow: hidden;
   padding: var(--panel-pad);
   border-radius: var(--r-modal);
   background: var(--surface2);
@@ -729,7 +735,16 @@ sc-modal[data-closing='1'] .sc-modal__panel {
   font-weight: 700;
   color: var(--ink);
 }
-.sc-modal__body { font-size: var(--t-li); color: var(--ink2); line-height: 1.5; }
+/* r270: the single vertical scroller inside an open modal; owns the thin-bar
+   skin via the owner block at the end of this file. */
+.sc-modal__body {
+  font-size: var(--t-li);
+  color: var(--ink2);
+  line-height: 1.5;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  min-block-size: 0;
+}
 .sc-modal__close {
   position: absolute;
   top: var(--panel-pad);
@@ -819,7 +834,8 @@ sc-brand svg { display: block; inline-size: 100%; block-size: 100%; }
 
 /* ============================== scrollbar skin ============================== */
 /* r268: one owner for the app's VERTICAL scroller bars - the page column and
-   the modal panel. Both used to fall back to the platform bar: overlay pills on
+   the modal body (r270 moved the bar off the panel when modal chrome went
+   fixed). Both used to fall back to the platform bar: overlay pills on
    current Chromium, OS-grey classics on older stacks, and no grabbable
    affordance for a mouse anywhere. The skin is thin and token-tinted, so fine
    pointers see and drag a slim page scroll, overlay browsers get a tinted
@@ -828,27 +844,27 @@ sc-brand svg { display: block; inline-size: 100%; block-size: 100%; }
    hover arrows and edge masks own that affordance (rulings above them), so
    .sc-rail__track stays hidden by its own rules. A new vertical scroller joins
    the :where() list below to inherit the skin instead of growing a sixth owner. */
-:where(.sc-main, .sc-modal__panel) {
+:where(.sc-main, .sc-modal__body) {
   scrollbar-width: thin;
   scrollbar-color: var(--border) transparent;
 }
-:where(.sc-main, .sc-modal__panel)::-webkit-scrollbar {
+:where(.sc-main, .sc-modal__body)::-webkit-scrollbar {
   inline-size: 10px;
 }
-:where(.sc-main, .sc-modal__panel)::-webkit-scrollbar-track {
+:where(.sc-main, .sc-modal__body)::-webkit-scrollbar-track {
   background: transparent;
 }
-:where(.sc-main, .sc-modal__panel)::-webkit-scrollbar-thumb {
+:where(.sc-main, .sc-modal__body)::-webkit-scrollbar-thumb {
   background-color: var(--border);
   border: 3px solid transparent;
   border-radius: 999px;
   background-clip: padding-box;
   min-block-size: 48px;
 }
-:where(.sc-main, .sc-modal__panel)::-webkit-scrollbar-thumb:hover {
+:where(.sc-main, .sc-modal__body)::-webkit-scrollbar-thumb:hover {
   background-color: var(--mat-border);
 }
 @media (pointer: coarse) {
-  :where(.sc-main, .sc-modal__panel) { scrollbar-width: none; }
-  :where(.sc-main, .sc-modal__panel)::-webkit-scrollbar { display: none; }
+  :where(.sc-main, .sc-modal__body) { scrollbar-width: none; }
+  :where(.sc-main, .sc-modal__body)::-webkit-scrollbar { display: none; }
 }
