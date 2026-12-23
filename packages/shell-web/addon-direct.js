@@ -43,7 +43,9 @@ export function normalizeAddonUrl(raw) {
   let href = u.toString().replace(/\/+$/, '');
   const bare = new URL(href);
   if (!/\.json$/i.test(bare.pathname) && !bare.pathname.endsWith(MANIFEST_SUFFIX)) {
-    bare.pathname += MANIFEST_SUFFIX;
+    // An origin-only base carries pathname "/", which must be REPLACED, not appended to:
+    // appending yields "//manifest.json" and every strict host answers that with a 404.
+    bare.pathname = bare.pathname === '/' ? MANIFEST_SUFFIX : bare.pathname + MANIFEST_SUFFIX;
     href = bare.toString();
   }
   return href;
