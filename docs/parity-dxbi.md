@@ -2345,3 +2345,50 @@ surface that makes this ecosystem shippable to outside developers.
   503 nci_timeout has mutated but the lane is still closed); fell back to targeted reads of
   settings.js and a live healthz dump before writing any code.
 - Still open: the install-flip full loop needs the real .24 Settings PIN value (user item one).
+## r234 - player chrome: three phone-tier geometry bugs, one owner each (shell.css)
+
+Backlog item "bottom-right bar overlap (times vs fullscreen)" reproduced on the
+handheld pane only, and chasing it uncovered three separate root causes in the
+player chrome, all fixed at their owning rule.
+
+1. `.sc-player__utils` stretched box eating taps. The base section parks the
+   corner cluster with `top:50%` plus a translate; the immersive tier
+   (`max-width:760px`) cancels the translate but never the top. An absolutely
+   positioned box with both top and bottom resolves its height between them, so
+   the invisible corner measured 130x387 px on a 390 px pane instead of hugging
+   its 32 px button row, and because the corner owns `pointer-events:auto` the
+   stretched band intercepted every tap aimed at the duration clock and the
+   right end of the scrub. Measured before: duration-clock rect intersected the
+   utils rect by 30x12 px and `elementFromPoint` at the clock centre returned
+   the utils div. Fix: `top:auto` inside the immersive rule. After: utils hugs
+   `[237,784,367,815]`, four intersection pairs (pos/utils, dur/utils, state/
+   utils, state/dur, state/pos) all null, clock hit-tests to itself.
+
+2. `.sc-player__tally` printed one word per line. The stall tally was an
+   `inline-flex` with a gap, making the note and its strong word two flex
+   columns; the state chip caps its width, so both columns shrank to
+   min-content and the sentence broke into single words. Fix: the tally flows
+   as text - `display:inline`, spacing carried by a margin on the strong word
+   instead of a flex gap. Text wraps where the chip ends on any pane.
+
+3. `.sc-player__state` could never grow past half the frame. Centring through
+   `left:50%` plus `translateX(-50%)` leaves an absolutely positioned box with
+   a single horizontal offset, so shrink-to-fit computes against
+   (containing block minus left) - half the viewport on the handheld pane. The
+   declared `max-width:min(modal-w,86vw)` was therefore unreachable and the
+   stall chip sat at ~82 px wide with the sentence crushed inside it. Fix at
+   the base rule, which owns centring for both tiers: `left:0; right:0;
+   margin-inline:auto; width:fit-content`, translate hack removed. Same visual
+   hug, real room to grow. Phone chip grew from 82 px to 336 px wide and the
+   sentence now reads as two honest lines; desk keeps its top-caption placement
+   unchanged (`[661,87,1225,154]`).
+
+Evidence: webshot rects and hit-tests at 390x844 touch and 1886x983 before and
+after each fix; wake-state plates `r234-player-phone-wake.png` and
+`r234-player-desk-wake.png` show the awake chrome, the flowing tally sentence
+and zero overlapping bands on both tiers. Desk utils stayed static full-width
+(`[36,894,1850,931]`), proving the desktop tier never paid for any of this.
+
+Noted for later, not fixed here: the desk seat line prints
+"mock,English" without the space after the comma - factline copy assembly, own
+slice when touched.

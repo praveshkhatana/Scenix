@@ -1431,11 +1431,19 @@ body:has(.sc-detail) .sc-nav { display: none; }
 .sc-player__state {
   position: absolute;
   z-index: 2;
-  left: 50%;
+  /* r234: centring through left:50% plus translateX capped the chip at half
+     the frame - an absolutely positioned box with only a left offset shrinks
+     to fit against (containing block minus left), so on the handheld pane the
+     stall sentence had no room to grow no matter what max-width said. Insets
+     plus auto margins centre the same hug and hand fit-content the whole
+     pane; the translate hack is gone with them. */
+  left: 0;
+  right: 0;
+  margin-inline: auto;
+  width: fit-content;
   /* above the control bar, not inside it: the wave-8 bar is two rows deep
      and the chip must never sit on the buttons */
   bottom: calc(210px * var(--s));
-  transform: translateX(-50%);
   font-size: var(--t-readout);
   color: var(--ink1);
   background: var(--panel-scrim);
@@ -2059,15 +2067,19 @@ body:has(.sc-detail) .sc-nav { display: none; }
 }
 
 /* W5: the stall tally rides inside the state chip, never replaces the
-   status line, and hides itself after 7 seconds (the runbook's rule). */
+   status line, and hides itself after 7 seconds (the runbook's rule).
+   r234: this was inline-flex with a gap - two flex columns. The chip caps
+   its own width (max-width min(modal-w, 86vw)), so both columns shrank to
+   min-content and the sentence printed one word per line on the handheld
+   pane. Text flows as text: inline, wrapping where the chip ends, with the
+   strong word spaced off its neighbour by a margin instead of a gap. */
 .sc-player__tally {
-  display: inline-flex;
-  gap: calc(6px * var(--s));
+  display: inline;
   margin-left: calc(14px * var(--s));
   color: var(--warn);
 }
 .sc-player__tally[hidden] { display: none; }
-.sc-player__tally b { font-weight: 700; color: var(--ink1); }
+.sc-player__tally b { font-weight: 700; color: var(--ink1); margin-left: calc(6px * var(--s)); }
 
 /* ---- wave 13: the real hub copy ----
    The <video> sits under the stage scrim like the backdrop img did; contain
@@ -2319,6 +2331,13 @@ body:has(.sc-detail) .sc-nav { display: none; }
      one rule serves every tier, see .sc-player:has(.sc-empty--drop) above. */
   .sc-player .sc-player__utils {
     position: absolute;
+    /* r234: the base section parks this corner with top:50% plus a translate.
+       This tier cancels the translate but never the top, and an absolute box
+       with BOTH top and bottom resolves its height between them - the invisible
+       corner stretched down half the frame and ate taps meant for the duration
+       clock and the scrub's right end. Top returns to auto: the box hugs its
+       row again and the frame keeps every honest pixel of stage. */
+    top: auto;
     right: calc(32px * var(--s));
     bottom: calc(48px * var(--s));
     transform: none;
