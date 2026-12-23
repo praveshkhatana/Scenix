@@ -1990,19 +1990,23 @@ body:has(.sc-detail) .sc-nav { display: none; }
 }
 
 /* r219: the caption pill over the picture. Its own layer: chrome sleep never
-   hides it, pointer events pass through, and the text stays above the
-   microtype floor at every scale the phone clamp allows. */
+   hides it, pointer events pass through. r241: captions are CONTENT text, not
+   microtype, so they carry their own reading floors - measured 11px on both
+   tiers because --s tracks the fitted stage, not the viewport. The r215
+   --fs-min floor (10px) protects labels, never spoken lines. */
 .sc-player__cues {
   position: absolute;
   left: 50%;
-  bottom: calc(120px * var(--s));
+  /* r241: +34px clears the scrub band under the bigger caption text -
+     measured sinks were 31px desktop and 19px phone before this beat. */
+  bottom: calc(120px * var(--s) + 34px);
   transform: translateX(-50%);
   max-width: min(70ch, 82%);
-  padding: calc(6px * var(--s)) calc(14px * var(--s));
+  padding: max(calc(6px * var(--s)), 6px) max(calc(14px * var(--s)), 12px);
   border-radius: var(--r-button);
   background: rgba(8, 6, 22, 0.72);
   color: var(--ink1);
-  font-size: calc(15px * var(--s));
+  font-size: max(calc(15px * var(--s)), 14px);
   line-height: 1.45;
   text-align: center;
   pointer-events: none;

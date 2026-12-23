@@ -2569,3 +2569,32 @@ Harness lessons banked for future rounds: webshot eval steps do not await async
 IIFEs, so timing proofs must use cross-step probes with measured latency or in-page
 samplers; and selector truth beats memory - the home rails wear classes the browse
 grid does not.
+
+## r241
+Caption layer audit on both tiers found one root cause with two faces. The pill rule
+scaled its font by the fitted-stage var --s with no floor of its own, and --s tracks
+the letterboxed stage rather than the viewport, so spoken lines rendered at ten point
+nine pixels on desktop and under eleven on phone - below the r215 microtype floor idiom
+in spirit even though above it in literal pixels, because captions are content text and
+the 10px label floor never claimed them. Measured sinks into the scrub band followed:
+the pill bottom edge sat thirty-one pixels inside the band on desktop and nineteen on
+phone once the bigger text grew taller.
+
+Fixes stay inside the one owner rule for the pill: the font and padding now carry max()
+reading floors like every other scaled type, and the bottom offset gains a measured
+thirty-four pixel clearance beat over the scrub band. Both tiers re-measured green -
+fourteen pixel type everywhere, pill bottoms eleven pixels above the band on desktop and
+twenty-three on phone, no overlap with utils or scrub left.
+
+The resting-state plate settled a scare from the awake-state probe: chrome sleep hides
+the transport circle, scrub and footer entirely after the idle beat, so the pill floats
+alone over clean art at rest. The only window where the center circle can sit behind
+pill text is the few seconds while controls are awake right after an interaction -
+accepted as transient, since attention there belongs to the controls, and lifting the
+pill only in the awake state would trade a desktop gain for a phone toast-lane collision.
+
+Harness lessons banked: a stored element reference dies when a screen rebuilds that row,
+so the close door must be re-queried per step instead of cached across steps; and the
+elementFromPoint class returned by a synthetic pointer dispatch is the honest tell for
+which layer actually ate the input - sc-modal__scrim exposed a sheet that had silently
+stayed open because its toggle button had been re-rendered away.
