@@ -88,6 +88,13 @@ function visibleFocusables(root = document) {
     const hostCard = el.closest('sc-card');
     if (hostCard && el !== hostCard) return false;
     if (el.closest('.sc-hpreview')) return false;
+    /* r257 ruling, extending r242: the billboard carousel dots are positional
+       chrome, not content stops - they paginate slides inside one block. A
+       measured trail had the ring park on dot-after-dot (card, billinfo,
+       dot, dot...) so leaving the hero zone took as many presses as the slide
+       count. Dots stay fully reachable by Tab and pointer; arrow/D-pad steps
+       skip them, keeping the hero-to-shelf hop one press for every device. */
+    if (el.matches('.sc-bill__dot')) return false;
     return true;
   });
 }
