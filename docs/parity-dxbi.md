@@ -2537,3 +2537,35 @@ Lesson recorded for future CSS passes: two rules of equal specificity inside one
 block resolve by source order, so a fix inserted above an existing rule silently loses
 to it. Merge into the original rule or place after; the first attempt here measured
 unchanged rects until the values were folded into the later rule itself.
+
+## r240 - the hover flyout could not be flown into, and could stick open forever
+
+The dwell-gated preview opened correctly but its dismissal had two root bugs, both
+measured rather than guessed. First, placement leaves a ten-pixel dead band between
+the card edge and the panel, so a pointer travelling to the panel's own Play button
+crosses bare rail first: pointerout fires with the rail under the cursor and an
+instant hide killed the flyout mid-travel. Second, the staying-inside test was
+undirected - rt.contains(panel) - and the panel mounts under body, so any landing on
+body or html read as "still inside the pair" and exits to plain background never
+scheduled at all: the panel stuck over dead rails until scroll or escape rescued it.
+
+Fixes in hover-preview.js, one owner each: card and panel exits now wait a 140ms
+grace beat (measured travel time across the dead band) that re-entering the pair
+cancels, while every hard vector - press outside, escape, scroll, resize, route swap,
+activation - still calls hide straight and clears the timer; and the staying test is
+now directed containment, card.contains(rt) or panel.contains(rt), so ancestors of
+the pair no longer count as inside. The has() helper died with its last caller and
+was removed.
+
+Verification ran on the browse grid because a fresh profile gates the root route and
+browse cards carry the sc-card tag without the sc-card class. Inter-step probe latency
+measured at two to six milliseconds, so the timeline is honest: panel open after the
+dwell, still open two milliseconds past a background exit, closed by two hundred,
+still open two hundred fifty milliseconds after re-entering the panel during the
+grace, and escape closes synchronously. Plate kept at the root shows the full flyout:
+art, title, meta, synopsis, match chip and the two action doors.
+
+Harness lessons banked for future rounds: webshot eval steps do not await async
+IIFEs, so timing proofs must use cross-step probes with measured latency or in-page
+samplers; and selector truth beats memory - the home rails wear classes the browse
+grid does not.

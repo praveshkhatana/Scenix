@@ -19,6 +19,12 @@
      (title, meta, match, score chip, now badge, art). Nothing invented.
    - Dismissal: pointer leaving both card and panel, any press outside the
      panel, scroll, resize, route change, or activation all close it.
+      Leaving the pair is graceful, though: r240 measures a 10px dead band
+      between card edge and panel, and a pointer crossing it fires pointerout
+      with the rail under the cursor - an instant hide killed the flyout
+      mid-travel to its own Play button. Card/panel exits now wait one grace
+      beat that re-entering the pair cancels; every other vector still closes
+      at once.
 
    Activation rides the existing delegated path: the panel's buttons re-dispatch
    "sc-play" / "sc-activate" ON the card node, so app.js routing and the focal
@@ -29,6 +35,7 @@ import { buildRatingChip } from '../design-kit/components/rating-chip.js';
 
 const DWELL_MS = 360;
 const EDGE = 12; /* viewport margin for the clamped placement */
+const CLOSE_GRACE_MS = 140; /* travel time across the dead band, measured */
 
 export function initHoverPreview() {
   const finePointer = window.matchMedia('(hover: hover) and (pointer: fine)');
@@ -39,8 +46,8 @@ export function initHoverPreview() {
   let activeCard = null;
   let pendingCard = null;
   let dwellTimer = 0;
+  let hideTimer = 0;
 
-  const has = (node, el) => Boolean(node && el && node.contains(el));
 
   function build() {
     panel = document.createElement('div');
@@ -175,6 +182,7 @@ export function initHoverPreview() {
 
   function show(card) {
     clearTimeout(dwellTimer);
+    clearTimeout(hideTimer);
     pendingCard = null;
     activeCard = card;
     /* Lazy build: the touch tier never opens a panel, so it never pays for
@@ -186,12 +194,28 @@ export function initHoverPreview() {
 
   function hide() {
     clearTimeout(dwellTimer);
+    clearTimeout(hideTimer);
+    hideTimer = 0;
     pendingCard = null;
     activeCard = null;
     if (panel) panel.hidden = true;
   }
 
+  /* r240: a graceful exit waits one grace beat; re-entering the pair cancels
+     it. Every hard vector (scroll, escape, press-out, route) calls hide()
+     straight, which clears this timer too. */
+  function scheduleHide() {
+    clearTimeout(hideTimer);
+    hideTimer = setTimeout(() => {
+      hideTimer = 0;
+      hide();
+    }, CLOSE_GRACE_MS);
+  }
+
   document.addEventListener('pointerover', (e) => {
+    const insidePair = e.target && e.target.closest
+      ? (e.target.closest('.sc-hpreview') || e.target.closest('sc-card')) : null;
+    if (insidePair) clearTimeout(hideTimer); /* crossing back cancels the exit */
     if (!gate()) return;
     const card = e.target && e.target.closest ? e.target.closest('sc-card') : null;
     if (!card || card === activeCard || card === pendingCard) return;
@@ -205,8 +229,12 @@ export function initHoverPreview() {
     if (!card) return;
     if (card !== activeCard && card !== pendingCard) return;
     const rt = e.relatedTarget;
-    if (has(rt, card) || has(rt, panel)) return; /* staying inside the pair */
-    hide();
+    /* r240: directed containment - only a landing spot INSIDE the pair
+       counts. The old undirected has(rt, panel) read any ancestor of the
+       panel (body!) as "still inside", so exits to plain background never
+       scheduled and the flyout stuck open over dead rails. */
+    if (rt && (card.contains(rt) || panel.contains(rt))) return;
+    scheduleHide();
   });
 
   document.addEventListener('focusin', (e) => {
@@ -222,8 +250,8 @@ export function initHoverPreview() {
     const card = e.target && e.target.closest ? e.target.closest('sc-card') : null;
     if (!card || card !== activeCard) return;
     const rt = e.relatedTarget;
-    if (has(rt, card) || has(rt, panel)) return;
-    hide();
+    if (rt && (card.contains(rt) || panel.contains(rt))) return;
+    scheduleHide();
   });
 
   /* Any dismiss vector: press outside the panel, escape, scroll (capture -
