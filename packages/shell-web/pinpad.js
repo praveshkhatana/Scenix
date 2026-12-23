@@ -29,6 +29,12 @@ const MAX_LEN = 8;
  */
 export function openPinpad(opts = {}) {
   const mode = opts.mode === 'set' ? 'set' : 'verify';
+  /* r232: the hub session PIN cannot be checked locally - only the server knows
+     it - so verify checks may now be async. The pad stays open while the POST
+     flies, the OK button reports the flight, and a refusal shakes the panel in
+     place instead of closing the dialog and toasting after the fact. Sync
+     checks keep behaving exactly as before; this only widens the contract. */
+  const doneLabel = opts.okLabel || (mode === 'set' ? 'Save PIN' : 'Unlock');
   return new Promise((resolve) => {
     let entry = '';
     let settled = false;
@@ -158,6 +164,22 @@ export function openPinpad(opts = {}) {
         return;
       }
       const res = typeof opts.check === 'function' ? opts.check(entry) : true;
+      if (res && typeof res.then === 'function') {
+        /* Async verify in flight: hold the pad, then land inside it. */
+        okBtn.toggleAttribute('disabled', true);
+        okBtn.setAttribute('label', 'Checking...');
+        res.then(
+          (out) => applyCheck(out),
+          () => applyCheck(opts.wrongMsg || 'The hub would not answer.'),
+        );
+        return;
+      }
+      applyCheck(res);
+    }
+    function applyCheck(res) {
+      okBtn.toggleAttribute('disabled', entry.length < MIN_LEN);
+      okBtn.setAttribute('label', doneLabel);
+      if (settled) return;
       if (res === true) settle(true);
       else showErr(typeof res === 'string' && res ? res : opts.wrongMsg || 'That Settings PIN is not right.');
     }

@@ -627,6 +627,96 @@ export async function renderSettings(ctx) {
   probeRow.append(probeBtn);
   aboutSec.append(probeRow);
 
+  /* r232: the hub guards its own mutations behind ITS Settings PIN - a server-
+     side secret, separate from this device's household-lock gate. One honest
+     row reports both facts (what the hub asks, what this device holds) and mints
+     the capability through the transport owner; hub-port.js stores the token,
+     every protected request inherits it automatically. The row repaints when it
+     opens and after each attempt; a later full "This Hub" pane from the settings
+     parity round may adopt this block whole, so it stays self-contained. */
+  aboutSec.append(
+    sheetHead(
+      'Hub session',
+      'The hub keeps installs and removals behind its own Settings PIN. Browsing never needs it; one unlock carries every protected write from this device.',
+    ),
+  );
+  const hubSessRow = document.createElement('div');
+  hubSessRow.className = 'sc-set-row';
+  const hubSessCopy = document.createElement('div');
+  hubSessCopy.className = 'sc-set-row__copy';
+  const hubSessTitle = document.createElement('h3');
+  hubSessTitle.className = 'sc-set-row__title';
+  hubSessTitle.textContent = 'Hub household session';
+  const hubSessSub = document.createElement('p');
+  hubSessSub.className = 'sc-set-row__sub';
+  hubSessCopy.append(hubSessTitle, hubSessSub);
+  const hubSessCtrls = document.createElement('div');
+  hubSessCtrls.className = 'sc-settings__row';
+  const hubUnlockBtn = document.createElement('sc-button');
+  hubUnlockBtn.setAttribute('label', 'Unlock');
+  hubUnlockBtn.setAttribute('variant', 'line');
+  hubSessCtrls.append(hubUnlockBtn);
+  hubSessRow.append(hubSessCopy, hubSessCtrls);
+  aboutSec.append(hubSessRow);
+  let hubSessBusy = false;
+  async function paintHubSession() {
+    hubUnlockBtn.hidden = true;
+    if (!ctx.hub.status().present) {
+      hubSessSub.textContent = 'No hub answered on this network - nothing here to unlock.';
+      return;
+    }
+    const snap = ctx.hub.adminSnapshot();
+    const cfg = await ctx.hub.request('/app/v1/settings', 6000);
+    const lockInfo = cfg && cfg.settings && typeof cfg.settings.lock === 'object' ? cfg.settings.lock : null;
+    if (snap.active) {
+      hubSessSub.textContent = 'Session open on this device - protected writes go through until it expires or the page reloads.';
+      return;
+    }
+    if (!lockInfo || lockInfo.enabled !== true || lockInfo.pinSet !== true) {
+      hubSessSub.textContent = 'The hub asks no PIN for protected writes - installs go straight through.';
+      return;
+    }
+    hubSessSub.textContent = 'Locked - the hub keeps a Settings PIN of its own; installs and removals ask for it.';
+    hubUnlockBtn.hidden = false;
+  }
+  hubUnlockBtn.addEventListener('sc-press', async () => {
+    if (hubSessBusy) return;
+    hubSessBusy = true;
+    const wasActive = ctx.hub.adminSnapshot().active;
+    const entered = await openPinpad({
+      mode: 'verify',
+      title: 'Hub household session',
+      sub: 'Enter the Settings PIN the hub itself keeps. This device then carries the session for protected writes.',
+      check: async (d) => {
+        const res = await ctx.hub.unlock(d);
+        if (res.ok) return true;
+        return res.message;
+      },
+    });
+    hubSessBusy = false;
+    await paintHubSession();
+    if (entered !== false && !wasActive && ctx.hub.adminSnapshot().active) {
+      ctx.toast('Hub session open', 'Installs and removals now carry this device\'s capability.', 'match');
+    }
+  });
+  /* The hub truth arrives late sometimes: a cold hub spends seconds on its
+     first /healthz build, the boot probe times out, and the bounded re-probe
+     flips presence ~6s in. A row painted once would keep the stale "no hub"
+     copy forever, so the row rides the same sc-hub-status channel the badge
+     uses. Cleanup merges with whatever the pane already owns - the household
+     lock subscription above installed one through root.__scCleanup, and
+     replacing it here would silently unhook that. */
+  function onHubStatusFlip() {
+    paintHubSession();
+  }
+  document.addEventListener('sc-hub-status', onHubStatusFlip);
+  const prevScreenCleanup = root.__scCleanup;
+  root.__scCleanup = () => {
+    if (prevScreenCleanup) prevScreenCleanup();
+    document.removeEventListener('sc-hub-status', onHubStatusFlip);
+  };
+  paintHubSession();
+
   /* ---- footer: sheet L485-488, the commit point for the whole draft ---- */
   const foot = document.createElement('div');
   foot.className = 'sc-settings__foot';

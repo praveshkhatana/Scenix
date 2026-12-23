@@ -493,7 +493,7 @@ export async function renderAddons(ctx) {
       } else if (res.status === 403) {
         ctx.toast(
           'Household PIN needed',
-          'This hub keeps installs and removals behind its household PIN. Browsing stays open; the unlock pane lands with Settings parity.',
+          'The hub guards installs and removals with a Settings PIN of its own. Open Settings, then About > Hub session, and unlock once - this device carries the capability after that.',
           'warn',
         );
       } else if (res.code === 'unknown-addon') {

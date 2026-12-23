@@ -2298,3 +2298,30 @@ whether the directory flips its installed flag once an install actually succeeds
 community ids on addon rows; consuming direct-door catalogs, streams and
 subtitles into home/detail/player when the hub is off; then the SDK and theme
 surface that makes this ecosystem shippable to outside developers.
+
+## r232 - the hub household session unlock lands where the handoff said it would
+- hub-port owns the admin session lifecycle now: x-scenix-admin-session header, unlock(pin),
+  adminSnapshot(), clearAdminSession(); request and requestFull wrap through it so every protected
+  write carries the session automatically once unlocked. The shell-local household-lock stays a
+  separate UI lock; the two are never confused in copy again.
+- pinpad learns async verify: opts.check may return a promise; the OK key holds a checking label
+  while the verdict travels, then the answer lands inside the pad - a wrong PIN shakes there, a
+  right one settles. Sync checks keep working untouched.
+- Settings About gains the Hub session section: one honest row per state (hub unreachable, no PIN
+  set on the hub, session already open, locked) with the Unlock door only when there is something
+  to unlock. The row subscribes to sc-hub-status, so a cold-hub probe flip six seconds after boot
+  corrects the row instead of leaving a stale lie on screen.
+- Addons 403 toast copy now names the real door: Settings then About then Hub session, instead of
+  promising an unlock pane that only existed in the plan.
+- sc-button joins the root-fix league: label enters observedAttributes. A live label swap used to
+  stick on screen forever unless some other observed attribute happened to trigger a sync mid-way;
+  the pinpad round trip (Unlock -> Checking... -> Unlock) proved the gap, and the component now
+  repaints on its own contract.
+- Evidence: plates r232-settings-locked, r232-pinpad, r232-settings-wrongpin,
+  r232-settings-offline, r232-settings-phone. Eval JSON states: live locked copy with Unlock
+  visible; wrong PIN keeps the pad open with the hub's own message and the OK key restored;
+  ?hub=off shows the unreachable copy with the button hidden; phone 390x844 paints one column with
+  an 83px tap target.
+- Harness note kept honest: webshot takes the URL as argv[0]; a --url flag is not read and the run
+  silently stays on the browser new-tab page. Two runs were lost to that silence before the fix.
+- Still open: the install-flip full loop needs the real .24 Settings PIN value (user item one).

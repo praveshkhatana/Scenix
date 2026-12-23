@@ -8,7 +8,12 @@
 
 export class ScButton extends HTMLElement {
   static get observedAttributes() {
-    return ['variant', 'size', 'disabled'];
+    /* r232: 'label' joins the observed set. The header promises the label can
+       come from the attribute, and screens legitimately swap it live (the pin
+       pad's "Unlock" -> "Checking..." -> "Unlock" round trip proved the gap:
+       an unobserved label only repaints when some OTHER observed attribute
+       happens to sync, so a mid-flight change could stick forever). */
+    return ['variant', 'size', 'disabled', 'label'];
   }
 
   constructor() {

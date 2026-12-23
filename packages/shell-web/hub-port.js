@@ -148,7 +148,95 @@ export function createHubPort() {
     }
   }
 
-  return { probe, status, request, requestFull, base };
+  /* r232 OWNER RULING: the hub's admin session lives HERE, in the transport.
+     One module holds the capability token, its expiry and the origin it was
+     minted for; every request and every mutation defers to it instead of
+     carrying a parallel copy of the credential. v1 precedent (hub/web/js/api.js
+     L34-111): an in-memory token, an expiry stamp, and the header attached only
+     while the target origin matches the one the token was minted against - a
+     capability for one hub must never leak to another by accident. The session
+     is deliberately NOT persisted: reload means prove again, exactly like v1. */
+  const ADMIN_HEADER = 'x-scenix-admin-session';
+  let adminToken = null;
+  let adminExpires = 0;
+  let adminOrigin = '';
+
+  function adminActive() {
+    if (!adminToken) return false;
+    if (adminExpires && adminExpires <= Date.now()) return false;
+    return true;
+  }
+
+  /* Merge the capability into whatever headers the caller brought. Absent or
+     expired sessions add nothing, so unlocked shells stay byte-identical. */
+  function withAdminHeaders(init) {
+    if (!adminActive() || adminOrigin !== base()) return init;
+    const merged = { ...(init || {}) };
+    merged.headers = { ...((init && init.headers) || {}), [ADMIN_HEADER]: adminToken };
+    return merged;
+  }
+
+  /* Mint the capability: POST the PIN, keep the token the hub hands back. The
+     response fields mirror the v1 contract (adminSession, adminSessionExpiresAt);
+     a 200 without a token is reported, not swallowed, because a silently
+     dead session would look identical to a locked hub everywhere downstream. */
+  async function unlock(pin) {
+    const res = await requestFull('/app/v1/settings/unlock', 6000, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ pin }),
+    });
+    const data = res.data;
+    if (res.status !== 200 || !data || data.ok === false) {
+      let message = 'The hub would not check the Settings PIN.';
+      if (res.status === 401 || res.status === 403) message = 'That Settings PIN is not right.';
+      else if (res.status === 429) message = 'Too many attempts - wait a moment and try again.';
+      return { ok: false, code: res.status, message };
+    }
+    const token = typeof data.adminSession === 'string' ? data.adminSession.trim() : '';
+    if (!token) {
+      return { ok: false, code: res.status, message: 'The hub opened but sent no session token.' };
+    }
+    const raw = Number(data.adminSessionExpiresAt);
+    let expires = 0;
+    if (Number.isFinite(raw) && raw > 0) expires = raw > 1e12 ? raw : raw * 1000;
+    adminToken = token;
+    adminExpires = expires;
+    adminOrigin = base();
+    return { ok: true, code: res.status, message: '', expiresAt: expires || null };
+  }
+
+  function adminSnapshot() {
+    return { active: adminActive(), expiresAt: adminExpires || null };
+  }
+
+  function clearAdminSession() {
+    adminToken = null;
+    adminExpires = 0;
+    adminOrigin = '';
+  }
+
+  /* request()/requestFull() gain the header through withAdminHeaders so every
+     future protected endpoint inherits the session without knowing it exists. */
+  const origRequest = request;
+  const origRequestFull = requestFull;
+  request = async function (path, timeoutMs, init) {
+    return origRequest.call(null, path, timeoutMs, withAdminHeaders(init));
+  };
+  requestFull = async function (path, timeoutMs, init) {
+    return origRequestFull.call(null, path, timeoutMs, withAdminHeaders(init));
+  };
+
+  return {
+    probe,
+    status,
+    request,
+    requestFull,
+    base,
+    unlock,
+    adminSnapshot,
+    clearAdminSession,
+  };
 }
 
 export default createHubPort;
