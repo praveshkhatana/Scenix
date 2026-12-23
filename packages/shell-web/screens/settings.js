@@ -563,6 +563,48 @@ export async function renderSettings(ctx) {
   ifaceSec.append(
     sheetRow('Intro animation', 'Plays the brand plate once per start; Esc or a tap skips it.', introToggle.el),
   );
+  /* r285 customise home, other half: Home owns hiding (the rail-head control
+     writes prefs at click time); this pane owns bringing them back. The same
+     immediate-commit precedent as the Household PIN row - actions on device
+     facts persist when clicked, Save/Discard deliberately leave them alone.
+     Entries carry their label so a chip keeps speaking even if a hub renames
+     or retires the rail underneath; restore filters by object identity, which
+     survives the ctx.savePrefs merge because entries are copied by reference. */
+  const hidList = document.createElement('div');
+  hidList.className = 'sc-set-hidlist';
+  function paintHidden() {
+    hidList.replaceChildren();
+    const entries = Array.isArray(ctx.prefs.hiddenRails) ? ctx.prefs.hiddenRails : [];
+    if (!entries.length) {
+      const p = document.createElement('p');
+      p.className = 'sc-settings__note';
+      p.textContent = 'Nothing hidden right now - Home draws every rail it knows.';
+      hidList.append(p);
+      return;
+    }
+    for (const e of entries) {
+      const btn = document.createElement('sc-button');
+      btn.setAttribute('variant', 'line');
+      /* label via attribute, never textContent: sc-button copies textContent into
+         its inner .sc-btn but the host keeps the light-DOM node visible too, so a
+         text label renders twice (measured on the r285 plate). pinRemove L494 set
+         the precedent this round follows. */
+      btn.setAttribute('label', 'Restore');
+      btn.addEventListener('sc-press', () => {
+        const rest = (Array.isArray(ctx.prefs.hiddenRails) ? ctx.prefs.hiddenRails : [])
+          .filter((x) => x !== e);
+        ctx.savePrefs({ hiddenRails: rest });
+        paintHidden();
+        ctx.toast('Rail restored', `${e.label || e.key} is back on your shelf.`, 'match');
+      });
+      hidList.append(sheetRow(e.label || e.key, `key: ${e.key}`, btn));
+    }
+  }
+  paintHidden();
+  ifaceSec.append(
+    sheetHead('Hidden rails', 'Rails you hid from Home stay off your shelf until restored here.'),
+    hidList,
+  );
 
   /* ---- about pane: version, theme packs, hub honesty ---- */
   const aboutSec = paneHead(pane('about'), 'About');

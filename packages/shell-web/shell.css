@@ -4080,6 +4080,69 @@ sc-rail:focus-within { --sc-row-hot: 1; }
   background: rgba(255, 255, 255, .07);
 }
 
+/* ---- r285 customise home: per-rail hide control + quiet-shelf notice ----
+   The hide eye follows the row-hot law like See all on desktop (head sets
+   --sc-row-hot on hover and focus-within, so keyboard reaches it too), but
+   touch has no hover: the phone tier pins the control visible outright. */
+.sc-rail__hide {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: calc(26px * var(--s));
+  height: calc(26px * var(--s));
+  margin-left: calc(4px * var(--s));
+  border: none;
+  border-radius: var(--r-badge);
+  background: none;
+  color: var(--ink2);
+  cursor: pointer;
+  opacity: var(--sc-row-hot, 0);
+  transform: translateX(calc(6px * (var(--sc-row-hot, 0) - 1)));
+  transition: opacity var(--motion-fast) linear,
+              transform var(--motion-fast) var(--ease-arrive, ease-out),
+              background-color var(--motion-fast) linear,
+              color var(--motion-fast) linear;
+}
+.sc-rail__hide svg {
+  width: calc(14px * var(--s));
+  height: calc(14px * var(--s));
+}
+.sc-rail__hide:hover {
+  color: var(--ink);
+  background: rgba(255, 255, 255, .07);
+}
+.sc-rail__hide:focus-visible {
+  opacity: 1;
+  transform: none;
+  outline: 2px solid var(--indigo);
+  outline-offset: 2px;
+}
+@media (max-width: 760px) {
+  .sc-rail__hide {
+    opacity: 1;
+    transform: none;
+  }
+}
+.sc-home__empty {
+  margin: calc(16px * var(--s)) 24px;
+  padding: calc(20px * var(--s)) calc(22px * var(--s));
+  max-width: calc(560px * var(--s));
+  border: 1px dashed var(--line);
+  border-radius: var(--r-card);
+  background: rgba(255, 255, 255, .03);
+}
+.sc-home__empty-title {
+  margin: 0 0 calc(6px * var(--s));
+  font-size: var(--t-sub);
+  font-weight: 700;
+  color: var(--ink);
+}
+.sc-home__empty-sub {
+  margin: 0 0 calc(14px * var(--s));
+  font-size: var(--t-meta);
+  color: var(--ink2);
+}
+
 /* ---- the save star that rides every card ---- */
 .sc-card__save {
   position: absolute;

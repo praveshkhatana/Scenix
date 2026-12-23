@@ -512,6 +512,49 @@ export async function renderHome(ctx) {
   srcLine.textContent = sourceLine;
   const rails = document.createElement('div');
   rails.className = 'sc-rails';
+  /* r285 customise home: a shelf the household curates. The hidden set is a
+     pref written through ctx.savePrefs (the one writer path app.js owns), so
+     Settings > Interface sees the same truth and a settings Save cannot drop
+     it. Entries carry their label so a restore chip keeps speaking even if a
+     hub renames or retires the rail underneath. */
+  const hiddenEntries = Array.isArray(ctx.prefs.hiddenRails) ? ctx.prefs.hiddenRails : [];
+  const hiddenKeys = new Set(hiddenEntries.map((e) => e && e.key));
+  let drawnRails = 0;
+  const hideEyeSvg = (d) => {
+    const NS = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(NS, 'svg');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('aria-hidden', 'true');
+    svg.setAttribute('fill', 'none');
+    const path = document.createElementNS(NS, 'path');
+    path.setAttribute('d', d);
+    path.setAttribute('stroke', 'currentColor');
+    path.setAttribute('stroke-width', '2');
+    path.setAttribute('stroke-linecap', 'round');
+    path.setAttribute('stroke-linejoin', 'round');
+    svg.append(path);
+    return svg;
+  };
+  /* Eye-with-slash, drawn stroke like every other icon in the shell. One
+     control per rail head, right of See all; the row-hot law governs its
+     paint on desktop and the phone tier pins it visible (no hover exists). */
+  const makeHide = (railEl, key, label) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'sc-rail__hide';
+    btn.setAttribute('aria-label', `Hide ${label} from Home`);
+    btn.append(hideEyeSvg('M3 3l18 18M10.6 10.6a2 2 0 0 0 2.8 2.8M9.9 4.6A9.6 9.6 0 0 1 12 4.5c7 0 10 7.5 10 7.5a17.6 17.6 0 0 1-3.2 4.3M6.6 6.6C3.9 8.4 2 12 2 12s3 7.5 10 7.5c1.9 0 3.5-.5 4.9-1.2'));
+    btn.addEventListener('click', () => {
+      const list = (Array.isArray(ctx.prefs.hiddenRails) ? [...ctx.prefs.hiddenRails] : [])
+        .filter((e) => e && e.key !== key);
+      list.push({ key, label });
+      ctx.savePrefs({ hiddenRails: list });
+      ctx.toast('Rail hidden', `${label} is off your shelf - bring it back from Settings > Interface.`, 'neutral');
+      ctx.navigate('#/home');
+    });
+    const headEl = railEl.querySelector('.sc-rail__head');
+    if (headEl) headEl.append(btn);
+  };
   /* The source line rides inside the rails column: the sheet pulls the shelf
      up over the hero fade (-mt-8), and a sibling stranded between the two
      layers would sit under the pull with no gutter of its own. */
@@ -551,6 +594,7 @@ export async function renderHome(ctx) {
      a rail with nothing on it is not drawn, on any tier or source. */
   for (const rail of catalog.rails) {
     if (!Array.isArray(rail.items) || !rail.items.length) continue;
+    if (hiddenKeys.has(rail.key)) continue;
     const railEl = document.createElement('sc-rail');
     railEl.id = `sc-rail-${rail.key}`;
     railEl.heading = rail.title;
@@ -580,6 +624,8 @@ export async function renderHome(ctx) {
       const headEl = railEl.querySelector('.sc-rail__head');
       if (headEl) headEl.append(seeAll);
     }
+    makeHide(railEl, rail.key, rail.title || rail.key);
+    drawnRails += 1;
       rails.append(railEl);
     }
     /* Sheet screen 05 adds a "Recommended for You" two-column grid under the
@@ -601,7 +647,11 @@ export async function renderHome(ctx) {
        every tier on purpose: a resize across the breakpoint then needs no
        re-render, and the cost stays bounded because card art is a CSS
        gradient with optional per-URL-cached imagery, never fresh fetches. */
+    const recoHad = recoItems.length > 0;
     if (recoItems.length) {
+      if (hiddenKeys.has('reco')) {
+        recoItems.length = 0;
+      } else {
       const recoEl = document.createElement('sc-rail');
       recoEl.id = 'sc-rail-reco';
       recoEl.setAttribute('data-layout', 'grid');
@@ -611,7 +661,39 @@ export async function renderHome(ctx) {
          heading among sentence-case siblings reads as an accident. */
       recoEl.heading = 'Recommended for you';
       recoItems.forEach((item) => recoEl.track.append(makeCard(item, { shape: 'poster' })));
+      makeHide(recoEl, 'reco', 'Recommended for you');
+      drawnRails += 1;
       rails.append(recoEl);
+      }
+    }
+    /* Honesty for the fully-curated-away shelf: if content existed and the
+       hidden set ate all of it, say so and offer the one-tap way back. A
+       catalog that was already empty stays silent - the source line owns that
+       story, and blaming the household for it would lie. */
+    const offeredKeys = new Set(catalog.rails.filter((r) => Array.isArray(r.items) && r.items.length).map((r) => r.key));
+    if (recoHad) offeredKeys.add('reco');
+    const matchedHidden = hiddenEntries.filter((e) => e && offeredKeys.has(e.key));
+    if (drawnRails === 0 && matchedHidden.length) {
+      const empty = document.createElement('div');
+      empty.className = 'sc-home__empty';
+      const t = document.createElement('p');
+      t.className = 'sc-home__empty-title';
+      t.textContent = 'Your shelf is quiet';
+      const s = document.createElement('p');
+      s.className = 'sc-home__empty-sub';
+      s.textContent = `${matchedHidden.length} hidden rail${matchedHidden.length === 1 ? '' : 's'} would sit here.`;
+      const btn = document.createElement('sc-button');
+      btn.setAttribute('variant', 'line');
+      /* attribute label, not textContent: the host node would double-render the
+         copy next to the inner .sc-btn (same lesson as settings Restore chip). */
+      btn.setAttribute('label', 'Restore all rails');
+      btn.addEventListener('sc-press', () => {
+        ctx.savePrefs({ hiddenRails: [] });
+        ctx.toast('Rails restored', 'Every rail is back on your shelf.', 'match');
+        ctx.navigate('#/home');
+      });
+      empty.append(t, s, btn);
+      rails.append(empty);
     }
     root.append(rails);
 
