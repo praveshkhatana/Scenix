@@ -660,8 +660,10 @@ export async function renderAddons(ctx) {
       : 'Directory descriptor only - no live index is claimed behind this card.';
     const action = makeActionButton(row);
     modalAction = action;
-    wrap.append(hint, action);
-    modal.open({ title: row.name, body: wrap });
+    wrap.append(hint);
+    // r271: the action leaves the scroller - the kit pins it as the footer so
+    // Install/Remove stays reachable without scrolling on short viewports.
+    modal.open({ title: row.name, body: wrap, footer: action });
   }
 
   /* ---- chips: real counts, one active at a time ---- */

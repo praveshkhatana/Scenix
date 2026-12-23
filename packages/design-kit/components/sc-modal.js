@@ -41,26 +41,31 @@ export class ScModal extends HTMLElement {
     title.className = 'sc-modal__title';
     const body = document.createElement('div');
     body.className = 'sc-modal__body';
+    const footer = document.createElement('div');
+    footer.className = 'sc-modal__footer';
     const close = document.createElement('button');
     close.className = 'sc-modal__close';
     close.type = 'button';
     close.setAttribute('aria-label', 'Close');
     close.textContent = '\u2715';
     close.addEventListener('click', () => this.close());
-    panel.append(title, body, close);
+    panel.append(title, body, footer, close);
     this.append(scrim, panel);
     scrim.addEventListener('click', () => this.close());
     this._scrim = scrim;
     this._panel = panel;
     this._title = title;
     this._body = body;
+    this._footer = footer;
   }
 
   /**
-   * Open with a title and body. `body` is a Node (the screen composes it);
+   * Open with a title and body. `body` is a Node (the screen composes it) and
+   * scrolls inside the panel; optional `footer` is a second Node pinned outside
+   * the scroller so primary actions stay reachable on short viewports (r271);
    * `onClose` runs after the exit animation finishes.
    */
-  open({ title = '', body = null, onClose = null } = {}) {
+  open({ title = '', body = null, footer = null, onClose = null } = {}) {
     if (!this._built) this._build();
     clearTimeout(this._closeTimer);
     this._opener = document.activeElement;
@@ -68,6 +73,8 @@ export class ScModal extends HTMLElement {
     this._title.textContent = title;
     this._body.replaceChildren();
     if (body) this._body.append(body);
+    this._footer.replaceChildren();
+    if (footer) this._footer.append(footer);
     this.removeAttribute('data-closing');
     this.dataset.open = '1';
     document.addEventListener('keydown', this._onKey);

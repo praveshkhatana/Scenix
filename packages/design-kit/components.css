@@ -745,6 +745,19 @@ sc-modal[data-closing='1'] .sc-modal__panel {
   overscroll-behavior: contain;
   min-block-size: 0;
 }
+
+/* r271: optional pinned-action slot that lives OUTSIDE the scroller - callers
+   owning a primary action pass it as `footer` so a short viewport never buries
+   the CTA below the fold (probed: the addon-detail action sat at top 370
+   against a 292 body bottom on phone-landscape before this). An empty footer
+   collapses away, so every other modal keeps its exact old geometry. */
+.sc-modal__footer {
+  flex: 0 0 auto;
+  margin-block-start: var(--gap);
+  padding-block-start: var(--gap);
+  border-block-start: 1px solid var(--line);
+}
+.sc-modal__footer:empty { display: none; }
 .sc-modal__close {
   position: absolute;
   top: var(--panel-pad);
