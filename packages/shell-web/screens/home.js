@@ -8,6 +8,7 @@
 
 import { attachArt } from '../art.js';
 import { icon } from '../icons.js';
+import { reducedMotion } from '../motion.js';
 import { HOME_SOURCE_HUB, HOME_SOURCE_MOCK, HOME_SOURCE_PROBING, HOME_SOURCE_SLOW } from '../hub-source.js';
 import { isMyList, toggleMyList } from '../mylist.js';
 import { makeCard, fmtDuration } from '../card-factory.js';
@@ -87,8 +88,10 @@ function billboard(ctx, items) {
   el.setAttribute('aria-label', `Featured: ${items[0].title}`);
   el.style.setProperty('--hero-interval', `${HERO_INTERVAL_MS / 1000}s`);
   /* Theme section 6 lite-mode analogue: reduced motion kills the zoom and the
-     tick fill, and with them the auto-rotation clock. */
-  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) el.classList.add('is-static');
+     tick fill, and with them the auto-rotation clock. r284: the flag is asked
+     of its owner (motion.js, same tree) instead of a second inline matchMedia
+     read - addons.js and mylist.js already import this module the same way. */
+  if (reducedMotion()) el.classList.add('is-static');
 
   const slides = items.map((item, i) => {
     const slide = document.createElement('div');
