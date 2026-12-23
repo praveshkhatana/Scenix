@@ -1431,6 +1431,7 @@ async function wireHubPlayback(ctx, id, r, onTeardown, epOpts = null) {
        resume line, then the plain playing line, in that order. Inside a
        starve window the Buffering/Stalled voice owns the rail; clocks,
        captions and the save throttle below keep walking regardless. */
+    settleRecovery(); /* r255: runway-gated exit from the starve voice */
     if (!starving) {
       markPlaying();
       r.statusText.textContent = lineFor();
@@ -1474,6 +1475,43 @@ async function wireHubPlayback(ctx, id, r, onTeardown, epOpts = null) {
   };
   r.video.addEventListener('waiting', onStarve);
   r.video.addEventListener('stalled', onStarve);
+  /* r255: recovery gets a runway gate, owned here alone. The r255 cadence trace
+     on the honest throttled wire showed the chrome flip-flopping - one "Playing"
+     sample at t+18.4 wedged between Buffering windows, then Buffering again -
+     because every 'playing' event reinstated the voice while the contiguous
+     head buffer held under a second of picture. A voice that oscillates per
+     fetch cycle reads as noise; the fix holds the starve voice until the head
+     runway covers RESUME_RUNWAY_S of picture, then settles once. The check rides
+     timeupdate (silent inside a true starve, alive during playback) so no extra
+     timer joins the runbook. Pause, ended and error still override unconditionally. */
+  const RESUME_RUNWAY_S = 2;
+  const headRunway = () => {
+    const v = r.video;
+    const t = v.currentTime;
+    for (let i = 0; i < v.buffered.length; i += 1) {
+      const s = v.buffered.start(i);
+      const e = v.buffered.end(i);
+      if (t >= s - 0.05 && t < e) return e - t;
+    }
+    let m = 0;
+    for (let i = 0; i < v.buffered.length; i += 1) {
+      const e = v.buffered.end(i);
+      if (e > t) m = Math.max(m, e - t);
+    }
+    return m;
+  };
+  const settleRecovery = () => {
+    if (!starving || r.video.paused) return;
+    if (headRunway() < RESUME_RUNWAY_S) return; /* hold the starve voice */
+    clearStall();
+    starving = false;
+    stalled = false;
+    markPlaying();
+    if (resumeLineUntil > 0) {
+      resumeLineUntil = Math.max(resumeLineUntil, Date.now() + 20000);
+    }
+    r.statusText.textContent = lineFor();
+  };
   /* The buffered underlay breathes on every fetch advance, not only while
      playback walks: inside a starve window timeupdate is silent yet bytes
      still land, and a band frozen at the last walk under-reports what the
@@ -1487,14 +1525,9 @@ async function wireHubPlayback(ctx, id, r, onTeardown, epOpts = null) {
     r.video.classList.add('sc-player__video--seen');
   });
   r.video.addEventListener('playing', () => {
-    clearStall();
-    starving = false;
-    stalled = false;
-    markPlaying();
-    if (resumeLineUntil > 0) {
-      resumeLineUntil = Math.max(resumeLineUntil, Date.now() + 20000);
-    }
-    r.statusText.textContent = lineFor();
+    /* r255: the voice change waits for the runway gate above; a brief play
+     burst on a thin buffer must not out-vote the starve story yet. */
+    settleRecovery();
   });
   r.video.addEventListener('pause', () => { setPlayIcon(false); setStateWord('Paused'); });
   /* r206 resume parity: the fixture tier persisted on pause and on teardown;
