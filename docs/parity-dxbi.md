@@ -2598,3 +2598,30 @@ so the close door must be re-queried per step instead of cached across steps; an
 elementFromPoint class returned by a synthetic pointer dispatch is the honest tell for
 which layer actually ate the input - sc-modal__scrim exposed a sheet that had silently
 stayed open because its toggle button had been re-rendered away.
+
+## r242
+Focus system audit under directional input proved the manager itself healthy - ring
+glides, spatial search stays inside the open modal layer, enter activates - but the
+arrow trail across the browse grid zigzagged between rows because two kinds of
+transient overlay affordance competed with content stops: every card owns an inner
+overlay play button, and focusing a card by keyboard opens the hover-preview flyout
+whose action buttons sit exactly in the gap between rows. Measured pre-fix trail read
+card, flyout button, card instead of card, card, and a down press mid-grid could dump
+the user into the panel between two rows of titles.
+
+Root fix lands in one place, visibleFocusables in focus.js, the single owner of the
+spatial graph: candidates nested inside a card collapse into the card itself, and
+anything inside the flyout leaves the arrow pool entirely. Cards are atomic stops for
+directional devices while Tab and pointer keep the fine-grained path - verified post
+fix with a pure card-to-card trail, enter opening detail for the focused card, and Tab
+from a focused card landing on the inner save control. Blast radius covers every
+screen with cards or rails; modals, sheets and the player hold no such nesting and are
+untouched. Trade-off recorded: a pure remote without Tab loses the direct play door
+inside a card, the same call Stremio television makes.
+
+NCI lane attempted again and answered 403 shared_bearer_user_data_denied on the impact
+route, a new failure shape behind the known 5074 timeout, so targeted source reads fell
+back in as usual. Harness lessons banked: synthetic keydown dispatch on document drives
+the focus handler without CDP timing quirks, while native activation needs the real key
+step; and a cross-step measure that returns null usually means the measured element
+moved underneath the probe, not that the probe threw.

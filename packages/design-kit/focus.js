@@ -77,7 +77,18 @@ function visibleFocusables(root = document) {
     const r = el.getBoundingClientRect();
     if (r.width === 0 && r.height === 0) return false;
     const cs = getComputedStyle(el);
-    return cs.visibility !== 'hidden' && cs.display !== 'none';
+    if (cs.visibility === 'hidden' || cs.display === 'none') return false;
+    /* r242: the spatial graph holds CONTENT stops only. A card is atomic - its
+       inner overlay play button duplicates the stop the card already is - and a
+       hover-preview panel is transient chrome that opens over the gap between
+       rows, so its action buttons used to hijack Down mid-grid (measured trail:
+       card, flyout button, card instead of card, card). Both stay fully reachable
+       by Tab and pointer; only arrow/D-pad steps skip them, keeping rows intact
+       for every directional device at once. Owner of the ruling: this file. */
+    const hostCard = el.closest('sc-card');
+    if (hostCard && el !== hostCard) return false;
+    if (el.closest('.sc-hpreview')) return false;
+    return true;
   });
 }
 
