@@ -1325,6 +1325,12 @@ async function wireHubPlayback(ctx, id, r, onTeardown, epOpts = null) {
   let stallTimer = 0;
   let firstFrame = false;
   const clearStall = () => { clearTimeout(stallTimer); stallTimer = 0; };
+  /* r248 owner of the starve window: while bytes are missing the narrative
+     voice belongs to onStarve/stallTimer alone. Chromium emits stray
+     timeupdates a quarter-second into a stall with currentTime unmoved, and
+     an unguarded handler shouted Playing over a frozen frame. Every exit
+     (playing, ended, error) lowers this flag; nothing else may. */
+  let starving = false;
   /* P2: the transport button carries drawn icons; the state lives in
      data-state and aria-label, never in swapped text nodes. */
   const setPlayIcon = (playing) => {
@@ -1397,10 +1403,14 @@ async function wireHubPlayback(ctx, id, r, onTeardown, epOpts = null) {
     }
   });
   r.video.addEventListener('timeupdate', () => {
-    markPlaying();
     /* Wave 15: one voice for the narrative line - the re-open walk, the
-       resume line, then the plain playing line, in that order. */
-    r.statusText.textContent = lineFor();
+       resume line, then the plain playing line, in that order. Inside a
+       starve window the Buffering/Stalled voice owns the rail; clocks,
+       captions and the save throttle below keep walking regardless. */
+    if (!starving) {
+      markPlaying();
+      r.statusText.textContent = lineFor();
+    }
     paintPos();
     /* r219: caption seed - a saved default language paints from the first
        answer when the copy actually carries it; a live pick always wins. */
@@ -1427,6 +1437,7 @@ async function wireHubPlayback(ctx, id, r, onTeardown, epOpts = null) {
      Playing while the network sat silent. */
   const onStarve = () => {
     clearStall();
+    starving = true;
     setStateWord('Buffering');
     r.statusText.textContent = 'Buffering the copy the hub handed over.';
     stallTimer = setTimeout(() => {
@@ -1452,6 +1463,7 @@ async function wireHubPlayback(ctx, id, r, onTeardown, epOpts = null) {
   });
   r.video.addEventListener('playing', () => {
     clearStall();
+    starving = false;
     markPlaying();
     if (resumeLineUntil > 0) {
       resumeLineUntil = Math.max(resumeLineUntil, Date.now() + 20000);
@@ -1470,6 +1482,7 @@ async function wireHubPlayback(ctx, id, r, onTeardown, epOpts = null) {
   r.video.addEventListener('pause', saveNow);
   r.video.addEventListener('ended', () => {
     clearStall();
+    starving = false;
     clearFirstFrameWatch();
     dropProgress(savedKey);
     setPlayIcon(false);
@@ -1506,6 +1519,7 @@ async function wireHubPlayback(ctx, id, r, onTeardown, epOpts = null) {
   });
   r.video.addEventListener('error', () => {
     clearStall();
+    starving = false;
     clearFirstFrameWatch();
     r.statusText.textContent = FAILED_LINE;
     /* The chrome stays: this is a playback failure, not a missing title. The

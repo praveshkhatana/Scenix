@@ -1,0 +1,309 @@
+/* scenix dev-hub - offline playback test double. Owner: this file, for the wire
+   routes listed below ONLY. The household hub core (hub/index.js on the box) owns
+   the real catalog/negotiation logic; this process exists because that box sleeps
+   between sessions while every shell-web surface still needs a live hub to prove
+   itself against: the profile gate, home rails, detail meta, and above all the
+   PLAYER tier, which mounts a real <video> only when POST /app/v1/play answers
+   with a copy (the fixture tier is a scripted session with no video element).
+
+   Routes owned here:
+     GET  /healthz            -> 200 healthy marker (probe door, same-origin)
+     POST /app/v1/play        -> one copy pointing at the bundled sample clip
+     GET  /media/clip.mp4     -> the sample clip WITH byte-range support (206),
+                                 which is what makes mid-copy seeks observable
+     everything else          -> transparent proxy to the upstream hub (default
+                                 http://127.0.0.1:8788), forwarded WITHOUT an
+                                 Origin header so CSRF posture stays neutral
+
+   Static files are served from the repository root so the whole web shell loads
+   from one origin and the /healthz probe hits this server, not the upstream.
+
+   The clip is the public Big Buck Bunny sample (~10s) from w3schools. It
+   downloads once into the OS temp dir and is cached there; with no network the
+   play door answers 503 with an honest error instead of pretending a copy
+   exists. (googleapis' bucket answers 403 to bare node fetch from this box,
+   measured r248 - w3schools serves the same job with a plain 200.)
+*/
+import http from 'node:http';
+import fs from 'node:fs';
+import fsp from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const ROOT = path.resolve(HERE, '..');
+const PORT = Number(process.env.DEVHUB_PORT || 8901);
+const UPSTREAM = process.env.DEVHUB_UPSTREAM || 'http://127.0.0.1:8788';
+const CLIP_URL = 'https://www.w3schools.com/html/mov_bbb.mp4';
+const CLIP_DIR = path.join(os.tmpdir(), 'scenix-dev-hub');
+const CLIP_PATH = path.join(CLIP_DIR, 'mov-bbb.mp4');
+/* Verified against video.duration at r248 (10.026667s); kept as a literal so
+   the pre-metadata clock in the shell never invents a second truth source for
+   the same clip. */
+const CLIP_DURATION_MS = 10027;
+/* Optional byte-rate ceiling for the media door (kilobytes per second). With
+   it set, /media answers drip bytes instead of the whole body, which is how
+   the shell's starve voices (waiting -> Buffering -> 3s -> Stalled) get proven
+   offline: a 48 kB/s ceiling on a ~788 kB clip delivers slower than playback
+   consumes, so the engine MUST starve mid-copy. Default 0 = unrestricted. */
+const MEDIA_KBPS = Number(process.env.DEVHUB_KBPS || 0);
+
+/* Global byte pacer. A <video> element opens SEVERAL parallel range requests
+   for one copy; a per-request drip would multiply into a faster pipe than the
+   ceiling we promised. One shared tick hands out the MEDIA_KBPS budget across
+   every live media response, so the aggregate rate - not each connection's -
+   is the honest slow-wire the shell's starve voices must survive. */
+const PACE_TICK_MS = 50;
+const pacers = new Set();
+let paceTimer = null;
+function paceStopIfIdle() {
+  if (!pacers.size && paceTimer) {
+    clearInterval(paceTimer);
+    paceTimer = null;
+  }
+}
+function paceFinish(p) {
+  const wasLive = pacers.delete(p);
+  if (!wasLive || p.ended) return;
+  p.ended = true;
+  try { p.res.end(); } catch { /* client hung up mid-stream */ }
+  console.log(`[dev-hub] media ${p.status} throttled ${MEDIA_KBPS}kBps bytes=${p.start}-${p.end} done in ${Date.now() - p.t0}ms`);
+  paceStopIfIdle();
+}
+function pacePump() {
+  const chunk = Math.max(512, Math.round((MEDIA_KBPS * 1024 * PACE_TICK_MS) / 1000));
+  for (const p of Array.from(pacers)) {
+    if (p.off >= p.slice.length) { paceFinish(p); continue; }
+    const n = Math.min(chunk, p.slice.length - p.off);
+    try { p.res.write(p.slice.subarray(p.off, p.off + n)); } catch { /* closed underneath us */ }
+    p.off += n;
+    if (p.off >= p.slice.length) paceFinish(p);
+  }
+  paceStopIfIdle();
+}
+function paceStart(p) {
+  pacers.add(p);
+  if (!paceTimer) paceTimer = setInterval(pacePump, PACE_TICK_MS);
+}
+
+const MIME = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.mjs': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.png': 'image/png',
+  '.svg': 'image/svg+xml',
+  '.mp4': 'video/mp4',
+  '.webmanifest': 'application/manifest+json',
+};
+
+/* The whole clip lives in one Buffer: it is sub-megabyte, and the throttle
+   below needs random access into the bytes to serve ranged drips. */
+let clipPromise = null;
+async function ensureClip() {
+  if (!clipPromise) {
+    clipPromise = (async () => {
+      if (fs.existsSync(CLIP_PATH)) {
+        const buf = await fsp.readFile(CLIP_PATH);
+        return { size: buf.length, buf };
+      }
+      await fsp.mkdir(CLIP_DIR, { recursive: true });
+      console.log('[dev-hub] sample clip absent - fetching once:', CLIP_URL);
+      const res = await fetch(CLIP_URL);
+      if (!res.ok) throw new Error(`clip fetch ${res.status}`);
+      const buf = Buffer.from(await res.arrayBuffer());
+      await fsp.writeFile(CLIP_PATH, buf);
+      console.log('[dev-hub] cached clip at', CLIP_PATH, buf.length, 'bytes');
+      return { size: buf.length, buf };
+    })().catch((err) => {
+      /* A failed download must not poison the cache slot forever. */
+      clipPromise = null;
+      throw err;
+    });
+  }
+  return clipPromise;
+}
+
+function sendJson(res, status, obj) {
+  const body = JSON.stringify(obj);
+  res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'content-length': Buffer.byteLength(body) });
+  res.end(body);
+}
+
+function sendStatic(res, pathname) {
+  const rel = decodeURIComponent(pathname).replace(/^\/+/, '');
+  const abs = path.join(ROOT, rel);
+  if (!abs.replaceAll('\\', '/').startsWith(ROOT.replaceAll('\\', '/') + '/')) {
+    sendJson(res, 403, { error: 'outside repo root' });
+    return;
+  }
+  fs.stat(abs, (err, st) => {
+    if (err || !st.isFile()) {
+      sendJson(res, 404, { error: 'not found', pathname });
+      return;
+    }
+    res.writeHead(200, {
+      'content-type': MIME[path.extname(abs).toLowerCase()] || 'application/octet-stream',
+      'content-length': st.size,
+      'cache-control': 'no-store',
+    });
+    fs.createReadStream(abs).pipe(res);
+  });
+}
+
+/* Byte-range serving: chromium needs 206 responses to seek inside a media file
+   without walking the whole body. Single-range requests only, which is all a
+   <video> element ever asks for. With MEDIA_KBPS set the slice leaves in paced
+   writes (test-double pacing, backpressure ignored on purpose) so the client
+   sees a slow wire; unrestricted mode hands the slice over in one write. */
+function sendClip(req, res) {
+  const t0 = Date.now();
+  ensureClip()
+    .then(({ size, buf }) => {
+      const range = req.headers.range || '';
+      const m = /^bytes=(\d*)-(\d*)$/.exec(range.trim());
+      const base = {
+        'content-type': 'video/mp4',
+        'accept-ranges': 'bytes',
+        'cache-control': 'no-store',
+      };
+      let start = 0;
+      let end = size - 1;
+      let status = 200;
+      if (m && (m[1] || m[2])) {
+        if (m[1]) start = Number(m[1]);
+        if (m[2]) end = Math.min(Number(m[2]), size - 1);
+        if (start > end || start >= size) {
+          res.writeHead(416, { 'content-range': `bytes */${size}` });
+          res.end();
+          return;
+        }
+        status = 206;
+        base['content-range'] = `bytes ${start}-${end}/${size}`;
+      }
+      const length = end - start + 1;
+      res.writeHead(status, Object.assign(base, { 'content-length': length }));
+      if (req.method === 'HEAD') {
+        res.end();
+        return;
+      }
+      const slice = buf.subarray(start, end + 1);
+      if (!MEDIA_KBPS) {
+        console.log(`[dev-hub] media ${status} bytes=${start}-${end} of ${size} in ${Date.now() - t0}ms`);
+        res.end(slice);
+        return;
+      }
+      const pacer = { res, slice, off: 0, status, start, end, t0, ended: false };
+      res.on('close', () => paceFinish(pacer));
+      paceStart(pacer);
+    })
+    .catch(() => {
+      sendJson(res, 503, { error: 'sample clip unavailable - dev-hub has no network and no cached copy' });
+    });
+}
+
+/* Upstream proxy for every route this double does not own. fetch sends no Origin
+   header, so the upstream CSRF rule (explicit Origin -> 403) sees a neutral caller. */
+function proxy(req, res) {
+  const target = UPSTREAM + req.url;
+  const t0 = Date.now();
+  const chunks = [];
+  req.on('data', (c) => chunks.push(c));
+  req.on('end', async () => {
+    try {
+      const init = { method: req.method, redirect: 'manual' };
+      if (chunks.length) init.body = Buffer.concat(chunks);
+      const ct = req.headers['content-type'];
+      if (ct) init.headers = { 'content-type': ct };
+      const up = await fetch(target, init);
+      const buf = Buffer.from(await up.arrayBuffer());
+      const headers = { 'cache-control': 'no-store' };
+      const cth = up.headers.get('content-type');
+      if (cth) headers['content-type'] = cth;
+      res.writeHead(up.status, Object.assign(headers, { 'content-length': buf.length }));
+      console.log(`[dev-hub] proxy ${req.method} ${req.url} -> ${up.status} in ${Date.now() - t0}ms`);
+      res.end(buf);
+    } catch (err) {
+      console.log(`[dev-hub] proxy ${req.url} FAILED: ${err.message}`);
+      sendJson(res, 502, { error: 'upstream unreachable', detail: String(err && err.message) });
+    }
+  });
+}
+
+async function readBody(req) {
+  const chunks = [];
+  for await (const c of req) chunks.push(c);
+  if (!chunks.length) return {};
+  try {
+    return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+  } catch {
+    return {};
+  }
+}
+
+const server = http.createServer(async (req, res) => {
+  const u = new URL(req.url, 'http://localhost');
+  const p = u.pathname;
+  const t0 = Date.now();
+  const done = (line) => console.log(`[dev-hub] ${req.method} ${p} ${line} (${Date.now() - t0}ms)`);
+
+  if (p === '/healthz') {
+    sendJson(res, 200, { ok: true, software: 'scenix-dev-hub', upstream: UPSTREAM });
+    done('200');
+    return;
+  }
+  if (p === '/app/v1/play' && req.method === 'POST') {
+    const body = await readBody(req);
+    if (!body.identity) {
+      sendJson(res, 400, { error: 'play body carries no identity' });
+      done('400 no identity');
+      return;
+    }
+    try {
+      await ensureClip();
+    } catch {
+      sendJson(res, 503, { error: 'clip unavailable offline' });
+      done('503 clip offline');
+      return;
+    }
+    const origin = `http://127.0.0.1:${PORT}`;
+    sendJson(res, 200, {
+      identity: body.identity,
+      title: 'DEV HUB CLIP - big buck bunny',
+      name: 'dev-hub-sample-clip-bbb',
+      url: `${origin}/media/clip.mp4`,
+      container: 'mp4',
+      durationMs: CLIP_DURATION_MS,
+      quality: { applied: 'auto', offered: ['auto'] },
+      sources: [{ label: 'dev-hub clip', quality: '', provider: 'dev-hub' }],
+      subtitleTracks: [],
+      audioTracks: [],
+      /* One clip stands in for every seat: season/episode picks are accepted and
+         logged, but they cannot change the bytes a single clip holds. */
+      intro: null,
+      next: null,
+    });
+    done(`200 identity=${body.identity}${body.episode != null ? ` ep=${body.season ?? '?'}-${body.episode}` : ''}`);
+    return;
+  }
+  if (p.startsWith('/media/') && (req.method === 'GET' || req.method === 'HEAD')) {
+    sendClip(req, res);
+    return;
+  }
+  if (p.startsWith('/app/v1/')) {
+    proxy(req, res);
+    return;
+  }
+  if (req.method === 'GET') {
+    sendStatic(res, p);
+    return;
+  }
+  sendJson(res, 405, { error: 'method not allowed' });
+  done('405');
+});
+
+server.listen(PORT, '127.0.0.1', () => {
+  console.log(`[dev-hub] listening on http://127.0.0.1:${PORT} upstream=${UPSTREAM} root=${ROOT}`);
+});
