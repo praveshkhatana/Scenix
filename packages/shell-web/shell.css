@@ -3935,6 +3935,32 @@ sc-card.sc-search__top .sc-card__now { background: var(--lime); color: var(--on-
 }
 .sc-keypad__key:hover { background: var(--surface3); }
 
+/* r275: phone-landscape leaves roughly 218px of modal body and the full-size
+   keypad ran to 409, so the lower digit rows hid behind a scroll inside the
+   sheet mid-entry. Short viewports get a compact single-line head (prompt and
+   dots side by side) and a 4x3 key grid sized to fit that budget outright. */
+@media (max-height: 430px) {
+  .sc-keypad {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    align-items: center;
+    column-gap: calc(10px * var(--s));
+    row-gap: calc(8px * var(--s));
+    justify-items: start;
+  }
+  .sc-keypad__prompt { grid-column: 1; grid-row: 1; text-align: start; }
+  .sc-keypad__display { grid-column: 2; grid-row: 1; justify-content: end; gap: calc(6px * var(--s)); }
+  .sc-keypad__dot { width: calc(10px * var(--s)); height: calc(10px * var(--s)); }
+  .sc-keypad__err { grid-column: 1 / -1; grid-row: 2; text-align: start; }
+  .sc-keypad__grid {
+    grid-column: 1 / -1;
+    grid-row: 3;
+    grid-template-columns: repeat(4, 1fr);
+    gap: calc(6px * var(--s));
+  }
+  .sc-keypad__key { padding: calc(7px * var(--s)) 0; font-size: var(--t-meta); }
+}
+
 /* ---- add profile ---- */
 
 .sc-padd__cols {
