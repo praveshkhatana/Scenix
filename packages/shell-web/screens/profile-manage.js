@@ -136,6 +136,10 @@ export async function renderProfileManage(ctx) {
     grid.append(key('Clear'));
     grid.append(key('0'));
     wrap.append(prompt, display, err, grid);
+    /* r267: render once at open so the instruction line and dot state exist
+       before the first keypress. render() used to run only inside the key
+       handlers, so a freshly opened keypad sat silent above an empty prompt. */
+    render();
     modal.open({ title: p.pinSet ? 'Change PIN' : 'Set a PIN', body: wrap });
   }
 
