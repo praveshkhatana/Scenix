@@ -101,19 +101,24 @@ function debounce(fn, ms) {
 /* ---- hash router ---- */
 function parseHash() {
   const raw = window.location.hash.replace(/^#\/?/, '');
-  const [name, ...rest] = raw.split('/');
+  /* r246: an episode rides the player URL as ?ep=<season>-<number>. The query
+     splits off before segments so no id ever contains a '?', and only the
+     player route reads it - every other screen ignores what it does not use. */
+  const qAt = raw.indexOf('?');
+  const query = qAt >= 0 ? new URLSearchParams(raw.slice(qAt + 1)) : null;
+  const [name, ...rest] = (qAt >= 0 ? raw.slice(0, qAt) : raw).split('/');
   if (!name || name === 'home') return { name: 'home', params: {} };
   if (name === 'search') return { name: 'search', params: {} };
   if (name === 'detail' && rest[0]) return { name: 'detail', params: { id: decodeURIComponent(rest[0]) } };
   /* Wave 10: the player accepts a second segment carrying the channel it is
      tuned to; browse accepts a genre preset from a home row or category. */
   if (name === 'player' && rest[0]) {
-    return {
-      name: 'player',
-      params: rest[1]
-        ? { id: decodeURIComponent(rest[0]), channel: decodeURIComponent(rest[1]) }
-        : { id: decodeURIComponent(rest[0]) },
-    };
+    const params = rest[1]
+      ? { id: decodeURIComponent(rest[0]), channel: decodeURIComponent(rest[1]) }
+      : { id: decodeURIComponent(rest[0]) };
+    const ep = query && query.get('ep');
+    if (ep) params.ep = ep;
+    return { name: 'player', params };
   }
   if (name === 'settings') return { name: 'settings', params: {} };
   if (name === 'sources') return { name: 'sources', params: {} };

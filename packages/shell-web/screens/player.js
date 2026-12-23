@@ -21,6 +21,7 @@ import { attachArt } from '../art.js';
 import { icon } from '../icons.js';
 import { attachSeekThumbs } from '../seek-thumbs.js';
 import { attachPlayerGestures } from '../player-gestures.js';
+import { wireEpisodes, epToken, epLine, epUrl } from '../hub-source.js';
 
 const PHASE_WORD = {
   idle: 'Idle',
@@ -73,7 +74,7 @@ function notFound(ctx, id, opts = {}) {
    origin is not its own), some other status, or silence. The player never
    paints the mock-miss note for these: the hub DID answer, just not with a
    copy, and saying "the mock library has no title" would be a lie. */
-function hubRefusalCard(ctx, id, refusal) {
+function hubRefusalCard(ctx, id, refusal, epOpts) {
   const el = document.createElement('div');
   el.className = 'sc-empty';
   const t = document.createElement('p');
@@ -92,6 +93,11 @@ function hubRefusalCard(ctx, id, refusal) {
     t.textContent = 'The hub stayed silent';
     n.textContent =
       `The play request for "${id}" got no answer within 35 seconds - a cold source can take longer, or the hub is down. The player refuses to fake a stream.`;
+  }
+  /* r246: an episode seat that found no copy still knows WHICH seat it was -
+     the card names it instead of pretending the whole show vanished. */
+  if (epOpts) {
+    n.textContent += ` This was the ${epToken(epOpts)} seat - the shelf keeps its door open.`;
   }
   const back = document.createElement('sc-button');
   back.setAttribute('label', 'Back home');
@@ -539,7 +545,22 @@ function buildNextUpCard() {
    is true: negotiating, buffering, playing, stalling, ended, or the browser
    refusing the copy. A refusal or a silent hub gets its own honest card
    above, never the mock-miss note. */
-function buildHubPlayer(ctx, id) {
+/* r246: the episode door lives in the URL (?ep=<season>-<number>), so every
+   episode switch is a navigation: the back button walks episodes, a shared
+   link reseats exactly one episode, and teardown stays the screen's own job.
+   One parser owns the grammar; a malformed query is ignored, never an error
+   screen - the show simply plays from whatever the hub seats first. */
+function parseEpParam(raw) {
+  if (typeof raw !== 'string') return null;
+  const m = /^(\d+)-(\d+)$/.exec(raw.trim());
+  if (!m) return null;
+  const season = Number(m[1]);
+  const number = Number(m[2]);
+  if (!isFinite(season) || !isFinite(number) || number < 1) return null;
+  return { season, number };
+}
+
+function buildHubPlayer(ctx, id, epOpts) {
   const root = document.createElement('div');
   /* The --hub class scopes the wave-14 phone-stage CSS to the real picture;
      the mock stage keeps its wave-8 layout on every tier. */
@@ -592,7 +613,15 @@ function buildHubPlayer(ctx, id) {
   titleMeta.className = 'sc-player__titlemeta';
   titleMeta.textContent = 'The hub is negotiating the copy.';
   titlecard.append(eyebrow, titleEl, titleMeta);
-  stage.append(titlecard);
+  /* r246: the top-left stack is ONE flow column - lockup above the honest
+     status card. As absolute siblings they collided the moment a hub scene
+     name wrapped past two lines (r246 plate evidence). The wrapper is
+     display:contents outside the desktop scope, so every other tier keeps
+     anchoring its pieces itself. */
+  const lockup = document.createElement('div');
+  lockup.className = 'sc-player__lockup';
+  lockup.append(titlecard);
+  stage.append(lockup);
 
   /* P11: the honest status rail - one card, bottom-left over the scrim, with
      the state word as a chip and the narration as meta text. One fact, one
@@ -609,7 +638,7 @@ function buildHubPlayer(ctx, id) {
   statusText.textContent =
     'Asking the hub for a copy - a cold source can take ten to thirty seconds.';
   statusrail.append(stateChip, statusText);
-  stage.append(statusrail);
+  lockup.append(statusrail);
 
   const controls = document.createElement('div');
   controls.className = 'sc-player__controls';
@@ -758,7 +787,7 @@ function buildHubPlayer(ctx, id) {
     seek, posEl, durEl, buffered, scrubWrap, playBtn, backBtn, fwdBtn, muteBtn, fsBtn, gearBtn, factEl,
     cluster,
     controls,
-  }, (fn) => { teardownExtra = fn; });
+  }, (fn) => { teardownExtra = fn; }, epOpts);
   return root;
 }
 
@@ -819,7 +848,7 @@ function dropProgress(identity) {
 /* The async half: negotiate the copy, seat it in the <video>, and bind every
    control to the real element. Runs after the stage is already on screen, so
    the negotiating line shows while the hub thinks. */
-async function wireHubPlayback(ctx, id, r, onTeardown) {
+async function wireHubPlayback(ctx, id, r, onTeardown, epOpts = null) {
   /* Wave 14: browser-local resume, hub mode only. The remux copy is a
      sequential stream: seekable stays [0,0] and the element duration lies
      mid-stream, so an element-side currentTime seek can never land. The saved
@@ -827,22 +856,32 @@ async function wireHubPlayback(ctx, id, r, onTeardown) {
      copy there and the element timeline starts with it. The mock screen keeps
      its wave-8 position behavior by contract; two progress models must not
      fight over the same card. */
-  const savedEntry = readProgress(id);
+  /* r246: an episode seat carries its own resume key. The show identity alone
+     would let episode 2 inherit episode 1's watched point; the suffix keeps
+     every episode's position independent while a bare-show URL keeps using the
+     unsuffixed key. One rule, owned here. */
+  const savedKey = epOpts ? `${id}:${epOpts.season}-${epOpts.number}` : id;
+  const baseOpts = epOpts ? { season: epOpts.season, episode: epOpts.number } : {};
+  const savedEntry = readProgress(savedKey);
   let savedMs = savedEntry && savedEntry.ms > RESUME_MIN_MS ? savedEntry.ms : 0;
-  let target = await ctx.hubSource.playIdentity(id, { positionMs: savedMs });
+  let target = await ctx.hubSource.playIdentity(id, { positionMs: savedMs, ...baseOpts });
   if (target && !target.refusal && savedMs > 0) {
     const durMs =
       typeof target.durationMs === 'number' && target.durationMs > 0 ? target.durationMs : 0;
     if (durMs > 0 && savedMs >= durMs - RESUME_TAIL_MS) {
       /* The saved point sits at the tail of the copy: drop it, ask the start. */
-      dropProgress(id);
+      dropProgress(savedKey);
       savedMs = 0;
-      target = await ctx.hubSource.playIdentity(id, { positionMs: 0 });
+      target = await ctx.hubSource.playIdentity(id, { positionMs: 0, ...baseOpts });
     }
   }
+  /* r246: the series shelf, once the meta answer lands. index -1 means the URL
+     named an episode the list does not carry; the chrome then stays quiet and
+     the seated copy stands alone rather than lying about its place. */
+  let epState = null;
   if (!target || target.refusal !== undefined) {
     /* Refusal or silence: its own honest card, never the mock-miss note. */
-    r.root.replaceChildren(hubRefusalCard(ctx, id, (target && target.refusal) || 0));
+    r.root.replaceChildren(hubRefusalCard(ctx, id, (target && target.refusal) || 0, epOpts));
     return;
   }
   /* Wave 15 addendum: silent-src first-frame watch. The box can answer a play
@@ -912,12 +951,57 @@ async function wireHubPlayback(ctx, id, r, onTeardown) {
   if (typeof ctx.hubSource.meta === 'function') {
     ctx.hubSource.meta(id).then((j) => {
       const u = j && (j.backdrop || j.poster);
-      if (u) stage.style.setProperty('--sc-bed', bedVar(u));
+      /* r246 root fix: this callback referenced a bare `stage` that does not
+         exist in this scope - the ReferenceError died silently in the catch
+         below and took the whole meta answer with it (bed never fed, and once
+         the shelf landed, no episode chrome either). r.stage is the one stage. */
+      if (u) r.stage.style.setProperty('--sc-bed', bedVar(u));
       /* The watching stack names the film, never the identity string. */
       const name = j && (j.name || j.title);
       if (name && r.glyph.textContent === id) r.glyph.textContent = name;
-    }).catch(() => { /* the bed stays dark; the picture stands alone */ });
+      /* r246: the same answer carries the series shelf. Two or more episodes
+         unlock the episode chrome: title-card line, next pill, sheet group.
+         A bare show URL assumes the hub seats the head of the list - for a
+         fresh show the first playable copy is its first episode in practice. */
+      const list = wireEpisodes(j && j.episodes);
+      if (list.length > 1) {
+        let index = -1;
+        if (epOpts) {
+          index = list.findIndex(
+            (e) => e.season === epOpts.season && e.number === epOpts.number,
+          );
+        }
+        if (index < 0 && !epOpts) index = 0;
+        epState = { list, index };
+        paintEpisodeChrome();
+      }
+    }).catch((err) => {
+      /* Loud in the console on purpose: r246 lost a whole meta answer to a
+         ReferenceError buried in this catch. The stage keeps its dark bed and
+         the picture stands alone - but the console now says why. */
+      console.warn('player meta feed failed:', (err && err.message) || err);
+    });
   }
+  /* r246: one painter for every episode surface the meta answer unlocks. It
+     runs once when the shelf lands; the settings sheet reads epState when it
+     opens and the ended handler reads it when the clip finishes. */
+  const paintEpisodeChrome = () => {
+    if (!epState) return;
+    const { list, index } = epState;
+    const cur = index >= 0 ? list[index] : null;
+    const next = index >= 0 && index < list.length - 1 ? list[index + 1] : null;
+    if (cur) {
+      r.titleMeta.textContent = epLine(cur);
+      r.seat(`Episode ${index + 1} of ${list.length} - the shelf URL reseats this copy.`);
+    }
+    if (next) {
+      r.cluster.nextPill.hidden = false;
+      r.cluster.nextPill.onclick = () => ctx.navigate(epUrl(id, next));
+    } else {
+      r.cluster.nextPill.hidden = true;
+      r.cluster.nextPill.onclick = null;
+    }
+  };
   /* The play answer knows the film too: seat the friendly name at once so the
      top row never shows a raw identity even while meta is still walking. */
   if (target && target.title) r.glyph.textContent = target.title;
@@ -1127,6 +1211,30 @@ async function wireHubPlayback(ctx, id, r, onTeardown) {
      sheet builds the same silhouette over its own facts. */
   const openSheet = () => {
     const body = document.createElement('div');
+    /* r246: the episode shelf rides the same sheet silhouette. Chips carry the
+       shared epLine vocabulary; picking one navigates - the URL is the door,
+       so back, share and resume all agree on which episode is live. */
+    if (epState && epState.list.length > 1) {
+      const epChips = [];
+      epState.list.forEach((ep, i) => {
+        const chip = document.createElement('button');
+        chip.type = 'button';
+        chip.className = 'sc-player__chip';
+        chip.textContent = epLine(ep);
+        chip.setAttribute('aria-pressed', String(i === epState.index));
+        chip.addEventListener('click', () => {
+          sheet.close();
+          if (i !== epState.index) ctx.navigate(epUrl(id, ep));
+        });
+        epChips.push(chip);
+      });
+      body.append(sheetGroup(
+        'Episodes',
+        epChips,
+        '',
+        `${epState.list.length} episodes catalogued - picking one re-negotiates the copy from the top.`,
+      ));
+    }
     const audioChips = [];
     for (const tr of currentTracks) {
       if (!tr || !tr.id) continue;
@@ -1309,7 +1417,7 @@ async function wireHubPlayback(ctx, id, r, onTeardown) {
     const now = Date.now();
     if (now - lastSaveAt >= 5000) {
       lastSaveAt = now;
-      writeProgress(id, mediaPos() * 1000);
+      writeProgress(savedKey, mediaPos() * 1000);
     }
   });
   /* The starve voice, one owner for "the engine needs bytes": 'waiting' fires
@@ -1357,13 +1465,13 @@ async function wireHubPlayback(ctx, id, r, onTeardown) {
      Same map, same rules - these two hooks are the hub side of that deal. */
   const saveNow = () => {
     const ms = Math.round(mediaPos() * 1000);
-    if (ms > 0) writeProgress(id, ms);
+    if (ms > 0) writeProgress(savedKey, ms);
   };
   r.video.addEventListener('pause', saveNow);
   r.video.addEventListener('ended', () => {
     clearStall();
     clearFirstFrameWatch();
-    dropProgress(id);
+    dropProgress(savedKey);
     setPlayIcon(false);
     setStateWord('Finished');
     r.statusText.textContent = 'The copy reached its end.';
@@ -1371,8 +1479,22 @@ async function wireHubPlayback(ctx, id, r, onTeardown) {
        pins the fill to the real finish so bar and word agree. */
     paintPos();
     /* r212 P6 hub tier: a seat answer carrying a next copy turns the silent
-       end into the same visible door set the fixture tier offers. */
-    if (target.next && typeof target.next.identity === 'string') {
+       end into the same visible door set the fixture tier offers. r246: when
+       the series shelf is known the episode list outranks the copy's own next
+       hint - the shelf URL keeps resume, back and share aligned on one episode. */
+    const epiNext =
+      epState && epState.index >= 0 && epState.index < epState.list.length - 1
+        ? epState.list[epState.index + 1]
+        : null;
+    if (epiNext) {
+      nextHubCard.open({
+        lineText: `Up next: ${epLine(epiNext)}`,
+        metaText: `Episode ${epState.index + 2} of ${epState.list.length} - the shelf URL reseats from the top.`,
+        countFrom: 5,
+        onTake: () => ctx.navigate(epUrl(id, epiNext)),
+        onStay: () => r.seat('Stayed on the finished episode - the next one waits in the settings sheet.'),
+      });
+    } else if (target.next && typeof target.next.identity === 'string') {
       nextHubCard.open({
         lineText: `Up next on the hub: ${target.next.title || target.next.identity}`,
         metaText: `${Math.max(1, Math.round(target.next.durationMs / 60000))} min catalogued - the count re-seats from the top.`,
@@ -1767,7 +1889,7 @@ export async function renderPlayer(ctx, params) {
      /app/v1/play; mock ids and hub-off stay on the session path below,
      untouched. */
   if (typeof id === 'string' && id.includes(':') && (await ctx.hubSource.hubOn())) {
-    return buildHubPlayer(ctx, id);
+    return buildHubPlayer(ctx, id, parseEpParam(params && params.ep));
   }
   const item = await ctx.source.getDetail(id);
   if (!item) return notFound(ctx, id);
@@ -1892,6 +2014,16 @@ export async function renderPlayer(ctx, params) {
   let transport = 'idle';
   let qualIndex = 0;
   let epIndex = episodes ? 0 : -1;
+  /* r246: the detail shelf links every tile through the same episode door
+     (?ep=S-N). The fixture tier honours that URL by seeding its index here;
+     from this point the in-screen goto stays the only mover, no rewriting. */
+  if (episodes) {
+    const want = parseEpParam(params && params.ep);
+    if (want) {
+      const hit = episodes.findIndex((e) => Number(e.num) === want.number);
+      if (hit >= 0) epIndex = hit;
+    }
+  }
   /* r212: the card body, the countdown and the exit-flag bargain moved to the
      shared buildNextUpCard owner; this screen keeps its words and its roads. */
   const nextUp = buildNextUpCard();
@@ -2097,15 +2229,15 @@ export async function renderPlayer(ctx, params) {
   root.append(sheet);
   const openSheet = () => {
     const body = document.createElement('div');
-    body.append(sheetGroup('Audio', [audioSel], ''));
-    body.append(sheetGroup('Subtitles', [subSel], ''));
-    body.append(sheetGroup('Stream quality', [qualSel], ''));
+    /* r246 order parity: the hub tier opens its sheet with the episode shelf -
+       for a series that is the row viewers reach for first. The fixture tier
+       keeps the same opening row so one concept, one order, both tiers. */
     if (episodes) {
       const chips = episodes.map((ep, i) => {
         const chip = document.createElement('button');
         chip.type = 'button';
         chip.className = 'sc-player__chip';
-        chip.textContent = `Ep ${ep.num}: ${ep.title}`;
+        chip.textContent = epLine(ep);
         chip.setAttribute('aria-pressed', i === epIndex ? 'true' : 'false');
         chip.addEventListener('click', () => {
           sheet.close();
@@ -2115,6 +2247,9 @@ export async function renderPlayer(ctx, params) {
       });
       body.append(sheetGroup('Episodes', chips, ''));
     }
+    body.append(sheetGroup('Audio', [audioSel], ''));
+    body.append(sheetGroup('Subtitles', [subSel], ''));
+    body.append(sheetGroup('Stream quality', [qualSel], ''));
     sheet.open({ title: 'Playback settings', body });
   };
   gearBtn.addEventListener('click', openSheet);
@@ -2151,7 +2286,7 @@ export async function renderPlayer(ctx, params) {
     const ep = episodes[epIndex];
     seat(`Episode ${ep.num} of ${episodes.length}: ${ep.title} - re-seated from the top.`);
     /* the desktop title-card meta rides the picked episode, not episode one */
-    fcardMeta.textContent = `Ep ${ep.num}: ${ep.title}`;
+    fcardMeta.textContent = epLine(ep);
   };
 
   /* r172 desktop rebase pieces on the fixture stage: the grade wash, the top
@@ -2188,7 +2323,7 @@ export async function renderPlayer(ctx, params) {
   const fcardMeta = document.createElement('p');
   fcardMeta.className = 'sc-player__titlemeta';
   fcardMeta.textContent = episodes && episodes.length
-    ? `Ep ${episodes[0].num}: ${episodes[0].title}`
+    ? epLine(episodes[epIndex])
     : `${streams[0].label} - mock copy.`;
   fcard.append(fcardTitle, fcardMeta);
   stage.append(gradeEl, fcard, topbar.bar);
@@ -2230,7 +2365,7 @@ export async function renderPlayer(ctx, params) {
   function openNextUp() {
     const ep = episodes[epIndex + 1];
     nextUp.open({
-      lineText: `Episode ${ep.num} of ${episodes.length}: ${ep.title}`,
+      lineText: `Up next: ${epLine(ep)}`,
       metaText: `${ep.durationMin} min catalogued - the count re-seats from the top.`,
       countFrom: NEXT_UP_COUNT_S,
       onTake: () => gotoEpisode(epIndex + 1),

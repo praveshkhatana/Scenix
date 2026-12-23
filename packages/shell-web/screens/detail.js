@@ -14,7 +14,14 @@
 
 import { attachArt } from '../art.js';
 import { feature } from '../../sdk/features.js';
-import { DETAIL_FALLBACK_LINE, DETAIL_MISS_LINE } from '../hub-source.js';
+import {
+  DETAIL_FALLBACK_LINE,
+  DETAIL_MISS_LINE,
+  wireEpisodes,
+  epToken,
+  epLine,
+  epUrl,
+} from '../hub-source.js';
 import { icon } from '../icons.js';
 import { isMyList, toggleMyList } from '../mylist.js';
 import { makeCard, fmtDuration } from '../card-factory.js';
@@ -140,11 +147,16 @@ export async function renderDetail(ctx, params) {
   let item = null;
   let extraLine = null;
   let hubMode = false;
+  /* r246: the episode shelf needs the raw episodes[] before toItem drops it.
+     One normalizer owns the shape (hub-source.js), both tiers feed it: the
+     hub meta answer on one side, the fixture library on the other. */
+  let shelfEps = [];
   if (st.present) {
     const hubItem = await ctx.hubSource.meta(id);
     if (hubItem) {
       item = ctx.hubSource.toItem(hubItem);
       hubMode = true;
+      shelfEps = wireEpisodes(hubItem.episodes);
     }
   }
   if (!item) {
@@ -152,6 +164,7 @@ export async function renderDetail(ctx, params) {
     if (!item) return st.present ? notFoundHub(ctx, id) : notFound(ctx, id);
     if (st.present) extraLine = DETAIL_FALLBACK_LINE;
   }
+  if (!hubMode) shelfEps = wireEpisodes(item.episodes);
 
   // r229: hub mode used to hard-empty the stream list because the rigs tested
   // until then answered meta without providers; the real household hub does
@@ -267,9 +280,14 @@ export async function renderDetail(ctx, params) {
   const playLabel = document.createElement('span');
   playLabel.textContent = 'Play Movie';
   play.append(playLabel);
-  play.addEventListener('click', () =>
-    ctx.navigate(`#/player/${encodeURIComponent(item.id)}`),
-  );
+  /* r246: a series with a shelf opens its first catalogued episode through
+     the same door every tile uses - the assumption the hub player makes for
+     a bare show URL, made visible in the button instead of hidden inside
+     the hub's seat order. A film keeps its plain player link. */
+  const playHref = shelfEps.length > 1
+    ? epUrl(id, shelfEps[0])
+    : `#/player/${encodeURIComponent(item.id)}`;
+  play.addEventListener('click', () => ctx.navigate(playHref));
 
   const lib = document.createElement('button');
   lib.type = 'button';
@@ -328,6 +346,65 @@ export async function renderDetail(ctx, params) {
   synSec.className = 'sc-detail__sect';
   synSec.append(synHead, desc);
   main.append(synSec);
+
+  /* r246: the series shelf - the shell's first surface that spends the
+     episodes[] the hub meta already carried. Flat in wire order (season-major
+     on the wire evidence), each tile a link through the one episode door
+     (?ep=S-N) so back, share and resume agree on what is live. Two or more
+     entries only: a one-entry list is a film wearing a costume. */
+  if (feature('detailEpisodes') && shelfEps.length > 1) {
+    const epHead = document.createElement('h3');
+    epHead.className = 'sc-detail__sechead';
+    epHead.textContent = `Episodes (${shelfEps.length})`;
+    const grid = document.createElement('div');
+    grid.className = 'sc-detail__epgrid';
+    for (const ep of shelfEps) {
+      const tile = document.createElement('a');
+      tile.className = 'sc-detail__eptile';
+      tile.href = epUrl(id, ep);
+      tile.title = ep.synopsis || epLine(ep);
+      const art = document.createElement('span');
+      art.className = 'sc-detail__epart';
+      if (ep.thumb) {
+        const img = document.createElement('img');
+        img.loading = 'lazy';
+        img.decoding = 'async';
+        img.alt = '';
+        img.src = ep.thumb;
+        /* The CDN can stall or refuse like any other: the gradient bed under
+           the badge stays, the empty frame never paints as broken. */
+        img.addEventListener('error', () => img.remove(), { once: true });
+        art.append(img);
+      }
+      const token = document.createElement('span');
+      token.className = 'sc-detail__eptoken';
+      token.textContent = epToken(ep);
+      art.append(token);
+      const label = document.createElement('span');
+      label.className = 'sc-detail__eplabel';
+      const tTitle = document.createElement('span');
+      tTitle.className = 'sc-detail__eptitle';
+      tTitle.textContent = ep.title || epToken(ep);
+      label.append(tTitle);
+      if (ep.year) {
+        const tYear = document.createElement('span');
+        tYear.className = 'sc-detail__epyear';
+        tYear.textContent = String(ep.year);
+        label.append(tYear);
+      }
+      tile.append(art, label);
+      grid.append(tile);
+    }
+    const epSec = document.createElement('section');
+    epSec.className = 'sc-detail__sect';
+    /* The show's own hue pair beds every tile slot - same source the trailer
+       slot reads, so a missing thumb lands on the show's colours, not a
+       generic grey. */
+    epSec.style.setProperty('--hue-a', String(item.posterSpec.hueA));
+    epSec.style.setProperty('--hue-b', String(item.posterSpec.hueB));
+    epSec.append(epHead, grid);
+    main.append(epSec);
+  }
 
   /* Sheet 03 lines 349-366: Top Cast as a row of round avatars over names.
      r229: hub-source now hands every entry {name, character, profile}; entries

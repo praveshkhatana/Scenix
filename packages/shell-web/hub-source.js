@@ -36,6 +36,72 @@ export const MODE_LINE_HUB =
 export const MODE_LINE_MOCK =
   'Mode: mock - no hub answering on this network, every shelf runs on fixtures.';
 
+/* r246: the hub meta answer already carries a flat episodes[] list for
+   series ({season, episode, title, synopsis, releasedAt, thumb, remoteId}),
+   but no shell surface consumed it - buildHubPlayer had no episode concept at
+   all, so a hub-backed series could never leave its first episode. These three
+   functions are the single owners of the episode vocabulary: wireEpisodes
+   normalizes any wire payload (the r229 rule applied to episodes), epToken
+   names one episode for badges and chips, epLine writes the full chip line.
+   Module-level because three surfaces consume them (detail shelf, hub player,
+   fixture player) and none may grow its own dialect. */
+export function wireEpisodes(list) {
+  if (!Array.isArray(list)) return [];
+  const out = [];
+  for (const e of list) {
+    if (!e || typeof e !== 'object') continue;
+    const rawNum = Number(e.episode ?? e.number ?? e.num);
+    const number = isFinite(rawNum) && rawNum > 0 ? Math.round(rawNum) : null;
+    const rawSeason = e.season == null ? NaN : Number(e.season);
+    const season = isFinite(rawSeason) && rawSeason >= 0 ? Math.round(rawSeason) : null;
+    const title = typeof e.title === 'string' ? e.title : '';
+    if (!title && number == null && season == null) continue; /* unnameable row */
+    let year = null;
+    if (typeof e.releasedAt === 'number' && isFinite(e.releasedAt) && e.releasedAt > 0) {
+      const y = new Date(e.releasedAt).getFullYear();
+      if (isFinite(y) && y > 1900) year = y;
+    }
+    out.push({
+      num: number != null ? number : out.length + 1,
+      number,
+      season,
+      title,
+      synopsis: typeof e.synopsis === 'string' ? e.synopsis : '',
+      thumb: typeof e.thumb === 'string' ? e.thumb : '',
+      remoteId: typeof e.remoteId === 'string' ? e.remoteId : '',
+      year,
+    });
+  }
+  return out;
+}
+
+export function epToken(ep) {
+  if (!ep) return '';
+  if (ep.season != null && ep.number != null) return `S${ep.season}:E${ep.number}`;
+  const n = ep.number != null ? ep.number : ep.num;
+  return n != null ? `Ep ${n}` : '';
+}
+
+export function epLine(ep) {
+  if (!ep) return '';
+  const token = epToken(ep);
+  return ep.title ? `${token} - ${ep.title}` : token;
+}
+
+/* r246: one owner for the episode URL grammar, because two surfaces build it
+   (the detail shelf tiles and the player's own sheet chips/next pill) and a
+   fork here would desync resume keys from shared links. A season-less list
+   rides season 0; parseEpParam on the player side accepts that shape. */
+export function epUrl(id, ep) {
+  const season = ep && ep.season != null ? ep.season : 0;
+  let number = 1;
+  if (ep) {
+    if (ep.number != null) number = ep.number;
+    else if (ep.num != null) number = ep.num;
+  }
+  return `#/player/${id}?ep=${season}-${number}`;
+}
+
 export function createHubSource(hub) {
   let cached = null; /* { present, at } - the probe gate, cached briefly */
 
@@ -205,8 +271,15 @@ export function createHubSource(hub) {
     /* r220: an explicit band pick replaces the auto default; the coalescing
        key already covers it because the whole body shape rides the key. */
     if (opts.quality) body.quality = opts.quality;
+    /* r246: a series seat names its episode here. The hub play route reads
+       season/episode off the same body (hub core parses both fields), so the
+       episode door needs no second endpoint - and the coalescing key must
+       carry them too, or episode 2 would reuse episode 1's in-flight promise. */
+    if (opts.season != null) body.season = opts.season;
+    if (opts.episode != null) body.episode = opts.episode;
     const key = JSON.stringify([
       body.identity, body.positionMs, body.audio || null, body.sub || null, body.audioMix || null, body.quality,
+      body.season ?? null, body.episode ?? null,
     ]);
     const pending = playInFlight.get(key);
     if (pending) return pending;

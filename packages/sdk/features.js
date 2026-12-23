@@ -24,7 +24,7 @@ export const FEATURES = [
   // Shelf tiles.
   'cardTrailer', 'cardRate', 'cardCast', 'cardRating', 'cardMatch', 'cardPreview',
   // The title page.
-  'detailTrailer', 'detailRate', 'detailCast', 'detailRating',
+  'detailTrailer', 'detailRate', 'detailCast', 'detailRating', 'detailEpisodes',
 ];
 
 const ON = new Set([true, 1, '1', 'on', 'On', 'ON', 'true', 'yes']);
