@@ -591,6 +591,13 @@ export async function renderHome(ctx) {
       : null;
     const recoFallback = catalog.rails.find((r) => r.key !== 'continue' && Array.isArray(r.items) && r.items.length);
     const recoItems = (recoRow ? recoRow.items.map(toItem) : recoFallback ? recoFallback.items : []).slice(0, 8);
+    /* r277 ownership note for the 0x0 rail probe: on desktop this grid rail is
+       display:none by tier law - shell.css hides sc-rail[data-layout='grid']
+       and re-enables it under the handheld block - so its track measures 0x0
+       here while eight cards sit built inside. The builder still constructs on
+       every tier on purpose: a resize across the breakpoint then needs no
+       re-render, and the cost stays bounded because card art is a CSS
+       gradient with optional per-URL-cached imagery, never fresh fetches. */
     if (recoItems.length) {
       const recoEl = document.createElement('sc-rail');
       recoEl.id = 'sc-rail-reco';
