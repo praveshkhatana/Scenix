@@ -408,7 +408,10 @@ const bootCurtain = createBootCurtain({
   reduced: () => motion.reducedMotion(),
   /* r282: the intro pref rides the same persisted object as every other pref;
      read through loadPrefs() because arm() runs before ctx exists. Opt-out
-     semantics like communityAddons: only an explicit false turns it off. */
+     semantics like communityAddons: only an explicit false turns it off.
+     r283 added intro-pref.js, a parse-time READ-ONLY mirror of the same field
+     that hides the plate before first paint; this dep remains the post-load
+     authority so the two readers can never disagree about the outcome. */
   enabled: () => loadPrefs().introAnimation !== false,
   canAnimate: typeof HTMLElement !== 'undefined' && 'animate' in HTMLElement.prototype,
   animate: (el, frames, opts) => el.animate(frames, opts),

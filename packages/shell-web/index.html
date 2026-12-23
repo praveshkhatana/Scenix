@@ -15,6 +15,9 @@
   <link rel="stylesheet" href="../design-kit/motion.css">
   <link rel="stylesheet" href="../design-kit/components.css">
   <link rel="stylesheet" href="shell.css">
+  <!-- r283: classic (not module) so the stored intro pref lands on <html>
+       before first paint; see intro-pref.js for the ownership note. -->
+  <script src="intro-pref.js"></script>
 </head>
 <body>
   <!-- r179: static boot splash painted at parse time, so the first frame is a

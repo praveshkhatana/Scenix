@@ -4837,6 +4837,11 @@ sc-rail:focus-within { --sc-row-hot: 1; }
   gap: calc(14px * var(--s));
   background: var(--bg);
 }
+/* r283: intro-pref.js flips this attribute before first paint when the stored
+   pref silences the intro, so the off door never flashes the plate while the
+   module graph loads. The curtain's retire path stays unchanged - removing an
+   already-hidden node is a no-op it handles fine. */
+html[data-intro-off] #sc-boot { display: none; }
 /* r264: the splash leads with the mark, serialized from brand-mark.js at
    boot; r280 tints it with the live brand token so the intro beat carries the
    same accent the sidebar and pills wear, exactly as dx.bi shifts its intro
