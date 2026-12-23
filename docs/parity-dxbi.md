@@ -2476,3 +2476,34 @@ Verified clean, no code needed:
 Fixed this round:
 
 - Toasts stole taps from the middle tabs on a phone. The sc-toast stack sits fixed at the bottom gutter while the floating tab bar owns the same edge below it (toast z350 over bar z40), so for the whole roughly three second life of a toast the two middle tabs were covered and untappable. Root fix in the shell phone pass beside the existing body:has padding precedent: while the bar shows, the toast stack lifts clear of it by the same 96*s clearance the shelf tail already uses. Desktop has no bar and never moves; the toast component keeps ownership of its own look, the shell owns the chrome-aware offset. Proof: toast rect [118,710-377,775] against bar [0,786-844], intersection false, and the plate shows all four tab labels fully visible under the floating toast.
+
+## r238 - first-run flow proven and the first v2-line tag cut
+
+Onboarding audited end to end on the phone tier from a cold gate, then the release
+step that the backlog carried landed.
+
+Verified, no code needed:
+
+- First-run flow. Cold gate offers Add Profile; the add screen paints a live preview
+  that tracks every choice before any write: name echo, initials letter, kind badge
+  flipping to Kids, face swatch ring moving to the pressed colour, language chips in
+  their pressed states. Create writes one profile, toasts, and lands on Manage where
+  the new row carries the same tile, badge, chip and an active Kids mode pill beside
+  Change PIN. Backing out before Create would write nothing per the module contract;
+  the screen touches no network, stated on the page itself. The r237 toast lift shows
+  again here: the created toast clears the tabbar instead of covering the two middle
+  tabs.
+- Plates kept at the root for viewing: the add form mid-choice and the manage shelf
+  with the new person on it.
+
+Cut this round:
+
+- The tag cadence had stalled at the p81-era names (v0.2-p81-107, dated 14 December)
+  with no notes anywhere, so an outside developer could not pin anything honest. This
+  cut opens docs/RELEASES.md as the single owner of shipped cuts, newest first, and
+  tags HEAD as v2.0.0-alpha.1, annotated. The notes state what runs standalone, the
+  wire shapes an add-on may publish (identity-gated meta, normalized person lists,
+  hero-led home rows, health honesty), the theme token rule, and the three known gaps
+  at this cut: unknown production settings-lock pin, the blocked native index query
+  lane, and synthetic-gesture fullscreen rejection. Alpha is labelled honestly
+  because those gaps are real, not because the proven surfaces are shaky.
