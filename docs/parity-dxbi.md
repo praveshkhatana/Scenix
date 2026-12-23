@@ -2625,3 +2625,23 @@ back in as usual. Harness lessons banked: synthetic keydown dispatch on document
 the focus handler without CDP timing quirks, while native activation needs the real key
 step; and a cross-step measure that returns null usually means the measured element
 moved underneath the probe, not that the probe threw.
+
+## r243
+Throttled-hub audit probed first-frame honesty where the network actually matters:
+hub-on navigation under 20 kbps with 500 ms latency. The offline player already told
+the truth early - state line carrying the resume hint, art painted, idle chrome asleep.
+The slow route exposed one dishonest window: app.js did flag main busy and the stall
+wrapper fired, but its only visual was a 2 px strip that travelled from fully off-left
+to fully off-right each cycle, painting nothing for roughly three fifths of every
+1.1 s loop. A plate captured mid-stall showed no cue at all over stale content, so a
+slow tap still read as a dead tap exactly when the wait grew long.
+
+Root fix stays inside the existing owner block in shell.css and splits the cue into
+two layers with one rule: a faint full-width track that never leaves the canvas
+proves work is in flight at every instant, and a bright core sweeping via
+background-position adds movement without ever needing to exist outside the element.
+Reduced motion now drops the sweep and holds a solid half-alpha rule instead of a
+static strip whose width override had become redundant. Verified by computed style
+sampling during a throttled nav - track colour and full width constant, core position
+moving between samples - plus plates two phases apart showing the line present and a
+post-resolve shot proving it clears once meta lands.

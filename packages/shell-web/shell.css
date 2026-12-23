@@ -212,18 +212,26 @@
 
 /* r236 stall cue: app.js flags the well busy past a grace period whenever a
    route render is still awaiting answers. The bar sticks to the top of the one
-   scroller and sweeps indeterminate so a slow nav reads as work in flight, not
-   a dead tap; the negative margin cancels the flow strip it would otherwise
-   push into the new screen. Reduced motion keeps an honest static rule. */
+   scroller so a slow nav reads as work in flight, not a dead tap; the negative
+   margin cancels the flow strip it would otherwise push into the new screen.
+   r243: the travelling strip alone hid itself for most of its cycle - between
+   translateX exits it painted nothing at all while the wait continued, which
+   read as a dead tap again (measured: plate mid-stall showed no cue whatsoever).
+   Split into two layers with one owner: a faint full-width TRACK that is always
+   on screen proves work is in flight, and a bright CORE sweeping over it adds
+   the sense of movement. Reduced motion keeps an honest static rule. */
 .sc-main--busy::before {
   content: '';
   position: sticky;
   top: 0;
   display: block;
   height: 2px;
-  width: 36%;
+  width: 100%;
   margin-bottom: -2px;
-  background: linear-gradient(90deg, rgba(0, 0, 0, 0), var(--lime), rgba(0, 0, 0, 0));
+  background-color: rgba(190, 242, 100, 0.22);
+  background-image: linear-gradient(90deg, rgba(0, 0, 0, 0), var(--lime), rgba(0, 0, 0, 0));
+  background-size: 36% 100%;
+  background-repeat: no-repeat;
   animation: sc-busy-sweep 1.1s ease-in-out infinite;
   pointer-events: none;
   /* Above .sc-nav (z 200): its top stop is solid page bg, so a bar under it
@@ -231,16 +239,18 @@
   z-index: 210;
 }
 
+/* The core sweeps by background-position inside a full-width element, so the
+   track beneath it never leaves the canvas mid-cycle. */
 @keyframes sc-busy-sweep {
-  0% { transform: translateX(-100%); }
-  100% { transform: translateX(320%); }
+  0% { background-position: -36% 0; }
+  100% { background-position: 136% 0; }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .sc-main--busy::before {
     animation: none;
-    width: 100%;
-    opacity: 0.85;
+    background-image: none;
+    background-color: rgba(190, 242, 100, 0.5);
   }
 }
 
