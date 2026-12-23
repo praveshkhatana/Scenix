@@ -100,7 +100,12 @@ export function killRoute() {
     try { tl.kill(); } catch { /* already dead */ }
   }
   active.clear();
-  pending = null;
+  /* r278: pending is NOT touched here. killRoute owns in-flight timelines;
+     the capture->play contract owns pending, and its two clearers are
+     playMorph (consumes it) and cancelMorph (every render that is not a
+     detail hero calls it). Wiping pending here killed every morph one line
+     into the router: capture ran, renderRoute opened with killRoute, and the
+     detail branch then found nothing pending and silently fell back. */
 }
 
 /* ---- the focal morph ---- */
