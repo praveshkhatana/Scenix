@@ -22,6 +22,7 @@ import { icon } from '../icons.js';
 import { attachSeekThumbs } from '../seek-thumbs.js';
 import { attachPlayerGestures } from '../player-gestures.js';
 import { wireEpisodes, epToken, epLine, epUrl } from '../hub-source.js';
+import * as localProgress from '../local-progress.js';
 
 const PHASE_WORD = {
   idle: 'Idle',
@@ -815,58 +816,31 @@ function buildHubPlayer(ctx, id, epOpts) {
   return root;
 }
 
-/* Wave 14: browser-local resume. A localStorage map identity -> {ms, ts} is
-   the whole persistence layer: standalone-safe, no hub round trip, no profile
-   semantics (the profile-backed progress POST stays out of this wave). */
-const PROGRESS_KEY = 'scenix.progress';
+/* r307 ownership ruling: browser-local resume has ONE ruleset owner now - the p81 port at
+   packages/core/progress.js - reached through the storage seam at ../local-progress.js. That module
+   owns the persisted shape ({profileId: {identity: entry}} under 'scenix.progress.v2'), the one-time
+   migration off the old global identity->{ms,ts} map, and the flush discipline. This screen keeps
+   only the resume POLICY below plus thin delegates that carry the booted profile on every call.
+   The wave-14 comment that used to sit here claimed "no profile semantics"; that absence WAS the
+   leak - Ruhi resuming a title got Aarav's position because the map had no profile dimension. */
 /* The two resume rules, owned here once. A saved point under RESUME_MIN_MS is
    noise and starts clean; a saved point sitting within RESUME_TAIL_MS of the
    end is a finish line, not a resume point. Both tiers defer: the hub path
    compares against the negotiated copy length, the fixture path against its
-   own durationSec. One map, one rule set, two owners of the arithmetic only. */
+   own durationSec. One rule set, owned by the arithmetic alone. */
 const RESUME_MIN_MS = 5000;
 const RESUME_TAIL_MS = 10000;
-function readProgress(identity) {
-  try {
-    const raw = localStorage.getItem(PROGRESS_KEY);
-    if (!raw) return null;
-    const map = JSON.parse(raw);
-    const entry = map && typeof map === 'object' ? map[identity] : null;
-    return entry && typeof entry.ms === 'number' && isFinite(entry.ms) ? entry : null;
-  } catch {
-    return null;
-  }
+/* A null profile means nobody booted yet (gate wall, private-mode edge): reads answer "clean
+   start" and writes stay no-ops instead of guessing a namespace. */
+const pidOf = (ctx) => (ctx && ctx.profile && ctx.profile.id) || null;
+function readProgress(profileId, identity) {
+  return localProgress.seedFor(profileId, identity);
 }
-function writeProgress(identity, ms) {
-  try {
-    /* r206 storage-owner rule: a zero-position write records nothing watched.
-       An errored src or a pause before the first frame must not seed the map
-       with ms:0 rows every later reader then has to ignore. */
-    if (!(ms > 0)) return;
-    let map = {};
-    const raw = localStorage.getItem(PROGRESS_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      if (parsed && typeof parsed === 'object') map = parsed;
-    }
-    map[identity] = { ms: Math.round(ms), ts: Date.now() };
-    localStorage.setItem(PROGRESS_KEY, JSON.stringify(map));
-  } catch {
-    /* private mode: resume simply stays unavailable, nothing crashes */
-  }
+function writeProgress(profileId, identity, ms) {
+  localProgress.remember(profileId, identity, ms);
 }
-function dropProgress(identity) {
-  try {
-    const raw = localStorage.getItem(PROGRESS_KEY);
-    if (!raw) return;
-    const map = JSON.parse(raw);
-    if (map && typeof map === 'object' && map[identity]) {
-      delete map[identity];
-      localStorage.setItem(PROGRESS_KEY, JSON.stringify(map));
-    }
-  } catch {
-    /* nothing to drop */
-  }
+function dropProgress(profileId, identity) {
+  localProgress.forget(profileId, identity);
 }
 
 /* The async half: negotiate the copy, seat it in the <video>, and bind every
@@ -886,15 +860,15 @@ async function wireHubPlayback(ctx, id, r, onTeardown, epOpts = null) {
      unsuffixed key. One rule, owned here. */
   const savedKey = epOpts ? `${id}:${epOpts.season}-${epOpts.number}` : id;
   const baseOpts = epOpts ? { season: epOpts.season, episode: epOpts.number } : {};
-  const savedEntry = readProgress(savedKey);
-  let savedMs = savedEntry && savedEntry.ms > RESUME_MIN_MS ? savedEntry.ms : 0;
+  const savedSeedMs = readProgress(pidOf(ctx), savedKey);
+  let savedMs = savedSeedMs && savedSeedMs > RESUME_MIN_MS ? savedSeedMs : 0;
   let target = await ctx.hubSource.playIdentity(id, { positionMs: savedMs, ...baseOpts });
   if (target && !target.refusal && savedMs > 0) {
     const durMs =
       typeof target.durationMs === 'number' && target.durationMs > 0 ? target.durationMs : 0;
     if (durMs > 0 && savedMs >= durMs - RESUME_TAIL_MS) {
       /* The saved point sits at the tail of the copy: drop it, ask the start. */
-      dropProgress(savedKey);
+      dropProgress(pidOf(ctx), savedKey);
       savedMs = 0;
       target = await ctx.hubSource.playIdentity(id, { positionMs: 0, ...baseOpts });
     }
@@ -1489,7 +1463,7 @@ async function wireHubPlayback(ctx, id, r, onTeardown, epOpts = null) {
     const now = Date.now();
     if (now - lastSaveAt >= 5000) {
       lastSaveAt = now;
-      writeProgress(savedKey, mediaPos() * 1000);
+      writeProgress(pidOf(ctx), savedKey, mediaPos() * 1000);
     }
   });
   /* The starve voice, one owner for "the engine needs bytes": 'waiting' fires
@@ -1576,7 +1550,7 @@ async function wireHubPlayback(ctx, id, r, onTeardown, epOpts = null) {
      Same map, same rules - these two hooks are the hub side of that deal. */
   const saveNow = () => {
     const ms = Math.round(mediaPos() * 1000);
-    if (ms > 0) writeProgress(savedKey, ms);
+    if (ms > 0) writeProgress(pidOf(ctx), savedKey, ms);
   };
   r.video.addEventListener('pause', saveNow);
   r.video.addEventListener('ended', () => {
@@ -1585,7 +1559,7 @@ async function wireHubPlayback(ctx, id, r, onTeardown, epOpts = null) {
     stalled = false;
     markStarve();
     clearFirstFrameWatch();
-    dropProgress(savedKey);
+    dropProgress(pidOf(ctx), savedKey);
     setPlayIcon(false);
     setStateWord('Finished');
     r.statusText.textContent = 'The copy reached its end.';
@@ -2123,19 +2097,19 @@ export async function renderPlayer(ctx, params) {
   const seat = (text) => { seatEl.textContent = bindMetaGlyphs(text); };
 
   /* transport state: the local optimistic clock, the UI flags, and the seat */
-  /* r205: the fixture tier defers to the same localStorage resume store the hub
-     path owns (PROGRESS_KEY above). One map, one rule set: under RESUME_MIN_MS
-     the saved point is noise and starts clean; within RESUME_TAIL_MS of the end
-     it is a finish line and drops, exactly like the hub drops it. */
-  const savedSeed = readProgress(id);
+  /* r205: the fixture tier defers to the same resume store the hub path owns (the seam above).
+     One rule set: under RESUME_MIN_MS the saved point is noise and starts clean; within
+     RESUME_TAIL_MS of the end it is a finish line and drops, exactly like the hub drops it.
+     r307: readProgress now answers milliseconds, not an {ms, ts} entry object. */
+  const savedSeed = readProgress(pidOf(ctx), id);
   let seededSec = 0;
-  if (savedSeed && savedSeed.ms > RESUME_MIN_MS) {
-    const sec = Math.round(savedSeed.ms / 1000);
-    if (sec >= durationSec - RESUME_TAIL_MS / 1000) dropProgress(id);
+  if (savedSeed && savedSeed > RESUME_MIN_MS) {
+    const sec = Math.round(savedSeed / 1000);
+    if (sec >= durationSec - RESUME_TAIL_MS / 1000) dropProgress(pidOf(ctx), id);
     else seededSec = Math.min(sec, durationSec);
   }
   let elapsed = seededSec;
-  const persistPosition = () => writeProgress(id, elapsed * 1000);
+  const persistPosition = () => writeProgress(pidOf(ctx), id, elapsed * 1000);
   if (seededSec > 0) seat(`Resuming at ${clock(elapsed)} - this shelf kept your place.`);
   let playingUI = true;
   let muted = false;
@@ -2517,7 +2491,7 @@ export async function renderPlayer(ctx, params) {
     statusText.textContent = PHASE_WORD.ended;
     card.hidden = true;
     note(endedNote || 'End of the mock clip. Nothing real was streamed.');
-    dropProgress(id);
+    dropProgress(pidOf(ctx), id);
     /* r209 P6: with the pref on the card IS the contract - the silent seat
        line it replaces offered no door back. With the pref off the clip
        stays ended, quiet by preference. */

@@ -159,19 +159,32 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function target() {
   for (let i = 0; i < 40; i++) {
-    try {
-      const res = await fetch(`http://127.0.0.1:${PORT}/json/list`);
-      const list = await res.json();
-      const page = list.find((t) => t.type === 'page' && t.webSocketDebuggerUrl);
-      if (page) return page;
-    } catch (e) { /* not up yet */ }
+    /* r307: Edge 159's headless renderer binds its DevTools socket to the IPv6 loopback ONLY -
+       http://127.0.0.1:PORT/json/list times out while the browser is perfectly healthy, and
+       http://[::1]:PORT/json/list answers instantly (measured live: the first two webshot runs
+       of the day died here with "no debuggable page appeared" while a manual launch sat fine on
+       [::1]). Poll both loopback families and remember which one answered, then pin the
+       websocket URL to that same family so old and new builds both attach honestly. */
+    for (const host of ['127.0.0.1', '[::1]']) {
+      try {
+        const res = await fetch(`http://${host}:${PORT}/json/list`);
+        const list = await res.json();
+        const page = list.find((t) => t.type === 'page' && t.webSocketDebuggerUrl);
+        if (page) return { page, host };
+      } catch (e) { /* not up yet */ }
+    }
     await sleep(500);
   }
   throw new Error('no debuggable page appeared');
 }
 
-const t = await target();
-const ws = new WebSocket(t.webSocketDebuggerUrl);
+const found = await target();
+/* Repin ONLY the hostname family, never the authority: a regex swap of ^ws://[^/]+ also eats
+   ":PORT" (measured: ws://[::1]/devtools/page/... silently aimed at port 80 and every handshake
+   died as a bare ErrorEvent). new URL() keeps the port and re-serializes IPv6 hosts correctly. */
+const wsTarget = new URL(found.page.webSocketDebuggerUrl);
+wsTarget.hostname = found.host === '[::1]' ? '::1' : found.host;
+const ws = new WebSocket(wsTarget.toString());
 await new Promise((res, rej) => { ws.onopen = res; ws.onerror = rej; });
 
 let id = 0;

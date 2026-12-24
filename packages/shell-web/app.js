@@ -20,6 +20,7 @@ import { createBootCurtain } from './boot-curtain.js';
 import { createStarterArranger } from './starter-addons.js';
 import { readDirect, saveDirect, probeManifest } from './addon-direct.js';
 import lock from './household-lock.js';
+import ts from './text-scale.js';
 import { installFocus, pushToast, focused, ringTo, brandSvgMarkup } from '../design-kit/index.js';
 import { renderHome } from './screens/home.js';
 import { renderSearch } from './screens/search.js';
@@ -122,8 +123,12 @@ function computeScale() {
   return Math.min(1.2, Math.max(0.72, fit));
 }
 
+/* r304: the viewport fit stays computeScale()'s alone; the user's stored
+   readability multiplier rides on top as a second factor. One writer site,
+   two factors - resize still re-runs this whole function, so both layers are
+   always recomputed together and can never drift apart. */
 function applyScale() {
-  document.documentElement.style.setProperty('--s', String(computeScale()));
+  document.documentElement.style.setProperty('--s', String(computeScale() * ts.read()));
 }
 
 /* Debounced promise factory: every call resolves with the last result after
@@ -752,6 +757,9 @@ const root = document.getElementById('sc-root');
     resizeTimer = setTimeout(applyScale, 80);
   });
   applyScale();
+  /* Settings flips text size mid-session; repaint --s the moment it lands
+     instead of waiting for a reload or a resize event. */
+  ts.onChange(applyScale);
 
   /* Wave 17 (Netflix layout): the bar starts transparent over the hero art
      and fades to solid once the page scrolls - the one scroll behaviour the

@@ -22,8 +22,10 @@ import { normalizeConfig } from '../../sdk/addon-sdk.js';
 import { MODE_LINE_HUB, MODE_LINE_MOCK } from '../hub-source.js';
 import { icon } from '../icons.js';
 import lock from '../household-lock.js';
+import ts from '../text-scale.js';
 import { openPinpad } from '../pinpad.js';
 import { resolve } from '../../core/prefs.js';
+import * as localProgress from '../local-progress.js';
 
 /* Sheet 04 nav order and labels verbatim (L397-420). Glyphs come from icons.js,
    the sole shape owner; the sidebar draws them at 20 like the sheet's text-xl. */
@@ -294,13 +296,16 @@ export async function renderSettings(ctx) {
     if (res && res.ok && res.profile) ctx.profile = { ...res.profile };
     return !!(res && res.ok);
   }
-  function cycleRow(titleText, subText, readLabel, nextValue, writeFn) {
+  function cycleRow(titleText, subText, readLabel, nextValue, writeFn, opts) {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'sc-set-cycle';
     const paint = () => { btn.textContent = readLabel(); };
+    /* r304 opts escape: a device-local row (text size) has no profile to gate
+       on; the cap-specific warn copy stays the default for streaming rows. */
+    const needsProfile = !(opts && opts.needsProfile === false);
     btn.addEventListener('click', () => {
-      if (!ctx.profile) {
+      if (needsProfile && !ctx.profile) {
         ctx.toast('No profile selected', 'Pick a profile first - these caps belong to one person.', 'warn');
         return;
       }
@@ -386,6 +391,11 @@ export async function renderSettings(ctx) {
   clearBtn.setAttribute('variant', 'line');
   clearBtn.addEventListener('sc-press', () => {
     ctx.source.clearCache();
+    /* r307: the toast was half-liar before this line. source.clearCache() only flips the mock
+       tier's in-memory flag; the browser-local resume map lived outside it, so "resume points are
+       empty" was false while the player still resumed. The seam owns that map now, so clearing it
+       here makes the sentence true again. */
+    localProgress.clearAll();
     ctx.toast('Cache cleared', 'Mock progress reset - continue shelf and resume points are empty.', 'match');
   });
   streamSec.append(
@@ -668,6 +678,27 @@ export async function renderSettings(ctx) {
 
   /* ---- interface pane: r282 gave the boot intro a home of its own ---- */
   const ifaceSec = paneHead(pane('interface'), 'Interface');
+  /* r304 borrows v1 SettingsActivity pickRow('Text size'): title, choices and
+     sub-copy verbatim. Device-local means NO profile gate (hence opts), and
+     writing rides the single --s writer in app.js, so every screen on THIS
+     browser repaints at once while other devices stay untouched. */
+  ifaceSec.append(
+    cycleRow(
+      'Text size',
+      'The size of every word and control on this browser.',
+      () => ts.labelOf(ts.read()),
+      () => {
+        const cur = ts.read();
+        const i = ts.CHOICES.indexOf(cur);
+        return ts.CHOICES[(i + 1) % ts.CHOICES.length];
+      },
+      (v) => {
+        const written = ts.write(v);
+        ctx.toast('Text size set', `${ts.labelOf(written)} - repaints now, stays on this browser.`, 'match');
+      },
+      { needsProfile: false },
+    ),
+  );
   const introToggle = sheetToggle(draft.introAnimation, (v) => {
     draft.introAnimation = v;
   });
