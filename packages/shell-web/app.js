@@ -52,6 +52,30 @@ const PACKS = [
 ];
 const DEFAULT_PACK = 'scenix-scene';
 
+/* r305: one owner for the arrangement voice. The report from starter-addons.js
+   carries every refusal with its probe reason, but the boot toast used to speak
+   only the wins - first run could watch a door stay shut in silence while
+   bootLog counted it. The host name keeps the sentence short; the reason rides
+   verbatim so a refused fetch reads exactly as loud as an installed one.
+   Rides on __scenix so a proof can replay any report shape against the live
+   toast stack instead of waiting on network luck. */
+function speakStarterOutcome(ctx, res) {
+  const hostOf = (base) => base.replace(/^https?:\/\//, '').split('/')[0];
+  const refusedLine = (list) => list.map((f) => `${hostOf(f.base)} (${f.reason})`).join('; ');
+  if (res.changed && res.added.length) {
+    const names = res.added.map((a) => a.name).join(', ');
+    let body = `${names} wired on this device - the Add-ons shelf lists them.`;
+    if (res.failed.length) body += ` Still out: ${refusedLine(res.failed)}.`;
+    ctx.toast(
+      res.failed.length ? 'Starter doors partly wired' : 'Starter add-ons arranged',
+      body,
+      res.failed.length ? 'warn' : 'match',
+    );
+  } else if (res.failed.length) {
+    ctx.toast('No starter door answered', `${refusedLine(res.failed)}. The shelf retries at next start.`, 'warn');
+  }
+}
+
 /* ---- wave 8 playback prefs: one small persisted object ----
    Default audio lang, default subtitle lang, autoplay-next. The player
    seeds its selects from here; settings writes through ctx.savePrefs().
@@ -823,10 +847,7 @@ const root = document.getElementById('sc-root');
   });
   starterArranger.arrangeOnce().then((res) => {
     noteBoot(`starter:${res.outcome}`, { added: res.added.length, failed: res.failed.length });
-    if (res.changed && res.added.length) {
-      const names = res.added.map((a) => a.name).join(', ');
-      ctx.toast('Starter add-ons arranged', `${names} wired on this device - the Add-ons shelf lists them.`, 'match');
-    }
+    speakStarterOutcome(ctx, res);
   }).catch((err) => {
     noteBoot('starter:error', { msg: String((err && err.message) || err) });
   });
@@ -841,7 +862,7 @@ const root = document.getElementById('sc-root');
   /* Proof-eval handle: webshot eval steps reach the container and the motion
      module through this one object; the r280 bootLog rides inside it so the
      window still carries exactly one surface we expose. */
-  window.__scenix = { ctx, motion, registry, theme, hub, addon, lock, bootLog, starterArranger };
+  window.__scenix = { ctx, motion, registry, theme, hub, addon, lock, bootLog, starterArranger, speakStarter: (res) => speakStarterOutcome(ctx, res) };
 }
 
 boot();

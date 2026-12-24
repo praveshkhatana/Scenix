@@ -39,6 +39,20 @@ const PHASE_WORD = {
 const CARD_KIND = { buffering: 'warming', stall: 'stalled', healing: 'stalled' };
 const CARD_TITLE = { warming: 'WARMING UP', stalled: 'STALLED' };
 
+/* r305: the phone seat line wrapped after every literal hyphen - one row
+   ended on "WEB-", the next opened on "- negotiated" - because UAX#14 gives
+   a break after HY and around the connector's spaces, so a narrow meta row
+   could dangle either glyph. Bind at the source where these strings are
+   written instead of chasing pixels: intra-word hyphens turn non-breaking
+   and the " - " connector keeps nbsp shoulders, so it can neither end a row
+   nor open one. One owner for every player meta sentence; screens that never
+   route through here keep their own voice untouched. */
+function bindMetaGlyphs(text) {
+  return String(text)
+    .replace(/(\S)-(\S)/g, '$1\u2011$2')
+    .replace(/ - /g, '\u00A0-\u00A0');
+}
+
 function notFound(ctx, id, opts = {}) {
   const el = document.createElement('div');
   el.className = 'sc-empty';
@@ -704,12 +718,12 @@ function buildHubPlayer(ctx, id, epOpts) {
 
   const noteEl = document.createElement('span');
   noteEl.className = 'sc-player__note';
-  noteEl.textContent = 'The hub copy is still on its way.';
-  const note = (text) => { noteEl.textContent = text; };
+  noteEl.textContent = bindMetaGlyphs('The hub copy is still on its way.');
+  const note = (text) => { noteEl.textContent = bindMetaGlyphs(text); };
   const seatEl = document.createElement('span');
   seatEl.className = 'sc-player__seat';
   seatEl.textContent = 'Seat: waiting on the hub answer.';
-  const seat = (text) => { seatEl.textContent = text; };
+  const seat = (text) => { seatEl.textContent = bindMetaGlyphs(text); };
 
   /* r192 Netflix-clean: the three honesty lines used to stack as three rows
      under the transport; they now share one quiet meta row so the picture
@@ -2097,16 +2111,16 @@ export async function renderPlayer(ctx, params) {
 
   const noteEl = document.createElement('span');
   noteEl.className = 'sc-player__note';
-  noteEl.textContent = 'Placeholder stage - no real stream is fetched.';
-  const note = (text) => { noteEl.textContent = text; };
+  noteEl.textContent = bindMetaGlyphs('Placeholder stage - no real stream is fetched.');
+  const note = (text) => { noteEl.textContent = bindMetaGlyphs(text); };
 
   /* The seat line: what the hand just did. The session note narrates the
      script and would overwrite action feedback every phase change, so user
      actions speak here and the session keeps its own line. */
   const seatEl = document.createElement('span');
   seatEl.className = 'sc-player__seat';
-  seatEl.textContent = `Seat: ${streams[0].label}, ${streams[0].audio.find((a) => a.isDefault).label}.`;
-  const seat = (text) => { seatEl.textContent = text; };
+  seatEl.textContent = bindMetaGlyphs(`Seat: ${streams[0].label}, ${streams[0].audio.find((a) => a.isDefault).label}.`);
+  const seat = (text) => { seatEl.textContent = bindMetaGlyphs(text); };
 
   /* transport state: the local optimistic clock, the UI flags, and the seat */
   /* r205: the fixture tier defers to the same localStorage resume store the hub
