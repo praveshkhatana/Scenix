@@ -74,6 +74,11 @@ function notFound(ctx, id, opts = {}) {
      while only offering an exit would be the honest-diagnostics lie in mirror
      image. */
   el.append(t, n);
+  /* r312: what the hub measured rides under the note on every failure card -
+     one renderer, owned here, fed by the wire module's {tried, why}. */
+  if (Array.isArray(opts.evidence) && opts.evidence.length) {
+    el.appendChild(evidenceList(opts.evidence));
+  }
   if (opts.action) {
     const act = document.createElement('sc-button');
     act.setAttribute('label', opts.action.label);
@@ -84,18 +89,54 @@ function notFound(ctx, id, opts = {}) {
   return el;
 }
 
+/* r312: one projection for "what the hub measured" rows, shared by both failure
+   cards (law 1: hub-source ships the raw strings, this screen owns the painting).
+   The clip keeps the docked dialog readable; the overflow line names the rest
+   instead of dropping copies in silence. */
+const MAX_EVIDENCE_ROWS = 4;
+function copyEvidenceRows(target) {
+  const rows = Array.isArray(target && target.tried)
+    ? target.tried.filter((s) => typeof s === 'string' && s.trim())
+    : [];
+  if (rows.length <= MAX_EVIDENCE_ROWS) return rows.slice();
+  return rows.slice(0, MAX_EVIDENCE_ROWS).concat([`+${rows.length - MAX_EVIDENCE_ROWS} more copies measured by the hub.`]);
+}
+function evidenceList(rows) {
+  const box = document.createElement('div');
+  box.className = 'sc-empty__evidence';
+  for (const line of rows) {
+    const p = document.createElement('p');
+    p.textContent = line;
+    box.appendChild(p);
+  }
+  return box;
+}
+
 /* Wave 13: the hub answered the copy request with a door closed. One card
    per truth - refused (the hub's CSRF guard answers 403 to a shell whose
    origin is not its own), some other status, or silence. The player never
    paints the mock-miss note for these: the hub DID answer, just not with a
    copy, and saying "the mock library has no title" would be a lie. */
-function hubRefusalCard(ctx, id, refusal, epOpts) {
+function hubRefusalCard(ctx, id, refusal, epOpts, target = null) {
   const el = document.createElement('div');
   el.className = 'sc-empty';
   const t = document.createElement('p');
   t.className = 'sc-empty__title';
   const n = document.createElement('p');
   n.className = 'sc-empty__note';
+  /* r312: the wire has carried the hub's own words and its measured-copy list
+     ({tried, why}) since wave 13 and this card never read either - the same
+     dead-wire shape as the fourcc codecs field. When the hub's sentence
+     arrives it becomes the note; the status-number sentence stays for the
+     cases where the hub gave none. */
+  /* r313: detail outranks why when both ride - detail is the full paragraph of
+     what the press measured, why its one-line summary; the fold quotes the
+     fuller sentence the hub actually wrote. */
+  const said = target
+    ? [target.detail, target.why]
+        .map((s) => (typeof s === 'string' ? s.trim() : ''))
+        .find(Boolean)
+    : '';
   if (refusal === 401 || refusal === 403) {
     t.textContent = 'The hub refused this copy';
     n.textContent =
@@ -103,6 +144,7 @@ function hubRefusalCard(ctx, id, refusal, epOpts) {
   } else if (refusal) {
     t.textContent = 'The hub did not answer with a copy';
     n.textContent =
+      said ||
       `The hub answered ${refusal} for "${id}" - no copy to seat, and the player refuses to fake a stream.`;
   } else {
     t.textContent = 'The hub stayed silent';
@@ -114,11 +156,27 @@ function hubRefusalCard(ctx, id, refusal, epOpts) {
   if (epOpts) {
     n.textContent += ` This was the ${epToken(epOpts)} seat - the shelf keeps its door open.`;
   }
+  /* r313: append order is title, note, action, evidence, exit. The previous
+     shape appended the evidence box BEFORE appending title/note/back, so the
+     measured rows painted above the heading; nothing caught it because no
+     verification ran past the gate on this card yet. One order, written once. */
+  el.append(t, n);
+  /* r313: the hub states its own next move on refusals ("try another copy in
+     Quality..."); paint it as one brighter lane, never invent one when absent. */
+  if (target && typeof target.nextAction === 'string' && target.nextAction.trim()) {
+    const act = document.createElement('p');
+    act.className = 'sc-empty__act';
+    act.textContent = target.nextAction.trim();
+    el.append(act);
+  }
+  /* r312: name the doors that stayed shut instead of a bare status. */
+  const rows = target ? copyEvidenceRows(target) : [];
+  if (rows.length) el.append(evidenceList(rows));
   const back = document.createElement('sc-button');
   back.setAttribute('label', 'Back home');
   back.setAttribute('variant', 'line');
   back.addEventListener('sc-press', () => ctx.navigate('#/home'));
-  el.append(t, n, back);
+  el.append(back);
   return el;
 }
 
@@ -885,7 +943,7 @@ async function wireHubPlayback(ctx, id, r, onTeardown, epOpts = null) {
   let epState = null;
   if (!target || target.refusal !== undefined) {
     /* Refusal or silence: its own honest card, never the mock-miss note. */
-    r.root.replaceChildren(hubRefusalCard(ctx, id, (target && target.refusal) || 0, epOpts));
+    r.root.replaceChildren(hubRefusalCard(ctx, id, (target && target.refusal) || 0, epOpts, target || null));
     return;
   }
   /* Wave 15 addendum: silent-src first-frame watch. The box can answer a play
@@ -1615,6 +1673,9 @@ async function wireHubPlayback(ctx, id, r, onTeardown, epOpts = null) {
     const drop = notFound(ctx, id, {
       title: 'This copy will not play',
       note: 'The hub handed back a copy this browser cannot play. The chrome above stays honest - retry the bytes, or go back and pick another copy.',
+      /* r312: the element died AFTER a 200, so the hub's measurements are the
+         only explanation left on screen - quote them under the note. */
+      evidence: target ? copyEvidenceRows(target) : [],
       action: {
         label: 'Try again',
         onPress: () => {

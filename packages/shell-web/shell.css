@@ -3249,6 +3249,27 @@ sc-card.sc-search__top .sc-card__now { background: var(--lime); color: var(--on-
 .sc-empty__title { margin: 0; font-size: var(--t-sub); font-weight: 500; color: var(--ink1); }
 .sc-empty__note { margin: 0; font-size: var(--t-meta); color: var(--ink3); max-width: var(--panel-w); }
 
+/* r312: the failure cards quote what the hub actually measured under the note.
+   Left-aligned reads better than centred prose for a list of sentences, and
+   long measurement lines wrap inside the panel width instead of widening it. */
+.sc-empty__evidence {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-width: var(--panel-w);
+  text-align: left;
+}
+.sc-empty__evidence p {
+  margin: 0;
+  font-size: var(--t-meta);
+  color: var(--ink3);
+  overflow-wrap: anywhere;
+}
+.sc-empty__evidence p:not(:last-child) {
+  border-bottom: 1px solid rgba(255, 255, 255, .06);
+  padding-bottom: 6px;
+}
+
 /* ---- settings ---- */
 /* r167 rebase onto sheet 04 (design html L386-500): a sticky left sidebar
    (w-72 surface panel, border-r white/5, p-10) beside one scrolling pane
