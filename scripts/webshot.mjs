@@ -21,12 +21,14 @@ if (!url || !out) {
   console.log('usage: webshot <url> <out.png> [--seed k=v] [--js expr] [--key Name]');
   process.exit(2);
 }
-const opts = { seed: [], js: [], key: [] };
+const opts = { seed: [], js: [], key: [], tap: [], size: '1920,1080' };
 while (argv.length) {
   const f = argv.shift();
   if (f === '--seed') opts.seed.push(argv.shift());
   else if (f === '--js') opts.js.push(argv.shift());
   else if (f === '--key') opts.key.push(argv.shift());
+  else if (f === '--tap') opts.tap.push(argv.shift());
+  else if (f === '--size') opts.size = argv.shift();
 }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const KEY = { Up: ['ArrowUp', 38], Down: ['ArrowDown', 40], Left: ['ArrowLeft', 37],
@@ -34,7 +36,7 @@ const KEY = { Up: ['ArrowUp', 38], Down: ['ArrowDown', 40], Left: ['ArrowLeft', 
   Backspace: ['Backspace', 8], Menu: ['ContextMenu', 93], Tab: ['Tab', 9] };
 
 const chrome = spawn(CHROME, ['--headless=new', '--disable-gpu', '--hide-scrollbars',
-  '--no-first-run', '--window-size=1920,1080', `--remote-debugging-port=${PORT}`,
+  '--no-first-run', `--window-size=${opts.size}`, `--remote-debugging-port=${PORT}`,
   '--user-data-dir=/tmp/scenix-cdp', 'about:blank'], { stdio: 'ignore' });
 
 let ws, nextId = 1;
@@ -45,7 +47,7 @@ const send = (method, params = {}) => new Promise((resolve, reject) => {
   ws.send(JSON.stringify({ id, method, params }));
 });
 const evl = async (expression) => {
-  const r = await send('Runtime.evaluate', { expression, returnByValue: true });
+  const r = await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
   return r.result?.value ?? r.exceptionDetails?.text ?? null;
 };
 
@@ -83,6 +85,30 @@ async function main() {
     await evl(`localStorage.setItem(${JSON.stringify(s.slice(0, i))},${JSON.stringify(s.slice(i + 1))})`);
   }
   if (opts.seed.length) { await send('Page.navigate', { url }); await sleep(3000); }
+  // A script .click() is not a user gesture, so autoplay-gated media stays paused; a dispatched mouse
+  // press is trusted and lets the browser honour play(). Tap selectors in order, one beat apart.
+  for (const sel of opts.tap) {
+    // `text:Play` taps the first button whose visible label matches, because CSS cannot read text.
+    const finder = sel.startsWith('text:')
+      ? `(()=>{const t=${JSON.stringify(sel.slice(5))};const e=[...document.querySelectorAll('button,a,[role=button]')].find(x=>x.textContent.trim().toLowerCase()===t.toLowerCase());if(!e)return null;`
+      : `(()=>{const e=document.querySelector(${JSON.stringify(sel)});if(!e)return null;`;
+    let pt = null;
+    // Screens build themselves asynchronously; give a missing target a few seconds to appear before
+    // declaring the tap wasted.
+    for (let attempt = 0; attempt < 8 && !pt; attempt += 1) {
+      if (attempt) await sleep(1000);
+      pt = await evl(finder
+        + `const b=e.getBoundingClientRect();return {x:Math.round(b.left+b.width/2),y:Math.round(b.top+b.height/2)};})()`);
+    }
+    if (pt) {
+      await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: pt.x, y: pt.y });
+      await send('Input.dispatchMouseEvent', { type: 'mousePressed', x: pt.x, y: pt.y, button: 'left', clickCount: 1 });
+      await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: pt.x, y: pt.y, button: 'left', clickCount: 1 });
+      console.log('  tap:', sel, pt.x + ',' + pt.y);
+    } else console.log('  tap missing:', sel);
+    await sleep(2000);
+  }
+  // Poll AFTER the taps so a probe can witness what the trusted gestures produced.
   for (const j of opts.js) { console.log('  js:', JSON.stringify(await evl(j)).slice(0, 300)); await sleep(1500); }
   for (const k of opts.key) {
     const [name, code] = KEY[k] || [];
