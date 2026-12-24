@@ -267,7 +267,33 @@ export function createHubSource(hub) {
      keeps its own door. Waiters share one promise and therefore one result
      object; callers read it, nothing mutates the seat after delivery. */
   const playInFlight = new Map();
-  const PLAY_CODECS = ['avc1.42E01E', 'vp9', 'av01.0.05M.08'];
+  /* r310: the video codecs this browser can actually put on screen, asked of the media stack
+     instead of asserted here. p81 already carried the exact matrix (hub/web/js/player.js
+     CODEC_PROBES); this file used to hard-code raw fourcc strings ('avc1.42E01E') and that was
+     quietly broken at the comparison layer: the hub collapses spellings to one family with
+     rules/source_ranking.js codecFamily(), whose tables know the NAMES ('h264','hevc','av1',
+     'vp9'), so a fourcc entry survived as its own unknown family - an H.264 copy then read as
+     "this device cannot decode it", earned an unsupported flag and a pointless transcode ask.
+     Measured same night: codecFamily('avc1.42E01E') === 'avc1.42e01e' vs 'h264'. Names come out
+     of canPlayType; when no media stack exists to answer (unit tests, headless node) the list is
+     EMPTY on purpose - the hub reads "client named nothing" as "imposes no constraint", which is
+     the truth here, where a guessed constant would be a claim nobody checked. */
+  const CODEC_PROBES = [
+    ['h264', 'video/mp4; codecs="avc1.4d0028"'],
+    ['hevc', 'video/mp4; codecs="hvc1.1.6.L153.B0"'],
+    ['av1', 'video/mp4; codecs="av01.0.05M.08"'],
+    ['vp9', 'video/mp4; codecs="vp09.00.10.08"'],
+  ];
+  function probedVideoCodecs() {
+    try {
+      if (typeof document === 'undefined' || !document.createElement) return [];
+      const el = document.createElement('video');
+      if (!el.canPlayType) return [];
+      return CODEC_PROBES.filter(([, mime]) => el.canPlayType(mime) !== '').map(([name]) => name);
+    } catch {
+      return [];
+    }
+  }
   /* r309: ask for "any" container, not "mp4". Measured 2026-12-24: container:"mp4" made the hub
      answer every torrent with the /app/v1/remux door - even for copies that are already MP4 with
      browser-legal codecs, where the rewrap changes nothing - and on a box without ffmpeg that
@@ -285,7 +311,7 @@ export function createHubSource(hub) {
       positionMs: opts.positionMs || 0,
       quality: 'auto',
       container: 'any',
-      codecs: PLAY_CODECS,
+      codecs: probedVideoCodecs(),
     };
     if (opts.audio) body.audio = opts.audio;
     if (opts.sub) body.sub = opts.sub;
