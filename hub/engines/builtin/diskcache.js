@@ -53,7 +53,12 @@ class DiskCache {
   open(resumeBits) {
     try {
       cachedir.ensureDir(this.dir);
-      this.fd = fs.openSync(this.file, 'a+');
+      // Plain read-write-with-create, NOT append mode ('a+'). Measured on this box 2026-12-24: an
+      // append-opened handle makes the ftruncate below fail with EPERM at every size (Node/Windows
+      // SetEndOfFile interaction), which killed every torrent before a single piece could land —
+      // while O_RDWR|O_CREAT grows the same fresh file to 1 GiB without complaint. Appending buys us
+      // nothing here anyway: writePiece always passes an explicit offset.
+      this.fd = fs.openSync(this.file, fs.constants.O_RDWR | fs.constants.O_CREAT);
       const st = fs.fstatSync(this.fd);
       // Actual allocated bytes (sparse holes don't count): a fresh file has 0 blocks, so resume bits
       // claiming pieces cannot be credible and are rejected — the cache is treated as empty and the
