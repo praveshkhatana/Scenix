@@ -420,13 +420,15 @@ function gate(ctx, profiles) {
   /* dx.bi starter-picker law (Who's watching entry, CHANGELOG v2.38 era): the
      selection lands on the remembered viewer, else the first face, so keyboard
      and remote users never tab-hunt past the question they already see.
-     preventScroll keeps the phone viewport where the hand left it. */
-  requestAnimationFrame(() => {
-    const remembered = el.querySelector('.sc-gate__btn[data-active="1"]');
-    const firstTile = el.querySelector('.sc-gate__btn:not(.sc-gate__btn--add)');
-    const target = remembered || firstTile;
-    if (target) target.focus({ preventScroll: true });
-  });
+     r310: this used to focus inside a requestAnimationFrame, which raced the
+     screen MOUNT - renderRoute attaches under document.startViewTransition, and
+     that update callback runs a frame late, so focus() landed on a detached
+     tile and was a silent no-op (measured cold: activeElement stayed BODY, no
+     ring on any tile). Mount order belongs to app.js, so the gate only declares
+     its target here; swapScreens focuses __scMountFocus right after
+     replaceChildren - one owner for WHEN focus may land, whatever the door. */
+  el.__scMountFocus = el.querySelector('.sc-gate__btn[data-active="1"]') ||
+    el.querySelector('.sc-gate__btn:not(.sc-gate__btn--add)');
   /* r303: tiles pop in on sc-spring the moment the question screen paints.
      Focus above rides preventScroll, so the entrance and the initial focus
      never fight over the viewport. */

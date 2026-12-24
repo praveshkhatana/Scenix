@@ -699,9 +699,19 @@ const root = document.getElementById('sc-root');
          new content opens mid-page, mid-sentence. */
       main.scrollTop = 0;
       /* The ring follows the last focused node; a route swap unmounts it, and a
-         ring left pointing at a disconnected element hovers over the chrome. */
+       ring left pointing at a disconnected element hovers over the chrome. */
       const focusedEl = focused();
       if (focusedEl && !focusedEl.isConnected) ringTo(null);
+      /* r310 mount-focus owner: screens declare el.__scMountFocus on the node
+         built before mount (the gate uses it for its starter-picker law). A bare
+         requestAnimationFrame focus in the screen races startViewTransition -
+         the update callback mounts a frame late and focus() hit a detached node.
+         Focusing here lands after replaceChildren under every door: plain,
+         reduced-motion and view-transition alike. One owner for when focus may
+         land; the screen keeps saying WHAT to focus. */
+      if (el && el.__scMountFocus && el.__scMountFocus.isConnected) {
+        el.__scMountFocus.focus({ preventScroll: true });
+      }
       motion.screenEnter(el);
 
       if (route.name === 'detail' && motion.hasPendingMorph()) {
