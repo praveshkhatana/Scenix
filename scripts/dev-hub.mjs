@@ -319,7 +319,13 @@ function routeFlight(key) {
       routeFlights.delete(key);
       throw err;
     });
-  flight.finally(() => routeFlights.delete(key));
+  /* r302: .finally() HANDS BACK A NEW PROMISE that re-rejects when flight
+     rejects, and nobody was listening to that child - so every upstream
+     failure (cold miss with the box asleep, a stale refresh while the hub
+     restarted) surfaced as one unhandled rejection and killed the whole
+     double, static files included. The bookkeeping child now swallows its
+     own rejection; callers keep handling `flight` themselves, unchanged. */
+  flight.finally(() => routeFlights.delete(key)).catch(() => {});
   routeFlights.set(key, flight);
   return flight;
 }
@@ -358,7 +364,11 @@ async function cachedProxy(req, res) {
    their coldest assembly should happen here, unsolicited, before anyone asks. */
 routeFlight('/app/v1/home').catch(() => {});
 
-const server = http.createServer(async (req, res) => {
+/* r302: an async listener that throws escapes into the unhandled-rejection
+   lane just like any orphaned promise - a client aborting mid-body would
+   take readBody down with it. Keep the listener SYNC at the edge and give
+   the async body one owner that answers 500 instead of dying. */
+async function route(req, res) {
   const u = new URL(req.url, 'http://localhost');
   const p = u.pathname;
   const t0 = Date.now();
@@ -422,6 +432,14 @@ const server = http.createServer(async (req, res) => {
   }
   sendJson(res, 405, { error: 'method not allowed' });
   done('405');
+}
+
+const server = http.createServer((req, res) => {
+  route(req, res).catch((err) => {
+    console.log(`[dev-hub] ${req.method} ${req.url} HANDLER FAILED: ${err && err.message}`);
+    if (!res.headersSent) sendJson(res, 500, { error: 'dev-hub route failed', detail: String((err && err.message) || err) });
+    else { try { res.end(); } catch { /* socket already gone */ } }
+  });
 });
 
 server.listen(PORT, '127.0.0.1', () => {
