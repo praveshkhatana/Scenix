@@ -1,0 +1,11 @@
+wait:4500
+eval:(()=>{location.hash='#/settings';return 'nav'})()
+wait:2200
+eval:JSON.stringify({heads:[...document.querySelectorAll('h1,h2,h3')].map(x=>x.textContent.trim()).slice(0,3),y:Math.round(scrollY)})
+click:js:(()=>{const b=[...document.querySelectorAll('button,a')].find(e=>e.textContent.trim()==='Interface');if(!b)return null;const q=b.getBoundingClientRect();return [Math.round(q.left+q.width/2),Math.round(q.top+q.height/2)];})()
+wait:1200
+eval:JSON.stringify({heads:[...document.querySelectorAll('h1,h2,h3')].map(x=>x.textContent.trim()).slice(0,3),y:Math.round(scrollY)})
+click:js:(()=>{const b=[...document.querySelectorAll('.sc-set-cycle')].find(x=>/%$/.test(x.textContent.trim()));if(!b)return null;const q=b.getBoundingClientRect();return [Math.round(q.left+q.width/2),Math.round(q.top+q.height/2)];})()
+wait:1200
+eval:JSON.stringify({heads:[...document.querySelectorAll('h1,h2,h3')].map(x=>x.textContent.trim()).slice(0,3),y:Math.round(scrollY),ls:localStorage.getItem('scenix.textScale'),toastHits:[...document.querySelectorAll('*')].filter(e=>e.children.length===0&&/Text size set/.test(e.textContent)).length})
+shot:D:\projects\Scenix\r308-after-toast.png

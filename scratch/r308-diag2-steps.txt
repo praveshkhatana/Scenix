@@ -1,0 +1,13 @@
+wait:4500
+eval:(()=>{location.hash='#/settings';return 'nav'})()
+wait:2200
+click:js:(()=>{const b=[...document.querySelectorAll('button,a')].find(e=>e.textContent.trim()==='Interface');if(!b)return null;const q=b.getBoundingClientRect();return [Math.round(q.left+q.width/2),Math.round(q.top+q.height/2)];})()
+wait:1200
+eval:(()=>{const s=[...document.querySelectorAll('section')].filter(x=>x.offsetParent!==null);return 'VIS:'+JSON.stringify(s.map(x=>((x.querySelector('h1,h2,h3')||{}).textContent)||'?').slice(0,24))})()
+click:js:(()=>{const b=[...document.querySelectorAll('.sc-set-cycle')].find(x=>/%$/.test(x.textContent.trim()));if(!b)return null;const q=b.getBoundingClientRect();return [Math.round(q.left+q.width/2),Math.round(q.top+q.height/2)];})()
+wait:300
+eval:(()=>{const s=[...document.querySelectorAll('section')].filter(x=>x.offsetParent!==null);return 'VIS300:'+JSON.stringify(s.map(x=>((x.querySelector('h1,h2,h3')||{}).textContent)||'?').slice(0,24))})()
+wait:900
+eval:(()=>{const s=[...document.querySelectorAll('section')].filter(x=>x.offsetParent!==null);return 'VIS1200:'+JSON.stringify(s.map(x=>((x.querySelector('h1,h2,h3')||{}).textContent)||'?').slice(0,24))+',ls='+localStorage.getItem('scenix.textScale')})()
+shot:D:\projects\Scenix\r308-probe-after.png
+eval:(()=>{const s=[...document.querySelectorAll('section')].filter(x=>x.offsetParent!==null);return 'VISAFTERSHOT:'+JSON.stringify(s.map(x=>((x.querySelector('h1,h2,h3')||{}).textContent)||'?').slice(0,24))})()

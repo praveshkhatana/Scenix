@@ -1,0 +1,26 @@
+wait:4500
+eval:(()=>{location.hash='#/settings';return 'nav'})()
+wait:2500
+shot:D:\projects\Scenix-v2\scratch\tmp-r304-before.png
+eval:getComputedStyle(document.documentElement).getPropertyValue('--s')
+eval:localStorage.getItem('scenix.textScale')
+click:js:(()=>{const b=[...document.querySelectorAll('button.sc-set-cycle')].find(x=>x.textContent.trim()==='100%');const q=b.getBoundingClientRect();return [Math.round(q.left+q.width/2),Math.round(q.top+q.height/2)];})()
+wait:700
+eval:getComputedStyle(document.documentElement).getPropertyValue('--s')
+eval:localStorage.getItem('scenix.textScale')
+click:js:(()=>{const b=[...document.querySelectorAll('button.sc-set-cycle')].find(x=>x.textContent.trim()==='115%');const q=b.getBoundingClientRect();return [Math.round(q.left+q.width/2),Math.round(q.top+q.height/2)];})()
+wait:700
+click:js:(()=>{const b=[...document.querySelectorAll('button.sc-set-cycle')].find(x=>x.textContent.trim()==='130%');const q=b.getBoundingClientRect();return [Math.round(q.left+q.width/2),Math.round(q.top+q.height/2)];})()
+wait:700
+eval:getComputedStyle(document.documentElement).getPropertyValue('--s')
+click:js:(()=>{const b=[...document.querySelectorAll('button.sc-set-cycle')].find(x=>x.textContent.trim()==='130%');const q=b.getBoundingClientRect();return [Math.round(q.left+q.width/2),Math.round(q.top+q.height/2)];})()
+wait:700
+shot:D:\projects\Scenix-v2\scratch\tmp-r304-after150.png
+eval:getComputedStyle(document.documentElement).getPropertyValue('--s')
+eval:localStorage.getItem('scenix.textScale')
+eval:(()=>{location.reload();return 'reloading'})()
+wait:5000
+eval:(()=>{location.hash='#/settings';return 'nav2'})()
+wait:2500
+eval:getComputedStyle(document.documentElement).getPropertyValue('--s')
+shot:D:\projects\Scenix-v2\scratch\tmp-r304-persist.png
