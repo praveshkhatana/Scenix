@@ -665,7 +665,17 @@ function get(url, timeoutMs = FETCH_TIMEOUT_MS, ok404 = false, options = {}) {
           }
           if (status !== 200) {
             res.resume();
-            return fail(new Error('addon returned HTTP ' + status));
+            /* The status travels ON the error, not only inside its message: the failure funnel below
+             * classifies by message regex today, but Retry-After is header-only information and a
+             * regex cannot carry it. Measured 2026-12-24 on opensubtitles-v3.strem.io: every refusal
+             * answered with a live countdown (47 s after a short burst, then ~3548 s after a longer
+             * one) and the hub threw the number away, re-probed minutes early, and earned the next
+             * ban cycle. The message is unchanged on purpose - logs and existing pins keep reading it. */
+            const err = new Error('addon returned HTTP ' + status);
+            err.httpStatus = status;
+            const retryAfterSec = Number(res.headers['retry-after']);
+            if (Number.isFinite(retryAfterSec) && retryAfterSec >= 0) err.retryAfterSec = retryAfterSec;
+            return fail(err);
           }
           const declaredLength = Number(res.headers['content-length']);
           if (Number.isFinite(declaredLength) && declaredLength > MAX_BODY_BYTES) {
@@ -1132,13 +1142,18 @@ function rateLimitedHost(url) {
   if (until <= Date.now()) { rateLimited.delete(h); return ''; }
   return h;
 }
-function noteRateLimited(url) {
+function noteRateLimited(url, retryAfterSec) {
   let h = '';
   try { h = new URL(String(url)).host; } catch (e) { return; }
   const was = rateLimited.get(h);
-  const calm = was && was > Date.now() ? 10 * 60 * 1000 : 3 * 60 * 1000;
+  /* When the refusing host states how long to stay away, that number wins: it is the host's own
+   * countdown, clamped so a broken header can neither freeze an addon for hours nor make us hammer
+   * straight through a refusal. With no number, the measured 3/10-minute escalation stands. */
+  const asked = Number(retryAfterSec);
+  const served = Number.isFinite(asked) && asked > 0 ? Math.min(Math.max(asked * 1000, 30 * 1000), 30 * 60 * 1000) : 0;
+  const calm = served || (was && was > Date.now() ? 10 * 60 * 1000 : 3 * 60 * 1000);
   rateLimited.set(h, Date.now() + calm);
-  if (!was || was <= Date.now()) log('ADDON RATE LIMITED', h, 'refused with 429 - waiting ' + Math.round(calm / 60000) + ' min before asking again');
+  if (!was || was <= Date.now()) log('ADDON RATE LIMITED', h, 'refused with 429' + (served ? ' - host said ' + Math.round(served / 1000) + 's, honoring it' : '') + ' - waiting ' + Math.round(calm / 60000) + ' min before asking again');
 }
 
 /*
@@ -1279,7 +1294,11 @@ function getJson(url, {
         // is exactly how one of these hunts went blind, so name the failure by whatever it does carry.
         const msg = e.message || e.code || e.name || String(e);
         if (tag) log('ADDON UPSTREAM FAIL', tag, publicEndpoint(url), msg);
-        if (/HTTP 429/.test(msg)) noteRateLimited(url); else noteFailing(url);
+        // Prefer the structured fields get() attaches to the error; the message regex stays as the
+        // fallback for failures raised elsewhere (timeouts, redirect-policy refusals) whose shape we
+        // do not control. Same verdict either way, but only the field can carry Retry-After onward.
+        const st429 = Boolean(e && e.httpStatus === 429) || /HTTP 429/.test(msg);
+        if (st429) noteRateLimited(url, e && e.retryAfterSec); else noteFailing(url);
         // Count it against the source, so a press can say "this source is not answering" instead of
         // blaming the copy the viewer happened to pick. A 404 is not a failure: the addon answered and
         // said it has no such title.
@@ -3111,6 +3130,9 @@ module.exports = {
     // The failure ledger's three verbs, exposed so a gate can prove the ledger's behaviour — the count,
     // the recovery, and the window — without inventing a private copy of it.
     noteUpstreamFailure, clearUpstreamFailure, clearAllUpstreamFailures, ageUpstreamFailure,
+    // The refusal ledger's owner pair, exposed the same way: a gate must be able to prove what a 429
+    // bought the host (silence until when) without reimplementing the window math beside it.
+    noteRateLimited, rateLimitedHost,
     manifestUrlFor, httpUrlFor, isPublicAddress, resolvePublicAddresses, redirectAllowed, pinnedLookup,
     normalizeProvenance, redirectPolicyFor, publicAddonError, publicStats, publicExternalRow,
     persistProvenance, addonCacheKey, ttlFor,
