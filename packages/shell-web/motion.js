@@ -100,6 +100,9 @@ export function killRoute() {
     try { tl.kill(); } catch { /* already dead */ }
   }
   active.clear();
+  /* r304: a killed entrance frees anyone waiting on it - a rapid route leave
+     must not hold the detail upgrade closure hostage forever. */
+  settleArrival();
   /* r278: pending is NOT touched here. killRoute owns in-flight timelines;
      the capture->play contract owns pending, and its two clearers are
      playMorph (consumes it) and cancelMorph (every render that is not a
@@ -324,6 +327,76 @@ export function railRowsIn(railsEl) {
   track(tl);
 }
 
+/* Detail-sheet arrival (wave 2, r304). The focal morph owns hero ART and TITLE
+ * travel, so this kit never writes transform on morph targets: the hero copy
+ * (.sc-detail__heroinfo + .sc-detail__actions) gets an opacity-only fade tucked
+ * under the morph window, then the body columns rise as region blocks in reading
+ * order (:scope-level children of .sc-detail__main and .sc-detail__side - the
+ * selector follows whatever sections the item actually carries). Runs on the
+ * detached root like railRowsIn: fromTo immediateRender hides the regions before
+ * attach, so nothing flashes ahead of screenEnter(). The hub-upgrade rebuild in
+ * screens/detail.js passes { arrival: false } - a scroll-held replaceWith must
+ * not replay the entrance mid-read. */
+export function detailArrival(root) {
+  if (!root || reduced || !window.gsap) return;
+  const gsap = window.gsap;
+  const heroCopy = Array.from(
+    root.querySelectorAll('.sc-detail__heroinfo, .sc-detail__actions'),
+  );
+  const regions = Array.from(
+    root.querySelectorAll('.sc-detail__main > *, .sc-detail__side > *'),
+  );
+  if (!heroCopy.length && !regions.length) return;
+  const tl = gsap.timeline();
+  if (heroCopy.length) {
+    tl.fromTo(
+      heroCopy,
+      { opacity: 0 },
+      { opacity: 1, duration: 0.45, ease: 'sc-arrive', stagger: 0.06 },
+      0.1,
+    );
+  }
+  if (regions.length) {
+    tl.fromTo(
+      regions,
+      { opacity: 0, y: 26 },
+      { opacity: 1, y: 0, duration: 0.55, ease: 'sc-arrive', stagger: 0.07, clearProps: 'transform' },
+    );
+  }
+  track(tl);
+  arrivalInFlight = true;
+  /* r304: announce the finish so the hub upgrade in screens/detail.js can hold
+     its replaceWith until the entrance is done instead of erasing it pre-frame
+     on fast tiers. The prior onComplete is preserved: track() installed it. */
+  const priorComplete = tl.eventCallback('onComplete');
+  tl.eventCallback('onComplete', () => {
+    if (priorComplete) priorComplete();
+    settleArrival();
+  });
+}
+
+/* ---- detail entrance settling (owner: this module, r304) ----
+   arrivalInFlight marks a live entrance; waiters queue on it and are flushed on
+   completion or killRoute. No flight = callers proceed at once, which is the
+   reduced-door and missing-vendor behaviour for free. A killed timeline never
+   fires onComplete, so only killRoute flushes - no stray clears mid-chain. */
+let settleWaiters = [];
+let arrivalInFlight = false;
+
+function settleArrival() {
+  arrivalInFlight = false;
+  const waiting = settleWaiters;
+  settleWaiters = [];
+  for (const resolve of waiting) resolve();
+}
+
+/** Resolves when the in-flight detail entrance completes; settles at once when
+ *  none is running. The hub upgrade awaits this before swapping sheets. */
+export function whenDetailArrivalSettled() {
+  if (!arrivalInFlight) return Promise.resolve();
+  return new Promise((resolve) => settleWaiters.push(resolve));
+}
+
 export default {
   initMotion,
   reducedMotion,
@@ -338,4 +411,6 @@ export default {
   gateIn,
   heroCopyIn,
   railRowsIn,
+  detailArrival,
+  whenDetailArrivalSettled,
 };

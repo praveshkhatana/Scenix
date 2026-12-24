@@ -28,6 +28,7 @@ import {
 import { icon } from '../icons.js';
 import { isMyList, toggleMyList } from '../mylist.js';
 import { makeCard, fmtDuration } from '../card-factory.js';
+import { detailArrival, whenDetailArrivalSettled } from '../motion.js';
 
 function factRow(key, val) {
   const row = document.createElement('div');
@@ -192,7 +193,15 @@ function upgradeSheet(ctx, id, root, base) {
       }
     }
     if (!payload || !root.isConnected) return;
-    const next = await buildSheet(ctx, id, payload);
+    // r304: the upgrade rebuild paints silently - a scroll-held swap must not replay
+    // the arrival kit mid-read; only the first sheet walks through detailArrival.
+    const next = await buildSheet(ctx, id, payload, { arrival: false });
+    /* r304: hold the swap until the painted sheet finishes its entrance. On a
+       fast tier the hub answers before the first frame, and swapping then used
+       to erase the whole arrival choreography unseen. Reduced door and missing
+       vendor resolve this at once; killRoute flushes waiters on route leave. */
+    await whenDetailArrivalSettled();
+    if (!root.isConnected) return;
     const holder = root.parentElement;
     const top = holder ? holder.scrollTop : 0;
     root.replaceWith(next);
@@ -202,7 +211,7 @@ function upgradeSheet(ctx, id, root, base) {
   });
 }
 
-async function buildSheet(ctx, id, a) {
+async function buildSheet(ctx, id, a, opts) {
   const { item, streams, shelfEps, extraLine, facts, hubMode } = a;
 
   const root = document.createElement('div');
@@ -711,6 +720,11 @@ async function buildSheet(ctx, id, a) {
     );
     modal.open({ title: 'About this source', body: bodyEl });
   });
+
+  /* r304 arrival kit (owner: motion.js detailArrival): hero copy fades under the
+     focal-morph window, then the body regions rise in reading order. The hub
+     upgrade passes {arrival:false} so its replaceWith stays silent. */
+  if (!opts || opts.arrival !== false) detailArrival(root);
 
   return root;
 }
