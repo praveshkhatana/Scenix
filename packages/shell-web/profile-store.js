@@ -68,6 +68,13 @@ export function createProfileStore(seedFactory) {
         const kept = patch.languages.filter((l) => l === 'en' || l === 'hi');
         if (kept.length) p.languages = kept;
       }
+      /* r301: playback preferences (qualityCap, maxSizeGB, maxBitrateMbps...) ride the profile
+         lane. Merged key-by-key, never replaced wholesale: a settings screen that writes one cap
+         must not erase the others. core/prefs.js resolve() owns what the merged object MEANS;
+         this store owns only that it survives a reload. */
+      if (patch.prefs && typeof patch.prefs === 'object') {
+        p.prefs = { ...(p.prefs || {}), ...patch.prefs };
+      }
       
       writeStored(arr);
       return { ok: true, profile: { ...p, languages: [...p.languages] } };

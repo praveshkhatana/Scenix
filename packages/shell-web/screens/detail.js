@@ -648,6 +648,17 @@ async function buildSheet(ctx, id, a) {
       d.className = 'sc-streamref__desc';
       d.textContent = audioLines(stream);
       row.append(sinfo, d);
+      /* r301: the ranking rule's reasons, when there are any. A probe-written tagline wins;
+         otherwise the why[] sentences carry the verdict. Lists the rule never touched
+         (hub-delivered, pre-r301 caches) render exactly as before. */
+      const whyText = stream.tagline
+        || (Array.isArray(stream.why) && stream.why.length ? stream.why.join(' · ') : '');
+      if (whyText) {
+        const w = document.createElement('div');
+        w.className = 'sc-streamref__why';
+        w.textContent = whyText;
+        row.append(w);
+      }
       list.append(row);
     }
   }

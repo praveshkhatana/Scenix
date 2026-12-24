@@ -24,10 +24,15 @@ function makeStreams(id, with51 = false) {
      the copy's real mock shape - how many peers hold it, how big it is - so
      switching re-seats on a fact, not on a label alone. Deterministic per
      quality: the same copy always carries the same numbers. */
+  /* r301: band + sizeBytes + bitrateMbps join the copy facts so the p81 ranking rule can
+     price them. Band names match core/quality.js BANDS exactly (the wire vocabulary detail.js
+     already reads); sizeBytes is what the size-cap rule consumes (sizeMB * 1e6, decimal MB the
+     way the hub spells it); bitrateMbps mirrors video.bitrateKbps at the top level, where the
+     rule's estimateMbps looks first. Same numbers as wave 8, one shared vocabulary. */
   const COPY_SHAPE = {
-    fhd: { peers: 42, sizeMB: 2100 },
-    hd: { peers: 17, sizeMB: 1100 },
-    fhd51: { peers: 9, sizeMB: 2600 },
+    fhd: { peers: 42, sizeMB: 2100, band: '1080p', bitrateMbps: 4.8 },
+    hd: { peers: 17, sizeMB: 1100, band: '720p', bitrateMbps: 2.2 },
+    fhd51: { peers: 9, sizeMB: 2600, band: '1080p', bitrateMbps: 6.2 },
   };
   const base = [
     {
@@ -36,6 +41,9 @@ function makeStreams(id, with51 = false) {
       quality: 'fhd',
       peers: COPY_SHAPE.fhd.peers,
       sizeMB: COPY_SHAPE.fhd.sizeMB,
+      band: COPY_SHAPE.fhd.band,
+      sizeBytes: COPY_SHAPE.fhd.sizeMB * 1e6,
+      bitrateMbps: COPY_SHAPE.fhd.bitrateMbps,
       video: { codec: 'h264 (mock)', resolution: '1920x1080', bitrateKbps: 4800 },
       audio: [
         audioTrack('en', 'stereo', 'English - Stereo', true),
@@ -48,6 +56,9 @@ function makeStreams(id, with51 = false) {
       quality: 'hd',
       peers: COPY_SHAPE.hd.peers,
       sizeMB: COPY_SHAPE.hd.sizeMB,
+      band: COPY_SHAPE.hd.band,
+      sizeBytes: COPY_SHAPE.hd.sizeMB * 1e6,
+      bitrateMbps: COPY_SHAPE.hd.bitrateMbps,
       video: { codec: 'h264 (mock)', resolution: '1280x720', bitrateKbps: 2200 },
       audio: [
         audioTrack('en', 'stereo', 'English - Stereo', true),
@@ -62,6 +73,9 @@ function makeStreams(id, with51 = false) {
       quality: 'fhd',
       peers: COPY_SHAPE.fhd51.peers,
       sizeMB: COPY_SHAPE.fhd51.sizeMB,
+      band: COPY_SHAPE.fhd51.band,
+      sizeBytes: COPY_SHAPE.fhd51.sizeMB * 1e6,
+      bitrateMbps: COPY_SHAPE.fhd51.bitrateMbps,
       video: { codec: 'h264 (mock)', resolution: '1920x1080', bitrateKbps: 6200 },
       audio: [
         audioTrack('en', '5.1', 'English - 5.1', true),
@@ -732,6 +746,9 @@ export function createMockSource(opts) {
   const sourceId = 'mock-source';
   /* r298: optional persistence delegate. When present (app.js supplies it after boot), every profile method below delegates there wholesale; otherwise legacy in-memory behavior stands unchanged. */
   const persist = opts && opts.persist ? opts.persist : null;
+  /* r301: optional ranking hook. app.js supplies (streams, item) => ranked copies; core stays
+     import-free of the shell. getStreams awaits it, so a sync passthrough or an async rule both fit. */
+  const rank = opts && typeof opts.rank === 'function' ? opts.rank : null;
 
   function withProgress(profileId, it) {
     if (cacheCleared) return { ...it, progress: null };
@@ -774,7 +791,11 @@ export function createMockSource(opts) {
 
     async getStreams(id) {
       const it = BY_ID.get(id);
-      return it ? it.streams.map((s) => ({ ...s })) : [];
+      if (!it) return [];
+      const copies = it.streams.map((s) => ({ ...s }));
+      /* r301: the p81 ranking rule runs here over the mock library - the same order a well-behaved
+         addon would hand back. No hook wired: untouched copies, no behavior change. */
+      return rank ? await rank(copies, it) : copies;
     },
 
     async getContinue(profileId) {
@@ -797,6 +818,11 @@ export function createMockSource(opts) {
       if (Array.isArray(patch.languages)) {
         const kept = patch.languages.filter((l) => l === 'en' || l === 'hi');
         if (kept.length) p.languages = kept;
+      }
+      /* r301: playback preferences merge key-by-key; the persisted store owns the same rule for
+         the reload lane, and a settings screen writing one cap must not erase the others. */
+      if (patch.prefs && typeof patch.prefs === 'object') {
+        p.prefs = { ...(p.prefs || {}), ...patch.prefs };
       }
       return { ok: true, profile: { ...p, languages: [...p.languages] } };
     },

@@ -23,6 +23,7 @@ import { MODE_LINE_HUB, MODE_LINE_MOCK } from '../hub-source.js';
 import { icon } from '../icons.js';
 import lock from '../household-lock.js';
 import { openPinpad } from '../pinpad.js';
+import { resolve } from '../../core/prefs.js';
 
 /* Sheet 04 nav order and labels verbatim (L397-420). Glyphs come from icons.js,
    the sole shape owner; the sidebar draws them at 20 like the sheet's text-xl. */
@@ -265,6 +266,117 @@ export async function renderSettings(ctx) {
   syncers.push(() => comToggle.sync(draft.communityAddons));
   streamSec.append(
     sheetRow('Community Addons', 'Enable loading of third-party streaming sources.', comToggle.el),
+  );
+
+  /* ---- r301: playback caps - the p81 SettingsActivity "Playback" group rows ----
+     Per-profile lane (profile.prefs via the store's patch), NOT the global draft below:
+     v1 saved these on the profile itself, so a child keeps their own ceiling and the
+     footer's Save/Discard never touches them - each press writes and lands at once.
+     Labels keep v1's honesty: 0 reads "Use quality default", because resolve() really
+     does derive that number from the quality cap, and unset rows show the derived
+     truth in parentheses instead of pretending an unset cap is a number. */
+  const QUALITY_CYCLE = [
+    { value: 'auto', label: 'Auto' },
+    { value: '4k', label: 'Up to 4K' },
+    { value: '1080p', label: 'Up to 1080p' },
+    { value: '720p', label: 'Up to 720p' },
+    { value: '480p', label: 'Up to 480p' },
+  ];
+  const GB_CYCLE = [0, 2, 4, 6, 8, 12, 16, 24, 40];
+  const MBPS_CYCLE = [0, 3, 5, 8, 12, 20, 40];
+  const sizeLabel = (n) => (n > 0 ? `${n} GB` : 'Use quality default');
+  const bitrateLabel = (n) => (n > 0 ? `${n} Mbps` : 'Use quality default');
+  /* The live profile's resolved prefs - core/prefs.js resolve() owns every derived display. */
+  const effPrefs = () => resolve(ctx.profile || null);
+  function writeProfilePrefs(patch) {
+    if (!ctx.profile) return false;
+    const res = ctx.source.updateProfile(ctx.profile.id, { prefs: patch });
+    if (res && res.ok && res.profile) ctx.profile = { ...res.profile };
+    return !!(res && res.ok);
+  }
+  function cycleRow(titleText, subText, readLabel, nextValue, writeFn) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'sc-set-cycle';
+    const paint = () => { btn.textContent = readLabel(); };
+    btn.addEventListener('click', () => {
+      if (!ctx.profile) {
+        ctx.toast('No profile selected', 'Pick a profile first - these caps belong to one person.', 'warn');
+        return;
+      }
+      writeFn(nextValue());
+      paint();
+    });
+    paint();
+    syncers.push(paint);
+    return sheetRow(titleText, subText, btn);
+  }
+  streamSec.append(sheetHead('Source limits', 'What this profile allows. Saved to the profile, not the device.'));
+  streamSec.append(
+    cycleRow(
+      'Video quality',
+      'Highest allowed resolution for this profile.',
+      () => {
+        const hit = QUALITY_CYCLE.find((q) => q.value === effPrefs().qualityCap);
+        return hit ? hit.label : effPrefs().qualityCap;
+      },
+      () => {
+        const cur = effPrefs().qualityCap;
+        const i = QUALITY_CYCLE.findIndex((q) => q.value === cur);
+        return QUALITY_CYCLE[(i + 1) % QUALITY_CYCLE.length].value;
+      },
+      (v) => {
+        if (writeProfilePrefs({ qualityCap: v })) {
+          const hit = QUALITY_CYCLE.find((q) => q.value === v);
+          ctx.toast('Quality cap set', `This profile now allows ${hit ? hit.label.toLowerCase() : v}.`, 'match');
+        }
+      },
+    ),
+  );
+  streamSec.append(
+    cycleRow(
+      'Largest file',
+      'Bigger copies sink for this profile.',
+      () => {
+        const stored = Number((ctx.profile && ctx.profile.prefs && ctx.profile.prefs.maxSizeGB) || 0);
+        const base = sizeLabel(stored);
+        return stored > 0 ? base : `${base} (${sizeLabel(effPrefs().maxSizeGB)})`;
+      },
+      () => {
+        const cur = Number((ctx.profile && ctx.profile.prefs && ctx.profile.prefs.maxSizeGB) || 0);
+        const i = GB_CYCLE.indexOf(cur);
+        return GB_CYCLE[(i + 1) % GB_CYCLE.length];
+      },
+      (v) => {
+        if (writeProfilePrefs({ maxSizeGB: v })) {
+          ctx.toast(v > 0 ? 'File size cap set' : 'File size cap cleared',
+            v > 0 ? `Copies over ${v} GB sink for this profile.` : 'Back to the quality-derived ceiling.', 'match');
+        }
+      },
+    ),
+  );
+  streamSec.append(
+    cycleRow(
+      'Bitrate ceiling',
+      'Streams over this bitrate sink for this profile.',
+      () => {
+        const stored = Number((ctx.profile && ctx.profile.prefs && ctx.profile.prefs.maxBitrateMbps) || 0);
+        const base = bitrateLabel(stored);
+        const eff = effPrefs().maxBitrateMbps;
+        return stored > 0 ? base : (eff ? `${base} (${bitrateLabel(eff)})` : base);
+      },
+      () => {
+        const cur = Number((ctx.profile && ctx.profile.prefs && ctx.profile.prefs.maxBitrateMbps) || 0);
+        const i = MBPS_CYCLE.indexOf(cur);
+        return MBPS_CYCLE[(i + 1) % MBPS_CYCLE.length];
+      },
+      (v) => {
+        if (writeProfilePrefs({ maxBitrateMbps: v })) {
+          ctx.toast(v > 0 ? 'Bitrate ceiling set' : 'Bitrate ceiling cleared',
+            v > 0 ? `Streams over ${v} Mbps sink for this profile.` : 'Back to the quality-derived ceiling.', 'match');
+        }
+      },
+    ),
   );
 
   /* Added beyond the sheet: the clear-cache action had no home once Storage

@@ -10,6 +10,7 @@ import { createRegistry } from '../core/registry.js';
    the profile store is the fixture itself, so no second copy of the rows. */
 import { createMockSource, createAddonAdmin, PROFILES } from '../core/mock-source.js';
 import { createProfileStore } from './profile-store.js';
+import { createStreamRanker } from './stream-ranking.js';
 import { createThemeSdk } from '../sdk/theme-sdk.js';
 import { createAddonTransport, defaultConfig } from '../sdk/addon-sdk.js';
 import { createHubPort } from './hub-port.js';
@@ -435,7 +436,14 @@ async function boot() {
 
   const registry = createRegistry();
   const profileStore = createProfileStore(() => PROFILES);
-  const source = createMockSource({ persist: profileStore });
+  /* r301: the p81 ranking rule now runs in the browser over the mock library's streams. The hook
+     keeps core/mock-source.js import-free of this folder; the holder closes the circular wait -
+     the source is built before ctx exists, so the ranker arrives through a late-bound variable. */
+  let streamRanker = null;
+  const source = createMockSource({
+    persist: profileStore,
+    rank: (streams, item) => (streamRanker ? streamRanker.rank(streams, item) : streams),
+  });
   const theme = createThemeSdk(PACKS);
   const hub = createHubPort();
   /* Wave 12: the hub-backed adapter sits beside the hub port. Screens ask
@@ -495,6 +503,10 @@ async function boot() {
     },
   };
   ctx.search = debounce((q) => source.search(q), 240);
+
+  /* r301: bind the ranker now that ctx is whole. Its deps read ctx.profile at CALL time, so
+     profile switches and per-profile caps take effect on the next request with no rebinding. */
+  streamRanker = createStreamRanker(ctx);
 
   /* ==========================================================================
    Wave 17 (Netflix layout): the page footer. Netflix closes the shelf with a

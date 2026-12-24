@@ -1175,6 +1175,41 @@ body:has(.sc-gate) .sc-nav { display: none; }
   color: var(--ink2);
 }
 
+/* r301: the ranking rule's why-line under each stream's audio facts. Quieter than __desc on
+   purpose - it is a reason, not a headline - and wraps like it does. */
+.sc-streamref__why {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  margin-top: calc(4px * var(--s));
+  font-size: 0.78rem;
+  line-height: 1.4;
+  color: var(--ink2);
+  opacity: 0.85;
+}
+
+/* r301: the per-profile cap rows in Settings > Streaming. A cycle button, not a dropdown:
+   D-pad friendly (one press, one step), keyboard native, and the label it shows IS the resolved
+   truth - resolve() derives display, the row only cycles stored values. Styled off the same
+   tokens as the theme rows so it never reads as a second design language. */
+.sc-set-cycle {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(8px * var(--s));
+  padding: calc(7px * var(--s)) calc(12px * var(--s));
+  border-radius: var(--r-badge);
+  border: 1px solid var(--mat-border);
+  background: var(--surface2);
+  color: var(--ink);
+  font-family: inherit;
+  font-size: 0.85rem;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.sc-set-cycle:hover { border-color: var(--ink2); }
+.sc-set-cycle:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+
 /* Only the fallback source line can still land below the body; the container
    re-applies the page gutter because the body grid owns its own padding. */
 .sc-detail__below {
