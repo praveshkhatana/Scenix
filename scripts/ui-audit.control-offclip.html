@@ -1,0 +1,41 @@
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>audit control: unreachable, clipped, clamped-ok</title>
+<style>
+/* r306 control fixture for scripts/ui-audit.mjs. Class-styled on purpose: the probe reads computed styles,
+   and every lane below proves one branch of the detector matrix. MUST report at wide viewport:
+   off    = button.ctl-far (pokes past the viewport, no auto ancestor anywhere)
+   clip   = span.ctl-self  (topology 1: hides its OWN overflow, no ellipsis)
+            span.ctl-hcut  (topology 2: hidden-x wrapper cuts the painted rect)
+   vclip  = span.ctl-vcut  (hidden-y wrapper cuts the painted rect vertically)
+   and MUST stay silent about two scroll-swallowed cases: span.ctl-okrail (plain auto-x rail, nothing hidden
+   above it) and span.ctl-guardrail (auto-x rail NESTED inside a hidden-x wrapper: its overhang pokes past the
+   wrapper edge, which is exactly what the scrollOf guard exists to excuse - rail tracks swallow overhang into
+   real scrollable overflow, so the poke is one gesture away, not lost). */
+body { margin: 0; background: #141418; color: #eee; }
+.ctl-win { position: relative; overflow: hidden; width: 300px; height: 40px; }
+.ctl-far { position: absolute; left: 1400px; top: 4px; }
+.ctl-selfbox { padding-top: 8px; }
+.ctl-self { display: inline-block; max-width: 120px; overflow: hidden; white-space: nowrap; }
+.ctl-cutwin { overflow: hidden; width: 120px; height: 24px; }
+.ctl-hcut { white-space: nowrap; display: inline-block; }
+.ctl-vwin { overflow: hidden; height: 14px; }
+.ctl-vcut { display: block; line-height: 40px; }
+.ctl-rail { overflow-x: auto; width: 300px; }
+.ctl-okrail { white-space: nowrap; display: inline-block; padding: 4px 0; }
+.ctl-gw { overflow: hidden; width: 200px; }
+.ctl-grail { overflow-x: auto; width: 400px; }
+.ctl-guardrail { white-space: nowrap; display: inline-block; padding: 4px 0; }
+</style>
+</head>
+<body>
+<div class="ctl-win">
+  <button class="ctl-far" type="button">far away</button>
+</div>
+<div class="ctl-selfbox"><span class="ctl-self">this sentence hides its own tail without dots</span></div>
+<div class="ctl-cutwin"><span class="ctl-hcut">this sentence is cut by the wrapper edge</span></div>
+<div class="ctl-vwin"><span class="ctl-vcut">this line is taller than its window</span></div>
+<div class="ctl-rail"><span class="ctl-okrail">this long run sits in a scrollable rail and must not report</span></div>
+<div class="ctl-gw"><div class="ctl-grail"><span class="ctl-guardrail">this run pokes past a hidden wrapper but rides an auto rail</span></div></div>
+</body>
+</html>

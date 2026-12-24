@@ -285,13 +285,18 @@ for (const step of steps) {
     }
   } else if (kind === 'eval') {
     const r = await send('Runtime.evaluate', { expression: arg, returnByValue: true, awaitPromise: true });
-    // A thrown page expression arrives as exceptionDetails, not error: without printing it here every
-    // broken probe reads as a quiet null and burns a run guessing at selectors.
-    const exc = r.exceptionDetails
-      ? ((r.exceptionDetails.exception && r.exceptionDetails.exception.description) || r.exceptionDetails.text)
-      : null;
-    const val = r.result && r.result.result ? r.result.result.value : undefined;
-    console.log('eval:', String(JSON.stringify(val !== undefined ? val : (exc || r.error || null))).slice(0, 4000));
+    /* CDP puts exceptionDetails INSIDE result (result.exceptionDetails), not beside it at the top of the
+       message. This reader checked the top level only, so every thrown expression in every past run printed
+       a bare null - the shape that haunted r305's cold-chain log and this round's silent audit lanes. Read
+       both places (the top-level check costs nothing and guards against protocol drift), then fall back to
+       the raw envelope so the next unknown failure names itself instead of masquerading as null. */
+    const env = r && r.result ? r.result : {};
+    const xd = env.exceptionDetails || (r && r.exceptionDetails) || null;
+    const exc = xd ? ((xd.exception && xd.exception.description) || xd.text) : null;
+    const dbg = exc || (r && r.error)
+      || (xd ? 'excDetails:' + JSON.stringify(xd).slice(0, 300) : null);
+    const val = env.result ? env.result.value : undefined;
+    console.log('eval:', String(JSON.stringify(val !== undefined ? val : (dbg || null))).slice(0, 4000));
   } else if (kind === 'text') {
     const r = await send('Runtime.evaluate', {
       expression: `(() => { const n = document.querySelector(${JSON.stringify(arg)}); return n ? n.textContent.trim().slice(0, 400) : null; })()`,
