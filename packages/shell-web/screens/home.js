@@ -8,7 +8,9 @@
 
 import { attachArt } from '../art.js';
 import { icon } from '../icons.js';
-import { reducedMotion } from '../motion.js';
+/* r303: the entrance kit rides the one motion owner - gate tiles pop, the
+   billboard copy announces each activating slide, shelf rows rise as units. */
+import { gateIn, heroCopyIn, railRowsIn, reducedMotion } from '../motion.js';
 import { HOME_SOURCE_HUB, HOME_SOURCE_MOCK, HOME_SOURCE_PROBING, HOME_SOURCE_SLOW } from '../hub-source.js';
 import { isMyList, toggleMyList } from '../mylist.js';
 import { makeCard, fmtDuration } from '../card-factory.js';
@@ -271,6 +273,11 @@ function billboard(ctx, items) {
         d.classList.add('is-active');
       }
     });
+    /* r303: the slide that just took the stage announces its copy - first
+       paint and every rotation. Only the ACTIVE slide animates; hidden
+       slides stay untouched. Reduced motion and a missing vendor are the
+       effect's own guards, so the call is unconditional here. */
+    heroCopyIn(slides[index].querySelector('.sc-bill__content'));
     if (!instant) {
       const nxt = items[(index + 1) % items.length];
       const url = nxt.backdrop || nxt.poster;
@@ -420,6 +427,10 @@ function gate(ctx, profiles) {
     const target = remembered || firstTile;
     if (target) target.focus({ preventScroll: true });
   });
+  /* r303: tiles pop in on sc-spring the moment the question screen paints.
+     Focus above rides preventScroll, so the entrance and the initial focus
+     never fight over the viewport. */
+  gateIn(el);
   return el;
 }
 
@@ -724,6 +735,12 @@ export async function renderHome(ctx) {
       rails.append(empty);
     }
     root.append(rails);
+
+  /* r303: shelves arrive as rows, not as a wall - each rail rises a beat
+     after its predecessor. Runs on the detached root on purpose; display:none
+     rows (the desktop reco grid) paint neither the from- nor the to-state, so
+     animating them costs nothing and clearProps hands styles back. */
+  railRowsIn(rails);
 
   /* Wave 10, reshaped r220: three plain columns, no panel boxes. The
      category links preset browse with the shelf's genre; the channels column

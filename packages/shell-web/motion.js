@@ -249,6 +249,81 @@ export function staggerRise(root, selector) {
   track(tl);
 }
 
+/* ---- r303: entrance kit (user directive: GSAP wow on every surface) ----
+   Three owned arrivals for the surfaces a viewer meets first. All three obey
+   the module laws the two r226 effects established: the registered eases,
+   track() bookkeeping so killRoute() cleans them up, and the reduced-motion
+   flag - reduced or missing vendor means the surface simply appears, honestly
+   still. None of them touches layout: transform + opacity only, inline styles
+   handed back via clearProps so hover lifts and CSS transitions never fight
+   leftover transforms. */
+
+/** Profile gate choreography: brand drops in, the question rises, every tile
+ *  pops on sc-spring half a beat apart, the manage pill fades in last.
+ *  Runs once per gate paint. Animating all gate buttons by class is safe on
+ *  every tier - the add tile is one more button in the row, not a special case. */
+export function gateIn(root) {
+  if (!root) return;
+  const gsap = window.gsap;
+  if (reduced || !gsap) return;
+  const brand = root.querySelector('.sc-gate__brand');
+  const head = root.querySelector('.sc-gate__head');
+  const tiles = root.querySelectorAll('.sc-gate__btn');
+  const manage = root.querySelector('.sc-gate__manage');
+  const tl = gsap.timeline();
+  if (brand) tl.fromTo(brand, { opacity: 0, y: -16 }, { opacity: 1, y: 0, duration: 0.45, ease: 'sc-arrive' }, 0);
+  if (head) tl.fromTo(head, { opacity: 0, y: 14 }, { opacity: 1, y: 0, duration: 0.5, ease: 'sc-arrive' }, 0.08);
+  if (tiles.length)
+    tl.fromTo(
+      tiles,
+      { opacity: 0, y: 26, scale: 0.85 },
+      { opacity: 1, y: 0, scale: 1, duration: 0.55, ease: 'sc-spring', stagger: 0.07, clearProps: 'transform' },
+      0.16,
+    );
+  if (manage) tl.fromTo(manage, { opacity: 0, y: 10 }, { opacity: 1, y: 0, duration: 0.4, ease: 'sc-arrive' }, 0.16 + tiles.length * 0.07 + 0.05);
+  track(tl);
+}
+
+/** Billboard copy arrival: chips, title, synopsis and actions rise in
+ *  sequence on the slide that just became active - first paint AND every
+ *  auto-rotation, so the hero keeps announcing itself. The caller hands the
+ *  activating slide's .sc-bill__content; hidden slides are never animated. */
+export function heroCopyIn(contentEl) {
+  if (!contentEl) return;
+  const gsap = window.gsap;
+  if (reduced || !gsap) return;
+  const parts = ['sc-bill__chips', 'sc-bill__title', 'sc-bill__desc', 'sc-bill__actions']
+    .map((cls) => contentEl.querySelector('.' + cls))
+    .filter(Boolean);
+  if (!parts.length) return;
+  const tl = gsap.fromTo(
+    parts,
+    { opacity: 0, y: 22 },
+    { opacity: 1, y: 0, duration: 0.55, ease: 'sc-arrive', stagger: 0.08, clearProps: 'transform' },
+  );
+  track(tl);
+}
+
+/** Shelf-row arrival: each rail head+track rises as ONE unit, one beat apart,
+ *  on sc-arrive. Rows animate, not cards - a hub home can carry 50+ cards and
+ *  per-card stagger there is busywork the eye cannot read; the addons and
+ *  mylist grids keep their own per-card staggerRise. Display:none rows (the
+ *  desktop reco grid) can take the inline styles harmlessly: display:none
+ *  paints neither, and clearProps hands everything back. */
+export function railRowsIn(railsEl) {
+  if (!railsEl) return;
+  const rows = Array.from(railsEl.querySelectorAll(':scope > sc-rail'));
+  if (!rows.length) return;
+  const gsap = window.gsap;
+  if (reduced || !gsap) return;
+  const tl = gsap.fromTo(
+    rows,
+    { opacity: 0, y: 28 },
+    { opacity: 1, y: 0, duration: 0.5, ease: 'sc-arrive', stagger: 0.06, clearProps: 'transform' },
+  );
+  track(tl);
+}
+
 export default {
   initMotion,
   reducedMotion,
@@ -260,4 +335,7 @@ export default {
   screenEnter,
   popIn,
   staggerRise,
+  gateIn,
+  heroCopyIn,
+  railRowsIn,
 };
