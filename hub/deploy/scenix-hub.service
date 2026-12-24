@@ -1,0 +1,32 @@
+# Scenix hub - systemd USER service for a Linux box on the LAN.
+#
+# Install on the target box (this template came from nagraj@OverVU / 192.168.0.24):
+#   mkdir -p ~/.config/systemd/user
+#   cp hub/deploy/scenix-hub.service ~/.config/systemd/user/
+#   # point ExecStart below at that box's REAL node binary - nvm moves it
+#   # around; find it with: readlink -f "$(command -v node)"
+#   systemctl --user daemon-reload
+#   loginctl enable-linger "$USER"   # boot-start without waiting for a login
+#   systemctl --user enable --now scenix-hub.service
+#
+# Why a USER service and not a system unit: OverVU's sudo asks for a password,
+# so installing under /etc/systemd was not an option; linger was already
+# enabled there, which makes user services start at boot anyway. On a fresh
+# box, run the loginctl line above first.
+#
+# Restart=always is the actual fix for the old "hub band kyu hai" mystery: the
+# hub used to be hand-started in a terminal, died once around Nov 10 2026,
+# and nothing ever brought it back. With this unit a crash or a reboot costs
+# three seconds instead of however long nobody notices.
+[Unit]
+Description=Scenix hub - app API server for the Scenix shell
+After=network-online.target
+
+[Service]
+WorkingDirectory=%h/scenix/hub
+ExecStart=/usr/bin/node index.js
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=default.target
