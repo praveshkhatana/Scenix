@@ -268,6 +268,12 @@ export function createHubSource(hub) {
      object; callers read it, nothing mutates the seat after delivery. */
   const playInFlight = new Map();
   const PLAY_CODECS = ['avc1.42E01E', 'vp9', 'av01.0.05M.08'];
+  /* r309: ask for "any" container, not "mp4". Measured 2026-12-24: container:"mp4" made the hub
+     answer every torrent with the /app/v1/remux door - even for copies that are already MP4 with
+     browser-legal codecs, where the rewrap changes nothing - and on a box without ffmpeg that
+     door answered 502 "ffmpeg exited -4058" mid-stream. A browser demuxes Matroska natively
+     whenever the inner codecs are legal, so "any" lets the hub send the bytes that already play
+     and reserve the remux door for copies that genuinely need wrapping or track mixing. */
   async function playIdentity(identity, opts = {}) {
     if (!(await hubOn())) return null;
     /* Wave 15: p81's negotiate body carries the viewer's track picks
@@ -278,7 +284,7 @@ export function createHubSource(hub) {
       identity,
       positionMs: opts.positionMs || 0,
       quality: 'auto',
-      container: 'mp4',
+      container: 'any',
       codecs: PLAY_CODECS,
     };
     if (opts.audio) body.audio = opts.audio;
@@ -299,15 +305,52 @@ export function createHubSource(hub) {
     ]);
     const pending = playInFlight.get(key);
     if (pending) return pending;
+    /* r309: p81's warming semantics, ported to this wire owner. A 503 with a
+       JSON body from the hub means the engine is still fetching metadata or
+       swarm bytes - a designed state, not a dead door - and the v1 player waited
+       it out instead of showing the viewer a refusal. This module owns the wait
+       so no screen re-implements it: bounded tries, the hub's own retryAfterMs
+       when it states one, a hard ceiling per sleep, and the last refusal still
+       returned as {refusal: status} exactly like before. A 503 WITHOUT a body
+       is a dead door and breaks the loop on the first answer. */
+    /* r309 addendum: the numbers below are p81's proven ones, ported over
+       (hub/web/js/player.js PREPARE_TRIES block): seven attempts and a sleep
+       that grows with each miss inside a 900..4000ms clamp. A second formula
+       here would be a second opinion on the same question - one owner, one
+       arithmetic. The optional onAttempt hook lets a screen paint each breath
+       without owning any of the waiting itself. */
+    const WARM_TRIES = 7;
     const run = (async () => {
       try {
-        const res = await hub.requestFull('/app/v1/play', 35000, {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify(body),
-        });
+        let res = null;
+        for (let attempt = 0; attempt < WARM_TRIES; attempt++) {
+          res = await hub.requestFull('/app/v1/play', 35000, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify(body),
+          });
+          if (res.status !== 503) break;
+          const warmDoc = res.data && typeof res.data === 'object' ? res.data : null;
+          if (!warmDoc) break;
+          if (attempt < WARM_TRIES - 1) {
+            const wait = Math.max(900, Math.min(4000, Number(warmDoc.retryAfterMs) || 1500) + attempt * 400);
+            if (typeof opts.onAttempt === 'function') {
+              try { opts.onAttempt(attempt + 1, wait, warmDoc.error || ''); } catch { /* a paint never blocks the wire */ }
+            }
+            await new Promise((sleep) => setTimeout(sleep, wait));
+          }
+        }
         if (res.status === 200 && res.data) return res.data;
-        return { refusal: res.status };
+        const refuseDoc = res.data && typeof res.data === 'object' ? res.data : null;
+        if (!refuseDoc) return { refusal: res.status };
+        /* The exhausted-warming answer carries the hub's own words and its list
+           of copies it tried; both ride along so a refusal card can name the
+           door that stayed shut instead of printing a bare status number. */
+        return {
+          refusal: res.status,
+          tried: Array.isArray(refuseDoc.tried) ? refuseDoc.tried : [],
+          why: refuseDoc.error || '',
+        };
       } finally {
         /* Only this generation clears the slot: a later identical ask that
            arrived while this one settled must not evict its own successor. */

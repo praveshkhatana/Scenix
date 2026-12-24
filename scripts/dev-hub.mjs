@@ -252,6 +252,66 @@ function proxy(req, res) {
   });
 }
 
+/* r309 root fix: four hub paths carry VIDEO BYTES, not JSON - /app/v1/buffer
+   (engine ranges), /app/v1/proxy (addon urls through the hub), /app/v1/remux
+   (ffmpeg container rewrap) and /app/v1/subtitle (burned cue tracks). proxy()
+   buffers whole bodies, which for these doors would hold an entire swarm copy
+   in memory before the first byte reaches the element, and the route cache
+   below would pin that copy under a token key. So these paths stream instead:
+   Range rides through on the way up, status and content headers ride through
+   on the way down, the body pipes straight across, and a client close aborts
+   the upstream fetch so the hub can reap its ffmpeg child the moment the
+   viewer walks away. content-length is deliberately NOT forwarded: node fetch
+   may transparently decode the body, and a lying length breaks range seeking.
+   No cache entry ever touches these paths. */
+const STREAM_DOORS = ['/app/v1/buffer', '/app/v1/proxy', '/app/v1/remux', '/app/v1/subtitle'];
+function streamProxy(req, res) {
+  const target = UPSTREAM + req.url;
+  const t0 = Date.now();
+  let firstByte = 0;
+  const ctrl = new AbortController();
+  const onClose = () => ctrl.abort();
+  res.on('close', onClose);
+  const init = { method: req.method, redirect: 'manual', signal: ctrl.signal };
+  const fwd = {};
+  const range = req.headers.range;
+  if (range) fwd.range = range;
+  if (Object.keys(fwd).length) init.headers = fwd;
+  fetch(target, init).then((up) => {
+    firstByte = Date.now() - t0;
+    const headers = { 'cache-control': 'no-store' };
+    for (const h of ['content-type', 'content-range', 'accept-ranges', 'retry-after']) {
+      const v = up.headers.get(h);
+      if (v != null) headers[h] = v;
+    }
+    res.writeHead(up.status, headers);
+    console.log(`[dev-hub] stream ${req.method} ${req.url} -> ${up.status} first-byte ${firstByte}ms`);
+    if (!up.body) {
+      res.end();
+      return;
+    }
+    const reader = up.body.getReader();
+    const pump = () => reader.read().then(({ done, value }) => {
+      if (done || res.writableEnded) {
+        res.end();
+        return;
+      }
+      res.write(value);
+      return pump();
+    }).catch(() => {
+      if (!res.writableEnded) res.end();
+    });
+    pump();
+  }).catch((err) => {
+    if (res.headersSent) {
+      if (!res.writableEnded) res.end();
+      return;
+    }
+    console.log(`[dev-hub] stream ${req.url} FAILED: ${err.message}`);
+    sendJson(res, 502, { error: 'upstream unreachable', detail: String(err && err.message) });
+  }).finally(() => res.removeListener('close', onClose));
+}
+
 async function readBody(req) {
   const chunks = [];
   for await (const c of req) chunks.push(c);
@@ -384,42 +444,18 @@ async function route(req, res) {
     done('200 stub');
     return;
   }
-  if (p === '/app/v1/play' && req.method === 'POST') {
-    const body = await readBody(req);
-    if (!body.identity) {
-      sendJson(res, 400, { error: 'play body carries no identity' });
-      done('400 no identity');
-      return;
-    }
-    try {
-      await ensureClip();
-    } catch {
-      sendJson(res, 503, { error: 'clip unavailable offline' });
-      done('503 clip offline');
-      return;
-    }
-    const origin = `http://127.0.0.1:${PORT}`;
-    sendJson(res, 200, {
-      identity: body.identity,
-      title: 'DEV HUB CLIP - big buck bunny',
-      name: 'dev-hub-sample-clip-bbb',
-      url: `${origin}/media/clip.mp4`,
-      container: 'mp4',
-      durationMs: CLIP_DURATION_MS,
-      quality: { applied: 'auto', offered: ['auto'] },
-      sources: [{ label: 'dev-hub clip', quality: '', provider: 'dev-hub' }],
-      subtitleTracks: [],
-      audioTracks: [],
-      /* One clip stands in for every seat: season/episode picks are accepted and
-         logged, but they cannot change the bytes a single clip holds. */
-      intro: null,
-      next: null,
-    });
-    done(`200 identity=${body.identity}${body.episode != null ? ` ep=${body.season ?? '?'}-${body.episode}` : ''}`);
-    return;
-  }
+  /* r309: the hardcoded big-buck-bunny answer that used to live here is gone.
+     POST /app/v1/play and /app/v1/switch now reach the REAL hub through
+     proxy() - cachedProxy sends every non-GET straight there, uncacheable by
+     construction, so a cold engine's 503-warming travels with its own body and
+     the client's retry budget decides when to give up. The lab clip keeps its
+     own door at /media/clip.mp4 for the starve proofs; nothing else claimed it. */
   if (p.startsWith('/media/') && (req.method === 'GET' || req.method === 'HEAD')) {
     sendClip(req, res);
+    return;
+  }
+  if (STREAM_DOORS.includes(p)) {
+    streamProxy(req, res);
     return;
   }
   if (p.startsWith('/app/v1/')) {

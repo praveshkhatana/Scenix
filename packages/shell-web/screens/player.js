@@ -862,7 +862,13 @@ async function wireHubPlayback(ctx, id, r, onTeardown, epOpts = null) {
   const baseOpts = epOpts ? { season: epOpts.season, episode: epOpts.number } : {};
   const savedSeedMs = readProgress(pidOf(ctx), savedKey);
   let savedMs = savedSeedMs && savedSeedMs > RESUME_MIN_MS ? savedSeedMs : 0;
-  let target = await ctx.hubSource.playIdentity(id, { positionMs: savedMs, ...baseOpts });
+  /* r309: the warming loop reports its own breaths. The wire module owns every
+     wait (p81 numbers); this screen only paints them - one honest line per
+     round - so a cold swarm reads as a visible wait and never as a hang. */
+  const warmLine = (attempt) => {
+    r.statusText.textContent = `Warming this copy - round ${attempt}. The engine is still reading peers for it.`;
+  };
+  let target = await ctx.hubSource.playIdentity(id, { positionMs: savedMs, ...baseOpts, onAttempt: warmLine });
   if (target && !target.refusal && savedMs > 0) {
     const durMs =
       typeof target.durationMs === 'number' && target.durationMs > 0 ? target.durationMs : 0;
