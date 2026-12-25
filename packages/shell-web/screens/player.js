@@ -54,6 +54,12 @@ function bindMetaGlyphs(text) {
     .replace(/ - /g, '\u00A0-\u00A0');
 }
 
+/* r318: one owner for the status rail - every status write goes through
+   sayStatus so the r305 glyph binding cannot be bypassed. */
+function sayStatus(el, text) {
+  el.textContent = bindMetaGlyphs(text);
+}
+
 function notFound(ctx, id, opts = {}) {
   const el = document.createElement('div');
   el.className = 'sc-empty';
@@ -707,8 +713,7 @@ function buildHubPlayer(ctx, id, epOpts) {
   stateChip.textContent = 'Negotiating';
   const statusText = document.createElement('span');
   statusText.className = 'sc-player__statustext';
-  statusText.textContent =
-    'Asking the hub for a copy - a cold source can take ten to thirty seconds.';
+  sayStatus(statusText, 'Asking the hub for a copy - a cold source can take ten to thirty seconds.');
   statusrail.append(stateChip, statusText);
   lockup.append(statusrail);
 
@@ -931,7 +936,7 @@ async function wireHubPlayback(ctx, id, r, onTeardown, epOpts = null) {
      wait (p81 numbers); this screen only paints them - one honest line per
      round - so a cold swarm reads as a visible wait and never as a hang. */
   const warmLine = (attempt) => {
-    r.statusText.textContent = `Warming this copy - round ${attempt}. The engine is still reading peers for it.`;
+    sayStatus(r.statusText, `Warming this copy - round ${attempt}. The engine is still reading peers for it.`);
   };
   let target = await ctx.hubSource.playIdentity(id, { positionMs: savedMs, ...baseOpts, onAttempt: warmLine });
   if (target && !target.refusal && savedMs > 0) {
@@ -977,7 +982,7 @@ async function wireHubPlayback(ctx, id, r, onTeardown, epOpts = null) {
   function fireSilentLine() {
     if (firstFrame) return;
     silentLineUntil = Date.now() + 20000;
-    r.statusText.textContent = SILENT_TEXT;
+    sayStatus(r.statusText, SILENT_TEXT);
   }
   function armFirstFrameWatch() {
     clearFirstFrameWatch();
@@ -1122,7 +1127,7 @@ async function wireHubPlayback(ctx, id, r, onTeardown, epOpts = null) {
   if (savedMs > 0) {
     resumeText =
       `Picking up where you left off at ${clock(Math.floor(savedMs / 1000))}.`;
-    r.statusText.textContent = resumeText;
+    sayStatus(r.statusText, resumeText);
     r.note('Resume is local to this browser - the saved point never leaves the device.');
     resumeLineUntil = Date.now() + 45000;
   }
@@ -1666,7 +1671,7 @@ async function wireHubPlayback(ctx, id, r, onTeardown, epOpts = null) {
     settleRecovery(); /* r255: runway-gated exit from the starve voice */
     if (!starving) {
       markPlaying();
-      r.statusText.textContent = lineFor();
+      sayStatus(r.statusText, lineFor());
     }
     paintPos();
     /* r219: caption seed - a saved default language paints from the first
@@ -1698,13 +1703,13 @@ async function wireHubPlayback(ctx, id, r, onTeardown, epOpts = null) {
     stalled = false;
     markStarve();
     setStateWord('Buffering');
-    r.statusText.textContent = starveVoice();
+    sayStatus(r.statusText, starveVoice());
     stallTimer = setTimeout(() => {
       clearFirstFrameWatch(); /* the stall line owns the truth now */
       setStateWord('Stalled');
       stalled = true;
       markStarve();
-      r.statusText.textContent = starveVoice();
+      sayStatus(r.statusText, starveVoice());
     }, 3000);
   };
   r.video.addEventListener('waiting', onStarve);
@@ -1745,7 +1750,7 @@ async function wireHubPlayback(ctx, id, r, onTeardown, epOpts = null) {
     if (resumeLineUntil > 0) {
       resumeLineUntil = Math.max(resumeLineUntil, Date.now() + 20000);
     }
-    r.statusText.textContent = lineFor();
+    sayStatus(r.statusText, lineFor());
   };
   /* The buffered underlay breathes on every fetch advance, not only while
      playback walks: inside a starve window timeupdate is silent yet bytes
@@ -1783,7 +1788,7 @@ async function wireHubPlayback(ctx, id, r, onTeardown, epOpts = null) {
     dropProgress(pidOf(ctx), savedKey);
     setPlayIcon(false);
     setStateWord('Finished');
-    r.statusText.textContent = 'The copy reached its end.';
+    sayStatus(r.statusText, 'The copy reached its end.');
     /* timeupdate can stop a tick short of the true end; the Ended verdict
        pins the fill to the real finish so bar and word agree. */
     paintPos();
@@ -1830,7 +1835,7 @@ async function wireHubPlayback(ctx, id, r, onTeardown, epOpts = null) {
     if (target && typeof target.infoHash === 'string' && target.infoHash) {
       deadCopies.add(target.infoHash);
     }
-    r.statusText.textContent = FAILED_LINE;
+    sayStatus(r.statusText, FAILED_LINE);
     /* The chrome stays: this is a playback failure, not a missing title. The
        mock-library wording would be a lie on the hub path. r175: the panel
        docks as a centred dialog INSIDE the frame (.sc-empty--drop) instead of
@@ -1853,7 +1858,7 @@ async function wireHubPlayback(ctx, id, r, onTeardown, epOpts = null) {
           if (!deadCopies.size) {
             r.root.querySelectorAll('.sc-empty--drop').forEach((n) => n.remove());
             setStateWord('Warming');
-            r.statusText.textContent = 'Reloading the copy from the hub address.';
+            sayStatus(r.statusText, 'Reloading the copy from the hub address.');
             r.video.load();
             const p = r.video.play();
             if (p && p.catch) {
@@ -1863,7 +1868,7 @@ async function wireHubPlayback(ctx, id, r, onTeardown, epOpts = null) {
           }
           reseatingDead = true;
           setStateWord('Warming');
-          r.statusText.textContent = 'Asking the hub for another copy - the dead one stays excluded.';
+          sayStatus(r.statusText, 'Asking the hub for another copy - the dead one stays excluded.');
           const at = Math.max(0, Math.round(mediaPos() * 1000));
           let fresh = null;
           try {
@@ -1879,7 +1884,7 @@ async function wireHubPlayback(ctx, id, r, onTeardown, epOpts = null) {
           if (!fresh || fresh.refusal !== undefined) {
             /* No other copy answered: reload the seated address once - the
                bytes may have recovered - and keep the story honest. */
-            r.statusText.textContent = 'The hub had no other copy to seat - reloading the seated address.';
+            sayStatus(r.statusText, 'The hub had no other copy to seat - reloading the seated address.');
             r.video.load();
             const p = r.video.play();
             if (p && p.catch) {
@@ -1987,7 +1992,7 @@ async function wireHubPlayback(ctx, id, r, onTeardown, epOpts = null) {
     reOpenWalking = true;
     reOpenText =
       `Re-opening the copy at ${clock(Math.floor(at / 1000))} - the hub walks a new stream from that point.`;
-    r.statusText.textContent = reOpenText;
+    sayStatus(r.statusText, reOpenText);
     let fresh = null;
     try {
       fresh = await ctx.hubSource.playIdentity(id, {
@@ -2005,8 +2010,8 @@ async function wireHubPlayback(ctx, id, r, onTeardown, epOpts = null) {
     if (gen !== reOpenGen) return; /* a newer aim or audio pick supersedes */
     reOpenWalking = false;
     if (!fresh || fresh.refusal !== undefined) {
-      r.statusText.textContent =
-        `The hub would not re-open at ${clock(Math.floor(at / 1000))} - the current copy keeps playing.`;
+      sayStatus(r.statusText,
+        `The hub would not re-open at ${clock(Math.floor(at / 1000))} - the current copy keeps playing.`);
       r.seat('Re-open refused - the seat did not move.');
       return;
     }
@@ -2027,8 +2032,8 @@ async function wireHubPlayback(ctx, id, r, onTeardown, epOpts = null) {
        the progress, so refuse those and keep the copy already playing. */
     const needOffset = at > 0 && !opts.audio && !opts.sub && !opts.audioMix && !opts.quality;
     if (!freshHasOffset && needOffset) {
-      r.statusText.textContent =
-        `The hub re-opened but handed a seat without an offset - the current copy keeps playing at ${clock(Math.floor(mediaPos()))}.`;
+      sayStatus(r.statusText,
+        `The hub re-opened but handed a seat without an offset - the current copy keeps playing at ${clock(Math.floor(mediaPos()))}.`);
       r.seat('Re-open refused - the seat did not move.');
       return;
     }
@@ -2064,8 +2069,8 @@ async function wireHubPlayback(ctx, id, r, onTeardown, epOpts = null) {
     if (wasPlaying) startPlayback();
     else {
       try { r.video.pause(); } catch { /* nothing seated yet */ }
-      r.statusText.textContent =
-        `Paused at ${clock(Math.floor(reseatMs / 1000))} - press play to run from here.`;
+      sayStatus(r.statusText,
+        `Paused at ${clock(Math.floor(reseatMs / 1000))} - press play to run from here.`);
     }
     r.seat(
       `Seat: ${clock(Math.floor(reseatMs / 1000))}` +
@@ -2102,14 +2107,14 @@ async function wireHubPlayback(ctx, id, r, onTeardown, epOpts = null) {
       (reseatLabel ? ` - Audio: ${reseatLabel}` : '') +
       ' - moved on the seated copy.'
     );
-    r.statusText.textContent =
-      `Aimed at ${clock(Math.floor(wantSec))} - the seated copy walks there.`;
+    sayStatus(r.statusText,
+      `Aimed at ${clock(Math.floor(wantSec))} - the seated copy walks there.`);
     clearTimeout(aimVerifyTimer);
     aimVerifyTimer = setTimeout(() => {
       aimVerifyTimer = 0;
       if (Math.abs(v.currentTime - elWant) >= 2) {
-        r.statusText.textContent =
-          `The seated copy refused ${clock(Math.floor(wantSec))} - the hub re-opens the copy there.`;
+        sayStatus(r.statusText,
+          `The seated copy refused ${clock(Math.floor(wantSec))} - the hub re-opens the copy there.`);
         void reOpen(Math.round(ms));
         return;
       }
@@ -2119,7 +2124,7 @@ async function wireHubPlayback(ctx, id, r, onTeardown, epOpts = null) {
       /* r249: the aim landed, but the rail voice follows the window, not the
          wish - a seek inside a starve hands the line back to the starve
          voice instead of shouting Playing over a still-frozen frame. */
-      r.statusText.textContent = starving ? starveVoice() : lineFor();
+      sayStatus(r.statusText, starving ? starveVoice() : lineFor());
     }, 400);
   }
 
@@ -2773,7 +2778,7 @@ export async function renderPlayer(ctx, params) {
     playingUI = false;
     setPlaying(false);
     stateEl.dataset.pulse = '0';
-    statusText.textContent = PHASE_WORD.ended;
+    sayStatus(statusText, PHASE_WORD.ended);
     card.hidden = true;
     note(endedNote || 'End of the mock clip. Nothing real was streamed.');
     dropProgress(pidOf(ctx), id);
@@ -2787,7 +2792,7 @@ export async function renderPlayer(ctx, params) {
   const session = createPlayerSession({
     onState(s) {
       transport = s.state;
-      statusText.textContent = s.status || PHASE_WORD[s.state] || s.state;
+      sayStatus(statusText, s.status || PHASE_WORD[s.state] || s.state);
       stateEl.dataset.pulse = s.pulse ? '1' : '0';
       const kind = CARD_KIND[s.state];
       /* r260 split ownership, written down: the hub tier marks its starve
@@ -2832,7 +2837,7 @@ export async function renderPlayer(ctx, params) {
              honest about who still owns the run to the end. */
           scriptExhausted = true;
           transport = 'playing';
-          statusText.textContent = PHASE_WORD.playing;
+          sayStatus(statusText, PHASE_WORD.playing);
           stateEl.dataset.pulse = '1';
           card.hidden = true;
           note('The scripted beats ran out before the position did - the clock finishes the clip at real speed now.');
