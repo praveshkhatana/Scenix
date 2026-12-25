@@ -1563,6 +1563,8 @@ body:has(.sc-gate) .sc-nav { display: none; }
 .sc-player__state {
   position: absolute;
   z-index: 2;
+  /* r319: quiet playback fades this line like the hub rail does. */
+  transition: opacity var(--motion-med) var(--ease-exit);
   /* r234: centring through left:50% plus translateX capped the chip at half
      the frame - an absolutely positioned box with only a left offset shrinks
      to fit against (containing block minus left), so on the handheld pane the
@@ -1588,7 +1590,10 @@ body:has(.sc-gate) .sc-nav { display: none; }
 }
 
 /* idle folds the whole chrome, status chip included - a clean frame. */
-.sc-player[data-idle='1'] .sc-player__state { opacity: 0; }
+/* r319: animation:none because the pulse keyframe animates opacity itself -
+   a running animation beats every static declaration, so without this the
+   hide below never lands while the pill keeps pulsing. */
+.sc-player[data-idle='1'] .sc-player__state { opacity: 0; animation: none; }
 
 .sc-player__state[data-pulse='1'] { animation: sc-state-pulse 1.6s ease-in-out infinite; }
 
@@ -1668,6 +1673,15 @@ body:has(.sc-gate) .sc-nav { display: none; }
   transition: opacity var(--motion-med) var(--ease-exit);
 }
 .sc-player[data-idle='1'] .sc-player__statusrail { opacity: 0; }
+/* r319: quiet playback - while the picture is healthy and nothing new needs
+   saying, the narration rail and the facts row step aside; starve, stall,
+   refusal or resume bring them back within one paint because data-calm is
+   painted from the same truth the cards read (player.js calm owner). */
+.sc-player[data-calm='1'] .sc-player__statusrail,
+.sc-player[data-calm='1'] .sc-player__state { opacity: 0; animation: none; }
+.sc-player[data-calm='1'] .sc-player__factsrow,
+.sc-player[data-calm='1'] .sc-player__seat,
+.sc-player[data-calm='1'] .sc-player__note { opacity: 0; }
 .sc-player__stateword {
   flex: none;
   font-size: var(--t-badge);
@@ -2085,11 +2099,16 @@ body:has(.sc-gate) .sc-nav { display: none; }
   flex-wrap: wrap;
   gap: calc(4px * var(--s)) calc(18px * var(--s));
   width: 100%;
+  /* r319: quiet playback fades this row like the rail does; the space stays
+     reserved so the transport column never jumps when calm flips. */
+  transition: opacity var(--motion-med) var(--ease-exit);
 }
 .sc-player__note {
   margin-left: auto;
   font-size: var(--t-meta);
   color: var(--ink3);
+  /* r319: fades with quiet playback instead of popping out. */
+  transition: opacity var(--motion-med) var(--ease-exit);
 }
 
 /* r219: the caption pill over the picture. Its own layer: chrome sleep never
@@ -2224,6 +2243,8 @@ body:has(.sc-gate) .sc-nav { display: none; }
   font-size: var(--t-meta);
   color: var(--ink2);
   max-width: 62%;
+  /* r319: same quiet-playback fade as its rail neighbour. */
+  transition: opacity var(--motion-med) var(--ease-exit);
 }
 
 /* Stall cards: centered over the stage while the script warms or stalls.

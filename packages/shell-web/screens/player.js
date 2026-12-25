@@ -32,6 +32,9 @@ const PHASE_WORD = {
   healing: 'Healing',
   healed: 'Playing',
   ended: 'Finished',
+  /* r319: pausing is a hand state, not a stream phase - the fixture tier now
+     names it here so the pill never keeps saying "Playing" over a held clock. */
+  paused: 'Paused',
 };
 
 /* The stall cards: the session script's phases map onto two honest cards.
@@ -58,6 +61,28 @@ function bindMetaGlyphs(text) {
    sayStatus so the r305 glyph binding cannot be bypassed. */
 function sayStatus(el, text) {
   el.textContent = bindMetaGlyphs(text);
+}
+
+/* r319: one owner for quiet playback. PRODUCT.md promises narration for waits,
+   stalls and refusals; a healthy picture owes the viewer no sentences at all,
+   so while the copy runs clean the rail and facts row step aside and any
+   anomaly brings them back within one paint. Both tiers feed existing truth
+   into this pure predicate and paint one root attribute - no second timer, no
+   parallel visibility state. The grace window lets seat/resume lines flash
+   once instead of sitting there forever. */
+const CALM_GRACE_MS = 6000;
+function armCalm(root) {
+  /* the stamp lives on the root so seat/note feedback closures can re-arm
+     quiet playback without reaching into either tier's internals */
+  root.dataset.calmUntil = String(Date.now() + CALM_GRACE_MS);
+}
+function calmNow(sig) {
+  return sig.seated && !sig.paused && !sig.starving && !sig.stalled &&
+    Date.now() >= Number(sig.graceUntil || 0);
+}
+function paintCalm(root, sig) {
+  const want = calmNow(sig) ? '1' : '0';
+  if (root.dataset.calm !== want) root.dataset.calm = want;
 }
 
 function notFound(ctx, id, opts = {}) {
@@ -782,11 +807,11 @@ function buildHubPlayer(ctx, id, epOpts) {
   const noteEl = document.createElement('span');
   noteEl.className = 'sc-player__note';
   noteEl.textContent = bindMetaGlyphs('The hub copy is still on its way.');
-  const note = (text) => { noteEl.textContent = bindMetaGlyphs(text); };
+  const note = (text) => { noteEl.textContent = bindMetaGlyphs(text); armCalm(root); };
   const seatEl = document.createElement('span');
   seatEl.className = 'sc-player__seat';
   seatEl.textContent = 'Seat: waiting on the hub answer.';
-  const seat = (text) => { seatEl.textContent = bindMetaGlyphs(text); };
+  const seat = (text) => { seatEl.textContent = bindMetaGlyphs(text); armCalm(root); };
 
   /* r192 Netflix-clean: the three honesty lines used to stack as three rows
      under the transport; they now share one quiet meta row so the picture
@@ -1130,12 +1155,15 @@ async function wireHubPlayback(ctx, id, r, onTeardown, epOpts = null) {
     sayStatus(r.statusText, resumeText);
     r.note('Resume is local to this browser - the saved point never leaves the device.');
     resumeLineUntil = Date.now() + 45000;
+    armCalm(r.root);
   }
 
   const fileName = target.probe && target.probe.fileName;
   if (fileName) {
     r.glyph.textContent = fileName;
-    r.titleMeta.textContent = 'The hub copy is seated - picture and audio facts below.';
+    /* r319: calm playback hides the facts row once healthy, so the meta line
+       must not point "below" at a row that is already fading out. */
+    r.titleMeta.textContent = 'The hub copy is seated.';
   }
   /* r317: subsBtn belongs here too. The corner door used to open the same
      sheet as the gear, so its staying disabled was invisible; now it is the
@@ -1143,6 +1171,9 @@ async function wireHubPlayback(ctx, id, r, onTeardown, epOpts = null) {
   for (const b of [r.playBtn, r.backBtn, r.fwdBtn, r.muteBtn, r.subsBtn, r.seek]) {
     b.disabled = false;
   }
+  /* r319: seating is the one moment the narration owes a first read - the
+     grace window opens here so the seat line and codec facts get seen once. */
+  armCalm(r.root);
 
   /* Audio mix and subtitle facts: the selected seat only. Wave 15 adds the
      audio-track chips; subtitle rendering stays out and the line says so. */
@@ -1673,6 +1704,15 @@ async function wireHubPlayback(ctx, id, r, onTeardown, epOpts = null) {
       markPlaying();
       sayStatus(r.statusText, lineFor());
     }
+    /* r319: one call site per tick keeps quiet playback honest - the predicate
+       reads only truth this closure already owns (pause, starve, stall, grace). */
+    paintCalm(r.root, {
+      seated: true,
+      paused: r.video.paused,
+      starving,
+      stalled,
+      graceUntil: r.root.dataset.calmUntil,
+    });
     paintPos();
     /* r219: caption seed - a saved default language paints from the first
        answer when the copy actually carries it; a live pick always wins. */
@@ -1747,6 +1787,7 @@ async function wireHubPlayback(ctx, id, r, onTeardown, epOpts = null) {
     stalled = false;
     markStarve();
     markPlaying();
+    armCalm(r.root); /* r319: recovery speaks again */
     if (resumeLineUntil > 0) {
       resumeLineUntil = Math.max(resumeLineUntil, Date.now() + 20000);
     }
@@ -1769,7 +1810,19 @@ async function wireHubPlayback(ctx, id, r, onTeardown, epOpts = null) {
      burst on a thin buffer must not out-vote the starve story yet. */
     settleRecovery();
   });
-  r.video.addEventListener('pause', () => { setPlayIcon(false); setStateWord('Paused'); });
+  r.video.addEventListener('pause', () => {
+    setPlayIcon(false);
+    setStateWord('Paused');
+    /* r319: a paused player owes the rail back - pausing is the hand asking
+       for attention, not healthy silence. */
+    paintCalm(r.root, {
+      seated: true,
+      paused: true,
+      starving,
+      stalled,
+      graceUntil: r.root.dataset.calmUntil,
+    });
+  });
   /* r206 resume parity: the fixture tier persisted on pause and on teardown;
      the hub tier saved only inside its 5s walk tick, so pausing mid-copy or
      navigating away could discard up to five seconds of watched position.
@@ -2376,7 +2429,7 @@ export async function renderPlayer(ctx, params) {
   const noteEl = document.createElement('span');
   noteEl.className = 'sc-player__note';
   noteEl.textContent = bindMetaGlyphs('Placeholder stage - no real stream is fetched.');
-  const note = (text) => { noteEl.textContent = bindMetaGlyphs(text); };
+  const note = (text) => { noteEl.textContent = bindMetaGlyphs(text); armCalm(root); };
 
   /* The seat line: what the hand just did. The session note narrates the
      script and would overwrite action feedback every phase change, so user
@@ -2384,7 +2437,7 @@ export async function renderPlayer(ctx, params) {
   const seatEl = document.createElement('span');
   seatEl.className = 'sc-player__seat';
   seatEl.textContent = bindMetaGlyphs(`Seat: ${streams[0].label}, ${streams[0].audio.find((a) => a.isDefault).label}.`);
-  const seat = (text) => { seatEl.textContent = bindMetaGlyphs(text); };
+  const seat = (text) => { seatEl.textContent = bindMetaGlyphs(text); armCalm(root); };
 
   /* transport state: the local optimistic clock, the UI flags, and the seat */
   /* r205: the fixture tier defers to the same resume store the hub path owns (the seam above).
@@ -2503,6 +2556,9 @@ export async function renderPlayer(ctx, params) {
   const togglePlay = () => {
     playingUI = !playingUI;
     setPlaying(playingUI);
+    /* r319: the pill follows the hand - a held clock says Paused, not whatever
+       the last stream phase was. */
+    sayStatus(statusText, playingUI ? PHASE_WORD.playing : PHASE_WORD.paused);
     /* Ended is a verdict about the source, not about the hand: pressing play
        after the clip ran out re-runs the script from the position the hand
        left, so the optimistic clock never claims to run while it cannot. */
@@ -2746,6 +2802,18 @@ export async function renderPlayer(ctx, params) {
      run to the true end; these flags carry that bargain between onState and tick. */
   let scriptExhausted = false;
   let endedNote = '';
+  /* r319: the fixture tier feeds the same pure calm predicate as the hub one;
+     the phase table is the truth here, so state flips arm the grace window. */
+  let fixturePrevHealthy = false;
+  const syncFixtureCalm = () => {
+    paintCalm(root, {
+      seated: true,
+      paused: !playingUI,
+      starving: root.dataset.starve === '1',
+      stalled: false,
+      graceUntil: root.dataset.calmUntil,
+    });
+  };
   const restartScript = (fromSec) => {
     elapsed = fromSec;
     introSkipped = false;
@@ -2845,11 +2913,20 @@ export async function renderPlayer(ctx, params) {
           finishClip();
         }
       }
+      /* r319: phase flips arm the grace window; the tick below carries the
+         expiry so a long healthy run still goes quiet without a new timer. */
+      const healthy = s.state === 'playing' || s.state === 'healed';
+      if (healthy && !fixturePrevHealthy) armCalm(root);
+      fixturePrevHealthy = healthy;
+      syncFixtureCalm();
     },
   });
 
   /* the optimistic clock: advances only while the transport says playing */
   const tick = setInterval(() => {
+    /* r319: calm paints before the clock gate - a paused player must drop the
+       rail within one tick, not wait for the walk to resume. */
+    syncFixtureCalm();
     if (!playingUI) return;
     if (transport !== 'playing' && transport !== 'healed') return;
     elapsed = Math.min(durationSec, elapsed + 0.25);
