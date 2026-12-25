@@ -2164,6 +2164,28 @@ body:has(.sc-gate) .sc-nav { display: none; }
   font-size: var(--t-meta);
   color: var(--ink3);
 }
+/* r315: Other-copies rows - one full-width button per hub alternative, the
+   name on its own line and the measured facts under it, so a row never
+   pretends to a size or peer count the hub did not state. */
+.sc-player__copyrow {
+  appearance: none;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: calc(2px * var(--s));
+  width: 100%;
+  background: var(--surface2);
+  color: var(--ink2);
+  border: 1px solid var(--line);
+  border-radius: var(--r-button);
+  padding: calc(8px * var(--s)) calc(12px * var(--s));
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.sc-player__copyrow:hover { border-color: var(--border); color: var(--ink); }
+.sc-player__copyrow-head { font-size: var(--t-badge); color: var(--ink); }
+.sc-player__copyrow-facts { font-size: var(--t-meta); color: var(--ink3); }
 
 /* The seat line: what the hand last did. Sits left of the session note. */
 .sc-player__seat {

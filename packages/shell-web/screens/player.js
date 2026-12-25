@@ -1377,6 +1377,56 @@ async function wireHubPlayback(ctx, id, r, onTeardown, epOpts = null) {
     } else {
       body.append(sheetGroup('Stream quality', [], 'This hub answer carries no quality facts.'));
     }
+    /* r315: the hub answer already carries the copies it ranked below this
+       seat (alternatives, best first) - until now no UI read them. Each row
+       states the facts the hub measured (resolution, peers, measured sound
+       languages) and names a mislabelled copy honestly instead of hiding it;
+       picking one re-seats through the same reOpen door as a track swap,
+       naming the copy by id/label/provider the way p81's switchSource does.
+       A row without an id and a label cannot be addressed, so it stays out. */
+    const altList = Array.isArray(target.alternatives) ? target.alternatives : [];
+    const altRows = [];
+    for (const alt of altList.slice(0, 8)) {
+      if (!alt || typeof alt !== 'object') continue;
+      if (!(typeof alt.id === 'string' && alt.id) && !(typeof alt.label === 'string' && alt.label)) continue;
+      const row = document.createElement('button');
+      row.type = 'button';
+      row.className = 'sc-player__copyrow';
+      const head = document.createElement('span');
+      head.className = 'sc-player__copyrow-head';
+      head.textContent = alt.label || alt.id;
+      row.append(head);
+      const facts = [
+        alt.resolution || alt.band || alt.gradeName || null,
+        alt.peers != null ? `${alt.peers} peers` : 'peers unknown',
+        Array.isArray(alt.audioLanguages) && alt.audioLanguages.length
+          ? `sound: ${alt.audioLanguages.join(', ')}`
+          : null,
+        alt.mislabeled ? 'name may not match the title' : null,
+        alt.provider || null,
+      ].filter(Boolean).join(' · ');
+      if (facts) {
+        const sub = document.createElement('span');
+        sub.className = 'sc-player__copyrow-facts';
+        sub.textContent = facts;
+        row.append(sub);
+      }
+      row.addEventListener('click', () => {
+        sheet.close();
+        void reOpen(Math.round(mediaPos() * 1000), {
+          source: { id: alt.id, label: alt.label, provider: alt.provider },
+        });
+      });
+      altRows.push(row);
+    }
+    body.append(
+      sheetGroup(
+        'Other copies',
+        altRows,
+        'The hub offered no other copies for this title.',
+        'Picking a copy re-opens the title from that copy at your current point.',
+      ),
+    );
     sheet.open({ title: 'Playback settings', body });
   };
   r.gearBtn.addEventListener('click', openSheet);
@@ -1839,6 +1889,7 @@ async function wireHubPlayback(ctx, id, r, onTeardown, epOpts = null) {
         sub: opts.sub,
         audioMix: opts.audioMix,
         quality: opts.quality,
+        source: opts.source,
       });
     } catch {
       fresh = null;

@@ -332,6 +332,18 @@ export function createHubSource(hub) {
     if (Array.isArray(opts.exclude) && opts.exclude.length) {
       body.exclude = [...new Set(opts.exclude.filter((s) => typeof s === 'string' && s.trim()))].slice(0, 16);
     }
+    /* r315: a named copy from the hub's own alternatives list. The hub matches
+       a copy by its label, so only id/label/provider go back - exactly the
+       three fields p81's switchSource sends. Anything else stays home: an
+       object the caller built from a stale answer must not smuggle extra
+       shape into the seat. */
+    if (opts.source && typeof opts.source === 'object') {
+      const pick = {};
+      for (const k of ['id', 'label', 'provider']) {
+        if (typeof opts.source[k] === 'string' && opts.source[k].trim()) pick[k] = opts.source[k];
+      }
+      if (pick.id || pick.label) body.source = pick;
+    }
     /* r313: the coalescing key used to hand-list eight fields, which quietly
        missed container and codecs - two asks that only differed in what the
        device could decode shared one promise and the second waiter got the
