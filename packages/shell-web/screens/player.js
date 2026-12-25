@@ -1656,12 +1656,23 @@ async function wireHubPlayback(ctx, id, r, onTeardown, epOpts = null) {
       });
     }
   });
+  /* r314: copies that died under this seat, by infoHash. "Try again" used to
+     reload the same hub address, re-seating the very copy that just died; the
+     exclude knob the hub already honours (wired client-side in r313) now does
+     the asking, and every further death adds its hash so the next press skips
+     all of them. Empty when the seat carried no hash - then the old reload
+     stays, because there is nothing honest to exclude. */
+  const deadCopies = new Set();
+  let reseatingDead = false;
   r.video.addEventListener('error', () => {
     clearStall();
     starving = false;
     stalled = false;
     markStarve();
     clearFirstFrameWatch();
+    if (target && typeof target.infoHash === 'string' && target.infoHash) {
+      deadCopies.add(target.infoHash);
+    }
     r.statusText.textContent = FAILED_LINE;
     /* The chrome stays: this is a playback failure, not a missing title. The
        mock-library wording would be a lie on the hub path. r175: the panel
@@ -1672,16 +1683,65 @@ async function wireHubPlayback(ctx, id, r, onTeardown, epOpts = null) {
     r.root.querySelectorAll('.sc-empty--drop').forEach((n) => n.remove());
     const drop = notFound(ctx, id, {
       title: 'This copy will not play',
-      note: 'The hub handed back a copy this browser cannot play. The chrome above stays honest - retry the bytes, or go back and pick another copy.',
+      note: deadCopies.size
+        ? 'The hub handed back a copy this browser cannot play. Try again asks the hub for a different copy - the dead one stays excluded.'
+        : 'The hub handed back a copy this browser cannot play. The chrome above stays honest - retry the bytes, or go back and pick another copy.',
       /* r312: the element died AFTER a 200, so the hub's measurements are the
          only explanation left on screen - quote them under the note. */
       evidence: target ? copyEvidenceRows(target) : [],
       action: {
         label: 'Try again',
-        onPress: () => {
-          r.root.querySelectorAll('.sc-empty--drop').forEach((n) => n.remove());
+        onPress: async () => {
+          if (reseatingDead) return; /* one re-seat at a time */
+          if (!deadCopies.size) {
+            r.root.querySelectorAll('.sc-empty--drop').forEach((n) => n.remove());
+            setStateWord('Warming');
+            r.statusText.textContent = 'Reloading the copy from the hub address.';
+            r.video.load();
+            const p = r.video.play();
+            if (p && p.catch) {
+              p.catch(() => r.note('The browser held autoplay - the play button starts the copy.'));
+            }
+            return;
+          }
+          reseatingDead = true;
           setStateWord('Warming');
-          r.statusText.textContent = 'Reloading the copy from the hub address.';
+          r.statusText.textContent = 'Asking the hub for another copy - the dead one stays excluded.';
+          const at = Math.max(0, Math.round(mediaPos() * 1000));
+          let fresh = null;
+          try {
+            fresh = await ctx.hubSource.playIdentity(id, {
+              positionMs: at,
+              ...baseOpts,
+              exclude: [...deadCopies],
+            });
+          } catch {
+            fresh = null;
+          }
+          reseatingDead = false;
+          if (!fresh || fresh.refusal !== undefined) {
+            /* No other copy answered: reload the seated address once - the
+               bytes may have recovered - and keep the story honest. */
+            r.statusText.textContent = 'The hub had no other copy to seat - reloading the seated address.';
+            r.video.load();
+            const p = r.video.play();
+            if (p && p.catch) {
+              p.catch(() => r.note('The browser held autoplay - the play button starts the copy.'));
+            }
+            return;
+          }
+          target = fresh;
+          hubSpanSec =
+            typeof fresh.durationMs === 'number' && fresh.durationMs > 0
+              ? fresh.durationMs / 1000
+              : hubSpanSec;
+          spanSec = hubSpanSec;
+          r.video.src = ctx.hubSource.streamUrl(fresh);
+          r.video.preload = 'auto';
+          offsetSec = offsetFromSrc(r.video.src);
+          reseatMs = at;
+          r.root.querySelectorAll('.sc-empty--drop').forEach((n) => n.remove());
+          armFirstFrameWatch();
           r.video.load();
           const p = r.video.play();
           if (p && p.catch) {
