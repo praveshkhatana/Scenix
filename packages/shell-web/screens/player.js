@@ -424,13 +424,12 @@ function buildTransportCluster(opts = {}) {
   utilsLeft.className = 'sc-player__utils-group sc-player__utils-group--left';
   const muteBtn = iconBtn('mute', 'Mute or unmute', true);
   muteBtn.setAttribute('aria-pressed', 'false');
-  /* r223: one concept, one name. The corner door and the top-bar gear open the
-     same sheet, so assistive tech hears a single label from both - not two
-     dialects of the same destination. */
-  const settingsLabel = 'Audio and subtitle settings';
-  const subsBtn = iconBtn('subtitles', settingsLabel, true);
+  /* r317: the two doors open different destinations now - the corner button
+     goes straight to Subtitles, the gear opens the settings menu - so each
+     keeps its own honest label instead of sharing one. */
+  const subsBtn = iconBtn('subtitles', 'Subtitles', true);
   utilsLeft.append(muteBtn, subsBtn);
-  const gearBtn = iconBtn('gear', settingsLabel, true);
+  const gearBtn = iconBtn('gear', 'Playback settings', true);
   gearBtn.disabled = false;
   const fsBtn = iconBtn('fullscreen', 'Full screen', true);
   fsBtn.disabled = false;
@@ -810,7 +809,15 @@ function buildHubPlayer(ctx, id, epOpts) {
   });
   infoBtn.addEventListener('click', () => ctx.navigate(`#/detail/${id}`));
   subsBtn.addEventListener('click', () => {
-    if (typeof root.__scOpenSheet === 'function') root.__scOpenSheet();
+    /* r317: the corner door lands on the Subtitles sheet itself, the way a
+       viewer reaches for it - the gear keeps the menu for everything else.
+       The opener rides the root property, not a bare reference: this handler
+       sits in the stage builder, a scope the hub tier's opener cannot reach,
+       and a typeof guard on an unseen name fails silently. The fixture tier
+       sets no sub-sheet opener, so it falls back to its own settings sheet -
+       the door still opens, on the silhouette that tier owns. */
+    if (typeof root.__scOpenSubSheet === 'function') root.__scOpenSubSheet('subtitles');
+    else if (typeof root.__scOpenSheet === 'function') root.__scOpenSheet();
   });
   stage.append(topbar.bar);
 
@@ -1125,7 +1132,10 @@ async function wireHubPlayback(ctx, id, r, onTeardown, epOpts = null) {
     r.glyph.textContent = fileName;
     r.titleMeta.textContent = 'The hub copy is seated - picture and audio facts below.';
   }
-  for (const b of [r.playBtn, r.backBtn, r.fwdBtn, r.muteBtn, r.seek]) {
+  /* r317: subsBtn belongs here too. The corner door used to open the same
+     sheet as the gear, so its staying disabled was invisible; now it is the
+     Subtitles door itself and must wake with the rest of the cluster. */
+  for (const b of [r.playBtn, r.backBtn, r.fwdBtn, r.muteBtn, r.subsBtn, r.seek]) {
     b.disabled = false;
   }
 
@@ -1263,47 +1273,52 @@ async function wireHubPlayback(ctx, id, r, onTeardown, epOpts = null) {
   const cues = attachCueLayer(r.stage);
   let subSeeded = false;
 
-  /* P7: the settings sheet. One gear-opened sc-modal with grouped chip rows -
-     Audio and Subtitles - instead of scattered inline selects. The sheet is
-     built lazily on first open and repainted each time, so the tracks it
-     shows are the tracks the hub last answered with. */
+  /* P7/r317: the settings menu. Netflix shape, not one combined sheet: the
+     gear opens a menu whose rows are separate destinations (Episodes, Audio,
+     Subtitles, Stream quality, Other copies), and each destination opens a
+     sheet carrying only its own controls, with a Back door home. The five
+     builders below are the one owner of each group's content; the menu only
+     names them and shows the live value, so a group cannot be edited in two
+     places. Sheets are built lazily on open and repainted each time, so the
+     tracks they show are the tracks the hub last answered with. */
   const sheet = document.createElement('sc-modal');
   r.root.append(sheet);
   /* sheetGroup itself lives at module level now (r168): the fixture tier's
      sheet builds the same silhouette over its own facts. */
-  const openSheet = () => {
-    const body = document.createElement('div');
-    /* r246: the episode shelf rides the same sheet silhouette. Chips carry the
-       shared epLine vocabulary; picking one navigates - the URL is the door,
-       so back, share and resume all agree on which episode is live. */
-    if (epState && epState.list.length > 1) {
-      const epChips = [];
-      epState.list.forEach((ep, i) => {
-        const chip = document.createElement('button');
-        chip.type = 'button';
-        chip.className = 'sc-player__chip';
-        chip.textContent = epLine(ep);
-        chip.setAttribute('aria-pressed', String(i === epState.index));
-        chip.addEventListener('click', () => {
-          sheet.close();
-          if (i !== epState.index) ctx.navigate(epUrl(id, ep));
-        });
-        epChips.push(chip);
+  /* r246: the episode shelf rides the same sheet silhouette. Chips carry the
+     shared epLine vocabulary; picking one navigates - the URL is the door,
+     so back, share and resume all agree on which episode is live. */
+  const episodesGroup = () => {
+    if (!epState || epState.list.length <= 1) return null;
+    const epChips = [];
+    epState.list.forEach((ep, i) => {
+      const chip = document.createElement('button');
+      chip.type = 'button';
+      chip.className = 'sc-player__chip';
+      chip.textContent = epLine(ep);
+      chip.setAttribute('aria-pressed', String(i === epState.index));
+      chip.addEventListener('click', () => {
+        sheet.close();
+        if (i !== epState.index) ctx.navigate(epUrl(id, ep));
       });
-      body.append(sheetGroup(
-        'Episodes',
-        epChips,
-        '',
-        `${epState.list.length} episodes catalogued - picking one re-negotiates the copy from the top.`,
-      ));
-    }
+      epChips.push(chip);
+    });
+    return sheetGroup(
+      'Episodes',
+      epChips,
+      '',
+      `${epState.list.length} episodes catalogued - picking one re-negotiates the copy from the top.`,
+    );
+  };
+  const trackLabel = (tr) => tr.label || tr.languageName || tr.language || tr.title || tr.id;
+  const audioGroup = () => {
     const audioChips = [];
     for (const tr of currentTracks) {
       if (!tr || !tr.id) continue;
       const chip = document.createElement('button');
       chip.type = 'button';
       chip.className = 'sc-player__chip';
-      chip.textContent = tr.label || tr.languageName || tr.language || tr.title || tr.id;
+      chip.textContent = trackLabel(tr);
       chip.setAttribute('aria-pressed', tr.id === selectedAudioId ? 'true' : 'false');
       chip.addEventListener('click', () => {
         if (tr.id === selectedAudioId) return;
@@ -1312,13 +1327,15 @@ async function wireHubPlayback(ctx, id, r, onTeardown, epOpts = null) {
       });
       audioChips.push(chip);
     }
-    body.append(sheetGroup(
+    return sheetGroup(
       'Audio',
       audioChips,
       currentTracks.length <= 1
         ? 'This copy carries one audio track - nothing to switch.'
         : 'No audio facts yet - the hub answer has not landed.',
-    ));
+    );
+  };
+  const subtitlesGroup = () => {
     const subList = Array.isArray(target.subtitleTracks) ? target.subtitleTracks : [];
     if (subList.length) {
       const subChips = [];
@@ -1338,13 +1355,14 @@ async function wireHubPlayback(ctx, id, r, onTeardown, epOpts = null) {
       };
       mkSubChip('off', 'Off');
       for (const t of subList) mkSubChip(cueKeyOf(t), t.label || t.languageName || 'Track');
-      body.append(sheetGroup('Subtitles', subChips, ''));
-    } else {
-      body.append(sheetGroup('Subtitles', [], 'This copy carries no subtitle tracks.'));
+      return sheetGroup('Subtitles', subChips, '');
     }
-    /* r220: the quality group mirrors the fixture tier's picker over the hub
-       contract - Auto plus every band the seat says it serves. A pick walks a
-       fresh negotiation at the current point, exactly like an audio swap. */
+    return sheetGroup('Subtitles', [], 'This copy carries no subtitle tracks.');
+  };
+  /* r220: the quality group mirrors the fixture tier's picker over the hub
+     contract - Auto plus every band the seat says it serves. A pick walks a
+     fresh negotiation at the current point, exactly like an audio swap. */
+  const qualityGroup = () => {
     const qFacts = target.quality && typeof target.quality === 'object' ? target.quality : null;
     const qOffered = Array.isArray(qFacts && qFacts.offered)
       ? qFacts.offered.filter((b) => typeof b === 'string' && b)
@@ -1366,24 +1384,23 @@ async function wireHubPlayback(ctx, id, r, onTeardown, epOpts = null) {
       };
       mkQChip('auto', 'Auto');
       for (const b of qOffered) if (b !== 'auto') mkQChip(b, b);
-      body.append(
-        sheetGroup(
-          'Stream quality',
-          qChips,
-          null,
-          'Auto seats the best band this device can carry.',
-        ),
+      return sheetGroup(
+        'Stream quality',
+        qChips,
+        null,
+        'Auto seats the best band this device can carry.',
       );
-    } else {
-      body.append(sheetGroup('Stream quality', [], 'This hub answer carries no quality facts.'));
     }
-    /* r315: the hub answer already carries the copies it ranked below this
-       seat (alternatives, best first) - until now no UI read them. Each row
-       states the facts the hub measured (resolution, peers, measured sound
-       languages) and names a mislabelled copy honestly instead of hiding it;
-       picking one re-seats through the same reOpen door as a track swap,
-       naming the copy by id/label/provider the way p81's switchSource does.
-       A row without an id and a label cannot be addressed, so it stays out. */
+    return sheetGroup('Stream quality', [], 'This hub answer carries no quality facts.');
+  };
+  /* r315: the hub answer already carries the copies it ranked below this
+     seat (alternatives, best first) - until now no UI read them. Each row
+     states the facts the hub measured (resolution, peers, measured sound
+     languages) and names a mislabelled copy honestly instead of hiding it;
+     picking one re-seats through the same reOpen door as a track swap,
+     naming the copy by id/label/provider the way p81's switchSource does.
+     A row without an id and a label cannot be addressed, so it stays out. */
+  const copiesGroup = () => {
     const altList = Array.isArray(target.alternatives) ? target.alternatives : [];
     const altRows = [];
     for (const alt of altList.slice(0, 8)) {
@@ -1419,20 +1436,110 @@ async function wireHubPlayback(ctx, id, r, onTeardown, epOpts = null) {
       });
       altRows.push(row);
     }
-    body.append(
-      sheetGroup(
-        'Other copies',
-        altRows,
-        'The hub offered no other copies for this title.',
-        'Picking a copy re-opens the title from that copy at your current point.',
-      ),
+    return sheetGroup(
+      'Other copies',
+      altRows,
+      'The hub offered no other copies for this title.',
+      'Picking a copy re-opens the title from that copy at your current point.',
     );
+  };
+  /* The menu registry: one entry per destination, each naming its builder and
+     a value reader that says what is on right now. Episodes joins only when
+     the title actually carries more than one. */
+  const sheetEntries = () => {
+    const entries = [];
+    if (epState && epState.list.length > 1) {
+      entries.push({
+        key: 'episodes',
+        label: 'Episodes',
+        value: () => (epState.list[epState.index] ? epLine(epState.list[epState.index]) : ''),
+        build: episodesGroup,
+      });
+    }
+    entries.push({
+      key: 'audio',
+      label: 'Audio',
+      value: () => {
+        const tr = currentTracks.find((t) => t && t.id === selectedAudioId);
+        return tr ? trackLabel(tr) : 'Default';
+      },
+      build: audioGroup,
+    });
+    entries.push({
+      key: 'subtitles',
+      label: 'Subtitles',
+      value: () => {
+        if (!cues.lang || cues.lang === 'off') return 'Off';
+        const t = (Array.isArray(target.subtitleTracks) ? target.subtitleTracks : [])
+          .find((x) => cueKeyOf(x) === cues.lang);
+        return t ? (t.label || t.languageName || 'Track') : 'Off';
+      },
+      build: subtitlesGroup,
+    });
+    entries.push({
+      key: 'quality',
+      label: 'Stream quality',
+      value: () => (!selectedQuality || selectedQuality === 'auto' ? 'Auto' : selectedQuality),
+      build: qualityGroup,
+    });
+    entries.push({
+      key: 'copies',
+      label: 'Other copies',
+      value: () => {
+        const n = Array.isArray(target.alternatives) ? target.alternatives.length : 0;
+        return n ? `${n} offered` : 'None offered';
+      },
+      build: copiesGroup,
+    });
+    return entries;
+  };
+  const openSubSheet = (entry) => {
+    const body = document.createElement('div');
+    const back = document.createElement('button');
+    back.type = 'button';
+    back.className = 'sc-player__sheetback';
+    back.textContent = '← Back';
+    back.addEventListener('click', () => {
+      sheet.close();
+      openSheet();
+    });
+    const group = entry.build();
+    body.append(back);
+    if (group) body.append(group);
+    sheet.open({ title: entry.label, body });
+  };
+  const openSubSheetByKey = (key) => {
+    const entry = sheetEntries().find((e) => e.key === key);
+    if (entry) openSubSheet(entry);
+  };
+  const openSheet = () => {
+    const body = document.createElement('div');
+    const list = document.createElement('div');
+    list.className = 'sc-player__menulist';
+    for (const entry of sheetEntries()) {
+      const row = document.createElement('button');
+      row.type = 'button';
+      row.className = 'sc-player__menurow';
+      const name = document.createElement('span');
+      name.textContent = entry.label;
+      const value = document.createElement('span');
+      value.className = 'sc-player__menurow-value';
+      value.textContent = entry.value();
+      row.append(name, value);
+      row.addEventListener('click', () => {
+        sheet.close();
+        openSubSheet(entry);
+      });
+      list.append(row);
+    }
+    body.append(list);
     sheet.open({ title: 'Playback settings', body });
   };
   r.gearBtn.addEventListener('click', openSheet);
-  /* The corner more-stop opens the same sheet the gear opens - one owner for
+  /* The corner more-stop opens the same menu the gear opens - one owner for
      playback settings, two doors into it. */
   r.root.__scOpenSheet = openSheet;
+  r.root.__scOpenSubSheet = openSubSheetByKey;
 
   let stallTimer = 0;
   let firstFrame = false;

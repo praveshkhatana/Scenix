@@ -2186,6 +2186,38 @@ body:has(.sc-gate) .sc-nav { display: none; }
 .sc-player__copyrow:hover { border-color: var(--border); color: var(--ink); }
 .sc-player__copyrow-head { font-size: var(--t-badge); color: var(--ink); }
 .sc-player__copyrow-facts { font-size: var(--t-meta); color: var(--ink3); }
+/* r317: the settings menu - one row per destination, label left and the live
+   value right, so the gear answers "what is on now" before any tap. */
+.sc-player__menulist { display: flex; flex-direction: column; gap: calc(8px * var(--s)); }
+.sc-player__menurow {
+  appearance: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: calc(12px * var(--s));
+  width: 100%;
+  background: var(--surface2);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: var(--r-button);
+  padding: calc(10px * var(--s)) calc(12px * var(--s));
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.sc-player__menurow:hover { border-color: var(--border); }
+.sc-player__menurow-value { font-size: var(--t-meta); color: var(--ink3); }
+.sc-player__sheetback {
+  appearance: none;
+  background: none;
+  border: none;
+  color: var(--ink2);
+  font-family: inherit;
+  font-size: var(--t-meta);
+  cursor: pointer;
+  padding: 0 0 calc(8px * var(--s));
+}
+.sc-player__sheetback:hover { color: var(--ink); }
 
 /* The seat line: what the hand last did. Sits left of the session note. */
 .sc-player__seat {
