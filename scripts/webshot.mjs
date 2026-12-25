@@ -27,6 +27,12 @@
  * pipeline - default actions included - and `key:<Mod>+<Name>` carries modifiers (Shift+Tab and friends);
  * `type:<text>` types character by character the same way. Together they make keyboard-only flows
  * provable: focus moves, activation and typed input all travel as trusted events, never synthetic ones.
+ * `audit:<label>` runs the horizontal-overflow scan in the page: every element sticking past the
+ * viewport or past a non-scrolling parent box is named with its selector path and how far it sticks
+ * out. A scrollable ancestor (rail tracks, chip rows) makes overflow by design and is exempt; only
+ * content that is cut, clipped, or pushes the page sideways counts. The report prints as JSON, lands
+ * in overflow-<label>.json, and a dirty audit exits non-zero so a layout regression cannot pass as a
+ * green run.
  * Known harness quirk, measured not guessed: on this headless build the Enter keydown default action
  * does not click native buttons (Space does; links and in-app Enter handlers do fire), so button
  * activation in keyboard proofs uses Space while links and cards use Enter.
@@ -262,6 +268,88 @@ if (argv.includes('--reduced')) {
 }
 await sleep(Number(opt('boot', 4000)));
 
+/* The overflow scan, serialized into the page and run once per audit: step. Horizontal only - a
+   vertical page scroll is normal; a horizontal one is a broken layout. An element counts when its
+   right edge sticks out past the viewport or past its parent box, and no scrollable ancestor
+   legitimizes the stick-out (a rail track scrolls on purpose; a card inside a fixed row does not). */
+function overflowAudit(label) {
+  const TOL = 1;
+  const pathOf = (el) => {
+    const parts = [];
+    let n = el;
+    while (n && n !== document.documentElement && parts.length < 3) {
+      let s = n.tagName.toLowerCase();
+      if (n.id) s += '#' + n.id;
+      else if (n.className && typeof n.className === 'string' && n.className.trim())
+        s += '.' + n.className.trim().split(/\s+/).slice(0, 2).join('.');
+      parts.unshift(s);
+      n = n.parentElement;
+    }
+    return parts.join(' > ');
+  };
+  const scrollableX = (el) => {
+    const cs = getComputedStyle(el);
+    return (cs.overflowX === 'auto' || cs.overflowX === 'scroll') && el.scrollWidth > el.clientWidth + TOL;
+  };
+  /* A clipping ancestor (overflow hidden/auto/scroll) means the stick-out is painted
+     over or scrolled, never pushed into the page - ken-burns art, full-bleed screens
+     and rail tracks all live on this exemption by design. The walk stops at body:
+     body overflow-x hidden is a mask, not a container - measured live, a 2500px
+     child of body kept pageScrollWidth honest at 2500 while the audit stayed
+     silent, because the root clip counted as a design exemption. */
+  const clippedByAncestor = (el) => {
+    let n = el.parentElement;
+    while (n && n !== document.body && n !== document.documentElement) {
+      const ox = getComputedStyle(n).overflowX;
+      if (ox === 'hidden' || ox === 'auto' || ox === 'scroll') return true;
+      n = n.parentElement;
+    }
+    return false;
+  };
+  const hasScrollableAncestor = (el) => {
+    let n = el.parentElement;
+    while (n && n !== document.documentElement) { if (scrollableX(n)) return true; n = n.parentElement; }
+    return false;
+  };
+  const offenders = [];
+  const seen = new Set();
+  const add = (kind, el, over, box) => {
+    const key = kind + '|' + pathOf(el);
+    if (seen.has(key) || offenders.length >= 30) return;
+    seen.add(key);
+    const r = el.getBoundingClientRect();
+    offenders.push({ kind, el: pathOf(el), overBy: Math.round(over), right: Math.round(r.right), box: box || null });
+  };
+  const vw = window.innerWidth;
+  for (const el of document.querySelectorAll('*')) {
+    if (el === document.documentElement || el === document.body) continue;
+    const cs = getComputedStyle(el);
+    if (cs.display === 'none' || cs.visibility === 'hidden') continue;
+    const r = el.getBoundingClientRect();
+    if (r.width === 0 || r.height === 0 || r.right <= 0 || r.bottom <= 0) continue;
+    if (scrollableX(el)) continue; // the element itself scrolls on purpose
+    if (r.right > vw + TOL && !hasScrollableAncestor(el) && !clippedByAncestor(el)) add('viewport', el, r.right - vw, 'viewport ' + vw);
+    const p = el.parentElement;
+    if (p && p !== document.documentElement && p !== document.body) {
+      const pr = p.getBoundingClientRect();
+      /* Only in-flow content in a visible-overflow box counts: absolutely positioned
+         overlays (rail arrows) hang outside their frame by design, and a clipped
+         parent already contains the stick-out. */
+      if (pr.width > 0 && r.right > pr.right + TOL && !scrollableX(p) && !hasScrollableAncestor(el)
+          && cs.position !== 'absolute' && cs.position !== 'fixed' && !clippedByAncestor(el)
+          && getComputedStyle(p).overflowX === 'visible') add('container', el, r.right - pr.right, pathOf(p));
+    }
+  }
+  return {
+    label,
+    viewport: vw + 'x' + window.innerHeight,
+    pageScrollWidth: document.documentElement.scrollWidth,
+    offenderCount: offenders.length,
+    offenders,
+  };
+}
+let auditFailed = false;
+
 for (const step of steps) {
   const kind = step.slice(0, step.indexOf(':'));
   // Trim: stepfile lines read as "verb: payload" with a human space after the colon, and an untrimmed
@@ -403,6 +491,21 @@ for (const step of steps) {
       }
       console.log('typed', arg);
     }
+  } else if (kind === 'audit') {
+    const r = await send('Runtime.evaluate', {
+      expression: `(${overflowAudit.toString()})(${JSON.stringify(arg)})`,
+      returnByValue: true,
+    });
+    const rep = r.result && r.result.result ? r.result.result.value : null;
+    if (rep) {
+      writeFileSync('overflow-' + arg + '.json', JSON.stringify(rep, null, 2));
+      console.log('audit:', rep.offenderCount ? 'FAIL ' + rep.offenderCount + ' offenders @ ' + rep.viewport : 'clean @ ' + rep.viewport);
+      for (const o of rep.offenders) console.log('  ', o.kind, o.el, '+', o.overBy + 'px', '(box:', o.box + ')');
+      if (rep.offenderCount) auditFailed = true;
+    } else {
+      console.log('audit failed:', JSON.stringify(r.error || (r.result && r.result.exceptionDetails) || null).slice(0, 400));
+      auditFailed = true;
+    }
   } else if (kind === 'shot') {
     const r = await send('Page.captureScreenshot', { format: 'png' });
     if (r.result && r.result.data) { writeFileSync(arg, Buffer.from(r.result.data, 'base64')); console.log('saved', arg); }
@@ -424,4 +527,4 @@ if (OWN_PROFILE && process.env.WEBSHOT_KEEP_PROFILE !== '1') {
   });
   try { rmSync(PROFILE, { recursive: true, force: true }); } catch { /* locked: sweep reaps it via the marker */ }
 }
-process.exit(0);
+process.exit(auditFailed ? 1 : 0);
