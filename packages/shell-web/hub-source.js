@@ -325,10 +325,21 @@ export function createHubSource(hub) {
        carry them too, or episode 2 would reuse episode 1's in-flight promise. */
     if (opts.season != null) body.season = opts.season;
     if (opts.episode != null) body.episode = opts.episode;
-    const key = JSON.stringify([
-      body.identity, body.positionMs, body.audio || null, body.sub || null, body.audioMix || null, body.quality,
-      body.season ?? null, body.episode ?? null,
-    ]);
+    /* r313: exclude is a real hub knob (the "this copy died, seat another"
+       re-open) and was silently dropped - no body field, so a re-open after
+       an error re-seated the same dead copy. Array only, deduped, capped so
+       one session cannot grow the body without bound. */
+    if (Array.isArray(opts.exclude) && opts.exclude.length) {
+      body.exclude = [...new Set(opts.exclude.filter((s) => typeof s === 'string' && s.trim()))].slice(0, 16);
+    }
+    /* r313: the coalescing key used to hand-list eight fields, which quietly
+       missed container and codecs - two asks that only differed in what the
+       device could decode shared one promise and the second waiter got the
+       first waiter's seat. The comment above said "covers everything the
+       body carries"; it did not. The key is now derived from the body itself
+       so any field added later is covered by construction. onAttempt and
+       other local-only hooks are never written into body, so they stay out. */
+    const key = JSON.stringify(body);
     const pending = playInFlight.get(key);
     if (pending) return pending;
     /* r309: p81's warming semantics, ported to this wire owner. A 503 with a
@@ -372,10 +383,21 @@ export function createHubSource(hub) {
         /* The exhausted-warming answer carries the hub's own words and its list
            of copies it tried; both ride along so a refusal card can name the
            door that stayed shut instead of printing a bare status number. */
+        /* r311: tonight's live refusals proved the hub writes two more honest
+           sentences beyond error/tried: `detail` is a full human paragraph of
+           what the press measured, `nextAction` names the move that can still
+           work. Measured same night on imdb:tt7526136: detail explained "they
+           are sending bytes, just not enough of them" while the card on screen
+           still printed the old generic "no copy to seat" line - facts with a
+           reader belong on the wire, so these two ride with the rest. Nothing
+           else rides: the alternatives array stays home because no UI reads it
+           yet, and a carried field nobody paints is dead weight. */
         return {
           refusal: res.status,
           tried: Array.isArray(refuseDoc.tried) ? refuseDoc.tried : [],
           why: refuseDoc.error || '',
+          detail: typeof refuseDoc.detail === 'string' ? refuseDoc.detail : '',
+          nextAction: typeof refuseDoc.nextAction === 'string' ? refuseDoc.nextAction : '',
         };
       } finally {
         /* Only this generation clears the slot: a later identical ask that
