@@ -200,10 +200,16 @@ export function activeTimelines() {
 /* ---- screen entrance ----
    The cross-fade + 8px slide is CSS (sc-screen-fade + sc-screen-slide in
    motion.css); this hook exists so screens have one place to ask for the
-   treatment and so the JS side owns the timing contract. */
-export function screenEnter(el) {
+   treatment and so the JS side owns the timing contract.
+   r330 ownership split: screenEnter grants the LAYOUT CONTRACT class
+   (sc-screen: gutters + well shrink guard) and, unless opts.fresh === false,
+   the entrance kit class (sc-screen--enter). A screen that rebuilds its own
+   node mid-read (detail's upgrade swap) re-takes the contract silently by
+   calling with fresh:false - same owner, no replayed fade. */
+export function screenEnter(el, opts) {
   if (!el) return;
   el.classList.add('sc-screen');
+  if (!opts || opts.fresh !== false) el.classList.add('sc-screen--enter');
 }
 
 /* ---- r226: GSAP kit entrances (user directive: motion through gsap.com v3) ----

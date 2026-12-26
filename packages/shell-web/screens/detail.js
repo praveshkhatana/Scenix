@@ -16,6 +16,7 @@
    ========================================================================== */
 
 import { attachArt } from '../art.js';
+import { screenEnter } from '../motion.js';
 import { feature } from '../../sdk/features.js';
 import {
   DETAIL_FALLBACK_LINE,
@@ -214,6 +215,11 @@ function upgradeSheet(ctx, id, root, base) {
     if (!root.isConnected) return;
     const holder = root.parentElement;
     const top = holder ? holder.scrollTop : 0;
+    /* r330: the rebuilt sheet is a brand-new node - the router's runtime grant
+       (sc-screen layout contract) died with the old one. Re-take it through
+       the same owner, fresh:false so the entrance fade does not replay over
+       an open reading position. */
+    screenEnter(next, { fresh: false });
     root.replaceWith(next);
     if (holder) holder.scrollTop = top;
   })().catch(() => {

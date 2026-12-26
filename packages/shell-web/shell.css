@@ -202,9 +202,14 @@
    remainder kept painting underneath the footer band, which read as the footer
    landing mid-page. Screens keep their natural height inside the well; the
    r265 short-screen floor is untouched (min-height and the footer's
-   margin-top:auto still rest short routes), and the player stage owns
-   100dvh for itself so cinema mode never leaned on the shrink. */
-.sc-main > .sc-screen { flex-shrink: 0; }
+    margin-top:auto still rest short routes), and the player stage owns
+    100dvh for itself so cinema mode never leaned on the shrink.
+    r330: the owner is the WELL, not a class tag - detail's upgrade swap
+    rebuilds its node ~1.4s in (replaceWith) and the fresh copy wore no
+    runtime class, measuring flexShrink 1 at well height while its content
+    ran twice as tall and painted through the footer band. Every non-footer
+    child now holds natural height, present and future screens alike. */
+ .sc-main > :not(.sc-footer) { flex-shrink: 0; }
 
 /* Scroll affordance: the fold fades content out instead of slicing a rail in
    half, so a half-visible row always reads as "more below", never as crop. */
@@ -268,8 +273,15 @@
    chrome height as top padding or their first card lands under the wordmark.
    Gate and player opt out - the gate reserves the chrome itself and the
    player stage is meant to run full-bleed under the nav, cinema style. */
+/* r330 ownership split: the base class is the LAYOUT CONTRACT (gutters and
+   breathing room); entrance MOTION lives on --enter so a rebuilt sheet can
+   re-take the contract silently. screenEnter grants both on a fresh mount;
+   detail's upgrade swap asks for the contract alone (fresh:false). */
 .sc-screen {
   padding: var(--chrome-top) var(--gutter) calc(var(--gutter) * 1.4);
+}
+
+.sc-screen--enter {
   animation:
     sc-screen-fade var(--screen-ms) linear,
     sc-screen-slide var(--motion-slow) var(--ease-arrive);
@@ -279,9 +291,9 @@
    cross-fades the whole root; running the per-screen entrance on top doubled
    the motion and re-paid the fade inside the new snapshot. The class still
    carries the layout paddings further down - only the animation steps aside. */
-html.sc-vt .sc-screen {
-  animation: none;
-}
+ html.sc-vt .sc-screen--enter {
+   animation: none;
+ }
 
 /* ---- home: billboard, rebuilt from scratch r160 --------------------------
    Ported off dxbi.theme.css section 6 (893-1264). The old v2 stage block
