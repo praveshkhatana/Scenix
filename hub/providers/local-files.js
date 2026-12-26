@@ -15,6 +15,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const { pathToFileURL } = require('url');
 
 const PROVIDER_ID = 'local-files';
 const MEDIA_DIR = path.resolve(process.env.MEDIA_DIR || path.join(__dirname, '..', 'media'));
@@ -175,12 +176,14 @@ module.exports = {
   /**
    * Bytes come back as a hub URL, not a path: /app/v1/proxy answers them with Range support, so a
    * browser <video> or an ExoPlayer on the TV seeks the same way through one code path.
+   * pathToFileURL builds the address, never string concatenation: on Windows 'file://' + 'C:\x'
+   * loses the drive letter to the parser's host slot and every read answers "no such file".
    */
   async play(identity) {
     const f = find(identity);
     if (!f) return null;
     return {
-      url: '/app/v1/proxy?u=' + encodeURIComponent('file://' + f.abs),
+      url: '/app/v1/proxy?u=' + encodeURIComponent(pathToFileURL(f.abs).href),
       headers: {},
       kind: 'file',
       expiresAt: null,

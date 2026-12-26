@@ -1954,6 +1954,9 @@ async function serveLocalFile(req, res, target) {
   let filePath;
   try {
     filePath = decodeURIComponent(new URL(target).pathname);
+    // A Windows file url keeps the drive inside the pathname ("/C:/x"). The filesystem wants it
+    // without the leading slash; left alone, "/C:/x" resolves against the cwd drive as \C:\x.
+    if (/^\/[a-z]:\//i.test(filePath)) filePath = filePath.slice(1);
   } catch (e) {
     return send(res, 400, { error: 'u is not a file url' });
   }
