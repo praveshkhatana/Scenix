@@ -1311,7 +1311,7 @@ async function wireHubPlayback(ctx, id, r, onTeardown, epOpts = null) {
 
   /* P7/r317: the settings menu. Netflix shape, not one combined sheet: the
      gear opens a menu whose rows are separate destinations (Episodes, Audio,
-     Subtitles, Stream quality, Other copies), and each destination opens a
+     Subtitles, Stream quality, Playback speed, Other copies), and each destination opens a
      sheet carrying only its own controls, with a Back door home. The five
      builders below are the one owner of each group's content; the menu only
      names them and shows the live value, so a group cannot be edited in two
@@ -1429,6 +1429,42 @@ async function wireHubPlayback(ctx, id, r, onTeardown, epOpts = null) {
     }
     return sheetGroup('Stream quality', [], 'This hub answer carries no quality facts.');
   };
+  /* r321: playback speed - the one player control from v1 (its screens/player.js
+     setSpeed segmented row) that never crossed over. Chips carry a live value:
+     picking one writes playbackRate straight onto the seated copy - no hub
+     negotiation, no re-open - and the loadeddata hook below re-asserts the
+     chosen pace across every copy swap and autoplay-next hand-off. Saved into
+     prefs beside subLang so the next session opens at the same pace. The
+     fixture tier deliberately stays out: its scripted stage has no media clock
+     to bend yet, and a fake 0.5x over a wall clock would narrate a lie. */
+  const SPEED_RATES = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
+  let speedSel = Number(ctx.prefs && ctx.prefs.speed) || 1;
+  if (!SPEED_RATES.includes(speedSel)) speedSel = 1;
+  const speedGroup = () => {
+    const speedChips = [];
+    const mkSpeedChip = (x) => {
+      const chip = document.createElement('button');
+      chip.type = 'button';
+      chip.className = 'sc-player__chip';
+      chip.textContent = `${x}x`;
+      chip.setAttribute('aria-pressed', String(speedSel === x));
+      chip.addEventListener('click', () => {
+        if (speedSel === x) return;
+        speedSel = x;
+        r.video.playbackRate = x;
+        ctx.savePrefs({ ...ctx.prefs, speed: x });
+        sheet.close();
+      });
+      speedChips.push(chip);
+    };
+    for (const x of SPEED_RATES) mkSpeedChip(x);
+    return sheetGroup(
+      'Playback speed',
+      speedChips,
+      null,
+      'Speed applies to the seated copy right away and follows it through any re-open.',
+    );
+  };
   /* r315: the hub answer already carries the copies it ranked below this
      seat (alternatives, best first) - until now no UI read them. Each row
      states the facts the hub measured (resolution, peers, measured sound
@@ -1517,6 +1553,12 @@ async function wireHubPlayback(ctx, id, r, onTeardown, epOpts = null) {
       label: 'Stream quality',
       value: () => (!selectedQuality || selectedQuality === 'auto' ? 'Auto' : selectedQuality),
       build: qualityGroup,
+    });
+    entries.push({
+      key: 'speed',
+      label: 'Playback speed',
+      value: () => (speedSel === 1 ? 'Normal' : `${speedSel}x`),
+      build: speedGroup,
     });
     entries.push({
       key: 'copies',
@@ -1804,6 +1846,10 @@ async function wireHubPlayback(ctx, id, r, onTeardown, epOpts = null) {
      it twice is a no-op, and teardown discards the element with the screen. */
   r.video.addEventListener('loadeddata', () => {
     r.video.classList.add('sc-player__video--seen');
+    /* r321: engines may reset playbackRate on a new src load(); re-assert the
+       stored pace so a copy swap or autoplay-next cannot silently drop back
+       to Normal mid-evening. */
+    try { r.video.playbackRate = speedSel; } catch { /* nothing seated yet */ }
   });
   r.video.addEventListener('playing', () => {
     /* r255: the voice change waits for the runway gate above; a brief play
