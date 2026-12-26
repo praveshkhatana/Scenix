@@ -2131,6 +2131,9 @@ body:has(.sc-gate) .sc-nav { display: none; }
   font-size: max(calc(15px * var(--s)), 14px);
   line-height: 1.45;
   text-align: center;
+  /* r325: real WebVTT cues arrive multi-line; pre-line keeps their breaks and
+     still wraps long single lines inside the max-width. */
+  white-space: pre-line;
   pointer-events: none;
   z-index: 3;
 }

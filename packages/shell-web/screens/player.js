@@ -237,9 +237,7 @@ function bedVar(url) {
 /* r219: the caption layer - one owner for rendered text over the picture.
    Both tiers attach it to their own stage and paint it off their own clock;
    the select door (fixture tier) or chip row (hub tier) owns which language
-   is live. The pools are mock captions in the product voice - English and
-   Hinglish - cycled on a fixed five-second beat so a paused frame holds its
-   line and a seek swaps instantly. */
+   is live. */
 const CUE_POOLS = {
   en: [
     'The city sleeps. The router does not.',
@@ -256,6 +254,52 @@ const CUE_POOLS = {
     'Kal bhi wahi aakash, thoda roshan.',
   ],
 };
+/* r325: real subtitle tracks. The hub has carried ready-to-eat WebVTT since
+   wave 13 (target.subtitleTracks[].url -> /app/v1/subtitle), yet this layer
+   only knew the two mock pools above, so a seated copy carrying three real
+   tracks could still paint fictional five-second-beat lines over them. This
+   parser turns one track's text into sorted {start, end, text} cues; the
+   layer flips into real-cue mode once a parsed list lands and falls back to
+   the pools whenever none is loaded (the fixture tier never loads one). It
+   stays deliberately forgiving: milliseconds may use , or ., the hour group
+   is optional, NOTE/STYLE/REGION blocks and inline markup are skipped, and
+   the few HTML entities turn up in real files get decoded. */
+function parseVtt(text) {
+  const out = [];
+  const lines = String(text).split(/\r\n|\r|\n/);
+  const ts = (s) => {
+    const m = /^(\d+:)?(\d{1,2}):(\d{2})[.,](\d{1,3})$/.exec(s.trim());
+    if (!m) return NaN;
+    const hh = m[1] ? parseInt(m[1], 10) : 0;
+    return hh * 3600 + parseInt(m[2], 10) * 60 + parseInt(m[3], 10)
+      + parseInt((m[4] + '00').slice(0, 3), 10) / 1000;
+  };
+  const decode = (s) => s
+    .replace(/<[^>]+>/g, '')
+    .replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"').replace(/&#39;/g, "'");
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i];
+    if (!line.trim() || line.startsWith('WEBVTT')) continue;
+    const head = line.trim();
+    if (/^(NOTE|STYLE|REGION)\b/.test(head)) {
+      while (i + 1 < lines.length && lines[i + 1].trim() !== '') i += 1;
+      continue;
+    }
+    const arrow = line.indexOf('-->');
+    if (arrow < 0) continue;
+    const start = ts(line.slice(0, arrow));
+    const end = ts(line.slice(arrow + 3).trim().split(/\s+/)[0]);
+    if (!Number.isFinite(start) || !Number.isFinite(end)) continue;
+    const body = [];
+    for (let j = i + 1; j < lines.length && lines[j].trim() !== ''; j += 1) {
+      body.push(decode(lines[j]));
+    }
+    if (body.length) out.push({ start, end, text: body.join('\n') });
+  }
+  out.sort((a, b) => a.start - b.start);
+  return out;
+}
 function attachCueLayer(stage) {
   const el = document.createElement('div');
   el.className = 'sc-player__cues';
@@ -264,21 +308,101 @@ function attachCueLayer(stage) {
   stage.append(el);
   let lang = 'off';
   let idx = -1;
+  /* r325: real-mode state. cuesList null keeps the pool beat of r219; a parsed
+     list takes over painting until a failed load hands the layer back. loadGen
+     makes every loadTrack supersede any older in-flight fetch, so fast chip
+     hops can never let a late response paint over a newer pick. */
+  let cuesList = null;
+  let loadGen = 0;
+  let lastText = '';
+  /* r325: which track the loaded list belongs to. A language switch must not
+     flash the previous track's lines while the new VTT is still in flight -
+     a mismatched list paints silence until its own fetch lands. */
+  let listKey = '';
+  /* r325: the last painted clock, kept so a late-landing list can repaint the
+     frozen frame at once - a stalled copy emits no ticks to do it for us. */
+  let lastT = 0;
+  /* r325: painting lives in its own closure function so the clock hook and a
+     late-landing track load go through one owner instead of two names. */
+  const paintAt = (tSec) => {
+    if (lang === 'off' || !Number.isFinite(tSec)) return;
+    lastT = tSec;
+    /* r325: the clock behind the visible line rides on the element - proofs
+       and tests read which moment the layer last spoke for. */
+    el.dataset.t = String(Math.round(tSec));
+    if (Array.isArray(cuesList)) {
+      /* Loading another track right now: silence, not the old language. */
+      if (listKey && listKey !== lang) {
+        if (lastText !== '') { lastText = ''; el.textContent = ''; }
+        return;
+      }
+      /* Sorted list: walk to the window containing t and stop at the first
+         cue that starts past it. A gap between cues paints silence. */
+      let txt = '';
+      for (const c of cuesList) {
+        if (tSec < c.start) break;
+        if (tSec >= c.start && tSec < c.end) { txt = c.text; break; }
+      }
+      if (txt !== lastText) { lastText = txt; el.textContent = txt; }
+      return;
+    }
+    const pool = lang === 'hi' ? CUE_POOLS.hi : CUE_POOLS.en;
+    const i = Math.floor(Math.max(0, tSec) / 5) % pool.length;
+    if (i === idx) return;
+    idx = i;
+    el.textContent = pool[i];
+  };
   return {
     get lang() { return lang; },
+    get hasReal() { return Array.isArray(cuesList); },
     setLang(next) {
-      lang = next === 'hi' ? 'hi' : next === 'en' ? 'en' : 'off';
+      /* r325: keys are no longer confined to en/hi/off - real tracks carry
+         their own ids ('s:3'), and clamping those to 'off' made every French
+         pick look like subtitles had been switched away. CSS still hides only
+         the literal 'off'; the mock pools keep answering to 'en'/'hi' as the
+         fixture door has always used them. */
+      lang = next === 'off' ? 'off' : String(next);
       el.dataset.lang = lang;
-      if (lang === 'off') { el.textContent = ''; idx = -1; }
+      if (lang === 'off') { el.textContent = ''; idx = -1; lastText = ''; }
     },
-    paint(tSec) {
-      if (lang === 'off' || !Number.isFinite(tSec)) return;
-      const pool = lang === 'hi' ? CUE_POOLS.hi : CUE_POOLS.en;
-      const i = Math.floor(Math.max(0, tSec) / 5) % pool.length;
-      if (i === idx) return;
-      idx = i;
-      el.textContent = pool[i];
+    /* r325: seat one real track by fetching its VTT. Resolves true once the
+       list is paint-ready, false when the fetch or parse gave nothing - the
+       caller decides how loud to be about that. */
+    async loadTrack(track) {
+      const url = track && track.url;
+      if (!url) return false;
+      const gen = ++loadGen;
+      try {
+        const res = await fetch(url, { cache: 'no-store' });
+        if (!res.ok) throw new Error(String(res.status));
+        const list = parseVtt(await res.text());
+        if (gen !== loadGen) return true; /* superseded - the newer pick owns the screen */
+        cuesList = list;
+        lastText = '';
+        idx = -1;
+        /* r325: the binding lives in the same vocabulary as lang - cueKeyOf's
+           mapped keys - so an english seat ('en') matches its own list even
+           though the track id says 's:5'. */
+        listKey = cueKeyOf(track);
+        el.dataset.listk = listKey;
+        /* r325: the active list size rides on the element so proofs and tests
+           can see which track actually painted without reaching into here. */
+        el.dataset.cues = String(cuesList.length);
+        el.dataset.cueErr = '';
+        paintAt(lastT);
+        return true;
+      } catch (err) {
+        if (gen === loadGen) { cuesList = null; lastText = ''; el.textContent = ''; }
+        listKey = '';
+        el.dataset.listk = '';
+        el.dataset.cues = '0';
+        /* r325: the failure reason rides on the element next to the count -
+           proofs read why a track never landed without opening devtools. */
+        el.dataset.cueErr = String((err && err.message) || err);
+        return false;
+      }
     },
+    paint: paintAt,
   };
 }
 
@@ -1445,13 +1569,36 @@ async function wireHubPlayback(ctx, id, r, onTeardown, epOpts = null) {
         chip.addEventListener('click', () => {
           if (cues.lang === key) return;
           cues.setLang(key);
+          /* r325: a real pick rides its own VTT - fetch it now so the very next
+             tick paints actual lines instead of pool fiction. Off keeps whatever
+             was loaded for when the viewer comes back. A failed fetch says so on
+             the seat line and hands the layer back to the pools. */
+          if (key !== 'off') {
+            const tr = subList.find((x) => cueKeyOf(x) === key);
+            if (tr && tr.url) {
+              cues.loadTrack(tr).then((ok) => {
+                if (!ok) r.seat(`Subtitles for ${tr.label || tr.title || tr.language} could not be fetched - the picture plays on.`);
+              });
+            }
+          }
+          /* r325: a pick repaints the frozen frame at once - timeupdate can
+             stay silent through a whole stall hold, and waiting for it would
+             leave the old language sitting over the current moment. */
+          cues.paint(mediaPos());
           ctx.savePrefs({ ...ctx.prefs, subLang: key });
           sheet.close();
         });
         subChips.push(chip);
       };
       mkSubChip('off', 'Off');
-      for (const t of subList) mkSubChip(cueKeyOf(t), t.label || t.languageName || 'Track');
+      /* r325: hub tracks name themselves in .title ("French (Canadien) (SDH)");
+         the old label-first chain found none of those keys and collapsed every
+         live chip onto the bare word 'Track'. Title leads now so same-language
+         variants stay tellable apart; audio keeps trackLabel's compact voice -
+         two owners, two vocabularies, each named here. */
+      for (const t of subList) {
+        mkSubChip(cueKeyOf(t), t.title || t.label || t.languageName || t.language || 'Track');
+      }
       return sheetGroup('Subtitles', subChips, '');
     }
     return sheetGroup('Subtitles', [], 'This copy carries no subtitle tracks.');
@@ -1790,6 +1937,14 @@ async function wireHubPlayback(ctx, id, r, onTeardown, epOpts = null) {
     clearFirstFrameWatch(); /* metadata is the engine talking */
     paintPos();
   });
+  /* r325: a seek moves the requested clock at once, so the caption layer
+     moves with it. 'seeked' never fires inside a stall hold - it waits for a
+     decoded frame - but 'seeking' fires the instant the ask lands, and the
+     stall rail already tells the viewer the picture is holding. The cue layer
+     owns what was asked; the engine owns what it could decode. */
+  r.video.addEventListener('seeking', () => {
+    cues.paint(mediaPos());
+  });
   r.video.addEventListener('loadedmetadata', () => {
     /* Phone stage: give the picture band its real aspect once metadata lands,
        so the black voids collapse. Desktop ignores it - inset:0 pins the box. */
@@ -1824,7 +1979,12 @@ async function wireHubPlayback(ctx, id, r, onTeardown, epOpts = null) {
       const want = ctx.prefs && ctx.prefs.subLang;
       if (want && want !== 'off') {
         const hit = target.subtitleTracks.find((t) => cueKeyOf(t) === want);
-        if (hit) cues.setLang(cueKeyOf(hit));
+        /* r325: the seeded language also seats its real track, exactly like a
+           manual chip pick - same owner, same door. */
+        if (hit) {
+          cues.setLang(cueKeyOf(hit));
+          if (hit.url) cues.loadTrack(hit);
+        }
       }
     }
     cues.paint(mediaPos());
