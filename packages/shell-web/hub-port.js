@@ -23,9 +23,20 @@ const PROBE_TIMEOUT_MS = 3000;
     upstream answers), far past the probe budget above. One bounded re-probe on a
     miss turns that cold window into a late flip instead of a permanent lie: the
     shell still says standalone for the first paint, then corrects itself through
-    the sc-hub-status channel the badge and shelf already listen to. Exactly one
-    retry per page load - a genuinely dead hub costs one extra request, no loop. */
-const REPROBE_DELAY_MS = 6000;
+    the sc-hub-status channel the badge and shelf already listen to.
+    r324 root-fix: the ONE-SHOT retry left a second class of lie unfixed - a hub
+    that sleeps longer than the single retry (restart windows, churn-loop stalls,
+    measured past 60s on the box) stayed "off - standalone mode" on screen and on
+    the badge forever, because the only other probe is the next screen render and
+    an idle viewer triggers none. The one-shot becomes a bounded ladder: spaced
+    asks while the answer stays absent, stopped the instant present flips true,
+    exhausted for good after the last rung (~70s of seeking). A genuinely dead hub
+    still costs a handful of requests and then silence - the bound is preserved,
+    only its shape grew to cover the window a restart actually takes. Every rung
+    announces through the same one truth channel; screens keep owning their own
+    render-time probes, so navigation remains the fast path and this ladder is
+    the safety net for hands that never move. */
+const REPROBE_LADDER_MS = [6000, 18000, 45000];
 
 /** The exact badge texts. One string per state, one owner, rendered verbatim. */
 export const HUB_BADGE = 'hub benefits off - standalone mode';
@@ -37,7 +48,10 @@ export function createHubPort() {
 
   let present = false;
   let note = 'not probed yet';
-  let reprobed = false;
+  /* r324: rung index into REPROBE_LADDER_MS; -1 means the ladder is spent or
+     was never armed. One owner, one counter - screens never see any of this. */
+  let reprobeRung = -1;
+  let reprobeTimer = 0;
 
   async function probeOnce() {
     if (override === 'off') {
@@ -66,15 +80,39 @@ export function createHubPort() {
        the nav badge could sit at "off" while a live shelf was already painted -
        one truth channel, every state change on it, badge and shelf follow. */
     document.dispatchEvent(new CustomEvent('sc-hub-status', { detail: st }));
-    if (!st.present && override !== 'off' && !reprobed) {
-      reprobed = true;
-      setTimeout(() => {
+    clearTimeout(reprobeTimer);
+    if (st.present || override === 'off') {
+      /* Truth found (or asked not to look): the ladder has nothing left to seek. */
+      reprobeRung = -1;
+    } else if (reprobeRung < 0) {
+      reprobeRung = 0;
+    }
+    if (reprobeRung >= 0) {
+      const delay = REPROBE_LADDER_MS[reprobeRung];
+      reprobeRung += 1;
+      reprobeTimer = setTimeout(() => {
         probeOnce().then((late) => {
           if (late.present) {
+            /* The flip is the announcement worth making: app.js re-renders home
+               on it and the badge follows, no reload owed. Misses stay quiet on
+               the channel - the next rung simply walks; a spent ladder is silent
+               forever, which is what the dead-hub case always deserved. */
+            reprobeRung = -1;
             document.dispatchEvent(new CustomEvent('sc-hub-status', { detail: late }));
+          } else if (reprobeRung < REPROBE_LADDER_MS.length) {
+            /* Still asleep: walk the next rung. */
+            const nextDelay = REPROBE_LADDER_MS[reprobeRung];
+            reprobeRung += 1;
+            reprobeTimer = setTimeout(() => {
+              /* Chained through probe() so any newer real probe (a navigation)
+                 cancels this stale rung via its clearTimeout. */
+              probe().catch(() => { /* probe() itself resolves; belt for schedulers */ });
+            }, nextDelay);
+          } else {
+            reprobeRung = -1;
           }
         });
-      }, REPROBE_DELAY_MS);
+      }, delay);
     }
     return st;
   }

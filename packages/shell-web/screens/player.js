@@ -148,7 +148,7 @@ function evidenceList(rows) {
    origin is not its own), some other status, or silence. The player never
    paints the mock-miss note for these: the hub DID answer, just not with a
    copy, and saying "the mock library has no title" would be a lie. */
-function hubRefusalCard(ctx, id, refusal, epOpts, target = null) {
+function hubRefusalCard(ctx, id, refusal, epOpts, target = null, onRetry = null) {
   const el = document.createElement('div');
   el.className = 'sc-empty';
   const t = document.createElement('p');
@@ -203,6 +203,23 @@ function hubRefusalCard(ctx, id, refusal, epOpts, target = null) {
   /* r312: name the doors that stayed shut instead of a bare status. */
   const rows = target ? copyEvidenceRows(target) : [];
   if (rows.length) el.append(evidenceList(rows));
+  /* r324: the door back. Last night's journal seated the same identity twice
+     inside one minute - one window 200, the next 503 or 404 - yet this card was
+     a dead end whose only exit was a full reload. A transient refusal now offers
+     one press that re-enters negotiation in place (the caller owns the loop);
+     the button carries its own busy state so a second press cannot double-fire.
+     Structural refusals (401/403, wrong origin) never arrive with a callback:
+     pressing harder cannot move them and the card already says why. */
+  if (typeof onRetry === 'function') {
+    const retry = document.createElement('sc-button');
+    retry.setAttribute('label', 'Try again');
+    retry.addEventListener('sc-press', () => {
+      retry.setAttribute('disabled', '');
+      retry.setAttribute('label', 'Asking the hub...');
+      onRetry();
+    });
+    el.append(retry);
+  }
   const back = document.createElement('sc-button');
   back.setAttribute('label', 'Back home');
   back.setAttribute('variant', 'line');
@@ -904,7 +921,16 @@ function buildHubPlayer(ctx, id, epOpts) {
     /* r206: the chrome-idle owner lives above; the async half borrows it.
        One wake, one timer - the wiring never grows its own copy. */
     wake,
+    /* r324: subsBtn joins this literal because the wake loop below (search
+       "for (const b of [r.playBtn") reads r.subsBtn - and this object IS the
+       only place those references come from. It was missing since the r317
+       line landed, so every seated hub playback threw here and everything
+       under the loop - fact chips, control listeners, the progress heartbeat -
+       never bound on the live path; proofs missed it because unhandled
+       rejections print one console line and paint nothing. One owner of "what
+       the async half may touch": this literal. */
     seek, posEl, durEl, buffered, scrubWrap, playBtn, backBtn, fwdBtn, muteBtn, fsBtn, gearBtn, factEl,
+    subsBtn,
     cluster,
     controls,
   }, (fn) => { teardownExtra = fn; }, epOpts);
@@ -963,25 +989,60 @@ async function wireHubPlayback(ctx, id, r, onTeardown, epOpts = null) {
   const warmLine = (attempt) => {
     sayStatus(r.statusText, `Warming this copy - round ${attempt}. The engine is still reading peers for it.`);
   };
-  let target = await ctx.hubSource.playIdentity(id, { positionMs: savedMs, ...baseOpts, onAttempt: warmLine });
-  if (target && !target.refusal && savedMs > 0) {
-    const durMs =
-      typeof target.durationMs === 'number' && target.durationMs > 0 ? target.durationMs : 0;
-    if (durMs > 0 && savedMs >= durMs - RESUME_TAIL_MS) {
-      /* The saved point sits at the tail of the copy: drop it, ask the start. */
-      dropProgress(pidOf(ctx), savedKey);
-      savedMs = 0;
-      target = await ctx.hubSource.playIdentity(id, { positionMs: 0, ...baseOpts });
-    }
-  }
+  /* r324: a refusal is a moment, not a sentence. The negotiation below sits in
+     a loop whose ONLY re-entry is the card's Try again door: every other path
+     either seats (break, wire binds exactly once downstream) or refuses forever
+     (return). The resume seed is read once outside the loop - a retry asks for
+     the same saved point, minus a tail the first answer already consumed. */
+  const retryQueue = { wake: null };
+  /* r324: the refusal card is painted with replaceChildren - it takes the WHOLE
+     stage with it, <video> included. A one-shot refusal never noticed because
+     nobody ever seated onto a dead canvas; a retry does, and would attach src
+     to a detached element forever. So the first refusal banks the original
+     children, and the seat path hands them back before anything binds. Same
+     nodes, same listeners - a restoration, not a rebuild. */
+  let stageNodes = null;
   /* r246: the series shelf, once the meta answer lands. index -1 means the URL
      named an episode the list does not carry; the chrome then stays quiet and
-     the seated copy stands alone rather than lying about its place. */
+     the seated copy stands alone rather than lying about its place. Declared
+     here (outside the retry loop) because the shelf wiring far below keeps
+     reading it long after the seat lands. */
   let epState = null;
-  if (!target || target.refusal !== undefined) {
-    /* Refusal or silence: its own honest card, never the mock-miss note. */
-    r.root.replaceChildren(hubRefusalCard(ctx, id, (target && target.refusal) || 0, epOpts, target || null));
-    return;
+  let target = null;
+  for (;;) {
+    target = await ctx.hubSource.playIdentity(id, { positionMs: savedMs, ...baseOpts, onAttempt: warmLine });
+    if (target && !target.refusal && savedMs > 0) {
+      const durMs =
+        typeof target.durationMs === 'number' && target.durationMs > 0 ? target.durationMs : 0;
+      if (durMs > 0 && savedMs >= durMs - RESUME_TAIL_MS) {
+        /* The saved point sits at the tail of the copy: drop it, ask the start. */
+        dropProgress(pidOf(ctx), savedKey);
+        savedMs = 0;
+        target = await ctx.hubSource.playIdentity(id, { positionMs: 0, ...baseOpts });
+      }
+    }
+    if (!target || target.refusal !== undefined) {
+      /* Refusal or silence: its own honest card, never the mock-miss note. */
+      const structural = !!target && (target.refusal === 401 || target.refusal === 403);
+      if (!stageNodes) stageNodes = Array.from(r.root.children);
+      r.root.replaceChildren(
+        hubRefusalCard(
+          ctx, id, (target && target.refusal) || 0, epOpts, target || null,
+          structural ? null : () => { if (retryQueue.wake) retryQueue.wake(); },
+        ),
+      );
+      if (structural) return;
+      await new Promise((res) => { retryQueue.wake = res; });
+      retryQueue.wake = null;
+      continue;
+    }
+    break;
+  }
+  /* r324: a seat reached after any refusal gets its canvas back first. Fresh
+     plays skip this entirely - stageNodes stays null and the DOM is untouched. */
+  if (stageNodes) {
+    r.root.replaceChildren(...stageNodes);
+    stageNodes = null;
   }
   /* Wave 15 addendum: silent-src first-frame watch. The box can answer a play
      POST with 200 and then serve zero bytes to ffmpeg (hub log: "the engine
