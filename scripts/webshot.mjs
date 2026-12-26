@@ -33,6 +33,11 @@
  * content that is cut, clipped, or pushes the page sideways counts. The report prints as JSON, lands
  * in overflow-<label>.json, and a dirty audit exits non-zero so a layout regression cannot pass as a
  * green run.
+ * `until:<expr>::<maxMs>` polls <expr> in the page every 350ms until it is truthy or maxMs passes,
+ * logging until-ok / until-TIMEOUT. Fixed waits lie in both directions: too short and the next step
+ * measures a half-booted screen (measured r326: a phone-home audit ran while the profile gate was
+ * still fading, 1105 nodes against 3013 once settled), too long and every run pays for the slowest
+ * boot. Until gates measurements on page state instead of the clock.
  * Known harness quirk, measured not guessed: on this headless build the Enter keydown default action
  * does not click native buttons (Space does; links and in-app Enter handlers do fire), so button
  * activation in keyboard proofs uses Space while links and cards use Enter.
@@ -342,6 +347,9 @@ function overflowAudit(label) {
   }
   return {
     label,
+    // nodes: how much DOM the scan actually saw. A blank or crashed screen audits clean
+    // vacuously; the count is what makes "clean" falsifiable in the stored report.
+    nodes: document.getElementsByTagName('*').length,
     viewport: vw + 'x' + window.innerHeight,
     pageScrollWidth: document.documentElement.scrollWidth,
     offenderCount: offenders.length,
@@ -357,7 +365,26 @@ for (const step of steps) {
   // leading space defeats drive-letter parsing). Measured tonight: six plates vanished behind a space.
   const arg = step.slice(step.indexOf(':') + 1).trim();
   if (kind === 'wait') await sleep(Number(arg));
-  else if (kind === 'size') {
+  else if (kind === 'until') {
+    /* State gate, not clock gate: poll the predicate until truthy or the deadline logs until-TIMEOUT
+       and the run continues, so a report can show which audits faced an unsettled page. A thrown
+       evaluate (navigation destroying the context mid-poll) counts as falsy, never as a crash. */
+    const sep = arg.lastIndexOf('::');
+    const expr = sep > 0 ? arg.slice(0, sep) : arg;
+    const maxMs = sep > 0 ? Number(arg.slice(sep + 2)) : 8000;
+    const t0 = Date.now();
+    let ok = false;
+    while (Date.now() - t0 < maxMs) {
+      let v = null;
+      try {
+        const r = await send('Runtime.evaluate', { expression: expr, returnByValue: true });
+        v = r.result && r.result.result ? r.result.result.value : null;
+      } catch { v = null; }
+      if (v) { ok = true; break; }
+      await sleep(350);
+    }
+    console.log(ok ? 'until-ok after ' + (Date.now() - t0) + 'ms' : 'until-TIMEOUT after ' + maxMs + 'ms: ' + expr.slice(0, 90));
+  } else if (kind === 'size') {
     // A layout audit needs one session across many viewports: restarting the browser per width loses the
     // playback state every measurement depends on, and relaunching re-buffers the whole film each time.
     const [w2, h2] = arg.split('x').map(Number);
@@ -499,7 +526,7 @@ for (const step of steps) {
     const rep = r.result && r.result.result ? r.result.result.value : null;
     if (rep) {
       writeFileSync('overflow-' + arg + '.json', JSON.stringify(rep, null, 2));
-      console.log('audit:', rep.offenderCount ? 'FAIL ' + rep.offenderCount + ' offenders @ ' + rep.viewport : 'clean @ ' + rep.viewport);
+      console.log('audit:', rep.offenderCount ? 'FAIL ' + rep.offenderCount + ' offenders @ ' + rep.viewport : 'clean @ ' + rep.viewport, '(nodes=' + rep.nodes + ')');
       for (const o of rep.offenders) console.log('  ', o.kind, o.el, '+', o.overBy + 'px', '(box:', o.box + ')');
       if (rep.offenderCount) auditFailed = true;
     } else {
