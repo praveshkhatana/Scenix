@@ -31,6 +31,15 @@ import { humanizeWhy, qualityWord, audioLine } from '../stream-voice.js';
 import { makeCard, fmtDuration } from '../card-factory.js';
 import { detailArrival, whenDetailArrivalSettled } from '../motion.js';
 
+/* r327: the shell's rescue grammar for an episode still that arrives and then
+   dies: mock-source owns the real art URLs, this owns the stand-in seed, kept
+   distinct (-alt) so a swap-once never re-requests the dead primary. */
+function epFallbackSeed(showId, ep) {
+  const s = ep && ep.season != null ? ep.season : 0;
+  const n = ep ? (ep.number != null ? ep.number : ep.num || 1) : 1;
+  return `https://picsum.photos/seed/scenix-${showId}-s${s}e${n}-alt/320/180`;
+}
+
 function factRow(key, val) {
   const row = document.createElement('div');
   row.className = 'sc-facts__row';
@@ -395,12 +404,23 @@ async function buildSheet(ctx, id, a, opts) {
      (?ep=S-N) so back, share and resume agree on what is live. Two or more
      entries only: a one-entry list is a film wearing a costume. */
   if (feature('detailEpisodes') && shelfEps.length > 1) {
+    const epSec = document.createElement('section');
+    epSec.className = 'sc-detail__sect';
+    /* The show's own hue pair beds every tile slot - same source the trailer
+       slot reads, so a missing thumb lands on the show's colours, not a
+       generic grey. */
+    epSec.style.setProperty('--hue-a', String(item.posterSpec.hueA));
+    epSec.style.setProperty('--hue-b', String(item.posterSpec.hueB));
+    /* r327: season grouping when the wire (or the demo generator) carries
+       season truth; a flat list keeps the counted head. One structure per
+       screen: grouped shelves say Episodes and let subheads carry seasons. */
+    const seasonsSeen = [...new Set(shelfEps.map((e) => e.season))];
+    const grouped = seasonsSeen.length > 1 || seasonsSeen[0] != null;
     const epHead = document.createElement('h3');
     epHead.className = 'sc-detail__sechead';
-    epHead.textContent = `Episodes (${shelfEps.length})`;
-    const grid = document.createElement('div');
-    grid.className = 'sc-detail__epgrid';
-    for (const ep of shelfEps) {
+    epHead.textContent = grouped ? 'Episodes' : `Episodes (${shelfEps.length})`;
+    epSec.append(epHead);
+    const makeTile = (ep) => {
       const tile = document.createElement('a');
       tile.className = 'sc-detail__eptile';
       tile.href = epUrl(id, ep);
@@ -412,10 +432,12 @@ async function buildSheet(ctx, id, a, opts) {
         img.loading = 'lazy';
         img.decoding = 'async';
         img.alt = '';
-        img.src = ep.thumb;
-        /* The CDN can stall or refuse like any other: the gradient bed under
-           the badge stays, the empty frame never paints as broken. */
-        img.addEventListener('error', () => img.remove(), { once: true });
+        /* r327: one chain for every still - the wire thumb first, then a
+           deterministic demo stand-in when the CDN stalls or refuses, then
+           the gradient bed under the badge stands alone (attachArt removes
+           the img on the final error). The stand-in seed never equals the
+           wire URL, so the swap-once step always means something. */
+        attachArt(img, ep.thumb, epFallbackSeed(id, ep));
         art.append(img);
       }
       const token = document.createElement('span');
@@ -448,16 +470,35 @@ async function buildSheet(ctx, id, a, opts) {
         label.append(tYear);
       }
       tile.append(art, label);
-      grid.append(tile);
+      return tile;
+    };
+    const groups = [];
+    const seenSeason = new Map();
+    for (const ep of shelfEps) {
+      if (!seenSeason.has(ep.season)) {
+        const g = { season: ep.season, eps: [] };
+        seenSeason.set(ep.season, g);
+        groups.push(g);
+      }
+      seenSeason.get(ep.season).eps.push(ep);
     }
-    const epSec = document.createElement('section');
-    epSec.className = 'sc-detail__sect';
-    /* The show's own hue pair beds every tile slot - same source the trailer
-       slot reads, so a missing thumb lands on the show's colours, not a
-       generic grey. */
-    epSec.style.setProperty('--hue-a', String(item.posterSpec.hueA));
-    epSec.style.setProperty('--hue-b', String(item.posterSpec.hueB));
-    epSec.append(epHead, grid);
+    groups.sort(
+      (a, b) =>
+        (a.season == null ? 1 : 0) - (b.season == null ? 1 : 0) ||
+        (a.season ?? 0) - (b.season ?? 0),
+    );
+    for (const g of groups) {
+      if (grouped) {
+        const sh = document.createElement('h4');
+        sh.className = 'sc-detail__epseason';
+        sh.textContent = g.season != null ? `Season ${g.season}` : 'Unseasoned episodes';
+        epSec.append(sh);
+      }
+      const grid = document.createElement('div');
+      grid.className = 'sc-detail__epgrid';
+      for (const ep of g.eps) grid.append(makeTile(ep));
+      epSec.append(grid);
+    }
     main.append(epSec);
   }
 

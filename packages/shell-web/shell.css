@@ -1348,6 +1348,17 @@ body:has(.sc-gate) .sc-nav { display: none; }
   gap: calc(20px * var(--s));
 }
 
+/* r327: season subheads inside a grouped episode shelf. Quieter than the
+   section head so the hierarchy reads Episodes > Season N > tiles. */
+.sc-detail__epseason {
+  margin: calc(24px * var(--s)) 0 calc(12px * var(--s));
+  font-size: calc(13px * var(--s));
+  font-weight: 700;
+  letter-spacing: .08em;
+  text-transform: uppercase;
+  color: rgba(255, 255, 255, .55);
+}
+
 .sc-detail__eptile {
   display: flex;
   flex-direction: column;

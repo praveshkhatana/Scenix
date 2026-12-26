@@ -128,19 +128,32 @@ const SUBTITLE_LANGS = [
    hides the prev/next controls rather than drawing dead ones. */
 function episodeList(id, title) {
   const seed = hashOf(id, 97);
+  /* r327: a demo series now carries two seasons so the detail shelf proves
+     season grouping on every tier; counts stay deterministic from the same
+     seed the old single list used. Per-episode stills ride the house picsum
+     grammar (mock-source owns demo art URLs, see item()): a wire thumb always
+     outranks these on the shell side. */
   const out = [];
-  for (let n = 1; n <= 6; n += 1) {
-    out.push({
-      num: n,
-      /* r266: the generator owns facts only - number and runtime. The series
-         name is context every surface already paints (hero above the shelf,
-         chrome above the player), so baking it into every title made tile
-         labels repeat it three times and clip on every tier. Names are the
-         vocabulary owners' job: epToken/epLine in hub-source.js synthesize
-         them; a real wire carries its own titles and wins unchanged. */
-      title: '',
-      durationMin: 38 + ((seed + n * 5) % 12),
-    });
+  const seasons = [
+    { season: 1, count: 4 + (seed % 3) },
+    { season: 2, count: 2 + ((seed >> 3) % 3) },
+  ];
+  for (const s of seasons) {
+    for (let n = 1; n <= s.count; n += 1) {
+      out.push({
+        season: s.season,
+        num: n,
+        /* r266: the generator owns facts only - number and runtime. The series
+           name is context every surface already paints (hero above the shelf,
+           chrome above the player), so baking it into every title made tile
+           labels repeat it three times and clip on every tier. Names are the
+           vocabulary owners' job: epToken/epLine in hub-source.js synthesize
+           them; a real wire carries its own titles and wins unchanged. */
+        title: '',
+        durationMin: 38 + ((seed + n * 5) % 12),
+        thumb: `https://picsum.photos/seed/scenix-${id}-s${s.season}e${n}/320/180`,
+      });
+    }
   }
   return out;
 }
