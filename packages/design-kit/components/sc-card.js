@@ -18,7 +18,12 @@ import { buildRatingChip } from './rating-chip.js';
    level release judge they feed. Module scope because every card instance
    shares ONE gesture truth: a tap is judged by where the press landed and
    where the release lands against the card's CURRENT rect - never by which
-   node the DOM decided to deliver the event to. */
+   node the DOM decided to deliver the event to.
+   r322 Netflix activation: the WHOLE card is the play target and Enter plays;
+   the corner info tab is the detail door. The old split made the viewer aim
+   at a small overlay circle for one-click play - the complaint was exactly
+   that two-step. An info-tab release dispatches nothing here: the button's
+   native click owns it, so one tap never fires two events. */
 const SC_CARD_TAP_SLOP_PX = 12;
 const SC_CARD_TAPS = new Map();
 let scCardReleaseWired = false;
@@ -31,9 +36,9 @@ function scCardJudgeRelease(e) {
   if (Math.hypot(e.clientX - t.x, e.clientY - t.y) > SC_CARD_TAP_SLOP_PX) return; /* dragged, not tapped */
   const r = card.getBoundingClientRect();
   if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) return;
-  const ov = card._ovPlay ? card._ovPlay.getBoundingClientRect() : null;
-  const onPlay = Boolean(ov) && e.clientX >= ov.left && e.clientX <= ov.right && e.clientY >= ov.top && e.clientY <= ov.bottom;
-  card.dispatchEvent(new CustomEvent(onPlay ? 'sc-play' : 'sc-activate', { bubbles: true, composed: true }));
+  const infoHit = e.target && e.target.closest ? e.target.closest('.sc-card__info') : null;
+  if (infoHit && card.contains(infoHit)) return; /* native click on the info tab decides */
+  card.dispatchEvent(new CustomEvent('sc-play', { bubbles: true, composed: true }));
 }
 
 export class ScCard extends HTMLElement {
@@ -237,6 +242,19 @@ export class ScCard extends HTMLElement {
     veilPlay.append(veilSvg);
     veil.append(veilPlay);
     art.append(veil, overlay);
+    /* r322: the detail door on every tier - a real button, so touch and
+       keyboard reach detail without aiming tricks. It rides inside the art
+       node like the overlay, so the focal morph carries it along. */
+    const info = document.createElement('button');
+    info.type = 'button';
+    info.className = 'sc-card__info';
+    this._info = info; /* _render owns the label once the title exists */
+    info.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9.2" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M12 11v5.6" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/><circle cx="12" cy="7.7" r="1.15" fill="currentColor"/></svg>';
+    info.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.dispatchEvent(new CustomEvent('sc-activate', { bubbles: true, composed: true }));
+    });
+    art.append(info);
     this.append(art, caption);
     this._art = art;
     this._title = title;
@@ -259,7 +277,7 @@ export class ScCard extends HTMLElement {
        the common ancestor and the shell never hears the tap. The press origin
        therefore registers here and the DOCUMENT judges the release by pure
        geometry: primary pointer, slop radius, current host rect; over the
-       overlay play mark it emits sc-play, anywhere else sc-activate. Retarget
+       release anywhere on the card emits sc-play (one click to play); the info tab rides its own native click (r322 flipped the old split). Retarget
        staleness cannot steal the gesture on any tier. */
     if (!scCardReleaseWired) {
       scCardReleaseWired = true;
@@ -270,10 +288,10 @@ export class ScCard extends HTMLElement {
       if (e.isPrimary && e.button === 0) SC_CARD_TAPS.set(e.pointerId, { card: this, x: e.clientX, y: e.clientY });
     });
     this.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter' || e.key === ' ') {
-        e.preventDefault();
-        this.dispatchEvent(new CustomEvent('sc-activate', { bubbles: true, composed: true }));
-      }
+      if (e.key !== 'Enter' && e.key !== ' ') return;
+      if (e.target !== this) return; /* the info tab answers for itself */
+      e.preventDefault();
+      this.dispatchEvent(new CustomEvent('sc-play', { bubbles: true, composed: true }));
     });
   }
 
@@ -317,7 +335,10 @@ export class ScCard extends HTMLElement {
     if (metaText) this._ovMeta.textContent = metaText;
 
     this._renderArt();
-    this.setAttribute('aria-label', `${spec.title} - open details`);
+    /* r322: the card host is the PLAY target now (Enter plays); the detail
+       door moved to the corner info tab, which carries its own label. */
+    this.setAttribute('aria-label', `${spec.title} - play`);
+    if (this._info) this._info.setAttribute('aria-label', `${spec.title || 'This title'} - more info`);
   }
 
   _renderArt() {

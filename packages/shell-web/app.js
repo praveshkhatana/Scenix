@@ -615,17 +615,23 @@ const root = document.getElementById('sc-root');
     ctx.navigate(`#/detail/${encodeURIComponent(card.dataset.id)}`);
   });
 
-  /* Wave 17 (Netflix layout): a release over the card's overlay play mark
-     dispatches "sc-play" instead of sc-activate - it routes straight to the
-     player and never arms the morph (the frame, not the card, is what the
-     viewer asked for). sc-card owns which of the two a gesture emits, so the
-     two listeners below stay the only activation paths. */
+  /* r322 (Netflix activation): a release ANYWHERE on a card dispatches
+     "sc-play" - one click to play, no aiming at the overlay circle; the
+     corner info tab is the detail door and keeps emitting sc-activate. It
+     routes straight to the player and never arms the morph (the frame, not
+     the card, is what the viewer asked for). sc-card owns which of the two a
+     gesture emits, so the two listeners below stay the only activation paths. */
   root.addEventListener('sc-play', (e) => {
     const card = e.target && e.target.closest ? e.target.closest('sc-card') : null;
     if (!card || !card.dataset.id) return;
     ctx.navigate(`#/player/${encodeURIComponent(card.dataset.id)}`);
   });
 
+  /* r322 place-holding: Netflix brings you back to the depth you left a screen
+     at. One owner: the router. Depth is remembered per screen AND profile; a
+     first visit or a switched profile opens at top - new content, fresh eyes. */
+  const SC_PLACE_MEMORY = new Map();
+  let mountedPlaceKey = '';
   let renderSeq = 0;
   async function renderRoute() {
     const seq = ++renderSeq;
@@ -676,6 +682,8 @@ const root = document.getElementById('sc-root');
        Browsers without startViewTransition, and reduced-motion sessions,
        keep the legacy .sc-screen fade+slide untouched - one owner either way. */
     const swapScreens = () => {
+      /* r322: bank the depth we are LEAVING before the swap erases it. */
+      if (mountedPlaceKey) SC_PLACE_MEMORY.set(mountedPlaceKey, main.scrollTop);
       const prev = main.firstElementChild;
       if (prev && typeof prev.__scCleanup === 'function') prev.__scCleanup();
       /* r203: the footer rides inside the well as the second child, so every
@@ -695,9 +703,21 @@ const root = document.getElementById('sc-root');
         else item.removeAttribute('aria-current');
       }
       tabbar.hidden = route.name === 'player' || (route.name === 'home' && !ctx.profile);
-      /* A new screen starts at its top: carrying the previous scroll depth into
-         new content opens mid-page, mid-sentence. */
-      main.scrollTop = 0;
+      /* r322: a RETURN to a screen you left restores your depth (Netflix
+         place-holding); a first visit or a different profile starts at its top. */
+      const placeKey = `${route.name}|${ctx.profile ? ctx.profile.id : 'anon'}`;
+      const wantDepth = SC_PLACE_MEMORY.has(placeKey) ? SC_PLACE_MEMORY.get(placeKey) : 0;
+      main.scrollTop = wantDepth;
+      mountedPlaceKey = placeKey;
+      /* Honest gap: rails arrive a beat after the swap, so the well can be too
+         short to hold the remembered depth and the assignment clamps to 0. The
+         router owns the depth, so it re-applies once - only while the well still
+         sits at its top, which means "clamped, not scrolled". */
+      if (wantDepth > 0 && main.scrollTop < wantDepth) {
+        setTimeout(() => {
+          if (main.scrollTop === 0) main.scrollTop = wantDepth;
+        }, 420);
+      }
       /* The ring follows the last focused node; a route swap unmounts it, and a
        ring left pointing at a disconnected element hovers over the chrome. */
       const focusedEl = focused();

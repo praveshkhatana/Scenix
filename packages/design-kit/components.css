@@ -193,6 +193,43 @@ sc-card[data-shape='land'] .sc-card__art { aspect-ratio: 16 / 9; }
 }
 .sc-card__overlay-play:hover { background: rgba(255, 255, 255, .92); color: var(--bg); border-color: transparent; }
 
+/* r322 Netflix activation: the corner info tab is the detail door on EVERY
+   tier. Touch has no hover, so there it stays visible instead of hiding the
+   only path to detail behind an aiming trick; fine pointers reveal it with
+   the overlay, focus-within keeps keyboard users honest. Top-right corner:
+   the bottom-right already belongs to the overlay play mark. */
+.sc-card__info {
+  position: absolute;
+  inset: calc(8px * var(--s)) calc(8px * var(--s)) auto auto;
+  z-index: 5;
+  display: grid;
+  place-items: center;
+  inline-size: calc(26px * var(--s));
+  block-size: calc(26px * var(--s));
+  padding: 0;
+  border: 1px solid rgba(255, 255, 255, .38);
+  border-radius: 50%;
+  background: rgba(0, 0, 0, .55);
+  color: #ffffff;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity var(--motion-fast) linear;
+}
+.sc-card__info svg {
+  inline-size: calc(14px * var(--s));
+  block-size: calc(14px * var(--s));
+}
+@media (hover: hover) and (pointer: fine) {
+  sc-card:hover .sc-card__info,
+  sc-card:focus-within .sc-card__info {
+    opacity: 1;
+  }
+}
+@media (hover: none) {
+  .sc-card__info { opacity: 1; }
+}
+.sc-card__info:hover { background: rgba(255, 255, 255, .92); color: var(--bg); border-color: transparent; }
+
 /* r226 sheet af19874e L47-49 + L137: the reference hover dims the WHOLE art
    under black/60 with one centred play mark. It lives under the bottom scrim
    (which keeps match/meta/quick play), above rank/now/badge by DOM order, and
