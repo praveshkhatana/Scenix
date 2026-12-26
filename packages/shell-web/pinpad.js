@@ -24,7 +24,10 @@ import { MIN_PIN_LEN as MIN_LEN, MAX_PIN_LEN as MAX_LEN } from '../core/pin-rule
 
 /**
  * Open the pad. opts: { mode: 'verify'|'set', title, sub, check(entry),
- * wrongMsg, okLabel }. check may return true, false, or an error string.
+ * wrongMsg, okLabel, hint }. check may return true, false, or an error string.
+ * r328: hint is optional caller context (e.g. a first-meet number disclosure);
+ * it joins the sub sentence instead of birthing a second paragraph style, so
+ * this file stays the one owner of what the pad states above the dots.
  * @returns {Promise<boolean|string>} resolved above; false on cancel/Esc.
  */
 export function openPinpad(opts = {}) {
@@ -57,11 +60,12 @@ export function openPinpad(opts = {}) {
     h2.textContent = opts.title || (mode === 'set' ? 'Choose a Settings PIN' : 'Settings PIN');
     const sub = document.createElement('p');
     sub.className = 'sc-pin__sub';
-    sub.textContent =
+    const baseSub =
       opts.sub ||
       (mode === 'set'
         ? `Use ${MIN_LEN} to ${MAX_LEN} digits for the Settings PIN.`
         : 'One PIN for the household.');
+    sub.textContent = opts.hint ? `${baseSub} ${opts.hint}` : baseSub;
     titles.append(h2, sub);
     head.append(glyph, titles);
 

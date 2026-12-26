@@ -16,6 +16,35 @@ import { isMyList, toggleMyList } from '../mylist.js';
 import { makeCard, fmtDuration } from '../card-factory.js';
 /* r298: the gate asks for a PIN before loading any profile that has one set. */
 import { openPinpad } from '../pinpad.js';
+/* r328: the first-meet hint quotes digits only when they satisfy the one digit
+   rule, so core/pin-rule.js stays the single definition of a valid number. */
+import { validPin } from '../../core/pin-rule.js';
+
+/* r328: the ONE owner of "which profile numbers this browser has already met".
+   Device knowledge, not row knowledge: profile-store.js owns the rows and their
+   digits, household-lock.js owns the Settings PIN session half; neither may grow
+   a parallel met-list. Persistent on purpose - "first visit here" means per
+   browser lifetime, not per boot - and silent-degrade like every other key. */
+const MET_KEY = 'scenix.pin.met';
+function readMet() {
+  try {
+    const raw = localStorage.getItem(MET_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+function markMet(id) {
+  const met = readMet();
+  if (met.includes(id)) return;
+  met.push(id);
+  try {
+    localStorage.setItem(MET_KEY, JSON.stringify(met));
+  } catch {
+    /* private mode: the hint shows again next visit, honestly degraded */
+  }
+}
 
 function metaSpan(cls, text) {
   const s = document.createElement('span');
@@ -327,6 +356,15 @@ function gate(ctx, profiles) {
   note.className = 'sc-gate__note';
   note.textContent =
     'Each profile keeps its own history. Scenix shows the profile you pick - nothing from another profile, not even a hint of it.';
+  /* r328: dx.bi never walls a first-run user behind knowledge they cannot have
+     (CHANGELOG L329: the parental PIN is opt-in). A fixture-locked household
+     does wall them, so the lock model is taught BEFORE the pad opens - but only
+     while a locked face actually exists, so an unlocked household never reads
+     about a lock nobody wears. */
+  if (profiles.some((p) => p.pinSet)) {
+    note.textContent +=
+      ' A face wearing the lock badge asks for its number first; Manage Profiles lists and sets every number.';
+  }
   head.append(t, note);
 
   const row = document.createElement('div');
@@ -373,12 +411,24 @@ function gate(ctx, profiles) {
       const alreadyIn = p.id === saved && p.pinSet;
       
       if (p.pinSet && !alreadyIn) {
+        /* r328: first meet on this browser discloses the stored number in the
+           pad's own sub sentence (pinpad opts.hint); later meets stay quiet so
+           the pad keeps working as a real secret for anyone who already knows.
+           Rows without plain digits (hub-shipped profiles that keep secrets
+           server-side, user-added faces) simply get no hint - condition, not flag. */
+        const known = typeof p.pin === 'string' && validPin(p.pin);
+        const hint =
+          known && !readMet().includes(p.id)
+            ? `First visit here: ${p.name}'s number is ${p.pin}.`
+            : '';
+        markMet(p.id);
         const ok = await openPinpad({
           mode: 'verify',
           title: `${p.name}'s PIN`,
           sub: 'Enter the digits for this profile.',
           wrongMsg: `That number is not on ${p.name}.`,
           okLabel: 'Unlock',
+          hint,
           check: (pin) => ctx.source.verifyProfilePin(p.id, pin),
         });
         
