@@ -29,7 +29,7 @@ export async function renderGames(ctx) {
   const ready = games.filter((g) => g.state === 'ready').length;
   const note = document.createElement('p');
   note.className = 'sc-games__note';
-  note.textContent = `${games.length} games over a mock shelf - ${ready} in the local bundle, ${games.length - ready} not installed. The shelf names both, it does not hide the missing pair.`;
+  note.textContent = `${games.length} games on the demo shelf - ${ready} in the local bundle, ${games.length - ready} not installed. The shelf names both, it does not hide the missing pair.`;
 
   const status = document.createElement('p');
   status.className = 'sc-games__status';
@@ -75,7 +75,7 @@ export async function renderGames(ctx) {
     frame.style.aspectRatio = game.ratio.replace(':', ' / ');
     const img = document.createElement('img');
     img.src = `https://picsum.photos/seed/${game.seed}/1280/720`;
-    img.alt = `${game.name} fixture art`;
+    img.alt = `${game.name} demo art`;
     img.addEventListener('error', () => img.remove());
     frame.append(img);
 

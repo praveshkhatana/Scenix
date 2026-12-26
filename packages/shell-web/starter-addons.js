@@ -52,7 +52,7 @@ export const SETUP_KEY = 'scenix.starterSetup';
 export const STARTER_DOORS = [
   {
     url: 'https://v3-cinemeta.strem.io/manifest.json',
-    why: 'Catalog depth: movies and series metadata beyond the fixture shelf.',
+    why: 'Catalog depth: movies and series metadata beyond the demo shelf.',
   },
   {
     url: 'https://opensubtitles-v3.strem.io/manifest.json',

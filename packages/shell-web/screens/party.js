@@ -57,7 +57,7 @@ export async function renderParty(ctx) {
   function lobbyBlock(st, rooms) {
     const note = document.createElement('p');
     note.className = 'sc-party__note';
-    note.textContent = `Hub probe on - ${st.note}. The rooms below are mock lobby rows; joining toasts the truth.`;
+    note.textContent = `Hub probe on - ${st.note}. The rooms below are demo lobby rows; joining tells you the truth.`;
 
     const list = document.createElement('div');
     list.className = 'sc-party__list';
@@ -73,17 +73,17 @@ export async function renderParty(ctx) {
       name.textContent = r.name;
       const members = document.createElement('p');
       members.className = 'sc-party__members';
-      members.textContent = `${r.members} mock members in the fixture lobby.`;
+      members.textContent = `${r.members} members in the demo lobby.`;
       body.append(name, members);
 
       const join = document.createElement('sc-button');
       join.setAttribute('label', 'Join');
       join.setAttribute('variant', 'line');
-      join.setAttribute('aria-label', `Join ${r.name}, fixture-only`);
+      join.setAttribute('aria-label', `Join ${r.name}, demo room`);
       join.addEventListener('sc-press', () => {
         ctx.toast(
-          'Party join is fixture-only',
-          `The ${r.name} room is a mock row - no one is waiting and nothing is live.`,
+          'This party room is demo-only',
+          `The ${r.name} room is a demo row - no one is waiting and nothing is live yet.`,
           'neutral',
         );
       });

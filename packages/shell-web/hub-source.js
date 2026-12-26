@@ -16,25 +16,26 @@
 
 const PROBE_CACHE_MS = 30000;
 
-/* Verbatim state lines. Home's two are contract-verbatim; the rest follow
-   the same one-line-per-state honesty. */
+/* Verbatim state lines, one per state. r326 copy pass: same honesty, product
+   voice - the internal words (mock, fixture) demoted to the settings mode
+   line and the admin shelves, where a builder reads them. */
 export const HOME_SOURCE_HUB = 'Rows from the hub on this network.';
-export const HOME_SOURCE_MOCK = 'Mock fixture rows - hub not answering.';
+export const HOME_SOURCE_MOCK = 'Demo library shown - the hub is not answering on this network.';
 /* r160: a third, honest state for the slow window - probe said ON but the rows
    GET had not landed inside the paint budget, so fixtures stood in. */
-export const HOME_SOURCE_SLOW = 'Hub rows still arriving - fixture shelf painted meanwhile.';
+export const HOME_SOURCE_SLOW = 'Hub rows on the way - the demo shelf stays up until they land.';
 /* r167: fourth honest state - the presence probe itself is still in flight past
    the paint budget, so neither hub nor mock verdict exists yet and the line
    must not pretend either way. */
-export const HOME_SOURCE_PROBING = 'Asking the hub for rows - standalone shelf painted until it answers.';
+export const HOME_SOURCE_PROBING = 'Checking for a hub - the demo shelf stays up until it answers.';
 export const SEARCH_SOURCE_HUB = 'Live results from the hub on this network.';
-export const SEARCH_FALLBACK_LINE = 'Hub search refused or silent - these results are mock.';
-export const DETAIL_FALLBACK_LINE = 'Hub meta unavailable - showing the mock shelf copy.';
-export const DETAIL_MISS_LINE = 'The hub did not answer for this id and the mock shelf does not carry it';
+export const SEARCH_FALLBACK_LINE = 'The hub did not answer search - showing demo titles instead.';
+export const DETAIL_FALLBACK_LINE = 'No hub answer for this title - showing the demo shelf copy.';
+export const DETAIL_MISS_LINE = 'Neither the hub nor the demo shelf carries this id.';
 export const MODE_LINE_HUB =
-  'Mode: hub-backed - home rows, search and detail ask the hub on this network first; a refusal falls back to the mock shelf, said on screen.';
+  'This visit runs hub-backed: home, search and detail ask the hub first, and any refusal falls back to the demo shelf, said on screen.';
 export const MODE_LINE_MOCK =
-  'Mode: mock - no hub answering on this network, every shelf runs on fixtures.';
+  'No hub on this network - every shelf runs on the built-in demo library.';
 
 /* r247: the meta feed owns one owner here, in hub-source.meta(): every re-entry
    (back-loop seat walks, detail-to-player round trips) used to pay the full

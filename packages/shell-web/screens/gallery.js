@@ -24,7 +24,7 @@ export async function renderGallery(ctx) {
 
   const note = document.createElement('p');
   note.className = 'sc-gallery__note';
-  note.textContent = `Twelve fixture photos from picsum seeds. The shell ships no photo library - every frame is deterministic fixture art, said here and again in the lightbox.`;
+  note.textContent = `Twelve demo photos drawn from picsum seeds. The shell ships no photo library - every frame is generated demo art, said here and again in the lightbox.`;
 
   const status = document.createElement('p');
   status.className = 'sc-gallery__status';
@@ -48,7 +48,7 @@ export async function renderGallery(ctx) {
   }
 
   function captionFor(i) {
-    return `${photos[i].title} - photo ${i + 1} of ${photos.length}. Fixture art from the picsum seed "${photos[i].seed}", no camera behind it.`;
+    return `${photos[i].title} - photo ${i + 1} of ${photos.length}. Demo art from the picsum seed "${photos[i].seed}", no camera behind it.`;
   }
 
   /* Walk wraps at both ends: a lightbox with dead ends would park focus on

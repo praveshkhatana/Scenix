@@ -807,8 +807,8 @@ export async function renderHome(ctx) {
   colC.append(colCT);
   const planes = [
     { href: '#/games', name: 'Games', count: `${games.length} games, local bundle` },
-    { href: '#/gallery', name: 'Gallery', count: `${gal.length} fixture photos` },
-    { href: '#/party', name: 'Party', count: 'hub-gated lobby' },
+    { href: '#/gallery', name: 'Gallery', count: `${gal.length} demo photos` },
+    { href: '#/party', name: 'Party', count: 'join demo rooms' },
   ];
   for (const p of planes) {
     const a = document.createElement('a');

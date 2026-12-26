@@ -37,14 +37,14 @@ function makeStreams(id, with51 = false) {
   const base = [
     {
       id: `${id}-fhd`,
-      label: '1080p - mock',
+      label: '1080p',
       quality: 'fhd',
       peers: COPY_SHAPE.fhd.peers,
       sizeMB: COPY_SHAPE.fhd.sizeMB,
       band: COPY_SHAPE.fhd.band,
       sizeBytes: COPY_SHAPE.fhd.sizeMB * 1e6,
       bitrateMbps: COPY_SHAPE.fhd.bitrateMbps,
-      video: { codec: 'h264 (mock)', resolution: '1920x1080', bitrateKbps: 4800 },
+      video: { codec: 'h264', resolution: '1920x1080', bitrateKbps: 4800 },
       audio: [
         audioTrack('en', 'stereo', 'English - Stereo', true),
         audioTrack('hi', 'stereo', 'Hindi - Stereo', false),
@@ -52,14 +52,14 @@ function makeStreams(id, with51 = false) {
     },
     {
       id: `${id}-hd`,
-      label: '720p - mock',
+      label: '720p',
       quality: 'hd',
       peers: COPY_SHAPE.hd.peers,
       sizeMB: COPY_SHAPE.hd.sizeMB,
       band: COPY_SHAPE.hd.band,
       sizeBytes: COPY_SHAPE.hd.sizeMB * 1e6,
       bitrateMbps: COPY_SHAPE.hd.bitrateMbps,
-      video: { codec: 'h264 (mock)', resolution: '1280x720', bitrateKbps: 2200 },
+      video: { codec: 'h264', resolution: '1280x720', bitrateKbps: 2200 },
       audio: [
         audioTrack('en', 'stereo', 'English - Stereo', true),
         audioTrack('hi', 'stereo', 'Hindi - Stereo', false),
@@ -69,14 +69,14 @@ function makeStreams(id, with51 = false) {
   if (with51) {
     base.push({
       id: `${id}-51`,
-      label: '1080p 5.1 - mock',
+      label: '1080p 5.1',
       quality: 'fhd',
       peers: COPY_SHAPE.fhd51.peers,
       sizeMB: COPY_SHAPE.fhd51.sizeMB,
       band: COPY_SHAPE.fhd51.band,
       sizeBytes: COPY_SHAPE.fhd51.sizeMB * 1e6,
       bitrateMbps: COPY_SHAPE.fhd51.bitrateMbps,
-      video: { codec: 'h264 (mock)', resolution: '1920x1080', bitrateKbps: 6200 },
+      video: { codec: 'h264', resolution: '1920x1080', bitrateKbps: 6200 },
       audio: [
         audioTrack('en', '5.1', 'English - 5.1', true),
         audioTrack('hi', 'stereo', 'Hindi - Stereo', false),
@@ -237,8 +237,8 @@ const BY_ID = new Map(LIBRARY.map((it) => [it.id, it]));
 
 const RAILS = {
   continue: { title: 'Continue watching', note: 'from your last session', ids: ['t01', 't02', 't03', 't04', 't05', 't06'] },
-  trending: { title: 'Trending now', note: 'mock popularity, honest labels', ids: ['t07', 't08', 't09', 't10', 't11', 't12', 't13', 't14'] },
-  top10: { title: 'Top 10 today', note: 'ranked by the mock chart', ids: ['t15', 't16', 't17', 't18', 't19', 't20', 't21', 't22', 't23', 't24'] },
+  trending: { title: 'Trending now', note: 'demo popularity, honest labels', ids: ['t07', 't08', 't09', 't10', 't11', 't12', 't13', 't14'] },
+  top10: { title: 'Top 10 today', note: 'ranked by the demo chart', ids: ['t15', 't16', 't17', 't18', 't19', 't20', 't21', 't22', 't23', 't24'] },
 };
 
 /* ---- wave 10: category directory and mock live channels ----
@@ -247,7 +247,7 @@ const RAILS = {
    a fixture clock: the title resolves from the library, the until-line is
    written here. No screen invents either fact. */
 const CATEGORIES = [
-  { key: 'comedy', name: 'Comedy', desc: 'The loudest shelf in the mock catalog; chips narrow it, the grid shows all of it.' },
+  { key: 'comedy', name: 'Comedy', desc: 'The loudest shelf in the demo catalog; chips narrow it, the grid shows all of it.' },
   { key: 'drama', name: 'Drama', desc: 'Slow stories whose characters take their time arriving.' },
   { key: 'thriller', name: 'Thriller', desc: 'Tight plots and a shelf of held breath.' },
   { key: 'family', name: 'Family', desc: 'Titles a kids-mode profile can watch without a caveat.' },
@@ -345,11 +345,11 @@ let cacheCleared = false;
 
 export const ADDON_MANIFEST = {
   id: 'scenix-mock-addon',
-  name: 'Mock Source Addon',
+  name: 'Demo Source Addon',
   version: '1.0.0',
   description: 'Stand-in for a real source addon. Its config form is rendered by the settings screen from this manifest.',
   config: [
-    { key: 'apiBase', type: 'text', label: 'API base', default: 'http://127.0.0.1:8902/mock', hint: 'Where the addon would fetch from. Mock mode ignores it.' },
+    { key: 'apiBase', type: 'text', label: 'API base', default: 'http://127.0.0.1:8902/mock', hint: 'Where the addon would fetch from. Demo mode ignores it.' },
     { key: 'maxResults', type: 'number', label: 'Max results', default: 24, min: 1, max: 100, hint: 'How many titles one catalog call may return.' },
     { key: 'includeAdult', type: 'checkbox', label: 'Include adult titles', default: false, hint: 'Checked means include; unchecked means the key is absent from the saved config.' },
     { key: 'sortMode', type: 'select', label: 'Sort by', default: 'match', options: [
@@ -387,7 +387,7 @@ const ADDON_FIXTURES = [
     version: '1.1.0', installs: 92000, kind: 'Utility', art: 'slate', glyph: 'bookmark',
   },
   {
-    id: 'a-mock', name: 'Mock Source Addon', vetted: false, installed: true, enabled: true,
+    id: 'a-mock', name: 'Demo Source Addon', vetted: false, installed: true, enabled: true,
     state: 'ready', lastAnswerSecAgo: 12, promoted: false,
     description: "The shell's own stand-in addon - carries the four-field config form.",
     config: ADDON_MANIFEST.config,
@@ -460,8 +460,8 @@ const ADDON_FIXTURES = [
 
 /* Discover listings: what installed sources publish for the home shelf. */
 const DISCOVER_LISTINGS = [
-  { sourceId: 'a-lantern', resource: 'catalog', label: 'Lantern catalog v3', note: 'Published for the home shelf; 240 titles in the mock set.' },
-  { sourceId: 'a-mock', resource: 'catalog', label: 'Mock rails v1', note: 'Continue, trending and top-10 rails from the mock library.' },
+  { sourceId: 'a-lantern', resource: 'catalog', label: 'Lantern catalog v3', note: 'Published for the home shelf; 240 titles in the demo set.' },
+  { sourceId: 'a-mock', resource: 'catalog', label: 'Demo rails v1', note: 'Continue, trending and top-10 rails from the demo library.' },
   { sourceId: 'a-local', resource: 'catalog', label: 'Local file index', note: 'Answers for files this household already holds.' },
 ];
 
@@ -484,15 +484,15 @@ function clock(totalSec) {
 const PLAYER_SCRIPT = [
   {
     state: 'buffering', ms: 1800, status: 'Starting picture…', pulse: true,
-    note: 'The mock source is fetching the first segments. Nothing has been streamed yet.',
+    note: 'Fetching the first segments - nothing has streamed yet.',
   },
   {
     state: 'playing', ms: 2600, status: '', pulse: false,
-    note: 'Playing - 1080p mock stream, English stereo (default audio track).',
+    note: 'Playing - 1080p stream, English stereo (default audio track).',
   },
   {
     state: 'stall', ms: 2400, status: 'Buffering…', pulse: true,
-    note: 'Stall 1 - the mock source dropped a segment. Resuming from the last keyframe.',
+    note: 'Stall 1 - the source dropped a segment. Resuming from the last keyframe.',
   },
   {
     state: 'healing', ms: 1500, status: `This copy stopped at ${clock(44)} - asking the hub for it again...`, pulse: true,
@@ -512,11 +512,11 @@ const PLAYER_SCRIPT = [
   },
   {
     state: 'playing', ms: 2600, status: '', pulse: false,
-    note: 'Playing again - 1080p mock stream, English stereo.',
+    note: 'Playing again - 1080p stream, English stereo.',
   },
   {
     state: 'ended', ms: 0, status: 'Finished', pulse: false,
-    note: 'End of the mock clip. Nothing real was streamed.',
+    note: 'End of the clip - nothing real was streamed.',
   },
 ];
 
@@ -575,7 +575,7 @@ export function createPlayerSession(opts = {}) {
 function facts(sourceId, note) {
   return {
     sourceId,
-    region: 'mock-global',
+    region: 'demo-global',
     fetchedAt: Date.now(),
     note,
   };
@@ -638,7 +638,7 @@ export function createAddonAdmin(isCommunityOn = () => true) {
             glyph: r.glyph || 'dots',
             featured: !!r.featured,
           })),
-        note: 'Mock community directory - descriptors only, no live index is claimed.',
+        note: 'Community directory - descriptors only, no live index is claimed.',
       };
     },
 
@@ -771,7 +771,7 @@ export function createMockSource(opts) {
 
     async getCatalog(opts = {}) {
       if (opts.rail) {
-        return { items: railItems(opts.rail, opts.profileId || null), facts: facts(sourceId, `Rail "${opts.rail}" from the mock library.`) };
+        return { items: railItems(opts.rail, opts.profileId || null), facts: facts(sourceId, `Rail "${opts.rail}" from the demo library.`) };
       }
       return {
         rails: Object.keys(RAILS).map((key) => ({
@@ -780,7 +780,7 @@ export function createMockSource(opts) {
           note: RAILS[key].note,
           items: railItems(key, opts.profileId || null),
         })),
-        facts: facts(sourceId, 'Three mock rails: continue, trending, top 10.'),
+        facts: facts(sourceId, 'Three demo rails: continue, trending, top 10.'),
       };
     },
 
@@ -887,8 +887,8 @@ export function createMockSource(opts) {
     async searchFacts(q) {
       const hits = await this.search(q);
       return facts(sourceId, hits.length
-        ? `${hits.length} mock title${hits.length === 1 ? '' : 's'} match "${q}".`
-        : `No mock title matches "${q}". The empty state is honest, not an error.`);
+        ? `${hits.length} demo title${hits.length === 1 ? '' : 's'} match "${q}".`
+        : `No demo title matches "${q}". The empty state is honest, not an error.`);
     },
 
     /* Wave 10 browse plane: the whole library in fixture order, the category
@@ -955,7 +955,7 @@ export function createMockSource(opts) {
 
     /* Catalog facts for the detail plane's honesty panel. */
     getFacts() {
-      return facts(sourceId, 'Mock library - deterministic fixture, no network.');
+      return facts(sourceId, 'Built-in demo library - generated locally, no network.');
     },
   };
 }

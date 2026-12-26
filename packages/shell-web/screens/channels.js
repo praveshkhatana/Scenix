@@ -23,7 +23,7 @@ export async function renderChannels(ctx) {
 
   const note = document.createElement('p');
   note.className = 'sc-channels__note';
-  note.textContent = 'Four mock channels. The now-playing line is a fixture clock, not a live feed.';
+  note.textContent = 'Four channels in the demo guide. Now-playing times are scripted, not a live feed.';
 
   const list = document.createElement('div');
   list.className = 'sc-channels__list';
@@ -41,7 +41,7 @@ export async function renderChannels(ctx) {
     now.className = 'sc-channels__now';
     now.textContent = c.now
       ? `Now: ${c.now.title} - on now until ${c.now.until}.`
-      : 'No schedule in the fixture for this channel.';
+      : 'This channel has no schedule in the demo guide.';
     body.append(name, now);
 
     const badge = document.createElement('span');
@@ -54,7 +54,7 @@ export async function renderChannels(ctx) {
     watch.setAttribute('aria-label', `Watch ${c.name}`);
     watch.addEventListener('sc-press', () => {
       if (!c.now) {
-        ctx.toast('Nothing to watch', `${c.name} has no schedule in the fixture.`, 'warn');
+        ctx.toast('Nothing to watch', `${c.name} has no schedule in the demo guide.`, 'warn');
         return;
       }
       ctx.navigate(`#/player/${encodeURIComponent(c.now.itemId)}/${encodeURIComponent(c.id)}`);

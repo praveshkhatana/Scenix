@@ -20,7 +20,7 @@
 
    @typedef {Object} Stream
    @property {string} id
-   @property {string} label       e.g. "1080p - mock"
+   @property {string} label       e.g. "1080p"
    @property {string} quality     "sd" | "hd" | "fhd"
    @property {Object} video       { codec, resolution, bitrateKbps }
    @property {AudioFact[]} audio  the audio-mix seam: one fact list, one owner
@@ -40,7 +40,7 @@
 
    @typedef {Object} CatalogFacts
    @property {string} sourceId    which port produced this
-   @property {string} region      honest region label, e.g. "mock-global"
+   @property {string} region      honest region label, e.g. "demo-global"
    @property {number} fetchedAt   epoch ms of this fetch
    @property {string} note        one plain sentence about what this is
    ========================================================================== */

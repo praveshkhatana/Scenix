@@ -84,7 +84,7 @@ export async function renderBrowse(ctx, params) {
     t.textContent = 'No titles under that chip';
     const n = document.createElement('p');
     n.className = 'sc-empty__note';
-    n.textContent = 'The chip row is honest: a genre with no mock title shows nothing, never a fake shelf.';
+    n.textContent = 'Chips stay honest: a genre with no demo title stays empty instead of faking a shelf.';
     el.append(t, n);
     return el;
   }
@@ -118,7 +118,7 @@ export async function renderBrowse(ctx, params) {
     paintChips();
     note.textContent = genre
       ? `Preset to ${genre}. Press the chip again to clear it and show all ${items.length} titles.`
-      : `The whole mock catalog - ${items.length} titles. Chips narrow by genre; the sort chip flips year order.`;
+      : `The full demo catalog - ${items.length} titles. Chips narrow by genre; the sort chip flips year order.`;
     const list = filtered();
     if (!list.length) {
       status.textContent = '';

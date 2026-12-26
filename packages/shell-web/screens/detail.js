@@ -27,6 +27,7 @@ import {
 } from '../hub-source.js';
 import { icon } from '../icons.js';
 import { isMyList, toggleMyList } from '../mylist.js';
+import { humanizeWhy, qualityWord, audioLine } from '../stream-voice.js';
 import { makeCard, fmtDuration } from '../card-factory.js';
 import { detailArrival, whenDetailArrivalSettled } from '../motion.js';
 
@@ -44,17 +45,17 @@ function factRow(key, val) {
 }
 
 /* W6 honesty rides the panel description now: one line per audio fact, or the
-   plain note when a stream declares none. pre-wrap in CSS keeps the lines. */
+   plain note when a stream declares none. pre-wrap in CSS keeps the lines.
+   r326 copy pass: the voice owner (stream-voice.js) picks label-first words,
+   so raw wire codes never reach the screen. */
 function audioLines(stream) {
   if (!stream.audio || !stream.audio.length) {
     // r229: hub-sourced streams carry no track array but do carry a tagline
     // naming audio and size; showing that fact beats an empty-handed note.
     if (stream.note) return stream.note;
-    return 'No audio facts declared for this stream.';
+    return 'Audio facts not declared for this stream.';
   }
-  return stream.audio
-    .map((a) => `${a.lang} - ${a.channels}${a.label ? ` - ${a.label}` : ''}`)
-    .join('\n');
+  return stream.audio.map(audioLine).filter(Boolean).join('\n');
 }
 
 function notFound(ctx, id) {
@@ -65,7 +66,7 @@ function notFound(ctx, id) {
   t.textContent = 'No title with that id';
   const n = document.createElement('p');
   n.className = 'sc-empty__note';
-  n.textContent = `The mock library holds t01 through t24; "${id}" is not one of them. That is a fact, not a crash.`;
+  n.textContent = `The demo library holds t01 through t24; "${id}" is not one of them. That is a fact, not a crash.`;
   const back = document.createElement('sc-button');
   back.setAttribute('label', 'Back home');
   back.setAttribute('variant', 'line');
@@ -156,7 +157,7 @@ function makeFacts(ctx, hubMode, streams) {
         fetchedAt: Date.now(),
         note: streams.length
           ? 'Meta and the stream list answered by the hub on this network.'
-          : 'Meta answered by the hub on this network. Streams stay on the mock player.',
+          : 'Meta answered by the hub on this network. Copies keep playing from the built-in library.',
       }
     : ctx.source.getFacts();
 }
@@ -554,16 +555,16 @@ async function buildSheet(ctx, id, a, opts) {
   trailer.style.setProperty('--hue-b', String(item.posterSpec.hueB));
   const trTitle = document.createElement('p');
   trTitle.className = 'sc-detail__trailer-title';
-  trTitle.textContent = 'Trailer preview (mock)';
+  trTitle.textContent = 'Trailer preview';
   const trNote = document.createElement('p');
   trNote.className = 'sc-detail__trailer-note';
   trNote.textContent =
-    'The slot is real; the clip is not. The mock source carries no trailer.';
+    'The slot is real; the clip is not - this build ships no trailer yet.';
   const trBtn = document.createElement('sc-button');
   trBtn.setAttribute('label', 'Preview trailer');
   trBtn.setAttribute('variant', 'line');
   trBtn.addEventListener('sc-press', () => {
-    ctx.toast('Trailer preview', 'No trailer rides the mock shell - the slot stays honest.', 'neutral');
+    ctx.toast('Trailer preview', 'No trailer ships with this build - the slot stays honest.', 'neutral');
   });
   trailer.append(trTitle, trNote, trBtn);
   trailer.hidden = !feature('detailTrailer');
@@ -622,7 +623,9 @@ async function buildSheet(ctx, id, a, opts) {
   const head = document.createElement('div');
   head.className = 'sc-detail__panelhead';
   const headTitle = document.createElement('b');
-  headTitle.textContent = hubMode ? 'Streams' : 'Streams (mock)';
+  /* r326: the product name for this rail is "Ways to watch" in both modes;
+     which source fed it is already stated by the badge and the mode line. */
+  headTitle.textContent = 'Ways to watch';
   head.append(headTitle);
   if (streams.length) {
     const count = document.createElement('span');
@@ -637,8 +640,8 @@ async function buildSheet(ctx, id, a, opts) {
     n.className = 'sc-detail__nonote';
     n.textContent =
       hubMode
-        ? 'The hub meta answer carries no stream list; playback stays on the mock player.'
-        : 'This title declares no streams. That is a fact, not a crash.';
+        ? 'The hub meta answer carries no stream list; playback stays on the built-in player.'
+        : 'This title declares no copies. That is a fact, not a crash.';
     list.append(n);
   } else {
     for (const stream of streams) {
@@ -651,7 +654,7 @@ async function buildSheet(ctx, id, a, opts) {
       name.textContent = stream.label;
       const quality = document.createElement('span');
       quality.className = 'sc-streamref__quality';
-      quality.textContent = stream.quality;
+      quality.textContent = qualityWord(stream.quality);
       sinfo.append(name, quality);
       const d = document.createElement('div');
       d.className = 'sc-streamref__desc';
@@ -661,7 +664,9 @@ async function buildSheet(ctx, id, a, opts) {
          otherwise the why[] sentences carry the verdict. Lists the rule never touched
          (hub-delivered, pre-r301 caches) render exactly as before. */
       const whyText = stream.tagline
-        || (Array.isArray(stream.why) && stream.why.length ? stream.why.join(' · ') : '');
+        || (Array.isArray(stream.why) && stream.why.length
+          ? stream.why.map(humanizeWhy).join(' · ')
+          : '');
       if (whyText) {
         const w = document.createElement('div');
         w.className = 'sc-streamref__why';

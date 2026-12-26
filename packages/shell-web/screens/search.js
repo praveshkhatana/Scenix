@@ -54,10 +54,10 @@ export async function renderSearch(ctx) {
   probeP
     .then((st) => {
       if (typedOnce) return; /* the first settled answer owns the line already */
-      label.textContent = st.present ? 'Search titles on this network' : 'Search the mock catalogue';
+      label.textContent = st.present ? 'Search titles on this network' : 'Search the demo library';
       status.textContent = st.present
         ? SEARCH_SOURCE_HUB
-        : 'The mock source holds 24 titles across three rails. Type to search it - an empty result is a fact, not an error.';
+        : 'The demo library holds 24 titles across three rails. Type to search it - an empty result is a fact, not an error.';
     })
     .catch(() => {
       /* A refused probe simply never rewrites the copy; typing still works. */

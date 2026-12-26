@@ -54,7 +54,7 @@ export async function renderSources(ctx) {
   const st = ctx.hub.status();
   root.append(el('p', 'sc-sources__note', st.present
     ? 'The hub answered on this network - the directories below answer from its own index.'
-    : 'No hub answered on this network - the lists below are the built-in mock sources and what this shell installed locally. No live directory is claimed.'));
+    : 'No hub answered on this network - the lists below are the built-in demo sources plus whatever this shell installed locally. No live directory is claimed.'));
 
   const body = el('div', 'sc-sources__body');
   root.append(body);

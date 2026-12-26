@@ -22,7 +22,7 @@ export async function renderCategories(ctx) {
 
   const note = document.createElement('p');
   note.className = 'sc-cats__note';
-  note.textContent = `Six shelves the mock catalog holds. The count is counted from the library, never claimed.`;
+  note.textContent = `Six shelves the demo catalog holds. Counts are read from the library, never claimed.`;
 
   const list = document.createElement('div');
   list.className = 'sc-cats__list';

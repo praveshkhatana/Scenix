@@ -95,7 +95,7 @@ function notFound(ctx, id, opts = {}) {
   n.className = 'sc-empty__note';
   n.textContent =
     opts.note ||
-    `The mock library has no title "${id}". The player refuses to fake a stream for it.`;
+    `The demo library has no title "${id}" - the player will not fake a stream for it.`;
   const back = document.createElement('sc-button');
   back.setAttribute('label', 'Back home');
   back.setAttribute('variant', 'line');
@@ -2837,7 +2837,7 @@ export async function renderPlayer(ctx, params) {
       return;
     }
     if (!playingUI) persistPosition();
-    seat(playingUI ? 'Playing - the mock clock runs.' : 'Paused - the mock clock holds here.');
+    seat(playingUI ? 'Playing - the demo clock runs.' : 'Paused - the demo clock holds here.');
   };
   playBtn.addEventListener('click', togglePlay);
   const nudge = (delta) => {
@@ -2854,7 +2854,7 @@ export async function renderPlayer(ctx, params) {
     setMuted(muted);
     /* r172: the volume slider retired app-wide - the sheet's utility row has
        no slider, so the mute door owns volume and speaks honestly about it. */
-    seat(muted ? 'Muted - the mock track is silent.' : 'Unmuted - the mock track speaks.');
+    seat(muted ? 'Muted - the demo track is silent.' : 'Unmuted - the demo track speaks.');
   };
   muteBtn.addEventListener('click', toggleMute);
   setPlaying(true);
@@ -2865,7 +2865,7 @@ export async function renderPlayer(ctx, params) {
   audioSel.className = 'sc-select';
   audioSel.setAttribute('aria-label', 'Audio track');
   const audioNote = (track) => {
-    seat(`Audio: ${track.label} - the mock switch is instant, no re-seat.`);
+    seat(`Audio: ${track.label} - switching is instant, no re-seat.`);
   };
   audioSel.addEventListener('change', () => {
     const opt = audioSel.options[audioSel.selectedIndex];
@@ -3045,7 +3045,7 @@ export async function renderPlayer(ctx, params) {
   fcardMeta.className = 'sc-player__titlemeta';
   fcardMeta.textContent = episodes && episodes.length
     ? epLine(episodes[epIndex])
-    : `${streams[0].label} - mock copy.`;
+    : `${streams[0].label} - demo copy.`;
   fcard.append(fcardTitle, fcardMeta);
   stage.append(gradeEl, fcard, topbar.bar);
 
@@ -3059,7 +3059,7 @@ export async function renderPlayer(ctx, params) {
     elapsed = Number(seek.value);
     paintTime();
     persistPosition();
-    seat(`Seeked to ${clock(elapsed)} - optimistic, the mock clock follows.`);
+    seat(`Seeked to ${clock(elapsed)} - the demo clock follows along.`);
   });
 
   /* ---- the session: states, cards, tally, autoplay ---- */
@@ -3115,7 +3115,7 @@ export async function renderPlayer(ctx, params) {
     stateEl.dataset.pulse = '0';
     sayStatus(statusText, PHASE_WORD.ended);
     card.hidden = true;
-    note(endedNote || 'End of the mock clip. Nothing real was streamed.');
+    note(endedNote || 'End of the clip - nothing real was streamed.');
     dropProgress(pidOf(ctx), id);
     /* r209 P6: with the pref on the card IS the contract - the silent seat
        line it replaces offered no door back. With the pref off the clip

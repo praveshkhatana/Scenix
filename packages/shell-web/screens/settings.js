@@ -396,10 +396,10 @@ export async function renderSettings(ctx) {
        empty" was false while the player still resumed. The seam owns that map now, so clearing it
        here makes the sentence true again. */
     localProgress.clearAll();
-    ctx.toast('Cache cleared', 'Mock progress reset - continue shelf and resume points are empty.', 'match');
+    ctx.toast('Cache cleared', 'Resume points and the continue shelf are now empty.', 'match');
   });
   streamSec.append(
-    sheetRow('Mock cache', 'Clearing resets resume points and empties the continue shelf.', clearBtn),
+    sheetRow('Local cache', 'Clearing resets resume points and empties the continue shelf.', clearBtn),
   );
 
   /* ---- player pane: the real playback defaults ---- */
@@ -754,7 +754,7 @@ export async function renderSettings(ctx) {
   const verLine = document.createElement('p');
   verLine.className = 'sc-settings__note';
   verLine.textContent =
-    'Scenix shell v2 - wave 13 build (0.13.0). Dual-mode source: hub-backed when the hub answers on this network, mock fixture otherwise. Hub-backed mode plays real copies in the player.';
+    'Scenix shell v2 - build 0.13.0. When a hub answers on this network, shelves run hub-backed; otherwise they run the built-in demo library. Hub-backed visits play real copies in the player.';
   aboutSec.append(verLine);
 
   aboutSec.append(sheetHead('Theme pack', 'Packs repaint tokens only. Geometry is identical across all five - U3 holds by construction.'));
