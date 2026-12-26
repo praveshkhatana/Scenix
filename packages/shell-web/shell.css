@@ -2133,6 +2133,9 @@ body:has(.sc-gate) .sc-nav { display: none; }
   /* r319: fades with quiet playback instead of popping out. */
   transition: opacity var(--motion-med) var(--ease-exit);
 }
+/* r332 house rule: author display beats the UA [hidden] rule, so the retired
+   note line needs its own off-switch when a later truth clears it. */
+.sc-player__note[hidden] { display: none; }
 
 /* r219: the caption pill over the picture. Its own layer: chrome sleep never
    hides it, pointer events pass through. r241: captions are CONTENT text, not

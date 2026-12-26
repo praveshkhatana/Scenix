@@ -948,7 +948,25 @@ function buildHubPlayer(ctx, id, epOpts) {
   const noteEl = document.createElement('span');
   noteEl.className = 'sc-player__note';
   noteEl.textContent = bindMetaGlyphs('The hub copy is still on its way.');
-  const note = (text) => { noteEl.textContent = bindMetaGlyphs(text); armCalm(root); };
+  /* r332: every note carries the fact that produced it, so a later truth can
+     retire exactly the lines that describe a passed moment. The waiting line
+     and the autoplay-refusal lines stayed under a playing video as stale
+     diagnostics because nothing owned their end of life. One owner, both
+     directions: note() writes with a tag, retireNote() clears only its own. */
+  let noteTag = '';
+  const note = (text, tag) => {
+    noteTag = tag || '';
+    noteEl.hidden = false;
+    noteEl.textContent = bindMetaGlyphs(text);
+    armCalm(root);
+  };
+  const retireNote = (tag) => {
+    if (noteTag !== tag) return;
+    noteTag = '';
+    noteEl.hidden = true;
+    noteEl.textContent = '';
+  };
+  noteTag = 'waiting';
   const seatEl = document.createElement('span');
   seatEl.className = 'sc-player__seat';
   seatEl.textContent = 'Seat: waiting on the hub answer.';
@@ -1041,7 +1059,7 @@ function buildHubPlayer(ctx, id, epOpts) {
     if (teardownExtra) teardownExtra();
   };
   wireHubPlayback(ctx, id, {
-    root, video, stage, glyph: titleEl, titleMeta, statusText, stateChip, note, seat, audioRow,
+    root, video, stage, glyph: titleEl, titleMeta, statusText, stateChip, note, retireNote, seat, audioRow,
     /* r206: the chrome-idle owner lives above; the async half borrows it.
        One wake, one timer - the wiring never grows its own copy. */
     wake,
@@ -2076,6 +2094,11 @@ async function wireHubPlayback(ctx, id, r, onTeardown, epOpts = null) {
     /* r255: the voice change waits for the runway gate above; a brief play
      burst on a thin buffer must not out-vote the starve story yet. */
     settleRecovery();
+    /* r332: frames walk - every line that described the wait or the held
+     autoplay has finished its sentence and leaves the meta row with it. */
+    r.retireNote('waiting');
+    r.retireNote('held');
+    r.retireNote('muted-run');
   });
   r.video.addEventListener('pause', () => {
     setPlayIcon(false);
@@ -2182,7 +2205,7 @@ async function wireHubPlayback(ctx, id, r, onTeardown, epOpts = null) {
             r.video.load();
             const p = r.video.play();
             if (p && p.catch) {
-              p.catch(() => r.note('The browser held autoplay - the play button starts the copy.'));
+              p.catch(() => r.note('The browser held autoplay - the play button starts the copy.', 'held'));
             }
             return;
           }
@@ -2208,7 +2231,7 @@ async function wireHubPlayback(ctx, id, r, onTeardown, epOpts = null) {
             r.video.load();
             const p = r.video.play();
             if (p && p.catch) {
-              p.catch(() => r.note('The browser held autoplay - the play button starts the copy.'));
+              p.catch(() => r.note('The browser held autoplay - the play button starts the copy.', 'held'));
             }
             return;
           }
@@ -2227,7 +2250,7 @@ async function wireHubPlayback(ctx, id, r, onTeardown, epOpts = null) {
           r.video.load();
           const p = r.video.play();
           if (p && p.catch) {
-            p.catch(() => r.note('The browser held autoplay - the play button starts the copy.'));
+            p.catch(() => r.note('The browser held autoplay - the play button starts the copy.', 'held'));
           }
         },
       },
@@ -2248,7 +2271,7 @@ async function wireHubPlayback(ctx, id, r, onTeardown, epOpts = null) {
       if (parkedAtEnd() && r.video.readyState < 2) aimAt(0);
       const p = r.video.play();
       if (p && p.catch) {
-        p.catch(() => r.note('The browser held autoplay - the play button starts the copy.'));
+        p.catch(() => r.note('The browser held autoplay - the play button starts the copy.', 'held'));
       }
     } else {
       r.video.pause();
@@ -2271,6 +2294,9 @@ async function wireHubPlayback(ctx, id, r, onTeardown, epOpts = null) {
     muted = v;
     r.video.muted = v;
     r.cluster.setMuted(v);
+    /* r332: the muted-run note advises unmute from the controls; the moment the
+     hand follows that advice the line has said everything it knows. */
+    if (!v) r.retireNote('muted-run');
   };
   r.muteBtn.addEventListener('click', () => setMuted(!muted));
   /* r208: the phone gesture layer hangs off doors that already exist - nudge
@@ -2290,10 +2316,10 @@ async function wireHubPlayback(ctx, id, r, onTeardown, epOpts = null) {
     if (p && p.catch) {
       p.catch(() => {
         setMuted(true);
-        r.note('The browser held autoplay - the copy runs muted; unmute from the controls.');
+        r.note('The browser held autoplay - the copy runs muted; unmute from the controls.', 'muted-run');
         const p2 = r.video.play();
         if (p2 && p2.catch) {
-          p2.catch(() => r.note('The browser held autoplay - the play button starts the copy.'));
+          p2.catch(() => r.note('The browser held autoplay - the play button starts the copy.', 'held'));
         }
       });
     }
@@ -2516,11 +2542,28 @@ async function wireHubPlayback(ctx, id, r, onTeardown, epOpts = null) {
   };
   r.fsBtn.addEventListener('click', toggleFullscreen);
 
-  /* Keyboard parity with the mock stage: space, arrows, m, f, esc. */
+  /* r332 keyboard matrix, one owner for who swallows which key:
+     - text contexts (text-ish INPUT, TEXTAREA, SELECT, contenteditable) own
+       every key: the player never steals characters from a field being typed;
+     - activatable controls (BUTTON, A, checkbox-like inputs) keep ONLY native
+       activation - Space and Enter belong to the focused control, because a
+       second handler here would toggle twice once the native click lands;
+       k, arrows, m and f stay with the player, since a viewer who just clicked
+       Play with the mouse still expects the keyboard to answer;
+     - a range input is half-field: arrows move its thumb natively, while
+       space, k, m and f act on the copy like everywhere else.
+     The old blanket guard treated every focused control as a text field, so
+     one mouse click on any player button silenced the whole matrix until the
+     focus was moved away by hand. */
   const onKey = (e) => {
     const t = e.target;
-    const inField = t && t.tagName
-      && ['INPUT', 'SELECT', 'BUTTON', 'TEXTAREA'].includes(t.tagName);
+    const tag = t && t.tagName ? t.tagName : '';
+    const type = t && t.type ? String(t.type).toLowerCase() : '';
+    const textContext = tag === 'TEXTAREA' || tag === 'SELECT' || !!(t && t.isContentEditable)
+      || (tag === 'INPUT' && !['range', 'checkbox', 'radio', 'button', 'submit', 'reset', 'file', 'image'].includes(type));
+    const activatable = tag === 'BUTTON' || tag === 'A'
+      || (tag === 'INPUT' && ['checkbox', 'radio', 'button', 'submit', 'reset'].includes(type));
+    const rangeInput = tag === 'INPUT' && type === 'range';
     /* P9: Back hides the chrome first; only a second Back leaves the stage.
        One semantic, every tier - the remote's Back key arrives as Escape. */
     if (e.key === 'Escape') {
@@ -2536,7 +2579,9 @@ async function wireHubPlayback(ctx, id, r, onTeardown, epOpts = null) {
     /* r196: same hand rule as the fixture stage - a keydown never reaches the
        root-side wake listeners, so the handler wakes the chrome itself. */
     r.wake();
-    if (inField) return;
+    if (textContext) return;
+    if (activatable && (e.key === ' ' || e.key === 'Enter')) return;
+    if (rangeInput && e.key.indexOf('Arrow') === 0) return;
     switch (e.key) {
       case ' ':
       case 'k':
