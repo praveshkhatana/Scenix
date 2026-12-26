@@ -1,17 +1,24 @@
 /* ==========================================================================
    packages/shell-web/mylist.js - My list persistence + the card's save star.
 
-   Wave 10: one key in localStorage, one shared module. Browse stars a title,
-   the my list screen removes it, and both read the same ids. Private mode or
-   a quota error never throws: the session keeps the list in memory instead.
+   Wave 10: one shared module. Browse stars a title, the my list screen removes
+   it, and both read the same ids. r331: the ids are per profile - the active
+   face comes from profile-store.js (the single owner of who is on screen),
+   every face gets its own key under scenix.mylist.v2., and the pre-r331
+   device-wide row is adopted once by whoever is on screen at upgrade time.
+   Private mode or a quota error never throws: the session keeps the list in
+   memory instead.
    The star is a drawn stroke SVG (never a glyph) and lives on the card host
    as a sibling of .sc-card__art, so the focal morph - which migrates the art
    node - never carries it. Its click and Enter/Space keydown stop propagation,
    so the card's delegated activation and morph capture never fire from it.
    ========================================================================== */
 
-const KEY = 'scenix.mylist';
-let memoryIds = null;
+import { activeProfileId } from './profile-store.js';
+
+const LEGACY_KEY = 'scenix.mylist';
+const SCOPE_PREFIX = 'scenix.mylist.v2.';
+const memoryMap = new Map();
 
 function store() {
   try {
@@ -21,26 +28,66 @@ function store() {
   }
 }
 
+function scopeKey(id) {
+  return `${SCOPE_PREFIX}${id || '_none'}`;
+}
+
+/* r331 migration: pre-r331 the household held ONE device-wide list. The first
+   scoped read adopts that row for whoever is on screen at upgrade time and
+   drops the legacy key; a read with no active face leaves the legacy row
+   untouched so the copy waits for a real owner instead of landing nowhere. */
+function adoptLegacy(s, key) {
+  let raw;
+  try {
+    raw = s.getItem(LEGACY_KEY);
+  } catch {
+    return null;
+  }
+  if (raw == null) return null;
+  let arr = null;
+  try {
+    arr = JSON.parse(raw);
+  } catch {
+    arr = null;
+  }
+  const ids = Array.isArray(arr) ? arr.filter((x) => typeof x === 'string') : [];
+  try {
+    s.setItem(key, JSON.stringify(ids));
+    s.removeItem(LEGACY_KEY);
+  } catch {
+    /* private mode: the adopted copy lives in memory only */
+  }
+  return ids;
+}
+
 export function readIds() {
+  const id = activeProfileId();
   const s = store();
   if (s) {
     try {
-      const raw = s.getItem(KEY);
+      const key = scopeKey(id);
+      let raw = s.getItem(key);
+      if (raw == null && id) {
+        const adopted = adoptLegacy(s, key);
+        if (adopted) return [...adopted];
+      }
       const arr = raw ? JSON.parse(raw) : [];
       if (Array.isArray(arr)) return arr.filter((x) => typeof x === 'string');
     } catch {
       /* corrupt storage reads as an empty list, not a crash */
     }
   }
-  return memoryIds ? [...memoryIds] : [];
+  const mem = memoryMap.get(id || '_none');
+  return mem ? [...mem] : [];
 }
 
 function writeIds(ids) {
-  memoryIds = [...ids];
+  const id = activeProfileId();
+  memoryMap.set(id || '_none', [...ids]);
   const s = store();
   if (!s) return;
   try {
-    s.setItem(KEY, JSON.stringify(ids));
+    s.setItem(scopeKey(id), JSON.stringify(ids));
   } catch {
     /* private mode: the memory copy stands in for this session */
   }

@@ -9,6 +9,7 @@
    ========================================================================== */
 
 import { MIN_PIN_LEN, MAX_PIN_LEN, validPin } from '../../core/pin-rule.js';
+import { clearActiveProfile } from '../profile-store.js';
 
 const LANG_NAMES = { en: 'English', hi: 'Hindi' };
 
@@ -255,7 +256,7 @@ export async function renderProfileManage(ctx) {
            drop back to the gate so the next tap picks a real row. */
         if (ctx.profile && ctx.profile.id === p.id) {
           ctx.profile = null;
-          try { localStorage.removeItem('scenix.profile'); } catch { /* private mode */ }
+          clearActiveProfile();
         }
 
         ctx.toast(`${p.name} removed`, '', 'match');

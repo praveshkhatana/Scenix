@@ -5,6 +5,9 @@
    module names the concept once: localStorage holds rows under scenix.profiles.v1
    ; the factory seeds lazily from fixture data when absent. Screens and mock-
    source delegate here via opts.persist so nothing else invents persistence.
+   r331 extends that ownership to the active-face key scenix.profile: which
+   profile is on screen right now is one concept, exported below as three
+   names so no call site invents its own read/write of the key again.
    ========================================================================== */
 
 import { validPin, MIN_PIN_LEN, MAX_PIN_LEN } from '../core/pin-rule.js';
@@ -30,6 +33,36 @@ function writeStored(rows) {
     localStorage.setItem(KEY, JSON.stringify(rows));
   } catch {
     /* private mode: session-only */
+  }
+}
+
+/* r331: the ACTIVE-FACE lane. Before this block four call sites touched
+   localStorage['scenix.profile'] themselves - app boot, the gate wall, the
+   manage screen's removal and Settings' switch button. They now defer to
+   these three names; nothing outside this module touches the key. */
+const ACTIVE_KEY = 'scenix.profile';
+
+export function activeProfileId() {
+  try {
+    return localStorage.getItem(ACTIVE_KEY) || '';
+  } catch {
+    return '';
+  }
+}
+
+export function setActiveProfile(id) {
+  try {
+    localStorage.setItem(ACTIVE_KEY, id);
+  } catch {
+    /* private mode: session-only */
+  }
+}
+
+export function clearActiveProfile() {
+  try {
+    localStorage.removeItem(ACTIVE_KEY);
+  } catch {
+    /* private mode: nothing to drop */
   }
 }
 

@@ -26,9 +26,9 @@
    - Doc-kind titles answer to All and to search only; the Movies/Series
      chips mirror the sheet exactly and never widen into a Films bucket.
 
-   Data owners stay put: ids in ../mylist.js (one localStorage key), item
-   facts from ctx.source.getLibrary(), progress ratios from the continue
-   rail of the active profile. This screen adds no storage of its own.
+   Data owners stay put: ids in ../mylist.js (one scoped key per profile,
+   r331), item facts from ctx.source.getLibrary(), progress ratios from the
+   continue rail of the active profile. This screen adds no storage of its own.
    ========================================================================== */
 
 import { makeSaveToggle, readIds, LIST_NAME } from '../mylist.js';
@@ -159,7 +159,7 @@ export async function renderMyList(ctx) {
 
   const note = document.createElement('p');
   note.className = 'sc-mylist__note';
-  note.textContent = 'Saved titles live in this browser under one key; no hub is asked about them.';
+    note.textContent = 'Saved titles live in this browser, scoped to the active profile; no hub is asked about them.';
   const status = document.createElement('p');
   status.className = 'sc-mylist__status';
 

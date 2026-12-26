@@ -9,7 +9,7 @@ import { createRegistry } from '../core/registry.js';
 /* r298: PROFILES rides the same module as the source factory - the seed for
    the profile store is the fixture itself, so no second copy of the rows. */
 import { createMockSource, createAddonAdmin, PROFILES } from '../core/mock-source.js';
-import { createProfileStore } from './profile-store.js';
+import { createProfileStore, activeProfileId, setActiveProfile, clearActiveProfile } from './profile-store.js';
 import { createStreamRanker } from './stream-ranking.js';
 import { createThemeSdk } from '../sdk/theme-sdk.js';
 import { createAddonTransport, defaultConfig } from '../sdk/addon-sdk.js';
@@ -839,25 +839,24 @@ const root = document.getElementById('sc-root');
      the picker never shows at start"): a household of one meets the shelf, not
      a wall holding a single tile. Zero profiles still means the gate - its Add
      tile is the way out of an empty house. */
-  const storedProfileId = (() => {
-    try { return localStorage.getItem('scenix.profile'); } catch { return null; }
-  })();
+  /* r331: profile-store.js owns the active-face key now; boot only asks it. */
+  const storedProfileId = activeProfileId() || null;
   try {
     const profiles = await source.getProfiles();
     const match = storedProfileId ? profiles.find((p) => p.id === storedProfileId) : null;
     if (match) {
       ctx.profile = match;
     } else {
-      if (storedProfileId) localStorage.removeItem('scenix.profile');
+      if (storedProfileId) clearActiveProfile();
       if (profiles.length === 1) {
         const sole = profiles[0];
         ctx.profile = sole;
-        try { localStorage.setItem('scenix.profile', sole.id); } catch { /* private mode: session-only */ }
+        setActiveProfile(sole.id);
         ctx.toast('Profile loaded', `Showing only ${sole.name}'s shelf.`, 'match');
       }
     }
   } catch {
-    localStorage.removeItem('scenix.profile');
+    clearActiveProfile();
   }
 
   /* r281: the starter doors arrange themselves once, in parallel with the

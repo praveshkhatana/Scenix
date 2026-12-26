@@ -19,6 +19,8 @@ import { openPinpad } from '../pinpad.js';
 /* r328: the first-meet hint quotes digits only when they satisfy the one digit
    rule, so core/pin-rule.js stays the single definition of a valid number. */
 import { validPin } from '../../core/pin-rule.js';
+/* r331: the gate reads and writes the active face through its one owner. */
+import { activeProfileId, setActiveProfile } from '../profile-store.js';
 
 /* r328: the ONE owner of "which profile numbers this browser has already met".
    Device knowledge, not row knowledge: profile-store.js owns the rows and their
@@ -369,8 +371,7 @@ function gate(ctx, profiles) {
 
   const row = document.createElement('div');
   row.className = 'sc-gate__row';
-  let saved = '';
-  try { saved = localStorage.getItem('scenix.profile') || ''; } catch { /* private mode: session-only */ }
+  const saved = activeProfileId();
   for (const p of profiles) {
     const b = document.createElement('button');
     b.type = 'button';
@@ -436,7 +437,7 @@ function gate(ctx, profiles) {
       }
       
       ctx.profile = p;
-      try { localStorage.setItem('scenix.profile', p.id); } catch { /* private mode: session-only */ }
+      setActiveProfile(p.id);
       ctx.toast('Profile loaded', `Showing only ${p.name}'s shelf.`, 'match');
       ctx.navigate('#/home');
     });

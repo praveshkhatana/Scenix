@@ -26,6 +26,7 @@ import ts from '../text-scale.js';
 import { openPinpad } from '../pinpad.js';
 import { resolve } from '../../core/prefs.js';
 import * as localProgress from '../local-progress.js';
+import { clearActiveProfile } from '../profile-store.js';
 
 /* Sheet 04 nav order and labels verbatim (L397-420). Glyphs come from icons.js,
    the sole shape owner; the sidebar draws them at 20 like the sheet's text-xl. */
@@ -652,7 +653,7 @@ export async function renderSettings(ctx) {
   switchBtn.setAttribute('variant', 'line');
   switchBtn.addEventListener('sc-press', () => {
     ctx.profile = null;
-    try { localStorage.removeItem('scenix.profile'); } catch { /* private mode */ }
+    clearActiveProfile();
     ctx.navigate('#/home');
   });
   const manageBtn = document.createElement('sc-button');
